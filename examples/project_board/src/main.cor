@@ -1,0 +1,82 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+identity workspace:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("project")
+    roles:
+        viewer: "board.view"
+        editor: "board.view, board.edit"
+
+database projects:
+    engine: sqlite
+    location: "board.sqlite"
+
+choice Column:
+    Planned
+    InProgress
+    Done
+
+table Card:
+    key id: Int
+    title: String
+    column: Column
+    position: Int where between(0, 500)
+
+type MoveCard:
+    card: Int
+    to: Column
+    position: Int where between(0, 500)
+    revision: Int
+
+action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
+    assistants: confirm "Move a project card to the selected column and position."
+    return match Card.get(move.card):
+        Some(card) -> Card.save(Card { column: move.to, position: move.position, revision: move.revision, ..card })
+        None -> Err(Deleted)
+
+fn column_label(column: Column) -> String:
+    return match column:
+        Planned -> "Planned"
+        InProgress -> "In progress"
+        Done -> "Done"
+
+fn move_button(card: Card, to: Column, position: Int, label: String) -> View:
+    return View(button_for(move_card, MoveCard(card.id, to, position, card.revision), label))
+
+fn card_panel(card: Card, can_edit: Bool) -> View:
+    controls = [ui.text(column_label(card.column) + ", position " + card.position.to_string())]
+    if can_edit:
+        for destination in [Planned, InProgress, Done]:
+            if destination != card.column:
+                controls.append(move_button(card, destination, card.position, "Move to " + column_label(destination)))
+        if card.position > 0:
+            controls.append(move_button(card, card.column, card.position - 1, "Move earlier"))
+        if card.position < 500:
+            controls.append(move_button(card, card.column, card.position + 1, "Move later"))
+    return ui.section(card.id.to_string(), card.title, controls)
+
+action list_cards(by: Caller) -> List<Card> requires permission("board.view"):
+    assistants: allow "Read the project cards, their positions and their current revisions."
+    return Card.all().order_by(fn (row) -> row.position)
+
+agent board_page(by: Caller) -> String:
+    cards: List<View> = []
+    for card in list_cards(by):
+        cards.append(card_panel(card, by.permissions.contains("board.edit")))
+    return ui.page("Project board", cards)
+
+traces: none
+
+server project_board:
+    route GET "/" -> html requires permission("board.view"):
+        return board_page(actor)
+
+# Running the example once gives the board its first cards. Existing work is kept.
+agent main() -> String:
+    atomic:
+        first = Card.insert(Card(1, "Plan the release", Planned, 0))
+        second = Card.insert(Card(2, "Review the changes", InProgress, 1))
+    return "Project board ready."

@@ -1,20 +1,27 @@
 //! A model file opened for a program: its identity and typed signature,
 //! read when the program is checked, and a run that checks every input
 //! against the signature before the backend sees it.
+//!
+//! Opening reads only the signature. The backend's model is built on the
+//! first run, so a replayed run, which takes every prediction from its
+//! trace, never builds it.
 
 use crate::error::ModelError;
-#[cfg(feature = "onnx")]
-use crate::identity::sha256_hex;
-use crate::identity::ModelIdentity;
+use crate::identity::{sha256_hex, ModelIdentity};
 use crate::signature::{ModelFormat, ModelSignature};
 use crate::tensor::TensorValue;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
 pub struct ModelFile {
     identity: ModelIdentity,
     signature: ModelSignature,
-    backend: Backend,
+    // Read by a backend when it builds the model; with none built, no
+    // model opens, so nothing reads it.
+    #[cfg_attr(not(feature = "onnx"), allow(dead_code))]
+    bytes: Arc<[u8]>,
+    backend: OnceLock<Result<Backend, ModelError>>,
 }
 
 #[derive(Debug)]
@@ -34,24 +41,13 @@ impl ModelFile {
 
     /// A model of `format` from its bytes.
     pub fn from_bytes(named: &str, format: ModelFormat, bytes: &[u8]) -> Result<Self, ModelError> {
-        #[cfg(not(feature = "onnx"))]
-        let _ = bytes;
-        match format {
-            #[cfg(feature = "onnx")]
-            ModelFormat::Onnx => {
-                let identity = ModelIdentity { path: named.to_string(), format, sha256: sha256_hex(bytes) };
-                let model = crate::onnx::OnnxModel::parse(bytes)
-                    .map_err(|reason| ModelError::Invalid { path: named.to_string(), reason })?;
-                Ok(ModelFile { identity, signature: model.signature().clone(), backend: Backend::Onnx(model) })
-            }
-            // Refused by name: the backend was not built into this corvid.
-            #[cfg(not(feature = "onnx"))]
-            ModelFormat::Onnx => Err(ModelError::BackendNotBuilt {
-                path: named.to_string(),
-                format: format.name(),
-                feature: format.feature(),
-            }),
-        }
+        let signature = read_signature(named, format, bytes)?;
+        Ok(ModelFile {
+            identity: ModelIdentity { path: named.to_string(), format, sha256: sha256_hex(bytes) },
+            signature,
+            bytes: Arc::from(bytes),
+            backend: OnceLock::new(),
+        })
     }
 
     pub fn identity(&self) -> &ModelIdentity {
@@ -62,10 +58,15 @@ impl ModelFile {
         &self.signature
     }
 
-    /// Run the model on `inputs`, one per declared input in order. Each is
-    /// checked against the signature first, so a tensor that does not fit
-    /// is refused by name and never reaches the backend.
-    pub fn run(&self, inputs: &[TensorValue]) -> Result<Vec<TensorValue>, ModelError> {
+    /// Whether a run has built the backend's model. A replayed run takes
+    /// every prediction from its trace, so it never does.
+    pub fn backend_built(&self) -> bool {
+        self.backend.get().is_some()
+    }
+
+    /// Check `inputs`, one per declared input in order, against the
+    /// signature, refusing by name one that does not fit.
+    pub fn check_inputs(&self, inputs: &[TensorValue]) -> Result<(), ModelError> {
         if inputs.len() != self.signature.inputs.len() {
             return Err(ModelError::InputMismatch {
                 input: "(all)".to_string(),
@@ -82,13 +83,48 @@ impl ModelFile {
                 });
             }
         }
-        match &self.backend {
+        Ok(())
+    }
+
+    /// Run the model on `inputs`. They are checked against the signature
+    /// first, so a tensor that does not fit never reaches the backend.
+    pub fn run(&self, inputs: &[TensorValue]) -> Result<Vec<TensorValue>, ModelError> {
+        self.check_inputs(inputs)?;
+        match self.backend.get_or_init(|| self.build()) {
+            Err(error) => Err(error.clone()),
             #[cfg(feature = "onnx")]
-            Backend::Onnx(model) => model
+            Ok(Backend::Onnx(model)) => model
                 .run(inputs)
                 .map_err(|reason| ModelError::RunFailed { path: self.identity.path.clone(), reason }),
             #[cfg(not(feature = "onnx"))]
-            _ => unreachable!("no backend was built, so no model could be opened"),
+            Ok(_) => unreachable!("no backend was built, so no model could be opened"),
+        }
+    }
+
+    fn build(&self) -> Result<Backend, ModelError> {
+        match self.identity.format {
+            #[cfg(feature = "onnx")]
+            ModelFormat::Onnx => crate::onnx::OnnxModel::parse(&self.bytes)
+                .map(Backend::Onnx)
+                .map_err(|reason| ModelError::Invalid { path: self.identity.path.clone(), reason }),
+            #[cfg(not(feature = "onnx"))]
+            ModelFormat::Onnx => unreachable!("an ONNX model cannot be opened without its backend"),
+        }
+    }
+}
+
+/// The signature of a `format` file, or why it cannot be read: a backend
+/// this corvid was not built with is refused by name.
+fn read_signature(named: &str, format: ModelFormat, bytes: &[u8]) -> Result<ModelSignature, ModelError> {
+    match format {
+        #[cfg(feature = "onnx")]
+        ModelFormat::Onnx => crate::onnx::read_signature(bytes)
+            .map_err(|reason| ModelError::Invalid { path: named.to_string(), reason }),
+        // Refused by name: the backend was not built into this corvid.
+        #[cfg(not(feature = "onnx"))]
+        ModelFormat::Onnx => {
+            let _ = bytes;
+            Err(ModelError::BackendNotBuilt { path: named.to_string(), format: format.name(), feature: format.feature() })
         }
     }
 }

@@ -52,6 +52,7 @@ mod protocol_dispatch;
 mod uuid;
 mod jobs;
 mod llm_dispatch;
+mod model_calls;
 mod model_catalog;
 mod replay_reports;
 mod store_dispatch;

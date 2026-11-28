@@ -26,3 +26,8 @@ pub use tensor::{TensorData, TensorValue};
 /// (the backend's own, so the two cannot disagree).
 #[cfg(feature = "onnx")]
 pub use tract_onnx::pb as onnx_proto;
+
+/// Tiny models built in code, for tests here and in the runtime.
+#[cfg(feature = "onnx")]
+#[doc(hidden)]
+pub mod testing;

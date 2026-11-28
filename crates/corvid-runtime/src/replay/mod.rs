@@ -2,6 +2,7 @@ mod approval_outcome;
 mod cursor;
 mod differential;
 mod event_classify;
+mod model_calls;
 mod mutation;
 mod mutation_session;
 mod mutation_validate;

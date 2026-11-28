@@ -1,0 +1,63 @@
+//! Calling a local model file (B51). The inputs are checked against the
+//! model's signature, the call and its result are traced with the file's
+//! identity and the measured latency, and a replayed run is served the
+//! recorded outputs without building the model.
+
+use super::Runtime;
+use crate::tracing::now_ms;
+use corvid_models::{ModelFile, TensorValue};
+use crate::errors::RuntimeError;
+use corvid_trace_schema::TraceEvent;
+use std::sync::Arc;
+
+impl Runtime {
+    /// Run `file`, named `model` in the program, on `inputs`.
+    pub async fn call_model(
+        &self,
+        model: &str,
+        file: Arc<ModelFile>,
+        inputs: Vec<TensorValue>,
+    ) -> Result<Vec<TensorValue>, RuntimeError> {
+        let failed = |message: String| RuntimeError::LocalModelFailed { model: model.to_string(), message };
+        file.check_inputs(&inputs).map_err(|error| failed(error.to_string()))?;
+        let identity = file.identity().clone();
+        let recorded_inputs: Vec<serde_json::Value> = inputs.iter().map(TensorValue::to_json).collect();
+        if self.tracer.is_enabled() {
+            self.tracer.emit(TraceEvent::ModelCall {
+                ts_ms: now_ms(),
+                run_id: self.tracer.run_id().to_string(),
+                model: model.to_string(),
+                format: identity.format.name().to_string(),
+                sha256: identity.sha256.clone(),
+                inputs: recorded_inputs.clone(),
+            });
+        }
+        let started = std::time::Instant::now();
+        let outputs: Vec<serde_json::Value> = if let Some(replay) = self.replay_source()? {
+            replay.replay_model_call(model, &identity.sha256, &recorded_inputs)?
+        } else {
+            // A model runs on the CPU for as long as it takes, so it runs
+            // off the async thread.
+            let running = file.clone();
+            let produced = tokio::task::spawn_blocking(move || running.run(&inputs))
+                .await
+                .map_err(|error| failed(format!("the model's run was interrupted: {error}")))?
+                .map_err(|error| failed(error.to_string()))?;
+            produced.iter().map(TensorValue::to_json).collect()
+        };
+        let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if self.tracer.is_enabled() {
+            self.tracer.emit(TraceEvent::ModelResult {
+                ts_ms: now_ms(),
+                run_id: self.tracer.run_id().to_string(),
+                model: model.to_string(),
+                outputs: outputs.clone(),
+                latency_ms,
+            });
+        }
+        outputs
+            .iter()
+            .map(|output| TensorValue::from_json(output).map_err(|error| failed(format!("a recorded output is not a tensor: {error}"))))
+            .collect()
+    }
+}

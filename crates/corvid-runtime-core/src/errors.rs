@@ -171,6 +171,12 @@ pub enum RuntimeError {
     /// not commit. A write conflict is not one; it is a value.
     DatabaseFailed { database: String, message: String },
 
+    /// A local model file (B51) could not be loaded or run, or was given
+    /// an input that does not fit its signature. Not an outage: the same
+    /// file fails the same way for the same input, so a retry or a
+    /// fallback cannot change it.
+    LocalModelFailed { model: String, message: String },
+
     /// A failure served from a replay trace. The trace keeps the text
     /// and whether it was an outage, so the same rule decides it in the
     /// replay as in the recorded run.
@@ -216,6 +222,7 @@ impl RuntimeError {
             | Self::InvalidReplayMutation { .. }
             | Self::QuarantineViolation { .. }
             | Self::SurfaceNotImplemented { .. }
+            | Self::LocalModelFailed { .. }
             | Self::Other(_) => false,
         }
     }
@@ -350,6 +357,7 @@ impl fmt::Display for RuntimeError {
                  SurfaceNotImplemented so the program fails closed rather than silently no-op."
             ),
             Self::DatabaseFailed { database, message } => write!(f, "database `{database}`: {message}"),
+            Self::LocalModelFailed { model, message } => write!(f, "model `{model}`: {message}"),
             Self::Recorded { message, .. } => f.write_str(message),
             Self::Other(msg) => f.write_str(msg),
         }

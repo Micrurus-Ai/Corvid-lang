@@ -4,6 +4,10 @@
 
 Generated ordinary and multipart HTTP route calls reuse the application contract and the existing typed stream transport. Direct raw bytes and HTML keep their HTTP representations, and signed webhooks stay out of the browser API. Regression coverage includes a real served request for each representation. Added rejection of path values that browser URL normalization would redirect. A Node multipart sender can lose the connection while a server refuses an upload early. Generated callers now reject files outside the source-declared MIME and size limits before dispatch. The server still enforces both limits.
 
+### 2026-11-28 ? Project-board actions
+
+A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](examples/project_board/README.md)
+
 ### Frontend application acceptance closed
 
 On 2026-11-28 the owner accepted the three automated application trials and waived the independent component trial. No independent participant report was received.
@@ -29,6 +33,42 @@ how to install the two Corvid preview packages from a source checkout.
 [Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
 
 Weekly journal. Non-negotiable. Every entry is one commit.
+
+### A local model's call is traced and replayed without the model (B51 N1, runtime)
+
+`Runtime::call_model(name, file, inputs)` runs a local model file:
+- It checks the inputs against the model's signature, and refuses one
+  that does not fit with the new `RuntimeError::LocalModelFailed`, by
+  name, before anything runs. That error is not an outage: the same
+  file fails the same way, so a fallback cannot change it.
+- The model runs off the async thread.
+- The call is traced as two new events. `model_call` holds the model's
+  name, format and file SHA-256 and its input tensors; `model_result`
+  holds the outputs and the measured latency.
+
+A replayed run is served the recorded outputs through
+`ReplaySource::replay_model_call`. The call must match its recording by
+name, file hash and inputs, so a changed input, or a changed file that
+would answer the same, diverges instead of being served the old answer.
+
+`ModelFile` now reads only the signature when it opens, and builds the
+backend's model on the first run, so a replayed run never builds it.
+`backend_built()` lets the test prove that. A tensor's trace form is
+`{"element", "shape", "data"}`, and an `f32` survives it exactly.
+
+Narrowed by refusing, and filed: differential and mutation replay refuse
+a model call with `LocalModelFailed` rather than run the model. The
+roadmap item to widen them is at the front of B51's list.
+
+The tiny test model moved into `corvid_models::testing`, behind the
+`onnx` feature, so the crate's tests and the runtime's use one builder.
+The CI `local-models` job runs the runtime's model tests with the
+feature on.
+
+Proof: `crates/corvid-runtime/tests/model_calls.rs` covers the traced
+identity and latency, replay without building the model, a changed input
+and a changed file diverging, and a refused input. `corvid-models` tests
+the trace form of every element type.
 
 ### `corvid-models`: ONNX model files read and run in-process (B51 N1, first part)
 
