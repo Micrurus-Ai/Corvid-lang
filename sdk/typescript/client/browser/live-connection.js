@@ -1,8 +1,8 @@
+import { LiveActionCalls, liveActionsProtocol, pageLive } from "./live-actions.js";
 import { CorvidError } from "./errors.js";
 import { LiveRows } from "./live-rows.js";
 // Independently loaded generated clients and Corvid views on the same page
 // subscribe under the same browser session. Other origins stay isolated.
-const pageLive = Symbol.for("corvid.live.v1.page");
 export function connectionForPage(baseUrl) {
     if (typeof window === "undefined" || new URL(baseUrl || ".", location.href).origin !== location.origin) {
         return new LiveConnection(baseUrl);
@@ -13,6 +13,13 @@ export function connectionForPage(baseUrl) {
 /** The RT-3 session shared by subscriptions on one browser client. */
 export class LiveConnection {
     subscriptions = new Map();
+    actions = new LiveActionCalls();
+    callIfOpen(action, input) {
+        const socket = this.socket;
+        if (socket?.readyState === WebSocket.OPEN && socket.protocol === liveActionsProtocol) {
+            return this.actions.send(socket, action, input);
+        }
+    }
     url;
     socket;
     retry;
@@ -65,7 +72,7 @@ export class LiveConnection {
         this.socket.send(JSON.stringify({ type: "subscribe", id, path: sub.path }));
     }
     closeIfIdle() {
-        if (this.subscriptions.size)
+        if (this.subscriptions.size || this.actions.pending)
             return;
         clearTimeout(this.retry);
         this.retry = undefined;
@@ -74,7 +81,7 @@ export class LiveConnection {
         socket?.close(1000);
     }
     connect() {
-        const socket = new WebSocket(this.url, "corvid.live.v1");
+        const socket = new WebSocket(this.url, [liveActionsProtocol, "corvid.live.v1"]);
         this.socket = socket;
         socket.onopen = () => {
             if (this.socket !== socket)
@@ -88,6 +95,11 @@ export class LiveConnection {
             let notify;
             try {
                 const frame = JSON.parse(event.data);
+                if (frame?.type === "action_result") {
+                    this.actions.receive(frame);
+                    this.closeIfIdle();
+                    return;
+                }
                 if (typeof frame?.id !== "string")
                     throw new Error("Missing live subscription id");
                 const sub = this.subscriptions.get(frame.id);
@@ -108,6 +120,7 @@ export class LiveConnection {
                 }
             }
             catch (error) {
+                this.actions.disconnect();
                 this.socket = undefined;
                 // Browser scripts may send 1000 or application close codes only.
                 socket.close(4002, "Invalid live delivery");
@@ -119,6 +132,7 @@ export class LiveConnection {
         socket.onclose = event => {
             if (this.socket !== socket)
                 return;
+            this.actions.disconnect();
             this.socket = undefined;
             if (event.code === 1008 || event.code === 1002) {
                 this.failAll(event.code === 1008

@@ -1,3 +1,4 @@
+import { callOnLivePage } from "./live-actions.js";
 import { csrfToken, withCsrf } from "./csrf.js";
 
 // Remember the actual submit button, which can override a form's destination.
@@ -33,13 +34,25 @@ document.addEventListener("submit", event => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
     const region = form.closest("[data-corvid-form-region]");
-    if (!region) return;
+    if (!region && !form.hasAttribute("data-corvid-action")) return;
     const button = event.submitter;
     const method = button?.hasAttribute("formmethod") ? button.formMethod : form.method;
     const destination = new URL(button?.hasAttribute("formaction") ? button.formAction : form.action);
     if (method.toLowerCase() !== "post" || destination.origin !== location.origin) return;
     if (form.hasAttribute("data-corvid-action") &&
         destination.pathname !== "/actions/" + encodeURIComponent(form.dataset.corvidAction)) return;
+    if (!region) {
+        if (event.agentInvoked || !liveFormActions.has(form.dataset.corvidAction) ||
+            (button?.formTarget || form.target || "_self") !== "_self") return;
+        const body = new URLSearchParams(new FormData(form, button ?? undefined));
+        if (pending.has(form)) { event.preventDefault(); return; }
+        const reply = callOnLivePage(location.origin, form.dataset.corvidAction, { form: body.toString() });
+        if (!reply) return;
+        event.preventDefault();
+        pending.add(form);
+        showLiveReceipt(form, reply).finally(() => pending.delete(form));
+        return;
+    }
     const status = region.querySelector("[data-corvid-form-status]");
     const output = region.querySelector("[data-corvid-form-result]");
     if (!status || (!output && !region.hasAttribute("data-corvid-form-refresh"))) return;
@@ -48,6 +61,26 @@ document.addEventListener("submit", event => {
     if (event.agentInvoked) event.respondWith(response);
 });
 
+// A plain, generated action form stays on the live page and announces its receipt.
+async function showLiveReceipt(form, reply) {
+    let status = form.querySelector("[data-live-action-status]");
+    if (!status) {
+        status = document.createElement("output");
+        status.dataset.liveActionStatus = "";
+        status.setAttribute("role", "status");
+        form.append(status);
+    }
+    status.textContent = "Submitting action...";
+    try {
+        const response = await reply;
+        const value = await response.json();
+        status.textContent = response.corvidFormError ?? (response.status === 202 ? "Waiting for approval: " + value.approval_id :
+            response.ok ? "Action completed." : value?.detail || "Action refused.");
+    } catch (error) {
+        status.textContent = error?.name === "ActionOutcomeUnknown" ? error.message : "Could not read the action reply.";
+    }
+}
+
 async function submit(form, button, destination, region, status, output, agentInvoked) {
     if (pending.has(form)) return "Submission already in progress.";
     pending.add(form);
@@ -55,11 +88,18 @@ async function submit(form, button, destination, region, status, output, agentIn
     try {
         const body = new URLSearchParams(new FormData(form, button ?? undefined));
         if (disable) button.disabled = true;
-        status.textContent = "Working?";
-        const response = await fetch(destination, {
+        status.textContent = "Submitting action...";
+        const action = form.dataset.corvidAction;
+        const call = liveFormActions.has(action) && !agentInvoked && form.hasAttribute("data-corvid-receipt-field")
+            ? callOnLivePage(location.origin, action, { form: body.toString() }) : undefined;
+        const response = await (call ?? fetch(destination, {
             method: "POST", mode: "same-origin", redirect: "error", body,
             headers: withCsrf("POST", {})
-        });
+        }));
+        if (response.corvidFormError !== undefined) {
+            status.textContent = response.corvidFormError;
+            return status.textContent;
+        }
         if (!response.ok) {
             status.textContent = response.status === 403 ? "Permission denied. Check your access." :
                 response.status === 401 ? "Sign in to continue." : "Request failed. Try again.";
@@ -88,8 +128,9 @@ async function submit(form, button, destination, region, status, output, agentIn
         target.replaceChildren(...(page.querySelector("main") ?? page.body).childNodes);
         if (!agentInvoked) status.textContent = "";
         return target.textContent.trim();
-    } catch {
-        status.textContent = "Request interrupted. Retry this form.";
+    } catch (error) {
+        status.textContent = error?.name === "ActionOutcomeUnknown"
+            ? error.message : "Request interrupted. Check the current state before retrying.";
         return status.textContent;
     } finally {
         pending.delete(form);

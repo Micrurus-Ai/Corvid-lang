@@ -1,5 +1,7 @@
 # Corvid — Build Roadmap
 
+- [x] RT-5. Verified Corvid and generated TypeScript action calls over an authenticated live WebSocket, including approval, refused calls and a lost reply with no repeated mutation. [Design and acceptance](docs/proposals/live-action-dispatch.md)
+
 - [x] Generate typed ordinary HTTP routes and uploads from the application contract, including raw bytes, cursor pages, HTML and streamed replies. [Calling HTTP routes](sdk/typescript/README.md#calling-http-routes)
 
 

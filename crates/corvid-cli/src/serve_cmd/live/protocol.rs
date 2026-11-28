@@ -5,6 +5,7 @@ use serde_json::Value;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub(super) enum Request {
+    Call { call: u64, action: String, input: super::actions::Input, csrf: Option<String> },
     Subscribe { id: String, path: String },
     Unsubscribe { id: String },
 }
@@ -13,6 +14,7 @@ impl Request {
     pub(super) fn parse(text: &str) -> Option<Self> {
         let request = serde_json::from_str(text).ok()?;
         let id = match &request {
+            Self::Call { call, .. } => return (*call > 0).then_some(request),
             Self::Subscribe { id, path } => {
                 if !path.starts_with('/')
                     || path.starts_with("//")

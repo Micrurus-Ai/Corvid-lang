@@ -49,7 +49,7 @@ def build(cli, root, tsc):
             raise RuntimeError(f"Embedded SDK asset differs from tsc output: {packaged.name}")
 
 
-def exercise(page, context, url, headers, root):
+def prepare_browser(page, context, url, headers, root):
     cookies = SimpleCookie(headers["Cookie"])
     context.add_cookies([{"url": url, "name": k, "value": v.value,
                           "httpOnly": k == "corvid_session"} for k, v in cookies.items()])
@@ -60,9 +60,26 @@ def exercise(page, context, url, headers, root):
         content_type="application/javascript"))
     page.add_init_script("""window.sockets = [];
         window.WebSocket = class extends WebSocket {
-            constructor(...args) { super(...args); sockets.push(this); }
+            constructor(...args) {
+                super(...args);
+                sockets.push(this);
+                this.addEventListener("message", event => {
+                    const frame = JSON.parse(event.data);
+                    (this.received ??= []).push(frame);
+                    if (window.dropNextReply && frame.type === "action_result") {
+                        window.dropNextReply = false;
+                        event.stopImmediatePropagation();
+                        this.close(4001, "Dropped action reply");
+                    }
+                });
+            }
             send(data) { (this.frames ??= []).push(JSON.parse(data)); super.send(data); }
         };""")
+
+
+
+def exercise(page, context, url, headers, root):
+    prepare_browser(page, context, url, headers, root)
 
     def write(card, title, board=7):
         request = Request(f"{url}/boards/{board}/cards/{card}/{title}", data=b"", headers=headers)
@@ -168,6 +185,8 @@ def main():
         context = browser.new_context()
         stack.callback(context.close)
         exercise(context.new_page(), context, url, headers, root)
+        from live_action_browser_check import exercise_actions
+        exercise_actions(browser, prepare_browser, url, auth, secret, root)
         print("Generated client received the offline commit and live edit, retained row identity and closed.")
 
 

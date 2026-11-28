@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Shared actions on the live connection
+
+A page with a negotiated live connection can submit a checked form or call a generated action through its existing socket. Both paths use the HTTP action handler for current authority, body decoding, approval, execution, tracing and public reply formatting. A lost reply leaves an unknown outcome and cannot trigger a second write. Native and live forms also use the same public error text when an action returns a typed error. Two signed-in Edge sessions checked form and SDK calls, approval, CSRF, authorization and reconnect.
+
 ### 2026-11-28 ? Generated HTTP route calls
 
 Generated ordinary and multipart HTTP route calls reuse the application contract and the existing typed stream transport. Direct raw bytes and HTML keep their HTTP representations, and signed webhooks stay out of the browser API. Regression coverage includes a real served request for each representation. Added rejection of path values that browser URL normalization would redirect. A Node multipart sender can lose the connection while a server refuses an upload early. Generated callers now reject files outside the source-declared MIME and size limits before dispatch. The server still enforces both limits. TypeScript and OpenAPI now use the SDK type parser for nested generics. Arrays preserve nullable elements, and maps with non-string keys preserve their typed key/value pairs.

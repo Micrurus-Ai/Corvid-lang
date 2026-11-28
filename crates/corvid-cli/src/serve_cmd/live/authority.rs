@@ -55,11 +55,10 @@ impl Authority {
         }
     }
 
-    pub(super) fn enqueue(&self, send: impl FnOnce() -> Result<(), u16>) -> Result<(), u16> {
+    pub(super) fn enqueue_if_current(&self, send: impl FnOnce() -> Result<(), u16>) -> Result<bool, u16> {
         self.observed
             .while_current(send)
             .map_err(|_| 1011u16)?
-            .transpose()?;
-        Ok(())
+            .transpose().map(|sent| sent.is_some())
     }
 }

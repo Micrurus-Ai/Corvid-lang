@@ -11,6 +11,7 @@ const IDLE: Duration = Duration::from_secs(30);
 
 enum Outgoing {
     Rows(String),
+    Action(String),
     Forbidden(String),
     Control(Message),
 }
@@ -30,9 +31,9 @@ impl Page {
     fn request(
         &mut self,
         source: &mut dyn AuthorizedSource,
-        text: &str,
+        request: Request,
     ) -> Result<Option<Outgoing>, u16> {
-        match Request::parse(text).ok_or(1002u16)? {
+        match request {
             Request::Subscribe { id, path } if !self.paths.contains_key(&id) => {
                 self.paths.insert(id.clone(), path);
                 self.open(source, &id)
@@ -122,6 +123,8 @@ where
     S: Sink<Message> + Stream<Item = Result<Message, E>> + Unpin,
 {
     let mut page = Page::default();
+    let mut calls = futures::stream::FuturesUnordered::new();
+    let mut last_call = 0;
     let mut refresh = Vec::new();
     let mut heartbeat = Heartbeat {
         deadline: Instant::now() + IDLE,
@@ -129,6 +132,8 @@ where
     };
     loop {
         if session.status.refresh()? {
+            // Replies from an earlier authority revision may contain protected data.
+            if !calls.is_empty() { return Err(1008); }
             // Release every old filter and its pending data before rechecking any path.
             page.streams.clear();
             refresh = page.paths.keys().rev().cloned().collect();
@@ -145,8 +150,20 @@ where
                 message = socket.next() => {
                     heartbeat.activity(Instant::now());
                     match message {
-                        Some(Ok(Message::Text(text))) =>
-                            page.request(session.source.as_mut(), &text)?,
+                        Some(Ok(Message::Text(text))) => match Request::parse(&text).ok_or(1002u16)? {
+                            Request::Call { call, action, input, csrf } => {
+                                let dispatch = session.actions.as_ref().ok_or(1002u16)?;
+                                if call <= last_call { return Err(1002); }
+                                last_call = call;
+                                if calls.len() >= super::actions::MAX_IN_FLIGHT {
+                                    Some(Outgoing::Action(super::actions::busy(call)))
+                                } else {
+                                    calls.push(dispatch.start(call, action, input, csrf));
+                                    None
+                                }
+                            }
+                            request => page.request(session.source.as_mut(), request)?,
+                        },
                         Some(Ok(Message::Pong(payload))) => {
                             if payload.is_empty() {
                                 heartbeat.waiting_for_pong = false;
@@ -164,6 +181,7 @@ where
                         Some(Err(_)) | Some(Ok(Message::Binary(_))) => return Err(1002),
                     }
                 }
+                Some(reply) = calls.next(), if !calls.is_empty() => Some(Outgoing::Action(reply?)),
                 Some((id, result)) = page.streams.next(), if !page.streams.is_empty() => {
                     Some(page.reply(&id, result)?)
                 }
@@ -177,9 +195,10 @@ where
                 .await
                 .map_err(|_| 1002u16)?
                 .map_err(|_| 1011u16)?;
-            session.status.enqueue(|| {
+            let action = matches!(outgoing, Outgoing::Action(_));
+            let sent = session.status.enqueue_if_current(|| {
                 let message = match outgoing {
-                    Outgoing::Rows(text) => Message::Text(text),
+                    Outgoing::Rows(text) | Outgoing::Action(text) => Message::Text(text),
                     Outgoing::Control(message) => message,
                     Outgoing::Forbidden(id) => {
                         page.remove(&id);
@@ -188,6 +207,7 @@ where
                 };
                 Sink::start_send(std::pin::Pin::new(&mut *socket), message).map_err(|_| 1011u16)
             })?;
+            if action && !sent { return Err(1008); }
             tokio::time::timeout_at(heartbeat.deadline, socket.flush())
                 .await
                 .map_err(|_| 1002u16)?

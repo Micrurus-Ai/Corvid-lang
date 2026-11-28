@@ -62,7 +62,7 @@ async fn run_action(
     headers: axum::http::HeaderMap,
     body: Bytes,
 ) -> Response {
-    let answer = answer_action(&state, &endpoint, &headers, &body).await;
+    let answer = answer_action(&state, &endpoint, &headers, &body, "http").await;
     // A form a person submitted from a page gets a page back (B10-2b-5):
     // `303` to that page on success, or a page naming the refusal.
     if super::browser_form::wants_page(&headers) {
@@ -72,11 +72,12 @@ async fn run_action(
     answer
 }
 
-async fn answer_action(
+pub(super) async fn answer_action(
     state: &Arc<ServeState>,
     endpoint: &ActionEndpoint,
     headers: &axum::http::HeaderMap,
     body: &Bytes,
+    surface: &str,
 ) -> Response {
     // B11-3: an assistant presenting a person's grant. The call runs only
     // where the grant, the source and the person all agree: the grant
@@ -133,7 +134,7 @@ async fn answer_action(
         Ok(inputs) => inputs,
         Err(refused) => return refused,
     };
-    execute(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": "http" })).await
+    execute(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface })).await
 }
 
 /// Run an action with its decoded inputs, the same way for every surface:

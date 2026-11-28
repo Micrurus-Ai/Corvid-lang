@@ -6,13 +6,14 @@
 // and serving one would open an agent no source declared callable.
 //
 // One `CorvidClient` instance is shared by all generated methods. It
-// owns every cross-cutting concern the moat depends on — session
+// owns every cross-cutting concern the moat depends on â€” session
 // cookies, typed errors, the SSE event protocol, and cursor pagination
-// — so the generated per-app code stays a thin, typed veneer over this
+// â€” so the generated per-app code stays a thin, typed veneer over this
 // audited surface. Nothing here is regenerated per app.
 
 import { withCsrf } from "./csrf.js";
 import { CorvidError } from "./errors.js";
+import { callOnLivePage } from "./live-actions.js";
 import { connectionForPage, type LiveConnection, type LiveObserver } from "./live-connection.js";
 import { type RouteEvent, type RouteFailure, type RouteStream } from "./events.js";
 import { type Page, paginate } from "./pagination.js";
@@ -43,11 +44,13 @@ export class CorvidClient {
   private live?: LiveConnection;
   private readonly baseUrl: string;
   private readonly headers: Record<string, string>;
+  private readonly usePageTransport: boolean;
   private readonly doFetch: typeof fetch;
 
   constructor(options: CorvidClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.headers = options.headers ?? {};
+    this.usePageTransport = !options.fetch && Object.keys(this.headers).length === 0;
     this.doFetch = options.fetch ?? fetch.bind(globalThis);
   }
 
@@ -68,12 +71,13 @@ export class CorvidClient {
    * `ApprovalPending`; every other non-2xx answer throws `CorvidError`.
    */
   async action<T>(name: string, input: unknown): Promise<T | ApprovalPending> {
-    const res = await this.doFetch(`${this.baseUrl}/actions/${encodeURIComponent(name)}`, {
+    const call = this.usePageTransport ? callOnLivePage(this.baseUrl, name, { json: input ?? {} }) : undefined;
+    const res = await (call ?? this.doFetch(`${this.baseUrl}/actions/${encodeURIComponent(name)}`, {
       method: "POST",
       credentials: "include",
       headers: withCsrf("POST", { "content-type": "application/json", ...this.headers }),
       body: JSON.stringify(input ?? {}),
-    });
+    }));
     if (res.status === 202) return pendingApproval(res);
     return this.parse<T>(res);
   }

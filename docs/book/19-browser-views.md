@@ -1225,3 +1225,16 @@ For a list of 10,000 storage bins, give each row a fixed height of 32 CSS pixels
 Use Tab to enter the list or table, Page Down to advance one viewport, End to visit the last bin, and Enter to inspect its stock. Back returns to the saved row and offset. The Receive shipment button subscribes to a loopback event stream which appends 32 bins. [Browser adapter](../../examples/windowed_inventory/inventory.js)
 
 Run `python scripts/verify_windowed_inventory.py --cli target/debug/corvid.exe --prepare-only` to build the model, compare it against TypeScript and check the HTTP fixture. The full check uses Node 22.13 or later, Python with Playwright and psutil, installed Firefox and WebKit builds matching Playwright and a Chromium browser. Replace `--prepare-only` with `--channel msedge` for hosted Windows. [Protocol and budgets](../proposals/frontend-windowed-collections.md#measurement-protocol)
+
+
+## Submit an action from a live page
+
+A form made with `form_for(rename_card, change, "Rename card")` and a generated
+TypeScript call such as `await api.rename_card(change)` can share the socket
+that supplies the page's live list. Both use the action's declared input and
+the signed-in caller's current permissions. Other users see its committed
+changes through their subscriptions. Without a compatible live connection the
+page still calls the ordinary action endpoint. A stream keeps its stream
+endpoint. A lost reply is an unknown outcome: refresh the live state before
+deciding to submit again. The generated client rejects that call with
+`ActionOutcomeUnknown`.

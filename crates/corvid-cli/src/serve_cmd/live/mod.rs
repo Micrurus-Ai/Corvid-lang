@@ -1,4 +1,5 @@
 //! Browser socket upgrade and the integration point for RT-1 and RT-2.
+mod actions;
 mod authority;
 mod connection;
 mod feed;
@@ -24,11 +25,13 @@ use protocol::Row;
 use std::sync::Arc;
 
 pub(super) const PATH: &str = "/.well-known/corvid/live";
+const ACTION_PROTOCOL: &str = "corvid.live.v2";
 const PROTOCOL: &str = "corvid.live.v1";
 
 pub(super) struct Session {
     source: Box<dyn AuthorizedSource>,
     status: authority::Authority,
+    actions: Option<actions::Dispatcher>,
 }
 
 /// Each open (including re-open after a role change) resolves a declared path,
@@ -71,19 +74,29 @@ pub(super) async fn upgrade(
     if !same_origin(&headers, base) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !single_header(&headers, "sec-websocket-protocol")
-        .is_some_and(|v| v.split(',').any(|v| v.trim() == PROTOCOL))
-    {
+    let offered = single_header(&headers, "sec-websocket-protocol").unwrap_or("");
+    let protocol = [ACTION_PROTOCOL, PROTOCOL].into_iter()
+        .find(|supported| offered.split(',').any(|v| v.trim() == *supported));
+    let Some(protocol) = protocol else {
         return StatusCode::BAD_REQUEST.into_response();
+    };
+    if protocol == ACTION_PROTOCOL && headers.contains_key("authorization") {
+        return StatusCode::FORBIDDEN.into_response();
     }
     if state.live_routes.is_empty() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    match source::connect(state.clone(), headers) {
+    match source::connect(state.clone(), headers, protocol == ACTION_PROTOCOL) {
         Ok(session) => {
             let shutdown = state.live_shutdown.subscribe();
+            // Bound incoming envelopes before JSON decoding or action dispatch.
+            let ws = if protocol == ACTION_PROTOCOL {
+                ws.max_message_size(4 * 1024 * 1024).max_frame_size(4 * 1024 * 1024)
+            } else {
+                ws
+            };
             ws.write_buffer_size(0)
-                .protocols([PROTOCOL])
+                .protocols([protocol])
                 .on_upgrade(move |socket| connection::run(socket, session, shutdown))
         }
         Err(status) => status.into_response(),
