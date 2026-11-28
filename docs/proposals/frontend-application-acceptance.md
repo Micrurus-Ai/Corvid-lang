@@ -1,5 +1,30 @@
 # F18 application trials
 
+## Acceptance report, 2026-11-28
+
+**Outcome: three automated application trials passed. The independent component trial is awaiting a participant report.** The integrated Windows and Edge run exercised all three applications against revision `58c9f033`. [Integrated run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46050207374)
+
+| Application | What the user could do |
+| --- | --- |
+| Storefront | Open an empty or 1,000-entry catalog, recover from an invalid checkout quantity, and submit a valid order. |
+| Sketchbook | Finish a 6,144-cell drawing offline, reload the page, reconnect, and synchronize the drawing. |
+| Collaborative board | Open a 1,000-card board in order. After disconnecting, receive a missed edit and the next live edit while keeping focus and the selection in an unaffected row. |
+
+The independent trial asks a different question. Can a developer choose and build a new component using only the public guide and CLI? As of this review, PR #44 contained no participant submission. Component source, commands, time to first useful result, and documentation obstacles therefore remain unmeasured for that trial. The separate Rust workspace check also reported failures in the stacked Git fixture and native shadow replay test. [Acceptance PR](https://github.com/Micrurus-Ai/Corvid-lang/pull/44) ? [Workspace check](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46051798176/job/140684671858)
+
+### Participant submission
+
+A developer can complete this short record after following the trial instructions below. A blocked attempt is worth reporting.
+
+| Field | What to record |
+| --- | --- |
+| Participant and prior involvement | Who performed the trial and any involvement in the feature, examples, or docs |
+| Component and source | What you chose to build, its domain type and operation, and a source link or attachment |
+| Setup and references | CLI version, platform, and public guide pages you used |
+| Commands and outcome | Commands you actually ran, what you expected, and what happened |
+| First useful result | What you first got working and elapsed time, or the last command and error if blocked |
+| Help and obstacles | Any assistance received, unclear instructions, or remaining blockers |
+
 Use the existing storefront and sketchbook as ordinary project inputs. A shopper
 who enters zero for both products should see an empty-cart message and a link
 back to the cart. The existing quantity refinements also define the largest
