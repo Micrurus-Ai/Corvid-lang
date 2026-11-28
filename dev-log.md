@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### 2026-11-28 ? Project-board actions
+
+A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](examples/project_board/README.md)
+
 ### Frontend application acceptance closed
 
 On 2026-11-28 the owner accepted the three automated application trials and waived the independent component trial. No independent participant report was received.

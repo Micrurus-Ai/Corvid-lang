@@ -25,10 +25,11 @@ type MoveCard:
     card: Int
     to: Column
     position: Int where between(0, 500)
+    revision: Int
 
 action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permission("board.edit"):
     return match Card.get(move.card):
-        Some(card) -> Card.save(Card { column: move.to, position: move.position, ..card })
+        Some(card) -> Card.save(Card { column: move.to, position: move.position, revision: move.revision, ..card })
         None -> Err(Deleted)
 ```
 
@@ -42,7 +43,7 @@ action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permis
 | HTTP | One endpoint, `POST /actions/move_card`. A form body or a JSON body decode into `MoveCard`; the response is the typed result as JSON, or the page's HTML when the request came from a form. | The `-> html` / `-> json` route pair |
 | UI | `ui.form(move_card)` renders the inputs, with the refinements as browser validation, and `ui.button("Move", move_card, m)` submits a prepared value. The handler is a **name the compiler resolves**, never a string. | `ui.action(label, "handler")` strings, hand-written forms |
 | Assistants | The action is a tool whose input schema is `MoveCard`'s JSON Schema and whose result is `Conflict<Card>` or `Card`, through WebMCP in the page and through an MCP endpoint served by `corvid serve`. Only actions that say so (see [Assistant exposure](#assistant-exposure)). | `toolname=` HTML and the reading list's hand-written script |
-| CLI | `corvid act move_card --card 3 --to Done --position 0`, checked against the same type. | A separate `read_page_cli.cor` |
+| CLI | `corvid act move_card --card 3 --to Done --position 0 --revision 1`, checked against the same type. | A separate `read_page_cli.cor` |
 | Workers | `corvid jobs enqueue --task move_card --payload '{...}'` decodes into the same type. | — |
 | Contract | `corvid contract app` lists each action with its input, result, permission and exposure, so a change shows up as a contract diff. | Agents listed without permission or exposure |
 
@@ -110,7 +111,7 @@ Building item 2 found three things the agreed text did not settle. This amendmen
 
 ```corvid
 fn board_page(card: Card) -> String:
-    move = View(form_for(move_card, MoveCard(card.id, Done, 0), "Move"))
+    move = View(form_for(move_card, MoveCard(card.id, Done, 0, card.revision), "Move"))
     archive = View(button_for(archive_card, card.id, "Archive"))
     return ui.page("Board", [move, archive])
 ```
@@ -157,7 +158,7 @@ What frontend development owns here: the page script's CSRF fill, the fetch subm
 - [x] B10-4b. Workers: `jobs enqueue --task <action>` checks the payload against the action's input type at enqueue time, and `jobs run` runs the action through the same path, traced as `surface: "worker"`. A signed-in action needs the enqueuing person's authority carried with the job, which is B11's on-behalf-of authority. Built 2026-11-27, for actions that require no one: `jobs enqueue --source` checks the payload with `action_calls::decode_json_input`, and a worker checks it again and runs the action. A signed-in action is refused by name until B11-5. Found and closed on the way: the plain job executor would run an action's body as an agent from a positional payload, which could carry a forged `Caller`; it now refuses an action's body.
 - [x] B10-5a. Cross-tier change report: `corvid contract app --diff BASE` reports each action change as breaking, additive or a note, with every outside surface it reaches, and exits 1 on a breaking change. A test renames an input and checks each reported caller. Built 2026-11-26.
 - [x] B10-5b reading list. The signed-in form and scoped assistant submit `apply_reviewed_titles`. The worker and local counter call `read_page`. The shared browser handler owns submission and receipt delivery.
-- [ ] B10-5b project board. Move the board's `move_card` interaction to the shared action.
+- [x] B10-5b project board. The [runnable board](../../examples/project_board/README.md) shares typed reads and revision-checked moves between its forms and authorized assistants.
 
 ## Non-scope
 
