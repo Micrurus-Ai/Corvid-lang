@@ -244,7 +244,24 @@ pub struct IrRoute {
     /// from the AST so `corvid serve` can enforce it before the handler
     /// runs. `None` = a public route.
     pub policy: Option<IrRoutePolicy>,
+    /// The route's `verified <scheme>(...)` clause (verified webhooks,
+    /// B16): `corvid serve` checks the provider's signature over the raw
+    /// body before decoding it or running the handler.
+    pub verified: Option<IrWebhookVerification>,
     pub span: Span,
+}
+
+/// A verified route's clause, as the server needs it. The checker has
+/// already refused an unknown scheme or an unusable window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IrWebhookVerification {
+    /// The signing scheme (`stripe`).
+    pub scheme: String,
+    /// The name the signing secret is read by at startup.
+    pub secret: String,
+    /// How old a signed request may be, in seconds; `None` for a scheme
+    /// that signs no time, whose source wrote `replays: accepted`.
+    pub window_secs: Option<u64>,
 }
 
 /// A route's `requires authenticated|role|permission` clause, lowered
@@ -746,6 +763,22 @@ pub enum IrEvalAssert {
     },
 }
 
+impl IrEvalAssert {
+    /// Where the assertion is written.
+    pub fn span(&self) -> Span {
+        match self {
+            IrEvalAssert::Value { span, .. }
+            | IrEvalAssert::Snapshot { span, .. }
+            | IrEvalAssert::Called { span, .. }
+            | IrEvalAssert::Approved { span, .. }
+            | IrEvalAssert::Cost { span, .. }
+            | IrEvalAssert::Similar { span, .. }
+            | IrEvalAssert::Judged { span, .. }
+            | IrEvalAssert::Ordering { span, .. } => *span,
+        }
+    }
+}
+
 /// Callee-side ABI for a refcounted parameter. Non-refcounted params
 /// (Int, Float, Bool) have no RC ABI decision — this enum describes
 /// them as `Owned` trivially (no retain/release either way).
@@ -770,6 +803,8 @@ pub struct IrParam {
     pub name: String,
     pub local_id: LocalId,
     pub ty: Type,
+    /// The parameter's `where` refinement, checked when a call starts.
+    pub refinement: Option<corvid_ast::Refinement>,
     pub span: Span,
 }
 
@@ -968,6 +1003,30 @@ pub enum IrPattern {
     },
 }
 
+impl IrPattern {
+    /// Every local this pattern binds, nested patterns included.
+    pub fn bound_locals(&self, out: &mut Vec<LocalId>) {
+        match self {
+            IrPattern::Wildcard | IrPattern::Literal(_) | IrPattern::None_ => {}
+            IrPattern::Bind { local_id, .. } => out.push(*local_id),
+            IrPattern::At { local_id, inner, .. } => {
+                out.push(*local_id);
+                inner.bound_locals(out);
+            }
+            IrPattern::Variant { args, .. } => args.iter().for_each(|arg| arg.bound_locals(out)),
+            IrPattern::Some_(inner) | IrPattern::Ok_(inner) | IrPattern::Err_(inner) => inner.bound_locals(out),
+            IrPattern::Record { fields } => fields.iter().for_each(|(_, field)| field.bound_locals(out)),
+        }
+    }
+
+    /// Whether this pattern binds `local_id`.
+    pub fn binds(&self, local_id: LocalId) -> bool {
+        let mut bound = Vec::new();
+        self.bound_locals(&mut bound);
+        bound.contains(&local_id)
+    }
+}
+
 /// One segment of a place-assignment path (slice 45b).
 #[derive(Debug, Clone)]
 pub enum IrPathSeg {
@@ -975,6 +1034,33 @@ pub enum IrPathSeg {
     Field(String),
     /// `[index]` on a list value; the index expression is lowered IR.
     Index(IrExpr),
+}
+
+/// The parts of native outage unwinding (recoverable failures TE-3).
+/// See `docs/proposals/native-recoverable-failures.md`.
+#[derive(Debug, Clone)]
+pub enum IrOutage {
+    /// A call that can fail, whose caller tests the pending slot right
+    /// after it. Means exactly `inner`.
+    Checked(Box<IrExpr>),
+    /// `Bool`: an outage is unwinding.
+    Pending,
+    /// `Bool`, always `true`: a `try` took the outage, which is forgotten.
+    Clear,
+    /// The value an unwinding function returns, or a `try` starts from:
+    /// zero bits of the expression's type, which nothing reads.
+    Unwind,
+    /// `Nothing`: start a `try ... timeout` attempt that must finish
+    /// within this many milliseconds (TE-3e).
+    DeadlineBegin(u64),
+    /// `Nothing`: end the innermost attempt's deadline.
+    DeadlineEnd,
+    /// `Int`: how many deadlines are active, read when a `try` starts.
+    DeadlineDepth,
+    /// `Bool`: an outage is unwinding that the `try` which read this
+    /// depth at its start may catch: any outage but a timeout of a
+    /// deadline set outside that `try`.
+    PendingFor(Box<IrExpr>),
 }
 
 #[derive(Debug, Clone)]
@@ -1162,6 +1248,11 @@ pub enum IrExprKind {
         inner: Box<IrExpr>,
     },
 
+    /// How native code unwinds an outage (recoverable failures TE-3).
+    /// Only native lowering's expansion pass builds these, after the
+    /// front end, so the checker and the interpreter never see one.
+    Outage(IrOutage),
+
     /// `replay <trace>: when <pat> -> <body> else <body>` — the
     /// language-level replay primitive. Runtime semantics
     /// (21-inv-E-runtime): load the trace referenced by `trace`,
@@ -1340,6 +1431,10 @@ pub struct IrDatabase {
     pub tls: Option<String>,
     /// The `connections:` setting, for a networked engine.
     pub connections: Option<u32>,
+    /// The secret naming the database's data key, from `encryption:
+    /// key(secret("NAME"))` (encryption at rest K2). Its `Secret` columns
+    /// are sealed with it.
+    pub encryption_key_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

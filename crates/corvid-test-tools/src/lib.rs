@@ -126,6 +126,33 @@ async fn greet_string(name: String) -> String {
     format!("hi {name}")
 }
 
+/// Fails with a message when `name` is empty, as a tool whose service
+/// is down does: the `Err` reaches Corvid as a failed call, an outage.
+/// Takes a secret as a `Secret`, which wipes its text on drop, and
+/// answers only its length: the tool reads the text without holding a
+/// plain copy.
+#[tool("secret_length")]
+async fn secret_length(key: corvid_runtime::corvid_crypto::Secret) -> i64 {
+    key.expose_text().map(|text| text.chars().count() as i64).unwrap_or(-1)
+}
+
+/// Answers `ms` after waiting `ms` milliseconds: a call slow enough for
+/// a `try ... timeout` to cut off.
+#[tool("slow_answer")]
+async fn slow_answer(ms: i64) -> i64 {
+    tokio::time::sleep(std::time::Duration::from_millis(ms.max(0) as u64)).await;
+    ms
+}
+
+#[tool("lookup_or_fail")]
+async fn lookup_or_fail(name: String) -> Result<i64, String> {
+    if name.is_empty() {
+        Err("the lookup service is down".to_string())
+    } else {
+        Ok(name.chars().count() as i64)
+    }
+}
+
 #[tool("string_len")]
 async fn string_len(s: String) -> i64 {
     s.chars().count() as i64

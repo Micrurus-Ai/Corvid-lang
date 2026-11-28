@@ -739,6 +739,35 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare trace_run_started: {e}"), Span::new(0, 0))
         })?;
 
+    // Native outage unwinding (recoverable failures TE-3): the pending
+    // slot's test, clear and stop, and the switch that turns holding on.
+    let outage_fn = |module: &mut ObjectModule, symbol: &str, returns: bool| {
+        let mut sig = module.make_signature();
+        if returns {
+            sig.returns.push(AbiParam::new(I64));
+        }
+        module
+            .declare_function(symbol, Linkage::Import, &sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {symbol}: {e}"), Span::new(0, 0)))
+    };
+    let outage_pending_id = outage_fn(module, "corvid_outage_pending", true)?;
+    let outage_clear_id = outage_fn(module, "corvid_outage_clear", false)?;
+    let outage_stop_if_pending_id = outage_fn(module, "corvid_outage_stop_if_pending", false)?;
+    let outage_catching_id = outage_fn(module, "corvid_outage_catching", false)?;
+    let deadline_end_id = outage_fn(module, "corvid_deadline_end", false)?;
+    let deadline_depth_id = outage_fn(module, "corvid_deadline_depth", true)?;
+    let mut pending_for_sig = module.make_signature();
+    pending_for_sig.params.push(AbiParam::new(I64));
+    pending_for_sig.returns.push(AbiParam::new(I64));
+    let outage_pending_for_id = module
+        .declare_function("corvid_outage_pending_for", Linkage::Import, &pending_for_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_outage_pending_for: {e}"), Span::new(0, 0)))?;
+    let mut deadline_begin_sig = module.make_signature();
+    deadline_begin_sig.params.push(AbiParam::new(I64));
+    let deadline_begin_id = module
+        .declare_function("corvid_deadline_begin", Linkage::Import, &deadline_begin_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_deadline_begin: {e}"), Span::new(0, 0)))?;
+
     // A run's result as its public JSON text (one mapping for every type).
     let mut trace_run_completed_sig = module.make_signature();
     trace_run_completed_sig.params.push(AbiParam::new(I64));
@@ -831,6 +860,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         citation_verify_or_panic: citation_verify_or_panic_id,
         trace_run_started: trace_run_started_id,
         trace_run_completed: trace_run_completed_id,
+        outage_pending: outage_pending_id,
+        outage_clear: outage_clear_id,
+        outage_stop_if_pending: outage_stop_if_pending_id,
+        outage_catching: outage_catching_id,
+        deadline_begin: deadline_begin_id,
+        deadline_end: deadline_end_id,
+        deadline_depth: deadline_depth_id,
+        outage_pending_for: outage_pending_for_id,
+        outage_plan: Default::default(),
+        outage_checked: Default::default(),
         literal_counter: std::cell::Cell::new(0),
         // The unified ownership pass is the default. It produces
         // refcount-correct code

@@ -38,6 +38,12 @@ pub enum NotNativeReason {
     /// `--mode mock` on a program with connectors: a mock payload is a
     /// Corvid expression the interpreter evaluates.
     ConnectorMockMode,
+    /// B21: the project answers model calls from its recorded answers,
+    /// which the interpreter serves.
+    RecordedAnswersNotNative,
+    /// This machine cannot build native code at all; the reason is the
+    /// code generator's own (Windows on Arm today).
+    HostNotSupported { reason: String },
     /// The entry agent takes or returns a type the native command line
     /// cannot carry; the reason is the code generator's own.
     EntryBoundary { reason: String },
@@ -59,13 +65,18 @@ pub enum NotNativeReason {
     /// the compositional native `Result<T, E>` subset are the
     /// supported native forms today.
     TaggedUnionRetryNotNative,
-    /// `try ... else` (recoverable failures TE-2) runs on the interpreter
-    /// until native code catches outages (TE-3).
-    TryElseNotNative,
+    /// A `try` native code cannot catch exactly yet (recoverable
+    /// failures TE-3), with the reason from the shared outage plan.
+    TryElseNotNative { reason: String },
     /// An agent takes a `Caller`. The interpreter checks a called
     /// action's `requires` against the actor passed in (B10); native code
     /// does not yet, so it refuses rather than skip the check.
     CallerNotNative { agent: String },
+    /// A `verified` route's handler (verified webhooks, B16). `corvid
+    /// serve` checks the provider's signature before the handler runs;
+    /// a native library hands its handlers to a host that does not, so
+    /// it refuses rather than let a handler run unchecked.
+    VerifiedRouteNotNative { path: String },
     StreamLoweringNotImplemented,
     TestFixtureNotNative {
         name: String,
@@ -110,9 +121,14 @@ impl std::fmt::Display for NotNativeReason {
                 "program imports Python module `{module}` - native Python FFI is not implemented yet"
             ),
             Self::EntryBoundary { reason } => write!(f, "{reason}"),
+            Self::HostNotSupported { reason } => write!(f, "{reason}"),
             Self::ConnectorMockMode => write!(
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
+            ),
+            Self::RecordedAnswersNotNative => write!(
+                f,
+                "the project answers model calls from its recorded answers (`[models] answers = \"recorded\"`), which the interpreter serves for now"
             ),
             Self::RuntimeToolNotNative { name } => write!(
                 f,
@@ -130,9 +146,13 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "`{agent}` takes a `Caller`, whose action policy the interpreter checks on every call; native code does not yet (shared actions B10, on the roadmap)"
             ),
-            Self::TryElseNotNative => write!(
+            Self::VerifiedRouteNotNative { path } => write!(
                 f,
-                "program uses `try ... else`, which runs on the interpreter until native code can catch outages (recoverable failures TE-3, on the roadmap)"
+                "route `{path}` is `verified`: `corvid serve` checks the provider's signature before its handler runs, and a native library's host does not yet, so its handler is not compiled unchecked (verified webhooks, native serving on the roadmap)"
+            ),
+            Self::TryElseNotNative { reason } => write!(
+                f,
+                "a `try` in this program runs on the interpreter: {reason} (recoverable failures TE-3, on the roadmap)"
             ),
             Self::TaggedUnionRetryNotNative => write!(
                 f,
@@ -224,6 +244,9 @@ pub fn native_ability(ir: &IrFile) -> Result<(), NotNativeReason> {
 
 #[derive(Clone, Copy)]
 struct ScanContext<'a> {
+    /// Which `try` forms native code catches exactly; native lowering
+    /// uses the same plan.
+    outages: &'a corvid_codegen_cl::outage_plan::OutagePlan,
     types: &'a [corvid_ir::IrType],
     has_tools_lib: bool,
     connectors: &'a [corvid_ir::IrConnector],
@@ -272,7 +295,12 @@ fn runtime_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'
 }
 
 pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
-    let context = ScanContext { types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools };
+    // The program native lowering compiles: failing `match` arms lifted
+    // into agents of their own, so the outage plan judges the same IR.
+    let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
+    let ir = lifted.as_ref().unwrap_or(ir);
+    let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools };
     if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: module.clone() });
     }
@@ -286,6 +314,14 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
             IrImportSource::Corvid
             | IrImportSource::RemoteCorvid
             | IrImportSource::PackageCorvid => {}
+        }
+    }
+    // A verified route's handler still in the program would be handed to
+    // a host with no signature check. A server build drops route
+    // handlers before this scan, so only a library build reaches this.
+    for route in ir.servers.iter().flat_map(|server| &server.routes) {
+        if route.verified.is_some() && ir.agents.iter().any(|agent| agent.name == route.handler_agent) {
+            return Err(NotNativeReason::VerifiedRouteNotNative { path: route.path.clone() });
         }
     }
     for agent in &ir.agents {
@@ -668,7 +704,23 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             }
         }
         IrExprKind::TrustBoundary { inner } => scan_expr(inner, current_return_ty, context),
-        IrExprKind::TryRetry { fallback: Some(_), .. } => Err(NotNativeReason::TryElseNotNative),
+        // Built only by native lowering, after this check runs.
+        IrExprKind::Outage(_) => Ok(()),
+        IrExprKind::TryRetry { body, fallback, .. } if context.outages.catches_natively(expr) => {
+            scan_expr(body, current_return_ty, context)?;
+            match fallback {
+                Some(fallback) => scan_expr(fallback, current_return_ty, context),
+                None => Ok(()),
+            }
+        }
+        IrExprKind::TryRetry { body, timeout_ms, fallback, .. } if fallback.is_some() || timeout_ms.is_some() => {
+            Err(NotNativeReason::TryElseNotNative {
+                reason: context
+                    .outages
+                    .try_refusal(body)
+                    .unwrap_or_else(|| "it cannot be lowered natively".to_string()),
+            })
+        }
         IrExprKind::TryRetry { body, .. } => {
             scan_expr(body, current_return_ty, context)?;
             if &body.ty == &expr.ty

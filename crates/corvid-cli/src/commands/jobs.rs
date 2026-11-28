@@ -167,7 +167,9 @@ pub(crate) fn cmd_jobs_run(
     let builder = Runtime::builder()
         .io_policy(corvid_driver::load_io_tool_policy(source_path))
         .http_policy(corvid_driver::load_http_egress_policy(source_path));
-    let runtime_handle = Arc::new(corvid_driver::apply_env_llm_wiring(builder).build());
+    // The project's declared choice of answers, read as `corvid run` reads it.
+    let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
+    let runtime_handle = Arc::new(corvid_driver::apply_model_wiring(builder, answers).build());
     // Slice 52h-2: hand the executor the durable queue so a verified
     // provider protocol invoked inside a job persists its intent (and
     // every transition) as that job's checkpoints.
@@ -201,6 +203,7 @@ pub(crate) fn cmd_jobs_run(
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()
         .build()?;
     runtime.block_on(async move {
@@ -263,6 +266,7 @@ pub(crate) fn cmd_jobs_replay(
 
     let base_builder = Runtime::builder().approver(Arc::new(StdinApprover::new()));
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()
         .build()
         .context("failed to build tokio runtime for job replay")?;

@@ -15,7 +15,7 @@ jobs:
   dependency-advisories:
     # The audit is defined once, in dependency-advisories.yml, which also
     # runs it daily on its own.
-    name: cargo audit
+    name: Dependency advisories
     uses: ./.github/workflows/dependency-advisories.yml
 
   workspace-tests:
@@ -172,6 +172,25 @@ jobs:
       # replay-loadable without relying on broader workspace coverage.
       - name: trace replay compatibility (EnsembleVote + adversarial pipeline events)
         run: cargo test -p corvid-repl replay_accepts_routing_trace_events --test replay
+
+  local-models:
+    # Local models (B51) sit behind a cargo feature that repository builds
+    # leave off, so the feature is tested here on every push and pull
+    # request, not only by the release workflow.
+    name: Local models (--features onnx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo test -p corvid-models --features onnx
+        run: cargo test --locked -p corvid-models --features onnx
+
+      # The same crate without the backend refuses a model by name.
+      - name: cargo test -p corvid-models (no backend)
+        run: cargo test --locked -p corvid-models
 
   windows-runtime-record:
     name: Windows runtime record/replay guard

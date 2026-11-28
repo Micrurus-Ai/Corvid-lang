@@ -1,0 +1,15 @@
+# cargo-nextest runs every test in its own process, in parallel. A test that
+# builds into a shared directory runs one at a time. An in-process lock (a
+# `static ...: Mutex<()>`) cannot serialize such a test under nextest,
+# because each test has its own process; it only works under `cargo test`.
+
+[test-groups]
+# Tests that run an inner `cargo build` into the caller's CARGO_TARGET_DIR:
+# two at once can replace each other's built artifact before it is used.
+shared-build-dir = { max-threads = 1 }
+
+[[profile.default.overrides]]
+# build_server: a generated server wrapper. cdylib_catalog: a catalog
+# cdylib. trace_record: native programs it records and replays.
+filter = 'binary(build_server) | binary(cdylib_catalog) | binary(trace_record)'
+test-group = 'shared-build-dir'

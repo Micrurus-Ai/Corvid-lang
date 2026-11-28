@@ -26,8 +26,8 @@ pub enum GenerateCommand {
     /// Scaffold a runnable frontend starter project from the contract.
     /// `--framework react` emits a Vite + React + TypeScript app with
     /// the generated typed client, a configured `CorvidClient`, and an
-    /// `App.tsx` wiring a form/stream per public agent — a STARTING
-    /// POINT you own and modify, not a file that is re-overwritten.
+    /// `App.tsx` wiring a form per declared action, including streaming actions.
+    /// The generated files belong to the project and can be edited.
     Frontend {
         /// Source file. Defaults to `src/main.cor` in a project.
         file: Option<PathBuf>,

@@ -15,7 +15,7 @@
 //! `cli::package`. The 16 remaining enums in this file are
 //! candidates for the same per-group treatment in Tier B.
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 pub use super::abi::AbiCommand;
@@ -88,6 +88,20 @@ pub enum Command {
     },
     /// Type-check a source file or the current project's src/main.cor.
     Check { file: Option<PathBuf> },
+    /// Draw each entry point's steps, branches, loops, tool and prompt
+    /// calls, approvals and worst-case cost from the compiled program, the
+    /// tree `@budget` checks, and list the tools and prompts nothing reaches.
+    Graph {
+        /// Source file. Defaults to the current project's src/main.cor.
+        file: Option<PathBuf>,
+        /// Draw one agent instead of every entry point.
+        #[arg(long)]
+        agent: Option<String>,
+        /// `text` to read, `mermaid` for a pull request or the docs, `json`
+        /// for an assistant, the dev console or a test.
+        #[arg(long, value_enum, default_value_t = GraphFormat::Text)]
+        format: GraphFormat,
+    },
     /// Format Corvid source files. Defaults to project sources and tests.
     Fmt {
         /// Report files that need formatting and leave them untouched.
@@ -173,6 +187,16 @@ pub enum Command {
         /// connector program is a startup refusal.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
+        /// Ask the configured model for this run, even when the project
+        /// answers from its recorded answers (`[models] answers =
+        /// "recorded"` in `corvid.toml`).
+        #[arg(long)]
+        live: bool,
+        /// Keep each model answer this run receives in `answers/`, so
+        /// later runs answer the same question with no key and no cost.
+        /// Taken from the run's trace. Use with `--live`.
+        #[arg(long, requires = "live")]
+        record: bool,
         /// Slice 33Q17a: positional arguments to forward to the
         /// entry agent. Each argument is parsed against the agent's
         /// declared parameter type — `Int` / `Float` / `Bool` /
@@ -315,6 +339,16 @@ pub enum Command {
         /// For `.cor` test files: rewrite existing snapshots when values change.
         #[arg(long)]
         update_snapshots: bool,
+        /// For `.cor` test files: ask a model for each prompt, which costs
+        /// money, instead of answering from the recorded answers in
+        /// `answers/` (record them with `corvid run --live --record`).
+        #[arg(long)]
+        live: bool,
+        /// For `.cor` test files: record the evals' scores as the baseline
+        /// in `.corvid-evals/<file>.json`, which later runs are compared
+        /// with. Commit it with the change that moved the scores.
+        #[arg(long)]
+        update_baseline: bool,
         /// Prod-as-test-suite mode (Phase 21 slice 21-inv-G-cli,
         /// wired live in 21-inv-G-cli-wire). Replay every `.jsonl`
         /// in `<DIR>` against the current code and report any
@@ -1012,4 +1046,12 @@ pub enum McpCommand {
         /// The server name as configured in `[mcp.servers.<name>]`.
         name: String,
     },
+}
+
+/// How `corvid graph` writes the graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum GraphFormat {
+    Text,
+    Mermaid,
+    Json,
 }

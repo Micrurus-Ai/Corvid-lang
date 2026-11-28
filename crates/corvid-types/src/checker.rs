@@ -158,40 +158,12 @@ fn typecheck_with_everything(
     // callee's return type to `Grounded<T>`. The post-passes below
     // (analyze_effects, compute_worst_case_cost, check_grounded_returns)
     // reuse the same registry.
+    let registry = effect_registry_for(file, modules, config);
     let effect_decls: Vec<&corvid_ast::EffectDecl> = file
         .decls
         .iter()
-        .filter_map(|d| {
-            if let Decl::Effect(e) = d {
-                Some(e)
-            } else {
-                None
-            }
-        })
+        .filter_map(|d| if let Decl::Effect(e) = d { Some(e) } else { None })
         .collect();
-    let mut owned_decls: Vec<corvid_ast::EffectDecl> =
-        effect_decls.iter().cloned().cloned().collect();
-    // Slice 45o: imported PUBLIC effects join the registry so
-    // `import "./std/json" use json_egress_read` + `uses
-    // json_egress_read` composes exactly like a locally-declared
-    // effect. Local declarations win on name collisions (they are
-    // pushed after, and `from_decls` is last-wins), matching the
-    // shadowing story everywhere else.
-    if let Some(modules) = modules {
-        let mut imported: Vec<corvid_ast::EffectDecl> = Vec::new();
-        for module in modules.root_imports.values() {
-            for decl in &module.file.decls {
-                if let Decl::Effect(e) = decl {
-                    if !matches!(e.visibility, corvid_ast::Visibility::Private) {
-                        imported.push(e.clone());
-                    }
-                }
-            }
-        }
-        imported.extend(owned_decls);
-        owned_decls = imported;
-    }
-    let registry = crate::effects::EffectRegistry::from_decls_with_config(&owned_decls, config);
 
     let mut c = Checker::new(file, resolved, modules, &registry);
     c.warnings.extend(early_warnings);
@@ -278,6 +250,8 @@ fn typecheck_with_everything(
         }
     }
 
+    // A call into another `.cor` module is costed in that module.
+    let cost_imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
     for decl in &file.decls {
         let Decl::Agent(agent) = decl else { continue };
         let budget_constraints: Vec<_> = agent
@@ -296,9 +270,16 @@ fn typecheck_with_everything(
         }
 
         if let Some(estimate) =
-            crate::effects::compute_worst_case_cost_with_types(file, resolved, &registry, &agent.name.name, &c.types)
+            crate::effects::compute_worst_case_cost_with_types(
+                file,
+                resolved,
+                &registry,
+                &agent.name.name,
+                &c.types,
+                cost_imports.as_ref(),
+            )
         {
-            for warning in estimate.warnings {
+            for warning in estimate.warnings.clone() {
                 let crate::effects::CostWarningKind::UnboundedLoop { agent, message } =
                     warning.kind;
                 c.warnings.push(TypeWarning::new(
@@ -307,6 +288,22 @@ fn typecheck_with_everything(
                 ));
             }
             if !estimate.bounded {
+                // A budget promises the worst case is at most its limit,
+                // which a worst case with no bound cannot be shown to be.
+                let reason = estimate
+                    .warnings
+                    .iter()
+                    .map(|warning| {
+                        let crate::effects::CostWarningKind::UnboundedLoop { message, .. } = &warning.kind;
+                        message.clone()
+                    })
+                    .next()
+                    .unwrap_or_else(|| "a call it makes recurses".to_string());
+                c.errors.push(TypeError::with_guarantee(
+                    TypeErrorKind::BudgetUnbounded { agent: agent.name.name.clone(), reason },
+                    budget_constraints[0].span,
+                    "budget.compile_time_ceiling",
+                ));
                 continue;
             }
 
@@ -365,6 +362,7 @@ fn typecheck_with_everything(
     c.check_secret_boundaries(file);
     c.check_action_paths(file);
     c.check_actor_sources(file);
+    c.check_action_reserved_names(file);
     c.check_response_boundaries(file);
 
     Checked {
@@ -606,6 +604,28 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Each parameter refinement fits its parameter's type, by the rule
+    /// a field's does.
+    fn check_param_refinements(&mut self, callable: &str, params: &[corvid_ast::Param]) {
+        for param in params {
+            let Some(refinement) = &param.refinement else { continue };
+            let type_name = match &param.ty {
+                corvid_ast::TypeRef::Named { name, .. } => name.name.as_str(),
+                _ => "",
+            };
+            if let Some(message) = refinement_problem(refinement, type_name, "parameter") {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::ParamRefinementInvalid {
+                        callable: callable.to_string(),
+                        param: param.name.name.clone(),
+                        message,
+                    },
+                    param.span,
+                ));
+            }
+        }
+    }
+
     fn check_field_refinements(&mut self, t: &corvid_ast::TypeDecl) {
         // A variant's payload fields take refinements as record fields do.
         for field in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
@@ -616,33 +636,7 @@ impl<'a> Checker<'a> {
                 corvid_ast::TypeRef::Named { name, .. } => name.name.as_str(),
                 _ => "",
             };
-            let message = match refinement {
-                corvid_ast::Refinement::Between { .. } if field_type_name != "Int" => {
-                    Some(format!(
-                        "refinement `{}` requires an Int field, but the field is `{}`",
-                        refinement.describe(),
-                        field_type_name
-                    ))
-                }
-                corvid_ast::Refinement::Between { min, max } if min > max => Some(format!(
-                    "refinement `{}` has min > max",
-                    refinement.describe()
-                )),
-                corvid_ast::Refinement::LenBetween { .. }
-                    if field_type_name != "String" =>
-                {
-                    Some(format!(
-                        "refinement `{}` requires a String field, but the field is `{}`",
-                        refinement.describe(),
-                        field_type_name
-                    ))
-                }
-                corvid_ast::Refinement::LenBetween { min, max } if min > max => Some(format!(
-                    "refinement `{}` has min > max",
-                    refinement.describe()
-                )),
-                _ => None,
-            };
+            let message = refinement_problem(refinement, field_type_name, "field");
             if let Some(message) = message {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::RefinementInvalid {
@@ -710,6 +704,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Decl::Database(_) => {}
+                Decl::Traces(_) => {}
                 Decl::Store(_) => {}
                 Decl::Import(_) => {}
                 Decl::Effect(_) => {}
@@ -868,6 +863,24 @@ impl<'a> Checker<'a> {
         self.check_builtin_type_names(file);
         for decl in &file.decls {
             match decl {
+                Decl::Agent(a) => self.check_param_refinements(&a.name.name, &a.params),
+                Decl::Fn(f) => self.check_param_refinements(&f.name.name, &f.params),
+                Decl::Prompt(p) => self.check_param_refinements(&p.name.name, &p.params),
+                Decl::Tool(t) => self.check_param_refinements(&t.name.name, &t.params),
+                Decl::Extend(ext) => {
+                    for method in &ext.methods {
+                        match &method.kind {
+                            ExtendMethodKind::Agent(a) => self.check_param_refinements(&a.name.name, &a.params),
+                            ExtendMethodKind::Prompt(p) => self.check_param_refinements(&p.name.name, &p.params),
+                            ExtendMethodKind::Tool(t) => self.check_param_refinements(&t.name.name, &t.params),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for decl in &file.decls {
+            match decl {
                 Decl::Agent(a) => self.check_agent(a),
                 Decl::Fn(f) => self.check_fn(f),
                 Decl::Eval(e) => self.check_eval(e),
@@ -911,6 +924,8 @@ impl<'a> Checker<'a> {
                     self.check_json_keys(&t.record);
                 }
                 Decl::Database(d) => self.check_database(d),
+                // Checked for the whole file below, as one declaration.
+                Decl::Traces(_) => {}
                 Decl::Identity(i) => self.check_identity(i),
                 Decl::Connector(c) => self.check_connector(c),
                 Decl::Tool(t) => self.check_retired_json_decoder_tool(t),
@@ -934,6 +949,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        self.check_traces(file);
     }
 
     fn has_known_approval_label(&self, label: &str) -> bool {
@@ -985,6 +1001,7 @@ mod call;
 mod case;
 mod decl;
 mod decl_eval;
+mod traces;
 mod decl_extern_c;
 mod decimal;
 mod bytes;
@@ -1016,11 +1033,79 @@ mod stmt;
 mod stream;
 mod types;
 
-use case::{pascal_case, snake_case};
+pub use case::approve_label_for;
+pub(crate) use case::{pascal_case, snake_case};
 
 fn is_weakable_type(ty: &Type) -> bool {
     matches!(
         ty,
         Type::String | Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_)
     )
+}
+
+/// Why `refinement` cannot refine a `type_name` slot, if it cannot: the
+/// one rule fields and parameters share. `what` names the slot.
+fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what: &str) -> Option<String> {
+    match *refinement {
+        corvid_ast::Refinement::Between { .. } if type_name != "Int" => Some(format!(
+            "refinement `{}` requires an Int {what}, but the {what} is `{type_name}`",
+            refinement.describe()
+        )),
+        corvid_ast::Refinement::LenBetween { .. } if type_name != "String" => Some(format!(
+            "refinement `{}` requires a String {what}, but the {what} is `{type_name}`",
+            refinement.describe()
+        )),
+        corvid_ast::Refinement::Between { min, max } if min > max => {
+            Some(format!("refinement `{}` has min > max", refinement.describe()))
+        }
+        corvid_ast::Refinement::LenBetween { min, max } if min > max => {
+            Some(format!("refinement `{}` has min > max", refinement.describe()))
+        }
+        _ => None,
+    }
+}
+
+/// The effect registry a program's checks compose costs with: its own
+/// effect declarations, and the public effects of the modules it imports.
+/// Local declarations win on a name collision. The checker's `@budget`
+/// analysis and `corvid graph` both use it, so they agree on every cost.
+pub fn effect_registry_for(
+    file: &File,
+    modules: Option<&corvid_resolve::ModuleResolution>,
+    config: Option<&crate::config::CorvidConfig>,
+) -> crate::effects::EffectRegistry {
+    let imported: Vec<&corvid_resolve::ResolvedModule> =
+        modules.map(|modules| modules.root_imports.values().collect()).unwrap_or_default();
+    effect_registry_from(file, imported, config)
+}
+
+/// The effect registry of `file`, which imports the modules `imported`:
+/// their public effects, then its own. The root file's registry and each
+/// imported module's (for costing a call into it) are built by this rule.
+pub fn effect_registry_from(
+    file: &File,
+    imported: Vec<&corvid_resolve::ResolvedModule>,
+    config: Option<&crate::config::CorvidConfig>,
+) -> crate::effects::EffectRegistry {
+    // Slice 45o: imported PUBLIC effects join the registry so
+    // `import "./std/json" use json_egress_read` + `uses
+    // json_egress_read` composes exactly like a locally-declared
+    // effect. Local declarations win on name collisions (they are
+    // pushed after, and `from_decls` is last-wins), matching the
+    // shadowing story everywhere else.
+    let mut decls: Vec<corvid_ast::EffectDecl> = Vec::new();
+    for module in imported {
+        for decl in &module.file.decls {
+            if let Decl::Effect(e) = decl {
+                if !matches!(e.visibility, corvid_ast::Visibility::Private) {
+                    decls.push(e.clone());
+                }
+            }
+        }
+    }
+    decls.extend(file.decls.iter().filter_map(|d| match d {
+        Decl::Effect(e) => Some(e.clone()),
+        _ => None,
+    }));
+    crate::effects::EffectRegistry::from_decls_with_config(&decls, config)
 }

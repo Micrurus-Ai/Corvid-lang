@@ -1,4 +1,4 @@
-//! IR ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ Cranelift IR lowering.
+//! IR → Cranelift IR lowering.
 //!
 //! Native lowering starts with the scalar command-line boundary:
 //! `Int` parameters and returns, integer literals, integer arithmetic
@@ -61,6 +61,11 @@ pub fn lower_file(
     tools_via_registry: bool,
     connector_specs: Option<&str>,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
+    // A `match` arm that can raise an outage becomes a call to an agent
+    // of its own, so the outage unwinds by ordinary returns
+    // (recoverable failures TE-3).
+    let lifted = crate::outage_lift::lift_failing_arms(ir);
+    let ir = lifted.as_ref().unwrap_or(ir);
     let mut func_ids: HashMap<String, FuncId> = HashMap::new();
     let mut func_ids_by_def: HashMap<DefId, FuncId> = HashMap::new();
 
@@ -124,9 +129,9 @@ pub fn lower_file(
     // Emit per-type metadata in dependency order:
     //
     //   1. Struct destructors (existing): release refcounted fields
-    //      when rcÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢0. Only for structs with refcounted fields.
+    //      when rc→0. Only for structs with refcounted fields.
     //   2. Struct trace fns (new in 17a): walk refcounted fields for
-    //      the collector's mark walk. Emitted for every refcounted struct ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â
+    //      the collector's mark walk. Emitted for every refcounted struct —
     //      even ones with no refcounted fields get an empty-body
     //      trace so dispatch is uniform (linker folds duplicates).
     //   3. Struct typeinfo blocks (new): .rodata record referenced
@@ -145,10 +150,10 @@ pub fn lower_file(
     // typeinfos to reference at allocation sites.
 
     // Structs: destructors (only for refcounted fields), traces
-    // (every struct, empty body if no refcounted fields ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â linker
+    // (every struct, empty body if no refcounted fields — linker
     // folds duplicates), typeinfos (every struct, uniform allocation
     // path). The pre-17a "primitive-only structs skip typeinfo"
-    // short-circuit is gone ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â uniformity means 17d doesn't need a
+    // short-circuit is gone — uniformity means 17d doesn't need a
     // special case for them in the mark walk.
     for ty in &ir.types {
         let has_refcounted_field = ty.fields.iter().any(|f| is_refcounted_type(&f.ty));
@@ -271,13 +276,17 @@ pub fn lower_file(
     // guards itself on `runtime.dup_drop_enabled` so the two paths
     // don't double-count.
 
+    // Which calls can raise an outage, for the expansion below and the
+    // call lowerings (recoverable failures TE-3).
+    runtime.outage_plan = crate::outage_plan::OutagePlan::for_file(ir);
+
     // Pass 2: define each agent's body.
     for agent in &ir.agents {
         let &func_id = func_ids_by_def
             .get(&agent.id)
             .expect("declared in pass 1");
         if runtime.dup_drop_enabled {
-            let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop(agent));
+            let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
             let effect_info = crate::scope_reduce::analyze_effects(&transformed);
             let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);
             runtime.prompt_pins = crate::latency_rc::analyze_prompt_pins(&transformed)
@@ -286,7 +295,7 @@ pub fn lower_file(
             define_agent(module, &transformed, func_id, &func_ids_by_def, &runtime)?;
         } else {
             runtime.prompt_pins.clear();
-            let (expanded, _) = crate::dup_drop::expand_propagation(agent);
+            let (expanded, _) = crate::dup_drop::expand_propagation(agent, &runtime.outage_plan);
             define_agent(module, &expanded, func_id, &func_ids_by_def, &runtime)?;
         }
     }
@@ -319,7 +328,7 @@ pub fn lower_file(
         // and registers `corvid_runtime_shutdown` via atexit ONLY if the
         // program actually uses the async runtime. Pure-computation
         // programs skip these calls to preserve startup
-        // benchmark numbers ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â multi-thread tokio startup is ~5-10ms on
+        // benchmark numbers — multi-thread tokio startup is ~5-10ms on
         // Windows, which would otherwise regress every tool-free
         // `corvid run` invocation.
         let uses_runtime = ir_uses_runtime(ir);

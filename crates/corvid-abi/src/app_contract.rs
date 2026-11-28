@@ -234,6 +234,11 @@ pub struct ContractIdentity {
     pub safeguards: Vec<String>,
     /// Account-linking policy (slice 51i).
     pub linking: ContractLinking,
+    /// The longest a person may grant an assistant authority, in seconds
+    /// (B11 `delegation: up_to`). Absent: no grant can be issued, and
+    /// assistants act only inside the person's session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation_up_to_secs: Option<u64>,
 }
 
 /// The account-linking posture surfaced to clients (slice 51i).
@@ -271,6 +276,13 @@ pub struct ContractProvider {
     /// The OIDC discovery URL, for `kind == "oidc"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovery_url: Option<String>,
+    /// The scopes sign-in asks for to keep the person's token (user
+    /// credentials C2, `keep_token: scopes(...)`), so a sign-in screen can
+    /// explain the consent. Only the declared names: the server builds the
+    /// real request from source, and no token or per-person grant detail
+    /// is ever part of the contract.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_token_scopes: Vec<String>,
 }
 
 /// The login-session posture surfaced to clients.
@@ -316,6 +328,36 @@ pub struct ContractVariant {
     pub ui: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
+/// The bounds a `where` refinement gives a field or a parameter, in the
+/// JSON-Schema vocabulary (`minimum`/`maximum`, `minLength`/`maxLength`
+/// on the wire), so a form, a client and an assistant's tool schema
+/// validate from the same declaration. Fields and parameters both carry
+/// one, flattened, so their JSON is the same shape.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractBounds {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_length: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u64>,
+}
+
+impl ContractBounds {
+    /// The bounds `refinement` states, or none.
+    pub fn of(refinement: Option<Refinement>) -> Self {
+        match refinement {
+            Some(Refinement::Between { min, max }) => Self { minimum: Some(min), maximum: Some(max), ..Self::default() },
+            Some(Refinement::LenBetween { min, max }) => {
+                Self { min_length: Some(min), max_length: Some(max), ..Self::default() }
+            }
+            None => Self::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContractField {
     pub name: String,
@@ -325,14 +367,8 @@ pub struct ContractField {
     /// Value constraints from a `where` refinement (slice 50j),
     /// projected into the JSON-Schema vocabulary so frontends get
     /// client-side validation for free.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub minimum: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub maximum: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_length: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_length: Option<u64>,
+    #[serde(flatten)]
+    pub bounds: ContractBounds,
     /// Optional `@ui(...)` presentation hints (slice 51d). A SEPARATE
     /// channel from the constraints above: a frontend may ignore
     /// these display suggestions but never the semantic constraints.
@@ -409,6 +445,36 @@ pub struct ContractRoute {
     /// permission` clause. Present = the route needs a login session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<ContractRoutePolicy>,
+    /// Present on a verified route (verified webhooks, B16): a
+    /// provider's signed call, which no browser or assistant can make.
+    /// Generated clients, the dev console and assistant discovery leave
+    /// such a route out. The secret's name is never published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<ContractWebhook>,
+}
+
+/// A verified route's scheme, as the contract publishes it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContractWebhook {
+    pub scheme: String,
+    /// The headers the provider signs with, which a provider's tooling
+    /// sends when it tests the route.
+    pub signature_headers: Vec<String>,
+    /// How old a signed request may be, in seconds; absent for a scheme
+    /// that signs no time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_secs: Option<u64>,
+}
+
+impl ContractWebhook {
+    fn of(clause: &corvid_ast::WebhookVerification) -> Option<Self> {
+        let scheme = corvid_types::webhook::scheme(&clause.scheme.name)?;
+        Some(ContractWebhook {
+            scheme: scheme.name.to_string(),
+            signature_headers: scheme.signature_headers.iter().map(|h| h.to_string()).collect(),
+            within_secs: corvid_types::webhook::window_seconds(clause).ok().flatten(),
+        })
+    }
 }
 
 /// A `live` declaration in the contract (B14). A client reaches it by
@@ -509,6 +575,9 @@ pub struct ContractParam {
     pub name: String,
     #[serde(rename = "type")]
     pub type_name: String,
+    /// The parameter's `where` refinement, as a field's is published.
+    #[serde(flatten)]
+    pub bounds: ContractBounds,
 }
 
 /// A public agent or prompt, with its AI-native capabilities.
@@ -942,17 +1011,22 @@ fn contract_identity(decl: &corvid_ast::IdentityDecl) -> ContractIdentity {
     let providers = decl
         .providers
         .iter()
-        .map(|p| match &p.kind {
-            ProviderKind::Oidc { discovery_url, alias } => ContractProvider {
-                kind: "oidc".into(),
-                name: alias.name.clone(),
-                discovery_url: Some(discovery_url.clone()),
-            },
-            other => ContractProvider {
-                kind: other.wire_name(),
-                name: other.wire_name(),
-                discovery_url: None,
-            },
+        .map(|p| {
+            let kept_token_scopes = p.keep_token.as_ref().map(|keep| keep.scopes.clone()).unwrap_or_default();
+            match &p.kind {
+                ProviderKind::Oidc { discovery_url, alias } => ContractProvider {
+                    kind: "oidc".into(),
+                    name: alias.name.clone(),
+                    discovery_url: Some(discovery_url.clone()),
+                    kept_token_scopes,
+                },
+                other => ContractProvider {
+                    kind: other.wire_name(),
+                    name: other.wire_name(),
+                    discovery_url: None,
+                    kept_token_scopes,
+                },
+            }
         })
         .collect();
     let session = decl.session.clone().unwrap_or_default();
@@ -1020,6 +1094,9 @@ fn contract_identity(decl: &corvid_ast::IdentityDecl) -> ContractIdentity {
         },
         auth_routes,
         safeguards: mandatory_auth_safeguards(),
+        // The checker refused a cap outside the bounds, so this is the
+        // cap the grant endpoint enforces.
+        delegation_up_to_secs: decl.delegation.as_ref().and_then(|policy| corvid_types::delegation::cap_seconds(policy).ok()),
         linking: ContractLinking {
             confirmation_required: true,
             email_match: linking.email_match.wire_name().to_string(),
@@ -1112,28 +1189,14 @@ fn ui_hints_map(hints: &[corvid_ast::UiHint]) -> std::collections::BTreeMap<Stri
 
 fn contract_field(f: &corvid_ast::Field, case: Option<corvid_ast::JsonCase>, names: &ContractTypes<'_>) -> ContractField {
     let key = corvid_ast::json_key(&f.name.name, f.json_key.as_deref(), case);
-    let mut field = ContractField {
+    let field = ContractField {
         json_key: (key != f.name.name).then_some(key),
         name: f.name.name.clone(),
         type_name: names.name(&f.ty),
-        minimum: None,
-        maximum: None,
-        min_length: None,
-        max_length: None,
+        bounds: ContractBounds::of(f.refinement),
         ui: ui_hints_map(&f.ui),
         upload: names.upload(&f.ty, f.upload.as_ref()),
     };
-    match f.refinement {
-        Some(Refinement::Between { min, max }) => {
-            field.minimum = Some(min);
-            field.maximum = Some(max);
-        }
-        Some(Refinement::LenBetween { min, max }) => {
-            field.min_length = Some(min);
-            field.max_length = Some(max);
-        }
-        None => {}
-    }
     field
 }
 
@@ -1207,7 +1270,13 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
         path_params: contract_path_params(r, names),
         query_type: r.query_ty.as_ref().map(|ty| names.name(ty)),
         body_type: r.body_ty.as_ref().map(|ty| names.name(ty)),
-        request_media_type: r.form_encoded.then(|| "application/x-www-form-urlencoded".into()),
+        request_media_type: if r.form_encoded {
+            Some("application/x-www-form-urlencoded".into())
+        } else if is_raw_bytes_body(r) {
+            Some(RAW_BODY_MEDIA_TYPE.into())
+        } else {
+            None
+        },
         upload: r
             .body_ty
             .as_ref()
@@ -1230,13 +1299,27 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
             .collect(),
         pagination: names.pagination(&r.response.ty),
         policy: route_policy(r),
+        verified: r.verified.as_ref().and_then(ContractWebhook::of),
     }
+}
+
+/// The media type a `body Bytes` route is documented with: the body is
+/// the bytes as sent, whatever their type.
+pub const RAW_BODY_MEDIA_TYPE: &str = "application/octet-stream";
+
+/// Whether the route takes its body as the raw bytes sent (`body
+/// Bytes`), which `corvid serve` hands over unchanged instead of
+/// decoding them as JSON.
+pub fn is_raw_bytes_body(r: &corvid_ast::HttpRouteDecl) -> bool {
+    !r.form_encoded && matches!(&r.body_ty, Some(corvid_ast::TypeRef::Named { name, .. }) if name.name == "Bytes")
 }
 
 fn contract_path_params(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> Vec<ContractParam> {
     r.path_params.iter().map(|p| ContractParam {
         name: p.name.name.clone(),
         type_name: names.name(&p.ty),
+        // A route's path segments take no refinement.
+        bounds: ContractBounds::default(),
     }).collect()
 }
 
@@ -1279,6 +1362,7 @@ fn contract_callable(
         .map(|p| ContractParam {
             name: p.name.name.clone(),
             type_name: names.name(&p.ty),
+            bounds: ContractBounds::of(p.refinement),
         })
         .collect::<Vec<_>>();
 
@@ -1628,13 +1712,41 @@ public agent support(question: String) -> Answer uses ask:
         assert_eq!(contract.contract_version, CONTRACT_VERSION);
         let ty = contract.types.iter().find(|t| t.name == "Answer").unwrap();
         let score = ty.fields.iter().find(|f| f.name == "score").unwrap();
-        assert_eq!(score.minimum, Some(0));
-        assert_eq!(score.maximum, Some(100));
+        assert_eq!(score.bounds.minimum, Some(0));
+        assert_eq!(score.bounds.maximum, Some(100));
 
         let agent = contract.agents.iter().find(|a| a.name == "support").unwrap();
         assert!(!agent.capabilities.streaming);
         assert_eq!(agent.capabilities.latency_class.as_deref(), Some("fast"));
         assert_eq!(agent.capabilities.max_cost_usd, Some(0.05));
+    }
+
+    /// A parameter's refinement is published as a field's is (parameter
+    /// refinements PR-3), so a form, a client and an assistant's tool
+    /// schema validate from the one declaration.
+    #[test]
+    fn an_actions_parameter_refinements_are_published_as_bounds() {
+        let contract = contract_for(
+            "\
+action search(query: String where len_between(1, 200), limit: Int where between(1, 50)) -> List<String> requires anyone:
+    return [query]
+",
+        );
+        let action = contract.actions.iter().find(|a| a.callable.name == "search").expect("action");
+        let bounds: Vec<(&str, ContractBounds)> =
+            action.callable.inputs.iter().map(|p| (p.name.as_str(), p.bounds.clone())).collect();
+        assert_eq!(
+            bounds,
+            vec![
+                ("query", ContractBounds { min_length: Some(1), max_length: Some(200), ..ContractBounds::default() }),
+                ("limit", ContractBounds { minimum: Some(1), maximum: Some(50), ..ContractBounds::default() }),
+            ]
+        );
+        let json = serde_json::to_value(&action.callable.inputs[1]).expect("json");
+        assert_eq!(json, serde_json::json!({"name": "limit", "type": "Int", "minimum": 1, "maximum": 50}));
+        let schema = crate::openapi::action_input_schema(action);
+        assert_eq!(schema["properties"]["limit"]["maximum"], 50);
+        assert_eq!(schema["properties"]["query"]["minLength"], 1);
     }
 
     #[test]
@@ -1764,7 +1876,7 @@ public agent ingest(doc: DocSubmission) -> String:
     #[test]
     fn direct_upload_route_surfaces_the_enforced_boundary_policy() {
         let contract = contract_for(
-            "server imports:
+            "traces: none\n\nserver imports:
     @upload(max_bytes: 32, mime: \"text/csv\")
     route POST \"/imports\" body Upload<Csv> -> json Int:
         return body.size()
@@ -1793,6 +1905,8 @@ public agent ingest(doc: DocSubmission) -> String:
 agent submit_payment(body: String) -> String:
     approve SubmitPayment(body)
     return body
+
+traces: none
 
 server payments:
     @approval(role: "finance_reviewer", risk: "financial_transfer", data: "financial", expires_ms: 600000, max_cost_usd: $2500.0, irreversible: true)
@@ -2080,6 +2194,8 @@ public type Shelf:
     roles:
         admin: \"user:read, user:write\"
 
+traces: none
+
 server admin_api:
     route GET \"/admin\" -> json String requires role(\"admin\"):
         return actor.id
@@ -2327,7 +2443,7 @@ server admin_api:
     #[test]
     fn a_declared_role_and_permission_referenced_by_a_route_compiles() {
         let errors = check_errors_of(
-            "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        admin: \"refund:write, user:read\"\n\nserver api:\n    route GET \"/admin\" -> json String requires role(\"admin\") and permission(\"refund:write\"):\n        return actor.id\n",
+            "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        admin: \"refund:write, user:read\"\n\ntraces: none\n\nserver api:\n    route GET \"/admin\" -> json String requires role(\"admin\") and permission(\"refund:write\"):\n        return actor.id\n",
         );
         assert!(errors.is_empty(), "unexpected errors: {errors:?}");
     }
@@ -2335,7 +2451,7 @@ server admin_api:
     #[test]
     fn requires_an_undeclared_role_is_rejected() {
         let errors = check_errors_of(
-            "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        admin: \"user:read\"\n\nserver api:\n    route GET \"/x\" -> json String requires role(\"superadmin\"):\n        return actor.id\n",
+            "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        admin: \"user:read\"\n\ntraces: none\n\nserver api:\n    route GET \"/x\" -> json String requires role(\"superadmin\"):\n        return actor.id\n",
         );
         assert!(
             errors.iter().any(|e| matches!(
@@ -2350,7 +2466,7 @@ server admin_api:
     #[test]
     fn requires_an_undeclared_permission_is_rejected() {
         let errors = check_errors_of(
-            "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        admin: \"user:read\"\n\nserver api:\n    route GET \"/x\" -> json String requires permission(\"refund:write\"):\n        return actor.id\n",
+            "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        admin: \"user:read\"\n\ntraces: none\n\nserver api:\n    route GET \"/x\" -> json String requires permission(\"refund:write\"):\n        return actor.id\n",
         );
         assert!(
             errors.iter().any(|e| matches!(

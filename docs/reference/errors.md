@@ -93,6 +93,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0239` | `TypeErrorKind::ExternOwnershipMismatch` | A user-declared ownership annotation disagrees with the compiler's inference for the same extern-visible boundary slot. |
 | `E0240` | `TypeErrorKind::UnknownMethod` | A method call on a type that has no method of that name: neither a builtin method nor, for a record, one added with `extend`. |
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
+| `E0251` | `TypeErrorKind::BudgetUnbounded` | `@budget` on an agent whose worst case has no bound: a loop, a lambda, recursion or a callee nothing bounds. The budget promises the worst case is at most the limit, which cannot be shown. |
 
 ## E03xx: Names and imports
 
@@ -130,8 +131,10 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `E0401` | `TypeErrorKind::NonExhaustiveMatch` | A `match` doesn't cover every case of its scrutinee (slice 45i). |
 | `E0402` | `TypeErrorKind::RefinementOutOfRange` | A constant given to a refined field breaks its refinement: `Search("dune", 500)` where `limit: Int where between(1, 50)`. |
+| `E0403` | `TypeErrorKind::ParamRefinementInvalid` | A parameter refinement whose form does not fit the parameter's type, or whose bounds are inverted. |
 | `E0404` | `TypeErrorKind::RefinementInvalid` | Slice 50j — a field refinement whose form does not fit the field's type (or whose bounds are inverted). |
 | `E0405` | `TypeErrorKind::JsonKeyInvalid` | B01 — a type's JSON keys (`@json(key:)` / `@json(case:)`) are empty or name one key twice. |
+| `E0406` | `TypeErrorKind::ArgumentOutOfRange` | A constant argument outside its parameter's refinement: `random_token(8)` where `bytes: Int where between(16, 1024)`. |
 | `E0407` | `TypeErrorKind::NoJsonForm` | `T.from_json(text)` or `value.to_json()` on a type that has no public JSON form, or whose JSON form would drop a guarantee (`Grounded` provenance, `Tainted` marking). |
 | `E0408` | `TypeErrorKind::StructLiteralInvalid` | A malformed named struct literal or destructuring pattern (slice 45n): unknown/duplicate/missing fields, non-record targets, bare `..` in expression position. |
 | `E0409` | `TypeErrorKind::RetiredJsonDecoderTool` | A tool declared as `decode_<Type>_from_json(text: String) -> Result<T, String>`, the retired convention `T.from_json` replaced. The runtime no longer decodes JSON for it. |
@@ -198,9 +201,13 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0713` | `TypeErrorKind::ActionCallerWithoutSignIn` | An action reads its caller (a `Caller` parameter) but requires no sign-in, so no caller is ever verified. |
 | `E0714` | `TypeErrorKind::InvalidForm` | A browser form that does not match what it submits to; `message` names the mismatch. |
 | `E0715` | `TypeErrorKind::InvalidLiveBinding` | A browser binding to a `live` route that does not match its declaration; `message` names the mismatch. |
+| `E0716` | `TypeErrorKind::ActionInputReservedName` | An action input named `corvid_csrf`, the hidden field that carries a form's CSRF token (B10-2b-5): the two would collide in a form. |
+| `E0717` | `TypeErrorKind::TokenNotKept` | `by.token("...")` names a provider the identity block does not declare with `keep_token: scopes(...)` (user credentials C2), or does not name it with a string literal. |
+| `E0718` | `TypeErrorKind::WebhookVerificationInvalid` | A route's `verified <scheme>(...)` clause (verified webhooks, B16) that cannot be served: an unknown scheme, a missing or misplaced replay window, a window outside 30 seconds to 1 hour, or a route shape a provider's signed call cannot take. |
 | `E0720` | `TypeErrorKind::DuplicateServerRoute` | A backend server declared the same method/path pair more than once. |
 | `E0721` | `TypeErrorKind::GetRouteBody` | A GET route declared a request body. |
 | `E0722` | `TypeErrorKind::RouteMethodAnsweredByServer` | A route declared with `HEAD` or `OPTIONS`, which the server answers itself (B05: the methods exist for connector operations). |
+| `E0723` | `TypeErrorKind::TracesPolicyInvalid` | A served program's `traces:` declaration (lineage L3) is missing, declared twice, or asks for recording not built yet. |
 | `E0725` | `TypeErrorKind::RouteQueryFieldType` | A route's `query` record with a field the server cannot read from a query string; `field` is empty when the query type is not a record at all. |
 
 ## E08xx: Connectors

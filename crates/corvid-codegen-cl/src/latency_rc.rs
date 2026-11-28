@@ -248,6 +248,7 @@ fn collect_prompt_pins_in_expr(
         | IrExprKind::Choose { options: target }
         | IrExprKind::TryPropagate { inner: target }
         | IrExprKind::TrustBoundary { inner: target }
+        | IrExprKind::Outage(corvid_ir::IrOutage::Checked(target) | corvid_ir::IrOutage::PendingFor(target))
         | IrExprKind::TryRetry { body: target, .. }
         | IrExprKind::UnOp {
             operand: target, ..
@@ -272,7 +273,8 @@ fn collect_prompt_pins_in_expr(
         IrExprKind::Literal(_)
         | IrExprKind::Local { .. }
         | IrExprKind::Decl { .. }
-        | IrExprKind::OptionNone => {}
+        | IrExprKind::OptionNone
+        | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth) => {}
         IrExprKind::Replay {
             trace,
             arms,
@@ -352,6 +354,7 @@ mod tests {
                 name: "s".into(),
                 local_id: LocalId(0),
                 ty: Type::String,
+                refinement: None,
                 span: span(),
             }],
             return_ty: Type::Int,

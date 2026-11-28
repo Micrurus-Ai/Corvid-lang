@@ -4,6 +4,48 @@ Entering zero for both products in the storefront returns an empty-cart page
 with a link back to the quantity fields. The packaged checkout accepts up to
 99 of each product. [F18 checkout and editor trials](docs/proposals/frontend-application-acceptance.md)
 
+A reviewer and a scoped assistant submit the same `apply_reviewed_titles` action. Its `ReviewReceipt` contains the typed per-shelf results and a message the reviewer can read. Repeating the request after a restart returns the original outcomes. `read_page(current)` increments the offline page counter and runs as a durable worker task with payload `{"current":40}`. [Review three shelves](docs/book/19-browser-views.md#review-edits-to-three-shelves)
+
+In React, `useCorvidRouteStream(() => api.route("GET /boards/{board}/feed", 7))` exposes typed chunks, status, error, start, cancel and explicit retry. Interrupted streams retain their partial results. Generated calls abort on cancellation, replacement and unmount. The starter binds streaming actions to `CorvidRouteStreamForm`, which collects inputs and displays received chunks. A streaming action may already have committed, so check its outcome before calling it again. [React route streams](sdk/typescript/README.md#react-route-streams)
+
+Catch an AI change that makes answers worse before it ships. `corvid test src/main.cor` now runs your `eval` declarations from the recorded answers, with no key, and gives each a score. Record the scores with `corvid test src/main.cor --update-baseline` and commit `.corvid-evals/`. From then on, a score below the baseline fails the run and names the assertions that got worse. See [evals in the build](docs/reference/evals.md).
+
+`corvid serve` answers model calls the way your project declares, as `corvid run` does. With `[models] answers = "recorded"` it answers from `answers/` and says so when it starts ("model calls answered from recorded answers"). Set `CORVID_ANSWERS=live`, or `answers = "live"`, to have it ask a model. Jobs follow the same setting.
+
+`corvid test` answers the prompts your tests call from the recorded answers in `answers/`, as `corvid run` does in a new project. A test needs no API key and gives the same answer on every machine. When a test asks something with no recorded answer, record one with `corvid run --live --record`. To ask a real model in a test run, add `--live`.
+
+On Windows on Arm, `corvid build` to a native binary is refused with a message naming the platform, where it used to crash; `corvid run` runs the same program with the interpreter, and WebAssembly and web builds work. Native builds there are planned. On every other platform a native build needs a C compiler, not Rust, and `corvid doctor` says whether one is installed.
+
+`corvid doctor` now opens by saying whether a first project can run, and on a fresh install it can: `corvid new` and `corvid run` need no account or key. Below that it lists what later features need (a C compiler for native builds, Rust for building Corvid from source or Rust tools, the Wasm target, a live model, Ollama, Python for `tools.py`), each marked present or not, and validates every `CORVID_*` setting you have set. Unset settings share one line. Doctor fails only on a setting that is set but invalid, or a `CORVID_MODEL` whose provider key is missing, and ends with "Nothing to fix." when there is nothing.
+
+A new project's AI step runs with no account or API key. `corvid new notes && cd notes && corvid run` prints a real model's answer, saved with the project in `answers/summarize.jsonl`, because `corvid.toml` says `[models] answers = "recorded"`. Change the question and the run stops with the command that records a new answer: `corvid run --live --record` asks your configured model once and keeps the answer, so the next run needs no key again. Set `answers = "live"` to ask a model every run. Leaving `[models]` out keeps the configured model, as before. [First run without an API key](docs/proposals/first-run-offline.md)
+
+`@budget` now counts what calls into your other `.cor` files cost. Calling an imported tool or agent is charged what it can spend in its own module, including the modules that module imports. `corvid graph` draws an imported agent's steps under the call, each located in its own file (`billing.cor:7`).
+
+A program with a `server` block now says whether its requests are recorded: write `traces: none` at the top level, beside `server`. Leaving it out is a compile error that shows the line to add, and a second declaration is refused. Keeping what people sent you on disk is a privacy and disk choice, so it is never a default. To record each request instead, write `traces:` with `location: env("TRACE_DIR")` and `keep: 720 hours`: every request becomes a run of its own, its id comes back in the `Corvid-Run` response header, `corvid trace lineage` shows it rooted at the route, and traces older than `keep:` are deleted. `traces` is still an ordinary name everywhere else. [Lineage from real runs](docs/proposals/lineage-from-runs.md)
+
+`@budget` now refuses an agent whose worst case has no bound (`E0251`), where it used to pass with a warning. The usual causes are a loop over a list or `while` that nothing bounds, a recursive call, or calling an agent that has either. Bound the loop with a list literal, `range(start, end)`, a parameter or field refined with `between`, or a query's `take(n)`. An agent that calls itself, or two agents that call each other, no longer crash the compiler.
+
+`corvid graph` lists each `schedule` with its cron, time zone and the agent it runs, so the graph shows every way work starts: an action, a route, a `live` declaration, a schedule, or a public agent.
+
+`corvid graph` now shows each table operation as a step, such as `table Card.insert` or `table Card.query` for a whole `where(...).order_by(...)` chain. You can see which actions and routes read or write each table. In JSON the step carries `table` and `operation`.
+
+`corvid graph` now draws each route and `live` declaration with the steps its handler takes and who may call it. Each action shows its `POST /actions/<name>` route, its `requires` policy, whether it is offered to assistants, and the `form_for` and `button_for` calls that use it. A tool called only from a route is no longer listed under "Never reached".
+
+
+Put an agent's graph in a pull request: `corvid graph app.cor --format mermaid` writes a flowchart of each entry point's steps, with dangerous tools outlined in red. `--format json` gives the same graph as a typed document (schema `corvid.agent_graph.v1`): every step's id, line and column, kind, effects, worst-case cost in dollars, and, for an `approve`, the tool it guards. A loop nothing bounds now shows its steps, with `no bound` as its cost. See [the agent graph reference](docs/reference/agent-graph.md).
+
+See what an agent does before it runs: `corvid graph app.cor --agent refund_bot` prints its steps (each tool, prompt, nested agent and `approve`, the paths of each branch, each loop's bound) with the worst-case cost of each and where it is in the source, and marks `dangerous` tools. Without `--agent` it draws every entry point, then lists the tools and prompts nothing calls. The numbers are the ones `@budget` checks. Costs below a tenth of a cent now show their digits (`$0.0002`) instead of `$0.000`.
+
+
+Store a secret the program must use again, such as a customer's API key. Give its database a data key, `encryption: key(secret("BILLING_DATA_KEY"))` (32 random bytes in base64, such as `openssl rand -base64 32` prints), and declare the column `stripe_key: Secret`. The value is sealed to its table, column and row: the database and the trace hold only ciphertext, and a value copied to another row will not open. Reading the row gives back the `Secret`, with every rule a secret has. A sealed column cannot be filtered, ordered, made unique or sent through a `live`, because the database holds only ciphertext. `corvid serve` refuses to start without the key, and a replay needs it too. [Encryption at rest](docs/proposals/encryption-at-rest.md)
+
+Take large uploads without holding them in memory: `@upload(max_mb: 500, mime: "video/mp4", disk_over_mb: 16)`. `corvid serve` keeps a file up to 16 MB in memory as before, and holds a larger one in a private temporary file. That file is deleted when the request ends, whether it succeeded, failed or was cancelled. `size()`, `bytes()` and `text()` work the same, and the trace records the same digest. Without `disk_over_mb`, nothing a person sends is written to disk. Holding uploads on disk works on Linux and macOS; on Windows the server refuses to start with it for now. [Backend guide](docs/guides/backend.md)
+
+Receive a provider's webhook with one clause: `route POST "/webhooks/stripe" body PaymentEvent verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json Nothing:`. `corvid serve` checks the signature over the exact bytes that arrived before decoding the body. A forged, changed or replayed delivery is answered 401 and never reaches the handler. The schemes are `stripe`, `standard_webhooks`, `slack`, `github` and `linear`; `github` and `linear` sign no time and say `replays: accepted` instead of `within:`. The server refuses to start without the secret. `body Bytes` on any route now takes the raw body unchanged. [Backend guide](docs/guides/backend.md)
+
+Act as the signed-in person with their provider. Declare the provider with a block, `provider github:` and under it `keep_token: scopes("repo")`. Sign-in asks for those scopes and keeps the token. In an action, `by.token("github")` is an `Option<Secret>` to pass to an operation's `auth: bearer(token)`. A provider without `keep_token:` keeps nothing, and `by.token` for it is refused (E0717). The trace records each read as present or absent, never the token, and a replay takes the same branches. For now the token is held in memory only, so after a restart the person signs in again; encrypted storage is planned. [Backend guide](docs/guides/backend.md)
+
 Order activity uses the same server frames as generated route calls. A GET item loop yields each chunk and rejects on server failure or interruption, so a screen can retain the rows it already received. [Order client example](docs/book/19-browser-views.md#read-order-activity-and-upload-a-csv)
 
 A native library can include HTTP handlers with checked path and caller fields. The native compiler uses the same field names, order and types as the interpreter. [Native route parameter layouts](docs/proposals/native-dispatch.md#native-layouts-for-route-arguments)
@@ -8484,11 +8526,11 @@ The server `corvid build --target server` generates answers a failure with the b
 
 ### See what a run did with `corvid observe`
 
-Every `corvid run` records its trace under the project's `target/trace/`, and `corvid observe list`, `corvid observe show <run-id>` and `corvid trace lineage <run-id>` read that trace directly. The run is the root. Each table operation is a `db` step that shows how long it waited for a connection or a turn to write, and how long it ran (`- db Shelf.insert [ok] latency=2ms waited=0.031ms ran=1.940ms`). A wait that grows while running time stays flat means a Postgres database needs more `connections:`. Each other tool is a `tool` step, each model call a `prompt` step with its model, tokens and cost (`- prompt draft [ok] latency=840ms cost=$0.0042`), so `corvid observe list` totals what a run spent, each approval an `approval` step, and each HTTP attempt sits under its tool. `corvid eval promote target/trace/<run-id>.jsonl` turns a run into an eval fixture.
+Every `corvid run` records its trace under the project's `target/trace/`, and `corvid observe list`, `corvid observe show <run-id>` and `corvid trace lineage <run-id>` read that trace directly. The run is the root, and each agent call that did something is an `agent` step holding the steps it made; a helper that touched nothing does not appear. Each table operation is a `db` step that shows how long it waited for a connection or a turn to write, and how long it ran (`- db Shelf.insert [ok] latency=2ms waited=0.031ms ran=1.940ms`). A wait that grows while running time stays flat means a Postgres database needs more `connections:`. Each other tool is a `tool` step, each model call a `prompt` step with its model, tokens and cost (`- prompt draft [ok] latency=840ms cost=$0.0042`), so `corvid observe list` totals what a run spent, each approval an `approval` step, and each HTTP attempt sits under its tool. `corvid eval promote target/trace/<run-id>.jsonl` turns a run into an eval fixture.
 
 Not yet:
 - `corvid serve` records no trace.
-- Calls between agents are not nested.
+- In compiled native code, calls between agents are not nested yet.
 - Nothing is exported to OpenTelemetry while a program runs.
 
 [Observability](docs/guides/observability.md)
@@ -8496,4 +8538,92 @@ Not yet:
 ### Native programs that allocate a lot no longer crash
 
 A compiled program that built a string, a list or a `Decimal` total in a loop, or otherwise allocated more than about ten thousand values, could stop with `corvid_release on already-freed allocation` or crash outright. The native memory collector freed values the program still held. It now keeps every value something still references, and frees only unreachable cycles, so these programs run to completion with the same results as the interpreter.
+
+### `Decimal` arithmetic is fast on both tiers
+
+`Decimal` arithmetic, comparison, rounding and division run about six
+times faster in both `corvid run` and compiled programs. A loop of
+600 000 operations now takes under a tenth of a second. Results and error
+messages are exactly what they were: every value still has at most 38
+digits and 28 decimal places, and nothing is rounded unless a rounding
+mode is named.
+
+### Compiled programs fall back instead of exiting
+
+`try … else` now works the same in a compiled program as in `corvid run`.
+When a tool or a connector call fails, however many calls inside the
+`try` it happens, the expression takes its fallback, and with `retry` the
+body runs again first. The same holds for a prompt whose model call fails
+or whose reply never fits its type. Before, a compiled program stopped at
+the failing call. A program without such a `try` behaves exactly as
+before. A `try` that carries a `timeout`, or reaches a failing call
+inside a lambda, still runs on the interpreter, and `corvid build` says
+which; `match` arms and guards are caught natively.
+
+
+### A form that calls an action
+
+`form_for` takes an action by name where it takes a route, and `button_for(action, value, label)` is one button that calls an action with a prepared input:
+
+```corvid
+move = View(form_for(move_card, MoveCard(card.id, Done, 0), "Move"))
+archive = View(button_for(archive_card, card.id, "Archive"))
+```
+
+- **Checked at the form.** The compiler checks the initial record, or the button's value, against the action's input, so renaming a field of `MoveCard` is an error at the form.
+- **Where it posts.** Both post to `/actions/<name>`. A field whose type has only plain variants, such as `to: Column`, is a choice of its variants.
+- **The CSRF field.** Both carry a hidden `corvid_csrf` field. The page script fills it from the cookie, and `corvid serve` checks it like the `X-CSRF-Token` header. Without the script a signed-in action refuses the post, and the name is reserved for every action's input (`E0716`).
+- **What the browser gets back.** A plain form gets `303` back to the page it came from when the action succeeds, and only ever to this server's own pages. A refusal gets a page naming the field or error, with a link back.
+
+[Browser views](docs/book/19-browser-views.md)
+
+### Let an assistant act for a person
+
+An action's `assistants:` line says how an assistant may call it:
+- **`confirm`.** Each call waits for the person.
+- **`allow`.** It runs at once inside the person's own session, with the action's `requires` checked fresh. An `approve` inside it still waits for its reviewer.
+
+An assistant outside the person's browser acts through a grant:
+- **Declare a cap.** The identity block says `delegation: up_to 8 hours`, from `1 minute` to `720 hours`, and without the line no grant can be made. A day isn't a fixed length, so the cap is written in hours.
+- **Make a grant.** The signed-in person posts `POST /__delegations` with a label, the actions and a lifetime. The answer carries a token, shown once.
+- **Use it.** The assistant sends `Authorization: Bearer <token>` to `/mcp` or `/actions/<name>`.
+
+Each call is allowed only where the grant names the action, the source offers it, and the person may call it now, so a grant can never do more than its person. It runs without confirmation only when both the grant and the `assistants:` line say `allow`. `GET /__delegations` lists the person's grants, and `DELETE /__delegations/<id>` revokes one at once.
+
+[`corvid serve` actions](docs/reference/cli.md)
+
+### A tool written in Rust can fail
+
+A `#[tool]` whose `async fn` returns `Result<T, E>` now fails by
+returning `Err`. Corvid sees a failed tool call carrying the error's
+message, so `try … else` takes its fallback, in `corvid run` and in a
+compiled program alike. A tool returning plain `T` cannot fail, as
+before. Host tools written in C can report a failure with
+`corvid_tool_failed`.
+
+### A Rust tool can hold a secret without a plain copy
+
+Declare a `#[tool]` parameter as `corvid_runtime::corvid_crypto::Secret`
+and the tool receives a secret argument as a `Secret`, whose text is
+wiped from memory when the tool is done with it. A parameter declared as
+`String` still receives the text as before.
+
+### `try … timeout` works in compiled programs
+
+`try fetch(url) timeout 2000 else cached` now runs as compiled code: a
+call that takes longer than the bound fails with
+`timed out after 2000ms`, which `else` catches and `retry` retries, each
+attempt with its own deadline. As in `corvid run`, a timeout fires at a
+call that waits, never in the middle of computation. Nested timeouts
+belong to the `try` whose deadline fired, and `?` inside a timed `try`
+works as anywhere else.
+
+### Parameters take refinements
+
+A parameter can carry the refinement a field carries:
+`limit: Int where between(1, 50)`. A constant argument outside it fails
+to compile at the call, and a computed one stops the call before it
+runs, naming the parameter, the value and the bound, in `corvid run` and
+compiled programs alike. `random_token(8)` and a `PasswordCost` with too
+little memory now fail to compile.
 

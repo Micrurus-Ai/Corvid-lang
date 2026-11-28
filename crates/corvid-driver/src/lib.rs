@@ -6,6 +6,7 @@
 //! See `ARCHITECTURE.md` §4.
 
 pub mod add_dimension;
+pub mod agent_graph;
 pub mod adversarial;
 pub mod approver;
 pub mod connector_startup;
@@ -18,6 +19,9 @@ pub mod mcp_codegen;
 pub mod modules;
 pub mod public_failure;
 pub use corvid_codegen_wasm::FORM_CONTROLS_JS;
+/// Whether native builds can link on this machine; the same discovery the
+/// link step uses, so `corvid doctor` cannot disagree with `corvid build`.
+pub use corvid_codegen_cl::host_compiler::native_linker_status;
 pub mod skills;
 pub mod proof_replay;
 mod import_integrity;
@@ -119,6 +123,7 @@ mod replay;
 mod replay_job;
 mod run;
 mod scaffold;
+pub mod eval_baseline;
 mod eval_runner;
 mod test_runner;
 mod trace_fresh;
@@ -149,7 +154,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    apply_env_llm_wiring, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, run_native, run_with_target,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, run_native, run_with_target, trace_dir_for,
     CachedNativeBinary, RunError, RunTarget,
 };
 pub use scaffold::{
@@ -161,8 +166,8 @@ pub use eval_runner::{
     CorvidEvalReport, EvalRunnerError,
 };
 pub use test_runner::{
-    render_test_report, run_tests_at_path, run_tests_at_path_with_options, test_options,
-    CorvidTestReport, TestRunnerError,
+    render_test_report, run_checks_at_path, run_tests_at_path, run_tests_at_path_with_options, test_options,
+    BaselineOutcome, CorvidTestReport, TestRunnerError,
 };
 
 

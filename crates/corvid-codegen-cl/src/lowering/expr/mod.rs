@@ -23,7 +23,7 @@ pub(super) use operand::{
     lower_string_operand_maybe_borrowed,
 };
 pub(super) use overflow::{trap_if, with_overflow_trap};
-pub(super) use refinement::hold_refinement;
+pub(super) use refinement::{hold_parameter_refinement, hold_refinement};
 pub(super) use try_propagate::{lower_try_propagate_option, lower_try_propagate_result};
 pub(super) use try_retry::{lower_try_retry_option, lower_try_retry_result};
 
@@ -629,7 +629,7 @@ pub(super) fn lower_expr(
         IrExprKind::Local { local_id, name } => {
             let (var, _ty) = env.get(local_id).ok_or_else(|| {
                 CodegenError::cranelift(
-                    format!("no variable for local `{name}` ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â compiler bug"),
+                    format!("no variable for local `{name}` — compiler bug"),
                     expr.span,
                 )
             })?;
@@ -641,7 +641,7 @@ pub(super) fn lower_expr(
             //
             // Under the .6d unified pass, we rely on the pass's Dup
             // insertion at non-last consuming uses instead of
-            // retaining on every read ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â the last use of a local
+            // retaining on every read — the last use of a local
             // consumes the existing +1 directly.
             if (!runtime.dup_drop_enabled || runtime.in_match_operand.get()) && is_refcounted_type(&expr.ty) {
                 emit_retain(builder, module, runtime, v);
@@ -774,7 +774,7 @@ pub(super) fn lower_expr(
             //
             // Non-bare-Local operands (literals, nested expressions,
             // call results) still produce an Owned +1 and are
-            // released by the helper as before ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â the original
+            // released by the helper as before — the original
             // ownership contract.
             if matches!(&left.ty, Type::String) && matches!(&right.ty, Type::String) {
                 let (l, l_borrowed) =
@@ -873,6 +873,7 @@ pub(super) fn lower_expr(
                 ));
             }
             IrCallKind::Agent { def_id } => {
+                let checked = runtime.outage_checked.replace(false);
                 let callee_id = func_ids_by_def.get(def_id).ok_or_else(|| {
                     CodegenError::cranelift(
                         format!("agent `{callee_name}` has no declared function id"),
@@ -914,7 +915,7 @@ pub(super) fn lower_expr(
                         if let IrExprKind::Local { local_id, name } = &a.kind {
                             let (var, _ty) = env.get(local_id).ok_or_else(|| {
                                 CodegenError::cranelift(
-                                    format!("no variable for local `{name}` ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â compiler bug"),
+                                    format!("no variable for local `{name}` — compiler bug"),
                                     a.span,
                                 )
                             })?;
@@ -971,19 +972,23 @@ pub(super) fn lower_expr(
                         }
                     }
                 }
+                if runtime.outage_plan.fallible.contains(def_id) {
+                    emit_outage_stop_unless_checked(builder, module, runtime, checked);
+                }
                 Ok(result)
             }
             IrCallKind::Tool { def_id, .. } => {
+                let checked = runtime.outage_checked.replace(false);
                 let tool = runtime.ir_tools.get(def_id).cloned().ok_or_else(|| {
                     CodegenError::cranelift(
                         format!(
-                            "tool `{callee_name}` metadata missing from ir_tools ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â declare-pass invariant violated"
+                            "tool `{callee_name}` metadata missing from ir_tools — declare-pass invariant violated"
                         ),
                         expr.span,
                     )
                 })?;
 
-                // Arity cross-check ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â belt-and-braces vs. the
+                // Arity cross-check — belt-and-braces vs. the
                 // typechecker's check that already ran.
                 if tool.params.len() != args.len() {
                     return Err(CodegenError::cranelift(
@@ -1023,10 +1028,31 @@ pub(super) fn lower_expr(
                     builder, &plain, args, expr, current_return_ty, env, scope_stack,
                     func_ids_by_def, module, runtime,
                 )?;
+                emit_outage_stop_unless_checked(builder, module, runtime, checked);
                 if grounded {
-                    return emit_grounded_value_attestation(
+                    if !checked {
+                        return emit_grounded_value_attestation(
+                            builder, module, runtime, value, &tool.return_ty, &tool.name, 1.0, expr.span,
+                        );
+                    }
+                    // A held outage left zero bits, which name no value to
+                    // attest: the unwinding path passes them through.
+                    let pending = module.declare_func_in_func(runtime.outage_pending, builder.func);
+                    let pending = builder.ins().call(pending, &[]);
+                    let pending = builder.inst_results(pending)[0];
+                    let attest = builder.create_block();
+                    let done = builder.create_block();
+                    let result = builder.append_block_param(done, cl_type_for(&tool.return_ty, expr.span)?);
+                    builder.ins().brif(pending, done, &[value.into()], attest, &[]);
+                    builder.switch_to_block(attest);
+                    builder.seal_block(attest);
+                    let attested = emit_grounded_value_attestation(
                         builder, module, runtime, value, &tool.return_ty, &tool.name, 1.0, expr.span,
-                    );
+                    )?;
+                    builder.ins().jump(done, &[attested.into()]);
+                    builder.switch_to_block(done);
+                    builder.seal_block(done);
+                    return Ok(result);
                 }
                 Ok(value)
             }
@@ -1077,7 +1103,7 @@ pub(super) fn lower_expr(
                 expr.span,
             )),
             IrCallKind::Unknown => Err(CodegenError::cranelift(
-                format!("call to `{callee_name}` did not resolve ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â typecheck should have caught this"),
+                format!("call to `{callee_name}` did not resolve — typecheck should have caught this"),
                 expr.span,
             )),
         },
@@ -1091,7 +1117,7 @@ pub(super) fn lower_expr(
             // post-extract release of the struct pointer. The load
             // of the field only reads the struct's memory; we never
             // mutate the struct's refcount. The Local's binding
-            // stays Live ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â its scope-exit release handles cleanup.
+            // stays Live — its scope-exit release handles cleanup.
             let (struct_ptr, struct_borrowed) = lower_container_maybe_borrowed(
                 builder, target, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
             )?;
@@ -1102,7 +1128,7 @@ pub(super) fn lower_expr(
                 offset,
             );
             // Retain refcounted field so caller gets an Owned ref.
-            // This retain is NOT redundant pass traffic ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â it's the
+            // This retain is NOT redundant pass traffic — it's the
             // ownership conversion from "field slot inside a parent"
             // to "standalone result value the caller owns." The .6d
             // pass cannot replace this because the extracted value
@@ -1115,7 +1141,7 @@ pub(super) fn lower_expr(
             // Release the temp +1 on the struct pointer only if we
             // created one. `struct_borrowed = false` means the target
             // was a fresh temp (call result, constructor, nested field
-            // access) not a bare Local ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â the .6d pass doesn't see
+            // access) not a bare Local — the .6d pass doesn't see
             // those, so codegen must drop unconditionally. Borrowed
             // reads have no +1 to release.
             if !struct_borrowed {
@@ -1131,7 +1157,7 @@ pub(super) fn lower_expr(
             let elem_refcounted = is_refcounted_type(&elem_ty);
 
             // Same borrow-at-use-site trick
-            // as FieldAccess ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â if the list target is a bare Local,
+            // as FieldAccess — if the list target is a bare Local,
             // borrow it (no retain) and skip the post-extract release.
             // The bounds-check + load only read the list's memory;
             // never mutate its refcount or escape the pointer.
@@ -1157,7 +1183,7 @@ pub(super) fn lower_expr(
                 0,
             );
             // Retain extracted element as ownership conversion from
-            // list slot ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ standalone caller-owned value. The .6d
+            // list slot → standalone caller-owned value. The .6d
             // pass can't replace this because the extracted value
             // never gets an IR Local. Pairs with list_ptr release.
             if elem_refcounted {
@@ -1165,7 +1191,7 @@ pub(super) fn lower_expr(
             }
             // Release the temp +1 on the list pointer only if we
             // actually took one. `list_borrowed = false` means the
-            // target was a fresh temp, not a bare Local ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â the .6d
+            // target was a fresh temp, not a bare Local — the .6d
             // pass doesn't see internal temps, so codegen drops
             // unconditionally. Borrowed reads have no +1 to drop.
             if !list_borrowed {
@@ -1280,7 +1306,7 @@ pub(super) fn lower_expr(
         // other positions the typecheck doesn't intercept.
         IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. } => {
             Err(CodegenError::not_supported(
-                "`Result<T, E>` construction (`Ok(...)` / `Err(...)`) ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â native tagged-union lowering is not implemented yet; use the interpreter tier (`corvid run --tier interp`) until then",
+                "`Result<T, E>` construction (`Ok(...)` / `Err(...)`) — native tagged-union lowering is not implemented yet; use the interpreter tier (`corvid run --tier interp`) until then",
                 expr.span,
             ))
         }
@@ -1314,7 +1340,7 @@ pub(super) fn lower_expr(
                 )
             } else {
                 Err(CodegenError::not_supported(
-                    "`Some(...)` ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â native codegen currently supports nullable-pointer `Option<T>` when `T` is refcounted plus wide scalar `Option<Int|Bool|Float>`",
+                    "`Some(...)` — native codegen currently supports nullable-pointer `Option<T>` when `T` is refcounted plus wide scalar `Option<Int|Bool|Float>`",
                     expr.span,
                 ))
             }
@@ -1346,6 +1372,9 @@ pub(super) fn lower_expr(
                 runtime,
             ),
         },
+        IrExprKind::Outage(outage) => lower_outage(
+            builder, expr, outage, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        ),
         IrExprKind::TrustBoundary { inner } => lower_expr(
             builder,
             inner,
@@ -1364,18 +1393,26 @@ pub(super) fn lower_expr(
             fallback,
         } => {
             if fallback.is_some() {
-                // The tier picker routes these to the interpreter first.
+                // The expansion pass turned every `try ... else` native code
+                // catches exactly into a loop; this one it could not. The
+                // tier picker routes these to the interpreter first.
+                let reason = runtime
+                    .outage_plan
+                    .try_refusal(body)
+                    .unwrap_or_else(|| "it cannot be lowered natively".to_string());
                 return Err(CodegenError::not_supported(
-                    "`try ... else` runs on the interpreter until native code can catch outages (recoverable failures TE-3)".to_string(),
+                    format!("this `try ... else` runs on the interpreter: {reason}"),
                     expr.span,
                 ));
             }
             if timeout_ms.is_some() {
-                return Err(CodegenError::not_supported(
-                    "`try ... timeout <ms>` is interpreter-only today — the native tier's                      synchronous call lowering has no cancellation point; run through                      `corvid run --target=interpreter` (the default for effectful programs)"
-                        .to_string(),
-                    expr.span,
-                ));
+                // The expansion turned every timed `try` it can catch into
+                // its loop; this one it could not.
+                let reason = runtime
+                    .outage_plan
+                    .try_refusal(body)
+                    .unwrap_or_else(|| "it cannot be lowered natively".to_string());
+                return Err(CodegenError::not_supported(format!("this `try ... timeout` runs on the interpreter: {reason}"), expr.span));
             }
             match &body.ty {
             Type::Result(_, _) => lower_try_retry_result(
@@ -1463,3 +1500,79 @@ fn anchor_tool_entry(
     Ok(())
 }
 
+/// Native outage unwinding (recoverable failures TE-3). See
+/// `docs/proposals/native-recoverable-failures.md`.
+#[allow(clippy::too_many_arguments)]
+fn lower_outage(
+    builder: &mut FunctionBuilder,
+    expr: &IrExpr,
+    outage: &corvid_ir::IrOutage,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
+    match outage {
+        corvid_ir::IrOutage::Checked(inner) => {
+            // The statement after this one tests the slot.
+            runtime.outage_checked.set(true);
+            lower_expr(builder, inner, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
+        }
+        corvid_ir::IrOutage::Pending => {
+            let pending = module.declare_func_in_func(runtime.outage_pending, builder.func);
+            let call = builder.ins().call(pending, &[]);
+            let held = builder.inst_results(call)[0];
+            Ok(builder.ins().icmp_imm(IntCC::NotEqual, held, 0))
+        }
+        corvid_ir::IrOutage::Clear => {
+            let clear = module.declare_func_in_func(runtime.outage_clear, builder.func);
+            builder.ins().call(clear, &[]);
+            Ok(builder.ins().iconst(I8, 1))
+        }
+        corvid_ir::IrOutage::Unwind => Ok(match cl_type_for(&expr.ty, expr.span)? {
+            F64 => builder.ins().f64const(0.0),
+            ty => builder.ins().iconst(ty, 0),
+        }),
+        corvid_ir::IrOutage::DeadlineBegin(milliseconds) => {
+            let begin = module.declare_func_in_func(runtime.deadline_begin, builder.func);
+            let milliseconds = builder.ins().iconst(I64, (*milliseconds).min(i64::MAX as u64) as i64);
+            builder.ins().call(begin, &[milliseconds]);
+            Ok(builder.ins().iconst(I64, 0))
+        }
+        corvid_ir::IrOutage::DeadlineDepth => {
+            let depth = module.declare_func_in_func(runtime.deadline_depth, builder.func);
+            let call = builder.ins().call(depth, &[]);
+            Ok(builder.inst_results(call)[0])
+        }
+        corvid_ir::IrOutage::PendingFor(depth) => {
+            let depth = lower_expr(builder, depth, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let pending = module.declare_func_in_func(runtime.outage_pending_for, builder.func);
+            let call = builder.ins().call(pending, &[depth]);
+            let held = builder.inst_results(call)[0];
+            Ok(builder.ins().icmp_imm(IntCC::NotEqual, held, 0))
+        }
+        corvid_ir::IrOutage::DeadlineEnd => {
+            let end = module.declare_func_in_func(runtime.deadline_end, builder.func);
+            builder.ins().call(end, &[]);
+            Ok(builder.ins().iconst(I64, 0))
+        }
+    }
+}
+
+/// After a call that can raise an outage: unless the caller tests the
+/// slot itself (`IrOutage::Checked`), stop the program on an outage, as
+/// native code did at the failing call. `checked` is the flag read when
+/// the call's lowering began.
+pub(super) fn emit_outage_stop_unless_checked(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    checked: bool,
+) {
+    if !checked {
+        let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+        builder.ins().call(stop, &[]);
+    }
+}

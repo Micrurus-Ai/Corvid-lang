@@ -70,24 +70,51 @@ root = "."
 [http]
 # Add the hosts your app may contact.
 allow = []
+
+[models]
+# "recorded" answers model calls from `answers/`, offline and free, so the
+# starter's AI step runs with no account. Change it to "live" and set a
+# provider's key (such as ANTHROPIC_API_KEY) to ask a model; record new
+# answers with `corvid run --live --record`.
+answers = "recorded"
 "#
         ),
     )?;
     std::fs::write(root.join(".gitignore"), "/target\n__pycache__/\n*.pyc\n")?;
-    std::fs::write(
-        root.join("src").join("main.cor"),
-        r#"import "std:time" use time_now_utc
+    std::fs::write(root.join("src").join("main.cor"), STARTER_MAIN)?;
+    std::fs::create_dir_all(root.join("answers"))?;
+    std::fs::write(root.join("answers").join("summarize.jsonl"), STARTER_ANSWERS)?;
+    Ok(root)
+}
+
+/// The starter's program: a greeting and an AI step (B21).
+pub(crate) const STARTER_MAIN: &str = r#"import "std:time" use time_now_utc
+
+type Summary:
+    text: String
+    urgent: Bool
+
+prompt summarize(notes: String) -> Summary:
+    """
+    Summarize these notes in one sentence and say whether anything is urgent: {notes}
+    """
 
 agent greet(name: String) -> String:
     now = time_now_utc()
     return "Hello, " + name + "! It is " + now.iso
 
 agent main() -> String:
-    return greet("Corvid")
-"#,
-    )?;
-    Ok(root)
-}
+    summary = summarize("Report due Friday. Call the bank. Buy milk.")
+    return greet("Corvid") + "\nSummary: " + summary.text
+"#;
+
+/// The starter's recorded answer, a real model's reply to the question
+/// `summarize` asks in `STARTER_MAIN`. A test runs the starter and checks
+/// the question matches what the prompt actually sends.
+pub(crate) const STARTER_ANSWERS: &str = concat!(
+    r#"{"asked": "Summarize these notes in one sentence and say whether anything is urgent: \"Report due Friday. Call the bank. Buy milk.\"", "answer": {"text": "The report is due Friday, and you also need to call the bank and buy milk.", "urgent": true}}"#,
+    "\n"
+);
 
 /// Locate the system stdlib directory shipped alongside the corvid binary.
 /// The Corvid import resolver is purely relative to the importing `.cor`

@@ -1,7 +1,7 @@
 {
   "name": "@corvid/react",
   "version": "0.1.0",
-  "description": "Optional React hooks over a Corvid application — useCorvidAgent, useCorvidStream, useCorvidApprovals, useCorvidPaginated. Generic implementations specialized by the types `corvid contract ts-client` generates, built on @corvid/client.",
+  "description": "Optional React hooks over a Corvid application — useCorvidAgent, useCorvidRouteStream, useCorvidStream, useCorvidApprovals, useCorvidPaginated. Generic implementations specialized by the types `corvid contract ts-client` generates, built on @corvid/client.",
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
@@ -10,6 +10,7 @@
   },
   "sideEffects": false,
   "scripts": {
+    "test:streams": "tsx --test tests/route-stream.test.ts",
     "test:pagination": "tsx --test tests/pagination.test.ts"
   },
   "license": "MIT",

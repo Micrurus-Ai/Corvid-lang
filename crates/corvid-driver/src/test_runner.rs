@@ -6,6 +6,7 @@ use corvid_vm::{
     run_all_tests_with_options, SnapshotOptions, TestAssertionStatus, TestExecution, TestRunOptions,
     TraceFixtureOptions,
 };
+use crate::eval_baseline::{eval_baseline_path, EvalBaseline, EvalBaselineRegression, EvalRegressionKind};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -31,13 +32,38 @@ pub struct CorvidTestReport {
     pub source_path: PathBuf,
     pub compile_diagnostics: Vec<Diagnostic>,
     pub tests: Vec<TestExecution>,
+    /// The file's `eval` declarations, run after its tests (B49).
+    pub evals: Vec<TestExecution>,
+    /// How the evals stand against the committed baseline.
+    pub baseline: BaselineOutcome,
+}
+
+/// How a run's evals stand against `.corvid-evals/<file>.json`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BaselineOutcome {
+    /// The file has no evals.
+    NoEvals,
+    /// There is no baseline yet, so the evals are reported, not compared.
+    NoBaseline { path: PathBuf },
+    /// Compared: the evals that regressed, if any.
+    Compared { path: PathBuf, regressions: Vec<EvalBaselineRegression> },
+    /// `--update-baseline` wrote the run's scores.
+    Updated { path: PathBuf },
+    /// The baseline could not be read or written; the run fails rather
+    /// than pass without its gate.
+    Unusable { message: String },
 }
 
 impl CorvidTestReport {
     pub fn passed(&self) -> bool {
         self.compile_diagnostics.is_empty()
-            && !self.tests.is_empty()
+            && !(self.tests.is_empty() && self.evals.is_empty())
             && self.tests.iter().all(TestExecution::passed)
+            && match &self.baseline {
+                BaselineOutcome::Compared { regressions, .. } => regressions.is_empty(),
+                BaselineOutcome::Unusable { .. } => false,
+                BaselineOutcome::NoEvals | BaselineOutcome::NoBaseline { .. } | BaselineOutcome::Updated { .. } => true,
+            }
     }
 
     pub fn exit_code(&self) -> u8 {
@@ -61,6 +87,17 @@ pub async fn run_tests_at_path_with_options(
     runtime: &Runtime,
     options: TestRunOptions,
 ) -> Result<CorvidTestReport, TestRunnerError> {
+    run_checks_at_path(path, runtime, options, false).await
+}
+
+/// Run a file's tests, then its evals, and compare the evals with the
+/// committed baseline, or write it when `update_baseline` (B49).
+pub async fn run_checks_at_path(
+    path: &Path,
+    runtime: &Runtime,
+    options: TestRunOptions,
+    update_baseline: bool,
+) -> Result<CorvidTestReport, TestRunnerError> {
     let source = std::fs::read_to_string(path).map_err(|error| TestRunnerError::Io {
         path: path.to_path_buf(),
         error,
@@ -73,14 +110,61 @@ pub async fn run_tests_at_path_with_options(
                 source_path: path.to_path_buf(),
                 compile_diagnostics: diagnostics,
                 tests: Vec::new(),
+                evals: Vec::new(),
+                baseline: BaselineOutcome::NoEvals,
             });
         }
     };
-    Ok(CorvidTestReport {
-        source_path: path.to_path_buf(),
-        compile_diagnostics: Vec::new(),
-        tests: run_all_tests_with_options(&ir, runtime, options).await,
-    })
+    let mut tests = run_all_tests_with_options(&ir, runtime, options.clone()).await;
+    let mut evals = if ir.evals.is_empty() {
+        Vec::new()
+    } else {
+        run_all_tests_with_options(&crate::eval_runner::evals_as_tests(&ir), runtime, options).await
+    };
+    let test_assertions: Vec<(&str, &[corvid_ir::IrEvalAssert])> =
+        ir.tests.iter().map(|t| (t.name.as_str(), t.assertions.as_slice())).collect();
+    let eval_assertions: Vec<(&str, &[corvid_ir::IrEvalAssert])> =
+        ir.evals.iter().map(|e| (e.name.as_str(), e.assertions.as_slice())).collect();
+    label_from_source(&mut tests, &test_assertions, &source);
+    label_from_source(&mut evals, &eval_assertions, &source);
+    let baseline = baseline_outcome(path, &evals, update_baseline);
+    Ok(CorvidTestReport { source_path: path.to_path_buf(), compile_diagnostics: Vec::new(), tests, evals, baseline })
+}
+
+/// Name each assertion by what is written in the source, such as
+/// `assert summary.urgent`, so a report and the baseline say which
+/// assertion they mean. The runner's own labels name only the kind.
+fn label_from_source(runs: &mut [TestExecution], declared: &[(&str, &[corvid_ir::IrEvalAssert])], source: &str) {
+    for run in runs {
+        let Some((_, assertions)) = declared.iter().find(|(name, _)| *name == run.name) else { continue };
+        for (execution, assertion) in run.assertions.iter_mut().zip(assertions.iter()) {
+            let span = assertion.span();
+            let Some(text) = source.get(span.start..span.end.min(source.len())) else { continue };
+            let first_line = text.lines().next().unwrap_or("").trim();
+            if !first_line.is_empty() {
+                execution.label = first_line.to_string();
+            }
+        }
+    }
+}
+
+fn baseline_outcome(path: &Path, evals: &[TestExecution], update: bool) -> BaselineOutcome {
+    let baseline_path = eval_baseline_path(path);
+    if update {
+        return match EvalBaseline::of(evals).write(&baseline_path) {
+            Ok(()) => BaselineOutcome::Updated { path: baseline_path },
+            Err(error) => BaselineOutcome::Unusable {
+                message: format!("cannot write the eval baseline `{}`: {error}", baseline_path.display()),
+            },
+        };
+    }
+    match EvalBaseline::read(&baseline_path) {
+        Err(message) => BaselineOutcome::Unusable { message },
+        // A baseline whose evals were all removed still fails the run.
+        Ok(Some(baseline)) => BaselineOutcome::Compared { regressions: baseline.regressions(evals), path: baseline_path },
+        Ok(None) if evals.is_empty() => BaselineOutcome::NoEvals,
+        Ok(None) => BaselineOutcome::NoBaseline { path: baseline_path },
+    }
 }
 
 pub fn default_test_options(path: &Path) -> TestRunOptions {
@@ -126,7 +210,7 @@ pub fn render_test_report(report: &CorvidTestReport, source: Option<&str>) -> St
     }
 
     out.push_str(&format!("corvid test {}\n", report.source_path.display()));
-    if report.tests.is_empty() {
+    if report.tests.is_empty() && report.evals.is_empty() {
         out.push_str("  no test declarations found\n");
         out.push_str("\n0 passed, 0 failed\n");
         return out;
@@ -169,8 +253,78 @@ pub fn render_test_report(report: &CorvidTestReport, source: Option<&str>) -> St
             }
         }
     }
-    out.push_str(&format!("\n{passed} passed, {failed} failed\n"));
+    // A file of evals alone has no test line to report.
+    if !report.tests.is_empty() {
+        out.push_str(&format!("\n{passed} passed, {failed} failed\n"));
+    }
+    render_evals(report, &mut out);
     out
+}
+
+/// Each eval's score, against its baseline when there is one, and what
+/// the run concludes from them.
+fn render_evals(report: &CorvidTestReport, out: &mut String) {
+    if report.evals.is_empty() && !matches!(report.baseline, BaselineOutcome::Compared { .. } | BaselineOutcome::Unusable { .. }) {
+        return;
+    }
+    let (baseline, regressions) = match &report.baseline {
+        BaselineOutcome::Compared { path, regressions } => (EvalBaseline::read(path).ok().flatten(), regressions.as_slice()),
+        _ => (None, &[][..]),
+    };
+    out.push_str("\nevals:\n");
+    let width = report.evals.iter().map(|eval| eval.name.len()).max().unwrap_or(0);
+    for eval in &report.evals {
+        let base = baseline.as_ref().and_then(|b| b.evals.iter().find(|e| e.name == eval.name));
+        let regression = regressions.iter().find(|r| r.eval == eval.name);
+        let compared = match base {
+            Some(base) => format!("  (baseline {:.2})", base.score),
+            None if baseline.is_some() => "  (new)".to_string(),
+            None => String::new(),
+        };
+        let flag = if regression.is_some() { "  REGRESSED" } else { "" };
+        out.push_str(&format!("  {:<width$}  {:.2}{compared}{flag}\n", eval.name, eval.score()));
+        if let Some(error) = &eval.setup_error {
+            out.push_str(&format!("    setup error: {error}\n"));
+        }
+        match regression.map(|r| &r.kind) {
+            Some(EvalRegressionKind::Lower { assertions, .. }) => {
+                for (label, score, baseline) in assertions {
+                    out.push_str(&format!("    {label}: {score:.2} (baseline {baseline:.2})\n"));
+                }
+            }
+            _ => {
+                for assertion in eval.assertions.iter().filter(|a| a.status != TestAssertionStatus::Passed) {
+                    out.push_str(&format!("    {:?}: {}", assertion.status, assertion.label));
+                    if let Some(message) = &assertion.message {
+                        out.push_str(&format!(" - {message}"));
+                    }
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    for regression in regressions {
+        if regression.kind == EvalRegressionKind::Removed {
+            out.push_str(&format!("  {}  removed, but in the baseline  REGRESSED\n", regression.eval));
+        }
+    }
+    match &report.baseline {
+        BaselineOutcome::NoBaseline { path } => out.push_str(&format!(
+            "\nNo eval baseline yet, so the evals are reported, not compared. Record one with `corvid test --update-baseline` and commit `{}`.\n",
+            path.display()
+        )),
+        BaselineOutcome::Updated { path } => {
+            out.push_str(&format!("\nRecorded the eval baseline in `{}`.\n", path.display()))
+        }
+        BaselineOutcome::Compared { regressions, .. } if !regressions.is_empty() => out.push_str(&format!(
+            "\nFAILED: {} eval{} regressed against the baseline. If the change is intended, record it with `corvid test --update-baseline`.\n",
+            regressions.len(),
+            if regressions.len() == 1 { "" } else { "s" }
+        )),
+        BaselineOutcome::Compared { .. } => out.push_str("\nNo eval regressed against the baseline.\n"),
+        BaselineOutcome::Unusable { message } => out.push_str(&format!("\nFAILED: {message}\n")),
+        BaselineOutcome::NoEvals => {}
+    }
 }
 
 fn sanitize_path_segment(raw: &str) -> String {

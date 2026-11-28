@@ -24,7 +24,9 @@
 //! compiling it — the doc and the language re-converge with zero
 //! extra test wiring.
 //!
-//! Scope today: chapters 04 + 05 (the 44a slice). 44d extends the
+//! The README joined on 2026-11-28, after the B23 first-hour audit found
+//! its lead example did not compile. Scope began with chapters 04 + 05
+//! (the 44a slice). 44d extends the
 //! same pattern to the quickstart; further chapters can join by
 //! adding to `GUARDED_CHAPTERS`.
 
@@ -32,6 +34,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const GUARDED_CHAPTERS: &[&str] = &[
+    "README.md",
     "docs/book/02-quickstart.md",
     "docs/book/03-tutorial-refund-agent.md",
     "docs/book/04-syntax.md",

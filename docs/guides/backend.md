@@ -63,6 +63,8 @@ identity users:
     roles:
         finance_reviewer: "approvals.decide"
 
+traces: none
+
 server refund_api:
     route GET "/status" -> json RefundStatus:
         return refund_status()
@@ -96,6 +98,45 @@ Notes on the shape:
   absent, `None` in the handler) and `List` (the name repeated:
   `?status=Open&status=Closed`). A value is read exactly as it would be
   in a JSON body, so `?total=19.90` keeps its digits.
+- To act as the signed-in person with their provider, declare the
+  provider with a block: `provider github:` then
+  `keep_token: scopes("repo")` indented under it. Sign-in then asks for
+  those scopes and keeps the token, and `by.token("github")` on a
+  `Caller` is an `Option<Secret>` you pass to an operation's
+  `auth: bearer(token)`. Without `keep_token:` nothing is kept, and the
+  checker refuses `by.token` for that provider (E0717). Each read is
+  recorded in the trace as present or absent, never the token, and a
+  replay takes the same branches without it. **Narrowed for now:** the
+  token is held in memory only, so a restart or another instance sees
+  `None` until the person signs in again; encrypted storage and refresh
+  are planned (user credentials C3), and native code refuses `by.token`
+  by name (C4).
+- A provider's webhook is a verified route:
+  `route POST "/webhooks/stripe" body PaymentEvent verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json Nothing:`.
+  `corvid serve` checks the signature over the exact bytes that arrived
+  before the body is decoded, and answers 401 (`webhook_signature_invalid`
+  or `webhook_expired`) without running the handler. The schemes are
+  `stripe`, `standard_webhooks`, `slack`, `github` and `linear`. A scheme
+  that signs a time needs `within:` (30 seconds to 1 hour; there is no
+  default window), and `github` and `linear`, which sign none, say
+  `replays: accepted` instead. The secret is read at startup, and the
+  server refuses to start without it. A provider's payload may carry
+  fields the body type does not declare; they are skipped. `body Bytes`
+  on any route is the raw body, unchanged. **Narrowed for now:** native
+  code refuses a verified route's handler by name; native serving is on
+  the roadmap.
+- `@upload(max_mb: 500, mime: "video/mp4", disk_over_mb: 16)` holds a
+  file larger than 16 MB in a private temporary file instead of memory,
+  so many large uploads at once do not exhaust the server. The file is
+  deleted when the request ends, and `size()`, `bytes()` and `text()`
+  work as for a file in memory. The threshold must be below `max_mb`.
+  Without it, nothing a person sends is written to disk. The files live
+  under `CORVID_SERVE_DATA_DIR/uploads`, or a per-user directory under the
+  system's temporary directory. A directory the server cannot make
+  private refuses to start. **Narrowed for now:** Windows refuses to start
+  with `disk_over_mb` (its directory check is not built), a record field's
+  `@upload` refuses it, and a connector reads a held file whole to send it.
+  The roadmap holds each.
 
 The typechecker enforces:
 

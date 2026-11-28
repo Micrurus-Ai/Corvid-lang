@@ -20,11 +20,15 @@ pub mod repl;
 pub mod table_ops;
 pub mod table_columns;
 pub mod action_input;
+pub mod delegation;
+pub mod webhook;
+pub mod traces;
 pub mod text_parameters;
 pub mod type_receiver;
 pub mod types;
 
 pub use checker::{
+    approve_label_for, effect_registry_for, effect_registry_from,
     typecheck, typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_modules,
     Checked, ImportedCallKind, ImportedCallTarget,
 };
@@ -37,8 +41,8 @@ pub use determinism::{
     KNOWN_NONDETERMINISTIC_BUILTINS,
 };
 pub use effects::{
-    analyze_effects, check_grounded_returns, compose_dimension_public, compute_worst_case_cost, compute_worst_case_cost_with_types,
-    render_cost_tree, AgentEffectSummary, ComposedProfile, ConstraintViolation, CostEstimate,
+    analyze_effects, check_grounded_returns, compose_dimension_public, compute_route_cost_with_types, compute_worst_case_cost, compute_worst_case_cost_with_types,
+    format_numeric_dimension, render_cost_tree, AgentEffectSummary, ComposedProfile, ConstraintViolation, CostEstimate, CostImports,
     CostNodeKind, CostTreeNode, CostWarning, CostWarningKind, EffectProfile, EffectRegistry,
     ProvenanceViolation,
 };

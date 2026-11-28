@@ -19,6 +19,7 @@ mod secrets;
 mod comparison_literals;
 mod passwords;
 mod signatures;
+mod parameter_refinements;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");
@@ -111,6 +112,8 @@ type RefundResponse:
 tool get_order(id: String) -> Order
 tool approve_refund(req: RefundRequest) -> RefundResponse
 
+traces: none
+
 server refund_api:
     route GET "/orders/{id}" query OrderQuery -> json Order:
         return get_order(path.id)
@@ -126,6 +129,8 @@ fn server_route_json_response_mismatch_is_rejected() {
     let src = r#"
 type Order:
     id: String
+
+traces: none
 
 server refund_api:
     route GET "/orders/{id}" -> json Order:
@@ -149,6 +154,8 @@ type Order:
 
 tool get_order(id: String) -> Order
 
+traces: none
+
 server refund_api:
     route GET "/orders/{id}" -> json Order:
         return get_order(path.id)
@@ -171,6 +178,8 @@ fn server_get_route_body_is_rejected() {
 type RefundRequest:
     order_id: String
 
+traces: none
+
 server refund_api:
     route GET "/refunds" body RefundRequest -> json RefundRequest:
         return body
@@ -189,6 +198,8 @@ server refund_api:
 fn upload_route_requires_an_explicit_maximum() {
     let missing_policy = check(
         r#"
+traces: none
+
 server api:
     route POST "/imports" body Upload<Csv> -> json Int:
         return body.size()
@@ -205,6 +216,8 @@ server api:
 
     let missing_maximum = check(
         r#"
+traces: none
+
 server api:
     @upload(mime: "text/csv")
     route POST "/imports" body Upload<Csv> -> json Int:
@@ -225,6 +238,8 @@ server api:
 fn route_upload_policy_is_rejected_on_a_non_upload_body() {
     let checked = check(
         r#"
+traces: none
+
 server api:
     @upload(max_mb: 1)
     route POST "/value" body String -> json String:
@@ -245,6 +260,8 @@ server api:
 fn upload_route_with_explicit_maximum_typechecks() {
     let checked = check(
         r#"
+traces: none
+
 server api:
     @upload(max_bytes: 32, mime: "text/csv")
     route POST "/imports" body Upload<Csv> -> json Int:
@@ -263,6 +280,8 @@ tool send_message(body: String) -> String dangerous
 agent send(body: String) -> String:
     approve SendMessage(body)
     return send_message(body)
+
+traces: none
 
 server api:
     route POST "/send" body String -> json String:
@@ -297,6 +316,8 @@ agent send(body: String) -> String:
     approve SendMessage(body)
     return send_message(body)
 
+traces: none
+
 server api:
     @approval(role: "reviewer", risk: "external_message", data: "private", expires_ms: 900000, max_cost_usd: $5.0, irreversible: true)
     route POST "/send" body String -> json String requires authenticated:
@@ -321,6 +342,8 @@ identity users:
 agent send(body: String) -> String:
     approve SendMessage(body)
     return body
+
+traces: none
 
 server api:
     @approval(role: "reviewer", risk: "external_message", data: "private", expires_ms: 900000, max_cost_usd: $5.0, irreversible: true)
@@ -358,6 +381,8 @@ agent send(body: String) -> String:
     approve SendMessage(body)
     return body
 
+traces: none
+
 server api:
     @approval(role: "reviewer", risk: "external_message", data: "private", expires_ms: 900000, max_cost_usd: $5.0, irreversible: true)
     route POST "/send" body String -> json String requires authenticated:
@@ -387,6 +412,8 @@ identity users:
     roles:
         reviewer: "approvals.decide"
 
+traces: none
+
 server api:
     @approval(role: "reviewer", risk: "external_message", data: "private", expires_ms: 900000, max_cost_usd: $5.0, irreversible: true)
     route POST "/echo" body String -> json String requires authenticated:
@@ -411,6 +438,8 @@ fn ordinary_agent_call_does_not_make_route_approval_capable() {
 agent classify(body: String) -> String:
     return body
 
+traces: none
+
 server api:
     route POST "/classify" body String -> json String:
         return classify(body)
@@ -430,6 +459,8 @@ extend Message:
     agent send(message: Message) -> String:
         approve SendMessage(message.body)
         return message.body
+
+traces: none
 
 server api:
     route POST "/send" body Message -> json String:
@@ -453,6 +484,8 @@ type Receipt:
     id: String
 
 tool issue_refund(id: String) -> Receipt dangerous
+
+traces: none
 
 server refund_api:
     route POST "/refunds/{id}" -> json Receipt:
@@ -485,6 +518,8 @@ type Receipt:
 
 tool issue_refund(id: String) -> Receipt dangerous
 
+traces: none
+
 server refund_api:
     @approval(role: "reviewer", risk: "financial", data: "private", expires_ms: 900000, max_cost_usd: $100.0, irreversible: true)
     route POST "/refunds/{id}" -> json Receipt requires authenticated:
@@ -505,6 +540,8 @@ tool issue_refund(id: String) -> Receipt dangerous
 
 agent unsafe_refund(id: String) -> Receipt:
     return issue_refund(id)
+
+traces: none
 
 server refund_api:
     route POST "/refunds/{id}" -> json Receipt:
@@ -2857,7 +2894,9 @@ agent main() -> Int uses http_read:
     assert!(has(&in_tool, "a tool's signature"), "{in_tool:?}");
 
     let route = errors(program(
-        r#"server api:
+        r#"traces: none
+
+server api:
     route HEAD "/status" -> json String:
         return "ok"
     route GET "/charge" -> json Response<Charge> uses http_read:
@@ -4040,8 +4079,11 @@ agent planner(query: String) -> String:
         )), "got: {:?}", c.errors);
 }
 
+/// `@budget` promises the worst case is at most its limit, and a loop
+/// nothing bounds has no worst case to compare. It used to pass with only
+/// a warning (W0251), which let a budgeted agent spend without limit.
 #[test]
-fn unbounded_loop_budget_produces_warning_not_error() {
+fn unbounded_loop_under_budget_is_refused() {
     let src = r#"
 effect search_effect:
     cost: $0.010
@@ -4058,14 +4100,121 @@ agent planner(items: List<String>) -> String:
     return total
 "#;
     let c = check(src);
-    assert!(c.errors.is_empty(), "unexpected errors: {:?}", c.errors);
     assert!(
-        c.warnings
-            .iter()
-            .any(|warning| matches!(warning.kind, TypeWarningKind::UnboundedCostAnalysis { .. })),
+        c.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::BudgetUnbounded { agent, .. } if agent == "planner")),
         "got: {:?}",
-        c.warnings
+        c.errors
     );
+}
+
+#[test]
+fn an_unbounded_loop_without_a_budget_checks() {
+    let src = r#"
+effect search_effect:
+    cost: $0.010
+
+tool search(query: String) -> String uses search_effect
+
+agent planner(items: List<String>) -> String:
+    total = ""
+    for item in items:
+        total = search(item)
+    return total
+"#;
+    // Only a budget makes a missing bound matter: the agent checks.
+    let c = check(src);
+    assert!(c.errors.is_empty(), "unexpected errors: {:?}", c.errors);
+}
+
+/// A callee's unbounded loop used to be dropped at the call, so the
+/// caller's budget compared one pass of it.
+#[test]
+fn a_callee_with_no_bound_leaves_its_budgeted_caller_with_none() {
+    let src = r#"
+effect charge:
+    cost: $1.00
+
+tool charge_card(amount: Int) -> Int uses charge
+
+agent charge_all(items: List<Int>) -> Int:
+    for item in items:
+        sent = charge_card(item)
+    return 0
+
+@budget($5.00)
+agent checkout(items: List<Int>) -> Int:
+    return charge_all(items)
+"#;
+    let c = check(src);
+    assert!(
+        c.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::BudgetUnbounded { agent, .. } if agent == "checkout")),
+        "got: {:?}",
+        c.errors
+    );
+}
+
+/// Recursion used to be charged once, whatever its depth.
+#[test]
+fn a_recursive_agent_under_budget_is_refused() {
+    let src = r#"
+effect charge:
+    cost: $1.00
+
+tool charge_card(amount: Int) -> Int uses charge
+
+@budget($5.00)
+agent retry_charge(amount: Int) -> Int:
+    sent = charge_card(amount)
+    if sent == 0:
+        return retry_charge(amount)
+    return sent
+"#;
+    let c = check(src);
+    assert!(
+        c.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::BudgetUnbounded { agent, .. } if agent == "retry_charge")),
+        "got: {:?}",
+        c.errors
+    );
+}
+
+/// Two agents calling each other used to overflow the compiler's stack in
+/// the capability walk of the effect analysis.
+#[test]
+fn mutually_recursive_agents_check_without_overflowing() {
+    let src = r#"
+agent ping(n: Int) -> Int:
+    if n == 0:
+        return 0
+    return pong(n - 1)
+
+agent pong(n: Int) -> Int:
+    if n == 0:
+        return 0
+    return ping(n - 1)
+"#;
+    let c = check(src);
+    assert!(c.errors.is_empty(), "unexpected errors: {:?}", c.errors);
+}
+
+/// A `while` loop that costs nothing however often it runs keeps a bound.
+#[test]
+fn a_free_while_loop_keeps_the_budget_bounded() {
+    let src = r#"
+effect charge:
+    cost: $1.00
+
+tool charge_card(amount: Int) -> Int uses charge
+
+@budget($2.00)
+agent count_then_charge(amount: Int) -> Int:
+    n = 0
+    while n < 10:
+        n = n + 1
+    return charge_card(amount)
+"#;
+    let c = check(src);
+    assert!(c.errors.is_empty(), "unexpected errors: {:?}", c.errors);
+    assert!(c.warnings.iter().all(|w| !matches!(w.kind, TypeWarningKind::UnboundedCostAnalysis { .. })), "{:?}", c.warnings);
 }
 
 #[test]
@@ -7401,6 +7550,7 @@ fn fake_module_resolution(
         file: Arc::new(file),
         exports,
         semantic_summary: corvid_resolve::ModuleSemanticSummary::default(),
+        imports: Default::default(),
     };
     let mut modules = HashMap::new();
     modules.insert(alias.to_string(), module.clone());
@@ -7990,6 +8140,7 @@ fn module_resolution_from_source(
         file: Arc::new(file),
         exports: exports.clone(),
         semantic_summary,
+        imports: Default::default(),
     };
 
     let mut imported_use_map = HashMap::new();

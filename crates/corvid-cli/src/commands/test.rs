@@ -27,8 +27,8 @@ use corvid_driver::{
     load_corvid_config_with_path_for, load_dotenv_walking, render_adversarial_report,
     render_dimension_verification_report, render_import_semantic_summaries, render_spec_report,
     render_spec_site_report, render_test_report, run_adversarial_suite, run_dimension_verification,
-    run_tests_at_path_with_options, test_options, verify_spec_examples, AnthropicAdapter,
-    EnvVarMockAdapter, OllamaAdapter, OpenAiAdapter, Runtime, StdinApprover, Tracer, VerdictKind,
+    test_options, verify_spec_examples,
+    VerdictKind,
     DEFAULT_SAMPLES,
 };
 use std::path::{Path, PathBuf};
@@ -40,6 +40,8 @@ pub(crate) fn cmd_test(
     count: u32,
     model: &str,
     update_snapshots: bool,
+    live: bool,
+    update_baseline: bool,
 ) -> Result<u8> {
     match target {
         None => {
@@ -58,7 +60,7 @@ pub(crate) fn cmd_test(
         Some("rewrites") => cmd_test_rewrites(),
         Some("adversarial") => cmd_test_adversarial(count, model),
         Some(other) if other.ends_with(".cor") || Path::new(other).exists() => {
-            cmd_test_file(Path::new(other), update_snapshots)
+            cmd_test_file(Path::new(other), update_snapshots, live, update_baseline)
         }
         Some(other) => {
             anyhow::bail!(
@@ -68,52 +70,31 @@ pub(crate) fn cmd_test(
     }
 }
 
-pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool) -> Result<u8> {
+pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool, update_baseline: bool) -> Result<u8> {
     let dotenv_start = path.parent().unwrap_or_else(|| Path::new("."));
     load_dotenv_walking(dotenv_start);
-    let runtime = cli_test_runtime(path);
+    // A check answers its prompts from the recorded answers, so it needs
+    // no key, costs nothing and answers alike on every machine; asking a
+    // model costs money, so it is asked for by name with `--live`.
+    let answers = (!live).then(|| {
+        std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(corvid_driver::answers_dir_for(path)))
+    });
+    let runtime = crate::source_runtime::source_runtime(path, answers);
     let source = std::fs::read_to_string(path).ok();
     let tokio = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("failed to initialize async test runtime")?;
     let report = tokio
-        .block_on(run_tests_at_path_with_options(
+        .block_on(corvid_driver::run_checks_at_path(
             path,
             &runtime,
             test_options(path, update_snapshots),
+            update_baseline,
         ))
         .map_err(anyhow::Error::new)?;
     print!("{}", render_test_report(&report, source.as_deref()));
     Ok(report.exit_code())
-}
-
-fn cli_test_runtime(path: &Path) -> Runtime {
-    let trace_dir = path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("target")
-        .join("trace");
-    let mut builder = Runtime::builder()
-        .approver(std::sync::Arc::new(StdinApprover::new()))
-        .tracer(Tracer::open(&trace_dir, corvid_driver::fresh_run_id()));
-
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        builder = builder.default_model(&model);
-    }
-    if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
-        builder = builder.llm(std::sync::Arc::new(EnvVarMockAdapter::from_env()));
-    }
-    builder = builder.env_mock_tools_from_env();
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-        builder = builder.llm(std::sync::Arc::new(AnthropicAdapter::new(key)));
-    }
-    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-        builder = builder.llm(std::sync::Arc::new(OpenAiAdapter::new(key)));
-    }
-    builder
-        .llm(std::sync::Arc::new(OllamaAdapter::new()))
-        .build()
 }
 
 pub(crate) fn cmd_cost_frontier(

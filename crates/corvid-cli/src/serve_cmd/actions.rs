@@ -31,7 +31,7 @@ use crate::action_calls::{decode_text_input, TextInputRefusal};
 use crate::request_text::urlencoded_values;
 
 use super::{
-    approval_runtime, bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish,
+    bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish, request_runtime, with_run_header,
     reply_encoding, EnforcedRouteActor, ServeState,
 };
 
@@ -62,8 +62,66 @@ async fn run_action(
     headers: axum::http::HeaderMap,
     body: Bytes,
 ) -> Response {
+    let answer = answer_action(&state, &endpoint, &headers, &body).await;
+    // A form a person submitted from a page gets a page back (B10-2b-5):
+    // `303` to that page on success, or a page naming the refusal.
+    if super::browser_form::wants_page(&headers) {
+        let base = state.auth_context.as_ref().and_then(|ctx| ctx.public_base_url.as_deref());
+        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name).await;
+    }
+    answer
+}
+
+async fn answer_action(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    headers: &axum::http::HeaderMap,
+    body: &Bytes,
+) -> Response {
+    // B11-3: an assistant presenting a person's grant. The call runs only
+    // where the grant, the source and the person all agree: the grant
+    // names the action at `allow`, the source offers it with `assistants:
+    // allow`, and the person may call it now (checked fresh). A narrower
+    // mode needs the person's confirmation, which `/mcp` asks for.
+    if let Some(granted) = super::enforce_grant(state, &endpoint.policy, &endpoint.path, headers) {
+        let (enforced, grant) = match granted {
+            Ok(granted) => granted,
+            Err(refused) => return refused,
+        };
+        let source = endpoint.assistants.as_ref().map(|line| line.mode);
+        match (grant.mode_for(&endpoint.name), source) {
+            (Some(corvid_runtime::DelegationMode::Allow), Some(corvid_ast::AssistantMode::Allow)) => {}
+            (Some(_), Some(_)) => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error": "confirmation_required",
+                        "detail": format!("`{}` needs the person's confirmation for this grant; call it through {}", endpoint.name, super::assistant_endpoint::MCP_PATH),
+                    })),
+                )
+                    .into_response();
+            }
+            _ => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({ "error": "not_granted", "detail": format!("the grant does not cover `{}`", endpoint.name) })),
+                )
+                    .into_response();
+            }
+        }
+        let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
+        let inputs = match decode_input(endpoint, headers, body, &types_by_id) {
+            Ok(inputs) => inputs,
+            Err(refused) => return refused,
+        };
+        let surface = serde_json::json!({ "surface": "assistant", "mode": "allow", "delegation": grant.id, "label": grant.label });
+        return execute(state, endpoint, Some(&enforced), inputs, surface).await;
+    }
+    // A plain form carries its CSRF token in the reserved field; the one
+    // double-submit check reads it from the header either way.
+    let policy_headers = super::browser_form::with_form_csrf(headers, body);
     let enforced = if endpoint.policy.requires_auth() {
-        match enforce_route_policy(&state, &endpoint.policy, HttpMethod::Post, &endpoint.path, &headers) {
+        match enforce_route_policy(state, &endpoint.policy, HttpMethod::Post, &endpoint.path, &policy_headers) {
             Ok(enforced) => Some(enforced),
             Err(refused) => return refused,
         }
@@ -71,11 +129,11 @@ async fn run_action(
         None
     };
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
-    let inputs = match decode_input(&endpoint, &headers, &body, &types_by_id) {
+    let inputs = match decode_input(endpoint, headers, body, &types_by_id) {
         Ok(inputs) => inputs,
         Err(refused) => return refused,
     };
-    execute(&state, &endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": "http" })).await
+    execute(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": "http" })).await
 }
 
 /// Run an action with its decoded inputs, the same way for every surface:
@@ -108,10 +166,11 @@ pub(super) async fn execute(
     }
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
-    let runtime = approval_runtime(state, enforced, endpoint.approval.as_ref(), route.clone());
+    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone());
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
-    finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route)
+    let response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
+    with_run_header(state, &runtime, response)
 }
 
 /// The action's arguments, in declaration order, from a JSON or form body.
@@ -140,7 +199,10 @@ fn decode_input(
         }
         "application/x-www-form-urlencoded" => {
             let text = std::str::from_utf8(body).map_err(|_| bad_request("invalid_form", "form body must be UTF-8"))?;
-            let given = urlencoded_values(text).map_err(|err| bad_request("invalid_form", &err))?;
+            let mut given = urlencoded_values(text).map_err(|err| bad_request("invalid_form", &err))?;
+            // The CSRF field is the form's, not the action's input; no
+            // action input may take its name.
+            given.remove(corvid_types::action_input::CSRF_FORM_FIELD);
             decode_text_input(endpoint, &given, types_by_id, "form").map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
                 TextInputRefusal::Refused(detail) => bad_request("invalid_form", &detail),

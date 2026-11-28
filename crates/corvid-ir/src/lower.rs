@@ -182,6 +182,35 @@ struct Lowerer<'a> {
 }
 
 impl<'a> Lowerer<'a> {
+    /// The action of this module an expression names, for `form_for` and
+    /// `button_for` (B10-2b-5).
+    fn action_named(&self, expr: &Expr) -> Option<&'a AgentDecl> {
+        let Expr::Ident { name, .. } = expr else { return None };
+        self.file.decls.iter().find_map(|decl| match decl {
+            Decl::Agent(agent) if agent.action.is_some() && agent.name.name == name.name => Some(agent),
+            _ => None,
+        })
+    }
+
+    /// The name of an action's one input parameter, when its input is a
+    /// single value rather than a whole input record; through the same
+    /// rule the contract and `corvid serve` use.
+    fn single_input_name(&self, agent: &AgentDecl) -> Option<String> {
+        let inputs: Vec<(&str, &Type)> = agent
+            .params
+            .iter()
+            .filter_map(|param| Some((param.name.name.as_str(), self.type_refs.get(&param.ty.span())?)))
+            .filter(|(_, ty)| !corvid_types::action_input::is_caller(ty))
+            .collect();
+        if corvid_types::action_input::whole_input_type(inputs.iter().map(|(_, ty)| *ty)).is_some() {
+            return None;
+        }
+        match inputs.as_slice() {
+            [(name, _)] => Some((*name).to_string()),
+            _ => None,
+        }
+    }
+
     fn new(
         file: &'a File,
         resolved: &'a Resolved,
@@ -376,6 +405,8 @@ impl<'a> Lowerer<'a> {
                 // operation (IrExprKind::TableOp).
                 Decl::Table(t) => types.push(self.lower_type(&t.record)),
                 Decl::Database(_) => {}
+                // Read by `corvid serve` from the source, as `identity` is.
+                Decl::Traces(_) => {}
                 Decl::Tool(t) => tools.push(self.lower_tool(t)),
                 Decl::Prompt(p) => prompts.push(self.lower_prompt(p)),
                 Decl::Agent(a) => {
@@ -689,6 +720,12 @@ impl<'a> Lowerer<'a> {
             approval_policy: r.approval.clone(),
             upload_format: r.body_ty.as_ref().and_then(upload_format_tag),
             policy: r.policy.as_ref().map(crate::types::IrRoutePolicy::from_ast),
+            verified: r.verified.as_ref().map(|clause| crate::types::IrWebhookVerification {
+                scheme: clause.scheme.name.clone(),
+                secret: clause.secret.clone(),
+                // The checker refused an unusable window before lowering.
+                window_secs: corvid_types::webhook::window_seconds(clause).ok().flatten(),
+            }),
             span: r.span,
         }
     }
@@ -715,6 +752,7 @@ impl<'a> Lowerer<'a> {
             name: "path".to_string(),
             local_id: locals.path,
             ty: Type::RouteParams(path_fields),
+            refinement: None,
             span: ast_route.span,
         });
         if let (Some(query_local), Some(query_ty)) = (locals.query, ir_route.query_ty.clone()) {
@@ -722,6 +760,7 @@ impl<'a> Lowerer<'a> {
                 name: "query".to_string(),
                 local_id: query_local,
                 ty: query_ty,
+                refinement: None,
                 span: ast_route.span,
             });
         }
@@ -730,6 +769,7 @@ impl<'a> Lowerer<'a> {
                 name: "body".to_string(),
                 local_id: body_local,
                 ty: body_ty,
+                refinement: None,
                 span: ast_route.span,
             });
         }
@@ -738,6 +778,7 @@ impl<'a> Lowerer<'a> {
                 name: "actor".to_string(),
                 local_id: actor_local,
                 ty: actor_route_params_type(),
+                refinement: None,
                 span: ast_route.span,
             });
         }
@@ -1298,6 +1339,7 @@ impl<'a> Lowerer<'a> {
                     name: p.name.name.clone(),
                     local_id,
                     ty: self.type_ref_to_type(&p.ty),
+                    refinement: p.refinement,
                     span: p.span,
                 }
             })
@@ -2135,6 +2177,35 @@ impl<'a> Lowerer<'a> {
                         args: Vec::new(),
                     };
                 }
+                // `form_for(move_card, ...)` and `button_for(archive_card,
+                // ...)` (B10-2b-5): the action, named, renders a form that
+                // posts to its path. The checker proved the name is an
+                // action of this module.
+                Some(Binding::BuiltIn(BuiltIn::FormFor | BuiltIn::ButtonFor))
+                    if args.len() == 3 && self.action_named(&args[0]).is_some() =>
+                {
+                    let agent = self.action_named(&args[0]).expect("checked by the guard");
+                    let path = format!("{}{}", corvid_types::action_input::ACTIONS_PATH, agent.name.name);
+                    let receiver = IrExpr { kind: IrExprKind::Literal(IrLiteral::String(path)), ty: Type::String, span: args[0].span() };
+                    let mut lowered: Vec<IrExpr> = args[1..].iter().map(|arg| self.lower_expr(arg)).collect();
+                    let is_button = matches!(self.bindings.get(&name.span), Some(Binding::BuiltIn(BuiltIn::ButtonFor)));
+                    if is_button {
+                        // A single-value input travels in a field named for
+                        // the action's one input parameter; a whole-input
+                        // record travels field by field ("").
+                        let field = self.single_input_name(agent).unwrap_or_default();
+                        lowered.push(IrExpr { kind: IrExprKind::Literal(IrLiteral::String(field)), ty: Type::String, span: name.span });
+                    }
+                    return IrExprKind::BuiltinMethod {
+                        kind: if is_button {
+                            corvid_types::BuiltinMethodKind::ActionButton
+                        } else {
+                            corvid_types::BuiltinMethodKind::ActionForm
+                        },
+                        receiver: Box::new(receiver),
+                        args: lowered,
+                    };
+                }
                 Some(Binding::BuiltIn(BuiltIn::FormFor)) if args.len() == 3 => {
                     return IrExprKind::BuiltinMethod {
                         kind: corvid_types::BuiltinMethodKind::RouteForm,
@@ -2845,5 +2916,6 @@ fn ir_database(database: &corvid_ast::DatabaseDecl) -> Option<crate::types::IrDa
         location: database.location.clone()?,
         tls: database.tls.as_ref().map(|tls| tls.name.clone()),
         connections: database.connections.and_then(|(count, _)| u32::try_from(count).ok()),
+        encryption_key_secret: database.encryption.as_ref().map(|encryption| encryption.secret.clone()),
     })
 }

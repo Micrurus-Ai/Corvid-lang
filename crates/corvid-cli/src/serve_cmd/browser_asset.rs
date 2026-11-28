@@ -13,6 +13,7 @@ use super::ServeState;
 #[derive(Default)]
 pub(super) struct PageScripts {
     pub(super) events: Option<String>,
+    pub(super) action_forms: Option<String>,
     pub(super) quantity: Option<String>,
 }
 
@@ -25,6 +26,16 @@ impl PageScripts {
     }
 
     pub(super) fn attach(&self, document: &mut String) {
+        self.attach_handlers(document);
+        if !document.contains("data-corvid-action") && !document.contains("data-corvid-form-region") {
+            return;
+        }
+        if let (Some(tag), Some(end)) = (&self.action_forms, document.rfind("</body>")) {
+            document.insert_str(end, tag);
+        }
+    }
+
+    fn attach_handlers(&self, document: &mut String) {
         const ENTRY: &str =
             r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
         let Some(main) = document.strip_suffix("</main></body></html>") else {

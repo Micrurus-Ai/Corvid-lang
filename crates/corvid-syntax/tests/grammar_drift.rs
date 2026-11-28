@@ -339,6 +339,7 @@ type Order:
         r#"database library:
     engine: sqlite
     location: env("LIBRARY_DATABASE")
+    encryption: key(secret("LIBRARY_DATA_KEY"))
 
 table Shelf:
     key shelf: Int
@@ -480,6 +481,8 @@ extend Customer:
         "identity_settings",
         r#"identity users:
     provider github
+    provider google:
+        keep_token: scopes("openid", "https://www.googleapis.com/auth/calendar.readonly")
     provider oidc "https://example.org/.well-known/openid-configuration" as workplace
     session:
         lifetime: 8h
@@ -493,12 +496,22 @@ extend Customer:
         default_role: reader
     roles:
         reader: "status.read"
+    delegation: up_to 8 hours
+"#,
+    ),
+    (
+        "traces_recording",
+        r#"traces:
+    location: env("TRACE_DIR")
+    keep: 720 hours
 "#,
     ),
     (
         "server_and_schedule",
         r#"type HealthStatus:
     healthy: Bool
+
+traces: none
 
 server api:
     route GET "/health" -> json HealthStatus:
@@ -508,12 +521,16 @@ server api:
         return body
     route POST "/form" query HealthStatus form HealthStatus -> json HealthStatus:
         return body
-    @upload(max_mb: 2, retention_days: 1, mime: "text/csv")
+    @upload(max_mb: 2, retention_days: 1, mime: "text/csv", disk_over_mb: 1)
     route POST "/import" body Upload<Csv> -> json HealthStatus:
         return HealthStatus(true)
     live "/boards/{board: Int}/cards" -> HealthStatus requires permission("status.read"):
         return HealthStatus.all()
     route GET "/boards/{board}" -> json HealthStatus:
+        return HealthStatus(true)
+    route POST "/webhooks/stripe" body HealthStatus verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json HealthStatus:
+        return body
+    route POST "/webhooks/github" body Bytes verified github(secret: "GITHUB_WEBHOOK_SECRET", replays: accepted) -> json HealthStatus:
         return HealthStatus(true)
 
 schedule "0 9 * * *" zone "UTC" -> daily_summary()
@@ -771,6 +788,8 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("table_unique", "tables_and_databases"),
     ("atomic_stmt", "tables_and_databases"),
     ("database_decl", "tables_and_databases"),
+    ("traces_decl", "server_and_schedule"),
+    ("traces_item", "traces_recording"),
     ("database_setting", "tables_and_databases"),
     ("type_ref", "record_types_and_stores"),
     ("type_args", "record_types_and_stores"),
@@ -818,6 +837,8 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("upload_annotation", "server_and_schedule"),
     ("route_payload", "server_and_schedule"),
     ("route_policy", "server_and_schedule"),
+    ("route_verified", "server_and_schedule"),
+    ("verified_arg", "server_and_schedule"),
     ("route_path", "server_and_schedule"),
     ("path_placeholder", "server_and_schedule"),
     ("identity_decl", "identity_settings"),
@@ -834,6 +855,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("protocol_names", "connector_settings"),
     ("identity_item", "identity_settings"),
     ("identity_provider", "identity_settings"),
+    ("provider_item", "identity_settings"),
     ("session_setting", "identity_settings"),
     ("linking_setting", "identity_settings"),
     ("provisioning_setting", "identity_settings"),

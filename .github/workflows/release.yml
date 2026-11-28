@@ -188,7 +188,7 @@ jobs:
           RELEASE_TARGET: ${{ matrix.target }}
         run: |
           docker run --rm -v "$PWD:/src" -w /src \
-            -e CORVID_BUILD_SHA -e CORVID_BUILD_DATE -e CORVID_RELEASE_TAG -e RELEASE_TARGET rust:1.88-bookworm sh -ec '
+            -e CORVID_BUILD_SHA -e CORVID_BUILD_DATE -e CORVID_RELEASE_TAG -e RELEASE_TARGET rust:1.89-bookworm sh -ec '
               apt-get update -qq && apt-get install -y -qq python3-dev
               cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-runtime
               cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-cli -p corvid-lsp
@@ -353,7 +353,7 @@ jobs:
           archive="dist/corvid-$TARGET.$EXTENSION"
           if [ "$RUNNER_OS" = Linux ]; then
             docker run --rm -v "$PWD:/checkout:ro" -w /tmp debian:bookworm-slim \
-              sh -ec 'apt-get update -qq && apt-get install -y -qq python3 libpython3.11 &&
+              sh -ec 'apt-get update -qq && apt-get install -y -qq python3 libpython3.11 gcc libc6-dev &&
                 python3 /checkout/install/test_release_archive.py "$1" "$2"' sh "/checkout/$archive" "$version"
           elif [ "$TARGET" = x86_64-pc-windows-msvc ]; then
             python install/test_release_archive.py "$archive" "$version" --reading-list
@@ -383,7 +383,8 @@ jobs:
             --build-arg CORVID_DISTRIBUTION=candidate -t corvid-app-test \
             -f "$work/package/Dockerfile" "$work/sample"
           actual=$(docker run --rm corvid-app-test run src/python_tools_example.cor hello)
-          test "$actual" = '"hello"'
+          # `corvid run` prints a String result as its text (4193f4e5).
+          test "$actual" = hello
 
       - name: Check native macOS installer upgrade, rollback and uninstall
         if: runner.os == 'macOS'
@@ -478,6 +479,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      # A stable or beta release publishes docs/releases/<tag>.md as its
+      # notes; nightlies have none.
+      - uses: actions/checkout@v4
+        if: needs.prepare.outputs.channel != 'nightly'
+        with:
+          sparse-checkout: docs/releases
+          path: notes
+      - name: Require release notes for a version tag
+        if: needs.prepare.outputs.channel != 'nightly'
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          test -s "notes/docs/releases/$RELEASE_TAG.md" || {
+            echo "Write docs/releases/$RELEASE_TAG.md before tagging $RELEASE_TAG." >&2
+            exit 1
+          }
       - uses: actions/download-artifact@v4
         with:
           pattern: corvid-package-*
@@ -501,6 +518,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: ${{ needs.prepare.outputs.prerelease }}
           name: ${{ needs.prepare.outputs.release_tag }}
+          body_path: ${{ needs.prepare.outputs.channel != 'nightly' && format('notes/docs/releases/{0}.md', needs.prepare.outputs.release_tag) || '' }}
           fail_on_unmatched_files: true
           files: |
             dist/corvid-*

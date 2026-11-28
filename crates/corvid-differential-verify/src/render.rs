@@ -22,7 +22,7 @@ pub fn render_file(file: &File) -> String {
 
 fn render_decl(decl: &Decl, indent: usize, out: &mut String) {
     match decl {
-        Decl::Table(_) | Decl::Database(_) => {
+        Decl::Table(_) | Decl::Database(_) | Decl::Traces(_) => {
             // Never synthesized by rewrite passes; placeholder keeps
             // the renderer total.
             push_indent(indent, out);
@@ -713,7 +713,7 @@ fn render_expr(expr: &Expr) -> String {
         } => {
             // One-line rendering for shrink output. Indented
             // multi-line form can land with a dedicated pretty
-            // printer later â€” the shrink harness only needs the
+            // printer later — the shrink harness only needs the
             // shape to be parseable and faithful, not beautiful.
             let mut text = format!("replay {}:", render_expr(trace));
             for arm in arms {

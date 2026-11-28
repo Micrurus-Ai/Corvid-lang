@@ -37,14 +37,7 @@ pub fn link_binary(
             .map_err(|e| CodegenError::io(format!("create {}: {e}", parent.display())))?;
     }
 
-    let compiler = cc::Build::new()
-        .opt_level(2)
-        .cargo_metadata(false)
-        .cargo_warnings(false)
-        .host(&target_lexicon::HOST.to_string())
-        .target(&target_lexicon::HOST.to_string())
-        .try_get_compiler()
-        .map_err(|e| CodegenError::link(format!("compiler discovery: {e}")))?;
+    let compiler = crate::host_compiler::host_compiler()?;
 
     let path_to_cc = compiler.path();
     let mut cmd = Command::new(path_to_cc);
@@ -143,7 +136,7 @@ pub fn link_binary(
 
     let output = cmd
         .output()
-        .map_err(|e| CodegenError::link(format!("spawn linker `{}`: {e}", path_to_cc.display())))?;
+        .map_err(|e| crate::host_compiler::spawn_error("linker", path_to_cc, e))?;
     if !output.status.success() {
         return Err(CodegenError::link(format!(
             "linker exited {}: {}{}",

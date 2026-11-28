@@ -36,18 +36,43 @@ The sections below show each of these running.
 One compiler sees every screen, action, type, permission, effect and cost in the application. So Corvid can give an AI the application itself, instead of screenshots or a hand-written API, and show people everything the AI does.
 
 ```corvid
-import "std:ui" as ui
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+    delegation: up_to 8 hours
 
-server progress:
-    route GET "/" -> html:
-        record = ui.assistant_action("Read one page", "read_page", "record_page_read", "Add one page to this session's reading count.")
-        clear = ui.action("Start over", "reset_pages")
-        return ui.interactive_page("Reading progress", [ui.int_state("Pages read this session", 0, [record, clear])])
+type Column:
+    | Todo
+    | Done
+
+type MoveCard:
+    card: Int
+    to: Column
+    position: Int where between(0, 500)
+
+type Moved:
+    card: Int
+    position: Int
+
+action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):
+    assistants: allow "Move a card to another column."
+    return Moved(move.card, move.position)
+
+action archive_card(card: Int, by: Caller) -> Int requires permission("board.edit"):
+    assistants: confirm "Archive a card."
+    return card
+
+agent board_controls(card: Int) -> String:
+    move = form_for(move_card, MoveCard(card, Done, 0), "Move")
+    archive = button_for(archive_card, card, "Archive")
+    return move + archive
 ```
 
-A person clicks **Read one page**. An assistant in the browser finds a tool named `record_page_read`, with its description, and calling it runs the same `read_page` handler. There is no separate agent API. The author decides what an assistant can find: **Start over** is offered to people only. [Full example](examples/reading_list/src/progress.cor) · [Browser views guide](docs/book/19-browser-views.md#package-and-restart-a-reading-list)
-
-Today the handler is named by a string. Next, an action is declared once, with its input, permission, validation and conflict rule, and the compiler derives the button, the HTTP endpoint and the assistant tool from it. Changing the action's input will list every interface, backend and agent caller that must change.
+People sign in through the `identity` block, and its roles say who holds `board.edit`. An action is declared once: its typed input, who may call it, its validation (`position` between 0 and 500), and whether an assistant is offered it. The page's form and button, the HTTP endpoint and an authorized assistant all use that one definition, so there is no separate agent API. `assistants: allow` lets an assistant move a card within its person's own permission; `assistants: confirm` makes each archive wait for the person. An action with no `assistants:` line is offered to people only. Rename a field of `MoveCard` and the compiler points at the form, the endpoint's callers and the assistant's schema. Run it: `corvid tour --topic shared-actions`.
 
 ## Try it
 
@@ -65,7 +90,7 @@ cd hello
 corvid run
 ```
 
-Continue with the [five-minute quickstart](docs/book/02-quickstart.md), or run `corvid tour --list` to see each language feature as a runnable demo. The quickstart's model step currently needs a model provider; running the first project without an API key is the next task in the [platform plan](docs/proposals/corvid-platform-plan.md#track-1-the-first-hour).
+Continue with the [five-minute quickstart](docs/book/02-quickstart.md), or run `corvid tour --list` to see each language feature as a runnable demo. The new project's AI step runs straight away with no account or API key, from a model answer saved with the project. Change the question and `corvid run --live --record` asks your model once and keeps the answer. The quickstart's own model step still needs a model provider for now.
 
 ## What the compiler checks for you
 
@@ -188,6 +213,7 @@ Each entry has a runnable tour, a specification and tests. The [full catalog](do
 | Verification | [MCP With Governance](./docs/reference/invention-catalog.md#mcp-with-governance) | — |
 | Verification | [Governed Concurrency](./docs/reference/invention-catalog.md#governed-concurrency) | — |
 | Verification | [Executing Time & Randomness Surface](./docs/reference/invention-catalog.md#executing-time--randomness-surface) | `corvid tour --topic deterministic-time` |
+| Verification | [The Agent Graph, Drawn from the Code](./docs/reference/invention-catalog.md#the-agent-graph-drawn-from-the-code) | `corvid tour --topic agent-graph` |
 | The Application Surface | [Define Once, Get Everything](./docs/reference/invention-catalog.md#define-once-get-everything) | `corvid tour --topic application-surface` |
 | The Complete Application Runtime | [The Backend Proves Its Own Contract, Or Refuses To Start](./docs/reference/invention-catalog.md#the-backend-proves-its-own-contract-or-refuses-to-start) | `corvid tour --topic contract-closure` |
 | The Complete Application Runtime | [Cancel Fast, But Never Past a Point of No Return](./docs/reference/invention-catalog.md#cancel-fast-but-never-past-a-point-of-no-return) | `corvid tour --topic parallel-cancellation` |
@@ -195,6 +221,7 @@ Each entry has a runnable tour, a specification and tests. The [full catalog](do
 | The Complete Application Runtime | [Protocol-Typed Connectors](./docs/reference/invention-catalog.md#protocol-typed-connectors) | `corvid tour --topic connectors` |
 | The Complete Application Runtime | [Verified Provider Protocols](./docs/reference/invention-catalog.md#verified-provider-protocols) | `corvid tour --topic verified-provider-protocols` |
 | The Complete Application Runtime | [Typed Tables With Revision-Checked Writes](./docs/reference/invention-catalog.md#typed-tables-with-revision-checked-writes) | `corvid tour --topic tables` |
+| The Complete Application Runtime | [One Action for People and Assistants](./docs/reference/invention-catalog.md#shared-actions) | `corvid tour --topic shared-actions` |
 
 ## Architecture
 

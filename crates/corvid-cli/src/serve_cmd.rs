@@ -57,7 +57,7 @@ use corvid_resolve::DefId;
 use corvid_runtime::approval_authorization::ApprovalActorContext;
 use corvid_runtime::approval_queue::ApprovalQueueRuntime;
 use corvid_runtime::approvals::ProgrammaticApprover;
-use corvid_runtime::catalog_c_api::{corvid_register_tool, dispatch_host_tool, CorvidToolFn};
+use corvid_runtime::catalog_c_api::{corvid_register_tool, CorvidToolFn};
 use corvid_types::Type;
 use corvid_vm::{
     decode_public_json, encode_public_json, JsonDecodeError,
@@ -70,10 +70,15 @@ use crate::request_text::{coerce_str_to_value, urlencoded_record};
 mod actions;
 mod assistant_endpoint;
 mod browser_asset;
+mod browser_form;
+mod delegations;
 mod live_assets;
 mod live;
+mod own_origin;
 mod public_failure;
+mod request_traces;
 mod route_stream;
+mod webhook;
 use browser_asset::browser_asset;
 use public_failure::{log_failure, public_failure};
 
@@ -110,6 +115,12 @@ struct PendingInvocation {
 /// `GET /__approvals/<id>`) can list and fetch pending entries without
 /// going through the runtime.
 struct ServeState {
+    /// The private directory for uploads held on disk, opened at startup
+    /// only when a route declares `@upload(..., disk_over_mb: N)`.
+    held_uploads: Option<Arc<corvid_runtime::held_upload::UploadDir>>,
+    /// Where each request is recorded as its own run (`traces:`, lineage
+    /// L3b); `None` for `traces: none`.
+    request_traces: Option<Arc<request_traces::RequestTraces>>,
     live_routes: live::Routes,
     /// One evaluation per distinct live query, shared by its subscribers.
     live_queries: Arc<live::SharedQueries>,
@@ -288,7 +299,16 @@ pub(crate) fn cmd_serve(
     if let Some(embedder) = rag_embedder.clone() {
         builder = builder.rag_embedder(embedder);
     }
-    let runtime = corvid_driver::apply_env_llm_wiring(
+    // Sign-in keeps provider tokens in the auth context's store; the
+    // runtime reads the same store for `by.token(...)`.
+    if let Some(ctx) = &auth_context {
+        builder = builder.caller_tokens(ctx.caller_tokens.clone());
+    }
+    // The project's declared choice (`[models] answers`, or the
+    // `CORVID_ANSWERS` override), read as `corvid run` reads it.
+    let answers = corvid_driver::load_recorded_answers(file).map_err(anyhow::Error::msg)?;
+    let answers_dir = answers.is_some().then(|| corvid_driver::answers_dir_for(file));
+    let runtime = corvid_driver::apply_model_wiring(
         builder
             .http_policy(http_policy.clone())
             .io_policy(io_policy.clone())
@@ -305,8 +325,21 @@ pub(crate) fn cmd_serve(
             // the server binds.
             .connector_mode(connector_mode)
             .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir)),
+        answers,
     )
     .build();
+
+    // Encryption at rest (K3): every data key the program's databases
+    // declare is read now, so a missing key, or one that is not 32 bytes,
+    // refuses to start instead of failing the first request that touches
+    // a `Secret` column. A database imported from another module is read
+    // at its first use, with the same error.
+    for (database, secret) in declared_data_keys(&source) {
+        if let Err(problem) = runtime.data_key(&database, &secret) {
+            eprintln!("error: {} cannot start: {problem}", file.display());
+            return Ok(1);
+        }
+    }
 
     // Connector startup closure, the same one `corvid run` enforces: a
     // program that declares connectors must have a real, executable mode
@@ -379,6 +412,15 @@ pub(crate) fn cmd_serve(
             route.path == "/target/wasm/events.quantity.js" && route.method == HttpMethod::Get);
     let mut page_scripts = browser_asset::PageScripts::default();
     let mut compiled_assets = live_assets::for_contract(&contract.live)?;
+    {
+        let mime = "text/javascript; charset=utf-8";
+        let forms = Bytes::from_static(include_bytes!("serve_cmd/action-forms.js"));
+        page_scripts.action_forms = Some(browser_asset::PageScripts::tag("action-forms.js", &forms));
+        compiled_assets.push(("action-forms.js", mime, forms));
+        compiled_assets.push(("csrf.js", mime, Bytes::from_static(include_bytes!(
+            "../../../sdk/typescript/client/browser/csrf.js"
+        ))));
+    }
     if asset_dir.join("events.js").try_exists()? || asset_dir.join("events.wasm").try_exists()? {
         for (name, mime) in [
             ("events.js", "text/javascript; charset=utf-8"),
@@ -405,7 +447,42 @@ pub(crate) fn cmd_serve(
         page_scripts.events = Some(browser_asset::PageScripts::tag("events.js", &bytes));
         compiled_assets.push(("events.js", mime, bytes));
     }
+    // Large uploads held on disk (U2): opened only when the source asks,
+    // and a directory that cannot be made private refuses to start,
+    // never a silent fallback to memory.
+    let holds_uploads = ir.servers.iter().flat_map(|server| &server.routes).any(|route| {
+        route.upload_policy.as_ref().is_some_and(|policy| policy.disk_over_bytes.is_some())
+    });
+    let held_uploads = if holds_uploads {
+        let base = match &data_dir {
+            Some(dir) => Ok(dir.join("uploads")),
+            None => corvid_runtime::held_upload::UploadDir::default_base(),
+        };
+        match base.and_then(|base| corvid_runtime::held_upload::UploadDir::open(&base)) {
+            Ok(dir) => Some(Arc::new(dir)),
+            Err(problem) => {
+                eprintln!("error: {} holds large uploads on disk (`disk_over_mb`), but {problem}", file.display());
+                return Ok(1);
+            }
+        }
+    } else {
+        None
+    };
+    // Lineage L3b: a program that records its requests says where and
+    // for how long; a location that cannot be made refuses to start.
+    let request_traces = match request_traces::RequestTraces::from_source(&source) {
+        Ok(traces) => traces.map(Arc::new),
+        Err(problem) => {
+            eprintln!("error: {} records its requests (`traces:`), but {problem}", file.display());
+            return Ok(1);
+        }
+    };
+    if let Some(traces) = &request_traces {
+        traces.clone().spawn_sweeper();
+    }
     let state = Arc::new(ServeState {
+        held_uploads,
+        request_traces,
         live_routes: live::Routes::new(&ir)?,
         live_queries: Arc::default(),
         live_shutdown: tokio::sync::watch::channel(false).0,
@@ -520,6 +597,7 @@ pub(crate) fn cmd_serve(
                             route.upload_format.as_deref().unwrap_or(""),
                             &policy.mime,
                         ),
+                        disk_over_bytes: policy.disk_over_bytes,
                     })
                 }),
                 param_names,
@@ -527,6 +605,9 @@ pub(crate) fn cmd_serve(
                 route_path: route.path.clone(),
                 policy: route.policy.clone(),
                 approval_policy: route.approval_policy.clone(),
+                // A verified route whose secret is missing or unusable
+                // refuses to start rather than refusing every delivery.
+                webhook: webhook::RouteWebhook::load(route, &state.runtime)?,
             });
             let filter = method_filter(route.method);
             let mr = if route.upload_format.is_some() {
@@ -599,6 +680,12 @@ pub(crate) fn cmd_serve(
     for (path, mr) in assistant_endpoint::routes(&action_catalog, &contract) {
         app = app.route(&path, mr);
     }
+    // B11-2b: a person's grants of authority to an assistant, served only
+    // when the identity block declares `delegation: up_to`.
+    let delegation_cap = state.auth_context.as_ref().and_then(|ctx| ctx.delegation_cap_secs);
+    for (path, mr) in delegations::routes(&action_catalog, delegation_cap) {
+        app = app.route(&path, mr);
+    }
 
     // Slice 52e: mount the login surface (`/auth/{provider}/login`,
     // `/callback`, `/logout`, `/session`) when an identity block is
@@ -631,6 +718,10 @@ pub(crate) fn cmd_serve(
             .await
             .with_context(|| format!("bind {addr}"))?;
         println!("corvid serve: listening on http://{addr}");
+        // A served app giving canned answers is never silent about it.
+        if let Some(dir) = &answers_dir {
+            println!("  model calls answered from recorded answers ({})", dir.display());
+        }
         match &data_dir {
             Some(dir) => println!(
                 "  durable state (approvals + sessions) -> {}",
@@ -759,6 +850,23 @@ fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
     }
 }
 
+/// Each `database` block in the source that declares `encryption:
+/// key(secret("NAME"))`, as its name and the key's secret name. The
+/// source already compiled, so a parse here surfaces no errors.
+fn declared_data_keys(source: &str) -> Vec<(String, String)> {
+    let Ok(tokens) = corvid_syntax::lex(source) else { return Vec::new() };
+    let (file, _errors) = corvid_syntax::parse_file(&tokens);
+    file.decls
+        .iter()
+        .filter_map(|decl| match decl {
+            corvid_ast::Decl::Database(database) => {
+                database.encryption.as_ref().map(|encryption| (database.name.name.clone(), encryption.secret.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Extract the declared `identity` block from the source, if any. The
 /// identity block is a static auth-configuration surface that is not
 /// lowered into IR (slice 51g), so `corvid serve` reads it straight from
@@ -807,11 +915,17 @@ struct RouteMeta {
     policy: Option<corvid_ir::IrRoutePolicy>,
     /// Mandatory compiled policy when the route can reach `approve`.
     approval_policy: Option<corvid_ast::ApprovalSpec>,
+    /// A verified route's scheme, secret and window (verified webhooks,
+    /// B16), resolved at startup. The signature is checked before
+    /// anything else runs.
+    webhook: Option<webhook::RouteWebhook>,
 }
 
 struct RouteUploadPolicy {
     max_bytes: u64,
     accepted_mime: Vec<String>,
+    /// `disk_over_mb`: a file past this size is held on disk.
+    disk_over_bytes: Option<u64>,
 }
 
 /// Live declarations are reached through SUBSCRIBE frames on the page socket.
@@ -898,8 +1012,8 @@ fn enforce_route_policy(
     headers: &axum::http::HeaderMap,
 ) -> Result<EnforcedRouteActor, Response> {
     use corvid_runtime::{
-        authorize_route, effective_permissions_for, verify_csrf_double_submit, CsrfRequestMethod,
-        RouteAuthzOutcome, RoutePolicyRequirement,
+        verify_csrf_double_submit, CsrfRequestMethod,
+
     };
 
     let Some(ctx) = &state.auth_context else {
@@ -956,6 +1070,57 @@ fn enforce_route_policy(
         }
     }
 
+    authorize_actor(ctx, actor, policy, route_path, &summary, &trace)
+}
+
+/// A caller presenting a delegation grant (`Authorization: Bearer`, B11):
+/// `None` when the request carries no bearer token. The grant must be
+/// live (not expired, not revoked) and its person must still exist in
+/// its tenant; then the person's own authority is checked fresh against
+/// `policy` by the same step a session caller takes. A bearer token is
+/// not an ambient credential, so no CSRF check applies. What the grant
+/// covers is the caller's to check against the action.
+fn enforce_grant(
+    state: &ServeState,
+    policy: &corvid_ir::IrRoutePolicy,
+    route_path: &str,
+    headers: &axum::http::HeaderMap,
+) -> Option<Result<(EnforcedRouteActor, corvid_runtime::DelegationRecord), Response>> {
+    let token = own_origin::single_header(headers, "authorization")?.strip_prefix("Bearer ")?.trim().to_string();
+    Some((|| {
+        let Some(ctx) = &state.auth_context else {
+            return Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required"));
+        };
+        let refused = || auth_error(StatusCode::UNAUTHORIZED, "the grant is unknown, expired or revoked");
+        let at = epoch_ms();
+        let grant = match ctx.auth.resolve_delegation(&token, at) {
+            Ok(Some(grant)) if grant.is_live(at) => grant,
+            _ => return Err(refused()),
+        };
+        let actor = match ctx.auth.get_actor(&grant.actor_id) {
+            Ok(Some(actor)) if actor.tenant_id == grant.tenant_id => actor,
+            _ => return Err(refused()),
+        };
+        let summary = requirement_summary(policy);
+        let trace = format!("route-authz-{}", crate::serve_auth::pkce::random_token());
+        let enforced = authorize_actor(ctx, actor, policy, route_path, &summary, &trace)?;
+        Ok((enforced, grant))
+    })())
+}
+
+/// Steps 3 and 4 of a policy check, for a caller already verified by a
+/// session or a grant: the person's roles and permissions are read fresh
+/// against `policy`, the decision is audited, and the handler gets the
+/// typed caller.
+fn authorize_actor(
+    ctx: &crate::serve_auth::context::AuthContext,
+    actor: corvid_runtime::AuthActor,
+    policy: &corvid_ir::IrRoutePolicy,
+    route_path: &str,
+    summary: &str,
+    trace: &str,
+) -> Result<EnforcedRouteActor, Response> {
+    use corvid_runtime::{authorize_route, effective_permissions_for, RouteAuthzOutcome, RoutePolicyRequirement};
     // 3. Role + permission requirements (read FRESH per request, so a
     //    revoked role denies immediately).
     let roles = match ctx.auth.actor_roles(&actor.id) {
@@ -1243,6 +1408,19 @@ async fn run_route(
     headers: axum::http::HeaderMap,
     body: RouteRequestBody,
 ) -> Response {
+    // Verified webhooks (B16): a provider's signature is checked over the
+    // exact bytes that arrived before anything else reads the request.
+    // The checker refuses `requires` and uploads on a verified route, so
+    // the body is always buffered here.
+    if let Some(webhook) = &meta.webhook {
+        let RouteRequestBody::Buffered(bytes) = &body else {
+            return internal_error("request_body_mode_mismatch", "a verified route reached the streaming upload path");
+        };
+        if let Err(refused) = webhook.verify(&state.runtime, &meta.route_path, &headers, bytes, epoch_ms()) {
+            return refused;
+        }
+    }
+
     // Slice 52f: enforce the route's `requires` policy BEFORE parsing the
     // body, assembling args, or executing any handler or effect. On
     // success it yields the authenticated typed `actor`; a missing/invalid
@@ -1319,12 +1497,24 @@ async fn run_route(
                 body,
                 meta.upload_format.as_deref(),
                 policy,
+                state.held_uploads.as_deref(),
             )
             .await
             {
                 Ok(v) => Some(v),
                 Err(resp) => return resp,
             }
+        }
+        // `body Bytes`: the bytes exactly as they arrived, whatever their
+        // media type, for a signature or a format the program reads itself.
+        Some(Type::Bytes) => {
+            let RouteRequestBody::Buffered(body) = body else {
+                return internal_error(
+                    "request_body_mode_mismatch",
+                    "non-upload route reached the streaming upload request path",
+                );
+            };
+            Some(Value::Bytes(corvid_crypto::Bytes::new(&body)))
         }
         Some(ty) => {
             let RouteRequestBody::Buffered(body) = body else {
@@ -1339,7 +1529,12 @@ async fn run_route(
             };
             // Route bodies follow the published contract, which declares
             // `additionalProperties: false`, so undeclared keys are refused.
-            match decode_public_json(&json, ty, &types_by_id, UnknownFields::Reject) {
+            // A verified route's body is the provider's payload, which the
+            // provider defines and adds fields to without notice, as with
+            // `T.from_json` on an outside API; its declared fields are read
+            // and the rest skipped.
+            let unknown = if meta.webhook.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+            match decode_public_json(&json, ty, &types_by_id, unknown) {
                 Ok(v) => Some(v),
                 Err(e) => return invalid_body(&e),
             }
@@ -1364,7 +1559,7 @@ async fn run_route(
         }
     }
 
-    let request_runtime = approval_runtime(
+    let request_runtime = request_runtime(
         &state,
         enforced_actor.as_ref(),
         meta.approval_policy.as_ref(),
@@ -1379,13 +1574,44 @@ async fn run_route(
     .await;
     capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
-    finish(outcome, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route)
+    let response = finish(outcome, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route);
+    with_run_header(&state, &request_runtime, response)
 }
 
 /// The runtime one request runs on. A signed-in request to a route or an
 /// action with an `@approval(...)` policy queues each `approve` it
 /// reaches under that policy, with the verified caller as requester; any
-/// other request keeps the process runtime, whose approver says no.
+/// other request keeps the process runtime, whose approver says no. When
+/// the program records its requests (`traces:`, lineage L3b), the request
+/// gets a run of its own, whose first event names the route.
+fn request_runtime(
+    state: &ServeState,
+    enforced: Option<&EnforcedRouteActor>,
+    policy: Option<&corvid_ast::ApprovalSpec>,
+    label: String,
+) -> Runtime {
+    let runtime = approval_runtime(state, enforced, policy, label.clone());
+    let Some(traces) = &state.request_traces else { return runtime };
+    let runtime = runtime.with_tracer(traces.open_run());
+    let (method, route) = label.split_once(' ').unwrap_or(("", label.as_str()));
+    runtime.emit_host_event(
+        corvid_runtime::ROUTE_REQUEST_EVENT,
+        serde_json::json!({ "method": method, "route": route }),
+    );
+    runtime
+}
+
+/// The response to a request, with its run id in `Corvid-Run` when the
+/// program records its requests.
+fn with_run_header(state: &ServeState, runtime: &Runtime, mut response: Response) -> Response {
+    if state.request_traces.is_some() {
+        if let Ok(value) = axum::http::HeaderValue::from_str(runtime.tracer().run_id()) {
+            response.headers_mut().insert(request_traces::RUN_HEADER, value);
+        }
+    }
+    response
+}
+
 fn approval_runtime(
     state: &ServeState,
     enforced: Option<&EnforcedRouteActor>,
@@ -1429,6 +1655,7 @@ async fn parse_multipart_upload(
     body: Body,
     format: Option<&str>,
     policy: &RouteUploadPolicy,
+    held_uploads: Option<&corvid_runtime::held_upload::UploadDir>,
 ) -> Result<Value, Response> {
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)
@@ -1488,15 +1715,26 @@ async fn parse_multipart_upload(
             ));
         }
 
+        // In memory up to `disk_over_mb`; past it, the file moves to a
+        // private temporary file and the rest streams there, so memory per
+        // request stays bounded by the threshold (U2). A writer dropped
+        // before it finishes (a refusal, an error, a cancelled request)
+        // deletes its file.
         let mut field = field;
         let mut data = Vec::new();
+        let mut held: Option<corvid_runtime::held_upload::HeldUploadWriter> = None;
+        let mut observed: u64 = 0;
+        let disk_failure = |e: std::io::Error| {
+            eprintln!("corvid serve: an upload could not be held on disk: {e}");
+            internal_error("upload_storage_failed", "the upload could not be stored")
+        };
         loop {
             let chunk = match field.chunk().await {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => break,
                 Err(e) => return Err(bad_request("invalid_upload", &e.to_string())),
             };
-            let observed = (data.len() as u64).saturating_add(chunk.len() as u64);
+            observed = observed.saturating_add(chunk.len() as u64);
             if observed > policy.max_bytes {
                 return Err(bad_request(
                     "upload_too_large",
@@ -1506,13 +1744,33 @@ async fn parse_multipart_upload(
                     ),
                 ));
             }
-            data.extend_from_slice(&chunk);
+            if held.is_none() && policy.disk_over_bytes.is_some_and(|over| observed > over) {
+                // Checked at startup: a route declaring `disk_over_mb`
+                // opens the directory or the server does not start.
+                let Some(dir) = held_uploads else {
+                    return Err(internal_error("upload_storage_missing", "the upload directory was not opened"));
+                };
+                let writer = dir.writer().map_err(disk_failure)?;
+                held = Some(write_held(writer, std::mem::take(&mut data).into()).await.map_err(disk_failure)?);
+            }
+            match held.take() {
+                Some(writer) => held = Some(write_held(writer, chunk).await.map_err(disk_failure)?),
+                None => data.extend_from_slice(&chunk),
+            }
         }
 
-        // One shared buffer, not one value per byte: a 10 MB file is
-        // 10 MB in memory, as the declared `max_bytes` assumes.
-        let size = data.len() as i64;
-        let bytes = Value::Bytes(corvid_crypto::Bytes::from(data));
+        let (size, content) = match held {
+            Some(writer) => {
+                let file = tokio::task::spawn_blocking(move || writer.finish())
+                    .await
+                    .map_err(|e| disk_failure(std::io::Error::other(e)))?
+                    .map_err(disk_failure)?;
+                (file.size(), ("file".to_string(), Value::HeldUpload(Arc::new(file))))
+            }
+            // One shared buffer, not one value per byte: a 10 MB file is
+            // 10 MB in memory, as the declared `max_bytes` assumes.
+            None => (data.len() as u64, ("bytes".to_string(), Value::Bytes(corvid_crypto::Bytes::from(data)))),
+        };
         let upload = corvid_driver::StructValue::new(
             DefId(0),
             "Upload",
@@ -1522,12 +1780,23 @@ async fn parse_multipart_upload(
                     "content_type".to_string(),
                     Value::String(content_type.into()),
                 ),
-                ("size".to_string(), Value::Int(size)),
-                ("bytes".to_string(), bytes),
+                ("size".to_string(), Value::Int(i64::try_from(size).unwrap_or(i64::MAX))),
+                content,
             ],
         );
         return Ok(Value::Struct(upload));
     }
+}
+
+/// Append `chunk` to a held upload on the blocking pool, so a disk write
+/// never stalls the threads serving other requests.
+async fn write_held(
+    mut writer: corvid_runtime::held_upload::HeldUploadWriter,
+    chunk: Bytes,
+) -> std::io::Result<corvid_runtime::held_upload::HeldUploadWriter> {
+    tokio::task::spawn_blocking(move || writer.write(&chunk).map(|()| writer))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
 /// If the dispatch outcome surfaced an `ApprovalQueued` from the
@@ -2202,25 +2471,9 @@ fn register_cdylib_tool_handlers(ir: &IrFile, cdylib_path: &Path) -> Result<Tool
         let tool_name_owned = tool.name.clone();
         registry.register(tool_name_owned.clone(), move |args| {
             let tool_name = tool_name_owned.clone();
-            async move {
-                let args_json = serde_json::to_string(&args).map_err(|e| {
-                    RuntimeError::ToolFailed {
-                        tool: tool_name.clone(),
-                        message: format!("serialize args to JSON: {e}"),
-                    }
-                })?;
-                match dispatch_host_tool(&tool_name, &args_json) {
-                    Some(result_json) => {
-                        serde_json::from_str(&result_json).map_err(|e| {
-                            RuntimeError::ToolFailed {
-                                tool: tool_name.clone(),
-                                message: format!("parse host tool result JSON: {e}"),
-                            }
-                        })
-                    }
-                    None => Err(RuntimeError::UnknownTool(tool_name)),
-                }
-            }
+            // The runtime's one reading of a host tool's answer and its
+            // failures, the one compiled and interpreted calls use.
+            async move { corvid_runtime::catalog_c_api::call_registered_host_tool(&tool_name, &args) }
         });
 
         registered_tools.push(tool.name.clone());

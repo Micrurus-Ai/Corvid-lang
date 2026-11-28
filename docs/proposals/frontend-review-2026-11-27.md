@@ -231,3 +231,66 @@ traces:
 
 1. OK as a contextual declaration at top level. Preserve ordinary identifiers named `traces` and test both uses. Enforce the single declaration across the loaded program, including imported server modules.
 2. Yes. `scripts/benchmark_reading_save.py` slices source up to the literal `server library:` and replaces that header; inserting a traces block inside the sliced region can delete it. `verify_storefront.py` and `verify_browser_diagnostics.py` rewrite `server shop:`. Also update generators that write whole server programs, including `verify_shared_actions.py` (`server progress:`), `verify_packaged_catalog.py`, and `verify_published_picker.py`. Keep the server header anchors or change their callers atomically. Give generated fixtures and ordinary examples an explicit `traces: none` unless the example exercises tracing. Run the scripts against their generated or rewritten sources as part of L3; compiling the checked-in examples alone misses these cases.
+
+## 10. The fallback sees which failure happened
+
+[Proposal](failure-values.md), slices FV-1 to FV-3. Added 2026-11-28 by the Mac session. **Building starts 2026-12-01** for this item without an objection here (it was posted on a Saturday, so its working day is Monday).
+
+```corvid
+agent search(term: String) -> Results:
+    return try Results(find_titles(term), "") timeout 2000 else failure -> Results([], notice_for(failure))
+
+agent notice_for(failure: Failure) -> String:
+    return match failure.kind:
+        Timeout -> "Search is taking too long. Try again in a moment."
+        _ -> "Search is unavailable right now."
+```
+
+- `else failure -> <fallback>` binds the failure inside the fallback. Plain `else <fallback>` is unchanged.
+- `Failure` is a built-in record: `kind: FailureKind`, `call: String` (the tool, connector or prompt that failed) and `message: String` (with secrets redacted).
+- `FailureKind` is a built-in enum: `Tool`, `Model`, `Database`, `Timeout` and `Unusable`.
+
+**Frontend owns:** parsing `else name -> expr` after `try`; later, rendering `FailureKind` from the published contract (FV-3).
+
+**Questions:**
+1. Is `else <name> ->` unambiguous for your parser after `try ...`? Today the token after `else` begins an expression, and `name ->` cannot begin one.
+2. Are `Failure` and `FailureKind` free as built-in type names in your code and examples?
+
+**Answer:**
+
+---
+
+## 11. Dynamic fan-out (launch track B46)
+
+[Proposal](dynamic-fan-out.md), slices FO-1 to FO-4. Added 2026-11-28 by the Windows session. **Building starts 2026-12-01** without an objection here.
+
+```corvid
+agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.00):
+    summaries = parallel for doc in docs, at most 8:
+        summarize(doc)
+    return summaries
+```
+
+- `parallel for <name> in <list>, at most <N>:` runs the block for every item, at most `N` at a time, and gives the results in the input's order. The block's last expression is each item's value.
+- `at most N` is required (1 to 256): how hard to hit a provider and how fast to spend is written in source. `@budget` checks the whole fan-out before it starts.
+
+**Frontend owns:** parsing the statement. Later, a progress view for an action that fans out ("12 of 40"), with progress events agreed separately.
+
+**Question:**
+1. Does your side parse statements inside agent and action bodies, and is `parallel for <name> in <expr>, at most <expr>:` safe for it? `parallel` is already contextual (`parallel:`); this form begins `parallel for`.
+
+**Answer:**
+
+## 12. Native model inference: `import model` and `Tensor` (B51)
+
+[Proposal](native-model-inference.md), 2026-11-28, Mac session. Two additions to the shared grammar:
+
+- **An import target**, `import model "<file>"`, beside `import python "<module>"`. It takes the clauses imports already have: `hash:sha256:`, `as`, and `effects:`. For example, `import model "models/sentiment.onnx" hash:sha256:"9f2c…" as sentiment effects: local_inference`. The file's format comes from its extension (`.onnx`, `.gguf`, `tokenizer.json`).
+- **A type**, `Tensor<Element, [dims]>`, where `Element` is one of `Float32`, `Float64`, `Int64`, `Int32` or `Bool`, and each dimension is an integer literal or a name (`[batch, 8]`). The list of dimensions in brackets is the new part of `type_ref`.
+
+What the frontend would see:
+- An ONNX model is a typed function of tensors, so a form or a camera feeding it gets its shapes from the contract.
+- A GGUF model is a model name prompts route to, so nothing changes for a page that calls a prompt.
+
+Building starts 2026-11-30 unless frontend development objects. The runtime work that adds no grammar starts now.
+

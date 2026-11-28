@@ -2,7 +2,7 @@
 
 ## Acceptance report, 2026-11-28
 
-**Outcome: three automated application trials passed. The independent component trial is awaiting a participant report.** The integrated Windows and Edge run exercised all three applications against revision `58c9f033`. [Integrated run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46050207374)
+**Outcome: three automated application trials passed. The owner waived the independent component trial on 2026-11-28 because no independent developer was available.** The integrated Windows and Edge run exercised all three applications against revision `58c9f033`. [Integrated run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46050207374)
 
 | Application | What the user could do |
 | --- | --- |
@@ -79,6 +79,6 @@ Reproduce the [workspace check](../../scripts/verify_generated_live_client.py) f
 python -B scripts/verify_generated_live_client.py --cli $cli --channel msedge
 ```
 
-## Remaining acceptance criteria
+## Closure decision
 
-F08 [merged on 2026-11-27](https://github.com/Micrurus-Ai/Corvid-lang/pull/32). All three automated application trials passed together at `58c9f033a4249c037484d4bdd70581a6c0a7eddc` in the [integrated Edge run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46050207374). F18 stays open until an independent developer completes the public-docs-only component trial above and submits the outcome.
+F08 [merged on 2026-11-27](https://github.com/Micrurus-Ai/Corvid-lang/pull/32). All three automated application trials passed together at `58c9f033a4249c037484d4bdd70581a6c0a7eddc` in the [integrated Edge run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46050207374). The owner accepted those automated results for F18. The independent public-docs-only trial was not performed. First-time developer usability remains unmeasured.

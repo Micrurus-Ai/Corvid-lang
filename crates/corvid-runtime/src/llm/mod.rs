@@ -16,6 +16,7 @@ pub mod ollama;
 pub mod openai;
 pub mod openai_compat;
 pub mod quarantine;
+pub mod recorded;
 mod sse;
 
 pub use quarantine::QuarantinedLlmAdapter;

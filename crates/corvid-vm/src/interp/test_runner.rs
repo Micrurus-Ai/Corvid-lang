@@ -182,6 +182,7 @@ async fn eval_similar_assertion<'ir>(
                 label,
                 status: TestAssertionStatus::Error,
                 message: Some(e.to_string()),
+                measured: None,
             }
         }
     };
@@ -192,6 +193,7 @@ async fn eval_similar_assertion<'ir>(
                 label,
                 status: TestAssertionStatus::Error,
                 message: Some(e.to_string()),
+                measured: None,
             }
         }
     };
@@ -201,6 +203,7 @@ async fn eval_similar_assertion<'ir>(
             label,
             status: TestAssertionStatus::Passed,
             message: None,
+            measured: Some(score),
         }
     } else {
         TestAssertionExecution {
@@ -209,6 +212,7 @@ async fn eval_similar_assertion<'ir>(
             message: Some(format!(
                 "similarity {score:.3} is below min {min} (actual: {actual:?}, expected: {wanted:?})"
             )),
+            measured: Some(score),
         }
     }
 }
@@ -247,6 +251,7 @@ async fn eval_judged_assertion<'ir>(
                 label,
                 status: TestAssertionStatus::Error,
                 message: Some(e.to_string()),
+                measured: None,
             }
         }
     };
@@ -263,6 +268,7 @@ async fn eval_judged_assertion<'ir>(
                 label,
                 status: TestAssertionStatus::Error,
                 message: Some(e),
+                measured: None,
             }
         }
     };
@@ -271,12 +277,14 @@ async fn eval_judged_assertion<'ir>(
             label,
             status: TestAssertionStatus::Passed,
             message: None,
+            measured: Some(score.clamp(0.0, 1.0)),
         }
     } else {
         TestAssertionExecution {
             label,
             status: TestAssertionStatus::Failed,
             message: Some(format!("judge score {score:.3} is below min {min}")),
+            measured: Some(score.clamp(0.0, 1.0)),
         }
     }
 }
@@ -316,6 +324,7 @@ fn eval_trace_assertion(
             message: Some(
                 "trace assertions require `test name from_trace \"trace.jsonl\":`".into(),
             ),
+            measured: None,
         };
     };
     match evaluate_trace_assertion(assertion, fixture) {
@@ -323,11 +332,13 @@ fn eval_trace_assertion(
             label,
             status: TestAssertionStatus::Passed,
             message,
+            measured: None,
         },
         Err(message) => TestAssertionExecution {
             label,
             status: TestAssertionStatus::Failed,
             message: Some(message),
+            measured: None,
         },
     }
 }
@@ -345,6 +356,7 @@ async fn eval_snapshot_assertion<'ir>(
             label,
             status: TestAssertionStatus::Unsupported,
             message: Some("snapshot assertions require file-backed test options".into()),
+            measured: None,
         };
     };
     let value = match interp.eval_expr(expr).await {
@@ -356,6 +368,7 @@ async fn eval_snapshot_assertion<'ir>(
                 label,
                 status: TestAssertionStatus::Error,
                 message: Some(error.to_string()),
+                measured: None,
             };
         }
     };
@@ -369,6 +382,7 @@ async fn eval_snapshot_assertion<'ir>(
                 "failed to create snapshot directory `{}`: {error}",
                 snapshot_options.root.display()
             )),
+            measured: None,
         };
     }
     match std::fs::read_to_string(&path) {
@@ -376,17 +390,20 @@ async fn eval_snapshot_assertion<'ir>(
             label,
             status: TestAssertionStatus::Passed,
             message: Some(format!("matched `{}`", path.display())),
+            measured: None,
         },
         Ok(_) if snapshot_options.update => match std::fs::write(&path, actual.as_bytes()) {
             Ok(()) => TestAssertionExecution {
                 label,
                 status: TestAssertionStatus::Updated,
                 message: Some(format!("updated `{}`", path.display())),
+                measured: None,
             },
             Err(error) => TestAssertionExecution {
                 label,
                 status: TestAssertionStatus::Error,
                 message: Some(format!("failed to update `{}`: {error}", path.display())),
+                measured: None,
             },
         },
         Ok(expected) => TestAssertionExecution {
@@ -397,6 +414,7 @@ async fn eval_snapshot_assertion<'ir>(
                 path.display(),
                 snapshot_diff(&expected, &actual)
             )),
+            measured: None,
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             match std::fs::write(&path, actual.as_bytes()) {
@@ -404,11 +422,13 @@ async fn eval_snapshot_assertion<'ir>(
                     label,
                     status: TestAssertionStatus::Updated,
                     message: Some(format!("created `{}`", path.display())),
+                    measured: None,
                 },
                 Err(error) => TestAssertionExecution {
                     label,
                     status: TestAssertionStatus::Error,
                     message: Some(format!("failed to write `{}`: {error}", path.display())),
+                    measured: None,
                 },
             }
         }
@@ -416,6 +436,7 @@ async fn eval_snapshot_assertion<'ir>(
             label,
             status: TestAssertionStatus::Error,
             message: Some(format!("failed to read `{}`: {error}", path.display())),
+            measured: None,
         },
     }
 }
@@ -443,6 +464,7 @@ async fn eval_statistical_value_assertion<'ir>(
             Ok(replay) => replay,
             Err(message) => return TestAssertionExecution {
                 label: assertion_label(assertion), status: TestAssertionStatus::Error, message: Some(message),
+                measured: None,
             },
         };
         let mut fresh = Interpreter::new(ir, replay.as_ref().unwrap_or(runtime)).with_mocks();
@@ -451,6 +473,7 @@ async fn eval_statistical_value_assertion<'ir>(
                 label: assertion_label(assertion),
                 status: TestAssertionStatus::Error,
                 message: Some(format!("statistical setup failed: {error}")),
+                measured: None,
             };
         }
         match eval_bool_assertion(&mut fresh, expr).await {
@@ -461,6 +484,7 @@ async fn eval_statistical_value_assertion<'ir>(
                     label: assertion_label(assertion),
                     status: TestAssertionStatus::Error,
                     message: Some(error.to_string()),
+                    measured: None,
                 };
             }
         }
@@ -473,6 +497,7 @@ async fn eval_statistical_value_assertion<'ir>(
             message: Some(format!(
                 "{passed}/{runs} runs passed; observed confidence {observed:.3} >= required {confidence:.3}"
             )),
+            measured: Some(observed),
         }
     } else {
         TestAssertionExecution {
@@ -481,6 +506,7 @@ async fn eval_statistical_value_assertion<'ir>(
             message: Some(format!(
                 "{passed}/{runs} runs passed; observed confidence {observed:.3} < required {confidence:.3}"
             )),
+            measured: Some(observed),
         }
     }
 }
@@ -495,16 +521,19 @@ async fn eval_value_assertion<'ir>(
             label,
             status: TestAssertionStatus::Passed,
             message: None,
+            measured: None,
         },
         Ok(false) => TestAssertionExecution {
             label,
             status: TestAssertionStatus::Failed,
             message: Some("assertion evaluated to false".into()),
+            measured: None,
         },
         Err(error) => TestAssertionExecution {
             label,
             status: TestAssertionStatus::Error,
             message: Some(error.to_string()),
+            measured: None,
         },
     }
 }
@@ -610,7 +639,7 @@ pub struct TraceFixtureOptions {
     pub root: PathBuf,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TestExecution {
     pub name: String,
     pub assertions: Vec<TestAssertionExecution>,
@@ -631,6 +660,18 @@ impl TestExecution {
                 })
     }
 
+    /// The eval's score (B49): the mean of its assertions' scores, or 0
+    /// when its setup failed. An eval with no assertions scores 1.
+    pub fn score(&self) -> f64 {
+        if self.setup_error.is_some() {
+            return 0.0;
+        }
+        if self.assertions.is_empty() {
+            return 1.0;
+        }
+        self.assertions.iter().map(TestAssertionExecution::score).sum::<f64>() / self.assertions.len() as f64
+    }
+
     pub fn updated_snapshot_count(&self) -> usize {
         self.assertions
             .iter()
@@ -639,11 +680,25 @@ impl TestExecution {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TestAssertionExecution {
     pub label: String,
     pub status: TestAssertionStatus,
     pub message: Option<String>,
+    /// What the assertion measured, from 0 to 1, when it measures more
+    /// than pass or fail: the share of runs that passed `with confidence
+    /// P over N runs`, or the score `assert similar` and `assert judged`
+    /// found. An eval's score is read from it (B49).
+    pub measured: Option<f64>,
+}
+
+impl TestAssertionExecution {
+    /// The assertion's score, from 0 to 1: what it measured, when it
+    /// measures something, or 1 when it passed and 0 when it did not.
+    pub fn score(&self) -> f64 {
+        let passed = matches!(self.status, TestAssertionStatus::Passed | TestAssertionStatus::Updated);
+        self.measured.unwrap_or(if passed { 1.0 } else { 0.0 })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

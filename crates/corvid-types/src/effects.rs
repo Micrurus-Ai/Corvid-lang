@@ -75,9 +75,17 @@ pub struct CostTreeNode {
     pub kind: CostNodeKind,
     pub costs: HashMap<String, f64>,
     pub children: Vec<CostTreeNode>,
+    /// Where the step is in the source: the call, the statement, or the
+    /// agent's declaration. `corvid graph` shows it.
+    pub span: corvid_ast::Span,
+    /// A tool declared `dangerous`, which every call must be approved for.
+    pub dangerous: bool,
+    /// The module the step is in, by path, when it is not the file being
+    /// analyzed: an imported agent's steps are in its own file.
+    pub file: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CostNodeKind {
     Agent,
     Tool,
@@ -86,6 +94,14 @@ pub enum CostNodeKind {
     Branch,
     Loop { iterations: Option<u64> },
     Condition,
+    /// An `approve`: a person decides before the program goes on. It
+    /// costs nothing itself.
+    Approval,
+    /// A table operation (B47 G3b): the node's name is the table, and
+    /// `operation` a write (`get`, `insert`, `save`, `delete`), `query`
+    /// for a query chain, or the aggregate that ends one. It costs
+    /// nothing, so no budget changes; it shows what reaches persistence.
+    Table { operation: &'static str },
 }
 
 #[derive(Debug, Clone)]
@@ -642,7 +658,7 @@ use compose::{
     infer_composition_rule,
 };
 pub use cost::{
-    compute_worst_case_cost, compute_worst_case_cost_with_types, cost_path_for_dimension, format_numeric_dimension,
+    compute_worst_case_cost, compute_route_cost_with_types, compute_worst_case_cost_with_types, CostImports, cost_path_for_dimension, format_numeric_dimension,
     numeric_constraint_value, render_cost_tree,
 };
 pub use grounded::{

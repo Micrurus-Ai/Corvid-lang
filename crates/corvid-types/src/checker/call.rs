@@ -503,6 +503,7 @@ impl<'a> Checker<'a> {
             BuiltIn::BrowserRowKey => self.check_browser_field_key(name, args, true),
             BuiltIn::BrowserFields => self.check_browser_fields(name, args),
             BuiltIn::FormFor => self.check_form_for(name, args),
+            BuiltIn::ButtonFor => self.check_button_for(name, args),
             BuiltIn::Range => {
                 if args.len() != 2 {
                     self.errors.push(TypeError::new(
@@ -1126,6 +1127,9 @@ impl<'a> Checker<'a> {
             if sig.kind == BuiltinMethodKind::SecretDecodeBase64After {
                 self.check_secret_key_prefix(args);
             }
+            if sig.kind == BuiltinMethodKind::CallerToken {
+                self.check_kept_provider(args, span);
+            }
             return sig.ret;
         }
 
@@ -1346,6 +1350,7 @@ impl<'a> Checker<'a> {
         let mut arg_types = Vec::with_capacity(args.len());
         for (i, arg) in args.iter().enumerate() {
             if let Some(param) = params.get(i) {
+                self.check_constant_argument(callee_name, param, arg);
                 let param_ty = self.type_ref_to_type(&param.ty);
                 let arg_ty = self.check_expr_as(arg, Some(&param_ty));
                 // `Tainted<T>` where `T` is expected is type-compatible

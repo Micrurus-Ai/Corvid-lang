@@ -49,6 +49,16 @@ fn operand_supported(expr: &IrExpr) -> bool {
             args,
             ..
         } => args.iter().all(operand_supported),
+        // A call the expansion marked checked means exactly that call; the
+        // pending test, `not` and `and` on it, and the unwind value are
+        // what the expansion adds around a guard that can fail.
+        IrExprKind::Outage(corvid_ir::IrOutage::Checked(call)) => operand_supported(call),
+        IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Unwind) => true,
+        IrExprKind::BinOp { op: corvid_ast::BinaryOp::And | corvid_ast::BinaryOp::Or, left, right }
+            if left.ty == Type::Bool && right.ty == Type::Bool =>
+        {
+            operand_supported(left) && operand_supported(right)
+        }
         _ => false,
     }
 }
@@ -63,11 +73,8 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
         })
 }
 
+/// Whether `p` binds `id`: the one rule, `IrPattern::binds`, which also
+/// sees `At` and `Record` patterns.
 pub(crate) fn pattern_binds(p: &IrPattern, id: corvid_resolve::LocalId) -> bool {
-    match p {
-        IrPattern::Variant { args, .. } => args.iter().any(|arg| pattern_binds(arg, id)),
-        IrPattern::Bind { local_id, .. } => id == *local_id,
-        IrPattern::Some_(p) | IrPattern::Ok_(p) | IrPattern::Err_(p) => pattern_binds(p, id),
-        _ => false,
-    }
+    p.binds(id)
 }

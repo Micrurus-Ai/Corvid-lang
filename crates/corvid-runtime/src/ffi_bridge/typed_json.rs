@@ -115,8 +115,10 @@ pub(crate) unsafe fn native_value_from_model_reply(
 /// decode its answer into the plan's root type, writing it to `payload`.
 /// The arguments are public JSON texts the compiled code encoded. A
 /// connector answer that does not decode becomes the operation's
-/// `on failure` variant, as in the interpreter; any other failure stops
-/// the program with the runtime's message, as the interpreter does.
+/// `on failure` variant, as in the interpreter. Any other failure stops
+/// the program with the runtime's message, as the interpreter does,
+/// unless it is an outage the program can catch: then it is held (see
+/// `outage.rs`) and the payload is zero bits.
 ///
 /// # Safety
 /// `name` and the `arg_count` strings at `args` must be live Corvid
@@ -149,26 +151,35 @@ pub unsafe extern "C" fn corvid_runtime_call(
     let values = parse(args);
     // A tool that takes a secret gets the revealed form; every record of
     // the call holds `values`, as on the interpreter.
+    let revealed_texts = revealed;
     let revealed = (!revealed.is_null()).then(|| crate::RevealedToolArguments::new(&values, parse(revealed)));
+    // Compiled code built the revealed texts for this call alone and
+    // releases them after it: wipe them now that they are parsed, so the
+    // secret does not linger in the freed strings.
+    if !revealed_texts.is_null() {
+        for index in 0..arg_count.max(0) as usize {
+            unsafe { (*revealed_texts.add(index)).wipe_if_sole_owner() };
+        }
+    }
     let state = crate::ffi_bridge::bridge();
     let runtime = state.corvid_runtime();
     let call_name = name.clone();
     let call_runtime = runtime.clone();
-    let answer = state
-        .tokio_handle()
-        .block_on(async move {
-            match revealed {
-                Some(revealed) => call_runtime.call_tool_revealing_secrets(&call_name, values, revealed).await,
-                None => call_runtime.call_tool(&call_name, values).await,
-            }
-        });
+    // Within the deadline of any `try ... timeout` around the call.
+    let answer = crate::ffi_bridge::outage::within_deadline(&state.tokio_handle(), async move {
+        match revealed {
+            Some(revealed) => call_runtime.call_tool_revealing_secrets(&call_name, values, revealed).await,
+            None => call_runtime.call_tool(&call_name, values).await,
+        }
+    });
     let answer = match answer {
         Ok(answer) => answer,
         Err(err) => {
             runtime.record_connector_call(&name, false);
             crate::ffi_bridge::panic_if_replay_runtime_error(&format!("corvid: `{name}`"), &err);
-            eprintln!("corvid: `{name}`: {err}");
-            std::process::exit(1);
+            crate::ffi_bridge::outage::fail_error(format!("corvid: `{name}`: {err}"), &err);
+            unsafe { payload.write(0) };
+            return RESULT_TAG_OK;
         }
     };
     let plan = unsafe { cached_plan(plan, plan_len) };
@@ -185,13 +196,25 @@ pub unsafe extern "C" fn corvid_runtime_call(
                     .unwrap_or_else(|e| panic!("internal error: `{name}`'s failure value does not decode: {}", e.message()))
             }
             None => {
+                // An answer that does not fit its type is an unusable
+                // reply, an outage on both tiers.
                 runtime.record_connector_call(&name, false);
-                eprintln!("corvid: `{name}`: the answer does not match the declared type {}", error.message());
-                std::process::exit(1);
+                crate::ffi_bridge::outage::fail(
+                    format!("corvid: `{name}`: the answer does not match the declared type {}", error.message()),
+                    true,
+                );
+                unsafe { payload.write(0) };
+                return RESULT_TAG_OK;
             }
         },
     };
     runtime.record_connector_call(&name, true);
+    if accepts_secrets {
+        // A secret tool's answer held the text the decoded `Secret` now
+        // holds; wipe this copy.
+        let mut answer = answer;
+        crate::wipe_json(&mut answer);
+    }
     unsafe { payload.write(decoded.bits) };
     RESULT_TAG_OK
 }

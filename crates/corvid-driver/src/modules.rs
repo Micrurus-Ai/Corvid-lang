@@ -47,7 +47,7 @@ use corvid_ast::{
 };
 use corvid_resolve::{
     collect_public_exports, remote_import_path, resolve, resolve_import_path, AgentSemanticSummary,
-    ExportSemanticSummary, ImportedUseTarget, ModuleResolution, ModuleSemanticSummary, Resolved,
+    ExportSemanticSummary, ImportedUseTarget, ModuleImports, ModuleResolution, ModuleSemanticSummary, Resolved,
     ResolvedModule,
 };
 use corvid_syntax::{lex, parse_file, LexError, ParseError};
@@ -281,6 +281,8 @@ pub fn build_module_resolution(
 }
 
 struct LoadedModule {
+    /// Where it was loaded from, which its own imports resolve against.
+    target: ImportTarget,
     file: File,
     source: Arc<String>,
     ordinal: usize,
@@ -362,52 +364,28 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
                 file: Arc::new(file.clone()),
                 exports,
                 semantic_summary,
+                imports: Default::default(),
             },
         );
     }
-
-    let mut modules = HashMap::new();
-    let mut imported_uses = HashMap::new();
-    let mut root_imports = HashMap::new();
-    for import in corvid_imports(root_file) {
-        let loaded_path = resolve_child_target(&root_target, import, package_lock.as_ref())
-            .ok()
-            .map(|resolved| resolved.target.key())
-            .and_then(|import_path| {
-                loaded
-                    .keys()
-                    .find(|p| paths_equivalent(p, &import_path))
-                    .cloned()
-            });
-        let Some(loaded_path) = loaded_path else {
-            // Loading failed earlier and errors already carry the
-            // reason; skip silently here.
-            continue;
-        };
-        let Some(module) = all_modules.get(&loaded_path).cloned() else {
-            continue;
-        };
-        root_imports.insert(import.module.clone(), module.clone());
-        if let Some(alias) = import.alias.as_ref() {
-            modules.insert(alias.name.clone(), module.clone());
-        }
-        for item in &import.use_items {
-            let lifted = item
-                .alias
-                .as_ref()
-                .map(|alias| alias.name.clone())
-                .unwrap_or_else(|| item.name.name.clone());
-            if let Some(export) = module.exports.get(&item.name.name) {
-                imported_uses.insert(
-                    lifted,
-                    ImportedUseTarget {
-                        module_path: module.path.clone(),
-                        export: export.clone(),
-                    },
-                );
-            }
+    // Each module's own imports, by the function that maps the root's, so
+    // a call one module makes into another can be followed.
+    let module_imports: Vec<(PathBuf, ModuleImports)> = loaded
+        .iter()
+        .map(|(path, module)| {
+            let (aliases, uses, _) =
+                import_maps(&module.target, &module.file, package_lock.as_ref(), &loaded, &all_modules);
+            (path.clone(), module_imports_of(&aliases, uses))
+        })
+        .collect();
+    for (path, imports) in module_imports {
+        if let Some(module) = all_modules.get_mut(&path) {
+            module.imports = imports;
         }
     }
+
+    let (modules, imported_uses, root_imports) =
+        import_maps(&root_target, root_file, package_lock.as_ref(), &loaded, &all_modules);
 
     (
         ModuleResolution {
@@ -964,7 +942,76 @@ fn dfs_collect(
     // Mark fully loaded under the canonical key.
     fingerprint.update(b"end");
     let ordinal = loaded.len();
-    loaded.insert(canonical, LoadedModule { file, source, ordinal, digest });
+    loaded.insert(canonical, LoadedModule { target: canonical_target, file, source, ordinal, digest });
+}
+
+/// One file's Corvid imports resolved against the loaded modules: each
+/// `as alias` to its module, each `use` name to its export, and each
+/// import by the module it names. The root file's maps and every
+/// module's own come from here.
+#[allow(clippy::type_complexity)]
+fn import_maps(
+    importing: &ImportTarget,
+    file: &File,
+    package_lock: Option<&PackageLockFile>,
+    loaded: &HashMap<PathBuf, LoadedModule>,
+    all_modules: &HashMap<PathBuf, ResolvedModule>,
+) -> (HashMap<String, ResolvedModule>, HashMap<String, ImportedUseTarget>, HashMap<String, ResolvedModule>) {
+    let mut modules = HashMap::new();
+    let mut imported_uses = HashMap::new();
+    let mut root_imports = HashMap::new();
+    for import in corvid_imports(file) {
+        let loaded_path = resolve_child_target(importing, import, package_lock)
+            .ok()
+            .map(|resolved| resolved.target.key())
+            .and_then(|import_path| {
+                loaded
+                    .keys()
+                    .find(|p| paths_equivalent(p, &import_path))
+                    .cloned()
+            });
+        let Some(loaded_path) = loaded_path else {
+            // Loading failed earlier and errors already carry the
+            // reason; skip silently here.
+            continue;
+        };
+        let Some(module) = all_modules.get(&loaded_path).cloned() else {
+            continue;
+        };
+        root_imports.insert(import.module.clone(), module.clone());
+        if let Some(alias) = import.alias.as_ref() {
+            modules.insert(alias.name.clone(), module.clone());
+        }
+        for item in &import.use_items {
+            let lifted = item
+                .alias
+                .as_ref()
+                .map(|alias| alias.name.clone())
+                .unwrap_or_else(|| item.name.name.clone());
+            if let Some(export) = module.exports.get(&item.name.name) {
+                imported_uses.insert(
+                    lifted,
+                    ImportedUseTarget {
+                        module_path: module.path.clone(),
+                        export: export.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    (modules, imported_uses, root_imports)
+}
+
+/// The alias and `use` maps a module keeps of its own imports.
+fn module_imports_of(
+    aliases: &HashMap<String, ResolvedModule>,
+    uses: HashMap<String, ImportedUseTarget>,
+) -> ModuleImports {
+    ModuleImports {
+        aliases: aliases.iter().map(|(alias, module)| (alias.clone(), module.path.clone())).collect(),
+        uses,
+    }
 }
 
 /// Iterator over a file's Corvid imports (skipping Python imports).

@@ -241,6 +241,32 @@ impl<'ir> Interpreter<'ir> {
         Ok(())
     }
 
+    /// Stop a call whose argument breaks its parameter's refinement,
+    /// before the callee runs: a tool's implementation never sees an
+    /// out-of-range value. The rule is `conv::refinement_breach_of`.
+    pub(crate) fn check_refined_arguments(
+        callable: &str,
+        params: &[IrParam],
+        args: &[Value],
+        span: Span,
+    ) -> Result<(), InterpError> {
+        for (param, value) in params.iter().zip(args) {
+            let Some(refinement) = &param.refinement else { continue };
+            if let Some(shown) = crate::conv::refinement_breach_of(refinement, value) {
+                return Err(InterpError::new(
+                    InterpErrorKind::ArgumentOutOfRange {
+                        callable: callable.to_string(),
+                        param: param.name.clone(),
+                        refinement: refinement.describe(),
+                        value: shown,
+                    },
+                    span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn bind_params(&mut self, agent: &'ir IrAgent, args: Vec<Value>) -> Result<(), InterpError> {
         if agent.params.len() != args.len() {
             return Err(InterpError::new(
@@ -253,6 +279,7 @@ impl<'ir> Interpreter<'ir> {
                 agent.span,
             ));
         }
+        Self::check_refined_arguments(&agent.name, &agent.params, &args, agent.span)?;
         for (p, v) in agent.params.iter().zip(args) {
             Self::check_grounded_argument(p, &v)?;
             self.env.bind(p.local_id, v.clone());
@@ -751,6 +778,30 @@ impl<'ir> Interpreter<'ir> {
                                 )
                             })?;
                         return Ok(ExprFlow::Value(Value::Bool(verified)));
+                    }
+                    // `by.token("github")` (user credentials C2) reads the
+                    // person's kept token from the runtime, which records
+                    // the read (presence only) so a replay takes the same
+                    // branch.
+                    if matches!(kind, Bmk::CallerToken) {
+                        let actor = match &recv {
+                            Value::Struct(caller) => caller.get_field("id"),
+                            _ => None,
+                        };
+                        let (Some(Value::String(actor)), Some(Value::String(provider))) = (actor, arg_vals.first()) else {
+                            return Err(InterpError::new(
+                                InterpErrorKind::Other("internal: `token` needs a caller and a provider name".into()),
+                                expr.span,
+                            ));
+                        };
+                        let token = self
+                            .runtime
+                            .caller_token(&actor, provider)
+                            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), expr.span))?;
+                        return Ok(ExprFlow::Value(match token {
+                            Some(secret) => Value::OptionSome(crate::value::BoxedValue::new(Value::Secret(secret))),
+                            None => Value::OptionNone,
+                        }));
                     }
                 }
                 // B06 — a replay warns when this operation's zone rules
@@ -1406,6 +1457,12 @@ impl<'ir> Interpreter<'ir> {
             // trusted(expr) is a compile-time assertion; at runtime
             // it is the identity.
             IrExprKind::TrustBoundary { inner } => self.eval_expr(inner).await,
+
+            // Built only by native lowering, after the front end.
+            IrExprKind::Outage(_) => Err(InterpError::new(
+                InterpErrorKind::Other("internal error: native outage unwinding reached the interpreter".into()),
+                expr.span,
+            )),
             IrExprKind::TryRetry {
                 body,
                 attempts,
@@ -1758,6 +1815,7 @@ impl<'ir> Interpreter<'ir> {
                         span,
                     )
                 })?;
+                Self::check_refined_arguments(&tool.name, &tool.params, &arg_values, span)?;
 
                 // Replay reproduction of cancellation (slice 52d-3): a
                 // recorded-cancelled arm stops at exactly its recorded
@@ -2195,7 +2253,12 @@ impl<'ir> Interpreter<'ir> {
                     ));
                 }
                 sub.bind_params(agent, arg_values)?;
-                let result = sub.run_body(agent).await.map(ExprFlow::Value);
+                // The call is a frame in the run's trace: it appears, with
+                // its steps nested under it, once it records a step.
+                let tracer = self.runtime.tracer().clone();
+                let result = corvid_runtime::agent_frames::within_agent(&tracer, callee_name, sub.run_body(agent))
+                    .await
+                    .map(ExprFlow::Value);
 
                 if self.should_yield_boundary() {
                     let result_json = match &result {

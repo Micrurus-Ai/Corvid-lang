@@ -40,7 +40,7 @@ fn stmt_uses_runtime(stmt: &IrStmt) -> bool {
         IrStmt::Expr { expr, .. } => expr_uses_runtime(expr),
         IrStmt::Break { .. } | IrStmt::Continue { .. } | IrStmt::Pass { .. } => false,
         // Dup/Drop emit direct runtime calls (corvid_retain/release)
-        // but those don't need the async bridge ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â runtime is a C ABI
+        // but those don't need the async bridge — runtime is a C ABI
         // library linked in regardless.
         IrStmt::Dup { .. } | IrStmt::Drop { .. } => false,
     }
@@ -103,8 +103,8 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
         | IrExprKind::Ask { prompt: inner, .. }
         | IrExprKind::Choose { options: inner }
         | IrExprKind::TryPropagate { inner } => expr_uses_runtime(inner),
-        IrExprKind::OptionNone => false,
-        IrExprKind::TrustBoundary { inner: body, .. } | IrExprKind::TryRetry { body, .. } => {
+        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth) => false,
+        IrExprKind::TrustBoundary { inner: body, .. } | IrExprKind::Outage(corvid_ir::IrOutage::Checked(body) | corvid_ir::IrOutage::PendingFor(body)) | IrExprKind::TryRetry { body, .. } => {
             expr_uses_runtime(body)
         }
         IrExprKind::Replay {
@@ -153,7 +153,7 @@ pub(super) fn emit_entry_main(
 
     // Validate that every entry parameter and the return type are
     // representable at the command-line / stdout boundary. Struct and
-    // List are deliberately excluded ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â they need a serialization implementation.
+    // List are deliberately excluded — they need a serialization implementation.
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
     check_entry_boundary(entry_agent, &types)?;
 
@@ -187,7 +187,7 @@ pub(super) fn emit_entry_main(
         let argc_i32 = builder.block_params(entry_block)[0];
         let argv = builder.block_params(entry_block)[1];
 
-        // 1. corvid_init() ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â registers atexit handler for leak counters.
+        // 1. corvid_init() — registers atexit handler for leak counters.
         let init_ref = module.declare_func_in_func(runtime.entry_init, builder.func);
         builder.ins().call(init_ref, &[]);
 
@@ -196,7 +196,7 @@ pub(super) fn emit_entry_main(
         // registered via `atexit` so worker threads join cleanly at
         // exit. Shutdown runs BEFORE the leak-counter atexit (atexit
         // is LIFO), so any refcount activity from the runtime settles
-        // before the counter prints ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â that's the intended ordering.
+        // before the counter prints — that's the intended ordering.
         if let Some(specs) = connector_specs {
             let text = super::prompt::emit_string_const(&mut builder, module, runtime, specs, entry_agent.span)?;
             let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
@@ -205,6 +205,10 @@ pub(super) fn emit_entry_main(
         if uses_runtime {
             let rt_init_ref = module.declare_func_in_func(runtime.runtime_init, builder.func);
             builder.ins().call(rt_init_ref, &[]);
+            if runtime.outage_plan.catches {
+                let catching = module.declare_func_in_func(runtime.outage_catching, builder.func);
+                builder.ins().call(catching, &[]);
+            }
 
             // Register corvid_runtime_shutdown via libc atexit. atexit
             // itself isn't in RuntimeFuncs because nothing else needs
@@ -325,6 +329,11 @@ pub(super) fn emit_entry_main(
         builder.switch_to_block(bench_body_b);
         let trial_idx = builder.block_params(bench_body_b)[0];
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
+        // An outage nothing caught stops here, before any result is shown.
+        if runtime.outage_plan.catches {
+            let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+            builder.ins().call(stop, &[]);
+        }
         builder.ins().call(bench_finish_ref, &[trial_idx]);
         if let Some(result_val) = builder.inst_results(entry_call).first().copied() {
             emit_entry_result_print(
@@ -381,6 +390,11 @@ pub(super) fn emit_entry_main(
             emit_release(&mut builder, module, runtime, entry_name_val);
         }
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
+        // An outage nothing caught stops here, before any result is shown.
+        if runtime.outage_plan.catches {
+            let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+            builder.ins().call(stop, &[]);
+        }
         let result = builder.inst_results(entry_call).first().copied();
 
         if !runtime.dup_drop_enabled {

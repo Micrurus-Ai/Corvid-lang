@@ -1,8 +1,8 @@
 //! Agent + eval declaration checking.
 //!
-//! `check_agent` validates an `agent name(params) -> T: body` Ã¢â‚¬â€
+//! `check_agent` validates an `agent name(params) -> T: body` —
 //! parameter binding, return-type matching, yield/stream legality.
-//! `check_eval` validates an `eval name: body` Ã¢â‚¬â€ including
+//! `check_eval` validates an `eval name: body` — including
 //! trace-assert (`assert called X before Y`) and statistical
 //! confidence modifiers.
 //!
@@ -139,7 +139,7 @@ impl<'a> Checker<'a> {
         }
 
         // Phase 21 slice 21-inv-F: enforce `@deterministic`. Strictly
-        // stronger than `@replayable` Ã¢â‚¬â€ the body must be a pure
+        // stronger than `@replayable` — the body must be a pure
         // function of its parameters. No LLM / tool / approve
         // calls, no catalog-registered nondeterminism, and calls
         // to other agents must target agents that are themselves
@@ -208,6 +208,39 @@ impl<'a> Checker<'a> {
                 ));
             }
             self.check_http_route(server, route);
+            self.check_verified_route(route);
+        }
+    }
+
+    /// A route's `verified <scheme>(...)` clause (verified webhooks,
+    /// B16). The scheme and window are read by `crate::webhook`, the rule
+    /// the contract and `corvid serve` share. A verified route is a
+    /// provider's signed call, so it has a body to sign, which is
+    /// buffered so its exact bytes can be checked, and it takes no
+    /// `requires`: the caller is a provider, not a signed-in person, so a
+    /// sign-in requirement would refuse every delivery.
+    fn check_verified_route(&mut self, route: &corvid_ast::HttpRouteDecl) {
+        let Some(clause) = &route.verified else { return };
+        let mut invalid = |problem: String| {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::WebhookVerificationInvalid { path: route.path.clone(), problem },
+                clause.span,
+            ));
+        };
+        if let Err(problem) = crate::webhook::window_seconds(clause) {
+            invalid(problem);
+        }
+        if route.policy.is_some() {
+            invalid("takes no `requires`: the provider is not a signed-in person, so a sign-in requirement would refuse every delivery; the signature is the route's authority".into());
+        }
+        if matches!(route.method, HttpMethod::Get | HttpMethod::Delete) {
+            invalid(format!(
+                "is a {} route, which carries no body for the provider to sign; providers deliver with POST",
+                route.method.as_str()
+            ));
+        }
+        if route.upload.is_some() || matches!(&route.body_ty, Some(corvid_ast::TypeRef::Generic { name, .. }) if name.name == "Upload") {
+            invalid("takes an `Upload`, whose body is streamed to disk; a signature is checked over the body's exact bytes, so take `body Bytes` or a typed body".into());
         }
     }
 
@@ -249,6 +282,22 @@ impl<'a> Checker<'a> {
         let is_table = self.file.decls.iter().any(|decl| matches!(decl, corvid_ast::Decl::Table(t) if t.name().name == row_name));
         if !is_table {
             invalid(self, format!("delivers `{row_name}`, which is not a table; a `live` delivers the rows of a `table` declaration"));
+            return;
+        }
+        // A live row is sent to the browser, which never receives a
+        // secret (encryption at rest K2; frontend review item 8).
+        let secret_column = self.file.decls.iter().find_map(|decl| match decl {
+            corvid_ast::Decl::Table(t) if t.name().name == row_name => t
+                .declared_fields()
+                .iter()
+                .find(|f| crate::table_columns::is_sealed_column(&self.type_ref_to_type(&f.ty)))
+                .map(|f| f.name.name.clone()),
+            _ => None,
+        });
+        if let Some(column) = secret_column {
+            invalid(self, format!(
+                "delivers `{row_name}`, whose `{column}` is a `Secret`; a live row is sent to the browser, which never receives a secret, so watch a table without one"
+            ));
             return;
         }
         let returned = match route.body.stmts.as_slice() {
@@ -320,7 +369,21 @@ impl<'a> Checker<'a> {
     /// SameSite plus session rotation. Disabling any of those is only
     /// allowed with an explicit `insecure_opt_out: true`, and even then
     /// a warning records the deliberately weakened posture.
+    /// `delegation: up_to <duration>` (B11) must be a cap from one minute
+    /// to thirty days, read by the one rule the grant endpoint bounds
+    /// grants with.
+    fn check_delegation(&mut self, decl: &IdentityDecl) {
+        let Some(policy) = &decl.delegation else { return };
+        if let Err(message) = crate::delegation::cap_seconds(policy) {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::IdentityConfigInvalid { identity: decl.name.name.clone(), message },
+                policy.span,
+            ));
+        }
+    }
+
     pub(super) fn check_identity(&mut self, decl: &IdentityDecl) {
+        self.check_delegation(decl);
         let name = decl.name.name.clone();
         let invalid = |message: String, span: Span| {
             TypeError::new(
@@ -884,6 +947,25 @@ impl<'a> Checker<'a> {
                 },
                 spec.span,
             )),
+            // `disk_over_mb` must be able to apply: a threshold at or past
+            // the maximum would never hold a file on disk.
+            (Some(spec), true) => {
+                if let (Some(over), Some(max)) = (spec.disk_over_bytes, spec.max_bytes) {
+                    if over >= max {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::RouteUploadPolicyInvalid {
+                                path: route.path.clone(),
+                                message: format!(
+                                    "`disk_over_mb` is {} MB, but no file can be larger than the {} MB maximum, so nothing would be held on disk; lower it below `max_mb` or remove it",
+                                    over / (1024 * 1024),
+                                    max.div_ceil(1024 * 1024)
+                                ),
+                            },
+                            spec.span,
+                        ));
+                    }
+                }
+            }
             _ => {}
         }
 

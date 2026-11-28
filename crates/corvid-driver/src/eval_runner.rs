@@ -114,7 +114,8 @@ pub fn default_eval_options(path: &Path) -> TestRunOptions {
     }
 }
 
-fn evals_as_tests(ir: &IrFile) -> IrFile {
+/// The file's `eval` declarations as tests, which the test runner runs.
+pub(crate) fn evals_as_tests(ir: &IrFile) -> IrFile {
     let mut out = ir.clone();
     out.tests = ir
         .evals

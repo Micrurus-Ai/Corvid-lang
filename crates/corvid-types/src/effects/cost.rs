@@ -20,6 +20,7 @@ use super::{
 };
 use corvid_ast::{DimensionValue, Effect, EffectConstraint};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 mod query;
 mod render;
@@ -60,16 +61,75 @@ pub fn compute_worst_case_cost(
 /// ends with `take(search.limit)` runs at most as many times as
 /// `limit`'s `between` maximum, because every value of a refined field
 /// holds its refinement (B09).
+///
+/// `imports`, when the file imports other `.cor` modules, lets a call into
+/// one be costed there, so `@budget` holds across a project.
 pub fn compute_worst_case_cost_with_types(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
     registry: &EffectRegistry,
     agent_name: &str,
     expr_types: &HashMap<corvid_ast::Span, crate::types::Type>,
+    imports: Option<&CostImports<'_>>,
 ) -> Option<CostEstimate> {
     let mut analyzer = CostAnalyzer::new(file, resolved, registry);
     analyzer.expr_types = Some(expr_types);
+    analyzer.imports = imports;
     analyzer.analyze_agent(agent_name)
+}
+
+/// What the cost analysis needs to follow a call into another `.cor`
+/// module: every loaded module, and the imports of the file being costed.
+pub struct CostImports<'a> {
+    pub all_modules: &'a HashMap<PathBuf, corvid_resolve::ResolvedModule>,
+    pub here: corvid_resolve::ModuleImports,
+    pub config: Option<&'a crate::config::CorvidConfig>,
+}
+
+impl<'a> CostImports<'a> {
+    /// The imports of the root file of `modules`.
+    pub fn for_root(
+        modules: &'a corvid_resolve::ModuleResolution,
+        config: Option<&'a crate::config::CorvidConfig>,
+    ) -> Self {
+        CostImports { all_modules: &modules.all_modules, here: modules.root_import_map(), config }
+    }
+
+    fn module(&self, path: &std::path::Path) -> Option<&'a corvid_resolve::ResolvedModule> {
+        self.all_modules.get(path).or_else(|| self.all_modules.values().find(|module| module.path == path))
+    }
+}
+
+/// A route handler's worst case, by the same analysis as an agent's body,
+/// as a tree rooted at a node named `name` (B47 G3a: routes are roots of
+/// the agent graph).
+pub fn compute_route_cost_with_types(
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+    registry: &EffectRegistry,
+    route: &corvid_ast::HttpRouteDecl,
+    name: &str,
+    expr_types: &HashMap<corvid_ast::Span, crate::types::Type>,
+    imports: Option<&CostImports<'_>>,
+) -> CostEstimate {
+    let mut analyzer = CostAnalyzer::new(file, resolved, registry);
+    analyzer.expr_types = Some(expr_types);
+    analyzer.imports = imports;
+    let body = analyzer.analyze_block(&route.body, name);
+    CostEstimate {
+        dimensions: body.dimensions.clone(),
+        tree: CostTreeNode {
+            name: name.to_string(),
+            kind: CostNodeKind::Agent,
+            costs: body.dimensions,
+            children: body.tree.children,
+            span: route.span,
+            dangerous: false,
+            file: None,
+        },
+        warnings: body.warnings,
+        bounded: body.bounded,
+    }
 }
 
 struct CostAnalyzer<'a> {
@@ -81,6 +141,11 @@ struct CostAnalyzer<'a> {
     expr_types: Option<&'a HashMap<corvid_ast::Span, crate::types::Type>>,
     memo: HashMap<String, CostEstimate>,
     visiting: HashSet<String>,
+    /// Each refined parameter's `between` bounds, by its local, so a loop
+    /// bounded by one is charged at the bound (parameter refinements PR-4).
+    param_bounds: HashMap<corvid_resolve::LocalId, (i64, i64)>,
+    /// How to follow a call into another `.cor` module, when there are any.
+    imports: Option<&'a CostImports<'a>>,
 }
 
 impl<'a> CostAnalyzer<'a> {
@@ -96,6 +161,8 @@ impl<'a> CostAnalyzer<'a> {
             expr_types: None,
             memo: HashMap::new(),
             visiting: HashSet::new(),
+            param_bounds: refined_param_bounds(file, resolved),
+            imports: None,
         }
     }
 
@@ -106,7 +173,13 @@ impl<'a> CostAnalyzer<'a> {
 
         let agent = find_agent(self.file, agent_name)?;
         if !self.visiting.insert(agent_name.to_string()) {
-            return Some(zero_estimate(agent_name, CostNodeKind::Agent, agent.span));
+            // A call back into an agent still being costed is recursion,
+            // and nothing bounds how deep it goes, so the worst case has
+            // no bound. Charging it once would let `@budget` pass a
+            // recursive agent that can spend without limit.
+            let mut estimate = zero_estimate(agent_name, CostNodeKind::Agent, agent.span);
+            estimate.bounded = false;
+            return Some(estimate);
         }
 
         let body_estimate = self.analyze_block(&agent.body, agent_name);
@@ -119,6 +192,9 @@ impl<'a> CostAnalyzer<'a> {
                 kind: CostNodeKind::Agent,
                 costs: body_estimate.dimensions,
                 children: body_estimate.tree.children,
+                span: agent.span,
+                dangerous: false,
+                file: None,
             },
             warnings: body_estimate.warnings,
             bounded: body_estimate.bounded,
@@ -195,6 +271,18 @@ impl<'a> CostAnalyzer<'a> {
                 estimate.tree.costs = estimate.dimensions.clone();
                 estimate.tree.children =
                     prune_children(std::mem::take(&mut estimate.tree.children));
+                // Where a person decides: after the arguments are worked out,
+                // before the program goes on.
+                if let corvid_ast::Stmt::Approve { .. } = stmt {
+                    let label = match value {
+                        corvid_ast::Expr::Call { callee, .. } => match callee.as_ref() {
+                            corvid_ast::Expr::Ident { name, .. } => name.name.clone(),
+                            _ => "approval".into(),
+                        },
+                        _ => "approval".into(),
+                    };
+                    estimate.tree.children.push(zero_estimate(&label, CostNodeKind::Approval, *span).tree);
+                }
                 estimate.tree = wrap_if_needed("stmt", estimate.tree, *span);
                 estimate
             }
@@ -251,18 +339,23 @@ impl<'a> CostAnalyzer<'a> {
             corvid_ast::Stmt::While { cond, body, span } => {
                 let cond_est = self.analyze_expr(cond, agent_name);
                 let body_est = self.analyze_block(body, agent_name);
+                // A loop that costs nothing however often it runs is not
+                // drawn as one with no bound.
+                let costs_something = !tree_is_zero(&cond_est.tree) || !tree_is_zero(&body_est.tree);
+                let body_tree = if costs_something {
+                    unbounded_loop_tree("while", body_est.tree, *span)
+                } else {
+                    body_est.tree
+                };
                 let tree = sequence_tree(
                     "while",
                     CostNodeKind::Sequence,
-                    vec![
-                        wrap_if_needed("cond", cond_est.tree, cond.span()),
-                        body_est.tree,
-                    ],
+                    vec![wrap_if_needed("cond", cond_est.tree, cond.span()), body_tree],
                     *span,
                 );
                 let mut warnings = cond_est.warnings;
                 warnings.extend(body_est.warnings);
-                let zero = tree_is_zero(&tree);
+                let zero = !costs_something;
                 if !zero {
                     warnings.push(CostWarning {
                         kind: CostWarningKind::UnboundedLoop {
@@ -359,13 +452,22 @@ impl<'a> CostAnalyzer<'a> {
                         },
                         span: *span,
                     };
+                    // The body stays in the tree, once, under a loop with no
+                    // bound: the estimate is unbounded, so `@budget` compares
+                    // no number from it, and a reader (`corvid graph`) still
+                    // sees what the loop calls.
+                    let body_est = self.analyze_block(body, agent_name);
                     let tree = sequence_tree(
                         "for",
                         CostNodeKind::Sequence,
-                        vec![wrap_if_needed("iter", iter_est.tree, iter.span())],
+                        vec![
+                            wrap_if_needed("iter", iter_est.tree, iter.span()),
+                            unbounded_loop_tree("for", body_est.tree, *span),
+                        ],
                         *span,
                     );
                     let mut warnings = iter_est.warnings;
+                    warnings.extend(body_est.warnings);
                     warnings.push(warning);
                     CostEstimate {
                         dimensions: tree.costs.clone(),
@@ -379,29 +481,52 @@ impl<'a> CostAnalyzer<'a> {
     }
 
     /// The most times a `for` loop over `expr` runs, when that is known
-    /// before it runs: the items of a list literal, or the count a table
-    /// query ends with (B09), which returns at most that many rows: a
-    /// literal (`take(10)`) or a refined field (`take(search.limit)` with
-    /// `limit: Int where between(1, 50)` gives 50).
+    /// before it runs: the items of a list literal, `range(start, end)`,
+    /// or the count a table query ends with (B09), which returns at most
+    /// that many rows. A count is a literal (`take(10)`), a refined field
+    /// (`take(search.limit)` with `limit: Int where between(1, 50)` gives
+    /// 50) or a refined parameter (`range(0, limit)`).
     fn static_loop_bound(&self, expr: &corvid_ast::Expr) -> Option<u64> {
         match expr {
             corvid_ast::Expr::List { items, .. } => Some(items.len() as u64),
             corvid_ast::Expr::Call { callee, args, .. } => {
-                let query = crate::table_ops::table_query_call(callee, args, self.file, &self.resolved.symbols, &self.resolved.bindings)?;
-                match query.take? {
-                    corvid_ast::Expr::Literal { value: corvid_ast::Literal::Int(count), .. } => u64::try_from(*count).ok(),
-                    corvid_ast::Expr::FieldAccess { target, field, .. } => self.refined_maximum(target, &field.name),
-                    _ => None,
+                // `range(start, end)` runs `end - start` times: at most the
+                // largest end less the smallest start.
+                if let (corvid_ast::Expr::Ident { name, .. }, [start, end]) = (callee.as_ref(), args.as_slice()) {
+                    if matches!(self.resolved.bindings.get(&name.span), Some(corvid_resolve::Binding::BuiltIn(corvid_resolve::BuiltIn::Range))) {
+                        let (_, end_max) = self.int_bounds(end)?;
+                        let (start_min, _) = self.int_bounds(start)?;
+                        return Some(u64::try_from(end_max.saturating_sub(start_min)).unwrap_or(0));
+                    }
                 }
+                let query = crate::table_ops::table_query_call(callee, args, self.file, &self.resolved.symbols, &self.resolved.bindings)?;
+                let (_, max) = self.int_bounds(query.take?)?;
+                Some(u64::try_from(max).unwrap_or(0))
             }
             _ => None,
         }
     }
 
-    /// The `between` maximum of `target.field`, read from the record
-    /// type the checker gave `target`. A negative maximum bounds the
-    /// rows at zero, since `take` of a negative count stops the run.
-    fn refined_maximum(&self, target: &corvid_ast::Expr, field: &str) -> Option<u64> {
+    /// The least and greatest value an `Int` expression can have, when
+    /// that is known before the program runs: a literal, a refined
+    /// parameter, or a refined field (every value of one holds its
+    /// refinement).
+    fn int_bounds(&self, expr: &corvid_ast::Expr) -> Option<(i64, i64)> {
+        match expr {
+            corvid_ast::Expr::Literal { value: corvid_ast::Literal::Int(n), .. } => Some((*n, *n)),
+            corvid_ast::Expr::Ident { name, .. } => match self.resolved.bindings.get(&name.span)? {
+                corvid_resolve::Binding::Local(local) => self.param_bounds.get(local).copied(),
+                _ => None,
+            },
+            corvid_ast::Expr::FieldAccess { target, field, .. } => self.refined_bounds(target, &field.name),
+            _ => None,
+        }
+    }
+
+    /// The `between` bounds of `target.field`, read from the record type
+    /// the checker gave `target`. A negative maximum bounds the rows at
+    /// zero, since `take` of a negative count stops the run.
+    fn refined_bounds(&self, target: &corvid_ast::Expr, field: &str) -> Option<(i64, i64)> {
         let crate::types::Type::Struct(id) = self.expr_types?.get(&target.span())?.ungrounded() else {
             return None;
         };
@@ -412,7 +537,7 @@ impl<'a> CostAnalyzer<'a> {
             _ => None,
         })?;
         match fields.iter().find(|f| f.name.name == field)?.refinement? {
-            corvid_ast::Refinement::Between { max, .. } => Some(u64::try_from(max).unwrap_or(0)),
+            corvid_ast::Refinement::Between { min, max } => Some((min, max)),
             corvid_ast::Refinement::LenBetween { .. } => None,
         }
     }
@@ -435,8 +560,40 @@ impl<'a> CostAnalyzer<'a> {
                     warnings.extend(arg_est.warnings);
                     bounded &= arg_est.bounded;
                 }
-                if let Some(call_tree) = self.call_cost_tree(callee, agent_name, *span) {
+                if let Some((call_tree, callee_bounded)) = self.call_cost_tree(callee, agent_name, *span) {
+                    // A callee whose worst case has no bound leaves its
+                    // caller with none: its numbers are one pass.
+                    if !callee_bounded {
+                        bounded = false;
+                        warnings.push(CostWarning {
+                            kind: CostWarningKind::UnboundedLoop {
+                                agent: agent_name.to_string(),
+                                message: format!(
+                                    "calls `{}` at {}..{}, whose worst case has no bound",
+                                    call_tree.name, span.start, span.end
+                                ),
+                            },
+                            span: *span,
+                        });
+                    }
                     children.push(call_tree);
+                }
+                if let Some((table, operation)) = self.table_operation(callee, args) {
+                    // A query chain is one statement: its inner stages
+                    // (`Card.where(...)` under `.order_by(...)`) are not
+                    // operations of their own.
+                    for child in &mut children {
+                        drop_table_nodes(child);
+                    }
+                    children.push(CostTreeNode {
+                        name: table.to_string(),
+                        kind: CostNodeKind::Table { operation },
+                        costs: zero_costs(),
+                        children: Vec::new(),
+                        span: *span,
+                        dangerous: false,
+                        file: None,
+                    });
                 }
                 let tree = sequence_tree("call", CostNodeKind::Sequence, children, *span);
                 CostEstimate {
@@ -600,12 +757,7 @@ impl<'a> CostAnalyzer<'a> {
                         },
                         span: *span,
                     };
-                    let tree = sequence_tree(
-                        "lambda",
-                        CostNodeKind::Sequence,
-                        vec![body_est.tree],
-                        *span,
-                    );
+                    let tree = unbounded_loop_tree("lambda", body_est.tree, *span);
                     let mut warnings = body_est.warnings;
                     warnings.push(warning);
                     CostEstimate {
@@ -741,23 +893,47 @@ impl<'a> CostAnalyzer<'a> {
         }
     }
 
+    /// The table and operation a call is, by the recognizers the checker
+    /// and the lowerer use: a write, or a whole query chain.
+    fn table_operation(
+        &self,
+        callee: &corvid_ast::Expr,
+        args: &[corvid_ast::Expr],
+    ) -> Option<(&'a str, &'static str)> {
+        if let Some((table, op)) =
+            crate::table_ops::table_call_target(callee, self.file, &self.resolved.symbols, &self.resolved.bindings)
+        {
+            return Some((table.record.name.name.as_str(), op.name()));
+        }
+        let query =
+            crate::table_ops::table_query_call(callee, args, self.file, &self.resolved.symbols, &self.resolved.bindings)?;
+        let operation = query.aggregate.map_or("query", |(aggregate, _)| aggregate.name());
+        Some((query.table.record.name.name.as_str(), operation))
+    }
+
     fn call_cost_tree(
         &mut self,
         callee: &corvid_ast::Expr,
         agent_name: &str,
         span: corvid_ast::Span,
-    ) -> Option<CostTreeNode> {
+    ) -> Option<(CostTreeNode, bool)> {
+        // What calling `callee` costs, and whether that worst case is
+        // bounded: a tool or prompt always is; an agent is when its body is.
+        let bounded = |node: CostTreeNode| (node, true);
         if let Some((import, function)) = super::python_call_target(
             callee, self.file, &self.resolved.symbols, &self.resolved.bindings,
         ) {
-            return Some(effect_node_for_decl(
+            return Some(bounded(effect_node_for_decl(
                 &format!("{}.{}", import.module, function.name.name),
                 CostNodeKind::Tool,
                 &import.effect_row,
                 Effect::Safe,
                 self.registry,
                 span,
-            ));
+            )));
+        }
+        if let Some(imported) = self.imported_call(callee, span) {
+            return imported;
         }
         let corvid_ast::Expr::Ident { name, .. } = callee else {
             return None;
@@ -767,23 +943,37 @@ impl<'a> CostAnalyzer<'a> {
             return None;
         };
         let entry = self.resolved.symbols.get(*def_id);
-        match entry.kind {
+        let (entry_name, entry_kind) = (entry.name.clone(), entry.kind);
+        let _ = agent_name;
+        self.decl_cost_tree(&entry_name, entry_kind, span)
+    }
+
+    /// What calling the declaration `name` of this file costs, and whether
+    /// that worst case is bounded.
+    fn decl_cost_tree(
+        &mut self,
+        name: &str,
+        kind: corvid_resolve::DeclKind,
+        span: corvid_ast::Span,
+    ) -> Option<(CostTreeNode, bool)> {
+        let bounded = |node: CostTreeNode| (node, true);
+        match kind {
             corvid_resolve::DeclKind::Tool => {
-                if let Some(tool) = find_tool(self.file, &entry.name) {
-                    return Some(effect_node_for_decl(
+                if let Some(tool) = find_tool(self.file, name) {
+                    return Some(bounded(effect_node_for_decl(
                         &tool.name.name,
                         CostNodeKind::Tool,
                         &tool.effect_row,
                         tool.effect,
                         self.registry,
                         span,
-                    ));
+                    )));
                 }
                 // A connector `operation` also resolves as a Tool but
                 // lives inside `Decl::Connector` (slice 52g-3a), so
                 // `find_tool` misses it. Costing it here is what keeps
                 // `@budget` sound for connector-using programs.
-                let op = find_connector_operation(self.file, &entry.name)?;
+                let op = find_connector_operation(self.file, name)?;
                 let node = effect_node_for_decl(
                     &op.name.name,
                     CostNodeKind::Tool,
@@ -811,33 +1001,130 @@ impl<'a> CostAnalyzer<'a> {
                     Some(protocol) => 1 + worst_case_poll_count(protocol),
                     None => 1,
                 };
-                let attempts = find_connector_of_operation(self.file, &entry.name)
+                let attempts = find_connector_of_operation(self.file, name)
                     .and_then(|c| c.retry)
                     .unwrap_or(0)
                     + 1;
                 let requests = polls.saturating_mul(attempts);
                 if requests > 1 {
-                    Some(scale_tree(node, requests, span))
+                    Some(bounded(scale_tree(node, requests, span)))
                 } else {
-                    Some(node)
+                    Some(bounded(node))
                 }
             }
             corvid_resolve::DeclKind::Prompt => {
-                let prompt = find_prompt(self.file, &entry.name)?;
-                Some(effect_node_for_prompt(prompt, self.registry))
+                let prompt = find_prompt(self.file, name)?;
+                // A step is located where it is called, as tool steps are.
+                let mut node = effect_node_for_prompt(prompt, self.registry);
+                node.span = span;
+                Some(bounded(node))
             }
-            corvid_resolve::DeclKind::Agent => self
-                .analyze_agent(&entry.name)
-                .map(|estimate| rename_tree(estimate.tree, &entry.name)),
-            _ => {
-                let _ = agent_name;
-                None
-            }
+            corvid_resolve::DeclKind::Agent => self.analyze_agent(name).map(|estimate| {
+                let mut node = rename_tree(estimate.tree, name);
+                node.span = span;
+                (node, estimate.bounded)
+            }),
+            _ => None,
         }
+    }
+
+    /// A call into another `.cor` module, through a name a `use` lifted or
+    /// `alias.name`: costed in that module, with its own effects and
+    /// imports, so a budget is charged what the callee can spend there.
+    /// `None` when the callee is not imported; `Some(None)` when it is
+    /// but costs nothing (a type or a pure function).
+    fn imported_call(
+        &mut self,
+        callee: &corvid_ast::Expr,
+        span: corvid_ast::Span,
+    ) -> Option<Option<(CostTreeNode, bool)>> {
+        let symbols = &self.resolved.symbols;
+        let bindings = &self.resolved.bindings;
+        let decl_of = |ident: &corvid_ast::Ident| match bindings.get(&ident.span) {
+            Some(corvid_resolve::Binding::Decl(id)) => Some(symbols.get(*id)),
+            _ => None,
+        };
+        let (label, target) = match callee {
+            corvid_ast::Expr::Ident { name, .. } => {
+                let entry = decl_of(name)?;
+                if entry.kind != corvid_resolve::DeclKind::ImportedUse {
+                    return None;
+                }
+                let target = self.imports.and_then(|imports| {
+                    let used = imports.here.uses.get(&entry.name)?;
+                    Some((imports.module(&used.module_path)?, used.export.name.clone(), used.export.kind))
+                });
+                (name.name.clone(), target)
+            }
+            corvid_ast::Expr::FieldAccess { target, field, .. } => {
+                let corvid_ast::Expr::Ident { name: alias, .. } = target.as_ref() else { return None };
+                let entry = decl_of(alias)?;
+                if entry.kind != corvid_resolve::DeclKind::Import {
+                    return None;
+                }
+                // A Python import is costed by `python_call_target`.
+                let corvid_import = self.file.decls.iter().any(|decl| {
+                    matches!(decl, corvid_ast::Decl::Import(import)
+                        if import.span == entry.span && import.source != corvid_ast::ImportSource::Python)
+                });
+                if !corvid_import {
+                    return None;
+                }
+                let target = self.imports.and_then(|imports| {
+                    let module = imports.module(imports.here.aliases.get(&alias.name)?)?;
+                    let export = module.exports.get(&field.name)?;
+                    Some((module, export.name.clone(), export.kind))
+                });
+                (format!("{}.{}", alias.name, field.name), target)
+            }
+            _ => return None,
+        };
+        let Some((module, name, kind)) = target else {
+            // The module did not load, so what the call can cost is
+            // unknown: it is never charged as free.
+            return Some(Some((zero_estimate(&label, CostNodeKind::Tool, span).tree, false)));
+        };
+        if !matches!(
+            kind,
+            corvid_resolve::DeclKind::Tool | corvid_resolve::DeclKind::Prompt | corvid_resolve::DeclKind::Agent
+        ) {
+            return Some(None);
+        }
+        let imports = self.imports?;
+        let imported: Vec<&corvid_resolve::ResolvedModule> = module
+            .imports
+            .aliases
+            .values()
+            .chain(module.imports.uses.values().map(|used| &used.module_path))
+            .filter_map(|path| imports.module(path))
+            .collect();
+        let registry = crate::checker::effect_registry_from(&module.file, imported, imports.config);
+        let module_imports =
+            CostImports { all_modules: imports.all_modules, here: module.imports.clone(), config: imports.config };
+        let mut there = CostAnalyzer::new(&module.file, &module.resolved, &registry);
+        there.imports = Some(&module_imports);
+        let (mut node, bounded) = there.decl_cost_tree(&name, kind, span)?;
+        // The call is in this file; the steps under it are in the module.
+        let path = module.path.to_string_lossy().into_owned();
+        for child in &mut node.children {
+            set_file(child, &path);
+        }
+        Some(Some((node, bounded)))
     }
 }
 
-fn zero_estimate(name: &str, kind: CostNodeKind, _span: corvid_ast::Span) -> CostEstimate {
+/// Mark `node` and the steps under it as in the module at `path`, where
+/// a deeper call has not already named its own.
+fn set_file(node: &mut CostTreeNode, path: &str) {
+    if node.file.is_none() {
+        node.file = Some(path.to_string());
+    }
+    for child in &mut node.children {
+        set_file(child, path);
+    }
+}
+
+fn zero_estimate(name: &str, kind: CostNodeKind, span: corvid_ast::Span) -> CostEstimate {
     let costs = zero_costs();
     CostEstimate {
         dimensions: costs.clone(),
@@ -846,6 +1133,9 @@ fn zero_estimate(name: &str, kind: CostNodeKind, _span: corvid_ast::Span) -> Cos
             kind,
             costs,
             children: Vec::new(),
+            span,
+            dangerous: false,
+            file: None,
         },
         warnings: Vec::new(),
         bounded: true,
@@ -863,7 +1153,7 @@ fn sequence_tree(
     name: &str,
     kind: CostNodeKind,
     children: Vec<CostTreeNode>,
-    _span: corvid_ast::Span,
+    span: corvid_ast::Span,
 ) -> CostTreeNode {
     let children = prune_children(children);
     let mut costs = zero_costs();
@@ -875,6 +1165,9 @@ fn sequence_tree(
         kind,
         costs,
         children,
+        span,
+        dangerous: false,
+        file: None,
     }
 }
 
@@ -882,7 +1175,7 @@ fn branch_tree(
     name: &str,
     then_tree: &CostTreeNode,
     else_tree: &CostTreeNode,
-    _span: corvid_ast::Span,
+    span: corvid_ast::Span,
 ) -> CostTreeNode {
     let mut costs = zero_costs();
     for dim in COST_DIMENSIONS {
@@ -895,6 +1188,9 @@ fn branch_tree(
         kind: CostNodeKind::Branch,
         costs,
         children: prune_children(vec![then_tree.clone(), else_tree.clone()]),
+        span,
+        dangerous: false,
+        file: None,
     }
 }
 
@@ -906,8 +1202,14 @@ fn wrap_if_needed(name: &str, tree: CostTreeNode, span: corvid_ast::Span) -> Cos
     }
 }
 
+/// A step with nothing in it: no cost and no children. Only grouping
+/// nodes are dropped this way; a call or an approval stays even when it
+/// costs nothing, because it is a step the program takes and the agent
+/// graph shows it.
 fn tree_is_zero(tree: &CostTreeNode) -> bool {
-    tree.costs.values().all(|value| *value <= f64::EPSILON) && tree.children.is_empty()
+    matches!(tree.kind, CostNodeKind::Sequence | CostNodeKind::Condition)
+        && tree.costs.values().all(|value| *value <= f64::EPSILON)
+        && tree.children.is_empty()
 }
 
 fn prune_children(children: Vec<CostTreeNode>) -> Vec<CostTreeNode> {
@@ -925,7 +1227,31 @@ fn add_costs(target: &mut HashMap<String, f64>, source: &HashMap<String, f64>) {
     }
 }
 
-fn scale_tree(tree: CostTreeNode, iterations: u64, _span: corvid_ast::Span) -> CostTreeNode {
+/// Remove the table-operation nodes under `node`: they are stages of a
+/// query chain an enclosing call stands for.
+fn drop_table_nodes(node: &mut CostTreeNode) {
+    node.children.retain(|child| !matches!(child.kind, CostNodeKind::Table { .. }));
+    for child in &mut node.children {
+        drop_table_nodes(child);
+    }
+}
+
+/// A body that runs a number of times nothing bounds: a loop node with no
+/// iteration count, costing one pass. The estimate holding it is
+/// unbounded, so the budget check compares none of its numbers.
+fn unbounded_loop_tree(name: &str, body: CostTreeNode, span: corvid_ast::Span) -> CostTreeNode {
+    CostTreeNode {
+        name: name.to_string(),
+        kind: CostNodeKind::Loop { iterations: None },
+        costs: body.costs.clone(),
+        children: vec![body],
+        span,
+        dangerous: false,
+        file: None,
+    }
+}
+
+fn scale_tree(tree: CostTreeNode, iterations: u64, span: corvid_ast::Span) -> CostTreeNode {
     let name = tree.name.clone();
     let costs = tree
         .costs
@@ -939,6 +1265,9 @@ fn scale_tree(tree: CostTreeNode, iterations: u64, _span: corvid_ast::Span) -> C
         },
         costs,
         children: vec![tree],
+        span,
+        dangerous: false,
+        file: None,
     }
 }
 
@@ -957,7 +1286,7 @@ fn effect_node_for_decl(
     effect_row: &corvid_ast::EffectRow,
     legacy_effect: Effect,
     registry: &EffectRegistry,
-    _span: corvid_ast::Span,
+    span: corvid_ast::Span,
 ) -> CostTreeNode {
     let mut effect_names: Vec<&str> = effect_row
         .effects
@@ -973,6 +1302,9 @@ fn effect_node_for_decl(
         kind,
         costs: numeric_dimensions_from_profile(&profile),
         children: Vec::new(),
+        span,
+        dangerous: matches!(legacy_effect, Effect::Dangerous),
+        file: None,
     }
 }
 
@@ -1041,6 +1373,9 @@ fn effect_node_for_prompt(
         kind: CostNodeKind::Prompt,
         costs,
         children: Vec::new(),
+        span: prompt.span,
+        dangerous: false,
+        file: None,
     }
 }
 
@@ -1061,3 +1396,63 @@ fn rename_tree(mut tree: CostTreeNode, name: &str) -> CostTreeNode {
     tree.name = name.to_string();
     tree
 }
+
+/// The `between` bounds of every refined `Int` parameter in `file`, by
+/// the local its name binds.
+fn refined_param_bounds(
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+) -> HashMap<corvid_resolve::LocalId, (i64, i64)> {
+    let mut out = HashMap::new();
+    // A parameter the body rebinds (`limit = 1000`, `limit += 1`) is
+    // checked only when the call starts, so its later values may leave
+    // the refinement: only a parameter never rebound bounds a loop.
+    let mut add = |params: &[corvid_ast::Param], body: &corvid_ast::Block| {
+        let mut rebound = HashSet::new();
+        rebound_locals(body, resolved, &mut rebound);
+        for param in params {
+            if let (Some(corvid_ast::Refinement::Between { min, max }), Some(corvid_resolve::Binding::Local(local))) =
+                (param.refinement, resolved.bindings.get(&param.name.span))
+            {
+                if !rebound.contains(local) {
+                    out.insert(*local, (min, max));
+                }
+            }
+        }
+    };
+    for decl in &file.decls {
+        match decl {
+            corvid_ast::Decl::Agent(agent) => add(&agent.params, &agent.body),
+            corvid_ast::Decl::Fn(f) => add(&f.params, &f.body),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Every local a `let` or an assignment in `block` binds again.
+fn rebound_locals(block: &corvid_ast::Block, resolved: &corvid_resolve::Resolved, out: &mut HashSet<corvid_resolve::LocalId>) {
+    use corvid_ast::Stmt;
+    let local_at = |span: &corvid_ast::Span, out: &mut HashSet<corvid_resolve::LocalId>| {
+        if let Some(corvid_resolve::Binding::Local(local)) = resolved.bindings.get(span) {
+            out.insert(*local);
+        }
+    };
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Let { name, .. } => local_at(&name.span, out),
+            Stmt::Assign { target: corvid_ast::Expr::Ident { name, .. }, .. } => local_at(&name.span, out),
+            Stmt::If { then_block, else_block, .. } => {
+                rebound_locals(then_block, resolved, out);
+                if let Some(block) = else_block {
+                    rebound_locals(block, resolved, out);
+                }
+            }
+            Stmt::For { body, .. } | Stmt::While { body, .. } | Stmt::Atomic { body, .. } => {
+                rebound_locals(body, resolved, out)
+            }
+            _ => {}
+        }
+    }
+}
+

@@ -40,7 +40,9 @@ crashing (see [Talking to the outside world](./18-talking-to-the-outside-world.m
 The `try … retry` expression wraps any call with bounded retries and
 mandatory backoff (base delay in milliseconds):
 
-`try … retry` applies only to `Result`- or `Option`-typed expressions:
+On its own, `try … retry` applies only to `Result`- or `Option`-typed
+expressions. An `Err`, a `None` and an outage each earn another
+attempt; a final `Err` or `None` is the result:
 
 ```corvid
 effect flaky_effect:
@@ -54,9 +56,43 @@ agent robust(id: String) -> Result<String, String>:
     return value
 ```
 
+## Falling back when the outside world fails
+
+A database that is down, a tool that fails and a model call that
+returns nothing usable are expected events. `try … else` gives the
+expression a value to use instead:
+
+```corvid
+effect catalog_read:
+    cost: $0.001
+    reversible: true
+
+tool find_titles(term: String) -> List<String> uses catalog_read
+tool lookup_cover(isbn: String) -> String uses catalog_read
+
+agent search(term: String) -> List<String>:
+    return try find_titles(term) else ["Search is unavailable, try again"]
+
+agent cover(isbn: String) -> String:
+    return try lookup_cover(isbn) on error retry 2 times backoff linear 100 else "no-cover.png"
+```
+
+The body may be any type, and the fallback must be the same type. Only
+an outage is caught: a tool, a model, a database or a provider that
+failed, an answer that does not fit its declared type, or an expired
+`timeout`. A bug (an overflow, an index out of range) and a decision (a
+denied approval, an exceeded budget) still stop the run, so a fallback
+can never hide one. The failure may happen any number of calls inside
+the body; with `retry`, the body runs again before the fallback is used.
+
+Compiled programs catch outages from tool, connector and prompt calls
+the same way, `match` arms and guards included. A `try` that can reach
+a failing call inside a lambda runs on the interpreter for now, and
+`corvid build` names which one.
+
 ## Timeouts
 
-Any call can hang; `timeout` bounds it (interpreter tier):
+Any call can hang; `timeout` bounds it:
 
 ```corvid-fragment
 data = try slow_fetch(id) timeout 2000
@@ -69,7 +105,15 @@ attempt half a second and retries up to three times. A timeout
 clause also lifts the Result/Option restriction: any expression can
 carry one, since any call can hang. Expiry without a retry clause
 propagates as a runtime error naming the bound
-(`timed out after 500ms`).
+(`timed out after 500ms`). A timeout fires where the attempt waits, at a
+tool, connector or prompt call, and never in the middle of computation
+between calls, in `corvid run` and in compiled programs alike. A call
+given up on is not stopped midway: it finishes in the background, and
+its answer is discarded.
+
+When timed `try`s nest, the nearer deadline fires and belongs to the
+`try` that set it: an outer `try`'s timeout is caught by the outer
+`try`, never by one inside it.
 
 ## Circuit breakers
 

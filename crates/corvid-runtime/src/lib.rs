@@ -76,6 +76,10 @@ pub mod lineage_incidents;
 pub mod lineage_redact;
 pub mod lineage_render;
 pub mod lineage_trace;
+pub mod agent_frames;
+pub mod caller_tokens;
+pub mod data_keys;
+pub mod held_upload;
 pub mod llm;
 pub mod models;
 pub mod native_layout;
@@ -139,6 +143,9 @@ pub use inventory;
 // can marshal args/results without the user crate adding a serde_json
 // dependency of its own.
 pub use serde_json;
+// Re-exported so a `#[tool]` that takes a `Secret` receives one, built
+// from the revealed text without a copy, which wipes itself on drop.
+pub use corvid_crypto;
 
 /// C runtime source fingerprint. Used by the native-tier compile
 /// cache (`corvid-driver::native_cache`) to invalidate cached
@@ -264,7 +271,7 @@ pub use lineage_redact::{
     LineageRedactionPolicy,
 };
 pub use lineage_render::render_lineage_tree;
-pub use lineage_trace::lineage_from_trace;
+pub use lineage_trace::{lineage_from_trace, ROUTE_REQUEST_EVENT};
 pub use llm::{
     anthropic::AnthropicAdapter,
     gemini::GeminiAdapter,
@@ -311,7 +318,7 @@ pub use review_queue::{
     ReviewStatus,
 };
 pub use runtime::{Runtime, RuntimeBuilder};
-pub use secret_arguments::{RevealedToolArguments, CORVID_SECRET_SCRUBBED_KEY, DECODED_KEY_TO_TOOL, REDACTED_SECRET};
+pub use secret_arguments::{wipe_json, RevealedToolArguments, CORVID_SECRET_SCRUBBED_KEY, DECODED_KEY_TO_TOOL, REDACTED_SECRET};
 pub use secrets::{SecretAuditMetadata, SecretRead, SecretRuntime};
 #[cfg(feature = "python")]
 pub use python_ffi::{PythonRuntime, PythonSandboxProfile};

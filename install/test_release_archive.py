@@ -6,6 +6,7 @@ from http.client import parse_headers
 from io import BytesIO
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import socket
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -66,8 +68,8 @@ cp "$CORVID_TEST_ARCHIVE" "$2"
         selected = shutil.which("corvid", path=env["PATH"])
         if not selected or Path(selected).resolve().parent != (root / "bin").resolve():
             raise RuntimeError(f"Expected the installed CLI on PATH, found {selected}")
-        subprocess.run([sys.executable, scripts.parent / "scripts/verify_reading_list.py",
-                        "corvid", "--http-only"], cwd=work, env=env, check=True)
+        print(checked_output([sys.executable, scripts.parent / "scripts/verify_reading_list.py",
+                              "corvid", "--http-only"], cwd=work, env=env), flush=True)
     user_file = root / "user-notes.txt"
     user_file.write_text("keep", encoding="utf-8")
     if upgrade_archive:
@@ -98,6 +100,32 @@ cp "$CORVID_TEST_ARCHIVE" "$2"
     subprocess.run([*command, uninstall], cwd=work, env=env, check=True)
     if list(root.iterdir()) != [user_file] or user_file.read_text(encoding="utf-8") != "keep":
         raise RuntimeError("Uninstall did not preserve exactly the user-owned file")
+
+
+def checked_output(command, **kwargs):
+    """Run a command and return its stripped stdout. A failure raises with
+    the command's own output, so the reason reaches the error, not only the
+    exit code."""
+    result = subprocess.run(command, capture_output=True, text=True, **kwargs)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"{' '.join(map(str, command))} exited {result.returncode}\n"
+            f"stdout:\n{result.stdout[-4000:]}\nstderr:\n{result.stderr[-4000:]}"
+        )
+    return result.stdout.strip()
+
+
+def report_failure_as_annotation(error):
+    """Under GitHub Actions, print the failure as an error annotation.
+    Annotations are readable through the public API without signing in,
+    unlike job logs, so anyone can see why a release check failed."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return
+    detail = "".join(traceback.format_exception(error))[-12000:]
+    escaped = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Release archive check failed::{escaped}", flush=True)
 
 
 def check_editor_diagnostics(lsp, work, env):
@@ -154,7 +182,7 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     check_editor_diagnostics(lsp, work, env)
 
     def run(*args, cwd=work):
-        return subprocess.check_output([cli, *args], cwd=cwd, env=env, text=True).strip()
+        return checked_output([cli, *args], cwd=cwd, env=env)
 
     run("doctor")
     version = run("--version")
@@ -164,7 +192,8 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     python_project = work / "python-notes"
     message = "Hello from Corvid"
     echoed = run("run", "src/python_tools_example.cor", message, cwd=python_project)
-    if json.loads(echoed) != message:
+    # `corvid run` prints a String result as its text (4193f4e5).
+    if echoed != message:
         raise RuntimeError(f"The generated Python tool returned {echoed!r}")
     # A native build links the installed runtime library: 42 only if both
     # the checked multiply and the floored Float remainder are right.
@@ -174,16 +203,28 @@ def exercise_installation(root, expected_version, work, browser_matrix):
         "agent main() -> Int:\n    if remainder(-7.5) == -1.5:\n        return twice(21)\n    return 0\n",
         encoding="utf-8",
     )
-    run("build", "src/numbers_example.cor", cwd=python_project)
-    binary = python_project / "target/bin" / ("numbers_example.exe" if windows else "numbers_example")
-    values = subprocess.check_output([binary], cwd=python_project, env=env, text=True).strip()
-    if values != "42":
-        raise RuntimeError(f"The native build returned unexpected agent results: {values!r}")
+    if windows and platform.machine().upper() in ("ARM64", "AARCH64"):
+        # Native builds on Windows on Arm are refused by name until the code
+        # generator can write Arm code into a Windows object file; `corvid
+        # run` uses the interpreter there.
+        refused = subprocess.run([cli, "build", "src/numbers_example.cor"], cwd=python_project,
+                                 env=env, capture_output=True, text=True)
+        if refused.returncode == 0 or "not supported yet" not in refused.stderr:
+            raise RuntimeError(f"Expected a named refusal on Windows on Arm: {refused.stderr}")
+        if run("run", "src/numbers_example.cor", cwd=python_project) != "42":
+            raise RuntimeError("The interpreter did not run the program the native build refused")
+    else:
+        run("build", "src/numbers_example.cor", cwd=python_project)
+        binary = python_project / "target/bin" / ("numbers_example.exe" if windows else "numbers_example")
+        values = checked_output([binary], cwd=python_project, env=env)
+        if values != "42":
+            raise RuntimeError(f"The native build returned unexpected agent results: {values!r}")
     run("new", "notes")
     project = work / "notes"
     run("check", cwd=project)
-    greeting = json.loads(run("run", cwd=project))
-    if not greeting.startswith("Hello, Corvid! It is "):
+    # The starter answers its AI step from recorded answers, with no key (B21).
+    greeting = run("run", cwd=project)
+    if not greeting.startswith("Hello, Corvid! It is ") or "\nSummary: " not in greeting:
         raise RuntimeError(f"Unexpected first-project output: {greeting!r}")
     traces = list((project / "target/trace").glob("*.jsonl"))
     if len(traces) != 1:
@@ -197,6 +238,7 @@ def exercise_installation(root, expected_version, work, browser_matrix):
         raise RuntimeError("Expected a starter with only src/main.cor")
     (project / "src/main.cor").write_text(
         'import "std:ui" as ui\n\n'
+        'traces: none\n\n'
         'server notes:\n'
         '    route GET "/" -> html:\n'
         '        return ui.page("Notes", [ui.link("Open workspace", "/workspace")])\n'
@@ -303,6 +345,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if bool(args.upgrade_archive) != bool(args.upgrade_version):
         parser.error("Supply --upgrade-archive and --upgrade-version together.")
-    with tempfile.TemporaryDirectory() as directory:
-        verify(args.archive.resolve(), args.expected_version, Path(directory),
-               args.upgrade_archive.resolve() if args.upgrade_archive else None, args.upgrade_version, args.browser_matrix, args.reading_list)
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            verify(args.archive.resolve(), args.expected_version, Path(directory),
+                   args.upgrade_archive.resolve() if args.upgrade_archive else None, args.upgrade_version, args.browser_matrix, args.reading_list)
+    except Exception as error:
+        report_failure_as_annotation(error)
+        raise

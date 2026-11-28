@@ -54,6 +54,7 @@ decl              ::= visibility? (
                       | store_decl
                       | table_decl
                       | database_decl
+                      | traces_decl
                       | tool_decl
                       | prompt_decl
                       | agent_decl
@@ -152,11 +153,23 @@ table_decl        ::= 'table' IDENT ('in' IDENT)? ':' INDENT (table_field | tabl
 table_field       ::= 'key'? IDENT ':' type_ref ('renamed' 'from' IDENT)? NEWLINE
 table_retired     ::= 'retired' IDENT (',' IDENT)* NEWLINE
 table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
+# Lineage L3: a program with a `server` block declares whether its
+# requests are recorded, once, at the top level. `traces` is contextual.
+# The block form records each request as its own run under `location:`,
+# deleted after `keep:` (1 to 8784 hours; both required, no default).
+traces_decl       ::= 'traces' ':' 'none' NEWLINE
+                    | 'traces' ':' INDENT traces_item+ DEDENT
+traces_item       ::= 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
+                    | 'keep' ':' INT IDENT NEWLINE
 database_decl     ::= 'database' IDENT ':' INDENT database_setting+ DEDENT
 database_setting  ::= 'engine' ':' IDENT NEWLINE
                     | 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'tls' ':' IDENT NEWLINE                       # `required` or `disabled`; Postgres only
                     | 'connections' ':' INT NEWLINE                 # 1 to 1000; Postgres only
+                    | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' ')' NEWLINE
+# Encryption at rest (K2): the database's data key, read from the secret
+# store by name. A `Secret` or `Option<Secret>` column is allowed only
+# under it, and is stored sealed to its table, column and row.
 ```
 
 ## Type references
@@ -191,7 +204,7 @@ tool_decl         ::= 'tool' IDENT params '->' type_ref ownership? 'dangerous'? 
 
 params            ::= '(' (param (',' param)*)? ')'
 
-param             ::= IDENT ':' type_ref ownership?
+param             ::= IDENT ':' type_ref refinement? ownership?
 
 ownership         ::= '@owned' | '@borrowed'
 
@@ -291,9 +304,11 @@ action_decl       ::= (annotation NEWLINE | approval_annotation NEWLINE)* 'actio
 action_policy     ::= route_policy
 
 # Only as an action's first line, so `assistants` is an ordinary name
-# elsewhere. Without it no assistant is offered the action. `allow`
-# arrives with on-behalf-of authority (B11).
-assistants_line   ::= 'assistants' ':' 'confirm' STRING_LITERAL NEWLINE
+# elsewhere. Without it no assistant is offered the action. `confirm`:
+# each call waits for the person to confirm. `allow` (B11): the assistant
+# may run it without asking, in the person's own session or through a
+# grant that names it with `allow`; an `approve` inside still applies.
+assistants_line   ::= 'assistants' ':' ('confirm' | 'allow') STRING_LITERAL NEWLINE
 
 # Pure function (slice 45r) — the fourth callable kind. The body is
 # statically EFFECT-FREE: it may call other fns and pure builtins,
@@ -348,7 +363,7 @@ server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl)+ DEDENT
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?
                       'route' http_method route_path
-                      (route_query route_payload? | route_payload route_query?)?
+                      (route_query route_payload? | route_payload route_query?)? route_verified?
                       '->' ('json' type_ref | 'html') uses_clause? route_policy? ':' INDENT block DEDENT
 
 # B14: a `live` names one table query; a subscriber receives the rows it
@@ -366,9 +381,19 @@ route_payload     ::= ('body' | 'form') type_ref
 # an omission. A `live` must have a `route_policy`; a route may leave it out.
 route_policy      ::= 'requires' 'anyone' | 'requires' route_requirement ('and' route_requirement)*
 route_requirement ::= 'authenticated' | ('role' | 'permission') '(' STRING_LITERAL ')'
+# Verified webhooks (B16): a provider's signed call, checked over the raw
+# body before it is decoded. The scheme is `stripe`, `standard_webhooks`,
+# `slack`, `github` or `linear`. A scheme that signs a time takes `within`
+# (30 seconds to 1 hour); one that signs none takes `replays: accepted`.
+# `verified` is contextual, and a verified route takes no `route_policy`.
+route_verified    ::= 'verified' IDENT '(' verified_arg (',' verified_arg)* ')'
+verified_arg      ::= 'secret' ':' STRING_LITERAL | 'within' ':' INT IDENT | 'replays' ':' 'accepted'
 
 upload_annotation ::= '@' 'upload' '(' (upload_arg (',' upload_arg)* ','?)? ')'
-upload_arg        ::= ('max_mb' | 'max_bytes' | 'retention_days') ':' INT | 'mime' ':' STRING_LITERAL
+# `disk_over_mb` (U1): a route's file past N MB is held in a private
+# temporary file instead of memory; it must be below `max_mb`, and a
+# field's `@upload` refuses it.
+upload_arg        ::= ('max_mb' | 'max_bytes' | 'retention_days' | 'disk_over_mb') ':' INT | 'mime' ':' STRING_LITERAL
 approval_annotation ::= '@' 'approval' '(' approval_arg (',' approval_arg)* ','? ')'
 approval_arg      ::= ('role' | 'risk' | 'data') ':' STRING_LITERAL
                     | 'expires_ms' ':' INT | 'max_cost_usd' ':' '$' (FLOAT | INT)
@@ -402,12 +427,17 @@ it as a future feature. Use `open` or `invited` for a runnable application.
 ```ebnf
 identity_decl     ::= 'identity' IDENT ':' INDENT identity_item+ DEDENT
 identity_item     ::= 'provider' identity_provider NEWLINE
+                    | 'provider' identity_provider ':' INDENT provider_item DEDENT   # user credentials C2
                     | 'session' ':' INDENT (session_setting NEWLINE)+ DEDENT
                     | 'linking' ':' INDENT (linking_setting NEWLINE)+ DEDENT
                     | 'provisioning' ':' INDENT (provisioning_setting NEWLINE)+ DEDENT
                     | 'roles' ':' INDENT (IDENT ':' STRING_LITERAL NEWLINE)+ DEDENT
+                    | 'delegation' ':' 'up_to' INT duration_unit NEWLINE   # B11: a grant's longest life, 1 minute to 720 hours
 identity_provider ::= 'google' | 'github' | 'microsoft' | 'apple' | 'discord' | 'slack'
                     | 'oidc' STRING_LITERAL 'as' IDENT
+# Sign-in asks for these scopes and keeps the person's access token, for
+# `by.token("<provider>")`. Without the item, sign-in keeps nothing.
+provider_item     ::= 'keep_token' ':' 'scopes' '(' STRING_LITERAL (',' STRING_LITERAL)* ')' NEWLINE
 session_setting   ::= 'lifetime' ':' INT ('s' | 'm' | 'h' | 'd')
                     | 'same_site' ':' ('strict' | 'lax' | 'none')
                     | ('secure' | 'http_only' | 'rotate_on_privilege_change' | 'insecure_opt_out') ':' ('true' | 'false')

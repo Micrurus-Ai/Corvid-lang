@@ -62,6 +62,8 @@ Non-scope: Corvid proves the approval boundary exists; it does not decide whethe
 For served applications, an approval boundary also requires a verified requester and a complete route policy. If a route can reach `approve`—directly or through called agents—but omits `requires authenticated` or any `@approval(...)` field, the compiler rejects it. Reviewer role, risk, data class, expiry, cost ceiling, and reversibility come from source and travel through the Application Contract into the queue; `serve` invents none of them. At decision time Corvid verifies that the reviewer holds the exact declared role plus `approvals.decide`, in the same tenant, with valid CSRF, and is not the requester.
 
 ```corvid
+traces: none
+
 server payments:
     @approval(role: "finance_reviewer", risk: "financial_transfer", data: "financial", expires_ms: 600000, max_cost_usd: $2500.0, irreversible: true)
     route POST "/payments" body Payment -> json Receipt requires authenticated:
@@ -285,7 +287,8 @@ Spec: [verification](../../docs/internals/effect-spec/12-verification.md)
 Tour: `corvid tour --topic eval-traces`
 Roadmap: [Phase 20c](../../ROADMAP.md)
 Proof: [eval assertion tests](../../crates/corvid-types/src/lib.rs)
-Non-scope: This is language/checker support; the full eval runner is later workflow tooling.
+In the build: `corvid test` runs a file's evals from its recorded answers, with no key, gives each a score, and fails when one falls below the committed baseline (`corvid test --update-baseline`); see [evals in the build](./evals.md).
+Non-scope: evals run on the interpreter, not natively; a live run (`--live`) is reported, not compared with the baseline.
 
 #### Replay And Receipts
 
@@ -815,6 +818,32 @@ Roadmap: slice 45m in [ROADMAP.md](../../ROADMAP.md)
 Proof: [end-to-end time/math/random test](../../crates/corvid-driver/tests/executing_time_through_driver.rs) + [replay substitution test](../../crates/corvid-runtime/tests/replay_quarantine_corpus.rs)
 Non-scope: UTC only (no timezone database or calendar arithmetic); no seeded PRNG surface — reproducibility comes from replay.
 
+#### The Agent Graph, Drawn from the Code
+
+`corvid graph` draws each entry point's steps from the compiled program: every tool, prompt, nested agent and `approve`, the paths of each branch and each loop's bound, with each step's worst-case cost and source line. Dangerous tools are marked, and tools and prompts no entry point reaches are listed.
+
+It is the tree `@budget` checks, not a graph built by hand beside the code, so it cannot drift from what the code does. `--format mermaid` writes a flowchart for a pull request, and `--format json` is the typed document an assistant reads.
+
+```console
+$ corvid graph refund.cor --agent refund_bot
+agent refund_bot                                 worst case $0.030
+├─ tool lookup_order                             free                     refund.cor:22
+├─ approve IssueRefund                           a person decides         refund.cor:23
+├─ one of these paths                            $0.020                   refund.cor:25
+│  ├─ path 1
+│  │  └─ prompt escalate                         $0.020                   refund.cor:26
+│  └─ path 2
+│     └─ tool issue_refund (dangerous)           $0.010                   refund.cor:28
+└─ loop, at most 50 times                        $0.010                   refund.cor:29
+   └─ tool notify                                $0.0002                  refund.cor:30
+```
+
+Spec: [agent graph reference](./agent-graph.md)
+Tour: `corvid tour --topic agent-graph`
+Roadmap: B47 in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
+Proof: [driver tests](../../crates/corvid-driver/tests/agent_graph.rs) + [command tests](../../crates/corvid-cli/tests/graph_cmd.rs)
+Non-scope: a run's actual path (`corvid trace lineage`); an imported module's own entry points.
+
 ### The Application Surface
 
 #### Define Once, Get Everything
@@ -864,6 +893,8 @@ Non-scope: Corvid owns the AI-backend↔frontend boundary — it describes the s
 Phase 51 makes a Corvid backend describe its interface; Phase 52 makes the runtime prove it implements it. Every declared route shape executes through the interpreter — a path parameter (`path.id`), a typed query struct (`query.status`), and a typed JSON body (`body.item`) each run their handler body through the ordinary agent machinery, so effects, approval, provenance, and replay apply to route execution automatically. Malformed boundary input is a structured `400`, never a `500`. And the HTTP-boundary types execute: a `Stream<T>` route streams as Server-Sent Events (a `chunk` event per item, `completed` to close, `failed` with a sanitized `{error, detail}` on a server failure); an `Upload<Format>` body is parsed from multipart under its required source-declared `@upload(max_mb: N, mime: "...")` policy and read via `body.text()`/`bytes()`/`filename()`; a `Page<Item>` response built with `Page(items, next_cursor)` serves the `{items, next_cursor, has_more}` cursor envelope. Omitting an upload maximum is a compile error—there is no hidden runtime limit.
 
 ```corvid
+traces: none
+
 server imports:
     @upload(max_mb: 25, mime: "text/csv")
     route POST "/imports" body Upload<Csv> -> json ImportReceipt:
@@ -1025,3 +1056,29 @@ agent store(renamed: Shelf) -> String:
 ```
 
 Try it: `corvid tour --topic tables`. Reference: [Tables](./tables.md).
+
+#### One Action for People and Assistants {#shared-actions}
+
+An action is declared once: its typed input, who may call it, and whether
+an assistant is offered it. The page's form, a one-click button, the JSON
+API, the TypeScript client and an authorized assistant all use that one
+definition, so there is no separate agent API:
+- **The form is checked.** `form_for(move_card, MoveCard(...), "Move")`
+  is checked against the action's input, so renaming a field of
+  `MoveCard` is a compile error at the form, the client and the
+  assistant's tool schema alike.
+- **The assistant's line.** `assistants: confirm` makes each assistant
+  call wait for the person. `assistants: allow` lets it run inside the
+  person's own session, or through a grant the person made.
+- **Grants.** `delegation: up_to 8 hours` caps how long a grant lasts.
+  Each grant is checked at every call against what the person may do at
+  that moment, so it never exceeds their authority, and revoking it
+  stops it at once.
+
+```corvid
+action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):
+    assistants: allow "Move a card to another column."
+    return Moved(move.card, move.position)
+```
+
+Try it: `corvid tour --topic shared-actions`. Reference: [`corvid serve` actions](./cli.md), [Shared actions](../proposals/shared-actions.md), [Assistant authority](../proposals/assistant-authority.md).

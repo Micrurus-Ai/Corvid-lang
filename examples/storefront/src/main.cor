@@ -30,6 +30,8 @@ fn catalog(products: List<View>) -> String:
         return shop_page("Catalog", [ui.h1("Catalog"), ui.text("No products available."), ui.link("Open cart", "/cart")])
     return shop_page("Catalog", [ui.h1("Catalog"), ui.link("Open cart", "/cart"), ui.grid(products)])
 
+traces: none
+
 server shop:
     route GET "/" -> html:
         return catalog([ui.link("Notebook · 450 cents", "/notebook"), ui.link("Pencil · 125 cents", "/pencil")])

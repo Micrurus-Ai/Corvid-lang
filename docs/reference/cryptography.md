@@ -2,7 +2,7 @@
 
 `Bytes` holds a byte string: a digest, a MAC tag, a signature, a key or a binary payload. The SHA-2 hashes, HMAC and Ed25519 signature verification are methods on it. Every `Bytes` method is pure: it runs in `@deterministic` agents, is not traced, and gives the same result on every run and in replay. `Secret` holds sensitive text, such as a signing key, a password or an API token, that the program can use but never reveal; see [Secrets](#secrets). `std/crypto` issues random tokens as secrets and hashes passwords with Argon2id at a declared cost; see [Random tokens](#random-tokens) and [Passwords](#passwords).
 
-Status: B04 in progress. `Bytes`, SHA-2 hashing, HMAC, Ed25519 verification, `Secret`, random tokens and password hashing run on the interpreter. `Bytes`, hashing, HMAC with a `Bytes` key and Ed25519 verification also compile to native code, and so does everything a program does with a `Secret` except pass it to a tool of its own: reading, holding and comparing one, an HMAC keyed by one, `verify_password`, `decode_base64_after`, random tokens and `hash_password` (see [Native code](#native-code)). Ed25519 signing is not offered yet. [Proposal](../proposals/cryptography.md)
+Status: B04 in progress. `Bytes`, SHA-2 hashing, HMAC, Ed25519 verification, `Secret`, random tokens and password hashing run on the interpreter. `Bytes`, hashing, HMAC with a `Bytes` key and Ed25519 verification also compile to native code, and so does everything a program does with a `Secret`: reading, holding and comparing one, an HMAC keyed by one, `verify_password`, `decode_base64_after`, random tokens, `hash_password`, and passing one to a tool of the program's own (see [Native code](#native-code)). Ed25519 signing is not offered yet. [Proposal](../proposals/cryptography.md)
 
 ```corvid
 agent content_hash(body: String) -> String:
@@ -123,7 +123,7 @@ agent verify_standard_webhook(message_id: String, timestamp: String, signature_h
 
 Both programs are the acceptance test, run through the driver against recorded requests whose signatures were computed outside Corvid: the recorded requests verify, and a changed body byte, timestamp, message id, signature or key is rejected. The trace of a verification holds `<redacted>` for the secret read and nothing for the HMAC. Every request is checked in full: `==` on `Bytes` takes the same time whichever byte differs, so a forged signature cannot be guessed byte by byte.
 
-These programs check the signature only. A complete verifier also refuses a timestamp too far from the current time, so a recorded request cannot be replayed later, and reads the body exactly as it arrived. A reusable verifier, its declared tolerance, and raw request bodies in routes come with verified webhooks (B16).
+These programs check the signature only. A complete verifier also refuses a timestamp too far from the current time, so a recorded request cannot be replayed later, and reads the body exactly as it arrived. A route does all of that with one clause: `verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes)` checks the signature over the raw body, with the declared window, before the handler runs ([backend guide](../guides/backend.md), [verified webhooks](../proposals/verified-webhooks.md)). Write the check in code, as above, only for a scheme the clause does not know, taking the raw body with `body Bytes`.
 
 ## Signatures
 
@@ -228,6 +228,14 @@ agent token_matches(supplied: Secret) -> Result<Bool, String>:
 
 Displaying a secret, in a run's printed result, the REPL, a debugger or a Rust panic, shows `<secret>`.
 
+A secret's memory is wiped. A `Secret` holds its bytes in a buffer that is overwritten with zeros when the last copy drops. The runtime also wipes the copies of the text it makes on the way:
+- the value `secret(name)` read, once the `Secret` takes it;
+- the arguments revealed to a tool, and their serialized form for a host tool, once the call returns;
+- the password `hash_password` hashed, once it is hashed;
+- the trace's copy of a result, before `<redacted>` replaces it.
+
+A compiled program wipes the text it builds to hand a secret to a tool, once the runtime has read it. A tool written in Rust can hold the secret as a `Secret` too: declare the parameter as `corvid_runtime::corvid_crypto::Secret` and the `#[tool]` macro hands over the revealed text as one, without a copy, wiped when the tool drops it. A tool that declares the parameter as `String` receives a plain copy, which is its own to manage.
+
 ### What the compiler refuses
 
 Each of these is a compile error that names the place and says what to write instead.
@@ -240,7 +248,7 @@ Each of these is a compile error that names the place and says what to write ins
 | `Credentials.from_json(text)`, `creds.to_json()` with a `Secret` field | A secret has no JSON form, in a record field too |
 | A route path, query, body or response holding a secret | A route's inputs and response are JSON a client sees |
 | A store field holding a secret | A store keeps its fields as JSON |
-| A table column holding a secret | A stored secret could be read back. To check a value later, store `hash_password(value, owasp_2023())` in a `String` column and check it with `value.verify_password(hash)`; to use the value again it needs an encrypted column, which is not built yet (tracked in B09). Never store the text |
+| A table column holding a secret, in a database without a data key | A secret is stored only sealed. To use the value again, give the database `encryption: key(secret("NAME"))` and declare the column `Secret`: it is sealed with XChaCha20-Poly1305 to its table, column and row, and cannot be filtered, ordered, made unique or sent through a `live` ([encryption at rest](../proposals/encryption-at-rest.md)). To only check a value later, store `hash_password(value, owasp_2023())` in a `String` column and check it with `value.verify_password(hash)`. Never store the text |
 | A prompt parameter or result holding a secret, including a function a model can call | No secret may reach a model, and a model cannot produce one |
 | A connector operation's parameter or result holding a secret | A connector's credential is declared once, as its `auth`, and never travels in its operations |
 | `ask(question, Secret)`, `choose(secrets)` | A person's answer is recorded, and `choose` shows its options |
@@ -285,7 +293,7 @@ The application contract publishes no secret. A public type's field that holds a
 
 ### Not yet
 
-Native code cannot yet pass a secret to a tool of the program's own (see [Native code](#native-code)). Secrets come from the environment (`secret(name)`) and from `random_token(bytes)`; a request body cannot carry one yet, so a login form's password cannot reach an agent through a route (see [Passwords](#passwords)). A tool's own logging of the text it receives is outside what Corvid can see. A key made by `decode_base64_after` cannot be passed to a tool.
+A tool that takes a secret as a `String` holds a plain copy, which is its own; declare the parameter as `Secret` to have it wiped. Secrets come from the environment (`secret(name)`) and from `random_token(bytes)`; a request body cannot carry one yet, so a login form's password cannot reach an agent through a route (see [Passwords](#passwords)). A tool's own logging of the text it receives is outside what Corvid can see. A key made by `decode_base64_after` cannot be passed to a tool.
 
 ## Random tokens
 
@@ -298,7 +306,7 @@ agent new_session_key() -> Secret:
     return random_token(32)
 ```
 
-`random_token(32)` is 43 characters and holds 256 bits. `bytes` must be from 16 to 1024. Fewer than 16 bytes (128 bits) is refused, because a shorter token can be guessed by an attacker with enough attempts, and more than 1024 is refused as a mistake, such as a length in bits or characters written where bytes are meant. Either stops the call with an error that says so.
+`random_token(32)` is 43 characters and holds 256 bits. `bytes` must be from 16 to 1024. Fewer than 16 bytes (128 bits) is refused, because a shorter token can be guessed by an attacker with enough attempts, and more than 1024 is refused as a mistake, such as a length in bits or characters written where bytes are meant. The bound is part of the signature, `bytes: Int where between(16, 1024)`, so a constant outside it fails to compile, and a computed one stops the call before a token is drawn, on both tiers.
 
 Because a token is a `Secret`, everything [Secrets](#secrets) says applies: the program can compare it with `==` in constant time, hash it, check it with `verify_password` and pass it to a tool, and it can never be printed, turned into text, stored or sent to a model. Its recorded `ToolResult` is `<redacted>`:
 
@@ -355,7 +363,7 @@ hash = hash_password(password, owasp_2023())
 stronger = hash_password(password, PasswordCost(65536, 3, 1))
 ```
 
-`PasswordCost(memory_kib, iterations, lanes)` declares another cost. Any value may be higher than the minimum. A cost weaker than every setting OWASP lists as equal to the minimum (47104 KiB with 1 iteration, 19456 KiB with 2, 12288 KiB with 3, 9216 KiB with 4, 7168 KiB with 5) stops the call with an error that names them:
+`PasswordCost(memory_kib, iterations, lanes)` declares another cost. Any value may be higher than the minimum. Each field is bounded on its own, and a constant outside a bound fails to compile: memory from 7168 KiB, the least any OWASP setting uses, to 4 GiB, and at least one iteration and one lane. A cost weaker than every setting OWASP lists as equal to the minimum (47104 KiB with 1 iteration, 19456 KiB with 2, 12288 KiB with 3, 9216 KiB with 4, 7168 KiB with 5) stops the call with an error that names them:
 
 ```text
 tool `hash_password` failed: a password cost of 4096 KiB and 1 iteration is below the OWASP 2023 minimum for Argon2id; use owasp_2023() (19456 KiB, 2 iterations, 1 lane) or a setting OWASP lists as equal: 47104 KiB with 1 iteration, 12288 KiB with 3, 9216 KiB with 4 or 7168 KiB with 5

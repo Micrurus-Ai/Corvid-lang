@@ -1,4 +1,4 @@
-//! Top-level dispatch tree ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â slice 20j-A1 commit 11f.
+//! Top-level dispatch tree — slice 20j-A1 commit 11f.
 //!
 //! Owns one entry point [`run`] that takes the parsed [`Cli`]
 //! and dispatches into the per-command modules
@@ -40,7 +40,7 @@ use crate::commands::eval::*;
 use crate::commands::jobs::*;
 use crate::commands::misc::*;
 use crate::commands::test::*;
-use crate::doctor_cmd::cmd_doctor_v2;
+use crate::doctor_cmd::cmd_doctor;
 use crate::format::{
     approval_summary_value, approvals_inspect_summary, approvals_queue_summary, audit_event_value,
 };
@@ -55,7 +55,7 @@ use crate::run_cmd::cmd_run;
 use crate::serve_cmd::cmd_serve;
 use crate::verify_cmd::cmd_verify;
 use crate::{
-    abi_cmd, approver_cmd, audit_cmd, bench_cmd, bind_cmd, bundle_cmd, capsule_cmd, claim_cmd,
+    abi_cmd, approver_cmd, audit_cmd, graph_cmd, bench_cmd, bind_cmd, bundle_cmd, capsule_cmd, claim_cmd,
     connectors_cmd, contract_cmd, deploy_cmd, eval_cmd, jobs_explain_cmd, lineage_cmd, observe_cmd,
     ops_cmd, receipt_cmd, release_cmd, replay, review_queue_cmd, test_from_traces, tour, trace_cmd,
     trace_dag, trace_diff, upgrade_cmd,
@@ -79,6 +79,9 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             with_python_tools,
         }) => cmd_new(&name, with_python_tools, web),
         Some(Command::Check { file }) => cmd_check(&resolve_project_source(file)?),
+        Some(Command::Graph { file, agent, format }) => {
+            graph_cmd::run_graph(&resolve_project_source(file)?, agent.as_deref(), format)
+        },
         Some(Command::Fmt { files, check }) => crate::fmt_cmd::run(files, check),
         Some(Command::Add(kind)) => match kind {
             crate::cli::root::AddCommand::Skill {
@@ -139,10 +142,21 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             target,
             with_tools_lib,
             mode,
+            live,
+            record,
             args,
         }) => {
             let file = resolve_project_source(file)?;
-            cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), &args)
+            if live {
+                // One run asks the configured model (B21), as
+                // `CORVID_MODEL` overrides the model for one run.
+                std::env::set_var("CORVID_ANSWERS", "live");
+            }
+            let code = cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), &args)?;
+            if record {
+                crate::answers_cmd::record_from_last_run(&file)?;
+            }
+            Ok(code)
         }
         Some(Command::Act { action, file, json, mode, fields }) => {
             let file = resolve_project_source(file)?;
@@ -177,6 +191,8 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             count,
             model,
             update_snapshots,
+            live,
+            update_baseline,
             from_traces,
             from_traces_source,
             replay_model,
@@ -207,6 +223,8 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                     count,
                     &model,
                     update_snapshots,
+                    live,
+                    update_baseline,
                 )
             }
         }
@@ -485,7 +503,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             }
         },
         Some(Command::Repl) => cmd_repl(),
-        Some(Command::Doctor) => cmd_doctor_v2(),
+        Some(Command::Doctor) => cmd_doctor(),
         Some(Command::Audit { file, json }) => audit_cmd::run_audit(&file, json),
         Some(Command::Deploy { command }) => match command {
             DeployCommand::Package { app, out, cdylib } => {

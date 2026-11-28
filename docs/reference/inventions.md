@@ -150,6 +150,10 @@ events such as calls, approvals, ordering, and cost.
 Why it is unique: output-only tests miss agents that get the right answer
 through the wrong process. Trace-aware evals target process correctness.
 
+In the build (B49): `corvid test` runs a file's evals from its recorded
+answers, with no key, scores each one, and fails when a score falls below
+the committed baseline in `.corvid-evals/` ([evals in the build](./evals.md)).
+
 ### Replay And Receipts
 
 ```corvid
@@ -604,6 +608,8 @@ identity users:
         first_login: open
         tenant: fixed("public")
 
+traces: none
+
 server secure_api:
     route GET "/secret" -> json Secret requires authenticated:
         return Secret("classified")
@@ -717,6 +723,8 @@ must state to compile at all.
 ### Complete Approval Policies Are Source, Not Middleware {#complete-approval-policies}
 
 ```corvid
+traces: none
+
 server payments:
     @approval(role: "finance_reviewer", risk: "financial_transfer", data: "financial", expires_ms: 600000, max_cost_usd: $2500.0, irreversible: true)
     route POST "/payments" body Payment -> json Receipt requires authenticated:
@@ -914,7 +922,7 @@ falling out of one declaration.
 | Compile-Time Budgets | Shipped | `corvid tour --topic cost-budgets` | `crates/corvid-types/src/effects/cost.rs` | [`07-cost-budgets.md`](./effects-spec/07-cost-budgets.md) | Static declared costs, not invoice reconciliation. |
 | Confidence Gates | Shipped | `corvid tour --topic confidence-gates` | `crates/corvid-types/src/tests.rs` | [`06-confidence-gates.md`](./effects-spec/06-confidence-gates.md) | Depends on calibrated adapter confidence. |
 | AI-Native Keywords | Shipped | `corvid tour --topic language-keywords` | `crates/corvid-syntax/src/parser/tests.rs` | [`01-dimensional-syntax.md`](./effects-spec/01-dimensional-syntax.md) | Does not replace ordinary general-purpose code. |
-| Trace-Aware Evals | Shipped | `corvid tour --topic eval-traces` | `crates/corvid-types/src/lib.rs` | [`12-verification.md`](./effects-spec/12-verification.md) | Full eval runner is later workflow tooling. |
+| Trace-Aware Evals | Shipped (evals in the build: B49) | `corvid tour --topic eval-traces`; `corvid test <file>` runs its evals from recorded answers, `--update-baseline` records the scores | `crates/corvid-types/src/lib.rs` + `crates/corvid-cli/tests/test_eval_baseline.rs` (scores, baseline, regressions, removed and new evals, an unreadable baseline) + `crates/corvid-cli/tests/test_recorded_answers.rs` | [`12-verification.md`](./effects-spec/12-verification.md), [`evals.md`](./evals.md) | Evals run on the interpreter, not natively; live runs are reported, not compared with the baseline. |
 | Replay And Receipts | Shipped | `corvid tour --topic replay-receipts` | `crates/corvid-cli/tests/bundle_verify.rs` | [`14-replay.md`](./effects-spec/14-replay.md) | Receipts are observed evidence, not full formal verification. |
 | Typed Model Routing | Shipped | `corvid tour --topic model-routing` | `crates/corvid-vm/src/tests/dispatch.rs` | [`13-model-substrate-shipped.md`](./effects-spec/13-model-substrate-shipped.md) | Does not benchmark model quality automatically. |
 | Progressive Refinement | Shipped | `corvid tour --topic progressive-routing` | `crates/corvid-vm/src/tests/dispatch.rs` | [`13-model-substrate-shipped.md`](./effects-spec/13-model-substrate-shipped.md#135-progressive-refinement-slice-e) | Thresholds need calibrated confidence. |
@@ -951,3 +959,5 @@ falling out of one declaration.
 | Protocol-Typed Connectors | Shipped (52g) | `corvid tour --topic connectors` | `crates/corvid-driver/tests/connector_modes.rs` (mock/real/replay, status→typed-error, rate-limit, secret-never-in-trace, real-without-credential) + `crates/corvid-runtime/src/connectors.rs` (request-builder: secret-only-in-header, unresolved-secret-named) + `crates/corvid-types/src/tests.rs` (`on_status_*` coherence) | [`inventions.md`](#protocol-typed-connectors) | Declared connectors run mock/real/replay from one file; credentials are `secret(...)` refs never in IR/trace, mode has no default (omission = compile error / startup refusal), `on status -> Variant` gives typed `Result` errors. Async provider state machines + provider-drift quarantine are later 52h/52i slices. |
 | Route Authorization Enforced Before The Handler | Shipped (52f) | `corvid tour --topic route-authorization` | `crates/corvid-runtime/tests/route_authz.rs` (forged cookie, expired/revoked session, cross-tenant, CSRF mismatch, authenticated-but-insufficient, permission-union, stale-role-after-revocation) + `crates/corvid-cli/tests/serve_smoke.rs::a_role_gated_route_allows_the_right_role_and_denies_others` (live: admin 200, plain 403, anonymous 401) + `::serve_enforces_a_requires_authenticated_route_instead_of_refusing_to_start` + `crates/corvid-runtime/src/auth/roles.rs` tests | [`core-semantics.md`](./core-semantics.md) (`contract.runtime_closure`) | A `requires authenticated\|role\|permission` route resolves the session to a verified typed `actor` and enforces tenant + role + permission (set membership + permission union) and CSRF double-submit on mutations BEFORE the handler or any effect runs — 401 unauthenticated, 403 under-privileged. The actor is only ever the authenticated one, never request-supplied. This closed the last Contract Closure gap. |
 | Complete Source-Declared Approval Policy | Shipped (52f-4d) | `corvid check` an approval-capable served route | `corvid-syntax::server_approval_route_*` + `corvid-types::approval_route_*` + `corvid-abi::approval_route_surfaces_its_complete_runtime_policy` + `serve_smoke::approval_decisions_reject_every_unauthorized_path` | [`core-semantics.md`](./core-semantics.md) (`approval.policy_clause_static_check`) | All six policy fields are mandatory and compile into the queue. Runtime proves exact role + permission + tenant + CSRF + separation of duties; Corvid proves policy completeness and enforcement, not whether a human's decision is wise. |
+| One Action for People and Assistants | Shipped (B10, B11-1 to B11-3) | `corvid tour --topic shared-actions`, then `corvid serve` it | `crates/corvid-cli/tests/serve_actions.rs` (JSON and form callers, `form_for`/`button_for` browser forms, `/mcp` confirm and allow, grants: cap, source mode, revoke) + `crates/corvid-driver/tests/action_forms.rs` + `crates/corvid-driver/tests/assistant_authority.rs` + `crates/corvid-driver/tests/shared_actions.rs` | [`shared-actions.md`](../proposals/shared-actions.md), [`assistant-authority.md`](../proposals/assistant-authority.md) | One `action` declaration serves the form, the button, `POST /actions/<name>`, the typed client and `/mcp`. `assistants: allow` runs in the person's session or through a grant, and every call is checked against the grant, the source and the person's current authority. Non-scope: pending confirmations survive a grant's revocation until B11-4; `corvid act --server` and workers carrying a grant are B11-5; native builds refuse a `Caller` parameter for now. |
+| The Agent Graph, Drawn from the Code | Shipped (B47 G1, G2, G3a to G3c, G4) | `corvid tour --topic agent-graph`, then `corvid graph` it (`--format mermaid`, `--format json`) | `crates/corvid-driver/tests/agent_graph.rs` (approvals, call sites, dangerous tools, loop bounds, unbounded loops, entry choice, never-reached, the JSON document round trip) + `crates/corvid-cli/tests/graph_cmd.rs` (all three forms, refusal) | [`agent-graph.md`](./agent-graph.md) | The graph is the cost tree `@budget` checks, so its steps and numbers are the budget's. Routes and `live` declarations are roots, and an action lists its route, policy, assistant offer and the forms that call it. Table operations are steps, schedules are roots, and calls into imported modules are followed and located in their own file. Non-scope: a run's actual path (`corvid trace lineage`); an imported module's own entry points. |

@@ -57,8 +57,8 @@ def trial(page, url, adapter):
                 try { await action(); } catch { return true; }
                 return false;
             };
-            // Prove the request shape works before changing only its name.
-            await invoke(tool.name);
+            // Execute the browser-issued Tool. Modern browsers reject forged identities.
+            await window.callTool();
             if (!await denied(() => invoke('reset_pages')))
                 throw Error('Private action accepted');
         }""")
@@ -84,7 +84,7 @@ def check_worker(cli, installed, expected):
     def jobs(*args):
         return subprocess.check_output([cli, "jobs", *args], cwd=installed, text=True, timeout=20)
 
-    queued = jobs("enqueue", "--task", "read_page", "--payload", "[40]")
+    queued = jobs("enqueue", "--source", "src/events.cor", "--task", "read_page", "--payload", '{"current":40}')
     job = next(line.removeprefix("job: ") for line in queued.splitlines() if line.startswith("job: "))
     jobs("run", "--source", "src/events.cor", "--workers", "1", "--max-runtime-ms", "1500")
     receipt = jobs("inspect", "--job", job).splitlines()
@@ -98,7 +98,7 @@ def check_contract(cli, project):
     def public_action():
         output = subprocess.check_output([cli, "contract", "app", "src/events.cor", "--out", "-"],
                                          cwd=project, text=True)
-        action, = json.loads(output)["agents"]
+        action, = json.loads(output)["actions"]
         assert action["name"] == "read_page", action
         return action
 
@@ -141,6 +141,8 @@ def check_contract(cli, project):
                                    .replace(b"return current + 1", b"return current"))
         check_types("String")
         main.write_text('''import "std:ui" as ui
+
+traces: none
 
 server progress:
     route GET "/" -> html:

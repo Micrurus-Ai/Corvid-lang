@@ -105,7 +105,7 @@ corvid --version
 corvid doctor
 ```
 
-`corvid doctor` reports on the Rust and Wasm toolchains, model and approval configuration, Python runtime and replay storage. The starter below runs without model credentials. On a fresh project, the first traced run creates the trace directory.
+`corvid doctor` first says whether a first project can run. It can with nothing but the `corvid` binary: the starter's AI step uses recorded answers, so it needs no account or key. Doctor then lists what later features need (a C compiler for native builds, Rust for building Corvid from source or Rust tools, the Wasm target, a live model, Ollama, Python for `tools.py`), each marked present or not, and validates every `CORVID_*` setting that is set. It fails only on a setting that is set but invalid, or a `CORVID_MODEL` whose provider key is missing.
 
 Inside a project, `corvid check` and `corvid run` use `src/main.cor`. For a standalone file, pass its path explicitly. If either project file is missing, the CLI identifies the missing manifest or entry file.
 
@@ -116,7 +116,9 @@ corvid check
 corvid run
 ```
 
-The greeting includes the current UTC time. To confirm replay works in your installation, run `corvid trace list`, copy the JSONL path for that run, and run `corvid replay TRACE_PATH --source src/main.cor` with that path. The replay should print the original timestamp.
+The run prints a greeting with the current UTC time, then a one-sentence summary of some notes from the starter's AI step, `summarize`. You need no account or API key: the project's `corvid.toml` says `answers = "recorded"`, so the model's answer comes from `answers/summarize.jsonl`, a real model's reply saved with the project. Change the notes in `src/main.cor` and the run stops and names the command that records a new answer: `corvid run --live --record`. That asks your configured model once and keeps its answer. To ask a model on every run, set `answers = "live"` and a provider's key, such as `ANTHROPIC_API_KEY`.
+
+To confirm replay works in your installation, run `corvid trace list`, copy the JSONL path for that run, and run `corvid replay TRACE_PATH --source src/main.cor` with that path. The replay should print the original timestamp.
 
 ## Editor setup
 

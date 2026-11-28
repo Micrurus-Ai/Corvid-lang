@@ -86,6 +86,18 @@ pub struct ResolvedModule {
     /// needs type/effect analysis, but it lives here so every
     /// downstream consumer sees the same module contract.
     pub semantic_summary: ModuleSemanticSummary,
+    /// This module's own Corvid imports, so a call it makes into another
+    /// module can be followed (the cost analysis behind `@budget` follows
+    /// it). Built by the function that builds the root file's maps.
+    pub imports: ModuleImports,
+}
+
+/// One file's Corvid imports: each `import ... as alias` to the module's
+/// path, and each name a `use` lifts to its export.
+#[derive(Debug, Clone, Default)]
+pub struct ModuleImports {
+    pub aliases: HashMap<String, PathBuf>,
+    pub uses: HashMap<String, ImportedUseTarget>,
 }
 
 /// Public semantic contract for one imported module. The summary is
@@ -152,6 +164,14 @@ pub struct ModuleResolution {
 impl ModuleResolution {
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    /// The root file's imports in the shape every module's are kept in.
+    pub fn root_import_map(&self) -> ModuleImports {
+        ModuleImports {
+            aliases: self.modules.iter().map(|(alias, module)| (alias.clone(), module.path.clone())).collect(),
+            uses: self.imported_uses.clone(),
+        }
     }
 
     pub fn lookup(&self, alias: &str) -> Option<&ResolvedModule> {

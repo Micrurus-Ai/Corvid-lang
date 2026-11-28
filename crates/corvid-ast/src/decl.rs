@@ -52,6 +52,9 @@ pub enum Decl {
     Identity(IdentityDecl),
     /// `connector Name:` protocol-typed integration surface (slice 52g).
     Connector(ConnectorDecl),
+    /// `traces: none`, or a `traces:` block saying where a served
+    /// program keeps its run traces and for how long (lineage L3).
+    Traces(TracesDecl),
 }
 
 impl Decl {
@@ -62,6 +65,7 @@ impl Decl {
             Decl::Store(d) => d.span,
             Decl::Table(d) => d.record.span,
             Decl::Database(d) => d.span,
+            Decl::Traces(d) => d.span,
             Decl::Tool(d) => d.span,
             Decl::Prompt(d) => d.span,
             Decl::Agent(d) => d.span,
@@ -128,6 +132,11 @@ pub struct IdentityDecl {
     /// only on `authenticated`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<RoleDecl>,
+    /// How long a person may grant an assistant authority (B11). `None`:
+    /// no grant can be issued, and assistants act only inside the
+    /// person's session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<DelegationPolicy>,
     pub span: Span,
 }
 
@@ -240,6 +249,19 @@ impl EmailMatchPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IdentityProvider {
     pub kind: ProviderKind,
+    /// `keep_token: scopes("repo", ...)` under the provider (user
+    /// credentials C2): sign-in asks for these scopes and keeps the access
+    /// token the provider returns, for `by.token("<provider>")`. `None`:
+    /// sign-in keeps nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_token: Option<KeepToken>,
+    pub span: Span,
+}
+
+/// The scopes a provider's kept token is asked for (user credentials C2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepToken {
+    pub scopes: Vec<String>,
     pub span: Span,
 }
 
@@ -409,8 +431,38 @@ pub struct HttpRouteDecl {
     /// permission("refund:write")`. `None` = a public route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<RoutePolicy>,
+    /// `verified stripe(secret: "...", within: 5 minutes)` (verified
+    /// webhooks, B16): the request is a provider's signed call, checked
+    /// before the body is decoded. `None` = an ordinary route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<WebhookVerification>,
     pub body: Block,
     pub span: Span,
+}
+
+/// A route's `verified <scheme>(secret: "<NAME>", within: <duration>)`
+/// clause, or `replays: accepted` for a scheme that signs no time. The
+/// checker validates the scheme, the window and the pairing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookVerification {
+    /// The signing scheme, as written (`stripe`).
+    pub scheme: Ident,
+    /// The name the signing secret is read by at startup.
+    pub secret: String,
+    /// How replays are handled; `None` when the source said neither.
+    pub replay: Option<WebhookReplay>,
+    pub span: Span,
+}
+
+/// How a verified route treats a recorded request sent again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WebhookReplay {
+    /// `within: 5 minutes`: the signed time must be this close to the
+    /// clock. The number and unit as written.
+    Within { count: String, unit: String, span: Span },
+    /// `replays: accepted`: the scheme signs no time, and the source
+    /// takes on that a recorded request can be sent again.
+    Accepted { span: Span },
 }
 
 /// A route's auth policy (slice 51h). Any of the three may be present;
@@ -1559,6 +1611,41 @@ pub struct DatabaseDecl {
     /// their tables in it with `table Shelf in library:` (B09 P11).
     #[serde(default)]
     pub visibility: Visibility,
+    /// `encryption: key(secret("NAME"))` (encryption at rest K2): the
+    /// database's data key, read from the secret store. A `Secret` column
+    /// is legal only under it, and is stored sealed to its row. `None` =
+    /// nothing is encrypted and a `Secret` column is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<DatabaseEncryption>,
+    pub span: Span,
+}
+
+/// A program's `traces:` declaration (lineage L3). A program with a
+/// `server` block must declare one, because keeping what people sent on
+/// disk is a privacy and cost choice, never a default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TracesDecl {
+    /// `None` for `traces: none`, which records nothing.
+    pub recording: Option<TraceRecording>,
+    pub span: Span,
+}
+
+/// Where a served program keeps its run traces, and for how long.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraceRecording {
+    /// `location:`, a path or `env("NAME")`, as for a database.
+    pub location: Option<DatabaseLocation>,
+    /// `keep:`, how long a trace file is kept: the number and unit as
+    /// written, with the span of the duration.
+    pub keep: Option<(String, String, Span)>,
+    pub span: Span,
+}
+
+/// A database's `encryption: key(secret("NAME"))` item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseEncryption {
+    /// The name the data key is read by from the secret store.
+    pub secret: String,
     pub span: Span,
 }
 
@@ -1969,14 +2056,31 @@ pub struct AssistantExposure {
 pub enum AssistantMode {
     /// Each call waits for the person the assistant acts for to confirm.
     Confirm,
+    /// The assistant may run the action without asking each time (B11),
+    /// inside the person's own session or through a grant that names it
+    /// with `allow`. An `approve` inside the action still applies.
+    Allow,
 }
 
 impl AssistantMode {
     pub fn as_str(self) -> &'static str {
         match self {
             AssistantMode::Confirm => "confirm",
+            AssistantMode::Allow => "allow",
         }
     }
+}
+
+/// `delegation: up_to 8 hours` in an identity block (B11): a signed-in
+/// person may grant an assistant authority, for at most the cap. Without
+/// the item no grant can be issued; there is no default lifetime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelegationPolicy {
+    /// The cap's number, as written (`8`).
+    pub count: String,
+    /// The cap's unit, as written (`hours`).
+    pub unit: String,
+    pub span: Span,
 }
 
 /// ABI marker on an exported agent declaration.

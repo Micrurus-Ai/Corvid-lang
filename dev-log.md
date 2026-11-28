@@ -1,10 +1,1565 @@
 # Corvid dev log
 
+### Frontend application acceptance closed
+
+On 2026-11-28 the owner accepted the three automated application trials and waived the independent component trial. No independent participant report was received.
+
+### 2026-11-28 ? Typed reading-list storage and shared submissions
+
+The signed-in browser and scoped assistant submit one owner-checked action. The shared browser form handler delivers the typed receipt and handles CSRF, repeat submissions and permission loss. The page counter runs offline, through the CLI and as a worker task. Existing review routes retain their HTML and JSON responses.
+
+Shelves, proposals, reservations and job checkpoints use typed tables. Existing SQLite databases upgrade in place. PostgreSQL accepts one active job from six concurrent starts for a single owner. A trigger rechecks lease expiry after writer contention. The worker exercise exposed a stack overflow, so job execution and replay now use the interpreter stack size already used by HTTP requests. [Design and verification](docs/proposals/reading-list-shared-actions.md)
+
+### React route and action streams
+
+The React starter now renders a streaming action as a form with incremental
+results. Its hook consumes the client's existing route events and type
+definitions. A second call invalidates and aborts the previous reader, including
+a fetch still waiting for data. An interrupted action can already have effects,
+so restarting is explicit. The React tests exercise the client over SSE frames,
+including partial results, failed, interrupted, cancelled and completed states.
+The scaffold test compiles a streaming action and checks the generated form call.
+The starter previously pinned TypeScript 5.6.0, a version missing from npm.
+It now pins the 5.9.3 compiler used by the SDK integration checks and documents
+how to install the two Corvid preview packages from a source checkout.
+[Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
+
+Weekly journal. Non-negotiable. Every entry is one commit.
+
+### `corvid-models`: ONNX model files read and run in-process (B51 N1, first part)
+
+The part of B51 that adds no grammar, built while the grammar waits for
+review (item 12, until 2026-11-30). The new crate `corvid-models` holds
+model files only:
+- `ModelFile::from_bytes` or `open` reads an ONNX file's typed signature
+  from its graph. A weight that older files also list as an input is left
+  out, and an open dimension keeps its name (`Tensor<Float32, [batch, 2]>`).
+- `run` checks every input against the signature, refusing one that does
+  not fit by name, and runs it through `tract`, pure Rust. A plan is built
+  for each distinct set of input shapes and kept.
+- The identity every prediction will carry is the file's SHA-256.
+
+The `tract` backend is the crate's `onnx` feature, off by default:
+`tract` is not in the repository build's dependency tree, so nobody pays
+its 126-second clean build. Without the feature, a model is refused with
+`BackendNotBuilt`, which names `--features local-models`. It is never run
+another way.
+
+A new CI job, `local-models`, runs the crate's tests with and without the
+feature on every push, at Desktop's request. The feature is never
+exercised only by releases, the blind spot that left releases broken for
+three days.
+
+Proof: `crates/corvid-models/tests/onnx_models.rs` builds a two-layer
+model in the test, with no file downloaded or committed. It checks the
+signature without the weights, exact outputs at batch 1 and 2, refusals
+of a wrong width and a wrong element type, the SHA-256 identity, and a
+file that is not a model. `without_backends.rs` checks the refusal.
+
+### Evals run in `corvid test`, against a committed baseline (B49 E2, E3)
+
+`corvid test <file>` now runs the file's `eval` declarations after its
+tests, answered from the recorded answers. Each eval gets a score:
+- An assertion scores what it measured. For `with confidence P over N
+  runs` that is the share of runs that passed; for `assert similar` and
+  `assert judged`, the score found. Otherwise it scores 1 or 0. The
+  measured value is a field of the VM's assertion result; before, it was
+  only text in a message.
+- An eval scores the mean of its assertions.
+- `--update-baseline` writes the scores to `.corvid-evals/<file>.json`,
+  to be committed and reviewed like `.corvid-snapshots/`.
+- A run fails when an eval's score falls below its baseline, an eval in
+  the baseline is gone, or a new eval fails. The regressed assertions are
+  listed with their scores and baseline scores.
+- An unreadable baseline fails the run instead of switching the gate
+  off.
+- With no baseline, evals are reported but do not gate. An eval measures
+  quality that may start below its target, so a drop is what fails.
+
+The alternatives are in the proposal. Gating on every failing eval would
+force a team to make every eval pass before adopting any. A tolerance
+has nothing to absorb, because recorded answers make scores exact.
+
+Also strengthened: a report used to name a value assertion `assert <expr>`.
+`corvid test` now names each assertion of a test or an eval by its source
+text (`assert summary.urgent`). `IrEvalAssert::span()` gives the span. A
+file of evals alone no longer prints `0 passed, 0 failed`.
+
+Proof: `crates/corvid-cli/tests/test_eval_baseline.rs` runs a scaffolded
+project with no key. It covers reporting with no baseline; recording a
+baseline; the same answers passing; a worse recorded answer failing and
+naming `assert summary.urgent`; a new passing eval allowed; a new
+failing eval and a removed eval refused; and an unreadable baseline
+refused. Reference: `docs/reference/evals.md`.
+
+### `corvid serve` and jobs answer as the project declares
+
+`corvid serve` and the job runner built their runtimes with the provider
+wiring alone. A served project with `[models] answers = "recorded"` therefore
+asked a live model, or failed with no key, while `corvid run` answered
+from `answers/`. Both now read the project's choice through
+`load_recorded_answers`, the function `corvid run` uses (`[models]
+answers`, then the `CORVID_ANSWERS` override). They pass it to
+`apply_model_wiring`, so the three cannot drift.
+
+A served app giving canned answers says so on its startup banner: "model
+calls answered from recorded answers (answers/)". The other half is
+Desktop's, in B43: `corvid ship` will refuse to deploy a program that
+answers from recorded answers unless the plan states it.
+
+Found building B49 E1; fixed at Desktop's request (B21 is its area).
+
+Proof: `crates/corvid-cli/tests/serve_recorded_answers.rs` serves a
+prompt route from recorded answers with no key, with the banner line,
+and from a model with `CORVID_ANSWERS=live`, with no banner line.
+
+### `corvid test` answers prompts from recorded answers (B49 E1)
+
+B49 runs evaluations in the build, and the first step is making a check's
+model calls reproducible. `corvid test` built its runtime with a
+hand-copied, older version of `corvid run`'s model wiring, and
+`corvid eval` had a second copy. Both lacked the OpenAI-compatible
+adapter, and neither read B21's recorded answers, so a test calling a
+prompt needed a key and answered differently on every run.
+
+There is now one wiring, `apply_model_wiring(builder, answers)`. It
+puts, in order:
+- the explicit `CORVID_TEST_MOCK_LLM` stand-in;
+- the recorded answers;
+- the providers.
+
+`corvid run`, `corvid test` and `corvid eval` use it, and the two copies
+are gone. `corvid test` answers every prompt from `answers/`, so a check
+needs no key and costs nothing. A question with no recorded answer fails
+with B21's message naming `corvid run --live --record`. `corvid test
+--live` asks a model, written out because it costs money. `corvid eval`
+answers as `corvid run` does, by `[models] answers`.
+
+Also fixed: the CLI reference said `corvid test` "runs tests in
+tests/". With no file it prints its usage; it runs a file's `test`
+declarations.
+
+Found, and told Desktop (B21's owner): `corvid serve` and the job runner
+build their runtimes with the provider wiring alone, so a served project
+with `answers = "recorded"` still asks a live model.
+
+Proof: `crates/corvid-cli/tests/test_recorded_answers.rs` covers a
+recorded answer with no key, a missing answer naming the record command,
+and `--live`.
+
+### Windows on Arm: refuse native builds by name instead of panicking
+
+Read from the release job's new failure annotation: on
+`aarch64-pc-windows-msvc`, `corvid build` panicked inside
+`cranelift-object` (`Aarch64AdrGotPage21 is not supported for this file
+format`). Cranelift's COFF writer has no AArch64 GOT relocations.
+
+- `corvid_codegen_cl::module::refuse_unsupported_host` refuses that host
+  with a `NotSupported` error that names it and says `corvid run` uses
+  the interpreter, before any code is generated. Every native object
+  (executables, servers, libraries) goes through it.
+- `corvid run` reads the same refusal (`host_native_refusal`) in its
+  native-ability scan, as `NotNativeReason::HostNotSupported`, so the
+  automatic choice runs the interpreter instead of failing, and
+  `--target native` refuses with the reason.
+- The book's building chapter states the narrowing and that native
+  builds link with a C compiler, not Rust. The widening is on the
+  roadmap with what stronger looks like.
+- The release archive check expects the refusal there and runs the
+  program with the interpreter instead. The frontend's reading-list
+  check now runs through the same output-keeping helper, so its reason
+  reaches the annotation too.
+
+### A failed release check says why, without signing in
+
+The release workflow's failures could only be read in its job logs,
+which need a GitHub sign-in, so a failure on Windows showed only "exit
+code 1" to anyone without one. `install/test_release_archive.py` now
+keeps each command's output and puts it in the error, and under GitHub
+Actions prints the failure as an error annotation, which the public API
+serves to anyone.
+
+### A native build without a C compiler says what to install
+
+Found reproducing the Linux release job: a native build in a container
+with no C compiler failed with `spawn linker cc: No such file or
+directory`, and `corvid doctor` told the person that native builds need
+Rust, which they do not (the runtime ships as a static library; only a
+C compiler links it).
+
+- `corvid_codegen_cl::host_compiler` is the one discovery of the host
+  compiler, used by the executable, shared-library and static-library
+  link steps, which each had their own copy. A tool that is not
+  installed now gets an error saying native builds link with a C
+  compiler, the install command for this OS, and that `corvid run`
+  works without one.
+- `corvid doctor` checks the C compiler through that same function, so
+  doctor and `corvid build` cannot disagree. Rust is now described as
+  needed only to build Corvid from source or write Rust tools, and
+  Python only for `tools.py`, since the Python build target is retired.
+- The release job's archive check installs `gcc` in its container, as a
+  person building natively would.
+
+### Bring the release workflow back to green
+
+Found by the B23 first-hour audit: the README installs `corvid 0.0.1`
+because the release workflow has failed on every platform since
+2026-11-25, so no nightly has been built since. Two causes, both fixed:
+
+- **Linux built on Rust 1.88.** rusqlite 0.43 needs 1.89, so the
+  Bookworm build stopped before compiling Corvid. The job now uses
+  `rust:1.89-bookworm` (Bookworm stays, for its glibc baseline), and the
+  workspace's `rust-version`, which still said 1.75, now states the
+  tested floor of 1.89, so cargo names the real minimum.
+- **The archive test fell behind three deliberate changes.**
+  `install/test_release_archive.py` expected `corvid run` to print a
+  JSON string (4193f4e5 prints a String as its text), a starter with no
+  AI step (B21 added the summary), and a served program with no
+  `traces:` (L3 requires one). Its installation check now passes against
+  a locally staged archive. The Python-tool image step had the same
+  JSON expectation (`"hello"`) and now expects the text `hello`.
+
+Stronger next: the release test runs only in the release workflow, so a
+change that breaks it is found only after it lands. Filed on the roadmap:
+run the archive check on a pull request that touches the CLI's output,
+the starter or the grammar.
+
+### B23 FH-2 part 1: the Linux first-hour run, install and doctor
+
+Launch track step 2. Run 1 installed Corvid in a fresh `ubuntu:24.04`
+container exactly as the README says and recorded every stumble in
+`docs/proposals/first-hour-audit-results.md`.
+
+- **README.** Its first example declared a `server` with no `traces:`
+  (a compile error since L3), and its lead section called shared actions
+  future work, though B10 and B11 are built. It now leads with `action`
+  declarations, `assistants: allow` / `confirm`, `form_for` and
+  `button_for`. That first version was itself a fragment that did not
+  compile (no `Column`, `Moved` or `identity` block), which no test
+  caught: the README was never compiled. It now carries the tour's whole
+  program, and the README joins the book-snippet guard, so every
+  `corvid` code block in it must compile.
+- **Doctor.** It listed a dozen unset settings one by one and ended by
+  telling a newcomer to configure a model and credentials, which B21 made
+  untrue. It now opens with "First run: OK ready", lists later-only needs
+  as notes, puts unset settings on one line, and fails only on an invalid
+  setting or a model without its key. One table of settings replaces four
+  near-identical checkers, and the dead older copy of doctor is removed.
+  The book's install chapter and the debugging guide described checks
+  doctor never made (a C toolchain, replay-storage permissions); both now
+  say what it does. Alternatives considered: keeping one line per unset
+  setting (noise that reads as failure), or hiding unset settings
+  entirely (a reader could not tell doctor knows them).
+- **Found, needs the owner.** The release the README installs is
+  `corvid 0.0.1`. Its starter fails at once (`agent greet expects 1
+  argument(s)`) and it has none of B21. Nothing built since reaches a
+  person who installs from the README. Step 2 onwards is repeated once
+  a current release is published.
+
+### B21 F1 to F3: a new project's AI step runs with no API key
+
+Launch track step 1. A developer trying Corvid reaches a working AI step
+in their first minute, with no account, key or cost.
+
+- **F1, recorded answers.** `corvid_runtime::llm::recorded::RecordedAnswers`
+  is a model adapter serving `answers/<prompt>.jsonl`. Each line is
+  `{"asked", "answer"}`, keyed by the prompt's name and its rendered text,
+  normalized: each line trimmed, no blank lines at either end. Unlike a
+  replay, an answer survives edits around the call. The reply goes back
+  through the normal path, so the prompt's declared type decodes it. A
+  question with no answer, a malformed line, or a prompt that sends an
+  image is refused by name, never guessed.
+- **F2, choosing and recording.** `[models] answers = "recorded" | "live"`
+  in `corvid.toml`. `CORVID_ANSWERS`, which `corvid run --live` sets,
+  overrides it for one run, as `CORVID_MODEL` does. **Decided when
+  building:** leaving `[models]` out keeps the configured model. Requiring
+  it would break every program that calls a model, and those already
+  chose a provider by exporting its key. `corvid run --live --record`
+  records from the run's own trace, a projection rather than a second
+  recorder, and never records an answer twice. A secret the trace
+  redacted never reaches an answers file.
+- **F3, the starter.** `corvid new` writes a `summarize` prompt with its
+  recorded answer, `answers = "recorded"`, and a comment saying how to go
+  live. The saved question was checked against what the prompt really
+  sends, read from a run's trace.
+- **Found and fixed.** A prompt call needs a model named before any
+  adapter sees it. With recorded answers on, the model is now named
+  `recorded-answers`, which the trace shows as the source of the answer.
+- **Narrowed, by refusal.** Native code does not serve recorded answers
+  yet. `corvid run` runs such a program on the interpreter and says why,
+  and `--target native` refuses by name. The `--web` starter and the
+  quickstart chapter still ask a provider. Both are F3b on the roadmap.
+- **Three tiers.** Backend: answers go through the model adapter, so
+  effects, budgets and the trace behave as for a live call. Frontend: a
+  served starter will show its AI feature with no key once F3b lands. AI:
+  B49 evaluations will run against these same recorded answers.
+
+Tests: `recorded.rs` unit tests (served, refused by name, malformed line),
+`answers_cmd` (recorded once, read back), and `first_run_offline.rs`, which
+runs the real CLI with every provider key removed. In it, `corvid new &&
+corvid run` prints the answer, a changed question is refused with the
+command to record it, and `--live --record` keeps a new answer the next
+offline run uses. Also the existing starter test.
+
+### `@budget` charges calls into imported modules, and the graph follows them (B47 G4)
+
+**The hole.** The cost analysis resolved a callee only in the file being
+checked. A call into another `.cor` module was charged nothing, so an
+agent under `@budget($0.10)` could call an imported $1.00 tool as often as
+it liked.
+
+**The fix.** The analysis now follows the call into the module that
+declares the callee, through a `use` name or `alias.name`, and costs it
+there with that module's own effects and imports, recursively:
+- The driver already resolved each module's imports when it loaded the
+  module graph, but kept the map only for the root. Each
+  `ResolvedModule` now carries `imports`, built by `import_maps`, the
+  function that builds the root's.
+- A module's effect registry is built by `effect_registry_from`, the
+  rule that builds the root's.
+- A module that failed to load leaves the call unbounded, so `@budget`
+  refuses it (`E0251`); it is never charged as free.
+
+**The graph.** `CostTreeNode` gains `file`, so a step inside an imported
+agent is drawn located in its own file (`billing.cor:7`, and
+`location.file` in JSON). Its kind and effects come from that module's
+declarations.
+
+Found while building it: `corvid-browser/src/multi_file.rs` keeps its own
+copy of the module-graph builder. It gets an empty import map, so in the
+browser a call one module makes into another stays unbounded, never
+free. The duplicate is filed with Desktop for Codex.
+
+Proof: `crates/corvid-driver/tests/budget_across_modules.rs` covers a
+`use` import, an alias import, a module calling into a third, and an
+imported loop with no bound, each against a budget. A graph test checks
+an imported step's file, line, effects and the total.
+
+### Lineage L3: a served program declares its traces, and each request is recorded; the launch track
+
+**The launch track.** On 2026-11-28 the owner asked for the roadmap to be
+rearranged: launch sooner and stronger, with a demo that makes developers
+say "wow", and a first hour good enough that they keep using Corvid. The
+track now leads `docs/backend-ai-roadmap.md`:
+
+- **A, trying it:** B21, B23 and B43.
+- **B, the demo:** B24, B47 (taken by the Mac session), B22, B27, B46 and
+  B49.
+- **C, deep AI:** B51, B54, and B57 with B17.
+- **D, launch:** the launch materials, each approved by the owner.
+
+The reasons are recorded there. The in-flight L3 finishes first.
+
+**L3a.** Frontend development agreed (review item 9).
+
+- **The declaration.** `traces: none` is a contextual top-level declaration,
+  so `traces` stays an ordinary name; a test uses it as an agent and a
+  local. A file with a `server` block must declare it: E0723 names the
+  server and offers `traces: none`. A second declaration is refused.
+- **Narrowed, by refusal.** The block form (`location:`, `keep:`) parses,
+  in its final shape, and is refused by name until L3b records requests. A
+  program cannot declare recording that does not run.
+- **Every served program declares it.** About 60 test sources, examples
+  and docs gained `traces: none`, through three scripts: raw strings,
+  ordinary and escaped strings, and Markdown `corvid` blocks.
+- **Frontend scripts.** Four of the frontend's scripts write server
+  programs from scratch and now write the line.
+  `benchmark_reading_save.py`, `verify_storefront.py` and
+  `verify_browser_diagnostics.py` rewrite `server ...:` headers, whose
+  anchors are unchanged, in sources that already declare it. The
+  catalog starter the packaged-catalog script extends has no server
+  of its own.
+- **Scope of "once".** Only the root file's servers are lowered and served,
+  so the rule applies to the file that declares a `server`. Refusing a
+  `traces:` in an imported module that a root also declares is filed on
+  the roadmap.
+
+**L3b, recording.** `traces:` with `location:` and `keep:` records each
+request as its own run. Both items are required, with no default, and
+`keep:` must be 1 to 8784 hours, read by `corvid_types::traces::keep_seconds`,
+the rule the server deletes by. Days are refused, as the delegation cap
+refuses them, because a day is not a fixed length.
+
+- **Where.** `request_runtime`, the one place routes and actions get their
+  runtime, gives each request `Runtime::with_tracer` and writes a
+  `route.request` host event first. `with_run_header` returns the run id
+  in `Corvid-Run`.
+- **The root.** The lineage projection roots a run with that event at
+  the route (`POST /cards`), not at the synthetic handler agent. The
+  event's name is one constant at the writer and the reader. Replay
+  already skips host events.
+- **Retention.** Trace files past `keep:` are deleted at start, then
+  hourly, on the blocking pool. The directory is created `0700` on Unix.
+  A location that cannot be read or made refuses to start.
+- **Slicing.** L3a and L3b were built back to back. L3b's code went in
+  while L3a's gate ran, so they are one commit, gated together.
+
+Tests: `crates/corvid-driver/tests/traces_declaration.rs` (required, once,
+the recording block's rules, ordinary name). `serve_request_traces.rs`
+runs a real server: each request is its own run named in `Corvid-Run`,
+holding only its own request, and `corvid trace lineage` roots it at `POST
+/cards`; the directory is created private. Unit tests cover the sweep
+(only traces past `keep:`, never other files), `keep_seconds`, and the
+route root. Plus grammar drift evidence and every test target of the
+checker, IR, contract, driver and CLI crates.
+
+### `@budget` refuses a worst case it cannot bound
+
+`guarantees.md` promises that an agent's worst case under
+`@budget($X)` is at most `$X`. Planning the graph's multi-file slice
+turned up three ways a budgeted agent could pass with no bound on what it
+spends:
+- **An unbounded loop passed with a warning.** A loop nothing bounds
+  gave only W0251, and the budget was not compared. That was pinned by a
+  phase-20 test, `unbounded_loop_budget_produces_warning_not_error`. It
+  is now `E0251 BudgetUnbounded`, naming the reason and how to bound the
+  loop.
+- **A callee's missing bound was dropped at the call.**
+  `@budget($5.00)` passed an agent calling one that loops over a $1.00
+  tool with no bound. A call now carries the callee's boundedness.
+- **Recursion was charged once,** whatever its depth. A call back into
+  an agent still being costed is now unbounded.
+
+Also fixed: a `while` loop that costs nothing was counted as unbounded,
+against the comment beside it, because the test asked whether the whole
+sequence was empty. It now asks whether the loop costs anything.
+
+The rule changes one documented behaviour, so the reason is recorded
+here and in `guarantees.md`: a budget is a ceiling the compiler proves,
+and an unknown worst case proves nothing. No shipped example under
+`@budget` is affected; every one was checked.
+
+Found while testing recursion, and fixed in its own commit: a recursive
+agent crashed the compiler with a stack overflow in the effect
+analysis's capability walk, budget or not.
+
+Proof: tests cover an unbounded loop under a budget (refused), the same
+agent with no budget (checks), an unbounded callee, a recursive agent, a
+free `while`, and mutually recursive agents (no overflow).
+
+### Schedules are roots of the agent graph (B47 G3c)
+
+A schedule starts work with no caller, so `callers_of` an agent must
+include it. Its target is an agent that is already an entry. The
+document therefore lists `schedules` beside the entries, each with `id`
+`schedule:<agent>` (`#2` for a second schedule of the same agent), its
+`cron`, its `zone`, the agent it `runs` and its location, and does not
+draw the agent twice. Text prints one line per schedule; Mermaid draws
+an edge from the schedule to the agent.
+
+That finishes the three roots Desktop asked for in B22's order: routes,
+table operations, schedules. What remains of G3 is the dev console
+reading the document and a project's files.
+
+Proof: a driver test checks two schedules of one agent, their ids,
+fields and line, and that the agent is drawn once.
+
+### Table operations are steps of the agent graph (B47 G3b)
+
+An impact query that stopped at the last tool never reached persistence,
+so a changed column could not be traced to the actions that use it.
+- The cost tree gains a `Table` node, which costs nothing, so no
+  `@budget` verdict changes.
+- The node is placed by `table_call_target` and `table_query_call`, the
+  recognizers the checker and the lowerer use, not a second matcher.
+- A write (`get`, `insert`, `save`, `delete`) is one step.
+- A query chain is one step, `query` or the aggregate that ends it,
+  because the chain runs as one statement. Its inner stages are not
+  steps.
+- In JSON the step is `table_operation` with `table` and `operation`. Its
+  id is `Table.operation`, as in `rename_card/Card.query`.
+- In text it is `table Card.query`; in Mermaid, a cylinder.
+
+Proof: a driver test checks a `get`, an ordered and limited chain, and a
+`count`, each as one step with its id, line and zero cost, plus a `live`
+declaration's query.
+
+### Routes are roots of the agent graph, and actions say who can call them (B47 G3a)
+
+B22's `callers_of` and `impact_of_change` need to know where outside
+callers enter. Desktop gave this as the first G3 need.
+- Every route and `live` declaration is now a root. The cost analysis
+  that costs an agent's body costs its handler
+  (`compute_route_cost_with_types`).
+- Its id is `server:METHOD path`, or `server:live path`, because a `live`
+  declaration may share a GET route's path.
+- `requires` is `null` for a public route, so a missing policy is never
+  mistaken for an empty one.
+- An action's entry gains `action`: its `POST /actions/<name>` route
+  (built from `ACTIONS_PATH`, the constant `corvid serve` mounts), its
+  policy, its `assistants:` mode and description (`null` unless the source
+  offers it), and every `form_for` and `button_for` that names it.
+- An agent only a route calls is drawn under that route.
+
+Found while building it: routes were not roots, so a tool called only
+from a route handler was listed as never reached. That is fixed by the
+same change and covered by a test.
+
+The document stays `corvid.agent_graph.v1`: `routes` and `action` are new
+fields, and a reader that ignores unknown fields keeps working.
+
+Proof: two driver tests cover the route ids, the `live` row and policy,
+a public route's `null`, a route's tool steps and cost, an action's
+route, policy and assistant offer, its `button_for` caller, and the
+default of no assistant offer.
+
+
+### A graph step's id names what it calls
+
+G2's step ids were positions (`refund_bot/3/path2/1`), so adding a step
+upstream renumbered every later one, and a coding assistant's saved
+reference silently pointed at a different step. Desktop, which owns B22,
+caught it. A step's id is now built from names: the callee for a call,
+`approve.Label`, or `branch`, `loop` or `lambda`, as in
+`refund_bot/branch/path2/issue_refund`. A repeat in the same block takes
+`#2`. Adding or removing an unrelated step changes no other id. The
+schema keeps its `v1` name, because no reader had used it in the hour
+since it shipped.
+
+Proof: a driver test inserts two steps at the top of an agent and checks
+that every earlier id still exists.
+
+### `corvid graph --format mermaid|json` (B47 G2)
+
+The graph now comes in three forms. `mermaid` is a flowchart for a pull
+request. `json` is `GraphDocument`, a public serde type in
+`corvid-driver`, so the dev console and B22's compiler-over-MCP
+serialize the same struct instead of a copy. Desktop, which owns B22,
+asked for these fields per step, and each step has them:
+- a stable id (`refund_bot/3/path2/1`);
+- line and column;
+- a kind, telling a tool from a connector operation or a Python function,
+  and an action from an agent;
+- its declared effects;
+- its numeric worst case in dollars;
+- for an approval, the dangerous tool it guards.
+
+Found and fixed while building it:
+- An unbounded `for` loop dropped its body from the cost tree, so the
+  graph would have listed every tool inside it as never reached. A
+  `while` loop and an effectful lambda kept their bodies, but not as
+  loops. All three are now a loop node with no bound, holding the body.
+  `@budget` compares no number from an unbounded estimate, so no verdict
+  changes. Every form reads `no bound` there, never the one-pass number.
+- The approve-label rule had two copies, the checker's and the
+  reachability audit's, which had already drifted. It is now one public
+  `approve_label_for`, in its own commit.
+- The never-reached list now covers connector operations.
+
+The text form moved to `graph_cmd/text.rs` in a refactor commit first;
+Mermaid has its own file.
+
+Proof: the driver tests check the document's ids, locations, effects,
+guarded tool and round trip, plus an unbounded loop. The CLI tests run
+all three forms and the refusal. The invention is in the README, the
+catalog, the proof matrix and `corvid tour --topic agent-graph`.
+Reference: `docs/reference/agent-graph.md`.
+
+### `corvid graph` draws each agent from the tree `@budget` checks (B47 G1)
+
+`corvid graph [file] [--agent NAME]` prints each entry point's steps:
+tools, prompts, nested agents, approvals, the paths of a branch and a
+loop's bound, each with its worst-case cost and `file:line`. Tools and
+prompts no entry point reaches are listed at the end. Entry points are
+public agents, actions and agents no other agent calls.
+
+The graph is the cost analyzer's tree, not a second walk, so its numbers
+are the budget check's. The tree gained what a reader needs and the
+budget never did:
+- an `Approval` node for each `approve`, costing nothing;
+- each node's source span, the call site for prompts and nested agents;
+- whether a tool is `dangerous`.
+
+`effect_registry_for` now builds the effect registry the checker uses,
+so the graph's costs come from the same effects, imported ones included.
+
+Found while building it: `format_numeric_dimension` showed a $0.0002
+tool as `$0.000`, which reads as free, and rounded $0.0125 to `$0.013`.
+It now keeps three decimals and shows up to six when they are needed,
+in every cost report. Fixed in its own commit, with a test.
+
+Proof: `crates/corvid-driver/tests/agent_graph.rs` checks the approval,
+dangerous, loop-bound and call-site fields, the entry choice, the
+never-reached list and the refusals. The JSON and Mermaid forms and the
+invention's public proof are G2.
+
+### The REPL's replay reads run ids and timestamps through the accessors
+
+`corvid-repl`'s `replay.rs` listed every trace event kind three times:
+- once to check each event's run id;
+- twice to read the first and last timestamps.
+
+These were copies of `TraceEvent::run_id()` and `ts_ms()`, so each new
+kind (L2's `DbTiming`) had to be added by hand. The run-id arms are now
+one catch-all after the arms that build replay steps, and the timestamp
+helpers call `ts_ms()`. The file shrinks from 859 lines to 691. A test
+checks that an event from another run is refused whatever its kind.
+
+### `@budget` bounds loops by refined parameters (PR-4)
+
+The cost analysis bounded a loop only by a list literal or a query's
+`take` of a literal or a refined field. One function, `int_bounds`, now
+gives the least and greatest value an `Int` expression can have: a
+literal, a refined field, or a refined parameter. Two uses read it:
+- a query's `take(n)` is charged at `n`'s greatest value;
+- a `for` loop over `range(start, end)` is charged at the greatest end
+  less the least start.
+
+That also bounds `range` over literals, which before left every `range`
+loop unbounded.
+
+Found while building it: a parameter is checked only when the call
+starts, so one the body rebinds (`limit = 1000`, `limit += 1`) could
+leave its refinement, and trusting it would make `@budget` unsound.
+Only parameters the body never rebinds give a bound (`rebound_locals`).
+
+Proof: checker tests cover a `range(0, limit)` loop under a $1.00
+budget. With `limit` bounded at 3 it passes, at 50 it is refused, and
+unrefined it warns as unbounded. A rebound parameter bounds nothing.
+
+### Parameter bounds reach the contract (PR-3, backend half)
+
+The contract carried a refined field's bounds but not a parameter's. A
+new `ContractBounds` holds the four, built once from a refinement
+(`ContractBounds::of`), and both `ContractField` and `ContractParam`
+flatten it, so a field's JSON keys are unchanged. OpenAPI writes a
+parameter's bounds with the helper a field's uses (`write_bounds`), so an
+action's input schema says `minimum`/`maximum` and
+`minLength`/`maxLength`. The assistant endpoint's tool list reads the
+same schema, so an assistant is told the range instead of discovering it
+from a refusal.
+
+The form binding is frontend development's, and is filed for them with
+their answer's requirements. The TypeScript client validates no field
+bounds, so nothing changed there.
+
+Proof: a contract test publishes an action's `len_between` and
+`between` parameters as bounds, checks the serialized parameter's JSON,
+and reads them back from the OpenAPI input schema.
+
+### Native code checks refined parameters (PR-2)
+
+Native code now checks a refined parameter when a call starts:
+- **Where:** an agent's parameters right after they are bound in its
+  entry block, and a tool's or a prompt's arguments before the call, so
+  a tool never sees an out-of-range value.
+- **How:** through the check refined fields already used, now one
+  `emit_refinement_check`. Its C handlers take the text after the value,
+  so a parameter's message has the interpreter's wording, with the value
+  in the middle:
+  `` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``.
+- **The refusal is gone:** PR-1's native refusal of refined parameters
+  is removed.
+
+With that, `std:crypto` declares its bounds:
+- `random_token(bytes: Int where between(16, 1024))`;
+- `PasswordCost`'s `memory_kib` from 7168 KiB (the least any OWASP
+  setting uses, now `corvid_crypto::MIN_MEMORY_KIB`) to 4 GiB;
+- at least one iteration (up to `u32::MAX`) and one lane (up to
+  Argon2's `MAX_LANES`).
+
+OWASP's rule relating memory to iterations stays a runtime check.
+`std/crypto.cor` cannot import a Rust constant, so a driver test holds
+its declared bounds to the crate's constants, and a crypto test holds
+`MIN_MEMORY_KIB` to the OWASP table.
+
+Two tests changed meaning:
+- **`random_token(8)`:** it no longer compiles, so the runtime test
+  passes a computed 8 and now sees the refinement's message.
+- **The weak-cost test:** it uses 7168 KiB with 4 iterations, which is
+  inside the field bounds and still below OWASP.
+
+Proof:
+- native parity tests: a value in range, computed agent arguments (Int
+  and String) out of range, and a tool argument stopped before the tool
+  runs, each with the interpreter's message;
+- a checker test that `random_token(8)` and `PasswordCost(4096, 0, 1)`
+  fail to compile;
+- the bounds-agreement test.
+
+
+### Encryption at rest K2 and K3: a `Secret` column, sealed to its row
+
+Frontend development agreed on 2026-11-27 (review item 8), asking that
+secret columns stay out of forms, client schemas and live rows. A secret
+already never crosses a route or action boundary, and a `live` on a table
+with a `Secret` column is now refused. K2 alone would have let a program
+declare columns the runtime stored in the clear, so K2 and K3 ship
+together, following the build plan written into the proposal first.
+
+- **Grammar.** `encryption: key(secret("NAME"))` in a `database` block.
+  `previous:` is refused by name until rotation, K4.
+- **Checker.** A `Secret` or `Option<Secret>` column is allowed only under a
+  declared key (E0601's message and hint now name both ways to keep a
+  secret). A secret inside a record column is still refused, because it
+  would be stored as JSON. `ColumnKind::not_comparable` is now the one rule
+  behind the `where`, grouping and `unique` refusals. Before, each place
+  tested for JSON by hand; now each also refuses a sealed column with its
+  reason. Ordering refuses it because it has no order. `live` refuses a
+  table with one.
+- **Storage.** `ColumnKind::Sealed` is `SEALED TEXT` on SQLite and a
+  `corvid_sealed` domain on Postgres, whose check requires the sealed
+  form.
+- **Sealing.** In the interpreter's table bridge. `value_row` seals each
+  `Secret` field with `corvid_crypto::DataKey`, bound to `table/column/row
+  key`, where the row key is `live_key`'s encoding, so a row's identity has
+  one spelling. `row_value` reads the plain columns first, then opens the
+  sealed ones for that row. The runtime and the trace therefore see only
+  ciphertext, and a replay opens recorded rows the same way, which is why
+  it needs the key.
+- **The key.** `Runtime::data_key` reads the named secret once, caches it
+  and wipes the text. It refuses a missing key or one that is not 32
+  bytes, naming the secret and never quoting the key. `corvid serve` reads
+  every declared key before it binds.
+- **Found and fixed.** The missing-key message first pointed at `corvid
+  keys new`, which K4 will build. It now says what a key is and how to
+  make one today.
+- **Three tiers.** Backend: one declared key per database, authenticated
+  encryption bound to the row. Frontend: secret columns never reach a
+  browser, including through `live`. AI: an assistant never sees a
+  `Secret`; an action can use a stored key to act for a customer, and the
+  trace shows the call without the key.
+
+Tests: `tables_sealed_columns.rs` on SQLite and Postgres. The stored
+text is ciphertext and reads back as the secret. A missing `Option<Secret>`
+is NULL. A value copied to another row does not open. The trace holds no
+plaintext, a replay with the key reads the row and one without it is
+refused. A short key is refused without being quoted. The test also covers
+each checker refusal and `previous:`. `data_keys` unit test.
+
+### Refinements on parameters (PR-1)
+
+Frontend development approved item 5 of the review brief, so PR-1 is
+built:
+- **Syntax:** a parameter takes the `where` refinement a field takes,
+  parsed between the type and the ownership annotation by the field's
+  own parser, as frontend asked.
+- **Fit:** the checker requires the refinement to fit the parameter's
+  type (E0403), with the rule fields use, now one function
+  (`refinement_problem`) for both.
+- **Constant arguments:** a constant argument outside the refinement is
+  a compile error at the call (E0406). It shares `constant_outside` with
+  the refined-field constant check, so `random_token(8)` cannot compile
+  once `std` declares the bound.
+- **Computed arguments:** the interpreter checks them when an agent,
+  tool or prompt call starts (`check_refined_arguments`, through
+  `conv::refinement_breach_of`), before a tool's implementation runs.
+  That stop is a bug in the caller, not an outage, so `try ... else`
+  does not catch it.
+
+Native code does not check yet, so a program with a refined parameter is
+refused by name natively (`first_refined_parameter`, shared by native
+lowering and the tier picker), not compiled without the check. Because
+of that, `std:crypto`'s bounds wait for PR-2: declaring them now would
+send every native program that uses `random_token` to the interpreter.
+
+Proof: checker tests cover three things. A constant out of range at an
+agent, a tool and a prompt fails to compile. A constant in range and a
+computed argument compile. A refinement that does not fit its type is
+refused, and a refinement combines with an ownership annotation. An
+interpreter test shows a computed argument stopping the call with the
+message, and the tool never called. A driver test covers the native
+refusal.
+
+
+### Large uploads held on disk U1 and U2: memory bounded by the threshold, not the maximum
+
+Frontend development agreed on 2026-11-27 (review item 7), with one
+condition: the threshold is server storage policy and must never become a
+client-side size limit. So it stays out of the contract, and a test holds
+that. A `disk_over_mb` the server ignored would be a declared choice that
+does not run, so U1 and U2 ship together.
+
+- **Grammar and checker.** `disk_over_mb: N` in `@upload`. It must be below
+  `max_mb`, since a threshold at the maximum would hold nothing on disk.
+  A field's `@upload` refuses it by name, because only a route's direct
+  upload is held on disk so far.
+- **`corvid_runtime::held_upload`.** Each server gets a private directory:
+  `0700` on Unix, owned by the server's user, holding a lock for the
+  server's life. Each held file is `0600` with a random name, and its
+  SHA-256 is computed as it is written. A writer dropped before finishing
+  deletes its file. A finished `HeldUpload` deletes its file when its last
+  reference drops. At start the sweep removes the directories whose lock
+  is free, so a crash leaves nothing for long and two servers sharing a
+  data directory never delete each other's files.
+- **VM.** `Value::HeldUpload` sits in an `Upload`'s `file` field in place of
+  `bytes`. Every reader of an upload's content or digest goes through
+  `corvid_vm::upload`: `bytes()`, `text()`, the trace digest and a
+  connector body. Before, each read the `bytes` field itself.
+- **Server.** The multipart loop buffers up to the threshold, then moves
+  the file to disk and streams the rest there, writing on the blocking
+  pool. A directory that cannot be proven private refuses to start.
+- **Simpler alternatives** are in the proposal's table. On building,
+  `disk_over_mb` read plainly in a realistic route next to `max_mb`, and it
+  stayed.
+- **Narrowed, by refusal.** Windows refuses to start with `disk_over_mb`,
+  because its ACL check is not built. A field's upload refuses it. A
+  connector still reads a held file whole to send it (U3). The roadmap
+  holds all three.
+- **Three tiers.** Backend: memory per request is bounded by the threshold.
+  Frontend: nothing changes on the wire, and the threshold is not
+  published. AI: an assistant sees a file's content only through an
+  action that reads it, so holding it on disk changes nothing it can
+  reach.
+
+Tests: `held_upload.rs` (modes, deletion when finished or abandoned, the
+sweep keeping a running server's directory, a too-open directory made
+private), `uploads_on_disk.rs` (checker, contract), and
+`serve_uploads_on_disk.rs` (a real server on Linux). In that test a 64 MB
+upload under a 16 MB threshold grows peak memory by less than 40 MB. The
+held file is gone after a request, a refused one and a cancelled one. The
+directory is `0700`. `bytes()`, `text()` and the digest agree between
+memory and disk.
+
+### `?` inside a native timed `try`
+
+`?` returns from the agent from inside a timed attempt, past the
+statement that ends its deadline, so it was refused natively. The
+expansion now counts the timed attempts around each point in the agent
+(`Cx::open_deadlines`), and `?`'s return ends that many deadlines first.
+A deadline in a callee is ended by the callee's own `try`, so the count
+is per agent.
+
+With nesting done in the previous slice, `try ... timeout` has no
+refusal of its own left, and `try_refusal_with` folded back into
+`try_refusal`.
+
+Proof: a parity test makes the leftover deadline observable. After a
+`?` returns out of a 50 ms timed attempt, an untimed 100 ms call
+follows, which a deadline left behind would cut off. Both tiers give
+`5 null 100`, and the test fails, `timed out after 50ms`, with the fix
+disabled.
+
+### Nested native timeouts belong to the `try` that set them
+
+On the interpreter an outer `try`'s timeout cancels everything inside
+it, so no inner `try` sees it. The first native timeout slice refused
+nested timed tries, because one deadline stack could not say whose
+deadline fired. Now it can:
+- **The owner:** each deadline records its owner, the stack position of
+  the deadline that sets its time (its own, or a nearer outer one), and
+  a held timeout records the owner of the deadline it met.
+- **Catching:** every `try` reads the deadline depth when it starts. Its
+  tests catch only an outage `corvid_outage_pending_for(depth)` allows:
+  any outage but a timeout whose deadline is owned outside that `try`.
+- **Passing it on:** an outage the `try` may not catch leaves the
+  attempt still held, and a test after the loop passes it outward.
+
+The nesting refusal and its call-graph analysis are removed.
+
+Proof:
+- A parity test runs three nestings: an inner long timeout inside an
+  outer short one (the outer fires), an inner short one inside an outer
+  long one (the inner fires), and an untimed inner `try` inside a timed
+  outer one (the outer catches). Both tiers give `-2 -1 -3`, under the
+  leak detector.
+- A runtime test checks that the owner decides who catches.
+
+Also found: the two outage unit tests shared the process-wide holding
+switch and raced, so one could exit the test process. They now take
+turns.
+
+
+### Verified webhooks W1 to W3: a provider's signed call, checked before the handler
+
+Frontend development agreed on 2026-11-27 (review item 3). A `verified` clause
+that compiled while the server did not check it would be a declared policy
+that does not run, so the three slices ship together.
+
+- **The verifier, strengthened first** (its own commit). The connector
+  runtime's verifier becomes the only one. It had a 5-minute window when
+  none was given, its own constant-time compare over hex text (so uppercase
+  hex failed), and one signature per header (so a key roll broke). It also
+  judged the timestamp before the signature. Every call now states a
+  `ReplayWindow`, every signature is tried, tags are compared as bytes by
+  corvid-crypto, and the signature comes first. It gained Stripe and
+  Standard Webhooks, tested with the recorded requests the Corvid-code test
+  already used.
+- **Grammar.** `verified <scheme>(secret: "<NAME>", within: <duration>)`
+  sits before `->`, where frontend development asked for it. Simpler
+  spellings were considered. `@webhook(stripe, ...)` was rejected because a
+  route reads left to right as what it takes and who may call it. A bare
+  `verified stripe` with defaults was rejected because the window is
+  security policy. A scheme that signs no time says `replays: accepted`,
+  which names the risk the source takes on.
+- **One rule.** `corvid_types::webhook` holds the schemes, their signature
+  headers and the window bounds (30 seconds to 1 hour). The checker
+  (E0718), the contract, OpenAPI and the server's window all read it. The
+  verifier's own scheme list lives in another crate, and
+  `the_checker_and_the_verifier_know_the_same_schemes` holds the two equal.
+- **Checker.** Refuses an unknown scheme, a missing, misplaced or
+  out-of-range window, an empty secret, `requires`, GET or DELETE, and an
+  `Upload` body.
+- **Server.** The secret is read at startup, and a missing or unusable one
+  refuses to start. The signature is checked over the raw body before
+  `requires`, decoding or the handler. A failure answers 401
+  `webhook_signature_invalid` or `webhook_expired`. The trace records
+  `webhook.verified` and `webhook.refused` with route, scheme and delivery
+  id, never the secret or signature.
+- **Decided when building.** A verified route skips body fields its type
+  does not declare. The provider defines its payload and adds fields, so
+  refusing them, as ordinary routes do for the app's own clients, would
+  refuse real Stripe events.
+- **`body Bytes`** on any route is the raw body. The contract and OpenAPI
+  publish it as `application/octet-stream`.
+- **Three tiers.** The backend owns the clause and the check. Frontend
+  development: the contract marks the route, and the generated TypeScript
+  client leaves it out. The dev console and the assistant endpoint list
+  only agents and actions, so they cannot reach a route. AI: no assistant
+  is ever offered a verified route. The events a handler records are
+  ordinary typed state the app's actions already show.
+- **Narrowed, by refusal.** Native code refuses a verified route's handler
+  (`VerifiedRouteNotNative`), because a native library's host would run it
+  unchecked. The roadmap holds native serving.
+
+Tests: `webhook_verify.rs` (recorded Stripe and Standard Webhooks requests,
+every tampered field, key roll, window edges, signature before time),
+`corvid_types::webhook` (bounds and pairing), `verified_webhooks.rs`
+(checker refusals, contract, native refusal), and `serve_webhooks.rs`, which
+runs a real server: a signed delivery runs the handler; a changed body,
+timestamp, header or key is refused; the recorded 2024 request is refused
+as expired; a `Bytes` body arrives intact; the published surfaces mark the
+route without its secret; a missing secret refuses to start.
+
+### `try ... timeout` in native code (TE-3e)
+
+The interpreter bounds each attempt with `tokio::time::timeout`, which
+fires only where the attempt waits. Native code now gets the same rule
+from a deadline:
+- **The deadline:** the expanded `try` loop begins one at the top of
+  each attempt (`IrOutage::DeadlineBegin`, `corvid_deadline_begin`) and
+  ends it on every way out (`DeadlineEnd`).
+- **Where it fires:** `corvid_runtime_call` and the prompt bridge run
+  their call within the remaining time (`outage::within_deadline`). A
+  call past it fails with the new `RuntimeError::TimedOut`, an outage,
+  held like any other.
+- **Nesting:** a nested deadline never extends the outer one.
+
+Found and fixed: a host tool call that is given up on keeps running on
+its blocking thread, which is right, since its work may have side
+effects. But native shutdown then tore the tokio runtime out from under
+it, and the tool's `block_on` panicked inside an `extern "C"` function,
+aborting the program. The runtime now counts host tool calls in flight,
+and shutdown waits for them.
+
+Narrowed, refused by name:
+- **A timed `try` that can nest with another `try`:** its agent called
+  from inside a `try`, a `try` around it in its agent, or a `try` its
+  body reaches through calls. On the interpreter an outer `try`'s timeout
+  belongs to the outer `try`, while one deadline stack cannot yet say
+  whose deadline fired.
+- **A timed body using `?`:** it would leave with its deadline set.
+
+The widening is filed at the front of the TE-3 list.
+
+Simpler alternatives considered:
+- An interrupting timer thread cannot stop compiled code at a safe point.
+- Checking the clock after every statement costs every loop and still
+  cannot stop a waiting call.
+
+Proof:
+- parity tests on both tiers: a 400 ms call cut off at 30 ms, a call in
+  time, a retried timeout (each under the leak detector, the whole run
+  under 1.4 s), an uncaught timeout that stops naming `timed out after
+  30ms`, and the nested refusal;
+- a runtime test of the deadline stack;
+- tier picker tests for native timeouts and the `?` refusal.
+
+
+### Native `try` catches outages in `approve` arguments
+
+An `approve`'s arguments are evaluated before the approval is asked, and
+a destructured value before its parts are bound. So the expansion pass,
+the outage plan and the lifter now treat both as ordinary operands, and
+a failing call there is hoisted and tested like any other. An outage in
+an `approve` argument unwinds before anyone is asked, on both tiers,
+which a parity test shows. `parallel` stays refused: hoisting its arms
+would run them one after another.
+
+### User credentials C2: keep the person's provider token
+
+Frontend development cleared the grammar on 2026-11-27 (review item 4).
+
+- **Grammar.** `provider github:` opens a block holding
+  `keep_token: scopes("repo", ...)`. A one-line spelling
+  (`provider github keep_token scopes("repo")`) was considered. The block
+  won because a provider will take more items (C3's refresh policy), and a
+  block reads as a list of settings rather than one long line.
+  `grammar.md` has the `provider_item` production and its drift evidence.
+- **Checker.** `by.token("<provider>")` on a `Caller` is
+  `Option<Secret>`. The provider must be a string literal naming a
+  provider declared with `keep_token:`, otherwise E0717 names the item to
+  add. A computed name is refused, so a typo is caught at compile time.
+- **Contract.** Each provider lists `kept_token_scopes`, so a sign-in
+  screen can say what it asks for.
+- **Sign-in.** The callback adds the kept scopes to the provider's own,
+  then keeps the access token with its `expires_in`, keyed by person and
+  provider, in `corvid_runtime::caller_tokens::CallerTokens`, which
+  `corvid serve` hands to the runtime. A test signs in as one person and
+  checks that another person reads `None`.
+- **Replay, decided when building.** `by.token` is not pure, because it
+  reads a credential a replay does not have. Each read is recorded as a
+  `caller:token` tool call whose result is only `{"present": bool}`. A
+  replay serves a placeholder `Secret` when one was present. The run takes
+  the same branches, and the calls that would use the token are
+  themselves served from the trace.
+- **Narrowed, by refusal.** The token is held in memory only. A restart or
+  another instance sees `None`, which the program already handles. The
+  roadmap holds C3 for encrypted storage and refresh. Native code refuses
+  `by.token` by name, and C4 holds the widening.
+- **Three tiers.** The backend keeps the token and the compiler knows
+  which providers keep one. The contract tells the frontend which scopes
+  sign-in asks for. An assistant reaches the token only through an action
+  offered with `assistants:`, never the value, and each read is in the
+  trace.
+
+Tests: `crates/corvid-driver/tests/user_credentials.rs` (contract scopes,
+E0717 for an unkept or computed provider, the interpreter reading the
+person's own token), the sign-in callback test, and two `caller_tokens`
+unit tests.
+
+### Native `try` catches outages inside `match` guards
+
+A guard that can fail is now lifted into an agent returning `Bool`, as
+an arm is, and its call is checked after the `match`. The catch was
+that an outage leaves the guard `false`, and the `match` would go on to
+try later arms, whose guards and bodies could call tools, before the
+test saw it.
+
+So the expansion guards every arm after the first failing guard with
+`not <outage pending>`, joined with `and` to any guard it had, and adds a
+last arm `_ -> <unwind value>`. Once a guard fails, no later guard or
+body runs; the last arm yields zero bits, and the test after the `match`
+unwinds. That is the interpreter's behavior: there, the guard's error
+leaves the `match` at once.
+
+Native `match` lowering now accepts, as operands:
+- `and` and `or` on `Bool`;
+- the pending test;
+- the unwind value.
+
+Proof: a parity test under the leak detector, where a later arm would
+call a tool and return 9 if the `match` went on, gives the fallback on
+both tiers. `outage_expansion.rs` checks the lifted guard, its `Bool`
+return, and the arm shape (failing guard, guarded `_`, unwind arm). The
+tier picker test now expects a `try` over a failing guard to run
+natively.
+
+### A Rust tool can take a secret as a `Secret`
+
+The last copy of a secret's text was the argument a tool's
+implementation received: a plain `String`, the tool's own. A `#[tool]`
+whose parameter is `corvid_runtime::corvid_crypto::Secret`, which the
+runtime now re-exports, receives the revealed text as a `Secret`. The
+macro takes the JSON string out of the call's argument array and moves
+it into `Secret::from_text`, so no copy is made, and the `Secret` wipes
+on drop. Every other argument is also taken out of the array instead of
+cloned.
+
+Proof: a driver test runs `secret_length(random_token(16))` with the
+test tools library's `secret_length(key: Secret)`. Both tiers give 22.
+
+The parity crypto module's header still said native code has no
+`Secret`; it now says what native code does.
+
+### Native code's revealed secret text is wiped
+
+To hand a tool a secret, compiled code encodes the argument's revealed
+form as JSON in a Corvid string, passes it to `corvid_runtime_call`, and
+releases it after the call. The freed string still held the text. The
+runtime now zeroes each revealed string once it has parsed it, through
+`CorvidString::wipe_if_sole_owner`. That writes only when the caller
+holds the string's one reference and it is not immortal:
+- a shared string is still being read;
+- a literal may sit in read-only memory.
+
+The revealed text is built fresh for each call, so it is always the
+sole reference.
+
+Proof: a runtime test shows a sole string zeroed, a retained one and an
+immortal one left as they were. Native `hash_password`, which reveals
+its password through this path, still verifies against the hash on
+both tiers.
+
+
+### B11-1 to B11-3: an assistant acts for its person, within their authority
+
+Frontend development approved the grammar on 2026-11-27 (review item 2).
+Under the no-hidden-defaults law, a declared policy value must be
+executable completely. A `delegation:` cap with no way to make a grant,
+or a grant whose token nothing accepts, would each be declared but
+unusable, so the three slices ship together.
+
+**B11-1.**
+- `delegation: up_to <duration literal>` in the identity block, checked
+  by `corvid_types::delegation::cap_seconds`, the one rule the checker,
+  the contract (`delegation_up_to_secs`) and the grant routes share.
+- `assistants: allow "..."`, which runs an assistant's call at once inside
+  the person's session, with the action's `requires` checked fresh. An
+  `approve` inside still waits for its reviewer.
+- The grammar reference is updated, and its drift test holds.
+
+**B11-2b.** `POST/GET/DELETE /__delegations`, served only when the cap is
+declared. A grant is refused when it lasts beyond the cap, names an action
+not offered, `allow`s one offered with `confirm` only, or names one the
+person may not call. The token is shown once. Grants are traced as
+`delegation` events.
+
+**B11-3.** `Authorization: Bearer` on `/mcp` and `/actions/<name>`:
+- **One authorization step.** `enforce_route_policy` split into resolving
+  the caller and `authorize_actor`, so a session and a grant are
+  authorized by one step, roles read fresh.
+- **The three-way check.** A call must be named by the grant, offered by
+  the source, and within the person's current authority.
+- **Modes.** A call runs without confirmation only where both the grant
+  and the line say `allow`. A narrower mode asks the person on `/mcp` and
+  answers `403 confirmation_required` on `/actions/<name>`.
+- **Traces.** Each call carries the grant's id and label.
+- **Revocation.** A revoked grant answers `401` at once.
+
+Found and fixed:
+- **"30 days" cannot be written.** The proposal's top bound cannot be
+  expressed: a duration counts exact time, and `days` is refused because a
+  day is 23, 24 or 25 hours in a time zone. The cap's top is `720 hours`,
+  and the proposal says why.
+- **The defining advantage had no invention entry.** Shared typed actions
+  had shipped across B10 without a README row, a catalog entry, a
+  proof-matrix row or a tour. Added: `corvid tour --topic
+  shared-actions`, the catalog entry and both rows.
+
+Filed:
+- **B11-4.** A confirmation proposed through a grant still waits after the
+  grant is revoked. The person confirms it, so nothing runs without them,
+  but nothing should be left pending.
+- **Two duration spellings.** The session block's `lifetime: 8h` is a
+  second spelling of a duration, beside the language's `8 hours`.
+
+### Secrets' copies are wiped at the runtime's boundaries
+
+A `Secret` wiped its own bytes, but the copies of its text the runtime
+made on the way did not. Each now is:
+- **`secret(name)`:** the interpreter's `Secret` takes the text's own
+  buffer through the new `Secret::from_text`, with no copy, and native
+  decoding wipes the answer JSON.
+- **Revealed tool arguments:** `RevealedToolArguments` wipes its texts
+  and its revealed JSON on drop.
+- **Host tools:** the serialized arguments and their C copy are wiped
+  after the call.
+- **`hash_password`:** the password is wiped after hashing.
+- **The trace:** a result's text in the trace copy is wiped before
+  `<redacted>` replaces it.
+
+The wiping is `corvid_crypto::wipe_text` and `wipe_bytes`, zeroize's,
+next to `Secret`, and `corvid_runtime::wipe_json` for JSON values.
+
+Found and fixed:
+- `SecretRead` derived `Debug`, so `{:?}` printed an environment secret
+  in full; it now prints `<secret>`.
+- The cryptography reference's status line and its "Not yet" section
+  still said native code could not pass a secret to a tool of its own,
+  which it has since B2b.
+
+Two copies remain, filed:
+- the arguments a Rust tool closure owns;
+- the text native code encodes to reveal a secret to a tool.
+
+Proof:
+- `from_text` takes the buffer, checked by pointer;
+- the wiping helpers empty text and bytes;
+- `wipe_json` leaves no secret in nested strings or keys;
+- `SecretRead`'s debug output names the variable but not the value;
+- the secret suites still pass on both tiers.
+
+### A Rust `#[tool]` can fail
+
+The `#[tool]` macro accepted only an `async fn` returning `T`, so a tool
+written in Rust had no way to report that its service was down. Tools
+reach the runtime through a JSON entry point with no error channel.
+
+Now a tool can fail:
+- **A Rust tool** whose `async fn` returns `Result<T, E: Display>`
+  reports `Err` through a thread-local slot
+  (`catalog_c_api::report_tool_failure`) and returns no answer. The
+  entry point runs on the calling thread, so the report pairs with its
+  call.
+- **A C host tool** can report a failure the same way with
+  `corvid_tool_failed(message)`.
+
+`call_registered_host_tool` reads an answer or a reported failure, and
+gives:
+- `ToolFailed`, an outage, for a reported failure, a missing answer, or
+  an answer that is not JSON;
+- `UnknownTool` for a tool that is not registered.
+
+Found and fixed: `corvid serve --with-tools-cdylib` had its own copy of
+that reading, which called a missing answer `UnknownTool`, not an outage,
+while the runtime called it `ToolFailed`. Both now call the one function.
+A misplaced doc comment in `tool_bridge.rs` is also fixed.
+
+Proof:
+- a runtime test with C-style callbacks: a reported failure, a silent
+  null, a report that does not leak into the next call, and an
+  unregistered tool;
+- a parity test where the test tools library's `lookup_or_fail` returns
+  `Err` and `Ok` under `try ... else` on both tiers, under the leak
+  detector.
+
+
+### B10-2b-5: forms and buttons that call actions
+
+Frontend development approved the form binding on 2026-11-27 (review item
+1), with notes I followed: reserve the hidden field's name, fail closed
+without a token, and switch straight to `button_for`.
+
+**The checker.** `form_for(move_card, initial, label)` resolves the named
+action and checks `initial` against its input through
+`action_input::whole_input_type`, the rule the contract and `corvid
+serve` use. `button_for(action, value, label)` takes the action's one
+input record or its one input of a form type. Each says what to use
+instead when the action does not fit: an action with several parameters
+needs `form_for`, and `form_for` points one-value actions to `button_for`.
+
+**The forms.** Both render a form for `POST /actions/<name>` with
+`data-corvid-action`, for the page script, and the reserved `corvid_csrf`
+field (`action_input::CSRF_FORM_FIELD`). An action input with that name is
+`E0716`, whether a parameter or a field of the input record.
+
+**The server.**
+- **CSRF.** A form without the `X-CSRF-Token` header has its
+  `corvid_csrf` field copied into that header, so the one double-submit
+  check reads it, and the field is dropped from the input. An empty field
+  leaves the header absent and the post is refused.
+- **A page back.** A form asking for `text/html` gets `303` to its
+  `Referer`, as a path only, when that page has the server's own origin,
+  and to `/` otherwise. A refusal or failure gets a page naming it, with
+  its status and a link back. A queued approval gets a page with the id.
+
+**The origin rule.** The live endpoint's own-origin rule moves to
+`serve_cmd/own_origin.rs` in a refactor commit first, and the redirect uses
+it rather than a second parser.
+
+**`ui.button`.** `ui.button(label, action, value)` was only ever proposed,
+so there was nothing to migrate or refuse.
+
+Found and fixed:
+- **The form field rule had drifted from the server's.** `check_form_record`
+  accepted only String, Int, Float and Bool, while `corvid serve` decodes a
+  type of plain variants too. The proposal's own example, `MoveCard` with
+  `to: Column`, could not be a form. Forms now decide by
+  `text_parameters::query_field_shape` and draw plain variants as a choice.
+  I fixed it in the feature commit, not its own, because the feature's
+  example needs it and the two touch the same two functions.
+- **Form initial-value mismatches name records.** They read "expected
+  `MoveCard`, got `Moved`", not "expected `struct`, got `struct`".
+
+Filed:
+- **Form controls for the other types the server reads** (`Decimal` and
+  the time types, `Option`, `List`). They are refused by name until then.
+- **Record names in every checker diagnostic.** The "`struct`" wording is
+  checker-wide.
+
+### Native `try` catches outages inside `match` arms
+
+The IR has no statement form inside a `match` arm, so a failing call
+there could not be followed by its test, and a `try` that could reach
+one ran on the interpreter. Now:
+- **An arm whose whole body is a failing call** (with arguments that
+  cannot fail) is marked checked, and the expansion hoists the whole
+  `match` with a test after it. Nothing in the arm reads the zero bits
+  an outage leaves, because the call is all the arm does.
+- **An arm that does more around a failing call** is lifted first
+  (`outage_lift.rs`). Its body becomes a synthesized agent whose
+  parameters are the locals the body reads, pattern bindings and
+  captured locals alike. The arm becomes one call to it. The lifted
+  agent unwinds by its own returns, so the ownership pass releases what
+  it holds exactly as in any agent.
+
+Native lowering and the tier picker both lift before asking the outage
+plan, so they judge the same program.
+
+Guards are not lifted. An outage in a guard would read as `false`, and
+the `match` would try later arms before the test, so a `try` that can
+reach one stays on the interpreter, refused by name. Lambdas, `parallel`
+and `approve` stay refused for the same lack of a statement form.
+
+Simpler alternatives considered:
+- Branching to an unwind block from inside the arm's machine code skips
+  the drops the ownership pass placed later in the function.
+- Rewriting the arm to statements needs a statement-level `match`,
+  which the IR does not have.
+
+Lifting reuses the one path that already unwinds exactly.
+
+Found and strengthened: the binding rule for patterns had a weaker copy
+in `result_match::pattern_binds` that missed `At` and `Record` patterns.
+`IrPattern::bound_locals` is now the one rule; the copy is replaced in
+the next commit.
+
+Proof:
+- a parity test under the leak detector: a lone-call arm, a lifted arm
+  and the arm that does not fail;
+- `outage_expansion.rs` checks the lifting (one parameter, the binding),
+  the checked arm and the guard refusal;
+- the tier picker test names the agent whose guard blocks a `try`.
+
+### Native prompts report outages (TE-3c)
+
+`corvid_prompt_call_typed` now holds an outage instead of exiting, when
+the program can catch one:
+- a model call that fails with an outage;
+- a reply that still does not fit its type after the repair attempts,
+  which is an unusable reply.
+
+The native model call returned its error as text, which dropped the kind
+the outage rule needs. It now returns the `RuntimeError`. On the outage
+path, compiled code skips the strict citation check and the grounded
+attestation, which would otherwise read the zero bits of a reply that
+never arrived. The outage plan treats a prompt as a call that can fail
+instead of a reason to refuse, so a `try` over a prompt now runs
+natively.
+
+Proof: a parity test, under the leak detector, where the mock model
+answers text for an `Int` prompt, called inside an agent and directly;
+both tiers give 20. The tier picker test now expects a `try` over a
+prompt to run natively, and a new one names the agent whose `match` arm
+blocks it.
+
+
+### Dependency scanning reads GitHub's advisories too
+
+Five Dependabot alerts passed `cargo audit --deny warnings`, because each
+advisory was GitHub-only (GHSA) and `cargo audit` reads RustSec alone. The
+audit workflow now also runs an OSV scan, which reads both:
+- **The tool.** osv-scanner v2.7.1, a pinned release whose SHA-256 is
+  checked against Google's published `osv-scanner_SHA256SUMS`. The owner
+  approved trying the downloaded binary locally first.
+- **What it scans.** `Cargo.lock` and every tracked npm lockfile, daily and
+  on every push. It fails on any finding not accepted.
+- **Accepted findings.** `osv-scanner.toml` lists the same four
+  unmaintained notices as `.cargo/audit.toml`. Two lists can drift, so a
+  step compares the IDs and fails if they differ.
+- **Checked both ways locally.** The scan passes as committed and exits 1
+  with an accepted entry removed. The list check catches an ID removed
+  from one file.
+
+Its first local run already earned it: `block-buffer` 0.12.0
+(GHSA-qwgh-2vcv-g2f7, out-of-bounds access after a caught panic), which
+neither Dependabot nor `cargo audit` reported, is now 0.12.1.
+
+Fixed today, as the scan's starting point:
+- `jsonwebtoken` 12, with claims checked by type;
+- `tar` 0.4.46;
+- `block-buffer` 0.12.1;
+- `opentelemetry` 0.33.1.
+
+OSV now reports only the four accepted notices.
+
+### A caught native outage replays to the same fallback (TE-3d)
+
+There are two tests in `replay_native.rs`:
+- A compiled run that caught an outage is replayed, with the same
+  output and the same normalized trace.
+- An interpreter run whose tool call failed is replayed by the compiled
+  binary. The tool succeeds when that binary runs live (it prints
+  `hi a`), so only the recorded failure, served from the trace, can send
+  the replay to `fallback`, and it does.
+
+No code changed: the runtime's replay returns the recorded failure with
+its `outage` flag, and `corvid_runtime_call` holds it like a live one.
+
+### Native code catches outages: `try ... else` compiled (TE-3a, TE-3b)
+
+Native code could not catch a failure, because every runtime entry point
+that met one printed it and exited. Now `corvid_runtime_call`, which
+carries every native tool and connector call, classifies the error with
+`RuntimeError::is_outage`, the interpreter's rule. When the program has a
+`try` that catches natively, it holds an outage in a pending slot and
+returns zero bits; otherwise it stops as before. So a program with no
+such `try` behaves exactly as it did.
+
+An outage travels as ordinary control flow. The pass that already
+rewrites `?` into statements before ownership analysis
+(`dup_drop/propagation.rs`) now also hoists each call that can fail into
+its own statement, wrapped in `IrOutage::Checked`, followed by a test of
+the slot:
+- outside a `try`, the test returns from the agent with zero bits;
+- inside one, it retries or breaks out to the fallback.
+
+Because the test is a real `return`, `continue` or `break`, the dup/drop
+pass places every release on that path, as it does for `?`. The leak
+detector shows none, including for operands evaluated before the failing
+call. `try X on error retry N ... else Y` becomes a loop that follows the
+interpreter's rule: an outage, an `Err` and a `None` each earn another
+attempt, and a final `Err` or `None` stands. The generated entry point
+stops on an outage nothing caught, with the failing call's message,
+before printing a result.
+
+`outage_plan.rs` decides which agents can fail (those that can reach a
+tool call), and which `try` forms native code catches exactly. A `try`
+that can reach a prompt is refused by name, because prompts still exit
+(TE-3c). So is one that can reach a failing call inside a `match` arm, a
+guard, a lambda, or a `parallel` or `approve` statement, where the IR has
+no statement form to unwind through; such a call is checked by stopping,
+as before. Native lowering and the tier picker both ask the plan, which
+replaced the tier picker's blanket refusal of `try ... else`. A test holds
+the expansion and the plan together.
+
+Alternatives considered:
+- `longjmp` to the `try`: refused, because it skips the drops of every
+  frame in between, and the collector can never free what it leaks.
+- A status return on every native function: refused, because it changes
+  every signature and the C ABI for code that cannot fail.
+- Catching only calls written directly inside the `try`: refused,
+  because `try helper() else ...` is the common case.
+
+Found and strengthened:
+- The errors chapter of the book never described `try ... else`, and
+  still said `retry` needs a `Result` or `Option` body. Both are fixed,
+  with a compiled example.
+- A grounded tool answer was attested even when the call failed; the
+  outage path now skips the attestation of zero bits.
+
+Filed:
+- Rust `#[tool]`s cannot return an error. The tests had to provoke an
+  outage with an answer that does not decode.
+- Widening the narrowed positions above.
+- Corrupted text in nine native-backend files, fixed in the next commit.
+
+Proof: six parity tests in `parity/outages.rs` cover:
+- an outage two calls deep;
+- operands, a nested `try` and a fallback that calls a tool;
+- a body that cannot fail;
+- a grounded answer;
+- an uncaught outage, which stops with the call named;
+- the refusal of a `try` over a `match` arm.
+
+`outage_expansion.rs` checks that the pass and the plan agree, and
+`native_try_else.rs` covers the tier picker.
+
+
+### Sign-in tokens: jsonwebtoken 12, and claims checked by type
+
+GitHub's Dependabot reported five moderate alerts on main that `cargo
+audit --deny warnings` passed. Codex confirmed they are all Rust:
+- `jsonwebtoken` 9.3.1: GHSA-h395-gr6q-cpjc, where a claim of the wrong
+  type could pass validation. This is on the sign-in token path.
+- `opentelemetry_sdk` 0.27.1: GHSA-w9wp-h8wv-79jx, unbounded memory on an
+  inbound baggage header.
+- `tar` 0.4.45: GHSA-3pv8-6f4r-ffg2, a PAX header desync.
+
+Each advisory exists only in GitHub's database, and `cargo audit` reads
+RustSec's alone. So the strict audit I built on 2026-11-27 was green while
+these stood. I had also guessed the alerts were npm; they were not.
+
+This commit fixes the JWT one:
+- **The upgrade.** `jsonwebtoken` 12.0.0, on the pure-Rust backend
+  (`rust_crypto`), which also moves `rsa` to 0.10. It needs no C
+  toolchain, unlike `aws-lc-rs`.
+- **Claims checked by type.** The verifier no longer trusts the library
+  for the claims it relies on:
+  - `exp` is required;
+  - `exp`, `nbf` and `iat` must be numbers of seconds;
+  - `iss` must equal the contract's issuer;
+  - `aud` must be the contract's audience, or a list containing it.
+  Our own re-check had the same hole as the advisory: it skipped a token
+  whose `exp` was not a number (`exp_ms > 0 && ...`), and it never checked
+  `nbf`.
+- **Fractional times.** I first refused fractional times, then checked
+  RFC 7519: a NumericDate may be fractional, so a fractional `exp` is a
+  time. A string, a negative or any other type is refused by name.
+- **Real tokens in the tests.** The tests sign real Ed25519 tokens, so
+  each passes the signature, key and algorithm checks and fails only on
+  the claim it is about. No earlier verifier test reached the signature
+  check.
+
+Filed:
+- `tar` and `opentelemetry_sdk` as sub-items of Codex's alert item.
+- An OSV scan, which reads GHSA and RustSec, for the audit workflow.
+
+### `Decimal` arithmetic computes in 128 bits
+
+The roadmap item for a compact native `Decimal` asked to measure first.
+Profiling showed the cost was not the native text form. It was in
+`corvid_decimal` itself, shared by both tiers. `Decimal::parse` collected
+the text into a `Vec<char>` and two `String`s and read the digits as a
+`BigInt`. `+`, `-`, `%` and comparison rescaled both operands as `BigInt`s,
+and `*`, rounding and division also went through arbitrary precision.
+That happened on every call, though a coefficient is at most 38 digits
+and always fits an `i128`.
+
+Every operation now computes in `i128` when every intermediate fits,
+which is nearly always. It falls back to the arbitrary-precision code,
+unchanged, when a rescale or product would overflow, or when a product
+needs more than 28 fractional digits. Parsing reads the ASCII bytes
+straight into an `i128`; the existing length checks already guarantee
+the digits fit. Error positions are unchanged, because everything before
+the first refused byte is ASCII. Formatting writes into a 41-byte stack
+buffer (`Decimal::canonical_text`), which `Display` and the native bridge
+both use, so there is still one formatter.
+
+Measured (600 000 decimal operations, `total = total + price * 1.08`):
+- parse: 288 ns before, 12 ns after
+- `+`: 190 ns before, 5 ns after
+- `*`: 74 ns before, 3 ns after
+- the whole loop: 0.46 s before, 0.06 s after natively, and 0.46 s before, 0.07 s after on the interpreter
+
+Proof that nothing changed: tests compare each fast path with the
+arbitrary-precision computation it replaces. They cover `+ - * %`,
+comparison, every rounding mode and division at scales 0 to 28, with
+coefficients up to the 38-digit limit, both signs and zero divisors.
+Another test checks the stack formatter against the old text at every
+scale, and parse tests cover non-ASCII text and the widest accepted
+values.
+
+The compact native form stays on the roadmap with the new numbers. The
+rest of the cost is one parse, one format and one allocation per
+operation, so it would save perhaps 0.05 µs per operation.
+
+
 ### Native compilation of route parameters
 
 A fixed route still has an empty path argument. Native compilation used to reject this argument before reaching the ABI verifier in every reference app. Each distinct ordered list of path or caller fields now uses one ordinary native record layout, including field access and ownership. This keeps the HTTP server on its existing execution path.
 
-Weekly journal. Non-negotiable. Every entry is one commit.
+### Lineage from real runs L1b: which agent did what
+
+A run's tree now nests each step under the agent call that made it:
+
+```
+- agent main [ok]
+  - agent shelve [ok]
+    - db Shelf.insert [ok] waited=0.025ms ran=0.241ms
+  - agent shelve [ok]
+    - db Shelf.insert [ok] ...
+  - db Shelf.get [ok] ...
+```
+
+How it works, in `agent_frames.rs`:
+- **Lazy frames.** An agent call (the interpreter's `IrCallKind::Agent`
+  site) is a frame in a tokio task-local that writes nothing on entry.
+  `Tracer::emit` writes `AgentStarted` for every pending frame, outermost
+  first, before the first traced event inside it. Leaving writes
+  `AgentFinished` (with `ok`) only if the start was written.
+- **No cost for helpers.** In Corvid every function is an `agent`, so a
+  helper that records nothing must not appear. It costs a push and a pop,
+  and nothing when tracing is off.
+- **Parallel arms.** `Tracer::buffered` writes pending starts before
+  handing an arm its buffer, so no arm's buffer holds an ancestor's start,
+  which would otherwise be flushed after earlier arms' steps.
+- **Replay** skips both events through `is_dispatch_metadata`.
+
+Rejected:
+- **Recording every call** buries the steps under helpers.
+- **A static check** of whether an agent reaches a traced step would be a
+  second list of traced steps to keep in step with the runtime. The check
+  in `emit` needs no list.
+
+Narrowed, and scheduled as L1b-native: compiled native code keeps no
+frames yet, so a native run's steps sit directly under it. The guide says
+so.
+
+### Npm dependency advisories
+
+The shared dependency workflow now checks every tracked npm lockfile and includes development dependencies. New lockfiles join the check automatically. Each package reports its own result, and the job fails on a high or critical finding or an audit error. All five current lockfiles reported zero advisories on 2026-11-27. The five open GitHub alerts on that date cover three Rust crates. The [backend dependency tracker](docs/backend-ai-roadmap.md) records the affected versions and upgrades.
 
 ### F18 checkout and sketchbook boundaries
 
@@ -58,6 +1613,7 @@ passes through.
 ### F08 route stream integration
 
 The GET item loop and generated route call had competing implementations of `routeStream`, which prevented the SDK from compiling. Both call forms now read the existing server protocol through one decoder. The orders check exercises partial delivery followed by truncation, a failed frame or malformed JSON.
+
 
 ### Lineage from real runs L1d: a streamed call's usage counts
 

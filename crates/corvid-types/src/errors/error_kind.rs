@@ -298,6 +298,13 @@ pub enum TypeErrorKind {
     /// An action reads its caller (a `Caller` parameter) but requires no
     /// sign-in, so no caller is ever verified.
     ActionCallerWithoutSignIn { action: String, param: String },
+    /// An action input named `corvid_csrf`, the hidden field that carries
+    /// a form's CSRF token (B10-2b-5): the two would collide in a form.
+    ActionInputReservedName { action: String, name: String },
+    /// `by.token("...")` names a provider the identity block does not
+    /// declare with `keep_token: scopes(...)` (user credentials C2), or does
+    /// not name it with a string literal.
+    TokenNotKept { provider: String },
     /// A `Caller` where a request, a client or a model supplies the value.
     ActorFromInput { place: String, at: String },
     /// A route's `query` record with a field the server cannot read
@@ -388,6 +395,14 @@ pub enum TypeErrorKind {
         agent: String,
         dimension: String,
         message: String,
+    },
+
+    /// `@budget` on an agent whose worst case has no bound: a loop, a
+    /// lambda, recursion or a callee nothing bounds. The budget promises
+    /// the worst case is at most the limit, which cannot be shown.
+    BudgetUnbounded {
+        agent: String,
+        reason: String,
     },
 
     /// `assert <expr>` inside an eval must typecheck to Bool.
@@ -484,6 +499,12 @@ pub enum TypeErrorKind {
         argument_index: usize,
         arg_type: String,
     },
+    /// A parameter refinement whose form does not fit the parameter's
+    /// type, or whose bounds are inverted.
+    ParamRefinementInvalid { callable: String, param: String, message: String },
+    /// A constant argument outside its parameter's refinement:
+    /// `random_token(8)` where `bytes: Int where between(16, 1024)`.
+    ArgumentOutOfRange { callable: String, param: String, refinement: String, value: String },
     /// Slice 50j — a field refinement whose form does not fit the
     /// field's type (or whose bounds are inverted).
     RefinementInvalid {
@@ -564,6 +585,16 @@ pub enum TypeErrorKind {
     /// A route declared with `HEAD` or `OPTIONS`, which the server
     /// answers itself (B05: the methods exist for connector operations).
     RouteMethodAnsweredByServer { server: String, method: String, path: String },
+
+    /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
+    /// that cannot be served: an unknown scheme, a missing or misplaced
+    /// replay window, a window outside 30 seconds to 1 hour, or a route
+    /// shape a provider's signed call cannot take.
+    WebhookVerificationInvalid { path: String, problem: String },
+
+    /// A served program's `traces:` declaration (lineage L3) is missing,
+    /// declared twice, or asks for recording not built yet.
+    TracesPolicyInvalid { problem: String },
 
     /// A connector `Response` outside the program that made the call.
     ResponseOutsideCaller { place: String },
@@ -757,6 +788,8 @@ impl TypeErrorKind {
             Self::ActionPathTaken { .. } => "E0711",
             Self::AssistantsWithoutIdentity { .. } => "E0712",
             Self::ActionCallerWithoutSignIn { .. } => "E0713",
+            Self::ActionInputReservedName { .. } => "E0716",
+            Self::TokenNotKept { .. } => "E0717",
             Self::ActorFromInput { .. } => "E0226",
             Self::RouteQueryFieldType { .. } => "E0725",
             Self::TryElseFallbackType { .. } => "E0227",
@@ -773,6 +806,7 @@ impl TypeErrorKind {
             Self::UnapprovedHighTrustCall { .. } => "E0109",
             Self::ApprovalReachabilityViolation { .. } => "E0110",
             Self::EffectConstraintViolation { .. } => "E0250",
+            Self::BudgetUnbounded { .. } => "E0251",
             Self::AssertNotBool { .. } => "E0230",
             Self::EvalUnknownTool { .. } => "E0906",
             Self::EvalUnknownApproval { .. } => "E0111",
@@ -786,6 +820,8 @@ impl TypeErrorKind {
             Self::InvalidCustomDimension { .. } => "E0232",
             Self::TaintedDangerousArgument { .. } => "E0115",
             Self::RefinementInvalid { .. } => "E0404",
+            Self::ParamRefinementInvalid { .. } => "E0403",
+            Self::ArgumentOutOfRange { .. } => "E0406",
             Self::DurationLiteralInvalid { .. } => "E0515",
             Self::FloatLiteralInexact { .. } => "E0516",
             Self::UnknownMethod { .. } => "E0240",
@@ -810,6 +846,8 @@ impl TypeErrorKind {
             Self::DuplicateServerRoute { .. } => "E0720",
             Self::GetRouteBody { .. } => "E0721",
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
+            Self::WebhookVerificationInvalid { .. } => "E0718",
+            Self::TracesPolicyInvalid { .. } => "E0723",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
             Self::RolloutPercentOutOfRange { .. } => "E0233",
@@ -837,6 +875,12 @@ impl TypeErrorKind {
             }
             Self::RefinementOutOfRange { type_name, field, refinement, value } => {
                 format!("`{type_name}.{field}` must be {refinement}, but this value is {value}")
+            }
+            Self::ParamRefinementInvalid { callable, param, message } => {
+                format!("parameter `{param}` of `{callable}`: {message}")
+            }
+            Self::ArgumentOutOfRange { callable, param, refinement, value } => {
+                format!("`{param}` is {value}, outside `{refinement}`, in this call to `{callable}`")
             }
             Self::ImpossibleConflictCase { case, possible } => {
                 format!("this conflict is never `{case}`: it can only be {possible}")
@@ -932,7 +976,7 @@ impl TypeErrorKind {
                 format!("{boundary} cannot hold a `Secret`{at}: a secret's text never leaves the program")
             }
             Self::SecretTableColumn { column, at } => {
-                format!("table column `{column}` cannot hold a `Secret`{at}: a stored secret could be read back and shown")
+                format!("table column `{column}` cannot hold a `Secret`{at}: a secret is stored only sealed, in a `Secret` or `Option<Secret>` column of a database that declares `encryption: key(secret(\"NAME\"))`")
             }
             Self::ReservedTypeName { name } => {
                 format!("`{name}` is a built-in type, so a program cannot declare its own `{name}`")
@@ -1072,6 +1116,12 @@ impl TypeErrorKind {
             Self::AssistantsWithoutIdentity { action } => format!(
                 "action `{action}` is offered to assistants, but no one can sign in to confirm an assistant's call"
             ),
+            Self::TokenNotKept { provider } => format!(
+                "`by.token({provider})` reads a token sign-in never keeps: no provider `{provider}` is declared with `keep_token:`"
+            ),
+            Self::ActionInputReservedName { action, name } => format!(
+                "action `{action}` has an input named `{name}`, the field a form for an action carries its CSRF token in"
+            ),
             Self::ActionCallerWithoutSignIn { action, param } => format!(
                 "action `{action}` reads its caller as `{param}`, but `requires anyone` verifies no caller"
             ),
@@ -1136,6 +1186,9 @@ impl TypeErrorKind {
             }
             Self::EffectConstraintViolation { agent, message, .. } => {
                 format!("effect constraint violated in agent `{agent}`: {message}")
+            }
+            Self::BudgetUnbounded { agent, reason } => {
+                format!("`@budget` cannot hold for `{agent}`: its worst case has no bound ({reason})")
             }
             Self::AssertNotBool { got } => {
                 format!("eval assertions must be `Bool`, got `{got}`")
@@ -1290,6 +1343,10 @@ impl TypeErrorKind {
             Self::ResponseOutsideCaller { place } => {
                 format!("{place} cannot hold a `Response`")
             }
+            Self::WebhookVerificationInvalid { path, problem } => {
+                format!("verified route `{path}`: {problem}")
+            }
+            Self::TracesPolicyInvalid { problem } => problem.clone(),
             Self::RouteMethodAnsweredByServer { server, method, path } => {
                 format!("route `{method} {path}` in server `{server}` declares a method the server answers itself")
             }
@@ -1421,6 +1478,12 @@ impl TypeErrorKind {
             Self::RefinementOutOfRange { .. } => Some(
                 "use a value the refinement admits; every value of a refined field holds its refinement, however it is built".into(),
             ),
+            Self::ParamRefinementInvalid { .. } => Some(
+                "use `between(min, max)` on an `Int` parameter and `len_between(min, max)` on a `String` one, with min no greater than max".into(),
+            ),
+            Self::ArgumentOutOfRange { .. } => Some(
+                "pass a value the parameter's refinement admits; a computed value outside it stops the call when it starts".into(),
+            ),
             Self::ImpossibleConflictCase { .. } => Some(
                 "remove the arm: each table write returns only the conflicts it can produce".into(),
             ),
@@ -1470,7 +1533,7 @@ impl TypeErrorKind {
             Self::SecretAtBoundary { hint, .. } => Some(hint.clone()),
             Self::ReservedTypeName { name } => Some(format!("give your type another name, such as `{name}Value`")),
             Self::SecretTableColumn { .. } => Some(
-                "never store a secret's text. To check a value later, store its hash, `hash_password(value, owasp_2023())` from std/crypto, in a `String` column and check it with `value.verify_password(hash)`; to use the value again it needs an encrypted column, which is not built yet (tracked in B09)".into(),
+                "to use the value again, give the table's database a data key, `encryption: key(secret(\"BILLING_DATA_KEY\"))`, and declare the column `Secret`; it is stored sealed to its row. To only check a value later, store its hash, `hash_password(value, owasp_2023())` from std/crypto, in a `String` column and check it with `value.verify_password(hash)`".into(),
             ),
             Self::SecretShownToPerson { .. } => Some(
                 "read secrets from the environment with `secret(name)` from std/secrets; never ask a person to type one or show them one".into(),
@@ -1631,6 +1694,10 @@ impl TypeErrorKind {
             Self::EffectConstraintViolation { dimension, .. } => Some(format!(
                 "relax the `@{dimension}` constraint, or remove the call that violates it"
             )),
+            Self::BudgetUnbounded { .. } => Some(
+                "bound the loop: iterate a list literal, `range(start, end)`, a parameter or field refined with `between`, or a query's `take(n)`; a recursive agent cannot have a budget"
+                    .into(),
+            ),
             Self::AssertNotBool { .. } => Some(
                 "make the asserted expression evaluate to `Bool`, for example by adding a comparison".into(),
             ),
@@ -1769,6 +1836,12 @@ impl TypeErrorKind {
             Self::GetRouteBody { .. } => Some(
                 "move request data for GET into a `query Type` clause, or change the method to POST/PUT/PATCH".into(),
             ),
+            Self::TracesPolicyInvalid { .. } => Some(
+                "a served program declares `traces: none` at the top level; recording each request, kept on disk for a declared time, is on the roadmap (lineage L3b)".into(),
+            ),
+            Self::WebhookVerificationInvalid { .. } => Some(
+                "a verified route is a provider's signed call: `route POST \"/webhooks/stripe\" body Event verified stripe(secret: \"STRIPE_WEBHOOK_SECRET\", within: 5 minutes) -> json Nothing:`. Schemes that sign no time (`github`, `linear`) write `replays: accepted` instead of `within:`".into(),
+            ),
             Self::ResponseOutsideCaller { .. } => Some(
                 "a `Response` is what a connector call answered: read `status()`, `header(name)` and `body()` where the call is made, and pass on the values you need".into(),
             ),
@@ -1866,6 +1939,10 @@ impl TypeErrorKind {
             Self::ActionPolicyUndeclaredAuthority { kind, name, .. } => Some(format!(
                 "declare it in the identity block's `roles:`, e.g. a role granting `{name}`, or a role named `{name}` (for a `requires {kind}`)"
             )),
+            Self::ActionInputReservedName { .. } => Some("rename the input: `corvid_csrf` is reserved for every action's forms".into()),
+            Self::TokenNotKept { .. } => Some(
+                "declare the provider with a block in the identity block, such as `provider github:` then `keep_token: scopes(\"repo\")`, and name it as a string literal".into(),
+            ),
             Self::ActionCallerWithoutSignIn { .. } => Some(
                 "require a signed-in caller, such as `requires authenticated`, or remove the `Caller` parameter".into(),
             ),

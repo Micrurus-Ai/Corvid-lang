@@ -140,6 +140,11 @@ impl TypeRef {
 pub struct Param {
     pub name: Ident,
     pub ty: TypeRef,
+    /// `where between(16, 1024)` after the type: the refinement a field
+    /// takes, on an input. A literal argument outside it is a compile
+    /// error, and a computed one is checked when the call starts.
+    #[serde(default)]
+    pub refinement: Option<Refinement>,
     #[serde(default)]
     pub ownership: Option<OwnershipAnnotation>,
     pub span: Span,
@@ -314,6 +319,11 @@ pub struct UploadSpec {
     /// Explicit accepted MIME types; overrides the format-tag default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mime: Vec<String>,
+    /// `disk_over_mb: N`: a file larger than this many bytes is held in
+    /// a private temporary file instead of memory. `None` = every file
+    /// stays in memory; nothing a person sends is written to disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_over_bytes: Option<u64>,
     pub span: Span,
 }
 
