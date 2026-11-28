@@ -2,12 +2,13 @@
 
 use super::*;
 
-pub fn run_compose(app: &Path, out: &Path) -> Result<()> {
+pub fn run_compose(app: &Path, out: &Path, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
     let app_name = app
         .file_name()
         .and_then(|name| name.to_str())
         .context("app path must end in a valid directory name")?;
-    let plan = DeploymentPlan::new(app_name);
+    let needs = DeployNeeds::for_app(app, connector_mode)?;
+    let plan = DeploymentPlan::new(app_name, &needs);
     fs::create_dir_all(out)
         .with_context(|| format!("create compose deploy dir `{}`", out.display()))?;
     let context = relative_path(out, app)?;
@@ -23,7 +24,7 @@ pub fn run_compose(app: &Path, out: &Path) -> Result<()> {
         ),
     )
         .context("write docker-compose.yml")?;
-    fs::write(out.join(".env.example"), render_compose_env(app_name))
+    fs::write(out.join(".env.example"), render_compose_env(plan))
         .context("write compose env")?;
     println!(
         "compose manifest: {}",
@@ -41,19 +42,14 @@ pub(super) fn render_compose(
     let app_name = plan.app_name;
     let port = plan.port;
     let container_entrypoint = plan.container_entrypoint;
+    let environment = plan.needs.compose_environment();
     format!(
         r#"services:
   {app_name}:
     build:
       context: {build_context}
       dockerfile: {dockerfile}
-    environment:
-      CORVID_APP_ENV: local
-      CORVID_CONNECTOR_MODE: mock
-      CORVID_DATABASE_URL: sqlite:/data/{app_name}.db
-      CORVID_TRACE_DIR: /data/traces
-      CORVID_REQUIRE_APPROVALS: "true"
-    ports:
+{environment}    ports:
       - "{port}:{port}"
     volumes:
       - {app_name}-data:/data
@@ -69,13 +65,7 @@ volumes:
     )
 }
 
-pub(super) fn render_compose_env(app_name: &str) -> String {
-    format!(
-        r#"CORVID_APP_ENV=local
-CORVID_CONNECTOR_MODE=mock
-CORVID_DATABASE_URL=sqlite:target/{app_name}.db
-CORVID_TRACE_DIR=target/traces
-CORVID_REQUIRE_APPROVALS=true
-"#
-    )
+/// The variables the app reads, for the operator to fill in `.env`.
+pub(super) fn render_compose_env(plan: DeploymentPlan<'_>) -> String {
+    plan.needs.env_example()
 }

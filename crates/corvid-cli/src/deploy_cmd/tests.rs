@@ -49,7 +49,8 @@ fn deploy_sbom_is_structurally_valid_spdx_2_3() {
 
 #[test]
 fn every_deploy_renderer_consumes_one_port_and_standalone_paths() {
-    let plan = DeploymentPlan::new("test_app");
+    let needs = sample_needs(None);
+    let plan = DeploymentPlan::new("test_app", &needs);
     let compose = render_compose(plan, "../..", "target/compose/Dockerfile");
     let fly = render_fly(plan, "target/paas/Dockerfile");
     let render = render_render(plan, "target/paas/Dockerfile");
@@ -80,8 +81,94 @@ fn every_deploy_renderer_consumes_one_port_and_standalone_paths() {
         ),
         "{systemd}"
     );
-    assert!(migrations.contains("--dir migrations"), "{migrations}");
+    assert!(migrations.contains("--dir migrations --database \"notes.sqlite\""), "{migrations}");
     assert!(startup.contains("corvid check src/main.cor"), "{startup}");
+}
+
+/// A program that reads a webhook secret and keeps one SQLite database.
+fn sample_needs(connector_mode: Option<corvid_ast::ConnectorMode>) -> DeployNeeds {
+    DeployNeeds {
+        variables: vec![needs::NeededVariable {
+            name: "STRIPE_WEBHOOK_SECRET".into(),
+            reader: "verified route POST /hooks/stripe".into(),
+        }],
+        databases: vec![needs::NeededDatabase {
+            name: "notes".into(),
+            location: corvid_ast::DatabaseLocation::Path("notes.sqlite".into()),
+        }],
+        connector_mode,
+    }
+}
+
+/// Every output lists the program's own variables and none of the
+/// variables the templates used to invent, and none picks a connector
+/// mode the deploy did not state.
+#[test]
+fn every_deploy_output_lists_the_programs_needs_and_invents_nothing() {
+    let needs = sample_needs(None);
+    let plan = DeploymentPlan::new("test_app", &needs);
+    let app_root = tempfile::tempdir().expect("tempdir");
+    let outputs = [
+        ("compose", render_compose(plan, "../..", "Dockerfile")),
+        ("compose env", render_compose_env(plan)),
+        ("fly", render_fly(plan, "Dockerfile")),
+        ("render", render_render(plan, "Dockerfile")),
+        ("paas secrets", render_paas_secrets(plan)),
+        ("k8s", render_k8s(plan)),
+        ("systemd", render_systemd_service(plan)),
+        ("env schema", render_env_schema(plan)),
+        ("startup checks", render_startup_checks(plan)),
+        ("dockerfile", render_dockerfile_with_plan(plan, app_root.path())),
+    ];
+    for (name, text) in &outputs {
+        for invented in ["CORVID_APP_ENV", "CORVID_CONNECTOR_MODE", "CORVID_TRACE_DIR", "CORVID_REQUIRE_APPROVALS", "CORVID_DATABASE_URL"] {
+            assert!(!text.contains(invented), "{name} still sets {invented}:\n{text}");
+        }
+        assert!(!text.contains("\"--mode\"") && !text.contains(" --mode "), "{name} picked a connector mode:\n{text}");
+    }
+    let wanted = [
+        "compose", "compose env", "fly", "render", "paas secrets", "k8s", "env schema", "startup checks",
+    ];
+    for (name, text) in outputs.iter().filter(|(name, _)| wanted.contains(name)) {
+        assert!(text.contains("STRIPE_WEBHOOK_SECRET"), "{name} omits the program's secret:\n{text}");
+    }
+}
+
+/// A stated connector mode reaches every command that starts the server.
+#[test]
+fn a_stated_connector_mode_reaches_every_serve_command() {
+    let needs = sample_needs(Some(corvid_ast::ConnectorMode::Real));
+    let plan = DeploymentPlan::new("test_app", &needs);
+    let app_root = tempfile::tempdir().expect("tempdir");
+    let dockerfile = render_dockerfile_with_plan(plan, app_root.path());
+    assert!(dockerfile.contains(r#""--listen", "0.0.0.0:8000", "--mode", "real"]"#), "{dockerfile}");
+    assert!(render_k8s(plan).contains(r#""--mode", "real"]"#));
+    assert!(render_systemd_service(plan).contains("--listen 0.0.0.0:8000 --mode real"));
+}
+
+/// A computed secret name, a program with connectors but no stated mode,
+/// and a mode for a program without connectors are each refused by name.
+#[test]
+fn deploy_needs_refuse_what_a_deploy_cannot_set() {
+    let base = corvid_driver::ProgramRequirements {
+        variables: Vec::new(),
+        computed_secret_names: Vec::new(),
+        databases: Vec::new(),
+        traces: None,
+        connectors: Vec::new(),
+        identity_providers: Vec::new(),
+    };
+    let computed = corvid_driver::ProgramRequirements { computed_secret_names: vec!["fetch_key".into()], ..base.clone() };
+    let error = DeployNeeds::from_requirements(&computed, None).unwrap_err().to_string();
+    assert!(error.contains("`fetch_key` read a secret whose name is computed"), "{error}");
+
+    let connectors = corvid_driver::ProgramRequirements { connectors: vec!["github".into()], ..base.clone() };
+    let error = DeployNeeds::from_requirements(&connectors, None).unwrap_err().to_string();
+    assert!(error.contains("--connector-mode mock|replay|real"), "{error}");
+    assert!(DeployNeeds::from_requirements(&connectors, Some(corvid_ast::ConnectorMode::Mock)).is_ok());
+
+    let error = DeployNeeds::from_requirements(&base, Some(corvid_ast::ConnectorMode::Real)).unwrap_err().to_string();
+    assert!(error.contains("declares no connectors"), "{error}");
 }
 
 #[test]
@@ -113,7 +200,7 @@ fn compose_and_paas_emit_self_contained_dockerfiles_at_custom_outputs() {
         .expect("write config");
 
     let compose_out = temp.path().join("generated/compose");
-    run_compose(&app, &compose_out).expect("render Compose");
+    run_compose(&app, &compose_out, None).expect("render Compose");
     assert!(compose_out.join("Dockerfile").is_file());
     let compose =
         fs::read_to_string(compose_out.join("docker-compose.yml")).expect("read Compose");
@@ -126,7 +213,7 @@ fn compose_and_paas_emit_self_contained_dockerfiles_at_custom_outputs() {
     assert!(!compose.contains("examples/backend"), "{compose}");
 
     let paas_out = temp.path().join("generated/paas");
-    run_paas(&app, &paas_out).expect("render PaaS");
+    run_paas(&app, &paas_out, None).expect("render PaaS");
     assert!(paas_out.join("Dockerfile").is_file());
     let fly = fs::read_to_string(paas_out.join("fly.toml")).expect("read Fly");
     let render = fs::read_to_string(paas_out.join("render.yaml")).expect("read Render");
@@ -245,7 +332,7 @@ fn tempdir_with_all_optional_paths() -> tempfile::TempDir {
 fn deploy_dockerfile_uses_distroless_runtime_base() {
     let app_root = tempdir_with_all_optional_paths();
     let dockerfile =
-        render_dockerfile_with_plan(DeploymentPlan::new("test_app"), app_root.path());
+        render_dockerfile_with_plan(DeploymentPlan::new("test_app", &DeployNeeds::default()), app_root.path());
 
     // The Dockerfile is multi-stage: one or more builder stages
     // (each `FROM <image> AS <name>`) followed by the runtime
@@ -318,7 +405,7 @@ fn deploy_dockerfile_omits_copy_lines_for_missing_optional_paths() {
     let app_root = tempfile::tempdir().expect("tempdir");
 
     let dockerfile =
-        render_dockerfile_with_plan(DeploymentPlan::new("test_app"), app_root.path());
+        render_dockerfile_with_plan(DeploymentPlan::new("test_app", &DeployNeeds::default()), app_root.path());
 
     // Mandatory COPYs (structural minimum a `corvid new` app
     // always has) MUST be present.
@@ -364,7 +451,7 @@ fn deploy_dockerfile_emits_copy_lines_for_present_optional_paths() {
     let app_root = tempdir_with_all_optional_paths();
 
     let dockerfile =
-        render_dockerfile_with_plan(DeploymentPlan::new("test_app"), app_root.path());
+        render_dockerfile_with_plan(DeploymentPlan::new("test_app", &DeployNeeds::default()), app_root.path());
 
     for present_optional in &[
         "COPY tools.py ./tools.py",
@@ -386,7 +473,7 @@ fn deploy_dockerfile_emits_copy_lines_for_present_optional_paths() {
 fn deploy_dockerfile_pins_corvid_version_to_rendering_binary_sha() {
     let app_root = tempdir_with_all_optional_paths();
     let dockerfile =
-        render_dockerfile_with_plan(DeploymentPlan::new("test_app"), app_root.path());
+        render_dockerfile_with_plan(DeploymentPlan::new("test_app", &DeployNeeds::default()), app_root.path());
 
     let build_sha = env!("CORVID_BUILD_SHA");
     let build_date = env!("CORVID_BUILD_DATE");
@@ -488,7 +575,7 @@ fn deploy_package_normalizes_backslashes_in_oci_source_label() {
         std::env::set_var("CORVID_DEPLOY_SIGNING_KEY", "0".repeat(64));
     }
 
-    let result = super::run_package(app_dir.path(), &out, None);
+    let result = super::run_package(app_dir.path(), &out, None, None);
 
     // Restore env BEFORE assertions.
     match prior {
@@ -563,7 +650,7 @@ fn deploy_package_missing_signing_key_env_does_not_create_out_dir() {
         std::env::remove_var("CORVID_DEPLOY_SIGNING_KEY");
     }
 
-    let result = super::run_package(app_dir.path(), &out, None);
+    let result = super::run_package(app_dir.path(), &out, None, None);
 
     // Restore prior env BEFORE assertions so a failing assertion
     // doesn't leak into other tests' environments.
@@ -650,7 +737,7 @@ fn deploy_package_atomically_replaces_stale_out_dir_on_success() {
         std::env::set_var("CORVID_DEPLOY_SIGNING_KEY", "0".repeat(64));
     }
 
-    let result = super::run_package(app_dir.path(), &out, None);
+    let result = super::run_package(app_dir.path(), &out, None, None);
 
     match prior {
         Some(v) => unsafe { std::env::set_var("CORVID_DEPLOY_SIGNING_KEY", v) },
@@ -725,7 +812,7 @@ fn deploy_package_leaves_prior_out_untouched_when_pre_flight_fails() {
         std::env::remove_var("CORVID_DEPLOY_SIGNING_KEY");
     }
 
-    let result = super::run_package(app_dir.path(), &out, None);
+    let result = super::run_package(app_dir.path(), &out, None, None);
 
     if let Some(v) = prior_env {
         unsafe {

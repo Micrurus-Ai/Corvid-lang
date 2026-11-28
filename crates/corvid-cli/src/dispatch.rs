@@ -506,25 +506,25 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
         Some(Command::Doctor) => cmd_doctor(),
         Some(Command::Audit { file, json }) => audit_cmd::run_audit(&file, json),
         Some(Command::Deploy { command }) => match command {
-            DeployCommand::Package { app, out, cdylib } => {
+            DeployCommand::Package { app, out, cdylib, connector_mode } => {
                 let out = out.unwrap_or_else(|| app.join("target").join("deploy-package"));
-                deploy_cmd::run_package(&app, &out, cdylib.as_deref()).map(|_| 0)
+                deploy_cmd::run_package(&app, &out, cdylib.as_deref(), crate::run_cmd::parse_connector_mode(connector_mode.as_deref())?).map(|_| 0)
             }
-            DeployCommand::Compose { app, out } => {
+            DeployCommand::Compose { app, out, connector_mode } => {
                 let out = out.unwrap_or_else(|| app.join("target").join("compose"));
-                deploy_cmd::run_compose(&app, &out).map(|_| 0)
+                deploy_cmd::run_compose(&app, &out, crate::run_cmd::parse_connector_mode(connector_mode.as_deref())?).map(|_| 0)
             }
-            DeployCommand::Paas { app, out } => {
+            DeployCommand::Paas { app, out, connector_mode } => {
                 let out = out.unwrap_or_else(|| app.join("target").join("paas"));
-                deploy_cmd::run_paas(&app, &out).map(|_| 0)
+                deploy_cmd::run_paas(&app, &out, crate::run_cmd::parse_connector_mode(connector_mode.as_deref())?).map(|_| 0)
             }
-            DeployCommand::K8s { app, out } => {
+            DeployCommand::K8s { app, out, connector_mode } => {
                 let out = out.unwrap_or_else(|| app.join("target").join("k8s"));
-                deploy_cmd::run_k8s(&app, &out).map(|_| 0)
+                deploy_cmd::run_k8s(&app, &out, crate::run_cmd::parse_connector_mode(connector_mode.as_deref())?).map(|_| 0)
             }
-            DeployCommand::Systemd { app, out } => {
+            DeployCommand::Systemd { app, out, connector_mode } => {
                 let out = out.unwrap_or_else(|| app.join("target").join("systemd"));
-                deploy_cmd::run_systemd(&app, &out).map(|_| 0)
+                deploy_cmd::run_systemd(&app, &out, crate::run_cmd::parse_connector_mode(connector_mode.as_deref())?).map(|_| 0)
             }
             DeployCommand::Tailor { app, json } => deploy_cmd::run_tailor(&app, json),
         },

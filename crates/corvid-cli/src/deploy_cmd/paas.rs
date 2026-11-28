@@ -2,12 +2,13 @@
 
 use super::*;
 
-pub fn run_paas(app: &Path, out: &Path) -> Result<()> {
+pub fn run_paas(app: &Path, out: &Path, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
     let app_name = app
         .file_name()
         .and_then(|name| name.to_str())
         .context("app path must end in a valid directory name")?;
-    let plan = DeploymentPlan::new(app_name);
+    let needs = DeployNeeds::for_app(app, connector_mode)?;
+    let plan = DeploymentPlan::new(app_name, &needs);
     fs::create_dir_all(out)
         .with_context(|| format!("create paas deploy dir `{}`", out.display()))?;
     let dockerfile = out.join("Dockerfile");
@@ -21,7 +22,7 @@ pub fn run_paas(app: &Path, out: &Path) -> Result<()> {
         render_render(plan, &dockerfile_from_app),
     )
     .context("write render.yaml")?;
-    fs::write(out.join("secrets.example"), render_paas_secrets(app_name))
+    fs::write(out.join("secrets.example"), render_paas_secrets(plan))
         .context("write paas secrets")?;
     println!("fly manifest: {}", out.join("fly.toml").display());
     println!("render manifest: {}", out.join("render.yaml").display());
@@ -32,19 +33,24 @@ pub(super) fn render_fly(plan: DeploymentPlan<'_>, dockerfile: &str) -> String {
     let app_name = plan.app_name;
     let port = plan.port;
     let health_path = plan.health_path;
+    // Fly keeps values out of fly.toml: each variable the program reads is
+    // set with `fly secrets set`, listed here so none is forgotten.
+    let secrets_note: String = if plan.needs.variables.is_empty() {
+        String::new()
+    } else {
+        let mut note = String::from("\n# Set before the first deploy (values live in Fly's secret store):\n");
+        for v in &plan.needs.variables {
+            note.push_str(&format!("#   fly secrets set {}=...   ({})\n", v.name, v.reader));
+        }
+        note
+    };
     format!(
         r#"app = "{app_name}"
 primary_region = "iad"
 
 [build]
   dockerfile = "{dockerfile}"
-
-[env]
-  CORVID_APP_ENV = "production"
-  CORVID_CONNECTOR_MODE = "mock"
-  CORVID_TRACE_DIR = "/data/traces"
-  CORVID_REQUIRE_APPROVALS = "true"
-
+{secrets_note}
 [[mounts]]
   source = "{app_name}_data"
   destination = "/data"
@@ -69,6 +75,17 @@ primary_region = "iad"
 pub(super) fn render_render(plan: DeploymentPlan<'_>, dockerfile: &str) -> String {
     let app_name = plan.app_name;
     let health_path = plan.health_path;
+    // Each variable the program reads, as a secret Render asks for in its
+    // dashboard (`sync: false`: never stored in this file).
+    let env_vars: String = if plan.needs.variables.is_empty() {
+        String::new()
+    } else {
+        let mut vars = String::from("    envVars:\n");
+        for v in &plan.needs.variables {
+            vars.push_str(&format!("      - key: {}\n        sync: false\n", v.name));
+        }
+        vars
+    };
     format!(
         r#"services:
   - type: web
@@ -76,26 +93,12 @@ pub(super) fn render_render(plan: DeploymentPlan<'_>, dockerfile: &str) -> Strin
     env: docker
     dockerfilePath: {dockerfile}
     healthCheckPath: {health_path}
-    envVars:
-      - key: CORVID_APP_ENV
-        value: production
-      - key: CORVID_CONNECTOR_MODE
-        value: mock
-      - key: CORVID_TRACE_DIR
-        value: /data/traces
-      - key: CORVID_REQUIRE_APPROVALS
-        value: "true"
-      - key: CORVID_DATABASE_URL
-        sync: false
-"#
+{env_vars}"#
     )
 }
 
-pub(super) fn render_paas_secrets(app_name: &str) -> String {
-    format!(
-        r#"# Secrets for {app_name}
-CORVID_DATABASE_URL=sqlite:/data/{app_name}.db
-CORVID_DEPLOY_SIGNING_KEY=<hex-encoded-ed25519-seed>
-"#
-    )
+/// The variables the app reads, for the operator to put in the host's
+/// secret store.
+pub(super) fn render_paas_secrets(plan: DeploymentPlan<'_>) -> String {
+    format!("# Secrets for {}\n{}", plan.app_name, plan.needs.env_example())
 }

@@ -22,12 +22,13 @@ pub(super) struct OciLabels<'a> {
     source_sha256: String,
 }
 
-pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>) -> Result<()> {
+pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
     let app_name = app
         .file_name()
         .and_then(|name| name.to_str())
         .context("app path must end in a valid directory name")?;
-    let plan = DeploymentPlan::new(app_name);
+    let needs = DeployNeeds::for_app(app, connector_mode)?;
+    let plan = DeploymentPlan::new(app_name, &needs);
     let source = app.join("src").join("main.cor");
     let source_bytes =
         fs::read(&source).with_context(|| format!("read app source `{}`", source.display()))?;
@@ -130,8 +131,8 @@ pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>) -> Result<()> 
     let metadata_json =
         serde_json::to_string_pretty(&metadata).context("serialize OCI metadata")?;
     fs::write(stage_path.join("oci-labels.json"), &metadata_json).context("write OCI metadata")?;
-    fs::write(stage_path.join("env.schema.json"), render_env_schema()).context("write env schema")?;
-    fs::write(stage_path.join("health.json"), render_health_config()).context("write health config")?;
+    fs::write(stage_path.join("env.schema.json"), render_env_schema(plan)).context("write env schema")?;
+    fs::write(stage_path.join("health.json"), render_health_config(plan)).context("write health config")?;
     fs::write(stage_path.join("migrate.sh"), render_migration_runner(plan))
         .context("write migration runner")?;
     fs::write(
@@ -201,6 +202,8 @@ pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>) -> Result<()> 
 /// liveness probe — if `corvid` cannot lex/parse/typecheck the
 /// shipped source, the binary is broken regardless of HTTP state.
 pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &Path) -> String {
+    // The connector mode the deploy stated, when the program has connectors.
+    let mode_args: String = plan.needs.serve_mode_args().iter().map(|arg| format!(", \"{arg}\"")).collect();
     // The build context is the user's STANDALONE app dir, not the
     // Corvid monorepo. Pre-2026-06-04 this rendered a Dockerfile that
     // assumed monorepo layout (`cargo build -p corvid-cli`, `COPY
@@ -378,58 +381,76 @@ COPY --from=corvid-distribution /opt/corvid/std /opt/corvid/std
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
     CMD ["/usr/local/bin/corvid", "check", "{container_entrypoint}"]
 ENTRYPOINT ["/usr/local/bin/corvid"]
-CMD ["serve", "{container_entrypoint}", "--listen", "0.0.0.0:{port}"]
+CMD ["serve", "{container_entrypoint}", "--listen", "0.0.0.0:{port}"{mode_args}]
 "#
     )
 }
 
-pub(super) fn render_env_schema() -> &'static str {
-    r#"{
-  "required": {
-    "CORVID_APP_ENV": "local|staging|production",
-    "CORVID_CONNECTOR_MODE": "mock|replay|real",
-    "CORVID_DATABASE_URL": "sqlite:<path> or postgres://...",
-    "CORVID_TRACE_DIR": "writable trace directory",
-    "CORVID_REQUIRE_APPROVALS": "true"
-  }
-}
-"#
-}
-
-pub(super) fn render_health_config() -> &'static str {
-    r#"{
-  "health": "/healthz",
-  "readiness": "/readyz",
-  "metrics": "/metrics",
-  "startup_checks": ["env", "migrations", "approvals", "trace_dir"]
-}
-"#
+/// The variables the running app reads, each with what reads it: the
+/// program's own requirements, never a template's.
+pub(super) fn render_env_schema(plan: DeploymentPlan<'_>) -> String {
+    let required: serde_json::Map<String, serde_json::Value> = plan
+        .needs
+        .variables
+        .iter()
+        .map(|v| (v.name.clone(), serde_json::Value::String(v.reader.clone())))
+        .collect();
+    let mut schema = serde_json::to_string_pretty(&serde_json::json!({ "required": required }))
+        .expect("env schema serializes");
+    schema.push('\n');
+    schema
 }
 
+/// The health and readiness routes `corvid serve` answers.
+pub(super) fn render_health_config(plan: DeploymentPlan<'_>) -> String {
+    let mut config = serde_json::to_string_pretty(&serde_json::json!({
+        "health": plan.health_path,
+        "readiness": plan.readiness_path,
+    }))
+    .expect("health config serializes");
+    config.push('\n');
+    config
+}
+
+/// Applies the app's migrations to each database it declares, at the
+/// location the program names, before the server starts.
 pub(super) fn render_migration_runner(plan: DeploymentPlan<'_>) -> String {
     let migrations_dir = plan.migrations_dir;
-    format!(
-        r#"#!/usr/bin/env sh
-set -eu
-corvid migrate status --dir {migrations_dir} --database "$CORVID_DATABASE_URL"
-corvid migrate up --dir {migrations_dir} --database "$CORVID_DATABASE_URL"
-"#
-    )
+    let mut script = String::from("#!/usr/bin/env sh\nset -eu\n");
+    if plan.needs.databases.is_empty() {
+        script.push_str("# The program declares no database, so there is nothing to migrate.\n");
+    }
+    for database in &plan.needs.databases {
+        let target = DeployNeeds::migrate_database_arg(database);
+        script.push_str(&format!(
+            "# database `{name}`\ncorvid migrate status --dir {migrations_dir} --database {target}\n\
+             corvid migrate up --dir {migrations_dir} --database {target}\n",
+            name = database.name
+        ));
+    }
+    script
 }
 
+/// What an operator checks before the app takes traffic, from the
+/// program's own requirements.
 pub(super) fn render_startup_checks(plan: DeploymentPlan<'_>) -> String {
     let project_entrypoint = plan.project_entrypoint;
     let migrations_dir = plan.migrations_dir;
-    format!(
-        r#"# Startup Checks
-
-- `corvid check {project_entrypoint}`
-- `corvid migrate status --dir {migrations_dir} --database "$CORVID_DATABASE_URL"`
-- `CORVID_REQUIRE_APPROVALS=true`
-- `CORVID_TRACE_DIR` exists and is writable
-- `CORVID_CONNECTOR_MODE` is explicitly set
-"#
-    )
+    let mut checks = format!("# Startup Checks\n\n- `corvid check {project_entrypoint}`\n");
+    for database in &plan.needs.databases {
+        checks.push_str(&format!(
+            "- `corvid migrate status --dir {migrations_dir} --database {}` (database `{}`)\n",
+            DeployNeeds::migrate_database_arg(database),
+            database.name
+        ));
+    }
+    for variable in &plan.needs.variables {
+        checks.push_str(&format!("- `{}` is set ({})\n", variable.name, variable.reader));
+    }
+    if let Some(mode) = plan.needs.connector_mode {
+        checks.push_str(&format!("- connectors run in `{}` mode (`--mode {}`)\n", mode.as_str(), mode.as_str()));
+    }
+    checks
 }
 
 /// Render a minimal SPDX 2.3 JSON SBOM for the deploy package.

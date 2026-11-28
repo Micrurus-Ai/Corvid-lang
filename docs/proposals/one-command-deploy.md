@@ -97,7 +97,7 @@ The model-to-key mapping becomes one public function beside the adapters, so doc
 ## Slices
 
 - [x] SH-1a. `program_requirements`: the one list above, with tests for each source, imported modules included, and computed secret names reported by agent. Serve's encryption-key check moved onto it, which fixes an imported module's key not being required at start. The OAuth variable rule moved to `corvid_ast` (`ProviderKind::client_id_var`), with a test that every preset reads under its wire name. Model keys are SH-1b.
-- [ ] SH-1c. **Generated deploy files from the requirements, not invented variables.** Found while building SH-1a:
+- [x] SH-1c. **Generated deploy files from the requirements, not invented variables.** Found while building SH-1a:
   - `corvid deploy compose | paas | k8s | systemd` and the env schema set `CORVID_APP_ENV`, `CORVID_TRACE_DIR`, `CORVID_REQUIRE_APPROVALS` and `CORVID_DATABASE_URL`, which nothing reads.
   - The startup-check document tells operators these are required.
   - Every production manifest sets `CORVID_CONNECTOR_MODE=mock`, which the native runtime does read, so a native server deployed from them calls connector mocks in production.

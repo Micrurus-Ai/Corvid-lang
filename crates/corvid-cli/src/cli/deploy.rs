@@ -19,6 +19,11 @@ pub enum DeployCommand {
         /// Output directory for generated artifacts.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+        /// How the app's connectors run once deployed: `mock`, `replay` or
+        /// `real`. Required when the program declares connectors, refused
+        /// when it declares none; the deploy never picks one.
+        #[arg(long, value_name = "MODE")]
+        connector_mode: Option<String>,
         /// Path to the signed cdylib this deploy package will host.
         /// When provided, the build attestation's payload includes
         /// the cdylib's SHA-256 so the chain from `corvid claim
@@ -36,6 +41,11 @@ pub enum DeployCommand {
         /// Output directory for generated artifacts.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+        /// How the app's connectors run once deployed: `mock`, `replay` or
+        /// `real`. Required when the program declares connectors, refused
+        /// when it declares none; the deploy never picks one.
+        #[arg(long, value_name = "MODE")]
+        connector_mode: Option<String>,
     },
     /// Emit Fly.io and Render-style single-service deployment artifacts.
     Paas {
@@ -44,6 +54,11 @@ pub enum DeployCommand {
         /// Output directory for generated artifacts.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+        /// How the app's connectors run once deployed: `mock`, `replay` or
+        /// `real`. Required when the program declares connectors, refused
+        /// when it declares none; the deploy never picks one.
+        #[arg(long, value_name = "MODE")]
+        connector_mode: Option<String>,
     },
     /// Emit Kubernetes manifests.
     K8s {
@@ -52,6 +67,11 @@ pub enum DeployCommand {
         /// Output directory for generated artifacts.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+        /// How the app's connectors run once deployed: `mock`, `replay` or
+        /// `real`. Required when the program declares connectors, refused
+        /// when it declares none; the deploy never picks one.
+        #[arg(long, value_name = "MODE")]
+        connector_mode: Option<String>,
     },
     /// Emit systemd service, sysusers, and tmpfiles artifacts.
     Systemd {
@@ -60,6 +80,11 @@ pub enum DeployCommand {
         /// Output directory for generated artifacts.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+        /// How the app's connectors run once deployed: `mock`, `replay` or
+        /// `real`. Required when the program declares connectors, refused
+        /// when it declares none; the deploy never picks one.
+        #[arg(long, value_name = "MODE")]
+        connector_mode: Option<String>,
     },
     /// Analyze an app's IR + filesystem and emit deploy-manifest
     /// tailoring recommendations — slice 33Q13c (the second of three

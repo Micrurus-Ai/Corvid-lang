@@ -24,12 +24,18 @@ pub use systemd::*;
 mod tailor;
 pub use tailor::*;
 
+mod needs;
+use needs::DeployNeeds;
+
 /// One resolved deployment shape consumed by every renderer. Keeping
 /// these values together prevents Docker, Compose, PaaS, Kubernetes and
-/// systemd output from independently inventing ports and paths.
+/// systemd output from independently inventing ports, paths, variables
+/// or a connector mode: the variables and databases come from the
+/// program (`needs`), never from a template.
 #[derive(Debug, Clone, Copy)]
 struct DeploymentPlan<'a> {
     app_name: &'a str,
+    needs: &'a DeployNeeds,
     project_entrypoint: &'static str,
     container_entrypoint: &'static str,
     migrations_dir: &'static str,
@@ -39,9 +45,10 @@ struct DeploymentPlan<'a> {
 }
 
 impl<'a> DeploymentPlan<'a> {
-    fn new(app_name: &'a str) -> Self {
+    fn new(app_name: &'a str, needs: &'a DeployNeeds) -> Self {
         Self {
             app_name,
+            needs,
             project_entrypoint: "src/main.cor",
             container_entrypoint: "/app/src/main.cor",
             migrations_dir: "migrations",

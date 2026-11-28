@@ -2,6 +2,45 @@
 
 ### Shared actions on the live connection
 
+### B43 SH-1c: deploy files from the program's needs, never invented
+
+`corvid deploy package | compose | paas | k8s | systemd` now writes each
+file from the program's own requirements (SH-1a), through one value,
+`deploy_cmd::needs::DeployNeeds`. Before, every template set the same
+five variables. Four of them (`CORVID_APP_ENV`, `CORVID_TRACE_DIR`,
+`CORVID_REQUIRE_APPROVALS`, `CORVID_DATABASE_URL`) are read by nothing.
+`CORVID_CONNECTOR_MODE=mock` sat in every production manifest, and the
+native runtime reads it. The startup-check document told operators to set
+all five.
+
+- **Variables:** each output lists the variables the program reads, with
+  what reads each, for the host's secret store:
+  - Compose's `${NAME:?...}` and `.env.example`;
+  - the comment in `fly.toml` listing `fly secrets set` commands;
+  - Render's `sync: false` entries;
+  - `secretKeyRef`s to `<app>-secrets` in Kubernetes;
+  - an `EnvironmentFile` and env example for systemd;
+  - the env schema and startup checks.
+- **Migrations:** the migration script migrates each declared database
+  at the location the program names, or says there is none.
+- **Connector mode is stated, never picked:** `--connector-mode
+  mock|replay|real` is required when the program declares connectors and
+  refused when it declares none. It reaches every command that starts
+  the server (the Dockerfile `CMD`, the Kubernetes `args`, the systemd
+  `ExecStart`). A real-mode deploy also lists the connector credentials.
+- **Refused:** a program that reads a secret by a computed name, since
+  no deploy can set a secret nobody can name.
+- **Split first:** `deploy_cmd.rs` (2,000 lines) is now `deploy_cmd/`, one
+  file per output plus `tailor.rs` and `tests.rs`, in eight pure-move
+  commits.
+- **Alternatives considered:** keeping the variables as harmless
+  placeholders (they told operators to set things nothing reads, and the
+  mock mode was not harmless), or defaulting the connector mode to `mock`
+  (a hidden default for a consequential choice, which the
+  no-hidden-defaults rule forbids).
+- **Filed:** six example apps keep hand-written `deploy/` folders with
+  the old variables.
+
 A page with a negotiated live connection can submit a checked form or call a generated action through its existing socket. Both paths use the HTTP action handler for current authority, body decoding, approval, execution, tracing and public reply formatting. A lost reply leaves an unknown outcome and cannot trigger a second write. Native and live forms also use the same public error text when an action returns a typed error. Two signed-in Edge sessions checked form and SDK calls, approval, CSRF, authorization and reconnect.
 
 ### 2026-11-28 ? Generated HTTP route calls

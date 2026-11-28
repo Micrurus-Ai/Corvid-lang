@@ -967,15 +967,17 @@ fn deploy_package_emits_dockerfile_and_oci_metadata() {
         .is_some_and(|digest| digest.len() == 64));
 
     let env_schema = fs::read_to_string(out.join("env.schema.json")).expect("read env schema");
-    assert!(env_schema.contains("CORVID_DATABASE_URL"));
-    assert!(env_schema.contains("CORVID_REQUIRE_APPROVALS"));
+    // The program's own needs: its Google sign-in, nothing invented.
+    assert!(env_schema.contains("CORVID_OAUTH_GOOGLE_CLIENT_ID"), "{env_schema}");
+    assert!(env_schema.contains("CORVID_OAUTH_GOOGLE_CLIENT_SECRET"), "{env_schema}");
+    assert!(!env_schema.contains("CORVID_DATABASE_URL") && !env_schema.contains("CORVID_REQUIRE_APPROVALS"), "{env_schema}");
     let health = fs::read_to_string(out.join("health.json")).expect("read health config");
     assert!(health.contains("/healthz"));
     assert!(health.contains("/readyz"));
     let migrate = fs::read_to_string(out.join("migrate.sh")).expect("read migration runner");
-    assert!(migrate.contains("corvid migrate up"));
+    assert!(migrate.contains("declares no database"), "{migrate}");
     let startup = fs::read_to_string(out.join("startup-checks.md")).expect("read startup checks");
-    assert!(startup.contains("CORVID_TRACE_DIR"));
+    assert!(startup.contains("`CORVID_OAUTH_GOOGLE_CLIENT_SECRET` is set"), "{startup}");
 
     let attestation =
         fs::read_to_string(out.join("build-attestation.dsse.json")).expect("read attestation");
@@ -1254,10 +1256,12 @@ fn deploy_compose_emits_reference_app_manifest() {
     let compose =
         fs::read_to_string(out.join("docker-compose.yml")).expect("read compose manifest");
     assert!(compose.contains("personal_executive_agent"));
-    assert!(compose.contains("CORVID_REQUIRE_APPROVALS"));
+    assert!(compose.contains("CORVID_OAUTH_GOOGLE_CLIENT_ID: ${CORVID_OAUTH_GOOGLE_CLIENT_ID:?"), "{compose}");
+    assert!(!compose.contains("CORVID_CONNECTOR_MODE") && !compose.contains("CORVID_REQUIRE_APPROVALS"), "{compose}");
     assert!(compose.contains("healthcheck"));
     let env = fs::read_to_string(out.join(".env.example")).expect("read compose env");
-    assert!(env.contains("CORVID_CONNECTOR_MODE=mock"));
+    assert!(env.contains("CORVID_OAUTH_GOOGLE_CLIENT_SECRET="), "{env}");
+    assert!(!env.contains("mock"), "{env}");
 }
 
 #[test]
@@ -1288,9 +1292,12 @@ fn deploy_paas_emits_single_service_manifests() {
     assert!(fly.contains("path = \"/healthz\""));
     let render = fs::read_to_string(out.join("render.yaml")).expect("read render manifest");
     assert!(render.contains("healthCheckPath: /healthz"));
-    assert!(render.contains("CORVID_REQUIRE_APPROVALS"));
+    assert!(render.contains("- key: CORVID_OAUTH_GOOGLE_CLIENT_ID
+        sync: false"), "{render}");
+    assert!(!render.contains("CORVID_CONNECTOR_MODE") && !fly.contains("CORVID_CONNECTOR_MODE"), "{render}{fly}");
     let secrets = fs::read_to_string(out.join("secrets.example")).expect("read secrets template");
-    assert!(secrets.contains("CORVID_DATABASE_URL"));
+    assert!(secrets.contains("CORVID_OAUTH_GOOGLE_CLIENT_SECRET="), "{secrets}");
+    assert!(!secrets.contains("CORVID_DATABASE_URL"), "{secrets}");
 }
 
 #[test]
@@ -1321,6 +1328,9 @@ fn deploy_k8s_and_systemd_emit_operable_manifests() {
     assert!(k8s_yaml.contains("kind: Deployment"));
     assert!(k8s_yaml.contains("readinessProbe"));
     assert!(k8s_yaml.contains("path: /healthz"));
+    assert!(k8s_yaml.contains("name: personal_executive_agent-secrets
+                  key: CORVID_OAUTH_GOOGLE_CLIENT_SECRET"), "{k8s_yaml}");
+    assert!(!k8s_yaml.contains("ConfigMap") && !k8s_yaml.contains("CORVID_CONNECTOR_MODE"), "{k8s_yaml}");
 
     let systemd_out = temp.path().join("systemd");
     let systemd = Command::new(corvid_bin())
@@ -1343,6 +1353,10 @@ fn deploy_k8s_and_systemd_emit_operable_manifests() {
     assert!(service
         .contains("ExecStart=/usr/local/bin/corvid serve src/main.cor --listen 0.0.0.0:8000"));
     assert!(service.contains("Restart=on-failure"));
+    assert!(service.contains("EnvironmentFile=/etc/personal_executive_agent/personal_executive_agent.env"), "{service}");
+    assert!(!service.contains("CORVID_CONNECTOR_MODE"), "{service}");
+    let env_example = fs::read_to_string(systemd_out.join("personal_executive_agent.env.example")).expect("read systemd env example");
+    assert!(env_example.contains("CORVID_OAUTH_GOOGLE_CLIENT_ID="), "{env_example}");
     assert!(systemd_out
         .join("personal_executive_agent.sysusers")
         .exists());

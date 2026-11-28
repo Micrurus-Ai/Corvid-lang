@@ -2,12 +2,13 @@
 
 use super::*;
 
-pub fn run_systemd(app: &Path, out: &Path) -> Result<()> {
+pub fn run_systemd(app: &Path, out: &Path, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
     let app_name = app
         .file_name()
         .and_then(|name| name.to_str())
         .context("app path must end in a valid directory name")?;
-    let plan = DeploymentPlan::new(app_name);
+    let needs = DeployNeeds::for_app(app, connector_mode)?;
+    let plan = DeploymentPlan::new(app_name, &needs);
     fs::create_dir_all(out)
         .with_context(|| format!("create systemd deploy dir `{}`", out.display()))?;
     fs::write(
@@ -25,6 +26,8 @@ pub fn run_systemd(app: &Path, out: &Path) -> Result<()> {
         render_systemd_tmpfiles(app_name),
     )
     .context("write tmpfiles")?;
+    fs::write(out.join(format!("{app_name}.env.example")), needs.env_example())
+        .context("write systemd env example")?;
     println!(
         "systemd service: {}",
         out.join(format!("{app_name}.service")).display()
@@ -36,6 +39,14 @@ pub(super) fn render_systemd_service(plan: DeploymentPlan<'_>) -> String {
     let app_name = plan.app_name;
     let project_entrypoint = plan.project_entrypoint;
     let port = plan.port;
+    let mode_args: String = plan.needs.serve_mode_args().iter().map(|arg| format!(" {arg}")).collect();
+    // The variables the program reads come from an env file the operator
+    // fills in (see `{app_name}.env.example`), never from this unit.
+    let environment_file = if plan.needs.variables.is_empty() {
+        String::new()
+    } else {
+        format!("EnvironmentFile=/etc/{app_name}/{app_name}.env\n")
+    };
     format!(
         r#"[Unit]
 Description=Corvid {app_name}
@@ -46,12 +57,7 @@ Wants=network-online.target
 User={app_name}
 Group={app_name}
 WorkingDirectory=/opt/corvid/{app_name}
-Environment=CORVID_APP_ENV=production
-Environment=CORVID_CONNECTOR_MODE=mock
-Environment=CORVID_DATABASE_URL=sqlite:/var/lib/{app_name}/{app_name}.db
-Environment=CORVID_TRACE_DIR=/var/lib/{app_name}/traces
-Environment=CORVID_REQUIRE_APPROVALS=true
-ExecStart=/usr/local/bin/corvid serve {project_entrypoint} --listen 0.0.0.0:{port}
+{environment_file}ExecStart=/usr/local/bin/corvid serve {project_entrypoint} --listen 0.0.0.0:{port}{mode_args}
 Restart=on-failure
 RestartSec=5s
 

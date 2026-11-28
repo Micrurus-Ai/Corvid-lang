@@ -34,6 +34,8 @@ pub struct ProgramRequirements {
     /// The `traces:` declaration: `None` when the program has none,
     /// `Some(None)` for `traces: none`, `Some(Some(recording))` when it records.
     pub traces: Option<Option<corvid_ast::TraceRecording>>,
+    /// The declared connectors, by name. A deploy must state their mode.
+    pub connectors: Vec<String>,
     /// The wire names of the declared sign-in providers.
     pub identity_providers: Vec<String>,
 }
@@ -226,5 +228,6 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
     computed_secret_names.dedup();
     identity_providers.sort();
     identity_providers.dedup();
-    Ok(ProgramRequirements { variables, computed_secret_names, databases, traces, identity_providers })
+    let connectors = ir.connectors.iter().map(|connector| connector.name.clone()).collect();
+    Ok(ProgramRequirements { variables, computed_secret_names, databases, traces, connectors, identity_providers })
 }
