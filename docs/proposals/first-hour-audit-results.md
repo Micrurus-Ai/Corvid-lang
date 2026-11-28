@@ -16,3 +16,7 @@ One section per run. Each stumble: the step, what a newcomer saw, what nothing t
 ### Step 2, first project
 
 Blocked by stumble 4: the published release cannot run its own starter. Repeated once a current release is published.
+
+### Why the release was stale
+
+The release workflow had failed on every platform since 2026-11-25: Linux built on Rust 1.88, which rusqlite 0.43 no longer supports, and the archive test still expected the output of three changes ago. Both are fixed, so nightlies build again (`CORVID_VERSION=nightly` in the install command). The README's default install still picks the latest stable release, `0.0.1`, until the owner publishes a new one.

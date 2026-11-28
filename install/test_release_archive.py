@@ -164,7 +164,8 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     python_project = work / "python-notes"
     message = "Hello from Corvid"
     echoed = run("run", "src/python_tools_example.cor", message, cwd=python_project)
-    if json.loads(echoed) != message:
+    # `corvid run` prints a String result as its text (4193f4e5).
+    if echoed != message:
         raise RuntimeError(f"The generated Python tool returned {echoed!r}")
     # A native build links the installed runtime library: 42 only if both
     # the checked multiply and the floored Float remainder are right.
@@ -182,8 +183,9 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     run("new", "notes")
     project = work / "notes"
     run("check", cwd=project)
-    greeting = json.loads(run("run", cwd=project))
-    if not greeting.startswith("Hello, Corvid! It is "):
+    # The starter answers its AI step from recorded answers, with no key (B21).
+    greeting = run("run", cwd=project)
+    if not greeting.startswith("Hello, Corvid! It is ") or "\nSummary: " not in greeting:
         raise RuntimeError(f"Unexpected first-project output: {greeting!r}")
     traces = list((project / "target/trace").glob("*.jsonl"))
     if len(traces) != 1:
@@ -197,6 +199,7 @@ def exercise_installation(root, expected_version, work, browser_matrix):
         raise RuntimeError("Expected a starter with only src/main.cor")
     (project / "src/main.cor").write_text(
         'import "std:ui" as ui\n\n'
+        'traces: none\n\n'
         'server notes:\n'
         '    route GET "/" -> html:\n'
         '        return ui.page("Notes", [ui.link("Open workspace", "/workspace")])\n'

@@ -188,7 +188,7 @@ jobs:
           RELEASE_TARGET: ${{ matrix.target }}
         run: |
           docker run --rm -v "$PWD:/src" -w /src \
-            -e CORVID_BUILD_SHA -e CORVID_BUILD_DATE -e CORVID_RELEASE_TAG -e RELEASE_TARGET rust:1.88-bookworm sh -ec '
+            -e CORVID_BUILD_SHA -e CORVID_BUILD_DATE -e CORVID_RELEASE_TAG -e RELEASE_TARGET rust:1.89-bookworm sh -ec '
               apt-get update -qq && apt-get install -y -qq python3-dev
               cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-runtime
               cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-cli -p corvid-lsp

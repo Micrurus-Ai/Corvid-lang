@@ -2,6 +2,29 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### Bring the release workflow back to green
+
+Found by the B23 first-hour audit: the README installs `corvid 0.0.1`
+because the release workflow has failed on every platform since
+2026-11-25, so no nightly has been built since. Two causes, both fixed:
+
+- **Linux built on Rust 1.88.** rusqlite 0.43 needs 1.89, so the
+  Bookworm build stopped before compiling Corvid. The job now uses
+  `rust:1.89-bookworm` (Bookworm stays, for its glibc baseline), and the
+  workspace's `rust-version`, which still said 1.75, now states the
+  tested floor of 1.89, so cargo names the real minimum.
+- **The archive test fell behind three deliberate changes.**
+  `install/test_release_archive.py` expected `corvid run` to print a
+  JSON string (4193f4e5 prints a String as its text), a starter with no
+  AI step (B21 added the summary), and a served program with no
+  `traces:` (L3 requires one). Its installation check now passes against
+  a locally staged archive.
+
+Stronger next: the release test runs only in the release workflow, so a
+change that breaks it is found only after it lands. Filed on the roadmap:
+run the archive check on a pull request that touches the CLI's output,
+the starter or the grammar.
+
 ### B23 FH-2 part 1: the Linux first-hour run, install and doctor
 
 Launch track step 2. Run 1 installed Corvid in a fresh `ubuntu:24.04`
