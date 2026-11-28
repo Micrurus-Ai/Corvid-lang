@@ -2,6 +2,51 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### B21 F1 to F3: a new project's AI step runs with no API key
+
+Launch track step 1. A developer trying Corvid reaches a working AI step
+in their first minute, with no account, key or cost.
+
+- **F1, recorded answers.** `corvid_runtime::llm::recorded::RecordedAnswers`
+  is a model adapter serving `answers/<prompt>.jsonl`. Each line is
+  `{"asked", "answer"}`, keyed by the prompt's name and its rendered text,
+  normalized: each line trimmed, no blank lines at either end. Unlike a
+  replay, an answer survives edits around the call. The reply goes back
+  through the normal path, so the prompt's declared type decodes it. A
+  question with no answer, a malformed line, or a prompt that sends an
+  image is refused by name, never guessed.
+- **F2, choosing and recording.** `[models] answers = "recorded" | "live"`
+  in `corvid.toml`. `CORVID_ANSWERS`, which `corvid run --live` sets,
+  overrides it for one run, as `CORVID_MODEL` does. **Decided when
+  building:** leaving `[models]` out keeps the configured model. Requiring
+  it would break every program that calls a model, and those already
+  chose a provider by exporting its key. `corvid run --live --record`
+  records from the run's own trace, a projection rather than a second
+  recorder, and never records an answer twice. A secret the trace
+  redacted never reaches an answers file.
+- **F3, the starter.** `corvid new` writes a `summarize` prompt with its
+  recorded answer, `answers = "recorded"`, and a comment saying how to go
+  live. The saved question was checked against what the prompt really
+  sends, read from a run's trace.
+- **Found and fixed.** A prompt call needs a model named before any
+  adapter sees it. With recorded answers on, the model is now named
+  `recorded-answers`, which the trace shows as the source of the answer.
+- **Narrowed, by refusal.** Native code does not serve recorded answers
+  yet. `corvid run` runs such a program on the interpreter and says why,
+  and `--target native` refuses by name. The `--web` starter and the
+  quickstart chapter still ask a provider. Both are F3b on the roadmap.
+- **Three tiers.** Backend: answers go through the model adapter, so
+  effects, budgets and the trace behave as for a live call. Frontend: a
+  served starter will show its AI feature with no key once F3b lands. AI:
+  B49 evaluations will run against these same recorded answers.
+
+Tests: `recorded.rs` unit tests (served, refused by name, malformed line),
+`answers_cmd` (recorded once, read back), and `first_run_offline.rs`, which
+runs the real CLI with every provider key removed. In it, `corvid new &&
+corvid run` prints the answer, a changed question is refused with the
+command to record it, and `--live --record` keeps a new answer the next
+offline run uses. Also the existing starter test.
+
 ### Lineage L3: a served program declares its traces, and each request is recorded; the launch track
 
 **The launch track.** On 2026-11-28 the owner asked for the roadmap to be

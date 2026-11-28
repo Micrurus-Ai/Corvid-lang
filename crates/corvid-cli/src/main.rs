@@ -28,6 +28,7 @@
 //!   corvid trace dag <id>     render provenance DAG as Graphviz DOT
 //!   corvid claim --explain <lib>  explain the guarantees claimed by a cdylib
 
+mod answers_cmd;
 mod abi_cmd;
 mod app_cmd;
 mod approvals_cmd;

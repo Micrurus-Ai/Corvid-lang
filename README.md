@@ -65,7 +65,7 @@ cd hello
 corvid run
 ```
 
-Continue with the [five-minute quickstart](docs/book/02-quickstart.md), or run `corvid tour --list` to see each language feature as a runnable demo. The quickstart's model step currently needs a model provider; running the first project without an API key is the next task in the [platform plan](docs/proposals/corvid-platform-plan.md#track-1-the-first-hour).
+Continue with the [five-minute quickstart](docs/book/02-quickstart.md), or run `corvid tour --list` to see each language feature as a runnable demo. The new project's AI step runs straight away with no account or API key, from a model answer saved with the project. Change the question and `corvid run --live --record` asks your model once and keeps the answer. The quickstart's own model step still needs a model provider for now.
 
 ## What the compiler checks for you
 

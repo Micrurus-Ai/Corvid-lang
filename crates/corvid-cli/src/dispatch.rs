@@ -142,10 +142,21 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             target,
             with_tools_lib,
             mode,
+            live,
+            record,
             args,
         }) => {
             let file = resolve_project_source(file)?;
-            cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), &args)
+            if live {
+                // One run asks the configured model (B21), as
+                // `CORVID_MODEL` overrides the model for one run.
+                std::env::set_var("CORVID_ANSWERS", "live");
+            }
+            let code = cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), &args)?;
+            if record {
+                crate::answers_cmd::record_from_last_run(&file)?;
+            }
+            Ok(code)
         }
         Some(Command::Act { action, file, json, mode, fields }) => {
             let file = resolve_project_source(file)?;

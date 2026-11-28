@@ -38,6 +38,9 @@ pub enum NotNativeReason {
     /// `--mode mock` on a program with connectors: a mock payload is a
     /// Corvid expression the interpreter evaluates.
     ConnectorMockMode,
+    /// B21: the project answers model calls from its recorded answers,
+    /// which the interpreter serves.
+    RecordedAnswersNotNative,
     /// The entry agent takes or returns a type the native command line
     /// cannot carry; the reason is the code generator's own.
     EntryBoundary { reason: String },
@@ -118,6 +121,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::ConnectorMockMode => write!(
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
+            ),
+            Self::RecordedAnswersNotNative => write!(
+                f,
+                "the project answers model calls from its recorded answers (`[models] answers = \"recorded\"`), which the interpreter serves for now"
             ),
             Self::RuntimeToolNotNative { name } => write!(
                 f,

@@ -182,6 +182,12 @@ pub fn run_with_target(
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode);
     }
+    // B21: recorded answers are served by the interpreter's model adapter;
+    // native code would ask a provider instead, against the project's
+    // choice, so it runs on the interpreter (or `--target native` refuses).
+    if scan.is_ok() && !ir.prompts.is_empty() && load_recorded_answers(path).ok().flatten().is_some() {
+        scan = Err(crate::native_ability::NotNativeReason::RecordedAnswersNotNative);
+    }
 
     match target {
         RunTarget::Native => match &scan {
@@ -393,6 +399,13 @@ pub fn interpreter_runtime(
     // from the IR (unused in mock/replay, but installed uniformly).
     builder = builder.connector_calls(corvid_runtime::connectors::connector_calls_from_ir(ir));
 
+    // B21: recorded answers come first, so they answer every model call
+    // and none reaches a provider (the registry's first match wins).
+    if let Some(answers) = load_recorded_answers(path).map_err(anyhow::Error::msg)? {
+        // No model has to be named: the recorded answers are the model,
+        // and the trace records them as such, never as a provider's.
+        builder = builder.llm(answers).default_model(corvid_runtime::llm::recorded::RECORDED_ANSWERS);
+    }
     builder = apply_env_llm_wiring(builder);
     let rt = builder.build();
 
@@ -647,7 +660,7 @@ pub fn build_or_get_cached_native(
 }
 
 /// Pick a trace directory next to the source file's project root.
-fn trace_dir_for(source_path: &Path) -> PathBuf {
+pub fn trace_dir_for(source_path: &Path) -> PathBuf {
     let mut ancestor: Option<&Path> = source_path.parent();
     while let Some(dir) = ancestor {
         if dir.file_name().map(|n| n == "src").unwrap_or(false) {
@@ -801,6 +814,38 @@ agent main() -> String:
 /// environment; `embedder = "ollama"` takes an optional
 /// `endpoint`. No `[rag]` table (or a missing key) means NO
 /// embedder — retrieval degrades honestly to lexical search.
+/// B21: the recorded answers a run's model calls are served from, or
+/// `None` when the configured model answers. `CORVID_ANSWERS` (`recorded`
+/// or `live`, set by `corvid run --live`) overrides `corvid.toml`'s
+/// `[models] answers` for one run, as `CORVID_MODEL` overrides the model.
+/// The answers live in `answers/` beside `corvid.toml`, or beside the
+/// source file when the project has none.
+pub fn load_recorded_answers(
+    source_path: &Path,
+) -> Result<Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>, String> {
+    let found = load_corvid_config_with_path_for(source_path);
+    let declared = match std::env::var("CORVID_ANSWERS") {
+        Ok(value) => corvid_types::config::ModelsConfig { answers: Some(value) },
+        Err(_) => found.as_ref().map(|(_, config)| config.models.clone()).unwrap_or_default(),
+    };
+    if declared.source()? != corvid_types::config::AnswerSource::Recorded {
+        return Ok(None);
+    }
+    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(answers_dir_for(source_path)))))
+}
+
+/// B21: where a project's recorded answers live: `answers/` beside
+/// `corvid.toml`, or beside the source file when the project has none.
+/// Reading (`load_recorded_answers`) and recording (`corvid run
+/// --record`) both use this.
+pub fn answers_dir_for(source_path: &Path) -> std::path::PathBuf {
+    load_corvid_config_with_path_for(source_path)
+        .and_then(|(toml, _)| toml.parent().map(Path::to_path_buf))
+        .or_else(|| source_path.parent().map(Path::to_path_buf))
+        .unwrap_or_default()
+        .join("answers")
+}
+
 pub fn load_rag_embedder(
     source_path: &Path,
 ) -> Option<std::sync::Arc<dyn corvid_runtime::rag::RagEmbedder>> {

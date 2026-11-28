@@ -1,0 +1,84 @@
+//! B21: a new project's AI step runs with no API key.
+//!
+//! These tests run `corvid` as a person would on a clean machine: `corvid
+//! new`, then `corvid run`, with every provider key removed from the
+//! environment. The starter answers from its recorded answers; a changed
+//! question is refused with the way to record it; `--live --record`
+//! keeps a new answer so the next run needs no key.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const PROVIDER_KEYS: &[&str] = &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_COMPAT_API_KEY", "GEMINI_API_KEY"];
+
+fn corvid(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_corvid")));
+    cmd.args(args).current_dir(dir);
+    for key in PROVIDER_KEYS.iter().chain(["CORVID_ANSWERS", "CORVID_TEST_MOCK_LLM", "CORVID_MODEL"].iter()) {
+        cmd.env_remove(key);
+    }
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    cmd.output().unwrap()
+}
+
+fn text(output: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
+}
+
+fn new_project(parent: &Path) -> PathBuf {
+    let created = corvid(parent, &["new", "notes"], &[]);
+    assert!(created.status.success(), "{}", text(&created));
+    parent.join("notes")
+}
+
+#[test]
+fn a_new_projects_ai_step_runs_with_no_api_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = new_project(tmp.path());
+    let run = corvid(&project, &["run", "--target", "interp"], &[]);
+    let out = text(&run);
+    assert!(run.status.success(), "{out}");
+    assert!(out.contains("Hello, Corvid!"), "{out}");
+    assert!(out.contains("Summary: The report is due Friday"), "the recorded answer, decoded as a Summary: {out}");
+}
+
+#[test]
+fn a_question_with_no_recorded_answer_is_refused_with_the_way_to_record_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = new_project(tmp.path());
+    let main = project.join("src/main.cor");
+    let source = std::fs::read_to_string(&main).unwrap().replace("Buy milk.", "Buy bread.");
+    std::fs::write(&main, source).unwrap();
+    let run = corvid(&project, &["run", "--target", "interp"], &[]);
+    let out = text(&run);
+    assert!(!run.status.success(), "a changed question is never guessed: {out}");
+    assert!(out.contains("`summarize`") && out.contains("--live --record"), "{out}");
+}
+
+#[test]
+fn live_and_record_keep_a_new_answer_so_the_next_run_needs_no_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = new_project(tmp.path());
+    let main = project.join("src/main.cor");
+    let source = std::fs::read_to_string(&main).unwrap().replace("Buy milk.", "Buy bread.");
+    std::fs::write(&main, source).unwrap();
+    // The test's stand-in for a live model.
+    let live = [
+        ("CORVID_MODEL", "stand-in-model"),
+        ("CORVID_TEST_MOCK_LLM", "1"),
+        ("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"summarize": {"text": "Bread is on the list.", "urgent": false}}"#),
+    ];
+    let recorded = corvid(&project, &["run", "--target", "interp", "--live", "--record"], &live);
+    let out = text(&recorded);
+    assert!(recorded.status.success(), "{out}");
+    assert!(out.contains("Summary: Bread is on the list."), "{out}");
+    let answers = std::fs::read_to_string(project.join("answers/summarize.jsonl")).unwrap();
+    assert!(answers.contains("Buy bread.") && answers.contains("Bread is on the list."), "{answers}");
+
+    let offline = corvid(&project, &["run", "--target", "interp"], &[]);
+    let out = text(&offline);
+    assert!(offline.status.success(), "{out}");
+    assert!(out.contains("Summary: Bread is on the list."), "answered from the new recording, with no key: {out}");
+}

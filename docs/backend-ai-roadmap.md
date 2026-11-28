@@ -40,7 +40,7 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
 
 **A. Trying it: the first hour has to keep people.**
 
-1. **B21 first run without an API key.** `corvid new` runs its model calls from recorded responses, with a one-line switch to a live model. A developer reaches the AI step in minutes, with no account and no cost. [Proposal](proposals/first-run-offline.md), 2026-11-28.
+1. **B21 first run without an API key.** `corvid new` runs its model calls from recorded responses, with a one-line switch to a live model. A developer reaches the AI step in minutes, with no account and no cost. [Proposal](proposals/first-run-offline.md), 2026-11-28. **F1 to F3 built 2026-11-28:** `corvid new && corvid run` answers its AI step with no key, and `corvid run --live --record` keeps new answers. Still to come: the `--web` starter, the quickstart chapter and native code serving recorded answers (F3b), and `corvid model pull` (F4, which model is the owner's decision).
 2. **B23 first-hour friction audit.** Install, create, run and reach the AI step on clean Windows, macOS and Linux. Every stumble is filed and fixed before launch, and the audit is repeated until a run has none.
 3. **B43 one-command deployment.** `corvid ship` deploys to an existing provider and asks who may reach the app. Which provider comes first is the owner's decision, asked before the slice starts. Nothing is published without confirmation.
 

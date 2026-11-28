@@ -59,6 +59,42 @@ pub struct CorvidConfig {
     /// runtime approver; `trust = "autonomous"` loosens a server
     /// explicitly.
     pub mcp: McpConfig,
+    /// B21: where model answers come from. `answers = "recorded"` serves
+    /// them from the project's `answers/` files, offline and free;
+    /// `"live"`, or no setting, asks the configured model.
+    pub models: ModelsConfig,
+}
+
+/// B21: parsed `[models]` table.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ModelsConfig {
+    /// `"recorded"` or `"live"`; read by [`ModelsConfig::source`].
+    pub answers: Option<String>,
+}
+
+/// Where a project's model answers come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerSource {
+    /// The project's recorded answers, in `answers/`.
+    Recorded,
+    /// The configured model provider.
+    Live,
+}
+
+impl ModelsConfig {
+    /// The declared source, `Live` when the setting is left out (the
+    /// model the developer configured answers, as before B21), or why
+    /// the value is not one of the two.
+    pub fn source(&self) -> Result<AnswerSource, String> {
+        match self.answers.as_deref() {
+            None | Some("live") => Ok(AnswerSource::Live),
+            Some("recorded") => Ok(AnswerSource::Recorded),
+            Some(other) => Err(format!(
+                "`[models] answers = \"{other}\"` is not a source; write `\"recorded\"` to answer from `answers/`, or `\"live\"` to ask the configured model"
+            )),
+        }
+    }
 }
 
 /// Slice 46f: parsed `[mcp]` table.

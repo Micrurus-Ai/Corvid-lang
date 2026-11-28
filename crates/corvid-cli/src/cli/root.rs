@@ -187,6 +187,16 @@ pub enum Command {
         /// connector program is a startup refusal.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
+        /// Ask the configured model for this run, even when the project
+        /// answers from its recorded answers (`[models] answers =
+        /// "recorded"` in `corvid.toml`).
+        #[arg(long)]
+        live: bool,
+        /// Keep each model answer this run receives in `answers/`, so
+        /// later runs answer the same question with no key and no cost.
+        /// Taken from the run's trace. Use with `--live`.
+        #[arg(long, requires = "live")]
+        record: bool,
         /// Slice 33Q17a: positional arguments to forward to the
         /// entry agent. Each argument is parsed against the agent's
         /// declared parameter type — `Int` / `Float` / `Bool` /
