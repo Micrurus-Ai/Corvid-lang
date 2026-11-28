@@ -94,8 +94,10 @@ public agent create_job(owner: String, instruction: String, budget: Int, estimat
     now = time_now().epoch_milliseconds() / 1000
     started = false
     atomic:
+        # Reserve the candidate before checking the owner. Concurrent starters either
+        # see the earlier committed job or contend for the same primary key.
+        id = next_job_id()
         if may_start(owner, now):
-            id = next_job_id()
             stored = kept_job(extraction_jobs.insert(extraction_jobs(id, owner, instruction, budget, estimate, 0, 0, 0)))?
             for shelf in shelf_snapshots():
                 added = kept_item(extraction_items.insert(extraction_items(id, shelf.shelf, shelf.title, shelf.revision, 0, 0, None, None, None)))?
