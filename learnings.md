@@ -1,5 +1,8 @@
 # Corvid — learnings
 
+Use `api.route("METHOD /path", ...args)` for a served HTTP route. Pass path values, query, then body as declared. Results can be typed JSON, pages, document text or a stream. File uploads use the same method. [Calling HTTP routes](sdk/typescript/README.md#calling-http-routes)
+
+
 Entering zero for both products in the storefront returns an empty-cart page
 with a link back to the quantity fields. The packaged checkout accepts up to
 99 of each product. [F18 checkout and editor trials](docs/proposals/frontend-application-acceptance.md)

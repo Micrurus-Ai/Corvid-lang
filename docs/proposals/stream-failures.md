@@ -89,7 +89,7 @@ for await (const event of feed) {
 
 The key is the method and the contract's path, so autocompletion lists the app's routes, and a renamed path or a changed parameter type fails to compile at every caller. Arguments follow the live subscriptions' convention: path parameters in path order, then the query record when the route declares one, then the body. A path value is percent-encoded as one segment, and an `Int` that is not a safe JavaScript integer is refused rather than rounded.
 
-*Narrowing, to be widened:* only streaming routes are generated in this slice. The same `route()` method and `Routes` table carry ordinary routes next (returning `Promise<T>`), which is filed on the frontend roadmap for the session that owns the generated client.
+The initial streaming release established the method signature. [Typed calls for ordinary routes and uploads](#typed-calls-for-ordinary-routes-and-uploads) extends the same table to the other HTTP representations.
 
 **What `failed` says.** One function, `public_failure`, maps a handler error to its public answer, and serves both the `failed` event and the `500` body of an ordinary route, which had the same leak: its `detail` was the error's own text, so a failed tool or connector call could put a URL or a file path into the browser. The code names the kind of stop, and the detail is a fixed sentence written for that code, holding only numbers the program declared (a budget, a token limit):
 
@@ -145,3 +145,14 @@ would also execute streaming actions during rendering lifecycle changes.
 
 - Native streams, which are planned work of their own (`StreamLoweringNotImplemented`).
 - A `Stream<T>` request body.
+
+## Typed calls for ordinary routes and uploads
+
+A frontend can write `await api.route("POST /boards/{board}/files", 7, file)`.
+The existing method and path identify the route. The application contract supplies
+the parameter order, body encoding and result type. JSON returns its public type,
+HTML returns document text, and streams retain their cancellation and typed events.
+A direct upload takes a browser File and sends the same multipart field as the
+progress uploader. The browser sets the boundary. Source-declared approval can
+interrupt an ordinary call with a typed pending decision. Verified provider routes
+stay private to their signer. Route generation adds no assistant discovery entry.

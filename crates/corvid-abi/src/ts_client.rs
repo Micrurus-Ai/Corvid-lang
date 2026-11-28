@@ -277,7 +277,7 @@ fn emit_api(contract: &ApplicationContract) -> String {
     if !contract.live.is_empty() {
         out.push_str("import { fillPath } from \"@corvid/client\";\n");
     }
-    let pending = if contract.actions.iter().any(|a| a.approval.is_some()) { " type ApprovalPending," } else { "" };
+    let pending = if contract.actions.iter().any(|a| a.approval.is_some()) || contract.routes.iter().any(|r| r.approval.is_some() && r.verified.is_none()) { " type ApprovalPending," } else { "" };
     out.push_str(&format!(
         "import {{ CorvidClient,{pending} type Page, type RouteShape, type RouteStream }} from \"@corvid/client\";\n",
     ));
@@ -287,7 +287,7 @@ fn emit_api(contract: &ApplicationContract) -> String {
         out.push_str(&format!("import type {{ {} }} from \"./types\";\n", names.join(", ")));
     }
     out.push('\n');
-    let routes = stream_routes(contract);
+    let routes = http_routes(contract);
     out.push_str(&routes.tables);
     out.push_str("export class Api {\n");
     out.push_str("  constructor(private readonly client: CorvidClient) {}\n\n");
@@ -356,44 +356,31 @@ fn live_methods(contract: &ApplicationContract) -> String {
     out
 }
 
-/// The generated code for calling the app's streaming routes: the
+/// The generated code for calling the app's HTTP routes: the
 /// `Routes` table and its runtime shapes, emitted before `Api`, and the
 /// `route` method inside it.
-struct StreamRoutes {
+struct HttpRoutes {
     tables: String,
     method: String,
 }
 
-/// Every route that returns `Stream<Item>`, keyed by its method and
-/// contract path (`"GET /boards/{board}/feed"`), so a call names the route
-/// as the source declares it and a changed path or parameter type fails to
-/// compile at every caller. Arguments are the path parameters in path
-/// order, then the query record, then the body.
-///
-/// Only streaming routes are generated so far; ordinary routes join the
-/// same table next (frontend roadmap). A streaming route with an `Upload`
-/// body is left out and named in a comment, because the client cannot yet
-/// send multipart. A verified route is never generated: it is a
-/// provider's signed call, which no browser can make.
-fn stream_routes(contract: &ApplicationContract) -> StreamRoutes {
+/// Generate calls only for application routes. Verified webhooks belong to
+/// their signer. Live declarations already have their own subscription API.
+fn http_routes(contract: &ApplicationContract) -> HttpRoutes {
     let mut entries = Vec::new();
-    let mut example = None;
     let mut shapes = Vec::new();
-    let mut skipped = Vec::new();
     for route in contract.routes.iter().filter(|route| route.verified.is_none()) {
-        let Some(item) = route
-            .pagination
-            .as_ref()
-            .filter(|p| p.style == crate::app_contract::PaginationStyle::Stream)
-            .map(|p| &p.item_type)
-        else {
-            continue;
-        };
         let key = quote(&format!("{} {}", route.method, route.path));
-        if route.upload.is_some() {
-            skipped.push(key);
-            continue;
-        }
+        let (format, reply) = if let Some(stream) = route.pagination.as_ref()
+            .filter(|p| p.style == crate::app_contract::PaginationStyle::Stream)
+        {
+            ("stream", format!("RouteStream<{}>", ts_type(&stream.item_type)))
+        } else {
+            let html = route.response_media_type.as_deref() == Some("text/html");
+            let result = if html { "string".to_owned() } else { ts_type(&route.response_type) };
+            let pending = if route.approval.is_some() { " | ApprovalPending" } else { "" };
+            (if html { "html" } else { "json" }, format!("Promise<{result}{pending}>"))
+        };
         let mut args: Vec<String> = route
             .path_params
             .iter()
@@ -404,6 +391,14 @@ fn stream_routes(contract: &ApplicationContract) -> StreamRoutes {
         }
         let body = match (&route.body_type, route.request_media_type.as_deref()) {
             (None, _) => "null",
+            (Some(_), Some(crate::app_contract::RAW_BODY_MEDIA_TYPE)) => {
+                args.push("body: Blob | ArrayBuffer".to_owned());
+                "\"bytes\""
+            }
+            (Some(_), _) if route.upload.is_some() => {
+                args.push("body: File".to_owned());
+                "\"multipart\""
+            }
             (Some(body), Some("application/x-www-form-urlencoded")) => {
                 args.push(format!("body: {}", ts_type(body)));
                 "\"form\""
@@ -413,36 +408,24 @@ fn stream_routes(contract: &ApplicationContract) -> StreamRoutes {
                 "\"json\""
             }
         };
-        example.get_or_insert_with(|| {
-            let mut call = vec![key.clone()];
-            call.extend(route.path_params.iter().map(|param| sanitize_ident(&param.name)));
-            call.join(", ")
-        });
-        entries.push(format!(
-            "  {key}: {{ args: [{}]; reply: RouteStream<{}> }};\n",
-            args.join(", "),
-            ts_type(item)
-        ));
+        entries.push(format!("  {key}: {{ args: [{}]; reply: {reply} }};\n", args.join(", ")));
         let params: Vec<String> = route.path_params.iter().map(|param| quote(&param.name)).collect();
+        let upload = route.upload.as_ref().map(|policy| {
+            let mime = serde_json::to_string(&policy.accepted_mime).expect("MIME strings");
+            let limit = policy.max_bytes.map(|n| n.to_string()).unwrap_or_else(|| "null".into());
+            format!(", upload: {{ acceptedMime: {mime}, maxBytes: {limit} }}")
+        }).unwrap_or_default();
         shapes.push(format!(
-            "  {key}: {{ params: [{}], query: {}, body: {body} }},\n",
+            "  {key}: {{ params: [{}], query: {}, body: {body}, response: {}{upload} }},\n",
             params.join(", "),
-            route.query_type.is_some()
+            route.query_type.is_some(), quote(format)
         ));
     }
     let mut tables = String::new();
-    for key in &skipped {
-        tables.push_str(&format!(
-            "// Not generated yet: {key} streams over an `Upload` body, which the client cannot send.\n"
-        ));
-    }
     if entries.is_empty() {
-        if !skipped.is_empty() {
-            tables.push('\n');
-        }
-        return StreamRoutes { tables, method: String::new() };
+        return HttpRoutes { tables, method: String::new() };
     }
-    tables.push_str("/** The app's streaming routes, by method and path as declared. */\nexport interface Routes {\n");
+    tables.push_str("/** Callable HTTP routes, keyed by declared method and path. */\nexport interface Routes {\n");
     tables.extend(entries);
     tables.push_str("}\n\nconst ROUTES: { readonly [K in keyof Routes]: RouteShape } = {\n");
     tables.extend(shapes);
@@ -451,13 +434,12 @@ fn stream_routes(contract: &ApplicationContract) -> StreamRoutes {
     // `route` is a Corvid keyword, so no agent or prompt method can take
     // the name.
     let name = "route";
-    let example = example.unwrap_or_default();
     let method = format!(
-        "  /** Call a declared streaming route, as in `api.{name}({example})`. */\n  \
+        "  /** Call a declared HTTP route. */\n  \
          {name}<K extends keyof Routes>(route: K, ...args: Routes[K][\"args\"]): Routes[K][\"reply\"] {{\n    \
-         return this.client.routeStream(route, ROUTES[route], args) as Routes[K][\"reply\"];\n  }}\n\n"
+         return this.client.route(route, ROUTES[route], args) as Routes[K][\"reply\"];\n  }}\n\n"
     );
-    StreamRoutes { tables, method }
+    HttpRoutes { tables, method }
 }
 
 /// An action's method, posting to `POST /actions/<name>` in the shape
@@ -697,7 +679,7 @@ public agent helper(x: Int) -> Int:
 ",
         );
         let api = files_api(&contract);
-        let served = ["action", "actionStream", "routeStream", "subscribe", "login", "session", "logout"];
+        let served = ["action", "actionStream", "route", "subscribe", "login", "session", "logout"];
         let calls: Vec<&str> = api
             .match_indices("this.client.")
             .map(|(at, _)| {
@@ -885,8 +867,8 @@ agent main() -> Job uses http_write:
 
     /// Each streaming route is one `Routes` entry keyed by its method and
     /// path, with its arguments in order (path values, query, body) and
-    /// the body's encoding; an `Upload` body is named, not generated, and
-    /// an ordinary route is not in the table yet.
+    /// the body's encoding, including multipart. The ordinary JSON route
+    /// resolves to its declared result.
     #[test]
     fn streaming_routes_become_typed_route_calls() {
         let api = emit_api(&contract_for(
@@ -914,27 +896,29 @@ server app:
         return ticks(body.size())
     route GET "/count" -> json Int:
         return 1
+    route POST "/hooks" body Bytes verified github(secret: "HOOK_SECRET", replays: accepted) -> json Int:
+        return body.length()
 "#,
         ));
         for expected in [
             r#""GET /boards/{board}/ticks/{lane}": { args: [board: number, lane: string, query: Filter]; reply: RouteStream<Tick> };"#,
             r#""POST /ticks": { args: [body: Filter]; reply: RouteStream<Tick> };"#,
-            r#""GET /boards/{board}/ticks/{lane}": { params: ["board", "lane"], query: true, body: null },"#,
-            r#""POST /ticks": { params: [], query: false, body: "json" },"#,
-            r#""POST /ticks/form": { params: [], query: false, body: "form" },"#,
-            r#"// Not generated yet: "POST /ticks/upload" streams over an `Upload` body"#,
+            r#""GET /boards/{board}/ticks/{lane}": { params: ["board", "lane"], query: true, body: null, response: "stream" },"#,
+            r#""POST /ticks": { params: [], query: false, body: "json", response: "stream" },"#,
+            r#""POST /ticks/form": { params: [], query: false, body: "form", response: "stream" },"#,
+            r#""POST /ticks/upload": { args: [body: File]; reply: RouteStream<Tick> };"#,
             r#"route<K extends keyof Routes>(route: K, ...args: Routes[K]["args"]): Routes[K]["reply"]"#,
         ] {
             assert!(api.contains(expected), "missing `{expected}` in:\n{api}");
         }
-        assert!(!api.contains("/count"), "ordinary routes are not generated yet:\n{api}");
-        assert!(!api.contains(r#""POST /ticks/upload": {"#), "{api}");
+        assert!(!api.contains("/hooks") && !api.contains("HOOK_SECRET"), "{api}");
+        assert!(api.contains(r#""GET /count": { args: []; reply: Promise<number> };"#), "{api}");
     }
 
-    /// An app without a streaming route gets no `Routes` table and no
+    /// An app without HTTP routes gets no `Routes` table and no
     /// route method.
     #[test]
-    fn an_app_without_stream_routes_has_no_route_method() {
+    fn an_app_without_routes_has_no_route_method() {
         let api = emit_api(&contract_for(SRC));
         assert!(!api.contains("interface Routes") && !api.contains("routeStream"), "{api}");
     }
