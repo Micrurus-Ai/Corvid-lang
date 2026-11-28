@@ -26,6 +26,8 @@ pub(super) fn event_kind(event: &TraceEvent) -> &'static str {
         TraceEvent::RunCompleted { .. } => "run_completed",
         TraceEvent::ToolCall { .. } => "tool_call",
         TraceEvent::ToolResult { .. } => "tool_result",
+        TraceEvent::ModelCall { .. } => "model_call",
+        TraceEvent::ModelResult { .. } => "model_result",
         TraceEvent::LlmCall { .. } => "llm_call",
         TraceEvent::LlmResult { .. } => "llm_result",
         TraceEvent::PromptCache { .. } => "prompt_cache",
@@ -74,4 +76,27 @@ pub(super) fn same_json_kind(left: &serde_json::Value, right: &serde_json::Value
 
 pub(super) fn display_step(index: usize) -> usize {
     index + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `event_kind` restates each event's serde tag; for the model events
+    /// it must name what the trace file writes.
+    #[test]
+    fn the_model_events_kinds_are_their_serde_tags() {
+        let call = TraceEvent::ModelCall {
+            ts_ms: 1,
+            run_id: "r".into(),
+            model: "m".into(),
+            format: "onnx".into(),
+            sha256: "00".into(),
+            inputs: Vec::new(),
+        };
+        let result = TraceEvent::ModelResult { ts_ms: 1, run_id: "r".into(), model: "m".into(), outputs: Vec::new(), latency_ms: 0 };
+        for event in [call, result] {
+            assert_eq!(event_to_json(&event)["kind"], event_kind(&event));
+        }
+    }
 }

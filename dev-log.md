@@ -4,6 +4,10 @@
 
 A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](examples/project_board/README.md)
 
+### Frontend application acceptance closed
+
+On 2026-11-28 the owner accepted the three automated application trials and waived the independent component trial. No independent participant report was received.
+
 ### 2026-11-28 ? Typed reading-list storage and shared submissions
 
 The signed-in browser and scoped assistant submit one owner-checked action. The shared browser form handler delivers the typed receipt and handles CSRF, repeat submissions and permission loss. The page counter runs offline, through the CLI and as a worker task. Existing review routes retain their HTML and JSON responses.
@@ -25,6 +29,42 @@ how to install the two Corvid preview packages from a source checkout.
 [Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
 
 Weekly journal. Non-negotiable. Every entry is one commit.
+
+### A local model's call is traced and replayed without the model (B51 N1, runtime)
+
+`Runtime::call_model(name, file, inputs)` runs a local model file:
+- It checks the inputs against the model's signature, and refuses one
+  that does not fit with the new `RuntimeError::LocalModelFailed`, by
+  name, before anything runs. That error is not an outage: the same
+  file fails the same way, so a fallback cannot change it.
+- The model runs off the async thread.
+- The call is traced as two new events. `model_call` holds the model's
+  name, format and file SHA-256 and its input tensors; `model_result`
+  holds the outputs and the measured latency.
+
+A replayed run is served the recorded outputs through
+`ReplaySource::replay_model_call`. The call must match its recording by
+name, file hash and inputs, so a changed input, or a changed file that
+would answer the same, diverges instead of being served the old answer.
+
+`ModelFile` now reads only the signature when it opens, and builds the
+backend's model on the first run, so a replayed run never builds it.
+`backend_built()` lets the test prove that. A tensor's trace form is
+`{"element", "shape", "data"}`, and an `f32` survives it exactly.
+
+Narrowed by refusing, and filed: differential and mutation replay refuse
+a model call with `LocalModelFailed` rather than run the model. The
+roadmap item to widen them is at the front of B51's list.
+
+The tiny test model moved into `corvid_models::testing`, behind the
+`onnx` feature, so the crate's tests and the runtime's use one builder.
+The CI `local-models` job runs the runtime's model tests with the
+feature on.
+
+Proof: `crates/corvid-runtime/tests/model_calls.rs` covers the traced
+identity and latency, replay without building the model, a changed input
+and a changed file diverging, and a refused input. `corvid-models` tests
+the trace form of every element type.
 
 ### `corvid-models`: ONNX model files read and run in-process (B51 N1, first part)
 
@@ -1560,6 +1600,19 @@ so.
 ### Npm dependency advisories
 
 The shared dependency workflow now checks every tracked npm lockfile and includes development dependencies. New lockfiles join the check automatically. Each package reports its own result, and the job fails on a high or critical finding or an audit error. All five current lockfiles reported zero advisories on 2026-11-27. The five open GitHub alerts on that date cover three Rust crates. The [backend dependency tracker](docs/backend-ai-roadmap.md) records the affected versions and upgrades.
+
+### F18 checkout and sketchbook boundaries
+
+The storefront now returns an empty-cart page when both quantities are zero.
+The acceptance exercises use the cart's declared quantity limits and the
+sketchbook's actual canvas dimensions. The packaged HTTP and local storage
+checks passed. [Results and open dependencies](docs/proposals/frontend-application-acceptance.md)
+
+Hosted Edge passed the responsive storefront and offline sketchbook checks at
+`5299b6fd33cc4d820a21284971f6a86583038fde`, including reload and synchronization
+of the full canvas. F18 still needs F08 to merge, a workspace subscription to
+resume after disconnect, and the independent component report.
+[Hosted run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/45624130574)
 
 ### The parity suite runs the collector at every allocation
 

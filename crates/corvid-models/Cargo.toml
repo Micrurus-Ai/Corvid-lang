@@ -8,11 +8,12 @@ license.workspace = true
 [features]
 # ONNX models through tract, pure Rust. Off by default so a repository
 # build does not compile it; `local-models` on corvid-cli turns it on.
-onnx = ["dep:tract-onnx"]
+onnx = ["dep:tract-onnx", "dep:prost"]
 
 [dependencies]
+serde_json = { workspace = true }
 sha2 = "0.10"
 tract-onnx = { version = "0.21", optional = true }
+# Encodes the test models in `testing`; tract already depends on it.
+prost = { version = "0.11", optional = true }
 
-[dev-dependencies]
-prost = "0.11"

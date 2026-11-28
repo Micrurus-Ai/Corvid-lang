@@ -1090,6 +1090,7 @@ name = "corvid-models"
 version = "0.0.1"
 dependencies = [
  "prost 0.11.9",
+ "serde_json",
  "sha2 0.10.9",
  "tract-onnx",
 ]
@@ -1168,6 +1169,7 @@ dependencies = [
  "corvid-guarantees",
  "corvid-hex",
  "corvid-ir",
+ "corvid-models",
  "corvid-public-json",
  "corvid-resolve",
  "corvid-runtime-core",

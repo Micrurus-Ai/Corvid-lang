@@ -177,7 +177,7 @@ jobs:
     # Local models (B51) sit behind a cargo feature that repository builds
     # leave off, so the feature is tested here on every push and pull
     # request, not only by the release workflow.
-    name: Local models (--features onnx)
+    name: Local models (--features onnx, local-models)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -187,6 +187,9 @@ jobs:
 
       - name: cargo test -p corvid-models --features onnx
         run: cargo test --locked -p corvid-models --features onnx
+
+      - name: cargo test -p corvid-runtime --features local-models (model calls)
+        run: cargo test --locked -p corvid-runtime --features local-models --test model_calls
 
       # The same crate without the backend refuses a model by name.
       - name: cargo test -p corvid-models (no backend)
