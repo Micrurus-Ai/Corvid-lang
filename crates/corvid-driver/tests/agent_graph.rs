@@ -368,3 +368,30 @@ schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email
     assert_eq!(doc.entries.len(), 1, "the agent it runs is drawn once, as an entry");
     assert_eq!(doc.entries[0].name, "daily_brief");
 }
+
+#[test]
+fn a_step_inside_an_imported_agent_is_located_in_its_own_file() {
+    use corvid_driver::agent_graph::{GraphDocument, StepKind};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let billing = "effect charge:\n    cost: $1.00\n\n\
+                   public tool charge_card(amount: Int) -> Int uses charge\n\n\
+                   public agent bill(amount: Int) -> Int uses charge:\n    return charge_card(amount)\n";
+    std::fs::write(dir.path().join("billing.cor"), billing).unwrap();
+    let main = "import \"./billing\" use bill\n\nagent checkout(amount: Int) -> Int:\n    return bill(amount)\n";
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, main).unwrap();
+    let graph = match agent_graph(main, &path, None, Some("checkout")) {
+        Ok(graph) => graph,
+        Err(error) => panic!("{error:?}"),
+    };
+    let doc = GraphDocument::new(&graph, "main.cor", main);
+    let entry = &doc.entries[0];
+    assert!((entry.worst_case.as_ref().unwrap()["cost"] - 1.0).abs() < 1e-9, "charged across the import");
+    let bill = &entry.steps[0];
+    assert_eq!((bill.kind, bill.location.file.as_deref(), bill.location.line), (StepKind::Agent, None, 4));
+    let charge = &bill.steps[0];
+    assert_eq!(charge.name.as_deref(), Some("charge_card"));
+    assert_eq!(charge.location.file.as_deref(), Some("billing.cor"));
+    assert_eq!(charge.location.line, 7);
+    assert_eq!(charge.effects, vec!["charge"], "the module's own declaration names its effects");
+}

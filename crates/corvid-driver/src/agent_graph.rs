@@ -38,6 +38,10 @@ pub struct AgentGraph {
     /// Each `schedule`, in source order: `(id, cron, zone, the agent it
     /// runs, where)`. Empty when one agent is drawn.
     pub schedules: Vec<ScheduleRoot>,
+    /// The other files a step can be in, by the path its tree node names:
+    /// what to call the file, relative to the root file's folder, and its
+    /// source, which turns a span into a line.
+    pub files: BTreeMap<String, ModuleFile>,
     /// How each action is called from outside the program, by name.
     pub actions: BTreeMap<String, ActionSurface>,
     /// What each callable the trees can name is, by the name the tree
@@ -46,6 +50,15 @@ pub struct AgentGraph {
     /// `(kind, name, declared at)`, in source order: the tools, connector
     /// operations and prompts no entry point reaches.
     pub never_reached: Vec<(StepKind, String, Span)>,
+}
+
+/// An imported module a step can be in.
+#[derive(Debug, Clone)]
+pub struct ModuleFile {
+    /// The path relative to the root file's folder, or in full when it is
+    /// outside it.
+    pub label: String,
+    pub source: std::sync::Arc<String>,
 }
 
 /// A route's handler, costed as an agent's body is.
@@ -122,7 +135,11 @@ pub fn agent_graph(
     }
     let registry = corvid_types::effect_registry_for(&file, typechecked.result.modules.as_ref(), config);
     let types = &typechecked.result.checked.types;
-    let estimate = |name: &str| corvid_types::compute_worst_case_cost_with_types(&file, &resolved, &registry, name, types);
+    let cost_imports =
+        typechecked.result.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config));
+    let estimate = |name: &str| {
+        corvid_types::compute_worst_case_cost_with_types(&file, &resolved, &registry, name, types, cost_imports.as_ref())
+    };
 
     let agents: Vec<&corvid_ast::AgentDecl> = file
         .decls
@@ -176,7 +193,15 @@ pub fn agent_graph(
                     source[span.start..span.end].to_string()
                 }),
                 policy: route.policy.clone(),
-                estimate: corvid_types::compute_route_cost_with_types(&file, &resolved, &registry, route, &id, types),
+                estimate: corvid_types::compute_route_cost_with_types(
+                    &file,
+                    &resolved,
+                    &registry,
+                    route,
+                    &id,
+                    types,
+                    cost_imports.as_ref(),
+                ),
                 id,
             }
         })
@@ -204,7 +229,18 @@ pub fn agent_graph(
         }
     }
 
-    let declared = declarations(&file);
+    // A step inside an imported agent names that module's declarations;
+    // the root file's own win on a clash of names.
+    let mut declared = declarations(&file);
+    if let Some(modules) = typechecked.result.modules.as_ref() {
+        let mut loaded: Vec<_> = modules.all_modules.values().collect();
+        loaded.sort_by(|a, b| a.path.cmp(&b.path));
+        for module in loaded {
+            for (name, declaration) in declarations(&module.file) {
+                declared.entry(name).or_insert(declaration);
+            }
+        }
+    }
     let all_entries: Vec<CostEstimate> = entry_names.iter().filter_map(|name| estimate(name)).collect();
     let mut reached = HashSet::new();
     for tree in all_entries.iter().map(|e| &e.tree).chain(all_routes.iter().map(|r| &r.estimate.tree)) {
@@ -261,7 +297,28 @@ pub fn agent_graph(
         ),
         None => (all_entries, all_routes, all_schedules),
     };
-    Ok(AgentGraph { entries, routes, schedules, actions, declared, never_reached })
+    let root_dir = source_path.parent().map(|dir| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
+    let files = typechecked
+        .result
+        .modules
+        .as_ref()
+        .map(|modules| {
+            modules
+                .all_modules
+                .values()
+                .map(|module| {
+                    let label = root_dir
+                        .as_ref()
+                        .and_then(|dir| module.path.strip_prefix(dir).ok())
+                        .unwrap_or(&module.path)
+                        .to_string_lossy()
+                        .into_owned();
+                    (module.path.to_string_lossy().into_owned(), ModuleFile { label, source: module.source.clone() })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(AgentGraph { entries, routes, schedules, files, actions, declared, never_reached })
 }
 
 /// What every callable a tree can name is: tools, connector operations,

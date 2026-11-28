@@ -11,7 +11,8 @@ mod text;
 use crate::cli::GraphFormat;
 use anyhow::{Context, Result};
 use corvid_driver::agent_graph::{
-    agent_graph, has_unbounded_loop, ActionSurface, AgentGraph, AgentGraphError, GraphDocument, RouteGraph, StepKind,
+    agent_graph, has_unbounded_loop, ActionSurface, AgentGraph, AgentGraphError, GraphDocument, ModuleFile, RouteGraph,
+    StepKind,
 };
 use corvid_driver::{load_corvid_config_for, render_all_pretty};
 use corvid_types::{CostNodeKind, CostTreeNode};
@@ -31,7 +32,7 @@ pub(crate) fn run_graph(file: &Path, agent: Option<&str>, format: GraphFormat) -
             return Ok(1);
         }
     };
-    let place = Place { file, source: &source };
+    let place = Place { file, source: &source, modules: &graph.files };
     match format {
         GraphFormat::Text => print!("{}", text::render(&graph, &place)),
         GraphFormat::Mermaid => print!("{}", mermaid::render(&graph, &place)),
@@ -47,20 +48,31 @@ pub(crate) fn run_graph(file: &Path, agent: Option<&str>, format: GraphFormat) -
 struct Place<'a> {
     file: &'a Path,
     source: &'a str,
+    /// The imported modules a step can be in, by the path its node names.
+    modules: &'a std::collections::BTreeMap<String, ModuleFile>,
 }
 
 impl Place<'_> {
+    /// `span` in the file being drawn.
     fn at(&self, span: corvid_ast::Span) -> String {
-        format!("{}:{}", self.file_name(), self.line(span))
+        format!("{}:{}", self.file_name(), line_of(self.source, span))
     }
 
-    fn line(&self, span: corvid_ast::Span) -> usize {
-        self.source[..span.start.min(self.source.len())].matches('\n').count() + 1
+    /// Where `node` is: in an imported module when its tree node says so.
+    fn of(&self, node: &CostTreeNode) -> String {
+        match node.file.as_deref().and_then(|path| self.modules.get(path)) {
+            Some(module) => format!("{}:{}", module.label, line_of(&module.source, node.span)),
+            None => self.at(node.span),
+        }
     }
 
     fn file_name(&self) -> String {
         self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
+}
+
+fn line_of(source: &str, span: corvid_ast::Span) -> usize {
+    source[..span.start.min(source.len())].matches('\n').count() + 1
 }
 
 /// An entry point's heading: `agent refund_bot` or `action move_card`.

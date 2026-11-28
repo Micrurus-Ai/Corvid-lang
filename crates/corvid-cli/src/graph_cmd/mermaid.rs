@@ -126,7 +126,7 @@ impl Chart {
             CostNodeKind::Loop { .. } => Shape::Hexagon,
             CostNodeKind::Sequence | CostNodeKind::Condition => Shape::Box,
         };
-        let id = self.node(&label(node), &detail(node), place.at(node.span), shape);
+        let id = self.node(&label(node), &detail(node), place.of(node), shape);
         self.edges(&from, &id);
         if node.dangerous {
             self.dangerous.push(id.clone());

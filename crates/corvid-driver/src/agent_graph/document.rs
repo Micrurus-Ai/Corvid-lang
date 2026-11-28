@@ -182,9 +182,13 @@ pub struct NeverReached {
     pub location: Location,
 }
 
-/// Where something is: 1-based line and column (in characters).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Where something is: 1-based line and column (in characters), and the
+/// file when it is not the document's own (a step inside an imported
+/// agent), relative to the root file's folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Location {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     pub line: usize,
     pub column: usize,
 }
@@ -230,7 +234,7 @@ impl GraphDocument {
     /// `graph` as a document. `file` names the source in it; `source` is
     /// the text, which turns spans into lines and columns.
     pub fn new(graph: &AgentGraph, file: &str, source: &str) -> Self {
-        let build = Builder { declared: &graph.declared, source };
+        let build = Builder { declared: &graph.declared, files: &graph.files, source };
         let entries = graph
             .entries
             .iter()
@@ -298,14 +302,27 @@ impl GraphDocument {
 
 struct Builder<'a> {
     declared: &'a BTreeMap<String, Declared>,
+    files: &'a BTreeMap<String, super::ModuleFile>,
     source: &'a str,
 }
 
 impl Builder<'_> {
     fn location(&self, span: corvid_ast::Span) -> Location {
-        let before = &self.source[..span.start.min(self.source.len())];
+        self.location_in(None, span)
+    }
+
+    /// `span` in the file `file` names (a module's path, as a tree node
+    /// records it), or in the document's own file.
+    fn location_in(&self, file: Option<&str>, span: corvid_ast::Span) -> Location {
+        let module = file.and_then(|path| self.files.get(path));
+        let source = module.map_or(self.source, |module| module.source.as_str());
+        let before = &source[..span.start.min(source.len())];
         let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-        Location { line: before.matches('\n').count() + 1, column: before[line_start..].chars().count() + 1 }
+        Location {
+            file: module.map(|module| module.label.clone()),
+            line: before.matches('\n').count() + 1,
+            column: before[line_start..].chars().count() + 1,
+        }
     }
 
     fn action(&self, name: &str, surface: &ActionSurface) -> ActionCall {
@@ -403,7 +420,7 @@ impl Builder<'_> {
                 CostNodeKind::Table { operation } => Some(format!("{}.{operation}", node.name)),
                 _ => (calls || node.kind == CostNodeKind::Approval).then(|| node.name.clone()),
             },
-            location: self.location(node.span),
+            location: self.location_in(node.file.as_deref(), node.span),
             effects,
             dangerous,
             guards,

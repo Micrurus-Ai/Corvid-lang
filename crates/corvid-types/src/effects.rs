@@ -80,6 +80,9 @@ pub struct CostTreeNode {
     pub span: corvid_ast::Span,
     /// A tool declared `dangerous`, which every call must be approved for.
     pub dangerous: bool,
+    /// The module the step is in, by path, when it is not the file being
+    /// analyzed: an imported agent's steps are in its own file.
+    pub file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -655,7 +658,7 @@ use compose::{
     infer_composition_rule,
 };
 pub use cost::{
-    compute_worst_case_cost, compute_route_cost_with_types, compute_worst_case_cost_with_types, cost_path_for_dimension, format_numeric_dimension,
+    compute_worst_case_cost, compute_route_cost_with_types, compute_worst_case_cost_with_types, CostImports, cost_path_for_dimension, format_numeric_dimension,
     numeric_constraint_value, render_cost_tree,
 };
 pub use grounded::{

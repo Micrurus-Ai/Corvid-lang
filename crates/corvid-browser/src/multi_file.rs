@@ -327,6 +327,10 @@ pub(crate) fn build_resolution(
             file: loaded_module.file.clone(),
             exports,
             semantic_summary: corvid_resolve::ModuleSemanticSummary::default(),
+            // This builder does not map a module's own imports yet, so the
+            // cost analysis treats a call one module makes into another as
+            // one it cannot follow (unbounded, with a warning), never free.
+            imports: Default::default(),
         };
         all_modules.insert(path.clone(), resolved_module);
     }

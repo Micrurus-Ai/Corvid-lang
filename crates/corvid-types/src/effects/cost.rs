@@ -20,6 +20,7 @@ use super::{
 };
 use corvid_ast::{DimensionValue, Effect, EffectConstraint};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 mod query;
 mod render;
@@ -60,16 +61,43 @@ pub fn compute_worst_case_cost(
 /// ends with `take(search.limit)` runs at most as many times as
 /// `limit`'s `between` maximum, because every value of a refined field
 /// holds its refinement (B09).
+///
+/// `imports`, when the file imports other `.cor` modules, lets a call into
+/// one be costed there, so `@budget` holds across a project.
 pub fn compute_worst_case_cost_with_types(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
     registry: &EffectRegistry,
     agent_name: &str,
     expr_types: &HashMap<corvid_ast::Span, crate::types::Type>,
+    imports: Option<&CostImports<'_>>,
 ) -> Option<CostEstimate> {
     let mut analyzer = CostAnalyzer::new(file, resolved, registry);
     analyzer.expr_types = Some(expr_types);
+    analyzer.imports = imports;
     analyzer.analyze_agent(agent_name)
+}
+
+/// What the cost analysis needs to follow a call into another `.cor`
+/// module: every loaded module, and the imports of the file being costed.
+pub struct CostImports<'a> {
+    pub all_modules: &'a HashMap<PathBuf, corvid_resolve::ResolvedModule>,
+    pub here: corvid_resolve::ModuleImports,
+    pub config: Option<&'a crate::config::CorvidConfig>,
+}
+
+impl<'a> CostImports<'a> {
+    /// The imports of the root file of `modules`.
+    pub fn for_root(
+        modules: &'a corvid_resolve::ModuleResolution,
+        config: Option<&'a crate::config::CorvidConfig>,
+    ) -> Self {
+        CostImports { all_modules: &modules.all_modules, here: modules.root_import_map(), config }
+    }
+
+    fn module(&self, path: &std::path::Path) -> Option<&'a corvid_resolve::ResolvedModule> {
+        self.all_modules.get(path).or_else(|| self.all_modules.values().find(|module| module.path == path))
+    }
 }
 
 /// A route handler's worst case, by the same analysis as an agent's body,
@@ -82,9 +110,11 @@ pub fn compute_route_cost_with_types(
     route: &corvid_ast::HttpRouteDecl,
     name: &str,
     expr_types: &HashMap<corvid_ast::Span, crate::types::Type>,
+    imports: Option<&CostImports<'_>>,
 ) -> CostEstimate {
     let mut analyzer = CostAnalyzer::new(file, resolved, registry);
     analyzer.expr_types = Some(expr_types);
+    analyzer.imports = imports;
     let body = analyzer.analyze_block(&route.body, name);
     CostEstimate {
         dimensions: body.dimensions.clone(),
@@ -95,6 +125,7 @@ pub fn compute_route_cost_with_types(
             children: body.tree.children,
             span: route.span,
             dangerous: false,
+            file: None,
         },
         warnings: body.warnings,
         bounded: body.bounded,
@@ -113,6 +144,8 @@ struct CostAnalyzer<'a> {
     /// Each refined parameter's `between` bounds, by its local, so a loop
     /// bounded by one is charged at the bound (parameter refinements PR-4).
     param_bounds: HashMap<corvid_resolve::LocalId, (i64, i64)>,
+    /// How to follow a call into another `.cor` module, when there are any.
+    imports: Option<&'a CostImports<'a>>,
 }
 
 impl<'a> CostAnalyzer<'a> {
@@ -129,6 +162,7 @@ impl<'a> CostAnalyzer<'a> {
             memo: HashMap::new(),
             visiting: HashSet::new(),
             param_bounds: refined_param_bounds(file, resolved),
+            imports: None,
         }
     }
 
@@ -160,6 +194,7 @@ impl<'a> CostAnalyzer<'a> {
                 children: body_estimate.tree.children,
                 span: agent.span,
                 dangerous: false,
+                file: None,
             },
             warnings: body_estimate.warnings,
             bounded: body_estimate.bounded,
@@ -557,6 +592,7 @@ impl<'a> CostAnalyzer<'a> {
                         children: Vec::new(),
                         span: *span,
                         dangerous: false,
+                        file: None,
                     });
                 }
                 let tree = sequence_tree("call", CostNodeKind::Sequence, children, *span);
@@ -896,6 +932,9 @@ impl<'a> CostAnalyzer<'a> {
                 span,
             )));
         }
+        if let Some(imported) = self.imported_call(callee, span) {
+            return imported;
+        }
         let corvid_ast::Expr::Ident { name, .. } = callee else {
             return None;
         };
@@ -904,9 +943,23 @@ impl<'a> CostAnalyzer<'a> {
             return None;
         };
         let entry = self.resolved.symbols.get(*def_id);
-        match entry.kind {
+        let (entry_name, entry_kind) = (entry.name.clone(), entry.kind);
+        let _ = agent_name;
+        self.decl_cost_tree(&entry_name, entry_kind, span)
+    }
+
+    /// What calling the declaration `name` of this file costs, and whether
+    /// that worst case is bounded.
+    fn decl_cost_tree(
+        &mut self,
+        name: &str,
+        kind: corvid_resolve::DeclKind,
+        span: corvid_ast::Span,
+    ) -> Option<(CostTreeNode, bool)> {
+        let bounded = |node: CostTreeNode| (node, true);
+        match kind {
             corvid_resolve::DeclKind::Tool => {
-                if let Some(tool) = find_tool(self.file, &entry.name) {
+                if let Some(tool) = find_tool(self.file, name) {
                     return Some(bounded(effect_node_for_decl(
                         &tool.name.name,
                         CostNodeKind::Tool,
@@ -920,7 +973,7 @@ impl<'a> CostAnalyzer<'a> {
                 // lives inside `Decl::Connector` (slice 52g-3a), so
                 // `find_tool` misses it. Costing it here is what keeps
                 // `@budget` sound for connector-using programs.
-                let op = find_connector_operation(self.file, &entry.name)?;
+                let op = find_connector_operation(self.file, name)?;
                 let node = effect_node_for_decl(
                     &op.name.name,
                     CostNodeKind::Tool,
@@ -948,7 +1001,7 @@ impl<'a> CostAnalyzer<'a> {
                     Some(protocol) => 1 + worst_case_poll_count(protocol),
                     None => 1,
                 };
-                let attempts = find_connector_of_operation(self.file, &entry.name)
+                let attempts = find_connector_of_operation(self.file, name)
                     .and_then(|c| c.retry)
                     .unwrap_or(0)
                     + 1;
@@ -960,22 +1013,114 @@ impl<'a> CostAnalyzer<'a> {
                 }
             }
             corvid_resolve::DeclKind::Prompt => {
-                let prompt = find_prompt(self.file, &entry.name)?;
+                let prompt = find_prompt(self.file, name)?;
                 // A step is located where it is called, as tool steps are.
                 let mut node = effect_node_for_prompt(prompt, self.registry);
                 node.span = span;
                 Some(bounded(node))
             }
-            corvid_resolve::DeclKind::Agent => self.analyze_agent(&entry.name).map(|estimate| {
-                let mut node = rename_tree(estimate.tree, &entry.name);
+            corvid_resolve::DeclKind::Agent => self.analyze_agent(name).map(|estimate| {
+                let mut node = rename_tree(estimate.tree, name);
                 node.span = span;
                 (node, estimate.bounded)
             }),
-            _ => {
-                let _ = agent_name;
-                None
-            }
+            _ => None,
         }
+    }
+
+    /// A call into another `.cor` module, through a name a `use` lifted or
+    /// `alias.name`: costed in that module, with its own effects and
+    /// imports, so a budget is charged what the callee can spend there.
+    /// `None` when the callee is not imported; `Some(None)` when it is
+    /// but costs nothing (a type or a pure function).
+    fn imported_call(
+        &mut self,
+        callee: &corvid_ast::Expr,
+        span: corvid_ast::Span,
+    ) -> Option<Option<(CostTreeNode, bool)>> {
+        let symbols = &self.resolved.symbols;
+        let bindings = &self.resolved.bindings;
+        let decl_of = |ident: &corvid_ast::Ident| match bindings.get(&ident.span) {
+            Some(corvid_resolve::Binding::Decl(id)) => Some(symbols.get(*id)),
+            _ => None,
+        };
+        let (label, target) = match callee {
+            corvid_ast::Expr::Ident { name, .. } => {
+                let entry = decl_of(name)?;
+                if entry.kind != corvid_resolve::DeclKind::ImportedUse {
+                    return None;
+                }
+                let target = self.imports.and_then(|imports| {
+                    let used = imports.here.uses.get(&entry.name)?;
+                    Some((imports.module(&used.module_path)?, used.export.name.clone(), used.export.kind))
+                });
+                (name.name.clone(), target)
+            }
+            corvid_ast::Expr::FieldAccess { target, field, .. } => {
+                let corvid_ast::Expr::Ident { name: alias, .. } = target.as_ref() else { return None };
+                let entry = decl_of(alias)?;
+                if entry.kind != corvid_resolve::DeclKind::Import {
+                    return None;
+                }
+                // A Python import is costed by `python_call_target`.
+                let corvid_import = self.file.decls.iter().any(|decl| {
+                    matches!(decl, corvid_ast::Decl::Import(import)
+                        if import.span == entry.span && import.source != corvid_ast::ImportSource::Python)
+                });
+                if !corvid_import {
+                    return None;
+                }
+                let target = self.imports.and_then(|imports| {
+                    let module = imports.module(imports.here.aliases.get(&alias.name)?)?;
+                    let export = module.exports.get(&field.name)?;
+                    Some((module, export.name.clone(), export.kind))
+                });
+                (format!("{}.{}", alias.name, field.name), target)
+            }
+            _ => return None,
+        };
+        let Some((module, name, kind)) = target else {
+            // The module did not load, so what the call can cost is
+            // unknown: it is never charged as free.
+            return Some(Some((zero_estimate(&label, CostNodeKind::Tool, span).tree, false)));
+        };
+        if !matches!(
+            kind,
+            corvid_resolve::DeclKind::Tool | corvid_resolve::DeclKind::Prompt | corvid_resolve::DeclKind::Agent
+        ) {
+            return Some(None);
+        }
+        let imports = self.imports?;
+        let imported: Vec<&corvid_resolve::ResolvedModule> = module
+            .imports
+            .aliases
+            .values()
+            .chain(module.imports.uses.values().map(|used| &used.module_path))
+            .filter_map(|path| imports.module(path))
+            .collect();
+        let registry = crate::checker::effect_registry_from(&module.file, imported, imports.config);
+        let module_imports =
+            CostImports { all_modules: imports.all_modules, here: module.imports.clone(), config: imports.config };
+        let mut there = CostAnalyzer::new(&module.file, &module.resolved, &registry);
+        there.imports = Some(&module_imports);
+        let (mut node, bounded) = there.decl_cost_tree(&name, kind, span)?;
+        // The call is in this file; the steps under it are in the module.
+        let path = module.path.to_string_lossy().into_owned();
+        for child in &mut node.children {
+            set_file(child, &path);
+        }
+        Some(Some((node, bounded)))
+    }
+}
+
+/// Mark `node` and the steps under it as in the module at `path`, where
+/// a deeper call has not already named its own.
+fn set_file(node: &mut CostTreeNode, path: &str) {
+    if node.file.is_none() {
+        node.file = Some(path.to_string());
+    }
+    for child in &mut node.children {
+        set_file(child, path);
     }
 }
 
@@ -990,6 +1135,7 @@ fn zero_estimate(name: &str, kind: CostNodeKind, span: corvid_ast::Span) -> Cost
             children: Vec::new(),
             span,
             dangerous: false,
+            file: None,
         },
         warnings: Vec::new(),
         bounded: true,
@@ -1021,6 +1167,7 @@ fn sequence_tree(
         children,
         span,
         dangerous: false,
+        file: None,
     }
 }
 
@@ -1043,6 +1190,7 @@ fn branch_tree(
         children: prune_children(vec![then_tree.clone(), else_tree.clone()]),
         span,
         dangerous: false,
+        file: None,
     }
 }
 
@@ -1099,6 +1247,7 @@ fn unbounded_loop_tree(name: &str, body: CostTreeNode, span: corvid_ast::Span) -
         children: vec![body],
         span,
         dangerous: false,
+        file: None,
     }
 }
 
@@ -1118,6 +1267,7 @@ fn scale_tree(tree: CostTreeNode, iterations: u64, span: corvid_ast::Span) -> Co
         children: vec![tree],
         span,
         dangerous: false,
+        file: None,
     }
 }
 
@@ -1154,6 +1304,7 @@ fn effect_node_for_decl(
         children: Vec::new(),
         span,
         dangerous: matches!(legacy_effect, Effect::Dangerous),
+        file: None,
     }
 }
 
@@ -1224,6 +1375,7 @@ fn effect_node_for_prompt(
         children: Vec::new(),
         span: prompt.span,
         dangerous: false,
+        file: None,
     }
 }
 

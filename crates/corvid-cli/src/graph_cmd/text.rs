@@ -66,7 +66,7 @@ fn render_step(node: &CostTreeNode, prefix: &str, last: bool, place: &Place<'_>,
     let label = label(node);
     let detail = detail(node);
     let left = format!("{prefix}{branch}{label}");
-    out.push_str(&format!("{} {detail:<24} {}\n", pad(&left, STEP_WIDTH), place.at(node.span)));
+    out.push_str(&format!("{} {detail:<24} {}\n", pad(&left, STEP_WIDTH), place.of(node)));
     let inner = format!("{prefix}{}", if last { "   " } else { "│  " });
     match node.kind {
         // Each path of a branch is one child, drawn as its own group.

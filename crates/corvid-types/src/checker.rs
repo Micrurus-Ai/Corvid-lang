@@ -250,6 +250,8 @@ fn typecheck_with_everything(
         }
     }
 
+    // A call into another `.cor` module is costed in that module.
+    let cost_imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
     for decl in &file.decls {
         let Decl::Agent(agent) = decl else { continue };
         let budget_constraints: Vec<_> = agent
@@ -268,7 +270,14 @@ fn typecheck_with_everything(
         }
 
         if let Some(estimate) =
-            crate::effects::compute_worst_case_cost_with_types(file, resolved, &registry, &agent.name.name, &c.types)
+            crate::effects::compute_worst_case_cost_with_types(
+                file,
+                resolved,
+                &registry,
+                &agent.name.name,
+                &c.types,
+                cost_imports.as_ref(),
+            )
         {
             for warning in estimate.warnings.clone() {
                 let crate::effects::CostWarningKind::UnboundedLoop { agent, message } =
@@ -1065,38 +1074,38 @@ pub fn effect_registry_for(
     modules: Option<&corvid_resolve::ModuleResolution>,
     config: Option<&crate::config::CorvidConfig>,
 ) -> crate::effects::EffectRegistry {
-    let effect_decls: Vec<&corvid_ast::EffectDecl> = file
-        .decls
-        .iter()
-        .filter_map(|d| {
-            if let Decl::Effect(e) = d {
-                Some(e)
-            } else {
-                None
-            }
-        })
-        .collect();
-    let mut owned_decls: Vec<corvid_ast::EffectDecl> =
-        effect_decls.iter().cloned().cloned().collect();
+    let imported: Vec<&corvid_resolve::ResolvedModule> =
+        modules.map(|modules| modules.root_imports.values().collect()).unwrap_or_default();
+    effect_registry_from(file, imported, config)
+}
+
+/// The effect registry of `file`, which imports the modules `imported`:
+/// their public effects, then its own. The root file's registry and each
+/// imported module's (for costing a call into it) are built by this rule.
+pub fn effect_registry_from(
+    file: &File,
+    imported: Vec<&corvid_resolve::ResolvedModule>,
+    config: Option<&crate::config::CorvidConfig>,
+) -> crate::effects::EffectRegistry {
     // Slice 45o: imported PUBLIC effects join the registry so
     // `import "./std/json" use json_egress_read` + `uses
     // json_egress_read` composes exactly like a locally-declared
     // effect. Local declarations win on name collisions (they are
     // pushed after, and `from_decls` is last-wins), matching the
     // shadowing story everywhere else.
-    if let Some(modules) = modules {
-        let mut imported: Vec<corvid_ast::EffectDecl> = Vec::new();
-        for module in modules.root_imports.values() {
-            for decl in &module.file.decls {
-                if let Decl::Effect(e) = decl {
-                    if !matches!(e.visibility, corvid_ast::Visibility::Private) {
-                        imported.push(e.clone());
-                    }
+    let mut decls: Vec<corvid_ast::EffectDecl> = Vec::new();
+    for module in imported {
+        for decl in &module.file.decls {
+            if let Decl::Effect(e) = decl {
+                if !matches!(e.visibility, corvid_ast::Visibility::Private) {
+                    decls.push(e.clone());
                 }
             }
         }
-        imported.extend(owned_decls);
-        owned_decls = imported;
     }
-    crate::effects::EffectRegistry::from_decls_with_config(&owned_decls, config)
+    decls.extend(file.decls.iter().filter_map(|d| match d {
+        Decl::Effect(e) => Some(e.clone()),
+        _ => None,
+    }));
+    crate::effects::EffectRegistry::from_decls_with_config(&decls, config)
 }

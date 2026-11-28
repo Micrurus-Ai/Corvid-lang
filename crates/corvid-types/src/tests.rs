@@ -7550,6 +7550,7 @@ fn fake_module_resolution(
         file: Arc::new(file),
         exports,
         semantic_summary: corvid_resolve::ModuleSemanticSummary::default(),
+        imports: Default::default(),
     };
     let mut modules = HashMap::new();
     modules.insert(alias.to_string(), module.clone());
@@ -8139,6 +8140,7 @@ fn module_resolution_from_source(
         file: Arc::new(file),
         exports: exports.clone(),
         semantic_summary,
+        imports: Default::default(),
     };
 
     let mut imported_use_map = HashMap::new();

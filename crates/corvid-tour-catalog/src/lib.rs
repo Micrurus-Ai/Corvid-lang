@@ -1064,7 +1064,7 @@ agent board_controls(card: Int) -> String:
         spec: "docs/reference/agent-graph.md",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-driver/tests/agent_graph.rs",
-        non_scope: "A run's actual path is `corvid trace lineage`; the graph draws one file at a time.",
+        non_scope: "A run's actual path is `corvid trace lineage`; the graph draws the given file's entry points and follows their calls into imported modules, but not an imported module's own entry points.",
         source: r#"effect lookup:
     cost: $0.00
 

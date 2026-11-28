@@ -32,6 +32,7 @@ corvid graph [FILE] [--agent NAME] [--format text|mermaid|json]
 - `FILE` defaults to the project's `src/main.cor`. A program that does not check prints its errors, and the command exits 1.
 - Without `--agent`, every **entry point** is drawn: each action, each public agent, and each agent no other agent calls. Route handlers and scheduled agents are among those. `--agent NAME` draws one agent, and the never-reached list still covers every entry point, so naming one agent does not make the rest of the program look unused. An unknown name exits 1.
 - A step's location is the line that calls it. A never-reached declaration's location is where it is declared.
+- A call into an imported `.cor` module is followed there: an imported agent's steps are drawn under the call, located in their own file (`billing.cor:7`), and costed with that module's effects, the way `@budget` charges them.
 
 ## What a step costs
 
@@ -98,7 +99,7 @@ Each **step** has these fields:
 | `id` | The entry's name, then each enclosing step and this one, each named by what it calls (`approve.Label` for an approval; `branch`, `loop` or `lambda` otherwise), with `pathN` for a branch's paths: `refund_bot/branch/path2/issue_refund`. A repeat of the same name in the same block is `#2`, `#3`: `refund_bot/lookup_order#2`. Adding or removing an unrelated step changes no other step's id, so a coding assistant's saved reference keeps its meaning. |
 | `kind` | `tool`, `connector_operation`, `python_function`, `prompt`, `agent`, `action`, `approval`, `table_operation`, `branch`, `loop` or `lambda`. |
 | `name` | The callee, for a call. The label, for an approval. `Table.operation` for a table operation. Absent for a branch or loop. |
-| `location` | 1-based `line` and `column` (in characters) of the call. |
+| `location` | 1-based `line` and `column` (in characters) of the call, and `file` (relative to the root file's folder) when the step is in an imported module rather than the document's own file. |
 | `effects` | The effects the callee declares with `uses`, plus `dangerous` for a dangerous tool. For an agent, branch or loop, every effect under it. Sorted. |
 | `dangerous` | For a tool or connector operation, whether it is dangerous. For an approval, whether the tool it guards is. |
 | `guards` | For an approval, the dangerous tool its label names (`IssueRefund` guards `issue_refund`, by the rule the checker uses). |
@@ -156,4 +157,4 @@ An **action** entry also has `action`:
 
 - A run's actual path. `corvid trace lineage` draws that.
 - Editing the graph. The code is the graph.
-- Several files at once. The graph draws the agents and routes of one file. A project's other files come next.
+- Entry points of other files. The graph draws the entry points, routes and schedules of the file it is given, and follows their calls into every module they import; it does not draw an imported module's own entry points, and the never-reached list covers the given file's declarations.

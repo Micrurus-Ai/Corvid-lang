@@ -87,6 +87,17 @@ An impact query that stops at the last tool never reaches persistence, so a chan
 
 A schedule is the last way a program starts work without a caller, so `callers_of` an agent must include it. A schedule's target is an agent, already an entry, so the document lists schedules beside it rather than drawing the agent twice: `"schedules": [{"id": "schedule:daily_brief", "cron": "0 8 * * *", "zone": "America/New_York", "runs": "daily_brief", "location": {...}}]`. The id is the agent it runs, with `#2` for a second schedule of the same agent. Text prints `schedule 0 8 * * * America/New_York -> daily_brief`; Mermaid draws the schedule as a node with an edge to the agent's entry.
 
+## G4: across files, and `@budget` across imports (shipped 2026-11-28)
+
+**Found while planning it: `@budget` charged nothing for a call into another `.cor` file.** The cost analysis resolved a callee only in the file being checked, so an agent under `@budget($0.10)` that calls an imported `$1.00` tool twice passed the check. `@budget` is a guarantee people rely on, so this is fixed first. It is also the graph's multi-file slice, because the graph is that tree.
+
+- **Each module knows its own imports.** The driver already resolves every module's imports when it loads the module graph, but keeps the map only for the root file. Each `ResolvedModule` now carries its own `imports` (alias to module, and each `use` name to its export), built by the one function that builds the root's.
+- **The cost analysis follows a call into the module it names**, through a `use` name or `alias.name`, and costs the callee there with that module's own effects and imports, recursively. A call into another file is charged exactly what the callee can cost, so `@budget` holds across a project. The effect registry for a module is built by the rule that builds the root's (local effects, plus the public effects of what it imports).
+- **A node from another file says so.** `CostTreeNode` gains `file` (the module's path, `None` for the file being checked), so the graph's step locations name the right file: `{"file": "billing.cor", "line": 4, "column": 12}`.
+- **A call the analysis cannot follow is not free.** If a module cannot be found (it failed to load), the call is costed as unbounded, never as zero, and `@budget` refuses an unbounded worst case (`E0251`).
+- **Shipped first, 2026-11-28: `@budget` refuses a worst case with no bound.** It used to pass one with only warning W0251, though `guarantees.md` promises the worst case is at most the limit. Two more holes fed it, a callee's unbounded loop dropped at the call and recursion charged once; both now leave the caller unbounded.
+- **Rejected:** costing an imported agent by its module's semantic summary. That summary sums effects without loop bounds or branches, so it can be lower than the worst case.
+
 ## Not in scope
 
 - A run's actual path: `corvid trace lineage` draws that.

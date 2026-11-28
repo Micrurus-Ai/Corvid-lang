@@ -156,6 +156,40 @@ corvid run` prints the answer, a changed question is refused with the
 command to record it, and `--live --record` keeps a new answer the next
 offline run uses. Also the existing starter test.
 
+### `@budget` charges calls into imported modules, and the graph follows them (B47 G4)
+
+**The hole.** The cost analysis resolved a callee only in the file being
+checked. A call into another `.cor` module was charged nothing, so an
+agent under `@budget($0.10)` could call an imported $1.00 tool as often as
+it liked.
+
+**The fix.** The analysis now follows the call into the module that
+declares the callee, through a `use` name or `alias.name`, and costs it
+there with that module's own effects and imports, recursively:
+- The driver already resolved each module's imports when it loaded the
+  module graph, but kept the map only for the root. Each
+  `ResolvedModule` now carries `imports`, built by `import_maps`, the
+  function that builds the root's.
+- A module's effect registry is built by `effect_registry_from`, the
+  rule that builds the root's.
+- A module that failed to load leaves the call unbounded, so `@budget`
+  refuses it (`E0251`); it is never charged as free.
+
+**The graph.** `CostTreeNode` gains `file`, so a step inside an imported
+agent is drawn located in its own file (`billing.cor:7`, and
+`location.file` in JSON). Its kind and effects come from that module's
+declarations.
+
+Found while building it: `corvid-browser/src/multi_file.rs` keeps its own
+copy of the module-graph builder. It gets an empty import map, so in the
+browser a call one module makes into another stays unbounded, never
+free. The duplicate is filed with Desktop for Codex.
+
+Proof: `crates/corvid-driver/tests/budget_across_modules.rs` covers a
+`use` import, an alias import, a module calling into a third, and an
+imported loop with no bound, each against a budget. A graph test checks
+an imported step's file, line, effects and the total.
+
 ### Lineage L3: a served program declares its traces, and each request is recorded; the launch track
 
 **The launch track.** On 2026-11-28 the owner asked for the roadmap to be
