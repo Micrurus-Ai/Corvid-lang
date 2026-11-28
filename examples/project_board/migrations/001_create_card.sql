@@ -11,4 +11,3 @@ CREATE TABLE "Card" (
 
 -- `Card`: index (position) for the queries in `board_page`.
 CREATE INDEX IF NOT EXISTS "Card_by_position" ON "Card" ("position");
-
