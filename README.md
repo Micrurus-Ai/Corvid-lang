@@ -36,18 +36,24 @@ The sections below show each of these running.
 One compiler sees every screen, action, type, permission, effect and cost in the application. So Corvid can give an AI the application itself, instead of screenshots or a hand-written API, and show people everything the AI does.
 
 ```corvid
-import "std:ui" as ui
+type MoveCard:
+    card: Int
+    to: Column
+    position: Int where between(0, 500)
 
-server progress:
-    route GET "/" -> html:
-        record = ui.assistant_action("Read one page", "read_page", "record_page_read", "Add one page to this session's reading count.")
-        clear = ui.action("Start over", "reset_pages")
-        return ui.interactive_page("Reading progress", [ui.int_state("Pages read this session", 0, [record, clear])])
+action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):
+    assistants: allow "Move a card to another column."
+    return Moved(move.card, move.position)
+
+action archive_card(card: Int, by: Caller) -> Int requires permission("board.edit"):
+    assistants: confirm "Archive a card."
+    return card
+
+agent board_controls(card: Int) -> String:
+    return form_for(move_card, MoveCard(card, Done, 0), "Move") + button_for(archive_card, card, "Archive")
 ```
 
-A person clicks **Read one page**. An assistant in the browser finds a tool named `record_page_read`, with its description, and calling it runs the same `read_page` handler. There is no separate agent API. The author decides what an assistant can find: **Start over** is offered to people only. [Full example](examples/reading_list/src/progress.cor) · [Browser views guide](docs/book/19-browser-views.md#package-and-restart-a-reading-list)
-
-Today the handler is named by a string. Next, an action is declared once, with its input, permission, validation and conflict rule, and the compiler derives the button, the HTTP endpoint and the assistant tool from it. Changing the action's input will list every interface, backend and agent caller that must change.
+An action is declared once: its typed input, who may call it, its validation (`position` between 0 and 500), and whether an assistant is offered it. The page's form and button, the HTTP endpoint and an authorized assistant all use that one definition, so there is no separate agent API. `assistants: allow` lets an assistant move a card within its person's own permission; `assistants: confirm` makes each archive wait for the person. An action with no `assistants:` line is offered to people only. Rename a field of `MoveCard` and the compiler points at the form, the endpoint's callers and the assistant's schema. Run it: `corvid tour --topic shared-actions`.
 
 ## Try it
 
