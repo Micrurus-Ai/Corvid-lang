@@ -43,7 +43,7 @@ action move_card(move: MoveCard) -> Result<Card, Conflict<Card>> requires permis
 | HTTP | One endpoint, `POST /actions/move_card`. A form body or a JSON body decode into `MoveCard`; the response is the typed result as JSON, or the page's HTML when the request came from a form. | The `-> html` / `-> json` route pair |
 | UI | `ui.form(move_card)` renders the inputs, with the refinements as browser validation, and `ui.button("Move", move_card, m)` submits a prepared value. The handler is a **name the compiler resolves**, never a string. | `ui.action(label, "handler")` strings, hand-written forms |
 | Assistants | The action is a tool whose input schema is `MoveCard`'s JSON Schema and whose result is `Conflict<Card>` or `Card`, through WebMCP in the page and through an MCP endpoint served by `corvid serve`. Only actions that say so (see [Assistant exposure](#assistant-exposure)). | `toolname=` HTML and the reading list's hand-written script |
-| CLI | `corvid act move_card --card 3 --to Done --position 0`, checked against the same type. | A separate `read_page_cli.cor` |
+| CLI | `corvid act move_card --card 3 --to Done --position 0 --revision 1`, checked against the same type. | A separate `read_page_cli.cor` |
 | Workers | `corvid jobs enqueue --task move_card --payload '{...}'` decodes into the same type. | — |
 | Contract | `corvid contract app` lists each action with its input, result, permission and exposure, so a change shows up as a contract diff. | Agents listed without permission or exposure |
 

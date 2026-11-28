@@ -76,6 +76,7 @@ server project_board:
 
 # Running the example once gives the board its first cards. Existing work is kept.
 agent main() -> String:
-    first = Card.insert(Card(1, "Plan the release", Planned, 0))
-    second = Card.insert(Card(2, "Review the changes", InProgress, 1))
+    atomic:
+        first = Card.insert(Card(1, "Plan the release", Planned, 0))
+        second = Card.insert(Card(2, "Review the changes", InProgress, 1))
     return "Project board ready."
