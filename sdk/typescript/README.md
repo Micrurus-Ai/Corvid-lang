@@ -75,13 +75,13 @@ and the generated `Api`. The hooks are generic — the generated method
 signatures specialize them at the call site:
 
 ```tsx
-import { useCorvidAgent, useCorvidStream, useCorvidPaginated } from "@corvid/react";
+import { useCorvidAgent, useCorvidRouteStream, useCorvidPaginated } from "@corvid/react";
 import { Api } from "./sdk/generated/api";
 
 const api = new Api(client);
 
 const classify = useCorvidAgent((q: string) => api.classify(q)); // classify.data: Answer | null
-const chat = useCorvidStream((m: string) => api.chat(m));        // chat.chunks: string[]
+const chat = useCorvidRouteStream((m: string) => api.chat(m));        // chat.chunks: string[]
 const feed = useCorvidPaginated((c) => api.browse(c ?? ""));     // feed.items: Item[]
 ```
 
@@ -92,6 +92,33 @@ const feed = useCorvidPaginated((c) => api.browse(c ?? ""));     // feed.items: 
   stream and resolve them (`approve`/`deny`) through the client.
 - `useCorvidPaginated` — cursor pagination with `items`, `loadMore`,
   and `hasMore`.
+
+### React route streams
+
+Pass a generated route or streaming action to `useCorvidRouteStream`. Open it
+from an event handler. Mounting or rendering the component sends no request.
+
+```tsx
+function BoardFeed({ board }: { board: number }) {
+  const feed = useCorvidRouteStream((id: number) => api.route("GET /boards/{board}/feed", id));
+  return <>
+    <button onClick={() => void feed.start(board)}>Read updates</button>
+    {feed.status === "streaming" && <button onClick={feed.cancel}>Stop reading</button>}
+    {feed.retry && <button onClick={feed.retry}>Restart feed</button>}
+    <output>{feed.status}</output>
+    <ul>{feed.chunks.map((item, i) => <li key={i}>{JSON.stringify(item)}</li>)}</ul>
+  </>;
+}
+```
+
+A `chunk` keeps its generated item type, including an application's `Err` value.
+The hook retains received chunks on completion, failure, cancellation and interruption.
+A server `failed` event exposes its public `error` and `detail`; a rejected HTTP
+request exposes a `CorvidError`. An interrupted feed offers `retry()`, which
+starts a fresh request and clears the partial list. For streaming actions, check
+whether the original action took effect before offering a repeat submission.
+Cancelling stops the client's read. A server action may already have run.
+A replacement call and unmount both release the active request.
 
 ### Prototype components (optional)
 

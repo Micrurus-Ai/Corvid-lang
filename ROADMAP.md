@@ -1,5 +1,7 @@
 # Corvid — Build Roadmap
 
+- [x] React route and action streams retain partial results, cancel active reads and retry only when requested. [Usage](sdk/typescript/README.md#react-route-streams)
+
 - Native library builds lower checked route parameter and caller records before ownership analysis. Verify all five reference app descriptors against their sources.
 
 Frontend implementation follows the [ordered browser frontend queue](docs/frontend-roadmap.md#ordered-tasks), with its own resumable loop.

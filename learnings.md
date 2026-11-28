@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+In React, `useCorvidRouteStream(() => api.route("GET /boards/{board}/feed", 7))` exposes typed chunks, status, error, start, cancel and explicit retry. Interrupted streams retain their partial results. Generated calls abort on cancellation, replacement and unmount. The starter binds streaming actions to `CorvidRouteStreamForm`, which collects inputs and displays received chunks. A streaming action may already have committed, so check its outcome before calling it again. [React route streams](sdk/typescript/README.md#react-route-streams)
+
 Catch an AI change that makes answers worse before it ships. `corvid test src/main.cor` now runs your `eval` declarations from the recorded answers, with no key, and gives each a score. Record the scores with `corvid test src/main.cor --update-baseline` and commit `.corvid-evals/`. From then on, a score below the baseline fails the run and names the assertions that got worse. See [evals in the build](docs/reference/evals.md).
 
 `corvid serve` answers model calls the way your project declares, as `corvid run` does. With `[models] answers = "recorded"` it answers from `answers/` and says so when it starts ("model calls answered from recorded answers"). Set `CORVID_ANSWERS=live`, or `answers = "live"`, to have it ask a model. Jobs follow the same setting.
