@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`corvid test` answers the prompts your tests call from the recorded answers in `answers/`, as `corvid run` does in a new project. A test needs no API key and gives the same answer on every machine. When a test asks something with no recorded answer, record one with `corvid run --live --record`. To ask a real model in a test run, add `--live`.
+
 On Windows on Arm, `corvid build` to a native binary is refused with a message naming the platform, where it used to crash; `corvid run` runs the same program with the interpreter, and WebAssembly and web builds work. Native builds there are planned. On every other platform a native build needs a C compiler, not Rust, and `corvid doctor` says whether one is installed.
 
 `corvid doctor` now opens by saying whether a first project can run, and on a fresh install it can: `corvid new` and `corvid run` need no account or key. Below that it lists what later features need (a C compiler for native builds, Rust for building Corvid from source or Rust tools, the Wasm target, a live model, Ollama, Python for `tools.py`), each marked present or not, and validates every `CORVID_*` setting you have set. Unset settings share one line. Doctor fails only on a setting that is set but invalid, or a `CORVID_MODEL` whose provider key is missing, and ends with "Nothing to fix." when there is nothing.

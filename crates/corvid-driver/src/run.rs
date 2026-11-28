@@ -405,14 +405,9 @@ pub fn interpreter_runtime(
     // from the IR (unused in mock/replay, but installed uniformly).
     builder = builder.connector_calls(corvid_runtime::connectors::connector_calls_from_ir(ir));
 
-    // B21: recorded answers come first, so they answer every model call
-    // and none reaches a provider (the registry's first match wins).
-    if let Some(answers) = load_recorded_answers(path).map_err(anyhow::Error::msg)? {
-        // No model has to be named: the recorded answers are the model,
-        // and the trace records them as such, never as a provider's.
-        builder = builder.llm(answers).default_model(corvid_runtime::llm::recorded::RECORDED_ANSWERS);
-    }
-    builder = apply_env_llm_wiring(builder);
+    // B21: recorded answers come before every provider, so they answer
+    // every model call and none reaches a provider.
+    builder = apply_model_wiring(builder, load_recorded_answers(path).map_err(anyhow::Error::msg)?);
     let rt = builder.build();
 
     // Slice 52g-3c: the connector startup closure. Prove the selected
@@ -1270,14 +1265,32 @@ mod http_policy_loader_tests {
 /// run` always had this; `corvid serve` shipped WITHOUT it, so
 /// served apps could not call models at all — every entry point
 /// must wire models identically.
-pub fn apply_env_llm_wiring(
+pub fn apply_env_llm_wiring(builder: corvid_runtime::RuntimeBuilder) -> corvid_runtime::RuntimeBuilder {
+    apply_model_wiring(builder, None)
+}
+
+/// The one way a runtime answers model calls: `corvid run`, `corvid act`,
+/// `corvid test`, `corvid eval`, `corvid serve` and jobs all build theirs
+/// here. In order, since the first adapter that handles a model wins:
+/// - the test stand-in, when `CORVID_TEST_MOCK_LLM=1` asks for it by name;
+/// - B21's recorded answers, when `answers` is given, so no call reaches a
+///   provider;
+/// - the providers whose keys are set, an OpenAI-compatible endpoint, and
+///   a local Ollama.
+pub fn apply_model_wiring(
     mut builder: corvid_runtime::RuntimeBuilder,
+    answers: Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>,
 ) -> corvid_runtime::RuntimeBuilder {
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        builder = builder.default_model(&model);
-    }
     if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
         builder = builder.llm(std::sync::Arc::new(EnvVarMockAdapter::from_env()));
+    }
+    if let Some(answers) = answers {
+        // No model has to be named: the recorded answers are the model,
+        // and the trace records them as such, never as a provider's.
+        builder = builder.llm(answers).default_model(corvid_runtime::llm::recorded::RECORDED_ANSWERS);
+    }
+    if let Ok(model) = std::env::var("CORVID_MODEL") {
+        builder = builder.default_model(&model);
     }
     builder = builder.env_mock_tools_from_env();
     if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {

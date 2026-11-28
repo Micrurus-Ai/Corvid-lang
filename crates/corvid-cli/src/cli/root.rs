@@ -339,6 +339,11 @@ pub enum Command {
         /// For `.cor` test files: rewrite existing snapshots when values change.
         #[arg(long)]
         update_snapshots: bool,
+        /// For `.cor` test files: ask a model for each prompt, which costs
+        /// money, instead of answering from the recorded answers in
+        /// `answers/` (record them with `corvid run --live --record`).
+        #[arg(long)]
+        live: bool,
         /// Prod-as-test-suite mode (Phase 21 slice 21-inv-G-cli,
         /// wired live in 21-inv-G-cli-wire). Replay every `.jsonl`
         /// in `<DIR>` against the current code and report any

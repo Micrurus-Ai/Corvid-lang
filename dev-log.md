@@ -2,6 +2,40 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### `corvid test` answers prompts from recorded answers (B49 E1)
+
+B49 runs evaluations in the build, and the first step is making a check's
+model calls reproducible. `corvid test` built its runtime with a
+hand-copied, older version of `corvid run`'s model wiring, and
+`corvid eval` had a second copy. Both lacked the OpenAI-compatible
+adapter, and neither read B21's recorded answers, so a test calling a
+prompt needed a key and answered differently on every run.
+
+There is now one wiring, `apply_model_wiring(builder, answers)`. It
+puts, in order:
+- the explicit `CORVID_TEST_MOCK_LLM` stand-in;
+- the recorded answers;
+- the providers.
+
+`corvid run`, `corvid test` and `corvid eval` use it, and the two copies
+are gone. `corvid test` answers every prompt from `answers/`, so a check
+needs no key and costs nothing. A question with no recorded answer fails
+with B21's message naming `corvid run --live --record`. `corvid test
+--live` asks a model, written out because it costs money. `corvid eval`
+answers as `corvid run` does, by `[models] answers`.
+
+Also fixed: the CLI reference said `corvid test` "runs tests in
+tests/". With no file it prints its usage; it runs a file's `test`
+declarations.
+
+Found, and told Desktop (B21's owner): `corvid serve` and the job runner
+build their runtimes with the provider wiring alone, so a served project
+with `answers = "recorded"` still asks a live model.
+
+Proof: `crates/corvid-cli/tests/test_recorded_answers.rs` covers a
+recorded answer with no key, a missing answer naming the record command,
+and `--live`.
+
 ### Windows on Arm: refuse native builds by name instead of panicking
 
 Read from the release job's new failure annotation: on

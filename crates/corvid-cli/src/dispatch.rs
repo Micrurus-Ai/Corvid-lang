@@ -191,6 +191,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             count,
             model,
             update_snapshots,
+            live,
             from_traces,
             from_traces_source,
             replay_model,
@@ -221,6 +222,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                     count,
                     &model,
                     update_snapshots,
+                    live,
                 )
             }
         }

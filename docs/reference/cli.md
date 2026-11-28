@@ -60,7 +60,8 @@ corvid build src/main.cor --target web  # package routes and browser assets in t
 corvid build <file> --sign              # sign the cdylib + receipts
 corvid run <file>                       # build and run an agent
 corvid check [file]                     # typecheck file or project src/main.cor
-corvid test                             # run tests in tests/
+corvid test <file>                      # run its test declarations; prompts answer from answers/
+corvid test <file> --live               # ask a model for each prompt instead (costs money)
 corvid bench <file>                     # run a benchmark
 ```
 

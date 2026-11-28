@@ -35,6 +35,7 @@ mod approvals_cmd;
 mod approver_cmd;
 mod audit_cmd;
 mod graph_cmd;
+mod source_runtime;
 mod auth_cmd;
 mod bench_cmd;
 mod beta_cmd;
