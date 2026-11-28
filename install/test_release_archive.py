@@ -6,6 +6,7 @@ from http.client import parse_headers
 from io import BytesIO
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import socket
@@ -67,8 +68,8 @@ cp "$CORVID_TEST_ARCHIVE" "$2"
         selected = shutil.which("corvid", path=env["PATH"])
         if not selected or Path(selected).resolve().parent != (root / "bin").resolve():
             raise RuntimeError(f"Expected the installed CLI on PATH, found {selected}")
-        subprocess.run([sys.executable, scripts.parent / "scripts/verify_reading_list.py",
-                        "corvid", "--http-only"], cwd=work, env=env, check=True)
+        print(checked_output([sys.executable, scripts.parent / "scripts/verify_reading_list.py",
+                              "corvid", "--http-only"], cwd=work, env=env), flush=True)
     user_file = root / "user-notes.txt"
     user_file.write_text("keep", encoding="utf-8")
     if upgrade_archive:
@@ -202,11 +203,22 @@ def exercise_installation(root, expected_version, work, browser_matrix):
         "agent main() -> Int:\n    if remainder(-7.5) == -1.5:\n        return twice(21)\n    return 0\n",
         encoding="utf-8",
     )
-    run("build", "src/numbers_example.cor", cwd=python_project)
-    binary = python_project / "target/bin" / ("numbers_example.exe" if windows else "numbers_example")
-    values = checked_output([binary], cwd=python_project, env=env)
-    if values != "42":
-        raise RuntimeError(f"The native build returned unexpected agent results: {values!r}")
+    if windows and platform.machine().upper() in ("ARM64", "AARCH64"):
+        # Native builds on Windows on Arm are refused by name until the code
+        # generator can write Arm code into a Windows object file; `corvid
+        # run` uses the interpreter there.
+        refused = subprocess.run([cli, "build", "src/numbers_example.cor"], cwd=python_project,
+                                 env=env, capture_output=True, text=True)
+        if refused.returncode == 0 or "not supported yet" not in refused.stderr:
+            raise RuntimeError(f"Expected a named refusal on Windows on Arm: {refused.stderr}")
+        if run("run", "src/numbers_example.cor", cwd=python_project) != "42":
+            raise RuntimeError("The interpreter did not run the program the native build refused")
+    else:
+        run("build", "src/numbers_example.cor", cwd=python_project)
+        binary = python_project / "target/bin" / ("numbers_example.exe" if windows else "numbers_example")
+        values = checked_output([binary], cwd=python_project, env=env)
+        if values != "42":
+            raise RuntimeError(f"The native build returned unexpected agent results: {values!r}")
     run("new", "notes")
     project = work / "notes"
     run("check", cwd=project)
