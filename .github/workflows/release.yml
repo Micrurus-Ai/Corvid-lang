@@ -383,7 +383,8 @@ jobs:
             --build-arg CORVID_DISTRIBUTION=candidate -t corvid-app-test \
             -f "$work/package/Dockerfile" "$work/sample"
           actual=$(docker run --rm corvid-app-test run src/python_tools_example.cor hello)
-          test "$actual" = '"hello"'
+          # `corvid run` prints a String result as its text (4193f4e5).
+          test "$actual" = hello
 
       - name: Check native macOS installer upgrade, rollback and uninstall
         if: runner.os == 'macOS'

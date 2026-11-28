@@ -39,7 +39,8 @@ because the release workflow has failed on every platform since
   JSON string (4193f4e5 prints a String as its text), a starter with no
   AI step (B21 added the summary), and a served program with no
   `traces:` (L3 requires one). Its installation check now passes against
-  a locally staged archive.
+  a locally staged archive. The Python-tool image step had the same
+  JSON expectation (`"hello"`) and now expects the text `hello`.
 
 Stronger next: the release test runs only in the release workflow, so a
 change that breaks it is found only after it lands. Filed on the roadmap:
