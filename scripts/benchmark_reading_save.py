@@ -47,6 +47,8 @@ PROBE = """() => {
 
 STAGES = ("write_open_ms", "update_ms", "read_open_ms", "query_ms", "decode_ms", "render_ms")
 SHARED = "Corvid shared connection"
+# Exact reading-list source from 6017b9c7, before the typed-table migration.
+LEGACY_SOURCE = ROOT / "benches/corvid/reading-request-local-sql.cor"
 
 
 def stage_probe(code, shared):
@@ -72,9 +74,17 @@ def stage_probe(code, shared):
 '''
 
 
-def instrument(source, profile=False, shared=False):
+def instrument(source, profile=False, shared=False, storage="typed"):
+    # The historical profile measures connection acquisition and raw SQL stages.
+    # Keep its original input stable rather than inferring those from a typed write.
     path = source / "main.cor"
-    code = path.read_text(encoding="utf-8")
+    legacy = storage == "request-local-sql"
+    if (profile or shared) and not legacy:
+        raise ValueError("Connection stage timings require request-local-sql storage")
+    input_file = LEGACY_SOURCE if legacy else path
+    code = input_file.read_text(encoding="utf-8")
+    if not legacy:
+        code = 'import "std:db" use db_open, db_query_rows\n' + code
     if profile:
         probe = stage_probe(code, shared)
         code = code.replace("return match save_and_show(body):", "return match measured_save(body):")
@@ -84,8 +94,8 @@ def instrument(source, profile=False, shared=False):
         end = code.index("server library:", start)
         handler = code[start:end]
         for line, stamp in [
-            ('    db = db_open', 'started'),
-            ('    readings = read_shelves', 'written'),
+            ('    db = db_open' if legacy else '    saved = save(reading)?', 'started'),
+            ('    readings = read_shelves' if legacy else '    readings = list_readings()?', 'written'),
             ('    return Ok(screen', 'loaded'),
         ]:
             assert handler.count(line) == 1
@@ -115,7 +125,7 @@ server library:
 
 
 def template(url, db):
-    data = {"settings": json.loads(read(url + "/settings"))[0], "settingsSql": SQL, "forms": {}}
+    data = {"settings": json.loads(read(url + "/settings"))[0], "settingsSql": SQL, "forms": {}, "links": {}}
     for shelf, title in db.execute("SELECT shelf, title FROM shelves ORDER BY shelf"):
         page = read(url + f"/edit?shelf={shelf}")
         data["prefix"], content = page.split("<ul>", 1)
@@ -123,10 +133,14 @@ def template(url, db):
         form = re.search(r"(<form\b.*?</script>)</li>", page, re.S)[1]
         assert title in form
         data["forms"][shelf] = form.replace(title, "__TITLE__")
+        link = re.search(rf"(<a\b[^>]*>Shelf {shelf}: ){re.escape(escape(title))}(</a>)", page)
+        assert link, f"Missing rendered link for shelf {shelf}"
+        data["links"][shelf] = link[1] + "__TITLE__" + link[2]
     return data
 
 
 def verify(args):
+    print("Corvid storage:", args.storage, flush=True)
     cli = args.cli.resolve()
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -134,7 +148,7 @@ def verify(args):
         project = root / "app"
         shutil.copytree(ROOT / "examples/reading_list/src", project / "src", dirs_exist_ok=True)
         shutil.copytree(ROOT / "examples/reading_list/migrations", project / "migrations")
-        instrument(project / "src", args.profile)
+        instrument(project / "src", args.profile, storage=args.storage)
         corvid = root / "Corvid"
         package(cli, project, corvid)
         subprocess.run([cli, "migrate", "up", "--dir", "migrations", "--database", "reading.sqlite"], cwd=corvid, check=True)
@@ -142,8 +156,7 @@ def verify(args):
         node.mkdir()
         shutil.copyfile(corvid / "reading.sqlite", node / "reading.sqlite")
         if args.profile:
-            shutil.copyfile(ROOT / "examples/reading_list/src/main.cor", project / "src/main.cor")
-            instrument(project / "src", True, True)
+            instrument(project / "src", True, True, storage=args.storage)
             package(cli, project, root / SHARED)
             shutil.copyfile(corvid / "reading.sqlite", root / SHARED / "reading.sqlite")
         templates = root / "templates.json"
@@ -213,7 +226,7 @@ def verify(args):
                 html = read(url)
                 for shelf, (title, _) in rows.items():
                     assert f"Shelf {shelf}: {escape(title)}" in html
-        meta = dict(browser=version, cli=subprocess.check_output([cli, "--version"], text=True).strip(),
+        meta = dict(storage=args.storage, browser=version, cli=subprocess.check_output([cli, "--version"], text=True).strip(),
                     node=subprocess.check_output(["node", "--version"], text=True).strip(),
                     sqlite={"Corvid": layout["settings"], "TypeScript": node_settings},
                     restart_revisions={s:t[1] for s,t in expected.items()}, samples=samples)
@@ -231,7 +244,12 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=40)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--profile", action="store_true", help="time save stages and compare one versus two request-local connections")
+    parser.add_argument("--storage", choices=("typed", "request-local-sql"),
+                        help="current table app by default; --profile uses the historical SQL fixture")
     args = parser.parse_args()
+    args.storage = args.storage or ("request-local-sql" if args.profile else "typed")
+    if args.profile and args.storage != "request-local-sql":
+        parser.error("--profile measures SQL connection stages and requires --storage request-local-sql")
     if args.rounds < 1:
         parser.error("--rounds must be positive")
     verify(args)
