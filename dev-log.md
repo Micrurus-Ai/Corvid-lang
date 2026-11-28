@@ -2,6 +2,15 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### A failed release check says why, without signing in
+
+The release workflow's failures could only be read in its job logs,
+which need a GitHub sign-in, so a failure on Windows showed only "exit
+code 1" to anyone without one. `install/test_release_archive.py` now
+keeps each command's output and puts it in the error, and under GitHub
+Actions prints the failure as an error annotation, which the public API
+serves to anyone.
+
 ### A native build without a C compiler says what to install
 
 Found reproducing the Linux release job: a native build in a container

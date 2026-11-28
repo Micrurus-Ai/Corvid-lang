@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -100,6 +101,32 @@ cp "$CORVID_TEST_ARCHIVE" "$2"
         raise RuntimeError("Uninstall did not preserve exactly the user-owned file")
 
 
+def checked_output(command, **kwargs):
+    """Run a command and return its stripped stdout. A failure raises with
+    the command's own output, so the reason reaches the error, not only the
+    exit code."""
+    result = subprocess.run(command, capture_output=True, text=True, **kwargs)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"{' '.join(map(str, command))} exited {result.returncode}\n"
+            f"stdout:\n{result.stdout[-4000:]}\nstderr:\n{result.stderr[-4000:]}"
+        )
+    return result.stdout.strip()
+
+
+def report_failure_as_annotation(error):
+    """Under GitHub Actions, print the failure as an error annotation.
+    Annotations are readable through the public API without signing in,
+    unlike job logs, so anyone can see why a release check failed."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return
+    detail = "".join(traceback.format_exception(error))[-12000:]
+    escaped = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Release archive check failed::{escaped}", flush=True)
+
+
 def check_editor_diagnostics(lsp, work, env):
     uri = (work / "editor.cor").as_uri()
     valid = "agent main() -> Int:\n    return 42\n"
@@ -154,7 +181,7 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     check_editor_diagnostics(lsp, work, env)
 
     def run(*args, cwd=work):
-        return subprocess.check_output([cli, *args], cwd=cwd, env=env, text=True).strip()
+        return checked_output([cli, *args], cwd=cwd, env=env)
 
     run("doctor")
     version = run("--version")
@@ -177,7 +204,7 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     )
     run("build", "src/numbers_example.cor", cwd=python_project)
     binary = python_project / "target/bin" / ("numbers_example.exe" if windows else "numbers_example")
-    values = subprocess.check_output([binary], cwd=python_project, env=env, text=True).strip()
+    values = checked_output([binary], cwd=python_project, env=env)
     if values != "42":
         raise RuntimeError(f"The native build returned unexpected agent results: {values!r}")
     run("new", "notes")
@@ -306,6 +333,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if bool(args.upgrade_archive) != bool(args.upgrade_version):
         parser.error("Supply --upgrade-archive and --upgrade-version together.")
-    with tempfile.TemporaryDirectory() as directory:
-        verify(args.archive.resolve(), args.expected_version, Path(directory),
-               args.upgrade_archive.resolve() if args.upgrade_archive else None, args.upgrade_version, args.browser_matrix, args.reading_list)
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            verify(args.archive.resolve(), args.expected_version, Path(directory),
+                   args.upgrade_archive.resolve() if args.upgrade_archive else None, args.upgrade_version, args.browser_matrix, args.reading_list)
+    except Exception as error:
+        report_failure_as_annotation(error)
+        raise
