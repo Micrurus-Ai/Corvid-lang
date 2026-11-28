@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use tract_onnx::pb;
 use tract_onnx::prelude::*;
 
-type Plan = Arc<TypedRunnableModel<TypedModel>>;
+type Plan = Arc<TypedRunnableModel>;
 
 /// The signature read from an ONNX file, without building the model.
 pub(crate) fn read_signature(bytes: &[u8]) -> Result<ModelSignature, String> {
@@ -57,12 +57,8 @@ impl OnnxModel {
             let fact = InferenceFact::dt_shape(datum_type(input.element()), shape);
             model = model.with_input_fact(index, fact).map_err(|error| error.to_string())?;
         }
-        let plan: Plan = Arc::new(
-            model
-                .into_optimized()
-                .and_then(|model| model.into_runnable())
-                .map_err(|error| error.to_string())?,
-        );
+        let plan: Plan =
+            model.into_optimized().and_then(|model| model.into_runnable()).map_err(|error| error.to_string())?;
         plans.insert(shapes.to_vec(), plan.clone());
         Ok(plan)
     }
@@ -139,12 +135,13 @@ fn to_tract(value: &TensorValue) -> Result<Tensor, String> {
 
 fn from_tract(tensor: &Tensor) -> Result<TensorValue, String> {
     let shape: Vec<u64> = tensor.shape().iter().map(|d| *d as u64).collect();
+    let plain = tensor.try_as_plain_ram().map_err(|error| error.to_string())?;
     let data = match tensor.datum_type() {
-        t if t == f32::datum_type() => TensorData::Float32(tensor.as_slice::<f32>().map_err(|e| e.to_string())?.to_vec()),
-        t if t == f64::datum_type() => TensorData::Float64(tensor.as_slice::<f64>().map_err(|e| e.to_string())?.to_vec()),
-        t if t == i64::datum_type() => TensorData::Int64(tensor.as_slice::<i64>().map_err(|e| e.to_string())?.to_vec()),
-        t if t == i32::datum_type() => TensorData::Int32(tensor.as_slice::<i32>().map_err(|e| e.to_string())?.to_vec()),
-        t if t == bool::datum_type() => TensorData::Bool(tensor.as_slice::<bool>().map_err(|e| e.to_string())?.to_vec()),
+        t if t == f32::datum_type() => TensorData::Float32(plain.as_slice::<f32>().map_err(|e| e.to_string())?.to_vec()),
+        t if t == f64::datum_type() => TensorData::Float64(plain.as_slice::<f64>().map_err(|e| e.to_string())?.to_vec()),
+        t if t == i64::datum_type() => TensorData::Int64(plain.as_slice::<i64>().map_err(|e| e.to_string())?.to_vec()),
+        t if t == i32::datum_type() => TensorData::Int32(plain.as_slice::<i32>().map_err(|e| e.to_string())?.to_vec()),
+        t if t == bool::datum_type() => TensorData::Bool(plain.as_slice::<bool>().map_err(|e| e.to_string())?.to_vec()),
         other => return Err(format!("the model produced element type {other:?}, which Corvid does not read yet")),
     };
     TensorValue::new(shape, data)

@@ -30,6 +30,29 @@ how to install the two Corvid preview packages from a source checkout.
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### Move local models to tract 0.23, clearing three advisories
+
+Dependabot flagged two advisories against the `tract` that B51 brought in:
+- GHSA-h668-6x6g-f8r5: an ONNX file's `external_data` location could
+  read any file when the model loads.
+- GHSA-x5mv-8wgw-29hg: an out-of-bounds read in the NNEF tensor parser.
+
+The lock had resolved `tract` to 0.21.10, though the proposal measured
+0.21.20. Raising the floor was not enough. `tract-linalg` 0.21 caps
+`time` below 0.3.42, which kept the workspace on a `time` with
+RUSTSEC-2026-0009, a stack-exhaustion denial of service, patched in
+0.3.47.
+
+`corvid-models` now requires `tract-onnx` 0.23.2 or later (0.23.11 is
+locked) and `prost` 0.14. `time` moves to 0.3.47, and `cargo audit`
+finds no vulnerability. The port is small:
+- the runnable model type lost its generic;
+- `into_runnable` returns its `Arc` itself;
+- a tensor is read through `try_as_plain_ram()`.
+
+Proof: every `corvid-models` and runtime model test passes on 0.23, with
+and without the feature, and `cargo audit` is clean.
+
 ### A local model's call is traced and replayed without the model (B51 N1, runtime)
 
 `Runtime::call_model(name, file, inputs)` runs a local model file:

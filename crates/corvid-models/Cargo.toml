@@ -13,7 +13,7 @@ onnx = ["dep:tract-onnx", "dep:prost"]
 [dependencies]
 serde_json = { workspace = true }
 sha2 = "0.10"
-tract-onnx = { version = "0.21", optional = true }
+tract-onnx = { version = "0.23.2", optional = true }
 # Encodes the test models in `testing`; tract already depends on it.
-prost = { version = "0.11", optional = true }
+prost = { version = "0.14", optional = true }
 
