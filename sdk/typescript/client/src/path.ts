@@ -7,7 +7,7 @@
  * different `Int` than the caller wrote.
  */
 export function fillPath(template: string, values: Readonly<Record<string, unknown>>): string {
-  return template.replace(/\{([^{}]+)\}/g, (_, name: string) => {
+  const path = template.replace(/\{([^{}]+)\}/g, (_, name: string) => {
     if (!Object.hasOwn(values, name)) throw new Error("Missing path argument " + name);
     const value = values[name];
     if (typeof value === "number" && !Number.isSafeInteger(value)) {
@@ -16,8 +16,14 @@ export function fillPath(template: string, values: Readonly<Record<string, unkno
     if (typeof value !== "string" && typeof value !== "number") {
       throw new Error("Path argument " + name + " must be a string or an integer");
     }
+    if (value === "") throw new Error("Empty path argument " + name);
     return encodeURIComponent(String(value));
   });
+  // Browsers normalize dot segments before dispatch, changing the route.
+  if (path.split("/").some(segment => segment === "." || segment === "..")) {
+    throw new Error("A path argument would change the route");
+  }
+  return path;
 }
 
 /**

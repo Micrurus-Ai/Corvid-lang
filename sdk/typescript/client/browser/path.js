@@ -6,7 +6,7 @@
  * different `Int` than the caller wrote.
  */
 export function fillPath(template, values) {
-    return template.replace(/\{([^{}]+)\}/g, (_, name) => {
+    const path = template.replace(/\{([^{}]+)\}/g, (_, name) => {
         if (!Object.hasOwn(values, name))
             throw new Error("Missing path argument " + name);
         const value = values[name];
@@ -16,8 +16,15 @@ export function fillPath(template, values) {
         if (typeof value !== "string" && typeof value !== "number") {
             throw new Error("Path argument " + name + " must be a string or an integer");
         }
+        if (value === "")
+            throw new Error("Empty path argument " + name);
         return encodeURIComponent(String(value));
     });
+    // Browsers normalize dot segments before dispatch, changing the route.
+    if (path.split("/").some(segment => segment === "." || segment === "..")) {
+        throw new Error("A path argument would change the route");
+    }
+    return path;
 }
 /**
  * A record as `name=value` pairs, the form the server reads a route's

@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### 2026-11-28 ? Generated HTTP route calls
+
+Generated ordinary and multipart HTTP route calls reuse the application contract and the existing typed stream transport. Direct raw bytes and HTML keep their HTTP representations, and signed webhooks stay out of the browser API. Regression coverage includes a real served request for each representation. Added rejection of path values that browser URL normalization would redirect. A Node multipart sender can lose the connection while a server refuses an upload early. Generated callers now reject files outside the source-declared MIME and size limits before dispatch. The server still enforces both limits. TypeScript and OpenAPI now use the SDK type parser for nested generics. Arrays preserve nullable elements, and maps with non-string keys preserve their typed key/value pairs.
+
 ### 2026-11-28 ? Project-board actions
 
 A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](examples/project_board/README.md)

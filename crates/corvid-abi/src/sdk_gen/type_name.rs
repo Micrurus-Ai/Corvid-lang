@@ -24,6 +24,21 @@ impl TypeName {
     }
 }
 
+impl std::fmt::Display for TypeName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.head)?;
+        if !self.args.is_empty() {
+            f.write_str("<")?;
+            for (index, argument) in self.args.iter().enumerate() {
+                if index > 0 { f.write_str(", ")?; }
+                write!(f, "{argument}")?;
+            }
+            f.write_str(">")?;
+        }
+        Ok(())
+    }
+}
+
 /// Parse one type name from the start of `text`; return it and the rest.
 fn parse_at(text: &str) -> (TypeName, &str) {
     let end = text.find(['<', ',', '>']).unwrap_or(text.len());

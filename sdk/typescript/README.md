@@ -61,12 +61,25 @@ await api.route("GET /boards/{board}/feed", 7).result();       // null when it c
 A typed `Err` item is a value inside `chunk`, handled in the same loop as
 `Ok`. `failed` is a server failure, and its `detail` is a fixed sentence
 that never holds a URL or path from the server's error. `interrupted`
-means the connection dropped before `completed` or `failed`. Only
-streaming routes are generated route calls so far; ordinary routes join
-the same `route()` method next.
+means the connection dropped before `completed` or `failed`.
 
-Define the backend once in Corvid; the frontend gets types, methods,
-streaming, auth, errors, and pagination for free.
+## Calling HTTP routes
+
+Use the method and path from the Corvid declaration. Pass path values in order,
+then the query record if declared, then the body if declared.
+
+```ts
+const page = await api.route("GET /boards/{board}/entries", 8, { label: "release" });
+const note = await api.route("POST /echo", { text: "Ready" });
+const html = await api.route("POST /form", { text: "Ready" });
+const receipt = await api.route("POST /files", fileInput.files![0]);
+```
+
+JSON and cursor pages return their declared public shape. HTML returns a string.
+Direct uploads take a browser File. The generated call checks the declared MIME and size limits before sending. A local refusal throws CorvidError with status zero. A raw Bytes request takes a Blob or ArrayBuffer.
+An approval-capable ordinary route can return an ApprovalPending decision. HTTP
+errors throw CorvidError. The server enforces session, CSRF and upload policy.
+Verified webhook routes are callable by their provider and have no generated method.
 
 ## React hooks (optional)
 
