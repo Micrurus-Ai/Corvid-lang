@@ -58,7 +58,7 @@ Measured 2026-11-28 on an Apple M3 (8 cores): a clean release build of each crat
 | `candle-core`, `candle-nn`, `candle-transformers` 0.8 | GGUF language models, safetensors weights, Whisper; Metal with the `metal` feature | 77 s | 120 |
 | `tokenizers` 0.21 (default features off, `fancy-regex`) | Hugging Face tokenizers, for token counts and model input | 31 s | 85 |
 
-N1 moved to `tract` 0.23.11. 0.21 had two advisories (GHSA-h668-6x6g-f8r5, a path traversal through an ONNX file's `external_data` location; GHSA-x5mv-8wgw-29hg, an out-of-bounds read in the NNEF parser), and its `tract-linalg` capped `time` below 0.3.42, holding the workspace on a `time` with RUSTSEC-2026-0009.
+N1 moved to `tract` 0.23.11. 0.21 had two advisories (GHSA-h668-6x6g-f8r5, a path traversal through an ONNX file's `external_data` location; GHSA-x5mv-8wgw-29hg, an out-of-bounds read in the NNEF parser).
 
 Many of those crates are already in the workspace (serde, rayon, the protobuf and numeric crates), so the cost added to Corvid's own build is less than the sum, and N1 measures it again. Each slice pulls in only its crate: N1 needs `tract-onnx`, N2 `tokenizers`, N3 and N4 `candle`.
 

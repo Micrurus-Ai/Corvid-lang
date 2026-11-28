@@ -30,6 +30,21 @@ how to install the two Corvid preview packages from a source checkout.
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### Correction: the `time` advisory was a stale local lock
+
+The entry below, "Move local models to tract 0.23", says `tract` 0.21 held
+the workspace on a `time` with RUSTSEC-2026-0009. That is wrong. Every
+`Cargo.lock` on `main` had `time` 0.3.47, the patched release, including
+the two B51 commits that locked `tract` 0.21.10. The 0.3.41 that `cargo
+audit` reported came from this checkout's local lock, which had fallen
+behind `main`. `tract-linalg` 0.21.20, the version that caps `time`, was
+only in that stale lock. Desktop caught it. The two `tract` advisories
+were real, and moving to 0.23 was still right.
+
+A local audit is now run against `main`'s lock:
+- `git checkout origin/main -- Cargo.lock` before it; or
+- `cargo audit` against `git show origin/main:Cargo.lock`.
+
 ### Move local models to tract 0.23, clearing three advisories
 
 Dependabot flagged two advisories against the `tract` that B51 brought in:
