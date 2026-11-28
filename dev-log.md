@@ -12,7 +12,11 @@ container exactly as the README says and recorded every stumble in
   (a compile error since L3), and its lead section called shared actions
   future work, though B10 and B11 are built. It now leads with `action`
   declarations, `assistants: allow` / `confirm`, `form_for` and
-  `button_for`.
+  `button_for`. That first version was itself a fragment that did not
+  compile (no `Column`, `Moved` or `identity` block), which no test
+  caught: the README was never compiled. It now carries the tour's whole
+  program, and the README joins the book-snippet guard, so every
+  `corvid` code block in it must compile.
 - **Doctor.** It listed a dozen unset settings one by one and ended by
   telling a newcomer to configure a model and credentials, which B21 made
   untrue. It now opens with "First run: OK ready", lists later-only needs

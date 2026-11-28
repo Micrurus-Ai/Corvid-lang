@@ -36,10 +36,27 @@ The sections below show each of these running.
 One compiler sees every screen, action, type, permission, effect and cost in the application. So Corvid can give an AI the application itself, instead of screenshots or a hand-written API, and show people everything the AI does.
 
 ```corvid
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+    delegation: up_to 8 hours
+
+type Column:
+    | Todo
+    | Done
+
 type MoveCard:
     card: Int
     to: Column
     position: Int where between(0, 500)
+
+type Moved:
+    card: Int
+    position: Int
 
 action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):
     assistants: allow "Move a card to another column."
@@ -50,10 +67,12 @@ action archive_card(card: Int, by: Caller) -> Int requires permission("board.edi
     return card
 
 agent board_controls(card: Int) -> String:
-    return form_for(move_card, MoveCard(card, Done, 0), "Move") + button_for(archive_card, card, "Archive")
+    move = form_for(move_card, MoveCard(card, Done, 0), "Move")
+    archive = button_for(archive_card, card, "Archive")
+    return move + archive
 ```
 
-An action is declared once: its typed input, who may call it, its validation (`position` between 0 and 500), and whether an assistant is offered it. The page's form and button, the HTTP endpoint and an authorized assistant all use that one definition, so there is no separate agent API. `assistants: allow` lets an assistant move a card within its person's own permission; `assistants: confirm` makes each archive wait for the person. An action with no `assistants:` line is offered to people only. Rename a field of `MoveCard` and the compiler points at the form, the endpoint's callers and the assistant's schema. Run it: `corvid tour --topic shared-actions`.
+People sign in through the `identity` block, and its roles say who holds `board.edit`. An action is declared once: its typed input, who may call it, its validation (`position` between 0 and 500), and whether an assistant is offered it. The page's form and button, the HTTP endpoint and an authorized assistant all use that one definition, so there is no separate agent API. `assistants: allow` lets an assistant move a card within its person's own permission; `assistants: confirm` makes each archive wait for the person. An action with no `assistants:` line is offered to people only. Rename a field of `MoveCard` and the compiler points at the form, the endpoint's callers and the assistant's schema. Run it: `corvid tour --topic shared-actions`.
 
 ## Try it
 
