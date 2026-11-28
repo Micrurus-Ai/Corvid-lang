@@ -494,9 +494,9 @@ const REACT_HOOKS_EXAMPLE: &str = r#"// Example: driving the generated Api with 
 // The hooks are generic — the generated method signatures specialize
 // them, so `result.data` is the agent's exact return type with no
 // annotation. Replace `classify` / `chat` / `browse` with your app's
-// public agent names (see ./api.ts).
+// declared action names (see ./api.ts).
 import { CorvidClient } from "@corvid/client";
-import { useCorvidAgent, useCorvidStream, useCorvidPaginated } from "@corvid/react";
+import { useCorvidAgent, useCorvidRouteStream, useCorvidPaginated } from "@corvid/react";
 import { Api } from "./api";
 
 export function useApp(client: CorvidClient) {
@@ -505,8 +505,8 @@ export function useApp(client: CorvidClient) {
   // A non-streaming agent: `result.data` is its typed return value.
   // const result = useCorvidAgent((q: string) => api.classify(q));
 
-  // A streaming agent: `stream.chunks` is typed; iterate the event log.
-  // const stream = useCorvidStream((m: string) => api.chat(m));
+  // A streaming action: call stream.start(message) from an event handler.
+  // const stream = useCorvidRouteStream((m: string) => api.chat(m));
 
   // A Page<Item> route: `feed.items` is typed; call feed.loadMore().
   // const feed = useCorvidPaginated((c) => api.browse(c ?? ""));

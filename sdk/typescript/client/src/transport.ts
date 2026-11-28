@@ -147,9 +147,11 @@ export class CorvidClient {
   }
 
   private eventStream<Item>(path: string, method: string, headers: Record<string, string>, body?: string): RouteStream<Item> {
-    const gen = this.readRouteEvents<Item>(path, {method, headers, body});
+    const controller = new AbortController();
+    const gen = this.readRouteEvents<Item>(path, { method, headers, body, signal: controller.signal });
     return {
       [Symbol.asyncIterator]: () => gen,
+      cancel: () => controller.abort(),
       async result(): Promise<null> {
         for await (const event of gen) {
           if (event.kind === "completed") return null;

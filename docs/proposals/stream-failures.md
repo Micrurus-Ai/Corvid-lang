@@ -106,6 +106,24 @@ The full error goes to the server's standard error, with the route, so the opera
 
 **An interrupted stream.** The client reports a body that ends before `completed` or `failed` as `{ kind: "interrupted" }`, which is the last event the iterator yields, and `result()` rejects with a `CorvidError` whose message says the connection was lost. So the three outcomes are three different values: `chunk` with an `Err`, `failed`, and `interrupted`.
 
+## Reading a route stream in React
+
+`useCorvidRouteStream((board: number) => api.route("GET /boards/{board}/feed", board))`
+returns `start(board)`, `cancel()`, an ordered array of typed `chunks`, and a
+`status`. A component can show partial results on failure or interruption.
+An explicit `retry()` from an interrupted stream starts a new call with the
+original arguments. It clears the previous chunks because a restarted route
+may return them again. Mount, rerender and reconnect never repeat a request.
+Retrying a state-changing action can execute it twice. The UI decides whether
+to offer the retry after checking the action outcome.
+
+The hook uses the existing client events and backend permissions. An assistant
+still needs the declared action and its own authority. Cancel, replacement and
+unmount abort the generated client's pending fetch. Component state only
+accepts events from its active call. A route has no final result, so the
+agent-event hook would expose the wrong state. An automatic fetch on mount
+would also execute streaming actions during rendering lifecycle changes.
+
 ## Alternatives considered
 
 - **Keep the server's bare `data:` events and change only the client's parser.** That would be less change on the server, but the client's typed union is the richer protocol and is already documented in `corvid-ai.json`. Two protocols for streams would be two ways to say one thing.

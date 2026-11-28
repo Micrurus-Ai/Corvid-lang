@@ -66,7 +66,7 @@ fn app_tsx(contract: &ApplicationContract) -> String {
 
     format!(
         "// Starter page — you own this file; edit freely.\n\
-import {{ CorvidAgentForm, CorvidSignIn }} from \"@corvid/react\";\n\
+import {{ CorvidAgentForm, CorvidRouteStreamForm, CorvidSignIn }} from \"@corvid/react\";\n\
 import {{ client, api }} from \"./client\";\n\n\
 export default function App() {{\n  \
 return (\n    \
@@ -83,13 +83,7 @@ return (\n    \
 fn action_section(action: &ContractAction, contract: &ApplicationContract) -> String {
     let c: &ContractCallable = &action.callable;
     let name = &c.name;
-    if c.capabilities.streaming {
-        // The React components read an agent's event stream; a route
-        // stream component is on the frontend roadmap.
-        return format!(
-            "      {{/* `{name}` streams its result; show it with a route-stream component once @corvid/react has one. */}}\n"
-        );
-    }
+    let form = if c.capabilities.streaming { "CorvidRouteStreamForm" } else { "CorvidAgentForm" };
     let record = action
         .input_type
         .as_ref()
@@ -110,7 +104,7 @@ fn action_section(action: &ContractAction, contract: &ApplicationContract) -> St
         ),
     };
     format!(
-        "      <section>\n        <h2>{name}</h2>\n        <CorvidAgentForm fields={{[{fields}]}} call={{(v) => api.{name}({call})}} />\n      </section>\n",
+        "      <section>\n        <h2>{name}</h2>\n        <{form} fields={{[{fields}]}} call={{(v) => api.{name}({call})}} />\n      </section>\n",
         fields = fields.join(", "),
     )
 }
@@ -270,6 +264,9 @@ action classify(question: String) -> String requires authenticated:
 action add_card(card: Card) -> Card requires authenticated:
     return card
 
+action watch(topic: String) -> Stream<String> requires authenticated:
+    yield topic
+
 public agent helper(x: Int) -> Int:
     return x
 ",
@@ -294,6 +291,7 @@ public agent helper(x: Int) -> Int:
         // A form per action: its parameters, or the record it takes.
         assert!(app.contains("call={(v) => api.classify(v.question)}"), "{app}");
         assert!(app.contains("call={(v) => api.add_card({ title: v.title, points: Number(v.points) })}"), "{app}");
+        assert!(app.contains("<CorvidRouteStreamForm fields={[{ name: \"topic\" }]} call={(v) => api.watch(v.topic)}"), "{app}");
         // A public agent is not callable from a page.
         assert!(!app.contains("helper"), "{app}");
 

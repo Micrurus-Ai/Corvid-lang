@@ -1,5 +1,16 @@
 # Corvid dev log
 
+### React route and action streams
+
+The React starter now renders a streaming action as a form with incremental
+results. Its hook consumes the client's existing route events and type
+definitions. A second call invalidates and aborts the previous reader, including
+a fetch still waiting for data. An interrupted action can already have effects,
+so restarting is explicit. The React tests exercise the client over SSE frames,
+including partial results, failed, interrupted, cancelled and completed states.
+The scaffold test compiles a streaming action and checks the generated form call.
+[Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
+
 Weekly journal. Non-negotiable. Every entry is one commit.
 
 ### `corvid-models`: ONNX model files read and run in-process (B51 N1, first part)

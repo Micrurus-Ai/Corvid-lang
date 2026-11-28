@@ -22,3 +22,4 @@ export {
 
 // Optional prototype/admin components (slice 51p).
 export * from "./components/index.js";
+export { useCorvidRouteStream, type RouteStreamHandle } from "./useCorvidRouteStream.js";
