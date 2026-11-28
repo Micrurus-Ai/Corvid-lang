@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A reviewer and a scoped assistant submit the same `apply_reviewed_titles` action. Its `ReviewReceipt` contains the typed per-shelf results and a message the reviewer can read. Repeating the request after a restart returns the original outcomes. `read_page(current)` increments the offline page counter and runs as a durable worker task with payload `{"current":40}`. [Review three shelves](docs/book/19-browser-views.md#review-edits-to-three-shelves)
+
 Catch an AI change that makes answers worse before it ships. `corvid test src/main.cor` now runs your `eval` declarations from the recorded answers, with no key, and gives each a score. Record the scores with `corvid test src/main.cor --update-baseline` and commit `.corvid-evals/`. From then on, a score below the baseline fails the run and names the assertions that got worse. See [evals in the build](docs/reference/evals.md).
 
 `corvid serve` answers model calls the way your project declares, as `corvid run` does. With `[models] answers = "recorded"` it answers from `answers/` and says so when it starts ("model calls answered from recorded answers"). Set `CORVID_ANSWERS=live`, or `answers = "live"`, to have it ask a model. Jobs follow the same setting.

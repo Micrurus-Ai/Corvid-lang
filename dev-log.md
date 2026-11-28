@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### 2026-11-28 ? Typed reading-list storage and shared submissions
+
+The signed-in browser and scoped assistant submit one owner-checked action. The shared browser form handler delivers the typed receipt and handles CSRF, repeat submissions and permission loss. The page counter runs offline, through the CLI and as a worker task. Existing review routes retain their HTML and JSON responses.
+
+Shelves, proposals, reservations and job checkpoints use typed tables. Existing SQLite databases upgrade in place. PostgreSQL accepts one active job from six concurrent starts for a single owner. A trigger rechecks lease expiry after writer contention. The worker exercise exposed a stack overflow, so job execution and replay now use the interpreter stack size already used by HTTP requests. [Design and verification](docs/proposals/reading-list-shared-actions.md)
+
 Weekly journal. Non-negotiable. Every entry is one commit.
 
 ### Evals run in `corvid test`, against a committed baseline (B49 E2, E3)
