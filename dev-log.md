@@ -26,6 +26,42 @@ how to install the two Corvid preview packages from a source checkout.
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### A local model's call is traced and replayed without the model (B51 N1, runtime)
+
+`Runtime::call_model(name, file, inputs)` runs a local model file:
+- It checks the inputs against the model's signature, and refuses one
+  that does not fit with the new `RuntimeError::LocalModelFailed`, by
+  name, before anything runs. That error is not an outage: the same
+  file fails the same way, so a fallback cannot change it.
+- The model runs off the async thread.
+- The call is traced as two new events. `model_call` holds the model's
+  name, format and file SHA-256 and its input tensors; `model_result`
+  holds the outputs and the measured latency.
+
+A replayed run is served the recorded outputs through
+`ReplaySource::replay_model_call`. The call must match its recording by
+name, file hash and inputs, so a changed input, or a changed file that
+would answer the same, diverges instead of being served the old answer.
+
+`ModelFile` now reads only the signature when it opens, and builds the
+backend's model on the first run, so a replayed run never builds it.
+`backend_built()` lets the test prove that. A tensor's trace form is
+`{"element", "shape", "data"}`, and an `f32` survives it exactly.
+
+Narrowed by refusing, and filed: differential and mutation replay refuse
+a model call with `LocalModelFailed` rather than run the model. The
+roadmap item to widen them is at the front of B51's list.
+
+The tiny test model moved into `corvid_models::testing`, behind the
+`onnx` feature, so the crate's tests and the runtime's use one builder.
+The CI `local-models` job runs the runtime's model tests with the
+feature on.
+
+Proof: `crates/corvid-runtime/tests/model_calls.rs` covers the traced
+identity and latency, replay without building the model, a changed input
+and a changed file diverging, and a refused input. `corvid-models` tests
+the trace form of every element type.
+
 ### `corvid-models`: ONNX model files read and run in-process (B51 N1, first part)
 
 The part of B51 that adds no grammar, built while the grammar waits for

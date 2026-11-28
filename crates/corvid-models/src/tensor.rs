@@ -35,6 +35,51 @@ impl TensorValue {
     pub fn element(&self) -> ElementType {
         self.data.element()
     }
+
+    /// The tensor as a trace records it: `{"element", "shape", "data"}`.
+    /// A `Float32` element widens to JSON's number exactly and narrows back
+    /// to the same value, so a replayed tensor is the recorded one, bit for
+    /// bit.
+    pub fn to_json(&self) -> serde_json::Value {
+        let data = match &self.data {
+            TensorData::Float32(v) => serde_json::json!(v.iter().map(|x| f64::from(*x)).collect::<Vec<_>>()),
+            TensorData::Float64(v) => serde_json::json!(v),
+            TensorData::Int64(v) => serde_json::json!(v),
+            TensorData::Int32(v) => serde_json::json!(v),
+            TensorData::Bool(v) => serde_json::json!(v),
+        };
+        serde_json::json!({ "element": self.element().name(), "shape": self.shape, "data": data })
+    }
+
+    /// The tensor a trace recorded, or why the record is not one.
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        let element = value.get("element").and_then(|e| e.as_str()).ok_or("a recorded tensor has no `element`")?;
+        let shape: Vec<u64> = value
+            .get("shape")
+            .and_then(|s| s.as_array())
+            .ok_or("a recorded tensor has no `shape`")?
+            .iter()
+            .map(|d| d.as_u64().ok_or("a recorded tensor's shape holds a value that is not a size"))
+            .collect::<Result<_, _>>()?;
+        let items = value.get("data").and_then(|d| d.as_array()).ok_or("a recorded tensor has no `data`")?;
+        let bad = || format!("a recorded `{element}` tensor holds a value of another type");
+        let data = match element {
+            "Float32" => TensorData::Float32(
+                items.iter().map(|x| x.as_f64().map(|x| x as f32).ok_or_else(bad)).collect::<Result<_, _>>()?,
+            ),
+            "Float64" => TensorData::Float64(items.iter().map(|x| x.as_f64().ok_or_else(bad)).collect::<Result<_, _>>()?),
+            "Int64" => TensorData::Int64(items.iter().map(|x| x.as_i64().ok_or_else(bad)).collect::<Result<_, _>>()?),
+            "Int32" => TensorData::Int32(
+                items
+                    .iter()
+                    .map(|x| x.as_i64().and_then(|x| i32::try_from(x).ok()).ok_or_else(bad))
+                    .collect::<Result<_, _>>()?,
+            ),
+            "Bool" => TensorData::Bool(items.iter().map(|x| x.as_bool().ok_or_else(bad)).collect::<Result<_, _>>()?),
+            other => return Err(format!("a recorded tensor has element `{other}`, which Corvid does not read")),
+        };
+        TensorValue::new(shape, data)
+    }
 }
 
 impl TensorData {
@@ -60,5 +105,30 @@ impl TensorData {
             TensorData::Int32(_) => ElementType::Int32,
             TensorData::Bool(_) => ElementType::Bool,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tensor_survives_its_trace_record_exactly() {
+        for value in [
+            TensorValue::new(vec![1, 3], TensorData::Float32(vec![0.1, -2.5, 1e-7])).unwrap(),
+            TensorValue::new(vec![2], TensorData::Float64(vec![0.1, 1e300])).unwrap(),
+            TensorValue::new(vec![2], TensorData::Int64(vec![i64::MIN, i64::MAX])).unwrap(),
+            TensorValue::new(vec![1], TensorData::Int32(vec![-7])).unwrap(),
+            TensorValue::new(vec![2], TensorData::Bool(vec![true, false])).unwrap(),
+        ] {
+            assert_eq!(TensorValue::from_json(&value.to_json()).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn a_shape_and_data_that_disagree_are_refused() {
+        assert!(TensorValue::new(vec![2, 2], TensorData::Float32(vec![1.0])).is_err());
+        let wrong = serde_json::json!({ "element": "Int32", "shape": [1], "data": [1.5] });
+        assert!(TensorValue::from_json(&wrong).is_err());
     }
 }

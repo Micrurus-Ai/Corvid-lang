@@ -1,0 +1,55 @@
+//! Replaying a local model's call (B51): the recorded outputs are served
+//! from the trace, so a replayed run never builds or runs the model. The
+//! call must match its recording by model, file hash and inputs, so a
+//! changed model file or a changed input diverges instead of being served
+//! the old answer.
+
+use super::{display_step, ReplayMode, ReplaySource};
+use super::ReplayDivergence;
+use crate::errors::RuntimeError;
+use corvid_trace_schema::TraceEvent;
+
+impl ReplaySource {
+    pub fn replay_model_call(
+        &self,
+        model: &str,
+        sha256: &str,
+        inputs: &[serde_json::Value],
+    ) -> Result<Vec<serde_json::Value>, RuntimeError> {
+        if !matches!(self.mode, ReplayMode::Substitute) {
+            // Narrowed by refusing: differential and mutation replay do
+            // not yet compare or substitute a model's outputs, so they
+            // refuse the call rather than run the model.
+            return Err(RuntimeError::LocalModelFailed {
+                model: model.to_string(),
+                message: "differential and mutation replay do not handle local model calls yet; replay this trace in substitute mode".to_string(),
+            });
+        }
+        let described = format!("model={model} sha256={sha256} inputs={}", serde_json::Value::Array(inputs.to_vec()));
+        let mut cursor = self.cursor.lock().unwrap();
+        cursor
+            .expect_next(
+                &self.events,
+                |event| {
+                    matches!(
+                        event,
+                        TraceEvent::ModelCall { model: m, sha256: h, inputs: i, .. }
+                            if m == model && h == sha256 && i.as_slice() == inputs
+                    )
+                },
+                "model_call",
+                described.clone(),
+            )
+            .map_err(RuntimeError::ReplayDivergence)?;
+        let step = display_step(cursor.next_event_step(&self.events));
+        match cursor.next_event(&self.events) {
+            TraceEvent::ModelResult { model: m, outputs, .. } if m == model => Ok(outputs),
+            other => Err(RuntimeError::ReplayDivergence(ReplayDivergence {
+                step: step.saturating_sub(1),
+                expected: other,
+                got_kind: "model_result",
+                got_description: described,
+            })),
+        }
+    }
+}

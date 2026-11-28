@@ -11,29 +11,30 @@ use tract_onnx::prelude::*;
 
 type Plan = Arc<TypedRunnableModel<TypedModel>>;
 
+/// The signature read from an ONNX file, without building the model.
+pub(crate) fn read_signature(bytes: &[u8]) -> Result<ModelSignature, String> {
+    let proto = tract_onnx::onnx().proto_model_for_read(&mut &*bytes).map_err(|error| error.to_string())?;
+    signature_of(&proto)
+}
+
 pub(crate) struct OnnxModel {
     model: InferenceModel,
-    signature: ModelSignature,
     plans: Mutex<HashMap<Vec<Vec<u64>>, Plan>>,
 }
 
 impl std::fmt::Debug for OnnxModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnnxModel").field("signature", &self.signature).finish()
+        f.debug_struct("OnnxModel").finish_non_exhaustive()
     }
 }
 
 impl OnnxModel {
+    /// Build the model from its file, for running.
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, String> {
         let onnx = tract_onnx::onnx();
         let proto = onnx.proto_model_for_read(&mut &*bytes).map_err(|error| error.to_string())?;
-        let signature = signature_of(&proto)?;
         let model = onnx.model_for_proto_model(&proto).map_err(|error| error.to_string())?;
-        Ok(OnnxModel { model, signature, plans: Mutex::new(HashMap::new()) })
-    }
-
-    pub(crate) fn signature(&self) -> &ModelSignature {
-        &self.signature
+        Ok(OnnxModel { model, plans: Mutex::new(HashMap::new()) })
     }
 
     pub(crate) fn run(&self, inputs: &[TensorValue]) -> Result<Vec<TensorValue>, String> {

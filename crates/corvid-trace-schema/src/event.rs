@@ -87,6 +87,26 @@ pub enum TraceEvent {
         tool: String,
         result: serde_json::Value,
     },
+    /// A call to a local model file (B51): which model, by the name the
+    /// program gives it, its format and the SHA-256 of its file, and the
+    /// input tensors, so replay can answer it without loading the model and
+    /// a changed file is never mistaken for the recorded one.
+    ModelCall {
+        ts_ms: u64,
+        run_id: String,
+        model: String,
+        format: String,
+        sha256: String,
+        inputs: Vec<serde_json::Value>,
+    },
+    /// What a local model returned, and how long it took.
+    ModelResult {
+        ts_ms: u64,
+        run_id: String,
+        model: String,
+        outputs: Vec<serde_json::Value>,
+        latency_ms: u64,
+    },
     LlmCall {
         ts_ms: u64,
         run_id: String,
@@ -437,6 +457,8 @@ impl TraceEvent {
             | Self::RunCompleted { run_id, .. }
             | Self::ToolCall { run_id, .. }
             | Self::ToolResult { run_id, .. }
+            | Self::ModelCall { run_id, .. }
+            | Self::ModelResult { run_id, .. }
             | Self::LlmCall { run_id, .. }
             | Self::LlmResult { run_id, .. }
             | Self::PromptCache { run_id, .. }
@@ -476,6 +498,8 @@ impl TraceEvent {
             | Self::RunCompleted { ts_ms, .. }
             | Self::ToolCall { ts_ms, .. }
             | Self::ToolResult { ts_ms, .. }
+            | Self::ModelCall { ts_ms, .. }
+            | Self::ModelResult { ts_ms, .. }
             | Self::LlmCall { ts_ms, .. }
             | Self::LlmResult { ts_ms, .. }
             | Self::PromptCache { ts_ms, .. }
