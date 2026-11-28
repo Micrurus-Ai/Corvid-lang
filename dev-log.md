@@ -2,6 +2,37 @@
 
 ### Shared actions on the live connection
 
+### B43 SH-1: `corvid ship --plan`
+
+`corvid ship --plan [app]` prints the deployment the program needs and
+deploys nothing. It shows:
+- each variable the app reads, marked set or `NOT SET` in this shell,
+  with what reads it (a value is never printed);
+- the databases and their locations, `traces:`, the sign-in providers
+  and the connector mode;
+- whether model answers are live or recorded;
+- whether `.corvid-evals/` has a committed baseline (B49);
+- the health routes.
+
+It ends with "Ready" or the refusals that would stop a deploy before
+anything is published:
+- a variable that is not set;
+- a project answering from recorded answers, which would serve canned
+  answers;
+- a computed secret name;
+- an unstated connector mode.
+
+It reads the same `DeployNeeds` the `corvid deploy` files are written
+from, so the two cannot disagree. `corvid ship` without `--plan` is
+refused by name until the Fly.io adapter (SH-2). Building the image
+alone (`--image-only`) is filed as SH-1e.
+
+- **Decided when building:** the plan exits 1 when anything would be
+  refused, so CI can run it as a deploy-readiness check. Alternatives
+  considered: always exit 0 (a CI step could not tell a ready app from a
+  broken one), or a separate `--check` flag (two spellings of one
+  question).
+
 ### B43 SH-1b: one rule for which provider serves a model and its key
 
 `corvid_runtime::llm::providers` is the one table of model providers:

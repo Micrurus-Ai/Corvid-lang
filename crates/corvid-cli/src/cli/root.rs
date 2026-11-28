@@ -834,6 +834,20 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Deploy an app from what the program needs (B43). `--plan` prints
+    /// the deployment and anything that would stop it, and deploys nothing.
+    Ship {
+        /// App directory, holding `src/main.cor`.
+        #[arg(default_value = ".")]
+        app: PathBuf,
+        /// Print the plan and stop. Nothing is built or published.
+        #[arg(long)]
+        plan: bool,
+        /// How the app's connectors run once deployed: `mock`, `replay` or
+        /// `real`. Required when the program declares connectors.
+        #[arg(long, value_name = "MODE")]
+        connector_mode: Option<String>,
+    },
     /// Generate deployment artifacts for a Corvid backend app.
     Deploy {
         #[command(subcommand)]

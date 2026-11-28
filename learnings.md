@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`corvid ship --plan` shows what deploying your app needs: each secret it reads (set or not in your shell, never its value), its databases, traces, sign-in, connector mode, whether its model answers are live, and whether its evaluations have a baseline. It ends with "Ready" or the reasons a deploy would stop, and exits 1 when anything would, so CI can run it.
+
 A model call whose provider key is missing now says which key to set: "model `gemini-2.5-pro` is served by Gemini, which needs `GOOGLE_API_KEY` or `GEMINI_API_KEY` set". Before, it read "no LLM adapter registered". Gemini models now also work under the interpreter, as they already did in native builds.
 
 `corvid deploy` files now list only the variables your program reads, each named with what reads it, and leave the values to the host's secret store. If your program declares connectors, pass `--connector-mode mock|replay|real`. The deploy refuses to pick one for you, and the generated production files no longer set connectors to `mock`.

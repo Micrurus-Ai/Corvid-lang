@@ -24,8 +24,8 @@ pub use systemd::*;
 mod tailor;
 pub use tailor::*;
 
-mod needs;
-use needs::DeployNeeds;
+pub(crate) mod needs;
+pub(crate) use needs::DeployNeeds;
 
 /// One resolved deployment shape consumed by every renderer. Keeping
 /// these values together prevents Docker, Compose, PaaS, Kubernetes and

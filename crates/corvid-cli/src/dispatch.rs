@@ -504,6 +504,9 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
         },
         Some(Command::Repl) => cmd_repl(),
         Some(Command::Doctor) => cmd_doctor(),
+        Some(Command::Ship { app, plan, connector_mode }) => {
+            crate::ship_cmd::cmd_ship(&app, plan, connector_mode.as_deref())
+        }
         Some(Command::Audit { file, json }) => audit_cmd::run_audit(&file, json),
         Some(Command::Deploy { command }) => match command {
             DeployCommand::Package { app, out, cdylib, connector_mode } => {

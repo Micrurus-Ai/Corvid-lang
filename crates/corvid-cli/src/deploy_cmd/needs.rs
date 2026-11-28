@@ -9,20 +9,20 @@ use corvid_driver::{NeededWhen, ProgramRequirements};
 
 /// One variable the running app reads, with what reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct NeededVariable {
+pub(crate) struct NeededVariable {
     pub name: String,
     pub reader: String,
 }
 
 /// A database the deploy migrates before serving, and where it lives.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct NeededDatabase {
+pub(crate) struct NeededDatabase {
     pub name: String,
     pub location: DatabaseLocation,
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct DeployNeeds {
+pub(crate) struct DeployNeeds {
     pub variables: Vec<NeededVariable>,
     pub databases: Vec<NeededDatabase>,
     /// `--mode` for `corvid serve`: present exactly when the program
