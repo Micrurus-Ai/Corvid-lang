@@ -102,7 +102,12 @@ The model-to-key mapping becomes one public function beside the adapters, so doc
   - The startup-check document tells operators these are required.
   - Every production manifest sets `CORVID_CONNECTOR_MODE=mock`, which the native runtime does read, so a native server deployed from them calls connector mocks in production.
   - Each file instead lists the program's own requirements: its secrets go to the host's secret store, its database locations and its traces location. Connector mode is a value the developer states, never a template's.
-  - `deploy_cmd.rs` (2,000 lines: five renderers, the plan and `tailor`) is split by renderer first, per the file-responsibility rule.
+  - `deploy_cmd.rs` (2,000 lines: five renderers, the plan and `tailor`) is split by renderer first, per the file-responsibility rule. It fails criteria 1 and 2: unrelated outputs (container package, Compose, PaaS, Kubernetes, systemd) and an unrelated analyzer (`tailor`) in one file. The decomposition, one pure-move commit each, becomes `deploy_cmd/`:
+    - `mod.rs`: the facade, the shared `DeploymentPlan`, `relative_path` and `path_for_manifest`;
+    - `package.rs`: `run_package`, the Dockerfile, the OCI labels, the env schema, health, migration runner, startup checks, SBOM, attestation and verify docs;
+    - `compose.rs`, `paas.rs` (Fly and Render), `k8s.rs` and `systemd.rs`: one renderer each;
+    - `tailor.rs`: the recommendation analyzer;
+    - `tests.rs`: the 785 lines of tests, past the 300-line limit for inline tests.
 - [ ] SH-1b. One public model-to-provider-key function beside the adapters, used by doctor, the interpreter's wiring and native wiring. Native's `GOOGLE_API_KEY` and `GEMINI_API_KEY` become the same rule on both tiers.
 - [ ] SH-1. The plan: derive the deployment from the program (secrets, databases, traces, health, identity), print it, ask who may reach the app, refuse a missing secret, and build the signed image. `--image-only` and a dry run (`--plan`).
 - [ ] SH-2. The Fly.io adapter through `flyctl`: create or update the app, set secrets in Fly's store, create the Postgres a program declares, deploy the image, and print the URL. Record each deploy, and support `--rollback`.
