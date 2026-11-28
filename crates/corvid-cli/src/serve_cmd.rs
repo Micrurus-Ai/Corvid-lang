@@ -121,6 +121,7 @@ struct ServeState {
     /// Where each request is recorded as its own run (`traces:`, lineage
     /// L3b); `None` for `traces: none`.
     request_traces: Option<Arc<request_traces::RequestTraces>>,
+    action_catalog: Vec<Arc<actions::ActionEndpoint>>,
     live_routes: live::Routes,
     /// One evaluation per distinct live query, shared by its subscribers.
     live_queries: Arc<live::SharedQueries>,
@@ -414,9 +415,15 @@ pub(crate) fn cmd_serve(
     let mut compiled_assets = live_assets::for_contract(&contract.live)?;
     {
         let mime = "text/javascript; charset=utf-8";
-        let forms = Bytes::from_static(include_bytes!("serve_cmd/action-forms.js"));
+        let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
+            .map(|action| &action.callable.name).collect();
+        let forms = Bytes::from(format!("const liveFormActions = new Set({});\n{}", serde_json::to_string(&ordinary)?,
+            include_str!("serve_cmd/action-forms.js")));
         page_scripts.action_forms = Some(browser_asset::PageScripts::tag("action-forms.js", &forms));
         compiled_assets.push(("action-forms.js", mime, forms));
+        compiled_assets.push(("live-actions.js", mime, Bytes::from_static(include_bytes!(
+            "../../../sdk/typescript/client/browser/live-actions.js"
+        ))));
         compiled_assets.push(("csrf.js", mime, Bytes::from_static(include_bytes!(
             "../../../sdk/typescript/client/browser/csrf.js"
         ))));
@@ -483,6 +490,7 @@ pub(crate) fn cmd_serve(
     let state = Arc::new(ServeState {
         held_uploads,
         request_traces,
+        action_catalog: actions::catalog(&ir)?,
         live_routes: live::Routes::new(&ir)?,
         live_queries: Arc::default(),
         live_shutdown: tokio::sync::watch::channel(false).0,
@@ -671,19 +679,19 @@ pub(crate) fn cmd_serve(
     }
     // B10-2: one `POST /actions/<name>` per action. The checker refuses a
     // route declared at an action's path, so the two never collide.
-    let action_catalog = actions::catalog(&state.ir)?;
-    for (path, mr) in actions::endpoints(&action_catalog) {
+    let action_catalog = &state.action_catalog;
+    for (path, mr) in actions::endpoints(action_catalog) {
         app = app.route(&path, mr);
     }
     // B10-3b: the assistant endpoint and the person's confirmations, for
     // actions with an `assistants:` line.
-    for (path, mr) in assistant_endpoint::routes(&action_catalog, &contract) {
+    for (path, mr) in assistant_endpoint::routes(action_catalog, &contract) {
         app = app.route(&path, mr);
     }
     // B11-2b: a person's grants of authority to an assistant, served only
     // when the identity block declares `delegation: up_to`.
     let delegation_cap = state.auth_context.as_ref().and_then(|ctx| ctx.delegation_cap_secs);
-    for (path, mr) in delegations::routes(&action_catalog, delegation_cap) {
+    for (path, mr) in delegations::routes(action_catalog, delegation_cap) {
         app = app.route(&path, mr);
     }
 

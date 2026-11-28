@@ -186,6 +186,7 @@ impl Client {
         let (writer, frames) = mpsc::unbounded();
         let (source, opened) = mpsc::unbounded();
         let session = Session {
+            actions: None,
             status: authority::Authority::observe(auth.clone(), "cookie".into()).unwrap(),
             source: Box::new(Source(source)),
         };

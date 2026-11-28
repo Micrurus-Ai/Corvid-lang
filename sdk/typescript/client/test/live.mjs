@@ -10,7 +10,7 @@ function setup(t) {
     sent = [];
     constructor(url, protocol) {
       assert.equal(url.href, "wss://example.test/.well-known/corvid/live");
-      assert.equal(protocol, "corvid.live.v1");
+      assert.deepEqual(protocol, ["corvid.live.v2", "corvid.live.v1"]);
       sockets.push(this);
     }
     open() { this.readyState = 1; this.onopen(); }

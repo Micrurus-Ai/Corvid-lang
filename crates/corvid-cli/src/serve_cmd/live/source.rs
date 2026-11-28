@@ -51,7 +51,7 @@ impl AuthorizedSource for RouteSource {
     }
 }
 
-pub(super) fn connect(state: Arc<ServeState>, headers: HeaderMap) -> Result<Session, StatusCode> {
+pub(super) fn connect(state: Arc<ServeState>, headers: HeaderMap, calls: bool) -> Result<Session, StatusCode> {
     let auth = state
         .auth_context
         .as_ref()
@@ -60,6 +60,7 @@ pub(super) fn connect(state: Arc<ServeState>, headers: HeaderMap) -> Result<Sess
     let status = super::authority::Authority::observe(auth.auth.clone(), token)?;
     Ok(Session {
         status,
+        actions: calls.then(|| super::actions::Dispatcher::new(state.clone(), &headers)),
         source: Box::new(RouteSource { state, headers }),
     })
 }

@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Shared actions on the live connection
+
+A page with a negotiated live connection can submit a checked form or call a generated action through its existing socket. Both paths use the HTTP action handler for current authority, body decoding, approval, execution, tracing and public reply formatting. A lost reply leaves an unknown outcome and cannot trigger a second write.
+
 ### Frontend application acceptance closed
 
 On 2026-11-28 the owner accepted the three automated application trials and waived the independent component trial. No independent participant report was received.
