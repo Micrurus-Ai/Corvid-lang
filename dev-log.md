@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### 2026-11-28 ? Project-board actions
+
+A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](examples/project_board/README.md)
+
 ### 2026-11-28 ? Typed reading-list storage and shared submissions
 
 The signed-in browser and scoped assistant submit one owner-checked action. The shared browser form handler delivers the typed receipt and handles CSRF, repeat submissions and permission loss. The page counter runs offline, through the CLI and as a worker task. Existing review routes retain their HTML and JSON responses.
