@@ -18,6 +18,44 @@ On 2026-11-28 the owner accepted the three automated application trials and waiv
 
 ### 2026-11-28 ? Typed reading-list storage and shared submissions
 
+### B43 SH-1a: one list of what a program needs from its environment
+
+`corvid_driver::program_requirements` lists every environment variable a
+program reads, from the IR and from the declarations of the root module
+and every imported one. Each entry says what reads it and when its
+absence is noticed. The sources are:
+
+- `secret` and `secret_read` calls (a name computed at run time is
+  reported by agent instead);
+- connector credentials;
+- `verified` route secrets;
+- database encryption keys and `env(...)` locations;
+- the `traces:` location;
+- OAuth client ids and secrets.
+
+The list also carries the databases, the `traces:` choice and the sign-in
+providers. `corvid ship` will plan from it.
+
+- **Fixed:** `corvid serve` required a database's data key at start only
+  when the database was in the served file. An imported module's key
+  was read at its first use, so a server could start and then fail
+  requests. Serve now reads the keys from the requirements list. The
+  root-only `declared_data_keys` is removed, and
+  `serve_encryption_keys.rs` proves an imported module's missing key
+  refuses to start.
+- **One rule:** the OAuth variable names moved from the CLI to
+  `corvid_ast` (`ProviderKind::client_id_var` / `client_secret_var`), so
+  serve and a deploy name them alike. A test checks that every preset
+  reads credentials under its wire name.
+- **Found, filed as SH-1c:** the generated deploy files set variables
+  nothing reads (`CORVID_APP_ENV`, `CORVID_TRACE_DIR`,
+  `CORVID_REQUIRE_APPROVALS`, `CORVID_DATABASE_URL`). Every production
+  manifest sets `CORVID_CONNECTOR_MODE=mock`, which the native runtime
+  reads. SH-1c is next, ahead of the Fly adapter, for that reason.
+- **Found earlier in the mapping, filed:** the openai embedder silently
+  falls back to lexical search with no key, and connector auth matching
+  has a second copy on AST types.
+
 The signed-in browser and scoped assistant submit one owner-checked action. The shared browser form handler delivers the typed receipt and handles CSRF, repeat submissions and permission loss. The page counter runs offline, through the CLI and as a worker task. Existing review routes retain their HTML and JSON responses.
 
 Shelves, proposals, reservations and job checkpoints use typed tables. Existing SQLite databases upgrade in place. PostgreSQL accepts one active job from six concurrent starts for a single owner. A trigger rechecks lease expiry after writer contention. The worker exercise exposed a stack overflow, so job execution and replay now use the interpreter stack size already used by HTTP requests. [Design and verification](docs/proposals/reading-list-shared-actions.md)

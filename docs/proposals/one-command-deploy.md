@@ -96,7 +96,13 @@ The model-to-key mapping becomes one public function beside the adapters, so doc
 
 ## Slices
 
-- [ ] SH-1a. `program_requirements`: the one list above, with tests for each source, imported modules included, and the unknown-name refusal. Serve's encryption-key, webhook and OAuth startup checks move onto it, which fixes imported modules' encryption keys not being required at start. The generated env schema and secrets templates list the program's real needs instead of `CORVID_DATABASE_URL`.
+- [x] SH-1a. `program_requirements`: the one list above, with tests for each source, imported modules included, and computed secret names reported by agent. Serve's encryption-key check moved onto it, which fixes an imported module's key not being required at start. The OAuth variable rule moved to `corvid_ast` (`ProviderKind::client_id_var`), with a test that every preset reads under its wire name. Model keys are SH-1b.
+- [ ] SH-1c. **Generated deploy files from the requirements, not invented variables.** Found while building SH-1a:
+  - `corvid deploy compose | paas | k8s | systemd` and the env schema set `CORVID_APP_ENV`, `CORVID_TRACE_DIR`, `CORVID_REQUIRE_APPROVALS` and `CORVID_DATABASE_URL`, which nothing reads.
+  - The startup-check document tells operators these are required.
+  - Every production manifest sets `CORVID_CONNECTOR_MODE=mock`, which the native runtime does read, so a native server deployed from them calls connector mocks in production.
+  - Each file instead lists the program's own requirements: its secrets go to the host's secret store, its database locations and its traces location. Connector mode is a value the developer states, never a template's.
+  - `deploy_cmd.rs` (2,000 lines: five renderers, the plan and `tailor`) is split by renderer first, per the file-responsibility rule.
 - [ ] SH-1b. One public model-to-provider-key function beside the adapters, used by doctor, the interpreter's wiring and native wiring. Native's `GOOGLE_API_KEY` and `GEMINI_API_KEY` become the same rule on both tiers.
 - [ ] SH-1. The plan: derive the deployment from the program (secrets, databases, traces, health, identity), print it, ask who may reach the app, refuse a missing secret, and build the signed image. `--image-only` and a dry run (`--plan`).
 - [ ] SH-2. The Fly.io adapter through `flyctl`: create or update the app, set secrets in Fly's store, create the Postgres a program declares, deploy the image, and print the URL. Record each deploy, and support `--rollback`.

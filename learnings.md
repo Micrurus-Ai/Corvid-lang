@@ -10,6 +10,7 @@ A checked `button_for(action, input, label)` can carry a prepared record, includ
 Entering zero for both products in the storefront returns an empty-cart page
 with a link back to the quantity fields. The packaged checkout accepts up to
 99 of each product. [F18 checkout and editor trials](docs/proposals/frontend-application-acceptance.md)
+`corvid serve` now refuses to start when a database in an imported module declares an encryption key that is not set, as it already did for the served file. Before, the server started and the first request that touched a `Secret` column failed.
 
 A reviewer and a scoped assistant submit the same `apply_reviewed_titles` action. Its `ReviewReceipt` contains the typed per-shelf results and a message the reviewer can read. Repeating the request after a restart returns the original outcomes. `read_page(current)` increments the offline page counter and runs as a durable worker task with payload `{"current":40}`. [Review three shelves](docs/book/19-browser-views.md#review-edits-to-three-shelves)
 

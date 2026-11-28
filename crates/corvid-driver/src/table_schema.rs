@@ -17,6 +17,8 @@ pub struct DeclaredDatabase {
     pub engine: TableEngine,
     pub location: corvid_ast::DatabaseLocation,
     pub tables: Vec<String>,
+    /// `encryption: key(secret("NAME"))`: the secret holding its data key.
+    pub encryption_key_secret: Option<String>,
 }
 
 /// Compile the program at `source_path` exactly as `corvid check` does:
@@ -58,6 +60,7 @@ pub fn declared_databases(source: &str, source_path: &Path) -> Result<Vec<Declar
                 name: db.name.name.clone(),
                 engine: TableEngine::from_declaration(&db.engine.as_ref()?.name, db.tls.as_ref().map(|t| t.name.as_str()), declared_connections(db))?,
                 location: db.location.clone()?,
+                encryption_key_secret: db.encryption.as_ref().map(|encryption| encryption.secret.clone()),
                 tables: placed
                     .iter()
                     .filter(|(_, home)| std::ptr::eq(*home, db))
