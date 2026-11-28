@@ -2,6 +2,27 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### `corvid serve` and jobs answer as the project declares
+
+`corvid serve` and the job runner built their runtimes with the provider
+wiring alone. A served project with `[models] answers = "recorded"` therefore
+asked a live model, or failed with no key, while `corvid run` answered
+from `answers/`. Both now read the project's choice through
+`load_recorded_answers`, the function `corvid run` uses (`[models]
+answers`, then the `CORVID_ANSWERS` override). They pass it to
+`apply_model_wiring`, so the three cannot drift.
+
+A served app giving canned answers says so on its startup banner: "model
+calls answered from recorded answers (answers/)". The other half is
+Desktop's, in B43: `corvid ship` will refuse to deploy a program that
+answers from recorded answers unless the plan states it.
+
+Found building B49 E1; fixed at Desktop's request (B21 is its area).
+
+Proof: `crates/corvid-cli/tests/serve_recorded_answers.rs` serves a
+prompt route from recorded answers with no key, with the banner line,
+and from a model with `CORVID_ANSWERS=live`, with no banner line.
+
 ### `corvid test` answers prompts from recorded answers (B49 E1)
 
 B49 runs evaluations in the build, and the first step is making a check's

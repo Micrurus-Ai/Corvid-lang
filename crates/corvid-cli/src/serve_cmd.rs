@@ -304,7 +304,11 @@ pub(crate) fn cmd_serve(
     if let Some(ctx) = &auth_context {
         builder = builder.caller_tokens(ctx.caller_tokens.clone());
     }
-    let runtime = corvid_driver::apply_env_llm_wiring(
+    // The project's declared choice (`[models] answers`, or the
+    // `CORVID_ANSWERS` override), read as `corvid run` reads it.
+    let answers = corvid_driver::load_recorded_answers(file).map_err(anyhow::Error::msg)?;
+    let answers_dir = answers.is_some().then(|| corvid_driver::answers_dir_for(file));
+    let runtime = corvid_driver::apply_model_wiring(
         builder
             .http_policy(http_policy.clone())
             .io_policy(io_policy.clone())
@@ -321,6 +325,7 @@ pub(crate) fn cmd_serve(
             // the server binds.
             .connector_mode(connector_mode)
             .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir)),
+        answers,
     )
     .build();
 
@@ -704,6 +709,10 @@ pub(crate) fn cmd_serve(
             .await
             .with_context(|| format!("bind {addr}"))?;
         println!("corvid serve: listening on http://{addr}");
+        // A served app giving canned answers is never silent about it.
+        if let Some(dir) = &answers_dir {
+            println!("  model calls answered from recorded answers ({})", dir.display());
+        }
         match &data_dir {
             Some(dir) => println!(
                 "  durable state (approvals + sessions) -> {}",

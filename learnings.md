@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`corvid serve` answers model calls the way your project declares, as `corvid run` does. With `[models] answers = "recorded"` it answers from `answers/` and says so when it starts ("model calls answered from recorded answers"). Set `CORVID_ANSWERS=live`, or `answers = "live"`, to have it ask a model. Jobs follow the same setting.
+
 `corvid test` answers the prompts your tests call from the recorded answers in `answers/`, as `corvid run` does in a new project. A test needs no API key and gives the same answer on every machine. When a test asks something with no recorded answer, record one with `corvid run --live --record`. To ask a real model in a test run, add `--live`.
 
 On Windows on Arm, `corvid build` to a native binary is refused with a message naming the platform, where it used to crash; `corvid run` runs the same program with the interpreter, and WebAssembly and web builds work. Native builds there are planned. On every other platform a native build needs a C compiler, not Rust, and `corvid doctor` says whether one is installed.
