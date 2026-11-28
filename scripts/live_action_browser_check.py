@@ -34,7 +34,7 @@ def exercise_actions(browser, prepare_browser, url, auth, secret, root):
         form = editor.locator("form[data-corvid-action=rename_card]")
         form.locator('[name=title]').fill("Form edit")
         form.get_by_role("button", name="Rename card").click()
-        expect(form.get_by_role("status")).to_have_text("Saved.")
+        expect(form.get_by_role("status")).to_have_text("Action completed.")
         expect(titles).to_have_text(["Form edit"])
         assert editor.evaluate("sockets.length === 1 && sockets[0].frames.filter(f => f.type === 'call').length === 1")
         change = {"board": 42, "card": 1, "title": "Generated edit"}
@@ -67,5 +67,24 @@ def exercise_actions(browser, prepare_browser, url, auth, secret, root):
         expect(titles).to_have_text(["Lost receipt"])
         editor.wait_for_function("sockets.length === 2 && sockets[1].received?.some(f => f.type === 'snapshot')")
         assert editor.evaluate("sockets[1].frames.every(f => f.type !== 'call')")
+        # A handcrafted v1 call and a duplicate v2 identifier must never run.
+        async_trial = """async proto => {
+            const { csrfToken } = await import('/test/csrf.js');
+            const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/.well-known/corvid/live", proto);
+            const input = title => ({json: {board: 42, card: 1, title}});
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => { ws.close(); reject(new Error("Expected protocol close")); }, 5000);
+                const send = title => ws.send(JSON.stringify({type:"call",call:1,action:"rename_card",input:input(title),csrf:csrfToken()}));
+                ws.addEventListener("open", () => send(proto === "corvid.live.v1" ? "v1 write" : "First call"));
+                ws.addEventListener("message", event => {
+                    if (JSON.parse(event.data).type === "action_result") send("duplicate write");
+                });
+                ws.addEventListener("close", event => {clearTimeout(timer); resolve(event.code);});
+            });
+        }"""
+        assert editor.evaluate(async_trial, "corvid.live.v1") == 1002
+        expect(titles).to_have_text(["Lost receipt"])
+        assert editor.evaluate(async_trial, "corvid.live.v2") == 1002
+        expect(titles).to_have_text(["First call"])
         assert posts == [], posts
     print("Two sessions verified Corvid and TypeScript actions, validation, permissions, CSRF, approval and lost replies.")

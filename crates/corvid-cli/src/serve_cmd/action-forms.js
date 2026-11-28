@@ -75,7 +75,7 @@ async function showLiveReceipt(form, reply) {
         const response = await reply;
         const value = await response.json();
         status.textContent = response.status === 202 ? "Waiting for approval: " + value.approval_id :
-            response.ok ? "Saved." : value?.detail || "Action refused.";
+            response.ok ? "Action completed." : value?.detail || "Action refused.";
     } catch (error) {
         status.textContent = error?.name === "ActionOutcomeUnknown" ? error.message : "Could not read the action reply.";
     }

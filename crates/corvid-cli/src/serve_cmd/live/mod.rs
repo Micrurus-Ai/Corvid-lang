@@ -89,6 +89,12 @@ pub(super) async fn upgrade(
     match source::connect(state.clone(), headers, protocol == ACTION_PROTOCOL) {
         Ok(session) => {
             let shutdown = state.live_shutdown.subscribe();
+            // Bound incoming envelopes before JSON decoding or action dispatch.
+            let ws = if protocol == ACTION_PROTOCOL {
+                ws.max_message_size(4 * 1024 * 1024).max_frame_size(4 * 1024 * 1024)
+            } else {
+                ws
+            };
             ws.write_buffer_size(0)
                 .protocols([protocol])
                 .on_upgrade(move |socket| connection::run(socket, session, shutdown))

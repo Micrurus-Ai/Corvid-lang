@@ -25,3 +25,8 @@ Assistants with a delegated grant continue to use the B11-authorized action
 path. Clients with custom authorization headers or their own fetch handler keep
 their requested transport. Global mutation replay, multiplexed action streams,
 and a new assistant discovery mechanism are outside this slice.
+
+Each v2 client may have 32 outstanding calls. The server returns status 429
+when all slots are occupied. An action input or reply may occupy up to 2 MiB,
+and incoming WebSocket envelopes are limited to 4 MiB before JSON decoding.
+An undeliverable reply leaves the outcome unknown.
