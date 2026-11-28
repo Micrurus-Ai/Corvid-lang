@@ -1,0 +1,199 @@
+﻿import "./main" use reading_storage, shelf_snapshots
+import "std:time" use time_now
+
+# These names match the installed database, including its composite item key.
+table extraction_jobs in reading_storage:
+    key id: Int
+    owner: String
+    instruction: String
+    budget: Int
+    estimated_microusd: Int
+    spent: Int
+    paused: Int
+    version: Int
+
+table extraction_items in reading_storage:
+    key job: Int
+    key shelf: Int
+    source_title: String
+    source_revision: Int
+    attempt: Int
+    lease_until: Int
+    used_instruction: Option<String>
+    extracted: Option<String>
+    correction: Option<String>
+
+public type ExtractionLease:
+    job: Int
+    shelf: Int
+    attempt: Int
+    source: String
+    instruction: String
+
+public type ExtractionProgress:
+    shelf: Int
+    source_title: String
+    source_revision: Int
+    state: String
+    original: String
+    manual: String
+    task: String
+
+public type JobProgress:
+    id: Int
+    version: Int
+    paused: Int
+    instruction: String
+    spent: Int
+    budget: Int
+    estimated_microusd: Int
+    items: List<ExtractionProgress>
+
+fn text_or_empty(value: Option<String>) -> String:
+    return match value:
+        Some(text) -> text
+        None -> ""
+
+fn item_state(item: extraction_items, job: extraction_jobs, now: Int) -> String:
+    if item.extracted != None:
+        return "Completed"
+    if item.lease_until > now:
+        return "In flight"
+    if job.spent >= job.budget:
+        return "Skipped"
+    return "Pending"
+
+fn kept_job(result: Result<extraction_jobs, Conflict<extraction_jobs>>) -> Result<Int, String>:
+    return match result:
+        Ok(row) -> Ok(row.id)
+        Err(_) -> Err("Refresh progress and retry at the next checkpoint.")
+
+fn kept_item(result: Result<extraction_items, Conflict<extraction_items>>) -> Result<Int, String>:
+    return match result:
+        Ok(row) -> Ok(row.shelf)
+        Err(_) -> Err("The extraction changed. Retry the operation.")
+
+agent job_items(id: Int) -> List<extraction_items>:
+    return extraction_items.where(fn (item) -> item.job == id).order_by(fn (item) -> item.shelf)
+
+agent may_start(owner: String, now: Int) -> Bool:
+    for job in extraction_jobs.where(fn (row) -> row.owner == owner):
+        for item in job_items(job.id):
+            state = item_state(item, job, now)
+            if state == "Pending" or state == "In flight":
+                return false
+    return true
+
+agent next_job_id() -> Int:
+    rows = extraction_jobs.where(fn (row) -> row.id >= 0).order_by(fn (row) -> row.id).descending().take(1)
+    if rows.length() == 0:
+        return 1
+    return rows[0].id + 1
+
+public agent create_job(owner: String, instruction: String, budget: Int, estimate: Int) -> Result<String, String>:
+    now = time_now().epoch_milliseconds() / 1000
+    started = false
+    atomic:
+        if may_start(owner, now):
+            id = next_job_id()
+            stored = kept_job(extraction_jobs.insert(extraction_jobs(id, owner, instruction, budget, estimate, 0, 0, 0)))?
+            for shelf in shelf_snapshots():
+                added = kept_item(extraction_items.insert(extraction_items(id, shelf.shelf, shelf.title, shelf.revision, 0, 0, None, None, None)))?
+            started = true
+    if not started:
+        return Err("Finish the current job first.")
+    return Ok("Started")
+
+agent in_flight(job: extraction_jobs, now: Int) -> Bool:
+    for item in job_items(job.id):
+        if item_state(item, job, now) == "In flight":
+            return true
+    return false
+
+agent change_checkpoint(owner: String, id: Int, version: Int, target: Int, now: Int) -> Result<Int, String>:
+    job = extraction_jobs.get(id)
+    return match job:
+        None -> Err("Refresh progress and retry at the next checkpoint.")
+        Some(row) -> change_owned_checkpoint(row, owner, version, target, now)
+
+agent change_owned_checkpoint(job: extraction_jobs, owner: String, version: Int, target: Int, now: Int) -> Result<Int, String>:
+    if job.owner != owner or job.version != version or job.paused == target:
+        return Err("Refresh progress and retry at the next checkpoint.")
+    if target == 0 and in_flight(job, now):
+        return Err("Refresh progress and retry at the next checkpoint.")
+    return kept_job(extraction_jobs.save(extraction_jobs { paused: target, version: version + 1, ..job }))
+
+public agent set_checkpoint(owner: String, id: Int, version: Int, target: Int) -> Result<Int, String>:
+    now = time_now().epoch_milliseconds() / 1000
+    changed = 0
+    atomic:
+        changed = change_checkpoint(owner, id, version, target, now)?
+    return Ok(changed)
+
+agent revise_owned(job: extraction_jobs, owner: String, version: Int, shelf: Int, correction: String, instruction: String, now: Int) -> Result<Int, String>:
+    if job.owner != owner or job.version != version or job.paused != 1 or in_flight(job, now):
+        return Err("Refresh progress and wait for a paused checkpoint.")
+    for item in job_items(job.id):
+        if item.shelf == shelf and item.extracted != None:
+            updated = kept_job(extraction_jobs.save(extraction_jobs {instruction: instruction, version: version + 1, ..job}))?
+            return kept_item(extraction_items.save(extraction_items {correction: Some(correction), ..item}))
+    return Err("Select a completed shelf.")
+
+public agent revise_job(owner: String, id: Int, version: Int, shelf: Int, correction: String, instruction: String) -> Result<String, String>:
+    now = time_now().epoch_milliseconds() / 1000
+    atomic:
+        job = extraction_jobs.get(id)
+        updated = match job:
+            Some(row) -> revise_owned(row, owner, version, shelf, correction, instruction, now)
+            None -> Err("Refresh progress and wait for a paused checkpoint.")
+        checked = updated?
+    return Ok("Updated")
+
+agent snapshot(job: extraction_jobs, now: Int) -> JobProgress:
+    items: List<ExtractionProgress> = []
+    for item in job_items(job.id):
+        items.append(ExtractionProgress(item.shelf, item.source_title, item.source_revision, item_state(item, job, now), text_or_empty(item.extracted), text_or_empty(item.correction), text_or_empty(item.used_instruction)))
+    return JobProgress(job.id, job.version, job.paused, job.instruction, job.spent, job.budget, job.estimated_microusd, items)
+
+public agent latest_job(owner: String) -> List<JobProgress>:
+    progress: List<JobProgress> = []
+    now = time_now().epoch_milliseconds() / 1000
+    atomic:
+        for job in extraction_jobs.where(fn (row) -> row.owner == owner).order_by(fn (row) -> row.id).descending().take(1):
+            progress.append(snapshot(job, now))
+    return progress
+
+agent choose_lease(now: Int) -> Result<Option<ExtractionLease>, String>:
+    for job in extraction_jobs.where(fn (row) -> row.paused == 0).order_by(fn (row) -> row.id):
+        if job.spent < job.budget:
+            for item in job_items(job.id):
+                if item_state(item, job, now) == "Pending":
+                    spent = kept_job(extraction_jobs.save(extraction_jobs { spent: job.spent + 1, ..job }))?
+                    attempt = item.attempt + 1
+                    stored = kept_item(extraction_items.save(extraction_items {attempt: attempt, used_instruction: Some(job.instruction), lease_until: now + 45, ..item}))?
+                    return Ok(Some(ExtractionLease(job.id, item.shelf, attempt, item.source_title, job.instruction)))
+    return Ok(None)
+
+public agent reserve_extraction() -> Result<Option<ExtractionLease>, String>:
+    now = time_now().epoch_milliseconds() / 1000
+    lease: Option<ExtractionLease> = None
+    atomic:
+        lease = choose_lease(now)?
+    return Ok(lease)
+
+agent finish_lease(lease: ExtractionLease, field: String, now: Int) -> Result<Int, String>:
+    for item in job_items(lease.job):
+        if item.shelf == lease.shelf and item.attempt == lease.attempt:
+            if field.trim() == "":
+                return kept_item(extraction_items.save(extraction_items {lease_until: 0, ..item}))
+            if item.lease_until > now:
+                return kept_item(extraction_items.save(extraction_items {extracted: Some(field), lease_until: 0, ..item}))
+    return Err("Expired reservation")
+
+public agent finish_extraction(lease: ExtractionLease, field: String) -> Result<String, String>:
+    now = time_now().epoch_milliseconds() / 1000
+    atomic:
+        saved = finish_lease(lease, field, now)?
+    if field.trim() == "":
+        return Err("Empty extraction")
+    return Ok("Completed")

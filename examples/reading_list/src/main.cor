@@ -1,7 +1,19 @@
-import "std:db" use db_open, db_execute, db_query_rows, db_param_text, db_param_int
-import "std:json" use json_get_int, json_get_string
 import "std:ui" as ui
 import "std:ui" use View
+
+public database reading_storage:
+    engine: sqlite
+    location: "reading.sqlite"
+
+# The storage names are the existing database's table and column names.
+table shelves in reading_storage:
+    key shelf: Int
+    title: String
+
+public type ShelfSnapshot:
+    shelf: Int
+    title: String
+    revision: Int
 
 public type Selection:
     shelf: Int where between(1, 3)
@@ -139,27 +151,35 @@ cancel.onclick = () => {
 </script>"""
     return View(controls + script)
 
-public agent list_readings() -> Result<List<Reading>, String>:
-    db = db_open("reading.sqlite")?
-    return read_shelves(db)
+public agent shelf_snapshots() -> List<ShelfSnapshot>:
+    rows: List<ShelfSnapshot> = []
+    for row in shelves.where(fn (entry) -> entry.shelf >= 1).order_by(fn (entry) -> entry.shelf):
+        rows = rows + [ShelfSnapshot(row.shelf, row.title, row.revision)]
+    return rows
 
-agent read_shelves(db: DbHandle) -> Result<List<Reading>, String>:
-    rows = db_query_rows(db, "SELECT shelf, title FROM shelves ORDER BY shelf", [])?
+public agent save_seen_title(shelf: Int, title: String, revision: Int) -> Bool:
+    return match shelves.save(shelves(shelf, title, revision)):
+        Ok(_) -> true
+        Err(_) -> false
+
+agent read_shelves() -> List<Reading>:
     readings: List<Reading> = []
-    for row in rows:
-        shelf = json_get_int(row, "shelf")?
-        title = json_get_string(row, "title")?
-        readings.append(Reading(shelf, title))
-    return Ok(readings)
+    for row in shelf_snapshots():
+        readings.append(Reading(row.shelf, row.title))
+    return readings
+
+public agent list_readings() -> Result<List<Reading>, String>:
+    return try Ok(read_shelves()) else Err("Storage unavailable")
 
 public agent save(reading: Reading) -> Result<Reading, String>:
-    db = db_open("reading.sqlite")?
-    return update_shelf(db, reading)
-
-agent update_shelf(db: DbHandle, reading: Reading) -> Result<Reading, String>:
-    result = db_execute(db, "UPDATE shelves SET title = ?, revision = revision + 1 WHERE shelf = ?", [db_param_text(reading.title), db_param_int(reading.shelf)])?
-    if result.rows_affected != 1:
-        return Err("Shelf was not found")
+    saved = false
+    atomic:
+        current = shelves.get(reading.shelf)
+        saved = match current:
+            Some(row) -> save_seen_title(row.shelf, reading.title, row.revision)
+            None -> false
+    if not saved:
+        return Err("Shelf was not found or changed.")
     return Ok(reading)
 
 fn matching_titles(readings: List<Reading>, term: String) -> SearchResult:
@@ -266,9 +286,8 @@ agent show(selected: Int, message: String) -> String:
         Err(reason) -> failure(reason)
 
 agent save_and_show(reading: Reading) -> Result<String, String>:
-    db = db_open("reading.sqlite")?
-    saved = update_shelf(db, reading)?
-    readings = read_shelves(db)?
+    saved = save(reading)?
+    readings = list_readings()?
     return Ok(screen(readings, saved.shelf, "Saved"))
 
 traces: none

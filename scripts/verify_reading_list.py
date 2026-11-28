@@ -171,7 +171,8 @@ def check_contract_change(cli, installed, env, page=None):
             page.get_by_label("title", exact=True).fill("Stale edit")
     source = installed / "src/main.cor"
     original = source.read_text(encoding="utf-8")
-    changed = original.replace("    title: String\n", "    book_title: String\n", 1)
+    head, definition = original.split("public type Reading:", 1)
+    changed = head + "public type Reading:" + definition.replace("    title: String\n", "    book_title: String\n", 1)
     try:
         source.write_text(changed.replace("reading.title", "reading.book_title"), encoding="utf-8")
         subprocess.run([cli, "check"], cwd=installed, env=env, check=True)
@@ -657,7 +658,7 @@ def verify(args):
         project = root / "reading-list"
         subprocess.run([cli, "new", project.name], cwd=root, env=env, check=True)
         shutil.copyfile(example / "src/main.cor", project / "src/main.cor")
-        for name in ("reviews.cor", "handoff.cor", "extract.cor"):
+        for name in ("reviews.cor", "handoff.cor", "extraction_storage.cor", "extract.cor"):
             shutil.copyfile(example / "src" / name, project / "src" / name)
         subprocess.run([cli, "check", "src/extract.cor"], cwd=project, env=env, check=True)
         subprocess.run([cli, "check", "src/reviews.cor"], cwd=project, env=env, check=True)
