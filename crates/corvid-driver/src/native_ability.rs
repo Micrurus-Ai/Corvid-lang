@@ -41,6 +41,9 @@ pub enum NotNativeReason {
     /// B21: the project answers model calls from its recorded answers,
     /// which the interpreter serves.
     RecordedAnswersNotNative,
+    /// This machine cannot build native code at all; the reason is the
+    /// code generator's own (Windows on Arm today).
+    HostNotSupported { reason: String },
     /// The entry agent takes or returns a type the native command line
     /// cannot carry; the reason is the code generator's own.
     EntryBoundary { reason: String },
@@ -118,6 +121,7 @@ impl std::fmt::Display for NotNativeReason {
                 "program imports Python module `{module}` - native Python FFI is not implemented yet"
             ),
             Self::EntryBoundary { reason } => write!(f, "{reason}"),
+            Self::HostNotSupported { reason } => write!(f, "{reason}"),
             Self::ConnectorMockMode => write!(
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"

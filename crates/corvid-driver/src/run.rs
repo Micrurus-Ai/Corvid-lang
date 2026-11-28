@@ -178,6 +178,12 @@ pub fn run_with_target(
             scan = Err(crate::native_ability::NotNativeReason::EntryBoundary { reason });
         }
     }
+    // A machine the code generator cannot build for runs the interpreter.
+    if scan.is_ok() {
+        if let Some(reason) = corvid_codegen_cl::module::host_native_refusal() {
+            scan = Err(crate::native_ability::NotNativeReason::HostNotSupported { reason });
+        }
+    }
     // A connector's mock is a Corvid expression the interpreter evaluates.
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode);

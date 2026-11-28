@@ -35,6 +35,10 @@ program. `corvid build` prints the paths it writes.
 | Shared library | `corvid build src/api.cor --target cdylib --header` | Platform shared library and C header under `target/release/` |
 | Static library | `corvid build src/api.cor --target staticlib --header` | Platform static library and C header under `target/release/` |
 
+Native executables, servers and libraries link with a C compiler: `cc` on macOS and Linux (`xcode-select --install`, or `build-essential` on Debian and Ubuntu), and Visual Studio Build Tools with the C++ workload on Windows. `corvid doctor` says whether one is installed. Rust is not needed.
+
+**Not yet on Windows on Arm.** There, a native build is refused by name: the code generator cannot yet write Arm code into a Windows object file. `corvid run` runs the same program with the interpreter, and the WebAssembly and web targets work. Native builds on Windows on Arm are on the roadmap.
+
 The WebAssembly target produces a standard module that a browser or Node.js can instantiate. The generated JavaScript loader handles Corvid strings and host imports. Contributors can run `cargo test --locked -p corvid-codegen-wasm` to exercise the allocator, string ABI and interpreter parity with Wasmtime.
 
 Use `corvid serve src/main.cor` for a source application with typed `server`

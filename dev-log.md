@@ -2,6 +2,29 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### Windows on Arm: refuse native builds by name instead of panicking
+
+Read from the release job's new failure annotation: on
+`aarch64-pc-windows-msvc`, `corvid build` panicked inside
+`cranelift-object` (`Aarch64AdrGotPage21 is not supported for this file
+format`). Cranelift's COFF writer has no AArch64 GOT relocations.
+
+- `corvid_codegen_cl::module::refuse_unsupported_host` refuses that host
+  with a `NotSupported` error that names it and says `corvid run` uses
+  the interpreter, before any code is generated. Every native object
+  (executables, servers, libraries) goes through it.
+- `corvid run` reads the same refusal (`host_native_refusal`) in its
+  native-ability scan, as `NotNativeReason::HostNotSupported`, so the
+  automatic choice runs the interpreter instead of failing, and
+  `--target native` refuses with the reason.
+- The book's building chapter states the narrowing and that native
+  builds link with a C compiler, not Rust. The widening is on the
+  roadmap with what stronger looks like.
+- The release archive check expects the refusal there and runs the
+  program with the interpreter instead. The frontend's reading-list
+  check now runs through the same output-keeping helper, so its reason
+  reaches the annotation too.
+
 ### A failed release check says why, without signing in
 
 The release workflow's failures could only be read in its job logs,
