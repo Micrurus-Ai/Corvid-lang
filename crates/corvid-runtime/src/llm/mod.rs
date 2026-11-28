@@ -15,6 +15,7 @@ pub mod mock;
 pub mod ollama;
 pub mod openai;
 pub mod openai_compat;
+pub mod providers;
 pub mod quarantine;
 pub mod recorded;
 mod sse;
@@ -268,6 +269,12 @@ pub struct LlmCallOutcome {
     pub response: LlmResponse,
 }
 
+/// No registered adapter serves `model`. When a known provider serves it
+/// and only its key is missing, the error names the key to set.
+fn no_adapter_error(model: &str) -> RuntimeError {
+    providers::missing_adapter_error(model, &|var| std::env::var(var).ok())
+}
+
 /// Trait every LLM adapter implements.
 pub trait LlmAdapter: Send + Sync {
     fn supports_tool_turns(&self) -> bool { false }
@@ -389,7 +396,7 @@ impl LlmRegistry {
             .adapters
             .iter()
             .find(|a| a.handles(model))
-            .ok_or_else(|| RuntimeError::NoAdapter(model.to_string()))?
+            .ok_or_else(|| no_adapter_error(model))?
             .clone();
         adapter.stream(req).await
     }
@@ -407,7 +414,7 @@ impl LlmRegistry {
             .adapters
             .iter()
             .find(|a| a.handles(model))
-            .ok_or_else(|| RuntimeError::NoAdapter(model.to_string()))?
+            .ok_or_else(|| no_adapter_error(model))?
             .clone();
         let adapter_name = adapter.name().to_string();
         if req.tool_turn.is_some() && !adapter.supports_tool_turns() {
@@ -507,7 +514,7 @@ mod tests {
         let reg = LlmRegistry::new();
         let req = LlmRequest {
             prompt: "x".into(),
-            model: "claude-opus-4-6".into(),
+            model: "my-own-model".into(),
             rendered: "".into(),
             args: vec![],
             output_schema: None,
@@ -515,7 +522,9 @@ mod tests {
             messages: Vec::new(),
         };
         let err = reg.call(&req.as_ref()).await.unwrap_err();
-        assert!(matches!(err, RuntimeError::NoAdapter(ref m) if m == "claude-opus-4-6"));
+        // A model no known provider serves; a known provider without its
+        // key is `ModelKeyMissing` (see `providers`).
+        assert!(matches!(err, RuntimeError::NoAdapter(ref m) if m == "my-own-model"));
     }
 
     #[tokio::test]

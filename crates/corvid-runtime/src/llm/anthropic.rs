@@ -58,13 +58,19 @@ fn build_client() -> reqwest::Client {
         .expect("reqwest client builds with default config")
 }
 
+/// Whether Anthropic serves `model`. The one test, read by this adapter
+/// and by the provider table.
+pub fn handles_model(model: &str) -> bool {
+    model.starts_with("claude-")
+}
+
 impl LlmAdapter for AnthropicAdapter {
     fn name(&self) -> &str {
         "anthropic"
     }
 
     fn handles(&self, model: &str) -> bool {
-        model.starts_with("claude-")
+        handles_model(model)
     }
 
     fn stream<'a>(

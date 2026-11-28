@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A model call whose provider key is missing now says which key to set: "model `gemini-2.5-pro` is served by Gemini, which needs `GOOGLE_API_KEY` or `GEMINI_API_KEY` set". Before, it read "no LLM adapter registered". Gemini models now also work under the interpreter, as they already did in native builds.
+
 `corvid deploy` files now list only the variables your program reads, each named with what reads it, and leave the values to the host's secret store. If your program declares connectors, pass `--connector-mode mock|replay|real`. The deploy refuses to pick one for you, and the generated production files no longer set connectors to `mock`.
 
 A declared action can use the same connection as a mounted live list. Submit a generated form or call the generated TypeScript method as before. When the connection loses a reply, `ActionOutcomeUnknown` means to check the current state before submitting again. [Live action dispatch](docs/proposals/live-action-dispatch.md)

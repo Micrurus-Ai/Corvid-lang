@@ -23,7 +23,7 @@ use corvid_abi::{
     AbiProvenanceContract, CorvidAbi, ScalarTypeName, TypeDescription,
 };
 use corvid_driver::{compile_to_ir, run_ir_with_runtime, Runtime};
-use corvid_runtime::{AnthropicAdapter, OpenAiAdapter, ProgrammaticApprover};
+use corvid_runtime::ProgrammaticApprover;
 use corvid_vm::{json_to_value, value_to_json, Value};
 use serde::Serialize;
 
@@ -331,23 +331,16 @@ pub(super) enum NoAdapter {
 /// path should be skipped under `auto` or hard-fail under `on`.
 pub(super) fn detect_adapter() -> std::result::Result<corvid_driver::RuntimeBuilder, NoAdapter> {
     let model = std::env::var("CORVID_MODEL").map_err(|_| NoAdapter::NoModelSelected)?;
-    let mut builder = Runtime::builder()
+    // The model's own provider must have its key; any other key does not
+    // serve it. Read from the one provider table.
+    match corvid_runtime::llm::providers::provider_for_model(&model) {
+        Some(provider) if !provider.key_required || provider.key_from_env().is_some() => {}
+        _ => return Err(NoAdapter::NoApiKeyForModel),
+    }
+    let builder = Runtime::builder()
         .approver(Arc::new(ProgrammaticApprover::always_no()))
         .default_model(&model);
-
-    let mut has_key = false;
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-        builder = builder.llm(Arc::new(AnthropicAdapter::new(key)));
-        has_key = true;
-    }
-    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-        builder = builder.llm(Arc::new(OpenAiAdapter::new(key)));
-        has_key = true;
-    }
-    if !has_key {
-        return Err(NoAdapter::NoApiKeyForModel);
-    }
-    Ok(builder)
+    Ok(corvid_runtime::llm::providers::with_providers_from_env(builder))
 }
 
 /// Run `summarise_diff` through the interpreter with an LLM

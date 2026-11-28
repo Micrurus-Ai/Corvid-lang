@@ -140,15 +140,14 @@ fn optional(present: bool, name: &str, missing: &str) {
 /// the configuration contradicts itself: a model is chosen whose provider
 /// has no key.
 fn live_model_status() -> bool {
-    let model = std::env::var("CORVID_MODEL").ok();
-    let anthropic = std::env::var("ANTHROPIC_API_KEY").is_ok();
-    let openai = std::env::var("OPENAI_API_KEY").is_ok();
-    let keys: Vec<&str> = [("ANTHROPIC_API_KEY", anthropic), ("OPENAI_API_KEY", openai)]
-        .into_iter()
-        .filter_map(|(name, set)| set.then_some(name))
+    use corvid_runtime::llm::providers::{provider_for_model, PROVIDERS};
+    let keys: Vec<&str> = PROVIDERS
+        .iter()
+        .filter(|provider| provider.key_required && provider.key_from_env().is_some())
+        .map(|provider| provider.key_vars[0])
         .collect();
 
-    let Some(m) = model else {
+    let Ok(m) = std::env::var("CORVID_MODEL") else {
         if keys.is_empty() {
             println!(
                 "  .. live model not configured: needed only for `corvid run --live`; \
@@ -162,19 +161,10 @@ fn live_model_status() -> bool {
         }
         return true;
     };
-    let needs = if m.starts_with("claude-") {
-        Some(("ANTHROPIC_API_KEY", anthropic))
-    } else if ["gpt-", "o1-", "o3-", "o4-"]
-        .iter()
-        .any(|prefix| m.starts_with(prefix))
-    {
-        Some(("OPENAI_API_KEY", openai))
-    } else {
-        None
-    };
-    match needs {
-        Some((key, false)) => {
-            println!("  XX CORVID_MODEL is `{m}` but {key} is not set");
+    // The provider table the runtime wires from says which key `m` needs.
+    match provider_for_model(&m) {
+        Some(provider) if provider.key_required && provider.key_from_env().is_none() => {
+            println!("  XX CORVID_MODEL is `{m}` but {} is not set", provider.key_vars.join(" or "));
             false
         }
         _ => {

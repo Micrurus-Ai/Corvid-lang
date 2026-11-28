@@ -52,6 +52,11 @@ impl OpenAiCompatibleAdapter {
     }
 }
 
+/// Whether an OpenAI-compatible server serves `model` (`openai-compat:...`).
+pub fn handles_model(model: &str) -> bool {
+    model.starts_with(OPENAI_COMPAT_MODEL_PREFIX)
+}
+
 impl LlmAdapter for OpenAiCompatibleAdapter {
     fn name(&self) -> &str {
         "openai-compat"
@@ -60,7 +65,7 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
     fn supports_tool_turns(&self) -> bool { true }
 
     fn handles(&self, model: &str) -> bool {
-        model.starts_with(OPENAI_COMPAT_MODEL_PREFIX)
+        handles_model(model)
     }
 
     fn stream<'a>(

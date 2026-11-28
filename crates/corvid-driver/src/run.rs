@@ -15,8 +15,8 @@ use super::{
 };
 use corvid_ir::IrFile;
 use corvid_runtime::{
-    load_dotenv_walking, AnthropicAdapter, EnvVarMockAdapter, HttpEgressPolicy, IoToolPolicy,
-    OllamaAdapter, OpenAiAdapter, OpenAiCompatibleAdapter, RedactionSet, Runtime, StdinApprover, Tracer,
+    load_dotenv_walking, EnvVarMockAdapter, HttpEgressPolicy, IoToolPolicy,
+    RedactionSet, Runtime, StdinApprover, Tracer,
 };
 use corvid_vm::{InterpError, Value};
 use std::fmt;
@@ -1293,13 +1293,7 @@ pub fn apply_model_wiring(
         builder = builder.default_model(&model);
     }
     builder = builder.env_mock_tools_from_env();
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-        builder = builder.llm(std::sync::Arc::new(AnthropicAdapter::new(key)));
-    }
-    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-        builder = builder.llm(std::sync::Arc::new(OpenAiAdapter::new(key)));
-    }
-    let compat_key = std::env::var("OPENAI_COMPAT_API_KEY").unwrap_or_default();
-    builder.llm(std::sync::Arc::new(OpenAiCompatibleAdapter::new(compat_key)))
-        .llm(std::sync::Arc::new(OllamaAdapter::new()))
+    // Every provider, from the one table native code wires from too
+    // (which is how Gemini reached the interpreter).
+    corvid_runtime::llm::providers::with_providers_from_env(builder)
 }

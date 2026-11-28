@@ -14,12 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::approvals::{ProgrammaticApprover, StdinApprover};
-use crate::llm::anthropic::AnthropicAdapter;
-use crate::llm::gemini::GeminiAdapter;
 use crate::llm::mock::EnvVarMockAdapter;
-use crate::llm::ollama::OllamaAdapter;
-use crate::llm::openai::OpenAiAdapter;
-use crate::llm::openai_compat::OpenAiCompatibleAdapter;
 use crate::redact::RedactionSet;
 use crate::runtime::{Runtime, RuntimeBuilder};
 use crate::tracing::{fresh_run_id, Tracer};
@@ -102,18 +97,8 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
         b = b.llm(Arc::new(EnvVarMockAdapter::from_env()));
     }
-    let anthropic_key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
-    b = b.llm(Arc::new(AnthropicAdapter::new(anthropic_key)));
-    let openai_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
-    b = b.llm(Arc::new(OpenAiAdapter::new(openai_key)));
-    let gemini_key = std::env::var("GOOGLE_API_KEY")
-        .or_else(|_| std::env::var("GEMINI_API_KEY"))
-        .unwrap_or_default();
-    b = b.llm(Arc::new(GeminiAdapter::new(gemini_key)));
-    // Ollama is local, no key. OpenAI-compat key is optional.
-    b = b.llm(Arc::new(OllamaAdapter::new()));
-    let compat_key = std::env::var("OPENAI_COMPAT_API_KEY").unwrap_or_default();
-    b = b.llm(Arc::new(OpenAiCompatibleAdapter::new(compat_key)));
+    // Every provider, from the one table both tiers wire from.
+    b = crate::llm::providers::with_providers_from_env(b);
 
     // Test-only mock-tool registration. Format:
     //   CORVID_TEST_MOCK_INT_TOOLS="name1:value1;name2:value2"
@@ -245,17 +230,7 @@ pub(super) fn build_embedded_corvid_runtime() -> Runtime {
     if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
         b = b.llm(Arc::new(EnvVarMockAdapter::from_env()));
     }
-    let anthropic_key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
-    b = b.llm(Arc::new(AnthropicAdapter::new(anthropic_key)));
-    let openai_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
-    b = b.llm(Arc::new(OpenAiAdapter::new(openai_key)));
-    let gemini_key = std::env::var("GOOGLE_API_KEY")
-        .or_else(|_| std::env::var("GEMINI_API_KEY"))
-        .unwrap_or_default();
-    b = b.llm(Arc::new(GeminiAdapter::new(gemini_key)));
-    b = b.llm(Arc::new(OllamaAdapter::new()));
-    let compat_key = std::env::var("OPENAI_COMPAT_API_KEY").unwrap_or_default();
-    b = b.llm(Arc::new(OpenAiCompatibleAdapter::new(compat_key)));
+    b = crate::llm::providers::with_providers_from_env(b);
 
     if let Ok(spec) = std::env::var("CORVID_TEST_MOCK_INT_TOOLS") {
         for pair in spec.split(';') {

@@ -64,13 +64,18 @@ impl Default for OllamaAdapter {
     }
 }
 
+/// Whether Ollama serves `model` (`ollama:<name>`).
+pub fn handles_model(model: &str) -> bool {
+    model.starts_with(OLLAMA_MODEL_PREFIX)
+}
+
 impl LlmAdapter for OllamaAdapter {
     fn name(&self) -> &str {
         "ollama"
     }
 
     fn handles(&self, model: &str) -> bool {
-        model.starts_with(OLLAMA_MODEL_PREFIX)
+        handles_model(model)
     }
 
     fn stream<'a>(

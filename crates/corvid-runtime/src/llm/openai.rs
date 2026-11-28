@@ -48,6 +48,18 @@ fn build_client() -> reqwest::Client {
         .expect("reqwest client builds with default config")
 }
 
+/// Whether OpenAI serves `model`: the GPT and o-series names. The one
+/// test, read by this adapter and by the provider table.
+pub fn handles_model(model: &str) -> bool {
+    model.starts_with("gpt-")
+        || model.starts_with("o1-")
+        || model.starts_with("o3-")
+        || model.starts_with("o4-")
+        || model == "o1"
+        || model == "o3"
+        || model == "o4"
+}
+
 impl LlmAdapter for OpenAiAdapter {
     fn name(&self) -> &str {
         "openai"
@@ -56,13 +68,7 @@ impl LlmAdapter for OpenAiAdapter {
     fn supports_tool_turns(&self) -> bool { true }
 
     fn handles(&self, model: &str) -> bool {
-        model.starts_with("gpt-")
-            || model.starts_with("o1-")
-            || model.starts_with("o3-")
-            || model.starts_with("o4-")
-            || model == "o1"
-            || model == "o3"
-            || model == "o4"
+        handles_model(model)
     }
 
     fn stream<'a>(

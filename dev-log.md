@@ -2,6 +2,35 @@
 
 ### Shared actions on the live connection
 
+### B43 SH-1b: one rule for which provider serves a model and its key
+
+`corvid_runtime::llm::providers` is the one table of model providers:
+- the model names each serves (the same `handles_model` its adapter's
+  `handles()` calls);
+- the environment variables its key is read from;
+- whether the key is required.
+
+Every place that decided this for itself now reads the table:
+- the native runtime's two wiring copies and the interpreter's wiring,
+  through `with_providers_from_env`;
+- `corvid doctor`'s copied prefix list;
+- `corvid trace diff`'s reviewer, which accepted any key at all.
+
+- **Fixed:** the interpreter registered no Gemini adapter, so a
+  `gemini-` model ran natively but failed under `corvid run`'s
+  interpreter with "no LLM adapter registered". Both tiers now wire the
+  same five providers.
+- **Fixed:** a missing key read as "no LLM adapter registered for model
+  `claude-...`" on the interpreter. Native sent the request with an empty
+  key and got the provider's refusal. Both now refuse before any request
+  with `ModelKeyMissing`: "model `X` is served by Anthropic, which needs
+  `ANTHROPIC_API_KEY` set. Set it, or answer model calls from the
+  project's recorded answers."
+- **Not done, filed:** listing model keys in `program_requirements`. A
+  `model` declaration names a logical model whose provider model is
+  resolved from the catalog at run time, so the program alone cannot
+  say which key it needs.
+
 ### B43 SH-1c: deploy files from the program's needs, never invented
 
 `corvid deploy package | compose | paas | k8s | systemd` now writes each

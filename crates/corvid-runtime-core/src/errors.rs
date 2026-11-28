@@ -37,6 +37,9 @@ pub enum RuntimeError {
     /// No LLM adapter is registered that can handle the requested model.
     NoAdapter(String),
 
+    /// A known provider serves the model, but its key is not set.
+    ModelKeyMissing { model: String, provider: String, key_vars: Vec<String> },
+
     /// An LLM adapter returned an error (HTTP, parse, etc.).
     AdapterFailed { adapter: String, message: String },
 
@@ -204,6 +207,7 @@ impl RuntimeError {
             Self::UnknownTool(_)
             | Self::UnknownPrompt(_)
             | Self::NoAdapter(_)
+            | Self::ModelKeyMissing { .. }
             | Self::PythonPolicyDenied { .. }
             | Self::ApprovalDenied { .. }
             | Self::ApprovalQueued { .. }
@@ -239,6 +243,14 @@ impl fmt::Display for RuntimeError {
             Self::UnknownPrompt(name) => write!(f, "no prompt named `{name}`"),
             Self::NoAdapter(model) => {
                 write!(f, "no LLM adapter registered for model `{model}`")
+            }
+            Self::ModelKeyMissing { model, provider, key_vars } => {
+                let keys = key_vars.iter().map(|var| format!("`{var}`")).collect::<Vec<_>>().join(" or ");
+                write!(
+                    f,
+                    "model `{model}` is served by {provider}, which needs {keys} set. Set it, or answer \
+                     model calls from the project's recorded answers (`[models] answers = \"recorded\"`)"
+                )
             }
             Self::AdapterFailed { adapter, message } => {
                 write!(f, "LLM adapter `{adapter}` failed: {message}")
