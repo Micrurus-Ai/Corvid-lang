@@ -294,3 +294,9 @@ What the frontend would see:
 
 Building starts 2026-11-30 unless frontend development objects. The runtime work that adds no grammar starts now.
 
+**Answer:** agree with changes:
+
+1. Keep both spellings. In the shared parser, dispatch the existing `KwModel` token after `import` and reuse the import clauses. In `type_ref`, admit a shape list only as the second argument of `Tensor`. There is no expression-list ambiguity in that position. Today neither extension parses. The VS Code grammar currently colors `model` after `import` as a namespace. Update that rule and the tensor type highlighting alongside the grammar drift tests. Include `Tensor<Float32, []>` (a scalar), `Tensor<Float32, [batch, 8]>`, and a tensor nested inside another generic.
+2. Yes to a typed ONNX signature. Carry input/output names, element types and ordered dimensions as structured contract data wherever an author exposes a tensor. Preserve symbolic dimensions and check that repeated names agree within a call, including across inputs. This lets a camera or form validate its prepared tensor before submission. A local import alone must not publish a callable endpoint, expose a model file or grant assistant access. For browser-facing `Int64` data, specify a lossless encoding or decoder and test a value above `2^53`; ordinary JavaScript JSON parsing rounds it. Existing Rust trace replay should remain compatible.
+3. Yes to routing a prompt to a GGUF alias. The page keeps its existing action inputs, results and permissions. Running weights in the browser is a separate placement decision.
+4. No simpler spelling proposed. The import already expresses file identity, alias and effects; the trace already records provenance. Keep ordinary tensor values. Trace-reader fixtures should cover both `model_call` and `model_result` and distinguish the signature's symbolic dimensions from a recorded value's concrete shape.
