@@ -57,8 +57,8 @@ def trial(page, url, adapter):
                 try { await action(); } catch { return true; }
                 return false;
             };
-            // Prove the request shape works before changing only its name.
-            await invoke(tool.name);
+            // Execute the browser-issued Tool. Modern browsers reject forged identities.
+            await window.callTool();
             if (!await denied(() => invoke('reset_pages')))
                 throw Error('Private action accepted');
         }""")

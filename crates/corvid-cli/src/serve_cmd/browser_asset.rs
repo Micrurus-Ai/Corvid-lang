@@ -27,6 +27,9 @@ impl PageScripts {
 
     pub(super) fn attach(&self, document: &mut String) {
         self.attach_handlers(document);
+        if !document.contains("data-corvid-action") && !document.contains("data-corvid-form-region") {
+            return;
+        }
         if let (Some(tag), Some(end)) = (&self.action_forms, document.rfind("</body>")) {
             document.insert_str(end, tag);
         }

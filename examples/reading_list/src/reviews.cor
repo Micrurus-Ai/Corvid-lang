@@ -22,55 +22,6 @@ identity readers:
         reviewer: "shelves.review"
         editor: "shelves.edit"
 
-# The session cookie stays HttpOnly. Echo the companion CSRF cookie on each form POST.
-fn review_controls() -> View:
-    return View("""<p id='review-status' role='status'></p><section id='review'></section><script>
-const pendingReviews = new WeakSet();
-document.addEventListener('submit', event => {
-    const form = event.target;
-    if (form.method !== 'post') return;
-    event.preventDefault();
-    const result = submitReview(form, event.agentInvoked);
-    if (event.agentInvoked) event.respondWith(result);
-});
-async function submitReview(form, agentInvoked) {
-    if (pendingReviews.has(form)) return 'Review already in progress.';
-    pendingReviews.add(form);
-    const button = form.querySelector('button');
-    const status = document.querySelector('#review-status');
-    const token = document.cookie.split('; ').find(cookie => cookie.startsWith('corvid_csrf='));
-    if (!agentInvoked) button.disabled = true;
-    status.textContent = 'Working...';
-    try {
-        const response = await fetch(form.action, {
-            method: 'POST', headers: {'X-CSRF-Token': token?.slice('corvid_csrf='.length) || ''},
-            body: new URLSearchParams(new FormData(form))
-        });
-        if (!response.ok) {
-            status.textContent = response.status === 401 ? 'Sign in to review.' :
-                response.status === 403 ? 'Permission denied. Check your access.' : 'Review failed. Try again.';
-            return status.textContent;
-        }
-        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-        if (agentInvoked) {
-            // Removing the registered form cancels the browser's pending tool reply.
-            status.replaceChildren(...page.body.childNodes);
-            return status.textContent.trim();
-        }
-        const review = document.querySelector('#review');
-        review.replaceChildren(...page.body.childNodes);
-        status.textContent = '';
-        return review.textContent.trim();
-    } catch {
-        status.textContent = 'Request interrupted. Retry this form.';
-        return status.textContent;
-    } finally {
-        pendingReviews.delete(form);
-        if (!agentInvoked) button.disabled = false;
-    }
-}
-</script>""")
-
 type Titles:
     first: String
     second: String
@@ -129,7 +80,7 @@ agent discover_review(context: ProposalContext, owner: String) -> Result<String,
 
 fn review_form(key: String, titles: Titles, first: String, second: String, third: String) -> String:
     controls = [
-        View("<form method='post' action='/proposals/apply' toolname='apply_reviewed_titles' tooldescription='Apply the three reviewed shelf titles after confirmation.'>"),
+        View("<form method='post' action='/actions/apply_reviewed_titles' data-corvid-action='apply_reviewed_titles' data-corvid-receipt-field='message' toolname='apply_reviewed_titles' tooldescription='Apply the three reviewed shelf titles after confirmation.'>"),
         View("<input type='hidden' name='proposal_key' value='" + key + "'>"),
         ui.text_field("Shelf 1, currently " + first, "first", titles.first),
         ui.text_field("Shelf 2, currently " + second, "second", titles.second),
@@ -183,25 +134,33 @@ agent apply_result(edit: ApplyTitles, owner: String) -> ApplyResult:
         Ok(outcome) -> outcome
         Err(_) -> StorageUnavailable
 
-action apply_reviewed_titles(edit: ApplyTitles, by: Caller) -> ApplyResult requires permission("shelves.review"):
-    assistants: confirm "Apply the three reviewed shelf titles."
-    return apply_result(edit, by.id)
+type ReviewReceipt:
+    result: ApplyResult
+    message: String
 
-fn receipt_page(outcomes: List<ShelfOutcome>) -> String:
-    content: List<View> = []
-    for outcome in outcomes:
-        message = match outcome:
-            SavedShelf(shelf) -> "Shelf " + shelf.to_string() + " saved."
-            ChangedShelf(shelf) -> "Shelf " + shelf.to_string() + " changed since review. Its current title was kept."
-        content.append(ui.text(message))
-    content.append(ui.link("Review another proposal", "/"))
-    return ui.page("Review result", content)
+fn outcome_message(outcome: ShelfOutcome) -> String:
+    return match outcome:
+        SavedShelf(shelf) -> "Shelf " + shelf.to_string() + " saved."
+        ChangedShelf(shelf) -> "Shelf " + shelf.to_string() + " changed since review. Its current title was kept."
+
+fn review_message(result: ApplyResult) -> String:
+    return match result:
+        Reviewed(outcomes) -> outcomes.map(fn (outcome) -> outcome_message(outcome)).join(" ")
+        InvalidProposal -> "Review the proposal and enter a title for every shelf."
+        KeyConflict -> "These edits differ from the applied proposal. Start a new review."
+        StorageUnavailable -> "Storage unavailable. Go back and retry the review."
+
+action apply_reviewed_titles(edit: ApplyTitles, by: Caller) -> ReviewReceipt requires permission("shelves.review"):
+    assistants: confirm "Apply the three reviewed shelf titles."
+    result = apply_result(edit, by.id)
+    return ReviewReceipt(result, review_message(result))
 
 fn failure(message: String) -> String:
     return ui.page("Review unavailable", [ui.text(message), ui.link("Back to review", "/")])
 
 agent review_screen(selected: Int) -> Result<String, String>:
     content = [
+        View("<section data-corvid-form-region>"),
         ui.link("Shelf extraction progress", "/work"),
         ui.link("Search shelves", "/search?term="),
         ui.link("Sign in", "/auth/google/login"),
@@ -215,7 +174,7 @@ agent review_screen(selected: Int) -> Result<String, String>:
         content.append(ui.link("Shelf " + shelf + ": " + reading.title, "/edit?shelf=" + shelf))
         if selected == reading.shelf:
             content.append(View(form_for("POST /save", reading, "Save to shelf")))
-    content.append(review_controls())
+    content.append(View("<p role='status' data-corvid-form-status></p><section data-corvid-form-result></section></section>"))
     return Ok(ui.page("Shelf reviews", content))
 
 traces: none
@@ -253,14 +212,13 @@ server reviews:
             Err(reason) -> failure(reason)
 
     route POST "/proposals/apply" form ApplyTitles -> html requires permission("shelves.review"):
-        return match apply_reviewed_titles(body, actor):
-            Reviewed(outcomes) -> receipt_page(outcomes)
-            InvalidProposal -> failure("Review the proposal and enter a title for every shelf.")
-            KeyConflict -> failure("These edits differ from the applied proposal. Start a new review.")
-            StorageUnavailable -> failure("Storage unavailable. Go back and retry the review.")
+        receipt = apply_reviewed_titles(body, actor)
+        return match receipt.result:
+            Reviewed(_) -> ui.page("Review result", [ui.text(receipt.message), ui.link("Review another proposal", "/")])
+            _ -> failure(receipt.message)
 
     route POST "/proposals/apply-result" form ApplyTitles -> json ApplyResult requires permission("shelves.review"):
-        return apply_reviewed_titles(body, actor)
+        return apply_reviewed_titles(body, actor).result
 
     route GET "/work" -> html requires permission("shelves.review"):
         return match work_screen(actor.id):

@@ -1,4 +1,4 @@
-﻿import { csrfToken } from "./csrf.js";
+import { csrfToken, withCsrf } from "./csrf.js";
 
 // Remember the actual submit button, which can override a form's destination.
 // Insert the token into this submission's payload, never into reusable HTML.
@@ -26,3 +26,73 @@ document.addEventListener("formdata", event => {
     const token = csrfToken();
     if (token) event.formData.set("corvid_csrf", token);
 }, true);
+
+// Enhanced forms share one request and receipt for a person or a browser assistant.
+const pending = new WeakSet();
+document.addEventListener("submit", event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
+    const region = form.closest("[data-corvid-form-region]");
+    if (!region) return;
+    const button = event.submitter;
+    const method = button?.hasAttribute("formmethod") ? button.formMethod : form.method;
+    const destination = new URL(button?.hasAttribute("formaction") ? button.formAction : form.action);
+    if (method.toLowerCase() !== "post" || destination.origin !== location.origin) return;
+    if (form.hasAttribute("data-corvid-action") &&
+        destination.pathname !== "/actions/" + encodeURIComponent(form.dataset.corvidAction)) return;
+    const status = region.querySelector("[data-corvid-form-status]");
+    const output = region.querySelector("[data-corvid-form-result]");
+    if (!status || (!output && !region.hasAttribute("data-corvid-form-refresh"))) return;
+    event.preventDefault();
+    const response = submit(form, button, destination, region, status, output, event.agentInvoked);
+    if (event.agentInvoked) event.respondWith(response);
+});
+
+async function submit(form, button, destination, region, status, output, agentInvoked) {
+    if (pending.has(form)) return "Submission already in progress.";
+    pending.add(form);
+    const disable = button && !agentInvoked && !button.disabled;
+    try {
+        const body = new URLSearchParams(new FormData(form, button ?? undefined));
+        if (disable) button.disabled = true;
+        status.textContent = "Working?";
+        const response = await fetch(destination, {
+            method: "POST", mode: "same-origin", redirect: "error", body,
+            headers: withCsrf("POST", {})
+        });
+        if (!response.ok) {
+            status.textContent = response.status === 403 ? "Permission denied. Check your access." :
+                response.status === 401 ? "Sign in to continue." : "Request failed. Try again.";
+            return status.textContent;
+        }
+        if (form.hasAttribute("data-corvid-receipt-field")) {
+            const receipt = await response.json();
+            const message = receipt?.[form.dataset.corvidReceiptField];
+            if (typeof message !== "string") throw new Error("Invalid receipt");
+            status.textContent = message;
+            return message;
+        }
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        const failure = page.querySelector('[role="alert"]');
+        if (failure) {
+            status.textContent = failure.textContent.trim();
+            return status.textContent;
+        }
+        if (region.hasAttribute("data-corvid-form-refresh")) {
+            if (!agentInvoked) location.reload();
+            return page.body.textContent.trim();
+        }
+        // A reply contributes its page content. The current document owns its runtime.
+        for (const script of page.querySelectorAll("script")) script.remove();
+        const target = agentInvoked ? status : output;
+        target.replaceChildren(...(page.querySelector("main") ?? page.body).childNodes);
+        if (!agentInvoked) status.textContent = "";
+        return target.textContent.trim();
+    } catch {
+        status.textContent = "Request interrupted. Retry this form.";
+        return status.textContent;
+    } finally {
+        pending.delete(form);
+        if (disable) button.disabled = false;
+    }
+}
