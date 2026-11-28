@@ -2,6 +2,36 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### `corvid-models`: ONNX model files read and run in-process (B51 N1, first part)
+
+The part of B51 that adds no grammar, built while the grammar waits for
+review (item 12, until 2026-11-30). The new crate `corvid-models` holds
+model files only:
+- `ModelFile::from_bytes` or `open` reads an ONNX file's typed signature
+  from its graph. A weight that older files also list as an input is left
+  out, and an open dimension keeps its name (`Tensor<Float32, [batch, 2]>`).
+- `run` checks every input against the signature, refusing one that does
+  not fit by name, and runs it through `tract`, pure Rust. A plan is built
+  for each distinct set of input shapes and kept.
+- The identity every prediction will carry is the file's SHA-256.
+
+The `tract` backend is the crate's `onnx` feature, off by default:
+`tract` is not in the repository build's dependency tree, so nobody pays
+its 126-second clean build. Without the feature, a model is refused with
+`BackendNotBuilt`, which names `--features local-models`. It is never run
+another way.
+
+A new CI job, `local-models`, runs the crate's tests with and without the
+feature on every push, at Desktop's request. The feature is never
+exercised only by releases, the blind spot that left releases broken for
+three days.
+
+Proof: `crates/corvid-models/tests/onnx_models.rs` builds a two-layer
+model in the test, with no file downloaded or committed. It checks the
+signature without the weights, exact outputs at batch 1 and 2, refusals
+of a wrong width and a wrong element type, the SHA-256 identity, and a
+file that is not a model. `without_backends.rs` checks the refusal.
+
 ### Evals run in `corvid test`, against a committed baseline (B49 E2, E3)
 
 `corvid test <file>` now runs the file's `eval` declarations after its

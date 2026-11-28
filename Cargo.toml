@@ -7,6 +7,7 @@ members = [
     "crates/corvid-types",
     "crates/corvid-trace-schema",
     "crates/corvid-tour-catalog",
+    "crates/corvid-models",
     "crates/corvid-c-header",
     "crates/corvid-guarantees",
     "crates/corvid-abi",
@@ -90,6 +91,7 @@ corvid-resolve  = { path = "crates/corvid-resolve" }
 corvid-types    = { path = "crates/corvid-types" }
 corvid-trace-schema = { path = "crates/corvid-trace-schema" }
 corvid-tour-catalog = { path = "crates/corvid-tour-catalog" }
+corvid-models = { path = "crates/corvid-models" }
 corvid-c-header = { path = "crates/corvid-c-header" }
 corvid-guarantees = { path = "crates/corvid-guarantees" }
 corvid-abi      = { path = "crates/corvid-abi" }
