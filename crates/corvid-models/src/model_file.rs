@@ -74,6 +74,9 @@ impl ModelFile {
                 got: format!("{}", inputs.len()),
             });
         }
+        // A named dimension is one size within a call: two inputs that both
+        // say `batch` must agree on it.
+        let mut named: std::collections::HashMap<&str, (u64, &str)> = std::collections::HashMap::new();
         for (spec, input) in self.signature.inputs.iter().zip(inputs) {
             if !spec.accepts(input.element(), &input.shape) {
                 return Err(ModelError::InputMismatch {
@@ -81,6 +84,25 @@ impl ModelFile {
                     expected: spec.type_text(),
                     got: format!("Tensor<{}, {:?}>", input.element().name(), input.shape),
                 });
+            }
+            for (dim, size) in spec.shape.iter().zip(&input.shape) {
+                let crate::signature::Dim::Named(name) = dim else { continue };
+                if name == "?" {
+                    continue;
+                }
+                match named.get(name.as_str()) {
+                    Some((first, first_input)) if first != size => {
+                        return Err(ModelError::InputMismatch {
+                            input: spec.name.clone(),
+                            expected: format!("`{name}` = {first}, as input `{first_input}` has it"),
+                            got: format!("`{name}` = {size}"),
+                        });
+                    }
+                    Some(_) => {}
+                    None => {
+                        named.insert(name.as_str(), (*size, spec.name.as_str()));
+                    }
+                }
             }
         }
         Ok(())

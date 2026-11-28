@@ -4,7 +4,7 @@
 //! the old answer.
 #![cfg(feature = "local-models")]
 
-use corvid_models::testing::{linear_model, linear_model_from};
+use corvid_models::testing::{int64_identity_model, linear_model, linear_model_from};
 use corvid_models::{ModelFile, ModelFormat, TensorData, TensorValue};
 use corvid_runtime::{Runtime, RuntimeError};
 use corvid_trace_schema::{read_events_from_path, TraceEvent};
@@ -86,4 +86,39 @@ async fn a_changed_model_file_diverges_even_when_it_would_answer_the_same() {
     let replay = Runtime::builder().replay_from(&path).build();
     let error = replay.call_model("linear", other, vec![input([1.0, 1.0])]).await.expect_err("diverges");
     assert!(matches!(error, RuntimeError::ReplayDivergence(_)), "{error:?}");
+}
+
+/// Codex's review: a browser reader's `JSON.parse` rounds an integer beyond
+/// 2^53, so both trace events carry `Int64` values as text, and replay
+/// gives back the exact value.
+#[tokio::test]
+async fn an_int64_beyond_2_pow_53_survives_both_trace_events_and_replay() {
+    let big = (1i64 << 53) + 1;
+    let model = Arc::new(ModelFile::from_bytes("models/ids.onnx", ModelFormat::Onnx, &int64_identity_model()).unwrap());
+    let ids = TensorValue::new(vec![2], TensorData::Int64(vec![big, -big])).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder().trace_to(dir.path()).build();
+    let out = runtime.call_model("ids", model.clone(), vec![ids.clone()]).await.expect("runs");
+    assert_eq!(out[0].data, TensorData::Int64(vec![big, -big]));
+    let path = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut seen = 0;
+    for line in text.lines() {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        let tensors = match event["kind"].as_str() {
+            Some("model_call") => &event["inputs"],
+            Some("model_result") => &event["outputs"],
+            _ => continue,
+        };
+        assert_eq!(tensors[0]["data"], serde_json::json!(["9007199254740993", "-9007199254740993"]), "{line}");
+        seen += 1;
+    }
+    assert_eq!(seen, 2, "both model events carry the value as text");
+
+    let replay = Runtime::builder().replay_from(&path).build();
+    let fresh = Arc::new(ModelFile::from_bytes("models/ids.onnx", ModelFormat::Onnx, &int64_identity_model()).unwrap());
+    let replayed = replay.call_model("ids", fresh, vec![ids]).await.expect("replays");
+    assert_eq!(replayed[0].data, TensorData::Int64(vec![big, -big]));
 }

@@ -1,6 +1,7 @@
 //! A corvid built without a model's backend refuses the model by name,
 //! saying how to get one that has it; it never runs it another way.
 
+#[allow(unused_imports)]
 use corvid_models::{ModelError, ModelFile, ModelFormat};
 
 #[cfg(not(feature = "onnx"))]

@@ -1,6 +1,6 @@
 # Native model inference (B51)
 
-**Status:** proposal, 2026-11-28. It adds grammar (`import model`, the `Tensor` type), so it goes to frontend development as an item of the review brief and waits one working day. The runtime work that adds no grammar starts meanwhile.
+**Status:** agreed with changes by frontend development, 2026-11-28 ([review-brief item 12](frontend-review-2026-11-27.md#12-native-model-inference-import-model-and-tensor-b51), recorded in efa8c4c1). The changes are folded in below under "Agreed with frontend development".
 **Owner:** AI (Mac session), launch track step 10, the head of group C.
 **Roadmap:** B51 in [backend-ai-roadmap](../backend-ai-roadmap.md); [running models](../ml-ecosystem.md#running-models). B54 (generation constrained to declared types) builds on it.
 
@@ -45,6 +45,18 @@ agent score(features: Tensor<Float32, [1, 8]>) -> Tensor<Float32, [1, 2]>:
 - **Replay without the model.** A replayed run takes each prediction from the trace and never loads the model, as B21's recorded answers answer prompts. A GGUF model answers prompts through the same model registry, so recorded answers, `corvid test` and `--record` work with it unchanged. A `mock` declaration can stand in for an ONNX model in a test.
 - **Effects and budgets.** A model import declares its effects with `effects:`, as a Python import does. A call costs what those effects declare, so `@budget(latency: 200ms)` covers local inference as it covers a hosted model. Each call's measured latency is in the trace. A GPU memory dimension follows with declared placement (B37).
 - **No bundled model and no download.** The program names a file it ships or the developer provides. Which model a project ships, or what `corvid model pull` fetches (B21 F4), is the owner's decision and is not in this proposal.
+
+## Agreed with frontend development
+
+Frontend development agreed to both spellings, with these changes, all now part of the design:
+
+- **Parsing.** `import model` reuses the existing `model` keyword after `import` and the existing import clauses. A shape list is admitted only as the second argument of `Tensor`, where it cannot be mistaken for a list expression. `Tensor<Float32, []>` is a scalar. A tensor may be nested in another generic (`List<Tensor<Float32, [8]>>`). The VS Code grammar, which colors `model` after `import` as a namespace today, is updated with the parser, under the grammar drift tests.
+- **The contract.** Wherever an author exposes a tensor, the contract carries its input and output names, element types and ordered dimensions as structured data, with named dimensions kept by name. A form or a camera can then check a tensor it prepared before sending it.
+- **Named dimensions agree within a call.** Two inputs that both say `batch` must have the same batch size, or the call is refused by name. Built 2026-11-28 in `ModelFile::check_inputs`.
+- **No exposure by import.** Importing a model never publishes an endpoint, never serves the model file, and never offers anything to an assistant. Only a declared action or route does, under its own policy, as for any function.
+- **`Int64` is lossless in JSON.** A JavaScript reader's `JSON.parse` rounds an integer beyond 2^53, so a tensor's `Int64` elements are written as decimal strings in traces and the contract. Traces recorded earlier with plain numbers still replay. Built 2026-11-28, tested with 2^53 + 1 through both `model_call` and `model_result`.
+- **Trace-reader fixtures** cover both events, and tell a signature's named dimensions from a recorded value's concrete shape.
+- **GGUF routing** leaves a page's action inputs, results and permissions unchanged. Running weights in the browser is a separate placement decision (B37).
 
 ## Backends and build cost
 

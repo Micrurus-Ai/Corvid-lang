@@ -76,6 +76,31 @@ how to install the two Corvid preview packages from a source checkout.
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### Frontend agreed to `import model` and `Tensor`; two of its changes built (B51)
+
+Codex agreed to review item 12 with changes, and the proposal now
+records them:
+- the parser reuses `model` after `import`, and admits a shape list only
+  as `Tensor`'s second argument, so `Tensor<Float32, []>` is a scalar;
+- the VS Code grammar changes with the parser;
+- the contract carries tensor names, element types and ordered
+  dimensions;
+- an import alone publishes nothing and offers nothing to an assistant;
+- `Int64` is lossless for JavaScript readers.
+
+Built now:
+- **Named dimensions agree within a call.** `ModelFile::check_inputs`
+  refuses two inputs that both say `batch` with different sizes, naming
+  both.
+- **`Int64` as text.** A tensor's `Int64` elements are decimal strings
+  in its JSON form, because `JSON.parse` rounds beyond 2^53. Plain
+  numbers from earlier traces still decode, so those traces replay.
+
+Proof: a two-input model refuses batch sizes 1 and 2 and adds two of
+size 1. An `Int64` identity model carries 2^53 + 1 and its negative as
+text through `model_call` and `model_result`, and replays it exactly. A
+unit test decodes an earlier numeric trace.
+
 ### Tokenizers read in-process (B51 N2, first part)
 
 `corvid_models::TokenizerFile` opens a Hugging Face `tokenizer.json`,

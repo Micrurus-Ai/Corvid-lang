@@ -5,7 +5,7 @@
 #![cfg(feature = "onnx")]
 
 use corvid_models::{Dim, ElementType, ModelError, ModelFile, ModelFormat, TensorData, TensorValue};
-use corvid_models::testing::linear_model;
+use corvid_models::testing::{linear_model, two_input_model};
 
 fn open() -> ModelFile {
     ModelFile::from_bytes("models/linear.onnx", ModelFormat::Onnx, &linear_model()).expect("the model opens")
@@ -69,4 +69,21 @@ fn a_file_that_is_not_a_model_is_refused() {
         ModelFile::from_bytes("models/broken.onnx", ModelFormat::Onnx, b"not a model"),
         Err(ModelError::Invalid { .. })
     ));
+}
+
+#[test]
+fn inputs_that_share_a_named_dimension_must_agree_on_its_size() {
+    let model = ModelFile::from_bytes("models/sum.onnx", ModelFormat::Onnx, &two_input_model()).unwrap();
+    let one = TensorValue::new(vec![1, 2], TensorData::Float32(vec![1.0, 2.0])).unwrap();
+    let two = TensorValue::new(vec![2, 2], TensorData::Float32(vec![1.0, 2.0, 3.0, 4.0])).unwrap();
+    match model.run(&[one.clone(), two]) {
+        Err(ModelError::InputMismatch { input, expected, got }) => {
+            assert_eq!(input, "y");
+            assert!(expected.contains("`batch` = 1") && expected.contains("`x`"), "{expected}");
+            assert!(got.contains("`batch` = 2"), "{got}");
+        }
+        other => panic!("expected the batch sizes to be refused, got {other:?}"),
+    }
+    let out = model.run(&[one.clone(), one]).expect("equal batch sizes run");
+    assert_eq!(out[0].data, TensorData::Float32(vec![2.0, 4.0]));
 }

@@ -39,12 +39,14 @@ impl TensorValue {
     /// The tensor as a trace records it: `{"element", "shape", "data"}`.
     /// A `Float32` element widens to JSON's number exactly and narrows back
     /// to the same value, so a replayed tensor is the recorded one, bit for
-    /// bit.
+    /// bit. An `Int64` element is written as a decimal string: a JavaScript
+    /// reader's `JSON.parse` rounds any number beyond 2^53, so a string is
+    /// the only form every reader takes losslessly.
     pub fn to_json(&self) -> serde_json::Value {
         let data = match &self.data {
             TensorData::Float32(v) => serde_json::json!(v.iter().map(|x| f64::from(*x)).collect::<Vec<_>>()),
             TensorData::Float64(v) => serde_json::json!(v),
-            TensorData::Int64(v) => serde_json::json!(v),
+            TensorData::Int64(v) => serde_json::json!(v.iter().map(i64::to_string).collect::<Vec<_>>()),
             TensorData::Int32(v) => serde_json::json!(v),
             TensorData::Bool(v) => serde_json::json!(v),
         };
@@ -68,7 +70,17 @@ impl TensorValue {
                 items.iter().map(|x| x.as_f64().map(|x| x as f32).ok_or_else(bad)).collect::<Result<_, _>>()?,
             ),
             "Float64" => TensorData::Float64(items.iter().map(|x| x.as_f64().ok_or_else(bad)).collect::<Result<_, _>>()?),
-            "Int64" => TensorData::Int64(items.iter().map(|x| x.as_i64().ok_or_else(bad)).collect::<Result<_, _>>()?),
+            // A decimal string, as traces write it, or a plain number, as
+            // traces recorded before 2026-11-28 did, so they still replay.
+            "Int64" => TensorData::Int64(
+                items
+                    .iter()
+                    .map(|x| match x {
+                        serde_json::Value::String(text) => text.parse::<i64>().ok(),
+                        other => other.as_i64(),
+                    }.ok_or_else(bad))
+                    .collect::<Result<_, _>>()?,
+            ),
             "Int32" => TensorData::Int32(
                 items
                     .iter()
@@ -123,6 +135,26 @@ mod tests {
         ] {
             assert_eq!(TensorValue::from_json(&value.to_json()).unwrap(), value);
         }
+    }
+
+    #[test]
+    fn an_int64_beyond_2_pow_53_is_written_as_text_a_browser_cannot_round() {
+        let big = (1i64 << 53) + 1;
+        let value = TensorValue::new(vec![2], TensorData::Int64(vec![big, -big])).unwrap();
+        let json = value.to_json();
+        assert_eq!(json["data"], serde_json::json!(["9007199254740993", "-9007199254740993"]));
+        // Through a reader that keeps only what f64 can hold, as
+        // JavaScript's JSON.parse does, the text survives and a number
+        // would not.
+        let as_js_number = big as f64 as i64;
+        assert_ne!(as_js_number, big, "the test value must be one f64 rounds");
+        assert_eq!(TensorValue::from_json(&json).unwrap(), value);
+    }
+
+    #[test]
+    fn an_int64_recorded_as_a_number_before_still_replays() {
+        let old = serde_json::json!({ "element": "Int64", "shape": [2], "data": [7, -3] });
+        assert_eq!(TensorValue::from_json(&old).unwrap().data, TensorData::Int64(vec![7, -3]));
     }
 
     #[test]

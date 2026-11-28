@@ -5,6 +5,10 @@ use crate::onnx_proto as pb;
 use prost::Message;
 
 fn value_info(name: &str, dims: &[Option<i64>]) -> pb::ValueInfoProto {
+    typed_value_info(name, dims, 1)
+}
+
+fn typed_value_info(name: &str, dims: &[Option<i64>], elem_type: i32) -> pb::ValueInfoProto {
     use pb::tensor_shape_proto::{dimension::Value, Dimension};
     let dim = dims
         .iter()
@@ -20,7 +24,7 @@ fn value_info(name: &str, dims: &[Option<i64>]) -> pb::ValueInfoProto {
         name: name.to_string(),
         r#type: Some(pb::TypeProto {
             value: Some(pb::type_proto::Value::TensorType(pb::type_proto::Tensor {
-                elem_type: 1,
+                elem_type,
                 shape: Some(pb::TensorShapeProto { dim }),
             })),
             ..Default::default()
@@ -71,3 +75,51 @@ pub fn linear_model() -> Vec<u8> {
     model.encode_to_vec()
 }
 
+
+fn model_of(graph: pb::GraphProto) -> Vec<u8> {
+    pb::ModelProto {
+        ir_version: 7,
+        opset_import: vec![pb::OperatorSetIdProto { domain: String::new(), version: 13 }],
+        graph: Some(graph),
+        ..Default::default()
+    }
+    .encode_to_vec()
+}
+
+/// `z = x + y` for two inputs of shape `[batch, 2]`: both name `batch`, so
+/// a call must give them the same batch size.
+pub fn two_input_model() -> Vec<u8> {
+    model_of(pb::GraphProto {
+        name: "sum".to_string(),
+        node: vec![node("Add", &["x", "y"], "z")],
+        input: vec![value_info("x", &[None, Some(2)]), value_info("y", &[None, Some(2)])],
+        output: vec![value_info("z", &[None, Some(2)])],
+        ..Default::default()
+    })
+}
+
+/// The identity on an `Int64` tensor of shape `[n]`, for checking that
+/// every 64-bit value survives a trace.
+pub fn int64_identity_model() -> Vec<u8> {
+    use pb::tensor_shape_proto::{dimension::Value, Dimension};
+    let open = |name: &str| pb::ValueInfoProto {
+        name: name.to_string(),
+        r#type: Some(pb::TypeProto {
+            value: Some(pb::type_proto::Value::TensorType(pb::type_proto::Tensor {
+                elem_type: 7,
+                shape: Some(pb::TensorShapeProto {
+                    dim: vec![Dimension { value: Some(Value::DimParam("n".to_string())), ..Default::default() }],
+                }),
+            })),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    model_of(pb::GraphProto {
+        name: "identity".to_string(),
+        node: vec![node("Identity", &["ids"], "same")],
+        input: vec![open("ids")],
+        output: vec![open("same")],
+        ..Default::default()
+    })
+}
