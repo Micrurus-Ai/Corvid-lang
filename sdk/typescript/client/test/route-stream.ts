@@ -66,7 +66,7 @@ const cookie = process.env.CORVID_TEST_COOKIE;
 check(cookie !== undefined, "test session was seeded");
 const signed = new Api(new CorvidClient({ baseUrl: serverUrl, headers: { cookie } }));
 check((await rejection(signed.route("POST /send", input))).status === 403, "a cookie alone cannot authorize a write");
-Object.defineProperty(globalThis, "document", { value: { cookie.split("; ")[1] }, configurable: true });
+Object.defineProperty(globalThis, "document", { value: { cookie: cookie.split("; ")[1] }, configurable: true });
 const decision = await signed.route("POST /send", input);
 check("kind" in decision && decision.kind === "approval_pending" && decision.poll.endsWith(decision.approvalId),
   "a signed request with the matching CSRF token queues the declared approval");
