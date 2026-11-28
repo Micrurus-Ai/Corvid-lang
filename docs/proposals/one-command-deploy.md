@@ -31,7 +31,8 @@ Deployed: https://notes-7f3a.fly.dev  (deploy 3, `corvid ship --rollback` return
   - its databases and their migrations;
   - its `traces:` location and retention;
   - its health routes;
-  - whether it has an `identity` block.
+  - whether it has an `identity` block;
+  - whether its evaluations have a committed baseline (`.corvid-evals/`, B49), so the plan shows whether `corvid test` guards the app's AI against regressions.
 
   `corvid ship` reads these from the program through the same resolved deployment shape the existing deploy files use. The plan it prints is the program's own requirements, not a template.
 - **Consequential choices are asked, never assumed.** Who may reach the app is a question with no default. So is the app's name on its first deploy. A database that holds data is created only after it is listed in the plan and confirmed.
@@ -54,8 +55,49 @@ Deployed: https://notes-7f3a.fly.dev  (deploy 3, `corvid ship --rollback` return
 | A Corvid-hosted cloud | A billed service and an owner decision; not needed to reach "it has a URL". |
 | Configuration in `corvid.toml` | It would repeat what the program already declares, and the two would drift. |
 
+## SH-1 design: one list of what a program needs
+
+Today no one place says what a program needs to run. Each consumer reads its own part, from IR or AST. Mapped 2026-11-28:
+
+| Need | Where it is declared | Read today by |
+| --- | --- | --- |
+| `secret("NAME")`, `secret_read("NAME")` | a std tool call; the name is `args[0]` when it is a literal | the runtime, at the call |
+| Connector credentials | `IrConnector.auth` | `connector_secret_names`; a second copy on AST in the checker |
+| Webhook secrets | `IrRoute.verified.secret` | `RouteWebhook::load`, at serve start |
+| Database encryption keys | `IrDatabase.encryption_key_secret`, but only reachable through a table that uses it | serve's private `declared_data_keys`, **root module only** |
+| Database locations from the environment | `DatabaseLocation::Env` | `declared_databases` (AST, includes imports) |
+| `traces:` location from the environment | AST only | `RequestTraces::from_source` |
+| OAuth client id and secret | AST only (`identity`) | `client_id_var` and `client_secret_var` in the CLI crate |
+| Model provider keys | model names in `IrFile.models` and prompt routes, plus `CORVID_MODEL`; the key comes from each adapter's name prefix | each adapter's `handles()`; the prefix list is copied in `corvid doctor` and again in native wiring |
+
+**The design.** `corvid_driver::program_requirements(path) -> ProgramRequirements` builds one typed list from the module graph, imports included. The graph is used because three of the needs exist only in the AST. Each entry has:
+- a name;
+- what reads it (`secret call`, `connector github`, `webhook POST /hooks/stripe`, `database notes encryption`, …);
+- when it is needed (`at start`, `at first use`, `when answers are live`);
+- whether it is required.
+
+A secret name computed at run time (`secret(name)` with a non-literal argument) is listed as **unknown**. `corvid ship` refuses such a program until the name is a literal or declared, because a deploy cannot set a secret nobody can name. The list also carries:
+- each database's engine and location;
+- the `traces:` choice;
+- the identity providers;
+- the health routes;
+- the answers mode (recorded or live);
+- whether `.corvid-evals/` has a committed baseline.
+
+**Every consumer reads that one list.** These all move onto it:
+- `corvid ship --plan`;
+- serve's startup checks: encryption keys, webhook secrets and OAuth variables;
+- the generated env schema and PaaS secret templates, which today list `CORVID_DATABASE_URL`, a variable nothing reads;
+- `corvid doctor`, for the provider key a configured model needs.
+
+The model-to-key mapping becomes one public function beside the adapters, so doctor, the interpreter's wiring and native wiring stop keeping three lists.
+
+**What the three tiers get.** The backend checks a program's needs at compile time, not at first request. The frontend's dev console can show the same list ("this app needs 3 secrets; 1 is not set"). An assistant asked to deploy the app reads typed requirements instead of guessing from the source.
+
 ## Slices
 
+- [ ] SH-1a. `program_requirements`: the one list above, with tests for each source, imported modules included, and the unknown-name refusal. Serve's encryption-key, webhook and OAuth startup checks move onto it, which fixes imported modules' encryption keys not being required at start. The generated env schema and secrets templates list the program's real needs instead of `CORVID_DATABASE_URL`.
+- [ ] SH-1b. One public model-to-provider-key function beside the adapters, used by doctor, the interpreter's wiring and native wiring. Native's `GOOGLE_API_KEY` and `GEMINI_API_KEY` become the same rule on both tiers.
 - [ ] SH-1. The plan: derive the deployment from the program (secrets, databases, traces, health, identity), print it, ask who may reach the app, refuse a missing secret, and build the signed image. `--image-only` and a dry run (`--plan`).
 - [ ] SH-2. The Fly.io adapter through `flyctl`: create or update the app, set secrets in Fly's store, create the Postgres a program declares, deploy the image, and print the URL. Record each deploy, and support `--rollback`.
 - [ ] SH-3. Render and Cloud Run adapters.
