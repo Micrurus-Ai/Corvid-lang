@@ -1,208 +1,182 @@
-//! `corvid doctor` CLI dispatch — slice 24 / developer-experience
-//! diagnostics, decomposed in Phase 20j-A1.
+//! `corvid doctor`: says whether this install can run a first project, then
+//! what later features need and whether each is present.
 //!
-//! Two entry points:
+//! The output has three parts, in the order a newcomer needs them:
 //!
-//! - [`cmd_doctor`] runs the original Phase-20 readiness sweep
-//!   (cargo + rustc + targets + provider connectivity smoke tests).
-//! - [`cmd_doctor_v2`] is the slice 24 expansion that adds
-//!   per-environment-variable validators, `Corvid.lock` discovery,
-//!   and a Python-runtime probe.
-//!
-//! All process-spawn + env-validation + path-walk helpers
-//! (`command_succeeds`, `command_output`, `check_u16_env`,
-//! `check_u64_env`, `check_positive_u64_env`,
-//! `check_hex_key_env`, `find_upward`) are private to this
-//! module — no other CLI command consumes them.
+//! 1. **First run.** `corvid new` and `corvid run` need nothing but this
+//!    binary: a new project's AI step answers from recorded answers, with no
+//!    account or key. Doctor says so in one line.
+//! 2. **Later, when you need them.** Rust (native builds), the wasm target,
+//!    a live model, Ollama and Python. A missing one is noted, never an error.
+//! 3. **Settings.** Each `CORVID_*` setting that is set is validated, and a
+//!    value that is set but invalid fails doctor with the value redacted.
+//!    Unset settings are listed on one line: each has its documented default.
 
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
-#[allow(dead_code)]
+/// A setting doctor validates when it is set.
+struct Setting {
+    name: &'static str,
+    label: &'static str,
+    valid: fn(&str) -> bool,
+}
+
+const SETTINGS: &[Setting] = &[
+    Setting {
+        name: "CORVID_PORT",
+        label: "backend listen port",
+        valid: |v| v.parse::<u16>().is_ok(),
+    },
+    Setting {
+        name: "CORVID_HANDLER_TIMEOUT_MS",
+        label: "backend handler timeout",
+        valid: |v| v.parse::<u64>().is_ok(),
+    },
+    Setting {
+        name: "CORVID_MAX_REQUESTS",
+        label: "backend graceful drain request limit",
+        valid: |v| v.parse::<u64>().is_ok_and(|n| n > 0),
+    },
+    Setting {
+        name: "CORVID_TOKEN_KEY",
+        label: "connector token encryption key, 64 hex characters",
+        valid: |v| v.len() == 64 && v.chars().all(|ch| ch.is_ascii_hexdigit()),
+    },
+];
+
 pub(crate) fn cmd_doctor() -> Result<u8> {
     use corvid_driver::load_dotenv_walking;
 
-    println!("corvid doctor — checking local environment...\n");
-
-    // Try loading .env first so the rest of the checks see what programs would.
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    match load_dotenv_walking(&cwd) {
-        Some(p) => println!("  ✓ .env loaded from {}", p.display()),
-        None => println!("  · no .env file found from cwd upward (optional)"),
+    let dotenv = load_dotenv_walking(&cwd);
+
+    println!("corvid doctor\n");
+    println!("First run");
+    println!(
+        "  OK ready: `corvid new notes && cd notes && corvid run` needs no account or key \
+         (a new project's AI step uses recorded answers)"
+    );
+    if let Some(p) = &dotenv {
+        println!("  OK .env loaded from {}", p.display());
     }
 
-    // CORVID_MODEL
-    let model = std::env::var("CORVID_MODEL").ok();
-    match &model {
-        Some(v) => println!("  ✓ CORVID_MODEL = {v}"),
-        None => println!(
-            "  · CORVID_MODEL not set. Set one (e.g. `export CORVID_MODEL=gpt-4o-mini` or\n    `claude-opus-4-6`) or put `default_model = \"...\"` in corvid.toml under [llm]."
-        ),
-    }
-
-    // Anthropic
-    if std::env::var("ANTHROPIC_API_KEY").is_ok() {
-        println!("  ✓ ANTHROPIC_API_KEY set (Claude models available)");
-    } else {
-        println!("  · ANTHROPIC_API_KEY not set — Claude calls will error at the prompt site");
-    }
-
-    // OpenAI
-    if std::env::var("OPENAI_API_KEY").is_ok() {
-        println!("  ✓ OPENAI_API_KEY set (GPT / o-series models available)");
-    } else {
-        println!("  · OPENAI_API_KEY not set — OpenAI calls will error at the prompt site");
-    }
-
-    // Cross-check: model prefix vs. available keys.
-    if let Some(m) = &model {
-        if m.starts_with("claude-") && std::env::var("ANTHROPIC_API_KEY").is_err() {
-            println!("  ✗ CORVID_MODEL is `{m}` but ANTHROPIC_API_KEY is not set");
-        }
-        let openai_prefixes = ["gpt-", "o1-", "o3-", "o4-"];
-        if openai_prefixes.iter().any(|p| m.starts_with(p))
-            && std::env::var("OPENAI_API_KEY").is_err()
-        {
-            println!("  ✗ CORVID_MODEL is `{m}` but OPENAI_API_KEY is not set");
-        }
-    }
-
-    print_python_command_status();
-    Ok(0)
-}
-
-pub(crate) fn cmd_doctor_v2() -> Result<u8> {
-    use corvid_driver::load_dotenv_walking;
-
-    println!("corvid doctor - checking local environment...\n");
     let mut ok = true;
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-
-    match load_dotenv_walking(&cwd) {
-        Some(p) => println!("  OK .env loaded from {}", p.display()),
-        None => println!("  .. no .env file found from cwd upward (optional)"),
-    }
-
-    if command_succeeds("cargo", &["--version"]) {
-        println!("  OK cargo detected");
-    } else {
-        println!("  .. cargo unavailable (used for source builds and native server wrappers)");
-    }
-
-    if command_succeeds("rustc", &["--version"]) {
-        println!("  OK rustc detected");
-    } else {
-        println!("  .. rustc unavailable (used for source builds and native server wrappers)");
-    }
-
-    if command_output("rustup", &["target", "list", "--installed"])
-        .map(|stdout| stdout.contains("wasm32-unknown-unknown"))
-        .unwrap_or(false)
-    {
-        println!("  OK wasm32-unknown-unknown target installed");
-    } else {
-        println!("  .. wasm32-unknown-unknown target missing (`rustup target add wasm32-unknown-unknown`)");
-    }
-
-    let model = std::env::var("CORVID_MODEL").ok();
-    match &model {
-        Some(v) => println!("  OK CORVID_MODEL = {v}"),
-        None => println!("  .. CORVID_MODEL not set"),
-    }
-
-    let anthropic = std::env::var("ANTHROPIC_API_KEY").is_ok();
-    let openai = std::env::var("OPENAI_API_KEY").is_ok();
-    println!(
-        "  {} ANTHROPIC_API_KEY {}",
-        if anthropic { "OK" } else { ".." },
-        if anthropic { "set" } else { "not set" }
+    println!("\nLater, when you need them");
+    optional(
+        command_succeeds("cargo", &["--version"]) && command_succeeds("rustc", &["--version"]),
+        "Rust toolchain",
+        "Rust not installed: needed only for `corvid build --target=native` and native servers",
     );
-    println!(
-        "  {} OPENAI_API_KEY {}",
-        if openai { "OK" } else { ".." },
-        if openai { "set" } else { "not set" }
+    optional(
+        command_output("rustup", &["target", "list", "--installed"])
+            .is_some_and(|stdout| stdout.contains("wasm32-unknown-unknown")),
+        "wasm32-unknown-unknown target",
+        "wasm target not installed: needed only for `--target=wasm` (`rustup target add wasm32-unknown-unknown`)",
+    );
+    ok &= live_model_status();
+    optional(
+        command_succeeds("ollama", &["--version"]),
+        "Ollama",
+        "Ollama not installed: needed only for local-model demos",
+    );
+    optional(
+        command_succeeds("python3", &["--version"]) || command_succeeds("python", &["--version"]),
+        "Python",
+        "Python not installed: needed only to run files from `--target=python`",
     );
 
-    if let Some(m) = &model {
-        if m.starts_with("claude-") && !anthropic {
-            ok = false;
-            println!("  XX CORVID_MODEL is `{m}` but ANTHROPIC_API_KEY is not set");
-        }
-        if ["gpt-", "o1-", "o3-", "o4-"]
-            .iter()
-            .any(|prefix| m.starts_with(prefix))
-            && !openai
-        {
-            ok = false;
-            println!("  XX CORVID_MODEL is `{m}` but OPENAI_API_KEY is not set");
+    println!("\nSettings");
+    let mut unset = Vec::new();
+    for setting in SETTINGS {
+        match std::env::var(setting.name) {
+            Ok(value) if (setting.valid)(&value) => {
+                println!("  OK {} valid ({})", setting.name, setting.label)
+            }
+            Ok(_) => {
+                ok = false;
+                println!(
+                    "  XX {} invalid ({}); value redacted",
+                    setting.name, setting.label
+                );
+            }
+            Err(_) => unset.push(setting.name),
         }
     }
+    if let Ok(value) = std::env::var("CORVID_APPROVER") {
+        println!("  OK CORVID_APPROVER = {value}");
+    }
+    if !unset.is_empty() {
+        println!("  .. not set, defaults apply: {}", unset.join(", "));
+    }
+    if let Some(path) = find_upward(&cwd, "Corvid.lock") {
+        println!("  OK registry lockfile found at {}", path.display());
+    }
 
-    println!(
-        "  {} ollama {}",
-        if command_succeeds("ollama", &["--version"]) {
-            "OK"
-        } else {
-            ".."
-        },
-        if command_succeeds("ollama", &["--version"]) {
-            "detected"
-        } else {
-            "not detected (only needed for local-model demos)"
-        }
-    );
-
-    let trace_dir = cwd.join("target").join("trace");
-    if trace_dir.exists() {
-        println!("  OK replay storage present at {}", trace_dir.display());
+    println!();
+    if ok {
+        println!("Nothing to fix.");
     } else {
-        println!(
-            "  .. replay storage not initialized yet (expected at {})",
-            trace_dir.display()
-        );
+        println!("Fix the lines marked XX above.");
     }
-
-    match std::env::var("CORVID_APPROVER").ok() {
-        Some(value) => println!("  OK CORVID_APPROVER = {value}"),
-        None => println!("  .. CORVID_APPROVER not set"),
-    }
-
-    if !check_u16_env("CORVID_PORT", "backend listen port") {
-        ok = false;
-    }
-    if !check_u64_env("CORVID_HANDLER_TIMEOUT_MS", "backend handler timeout") {
-        ok = false;
-    }
-    if !check_positive_u64_env(
-        "CORVID_MAX_REQUESTS",
-        "backend graceful drain request limit",
-    ) {
-        ok = false;
-    }
-    if !check_hex_key_env("CORVID_TOKEN_KEY", 64, "connector token encryption key") {
-        ok = false;
-    }
-
-    match find_upward(&cwd, "Corvid.lock") {
-        Some(path) => println!("  OK registry lockfile found at {}", path.display()),
-        None => println!("  .. no Corvid.lock found from cwd upward"),
-    }
-
-    print_python_command_status();
     Ok(if ok { 0 } else { 1 })
 }
 
-fn print_python_command_status() {
-    let has_python =
-        command_succeeds("python3", &["--version"]) || command_succeeds("python", &["--version"]);
-    if has_python {
-        println!("  .. Python command available to run generated Python files");
+/// Prints a later-only need: present, or a note saying when it is needed.
+fn optional(present: bool, name: &str, missing: &str) {
+    if present {
+        println!("  OK {name}");
     } else {
-        println!("  .. Install a Python interpreter to run generated Python files");
+        println!("  .. {missing}");
     }
-    println!("  .. This CLI uses the Python runtime library selected when it was built.");
-    println!();
-    println!("For model calls, configure CORVID_MODEL and the credentials for your provider.");
+}
+
+/// Reports whether live model calls are configured. Returns false only when
+/// the configuration contradicts itself: a model is chosen whose provider
+/// has no key.
+fn live_model_status() -> bool {
+    let model = std::env::var("CORVID_MODEL").ok();
+    let anthropic = std::env::var("ANTHROPIC_API_KEY").is_ok();
+    let openai = std::env::var("OPENAI_API_KEY").is_ok();
+    let keys: Vec<&str> = [("ANTHROPIC_API_KEY", anthropic), ("OPENAI_API_KEY", openai)]
+        .into_iter()
+        .filter_map(|(name, set)| set.then_some(name))
+        .collect();
+
+    let Some(m) = model else {
+        if keys.is_empty() {
+            println!(
+                "  .. live model not configured: needed only for `corvid run --live`; \
+                 set CORVID_MODEL and the provider's key"
+            );
+        } else {
+            println!(
+                "  .. {} set, but CORVID_MODEL is not: set it to use `corvid run --live`",
+                keys.join(" and ")
+            );
+        }
+        return true;
+    };
+    let needs = if m.starts_with("claude-") {
+        Some(("ANTHROPIC_API_KEY", anthropic))
+    } else if ["gpt-", "o1-", "o3-", "o4-"]
+        .iter()
+        .any(|prefix| m.starts_with(prefix))
+    {
+        Some(("OPENAI_API_KEY", openai))
+    } else {
+        None
+    };
+    match needs {
+        Some((key, false)) => {
+            println!("  XX CORVID_MODEL is `{m}` but {key} is not set");
+            false
+        }
+        _ => {
+            println!("  OK live model: CORVID_MODEL = {m}");
+            true
+        }
+    }
 }
 
 fn command_succeeds(program: &str, args: &[&str]) -> bool {
@@ -218,87 +192,8 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
         .args(args)
         .output()
         .ok()
-        .and_then(|output| {
-            if output.status.success() {
-                Some(String::from_utf8_lossy(&output.stdout).to_string())
-            } else {
-                None
-            }
-        })
-}
-
-
-
-fn check_u16_env(name: &str, label: &str) -> bool {
-    match std::env::var(name) {
-        Ok(value) if value.parse::<u16>().is_ok() => {
-            println!("  OK {name} valid ({label})");
-            true
-        }
-        Ok(_) => {
-            println!("  XX {name} invalid ({label}); value redacted");
-            false
-        }
-        Err(_) => {
-            println!("  .. {name} not set ({label})");
-            true
-        }
-    }
-}
-
-fn check_u64_env(name: &str, label: &str) -> bool {
-    match std::env::var(name) {
-        Ok(value) if value.parse::<u64>().is_ok() => {
-            println!("  OK {name} valid ({label})");
-            true
-        }
-        Ok(_) => {
-            println!("  XX {name} invalid ({label}); value redacted");
-            false
-        }
-        Err(_) => {
-            println!("  .. {name} not set ({label})");
-            true
-        }
-    }
-}
-
-fn check_positive_u64_env(name: &str, label: &str) -> bool {
-    match std::env::var(name) {
-        Ok(value) => match value.parse::<u64>() {
-            Ok(parsed) if parsed > 0 => {
-                println!("  OK {name} valid ({label})");
-                true
-            }
-            _ => {
-                println!("  XX {name} invalid ({label}); value redacted");
-                false
-            }
-        },
-        Err(_) => {
-            println!("  .. {name} not set ({label})");
-            true
-        }
-    }
-}
-
-fn check_hex_key_env(name: &str, expected_len: usize, label: &str) -> bool {
-    match std::env::var(name) {
-        Ok(value)
-            if value.len() == expected_len && value.chars().all(|ch| ch.is_ascii_hexdigit()) =>
-        {
-            println!("  OK {name} valid ({label})");
-            true
-        }
-        Ok(_) => {
-            println!("  XX {name} invalid ({label}); value redacted");
-            false
-        }
-        Err(_) => {
-            println!("  .. {name} not set ({label})");
-            true
-        }
-    }
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 fn find_upward(start: &Path, name: &str) -> Option<PathBuf> {

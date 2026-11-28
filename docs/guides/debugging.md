@@ -60,13 +60,10 @@ between modes is a connector contract bug.
 
 ## When `corvid doctor` is red
 
-Each check has a one-line "how to fix" hint. Common failures:
+Doctor fails only on a line marked `XX`. Missing optional tools (Rust, the Wasm target, Ollama, Python) are marked `..` and never fail it. The failures:
 
-- C toolchain missing → install `cc` (`xcode-select --install` /
-  `apt install build-essential` / Visual Studio Build Tools).
-- Provider key missing → `export OPENAI_API_KEY=...` (or whichever
-  provider you configured).
-- Replay storage permissions → `chmod -R u+w ~/.corvid/replay`.
+- A `CORVID_*` setting is set but invalid, such as a non-numeric `CORVID_PORT` or a `CORVID_TOKEN_KEY` that is not 64 hex characters. The value is redacted. Fix it or unset it.
+- `CORVID_MODEL` names a provider whose key is not set, such as a `claude-` model without `ANTHROPIC_API_KEY`. Set the key, or unset `CORVID_MODEL` so runs use recorded answers.
 
 ## Common pitfalls
 

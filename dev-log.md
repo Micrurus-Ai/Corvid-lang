@@ -2,6 +2,34 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### B23 FH-2 part 1: the Linux first-hour run, install and doctor
+
+Launch track step 2. Run 1 installed Corvid in a fresh `ubuntu:24.04`
+container exactly as the README says and recorded every stumble in
+`docs/proposals/first-hour-audit-results.md`.
+
+- **README.** Its first example declared a `server` with no `traces:`
+  (a compile error since L3), and its lead section called shared actions
+  future work, though B10 and B11 are built. It now leads with `action`
+  declarations, `assistants: allow` / `confirm`, `form_for` and
+  `button_for`.
+- **Doctor.** It listed a dozen unset settings one by one and ended by
+  telling a newcomer to configure a model and credentials, which B21 made
+  untrue. It now opens with "First run: OK ready", lists later-only needs
+  as notes, puts unset settings on one line, and fails only on an invalid
+  setting or a model without its key. One table of settings replaces four
+  near-identical checkers, and the dead older copy of doctor is removed.
+  The book's install chapter and the debugging guide described checks
+  doctor never made (a C toolchain, replay-storage permissions); both now
+  say what it does. Alternatives considered: keeping one line per unset
+  setting (noise that reads as failure), or hiding unset settings
+  entirely (a reader could not tell doctor knows them).
+- **Found, needs the owner.** The release the README installs is
+  `corvid 0.0.1`. Its starter fails at once (`agent greet expects 1
+  argument(s)`) and it has none of B21. Nothing built since reaches a
+  person who installs from the README. Step 2 onwards is repeated once
+  a current release is published.
+
 ### B21 F1 to F3: a new project's AI step runs with no API key
 
 Launch track step 1. A developer trying Corvid reaches a working AI step

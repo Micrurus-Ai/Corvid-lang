@@ -40,7 +40,7 @@ use crate::commands::eval::*;
 use crate::commands::jobs::*;
 use crate::commands::misc::*;
 use crate::commands::test::*;
-use crate::doctor_cmd::cmd_doctor_v2;
+use crate::doctor_cmd::cmd_doctor;
 use crate::format::{
     approval_summary_value, approvals_inspect_summary, approvals_queue_summary, audit_event_value,
 };
@@ -499,7 +499,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             }
         },
         Some(Command::Repl) => cmd_repl(),
-        Some(Command::Doctor) => cmd_doctor_v2(),
+        Some(Command::Doctor) => cmd_doctor(),
         Some(Command::Audit { file, json }) => audit_cmd::run_audit(&file, json),
         Some(Command::Deploy { command }) => match command {
             DeployCommand::Package { app, out, cdylib } => {
