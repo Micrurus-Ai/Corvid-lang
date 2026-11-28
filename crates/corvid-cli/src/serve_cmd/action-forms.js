@@ -70,7 +70,7 @@ async function showLiveReceipt(form, reply) {
         status.setAttribute("role", "status");
         form.append(status);
     }
-    status.textContent = "Working?";
+    status.textContent = "Submitting action...";
     try {
         const response = await reply;
         const value = await response.json();
@@ -88,7 +88,7 @@ async function submit(form, button, destination, region, status, output, agentIn
     try {
         const body = new URLSearchParams(new FormData(form, button ?? undefined));
         if (disable) button.disabled = true;
-        status.textContent = "Working?";
+        status.textContent = "Submitting action...";
         const action = form.dataset.corvidAction;
         const call = liveFormActions.has(action) && !agentInvoked && form.hasAttribute("data-corvid-receipt-field")
             ? callOnLivePage(location.origin, action, { form: body.toString() }) : undefined;
