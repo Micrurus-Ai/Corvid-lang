@@ -114,7 +114,12 @@ def check_stream_cleanup(cli, installed, env, channel, http_only):
 
             if http_only:
                 with urlopen(url + "/events", timeout=5) as stream:
-                    assert b"tick" in stream.readline()
+                    # Route streams are named events (e9d7361a): `event: chunk`,
+                    # then its `data:` line.
+                    line = stream.readline()
+                    while line and not line.startswith(b"data:"):
+                        line = stream.readline()
+                    assert b"tick" in line, line
                     check_locked()
             else:
                 from playwright.sync_api import expect, sync_playwright
@@ -677,7 +682,9 @@ def verify(args):
             provider.requests, provider.outputs = Queue(), Queue()
             provider.waiting, provider.closed = Event(), Event()
             Thread(target=provider.serve_forever, daemon=True).start()
-            local_env = dict(env, CORVID_TEST_MOCK_LLM="0", NO_PROXY="127.0.0.1",
+            # `corvid new` projects answer from recorded answers (B21); this
+            # check talks to a live stand-in model, so it chooses live.
+            local_env = dict(env, CORVID_TEST_MOCK_LLM="0", CORVID_ANSWERS="live", NO_PROXY="127.0.0.1",
                              CORVID_MODEL=f"openai-compat:http://127.0.0.1:{provider.server_port}/v1:local-model")
             try:
                 check_ask_deadline(cli, installed, local_env, provider)
