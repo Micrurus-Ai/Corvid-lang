@@ -169,6 +169,10 @@ agent apply_result(edit: ApplyTitles, owner: String) -> ApplyResult:
         Ok(outcome) -> outcome
         Err(_) -> StorageUnavailable
 
+action apply_reviewed_titles(edit: ApplyTitles, by: Caller) -> ApplyResult requires permission("shelves.review"):
+    assistants: confirm "Apply the three reviewed shelf titles."
+    return apply_result(edit, by.id)
+
 fn receipt_page(outcomes: List<ShelfOutcome>) -> String:
     content: List<View> = []
     for outcome in outcomes:
@@ -235,14 +239,14 @@ server reviews:
             Err(reason) -> failure(reason)
 
     route POST "/proposals/apply" form ApplyTitles -> html requires permission("shelves.review"):
-        return match apply_result(body, actor.id):
+        return match apply_reviewed_titles(body, actor):
             Reviewed(outcomes) -> receipt_page(outcomes)
             InvalidProposal -> failure("Review the proposal and enter a title for every shelf.")
             KeyConflict -> failure("These edits differ from the applied proposal. Start a new review.")
             StorageUnavailable -> failure("Storage unavailable. Go back and retry the review.")
 
     route POST "/proposals/apply-result" form ApplyTitles -> json ApplyResult requires permission("shelves.review"):
-        return apply_result(body, actor.id)
+        return apply_reviewed_titles(body, actor)
 
     route GET "/work" -> html requires permission("shelves.review"):
         return match work_screen(actor.id):

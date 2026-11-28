@@ -1,4 +1,4 @@
-public agent read_page(current: Int) -> Int:
+public action read_page(current: Int) -> Int requires anyone:
     return current + 1
 
 agent reset_pages(current: Int) -> Int:
