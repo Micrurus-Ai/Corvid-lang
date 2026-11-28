@@ -30,7 +30,8 @@ function screen(rows: ReturnType<typeof list>, selected: number, saved: boolean)
   const items = rows.map(({shelf, title}) => {
     const text = escape(String(title));
     const form = shelf === selected ? template.forms[selected].replaceAll("__TITLE__", () => text) : "";
-    return `<li><a href="/edit?shelf=${shelf}">Shelf ${shelf}: ${text}</a>${form}</li>`;
+    const link = template.links[String(shelf)].replace("__TITLE__", () => text);
+    return `<li>${link}${form}</li>`;
   });
   return template.prefix + (saved ? "<p>Saved</p>" : "") + "<ul>" + items.join("") + "</ul>" + template.suffix;
 }

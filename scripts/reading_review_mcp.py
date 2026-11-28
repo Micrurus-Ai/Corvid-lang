@@ -18,7 +18,7 @@ class ReviewTool(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "form":
-            self.active = (attrs.get("action") == "/proposals/apply" and
+            self.active = (attrs.get("action") == "/actions/apply_reviewed_titles" and
                            attrs.get("method", "").lower() == "post" and bool(attrs.get("toolname")))
             if self.active:
                 self.name = attrs["toolname"]
@@ -119,11 +119,12 @@ class ReviewEndpoint(BaseHTTPRequestHandler):
         if (not isinstance(args, dict) or set(args) != set(tool["inputSchema"]["required"])
                 or not all(isinstance(value, str) for value in args.values())):
             return {"error": {"code": -32602, "message": "Expected the reviewed title fields"}}
-        status, receipt = self.upstream("/proposals/apply-result", {**args, **context})
+        status, receipt = self.upstream("/actions/apply_reviewed_titles", {**args, **context})
         if status != 200:
             return status
-        return {"result": {"content": [{"type": "text", "text": receipt.decode()}],
-                           "isError": json.loads(receipt)["variant"] != "Reviewed"}}
+        result = json.loads(receipt)["result"]
+        return {"result": {"content": [{"type": "text", "text": json.dumps(result)}],
+                           "isError": result["variant"] != "Reviewed"}}
 
 
 def review_server(app_port, proposal_key, port=0):

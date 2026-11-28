@@ -285,6 +285,7 @@ def package_audited_app(cli, project, directory):
 
 
 def run(args):
+    print("Corvid storage:", args.storage, flush=True)
     cli = args.cli.resolve()
     with TemporaryDirectory() as tmp, ExitStack() as stack:
         root = Path(tmp)
@@ -294,7 +295,7 @@ def run(args):
             shutil.copytree(
                 ROOT / "examples/reading_list" / folder, project / folder, dirs_exist_ok=True
             )
-        instrument(project / "src")
+        instrument(project / "src", storage=args.storage)
         if args.profile_writer:
             instrument_writer_transaction(project / "src")
         if args.profile_order:
@@ -315,6 +316,7 @@ def run(args):
         env = dict(
             os.environ,
             CORVID_TEST_MOCK_LLM="0",
+            CORVID_ANSWERS="live",
             NO_PROXY="127.0.0.1",
             CORVID_MODEL=f"openai-compat:{base}:local-model",
         )
@@ -403,6 +405,7 @@ def run(args):
             json.dumps(
                 {
                     "chrome": version,
+                    "storage": args.storage,
                     "cli": subprocess.check_output([cli, "--version"], text=True).strip(),
                     "comparison": reference,
                     "binaries_sha256": {
@@ -471,7 +474,12 @@ if __name__ == "__main__":
         action="store_true",
         help="time BEGIN IMMEDIATE, the update and COMMIT on Corvid",
     )
+    parser.add_argument("--storage", choices=("typed", "request-local-sql"),
+                        help="current table app by default; writer profiles and CLI comparisons default to the historical SQL fixture")
     args = parser.parse_args()
+    args.storage = args.storage or ("request-local-sql" if args.profile_writer or args.compare_cli else "typed")
+    if (args.profile_writer or args.profile_order) and args.storage != "request-local-sql":
+        parser.error("writer and order profiles measure raw SQL operations; use --storage request-local-sql")
     if args.rounds < 1 or not 1 <= args.delay_ms <= 4000:
         parser.error("need positive rounds and a model delay between 1 and 4000 ms")
     if len(set(args.editors)) != len(args.editors):

@@ -171,7 +171,8 @@ def check_contract_change(cli, installed, env, page=None):
             page.get_by_label("title", exact=True).fill("Stale edit")
     source = installed / "src/main.cor"
     original = source.read_text(encoding="utf-8")
-    changed = original.replace("    title: String\n", "    book_title: String\n", 1)
+    head, definition = original.split("public type Reading:", 1)
+    changed = head + "public type Reading:" + definition.replace("    title: String\n", "    book_title: String\n", 1)
     try:
         source.write_text(changed.replace("reading.title", "reading.book_title"), encoding="utf-8")
         subprocess.run([cli, "check"], cwd=installed, env=env, check=True)
@@ -421,7 +422,7 @@ def check_batch(cli, installed, env, provider, channel, http_only, webmcp=False,
         review = post(url + "/proposals/review", b"", reviewer)
         provider.requests.get(timeout=2)
         form = PreviewForm(review)
-        assert form.action == "/proposals/apply" and shelves() == before
+        assert form.action == "/actions/apply_reviewed_titles" and shelves() == before
         assert form.tool == "apply_reviewed_titles"
         for name, title in proposed.items():
             assert form.fields[name] == title
@@ -486,7 +487,10 @@ def check_batch(cli, installed, env, provider, channel, http_only, webmcp=False,
             ("SavedShelf", [1]), ("ChangedShelf", [2]), ("SavedShelf", [3])]
         assert json.loads(post(endpoint, payload, reviewer)) == receipt
         assert json.loads(post(endpoint, urlencode(dict(fields, third="Different")).encode(), reviewer))["variant"] == "KeyConflict"
-        summary = post(url + form.action, payload, reviewer)
+        action_receipt = json.loads(post(url + form.action, payload, reviewer))
+        assert action_receipt["result"] == receipt
+        summary = post(url + "/proposals/apply", payload, reviewer)
+        assert action_receipt["message"] in summary
         assert "Shelf 2 changed since review" in summary
         assert all(f"Shelf {i} saved." in summary for i in (1, 3))
         assert shelves() == committed
@@ -657,7 +661,7 @@ def verify(args):
         project = root / "reading-list"
         subprocess.run([cli, "new", project.name], cwd=root, env=env, check=True)
         shutil.copyfile(example / "src/main.cor", project / "src/main.cor")
-        for name in ("reviews.cor", "handoff.cor", "extract.cor"):
+        for name in ("reviews.cor", "handoff.cor", "extraction_storage.cor", "extract.cor"):
             shutil.copyfile(example / "src" / name, project / "src" / name)
         subprocess.run([cli, "check", "src/extract.cor"], cwd=project, env=env, check=True)
         subprocess.run([cli, "check", "src/reviews.cor"], cwd=project, env=env, check=True)

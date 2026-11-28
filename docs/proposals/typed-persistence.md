@@ -140,7 +140,7 @@ agent shelves_of(user: String) -> List<Shelf>:
     cannot be replayed into in-memory SQLite.
 - [ ] P5. MySQL on the same suite.
 - [ ] P6. Native target.
-- [ ] P7. Port `examples/reading_list` from hand-written SQL to tables, in three parts: atomic writes (P7a, done), keys of two or more columns (P7b, done), and the port (P7c).
+- [x] P7. Port `examples/reading_list` from hand-written SQL to tables, in three parts: atomic writes (P7a, done), keys of two or more columns (P7b, done), and the port (P7c).
 
 ## Settled during implementation
 

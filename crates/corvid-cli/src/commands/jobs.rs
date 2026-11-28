@@ -203,6 +203,7 @@ pub(crate) fn cmd_jobs_run(
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()
         .build()?;
     runtime.block_on(async move {
@@ -265,6 +266,7 @@ pub(crate) fn cmd_jobs_replay(
 
     let base_builder = Runtime::builder().approver(Arc::new(StdinApprover::new()));
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()
         .build()
         .context("failed to build tokio runtime for job replay")?;

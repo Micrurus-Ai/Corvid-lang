@@ -1,10 +1,17 @@
-import "std:db" use db_open, db_execute, db_query_rows, db_param_text, db_param_int
-import "std:json" use json_get_int, json_get_string
+import "std:crypto" use random_token
 import "std:ui" as ui
 import "std:ui" use View
 
 import "./handoff" use ExtractionRequest, Checkpoint, Revision, start_extraction, checkpoint, revise, work_response, work_screen
-import "./main" use Reading, Selection, Search, SearchResult, find_titles, list_readings, save, search_page
+import "./main" use reading_storage, ShelfSnapshot, shelf_snapshots, save_seen_title, Reading, Selection, Search, SearchResult, find_titles, list_readings, save, search_page
+
+table proposal_items in reading_storage:
+    key proposal_key: String
+    key shelf: Int
+    base_revision: Int
+    applied_title: Option<String>
+    outcome: Option<String>
+    owner: Option<String>
 
 identity readers:
     provider google
@@ -14,55 +21,6 @@ identity readers:
     roles:
         reviewer: "shelves.review"
         editor: "shelves.edit"
-
-# The session cookie stays HttpOnly. Echo the companion CSRF cookie on each form POST.
-fn review_controls() -> View:
-    return View("""<p id='review-status' role='status'></p><section id='review'></section><script>
-const pendingReviews = new WeakSet();
-document.addEventListener('submit', event => {
-    const form = event.target;
-    if (form.method !== 'post') return;
-    event.preventDefault();
-    const result = submitReview(form, event.agentInvoked);
-    if (event.agentInvoked) event.respondWith(result);
-});
-async function submitReview(form, agentInvoked) {
-    if (pendingReviews.has(form)) return 'Review already in progress.';
-    pendingReviews.add(form);
-    const button = form.querySelector('button');
-    const status = document.querySelector('#review-status');
-    const token = document.cookie.split('; ').find(cookie => cookie.startsWith('corvid_csrf='));
-    if (!agentInvoked) button.disabled = true;
-    status.textContent = 'Working...';
-    try {
-        const response = await fetch(form.action, {
-            method: 'POST', headers: {'X-CSRF-Token': token?.slice('corvid_csrf='.length) || ''},
-            body: new URLSearchParams(new FormData(form))
-        });
-        if (!response.ok) {
-            status.textContent = response.status === 401 ? 'Sign in to review.' :
-                response.status === 403 ? 'Permission denied. Check your access.' : 'Review failed. Try again.';
-            return status.textContent;
-        }
-        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-        if (agentInvoked) {
-            // Removing the registered form cancels the browser's pending tool reply.
-            status.replaceChildren(...page.body.childNodes);
-            return status.textContent.trim();
-        }
-        const review = document.querySelector('#review');
-        review.replaceChildren(...page.body.childNodes);
-        status.textContent = '';
-        return review.textContent.trim();
-    } catch {
-        status.textContent = 'Request interrupted. Retry this form.';
-        return status.textContent;
-    } finally {
-        pendingReviews.delete(form);
-        if (!agentInvoked) button.disabled = false;
-    }
-}
-</script>""")
 
 type Titles:
     first: String
@@ -90,39 +48,39 @@ prompt recommend_three(first: String, second: String, third: String) -> Titles:
     user: "Shelf 1: {first}. Shelf 2: {second}. Shelf 3: {third}."
 
 agent review_three(owner: String) -> Result<String, String>:
-    db = db_open("reading.sqlite")?
-    rows = db_query_rows(db, "SELECT shelf, title, revision FROM shelves ORDER BY shelf", [])?
+    rows = shelf_snapshots()
     if rows.length() != 3:
         return Err("Expected three shelves.")
-    first = json_get_string(rows[0], "title")?
-    second = json_get_string(rows[1], "title")?
-    third = json_get_string(rows[2], "title")?
+    first = rows[0].title
+    second = rows[1].title
+    third = rows[2].title
     titles = try recommend_three(first, second, third) timeout 30000
     if titles.first.trim() == "" or titles.second.trim() == "" or titles.third.trim() == "":
         return Err("Each shelf needs a proposed title.")
-    keys = db_query_rows(db, "SELECT lower(hex(randomblob(32))) AS token", [])?
-    key = json_get_string(keys[0], "token")?
-    db_execute(db, "BEGIN IMMEDIATE", [])?
-    for row in rows:
-        shelf = json_get_int(row, "shelf")?
-        revision = json_get_int(row, "revision")?
-        db_execute(db, "INSERT INTO proposal_items(proposal_key, shelf, base_revision, owner) VALUES (?, ?, ?, ?)", [db_param_text(key), db_param_int(shelf), db_param_int(revision), db_param_text(owner)])?
-    db_execute(db, "COMMIT", [])?
-    return Ok(review_form(key, titles, first, second, third))
+    key = "reading-list review".utf8().hmac_sha256(random_token(32)).to_hex()
+    stored = store_review(key, owner, rows)
+    return match stored:
+        Ok(_) -> Ok(review_form(key, titles, first, second, third))
+        Err(_) -> Err("The proposal could not be stored.")
+
+agent store_review(key: String, owner: String, rows: List<ShelfSnapshot>) -> Result<Int, Conflict<proposal_items>>:
+    atomic:
+        for row in rows:
+            item = proposal_items.insert(proposal_items(key, row.shelf, row.revision, None, None, Some(owner)))?
+    return Ok(rows.length())
 
 type ProposalContext:
     proposal_key: String
 
 agent discover_review(context: ProposalContext, owner: String) -> Result<String, String>:
-    db = db_open("reading.sqlite")?
-    rows = db_query_rows(db, "SELECT shelf FROM proposal_items WHERE proposal_key = ? AND owner = ? ORDER BY shelf", [db_param_text(context.proposal_key), db_param_text(owner)])?
+    rows = owned_review(context.proposal_key, owner)
     if rows.length() != 3:
         return Ok(ui.page("Review unavailable", []))
     return Ok(review_form(context.proposal_key, Titles("", "", ""), "", "", ""))
 
 fn review_form(key: String, titles: Titles, first: String, second: String, third: String) -> String:
     controls = [
-        View("<form method='post' action='/proposals/apply' toolname='apply_reviewed_titles' tooldescription='Apply the three reviewed shelf titles after confirmation.'>"),
+        View("<form method='post' action='/actions/apply_reviewed_titles' data-corvid-action='apply_reviewed_titles' data-corvid-receipt-field='message' toolname='apply_reviewed_titles' tooldescription='Apply the three reviewed shelf titles after confirmation.'>"),
         View("<input type='hidden' name='proposal_key' value='" + key + "'>"),
         ui.text_field("Shelf 1, currently " + first, "first", titles.first),
         ui.text_field("Shelf 2, currently " + second, "second", titles.second),
@@ -133,57 +91,76 @@ fn review_form(key: String, titles: Titles, first: String, second: String, third
     ]
     return ui.page("Review three shelves", controls)
 
-agent apply_three(edit: ApplyTitles, owner: String) -> Result<ApplyResult, String>:
+agent owned_review(key: String, owner: String) -> List<proposal_items>:
+    rows: List<proposal_items> = []
+    for row in proposal_items.where(fn (item) -> item.proposal_key == key).order_by(fn (item) -> item.shelf):
+        if row.owner == Some(owner):
+            rows.append(row)
+    return rows
+
+agent apply_three(edit: ApplyTitles, owner: String) -> Result<ApplyResult, Conflict<proposal_items>>:
     titles = [edit.first, edit.second, edit.third]
-    db = db_open("reading.sqlite")?
-    db_execute(db, "BEGIN IMMEDIATE", [])?
-    rows = db_query_rows(db, "SELECT shelf, base_revision, coalesce(applied_title, '') AS previous, coalesce(outcome, '') AS outcome FROM proposal_items WHERE proposal_key = ? AND owner = ? ORDER BY shelf", [db_param_text(edit.proposal_key), db_param_text(owner)])?
-    if rows.length() != 3:
-        return Ok(InvalidProposal)
     outcomes: List<ShelfOutcome> = []
-    for row in rows:
-        shelf = json_get_int(row, "shelf")?
-        title = titles[shelf - 1]
-        if title.trim() == "":
-            return Ok(InvalidProposal)
-        previous = json_get_string(row, "previous")?
-        outcome = json_get_string(row, "outcome")?
-        if outcome != "" and previous != title:
-            return Ok(KeyConflict)
-        if outcome == "":
-            revision = json_get_int(row, "base_revision")?
-            write = db_execute(db, "UPDATE shelves SET title = ?, revision = revision + 1 WHERE shelf = ? AND revision = ?", [db_param_text(title), db_param_int(shelf), db_param_int(revision)])?
-            outcome = "Conflict"
-            if write.rows_affected == 1:
-                outcome = "Saved"
-            db_execute(db, "UPDATE proposal_items SET applied_title = ?, outcome = ? WHERE proposal_key = ? AND shelf = ?", [db_param_text(title), db_param_text(outcome), db_param_text(edit.proposal_key), db_param_int(shelf)])?
-        if outcome == "Saved":
-            outcomes.append(SavedShelf(shelf))
-        else:
-            outcomes.append(ChangedShelf(shelf))
-    db_execute(db, "COMMIT", [])?
-    return Ok(Reviewed(outcomes))
+    result: ApplyResult = InvalidProposal
+    atomic:
+        rows = owned_review(edit.proposal_key, owner)
+        valid = rows.length() == 3
+        for row in rows:
+            title = titles[row.shelf - 1]
+            if title.trim() == "":
+                valid = false
+            if row.outcome != None and row.applied_title != Some(title):
+                result = KeyConflict
+                valid = false
+        if valid:
+            for row in rows:
+                title = titles[row.shelf - 1]
+                saved = row.outcome == Some("Saved")
+                if row.outcome == None:
+                    saved = save_seen_title(row.shelf, title, row.base_revision)
+                    outcome = "Conflict"
+                    if saved:
+                        outcome = "Saved"
+                    item = proposal_items.save(proposal_items { applied_title: Some(title), outcome: Some(outcome), ..row })?
+                if saved:
+                    outcomes.append(SavedShelf(row.shelf))
+                else:
+                    outcomes.append(ChangedShelf(row.shelf))
+            result = Reviewed(outcomes)
+    return Ok(result)
 
 agent apply_result(edit: ApplyTitles, owner: String) -> ApplyResult:
     return match apply_three(edit, owner):
         Ok(outcome) -> outcome
         Err(_) -> StorageUnavailable
 
-fn receipt_page(outcomes: List<ShelfOutcome>) -> String:
-    content: List<View> = []
-    for outcome in outcomes:
-        message = match outcome:
-            SavedShelf(shelf) -> "Shelf " + shelf.to_string() + " saved."
-            ChangedShelf(shelf) -> "Shelf " + shelf.to_string() + " changed since review. Its current title was kept."
-        content.append(ui.text(message))
-    content.append(ui.link("Review another proposal", "/"))
-    return ui.page("Review result", content)
+type ReviewReceipt:
+    result: ApplyResult
+    message: String
+
+fn outcome_message(outcome: ShelfOutcome) -> String:
+    return match outcome:
+        SavedShelf(shelf) -> "Shelf " + shelf.to_string() + " saved."
+        ChangedShelf(shelf) -> "Shelf " + shelf.to_string() + " changed since review. Its current title was kept."
+
+fn review_message(result: ApplyResult) -> String:
+    return match result:
+        Reviewed(outcomes) -> outcomes.map(fn (outcome) -> outcome_message(outcome)).join(" ")
+        InvalidProposal -> "Review the proposal and enter a title for every shelf."
+        KeyConflict -> "These edits differ from the applied proposal. Start a new review."
+        StorageUnavailable -> "Storage unavailable. Go back and retry the review."
+
+action apply_reviewed_titles(edit: ApplyTitles, by: Caller) -> ReviewReceipt requires permission("shelves.review"):
+    assistants: confirm "Apply the three reviewed shelf titles."
+    result = apply_result(edit, by.id)
+    return ReviewReceipt(result, review_message(result))
 
 fn failure(message: String) -> String:
     return ui.page("Review unavailable", [ui.text(message), ui.link("Back to review", "/")])
 
 agent review_screen(selected: Int) -> Result<String, String>:
     content = [
+        View("<section data-corvid-form-region>"),
         ui.link("Shelf extraction progress", "/work"),
         ui.link("Search shelves", "/search?term="),
         ui.link("Sign in", "/auth/google/login"),
@@ -197,7 +174,7 @@ agent review_screen(selected: Int) -> Result<String, String>:
         content.append(ui.link("Shelf " + shelf + ": " + reading.title, "/edit?shelf=" + shelf))
         if selected == reading.shelf:
             content.append(View(form_for("POST /save", reading, "Save to shelf")))
-    content.append(review_controls())
+    content.append(View("<p role='status' data-corvid-form-status></p><section data-corvid-form-result></section></section>"))
     return Ok(ui.page("Shelf reviews", content))
 
 traces: none
@@ -235,14 +212,13 @@ server reviews:
             Err(reason) -> failure(reason)
 
     route POST "/proposals/apply" form ApplyTitles -> html requires permission("shelves.review"):
-        return match apply_result(body, actor.id):
-            Reviewed(outcomes) -> receipt_page(outcomes)
-            InvalidProposal -> failure("Review the proposal and enter a title for every shelf.")
-            KeyConflict -> failure("These edits differ from the applied proposal. Start a new review.")
-            StorageUnavailable -> failure("Storage unavailable. Go back and retry the review.")
+        receipt = apply_reviewed_titles(body, actor)
+        return match receipt.result:
+            Reviewed(_) -> ui.page("Review result", [ui.text(receipt.message), ui.link("Review another proposal", "/")])
+            _ -> failure(receipt.message)
 
     route POST "/proposals/apply-result" form ApplyTitles -> json ApplyResult requires permission("shelves.review"):
-        return apply_result(body, actor.id)
+        return apply_reviewed_titles(body, actor).result
 
     route GET "/work" -> html requires permission("shelves.review"):
         return match work_screen(actor.id):

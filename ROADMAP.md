@@ -1,5 +1,9 @@
 # Corvid — Build Roadmap
 
+- [x] Port the reading-list reviews and extraction jobs to typed tables and shared actions. Verify signed-in submissions, upgraded SQLite data and fresh PostgreSQL installations. [Reading-list migration](docs/proposals/reading-list-shared-actions.md)
+- [ ] Support hidden context and custom labels in checked action forms. Keep the proposal key out of assistant input and check the edited fields against the action.
+- [ ] Recognize local list methods inside imported agents called by an atomic block. The checker currently labels a local list append a call through a module alias. Cover ordinary list operations and external effects in tests.
+
 - [x] React route and action streams retain partial results, cancel active reads and retry only when requested. [Usage](sdk/typescript/README.md#react-route-streams)
 
 - Native library builds lower checked route parameter and caller records before ownership analysis. Verify all five reference app descriptors against their sources.

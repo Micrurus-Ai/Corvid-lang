@@ -412,6 +412,15 @@ pub(crate) fn cmd_serve(
             route.path == "/target/wasm/events.quantity.js" && route.method == HttpMethod::Get);
     let mut page_scripts = browser_asset::PageScripts::default();
     let mut compiled_assets = live_assets::for_contract(&contract.live)?;
+    {
+        let mime = "text/javascript; charset=utf-8";
+        let forms = Bytes::from_static(include_bytes!("serve_cmd/action-forms.js"));
+        page_scripts.action_forms = Some(browser_asset::PageScripts::tag("action-forms.js", &forms));
+        compiled_assets.push(("action-forms.js", mime, forms));
+        compiled_assets.push(("csrf.js", mime, Bytes::from_static(include_bytes!(
+            "../../../sdk/typescript/client/browser/csrf.js"
+        ))));
+    }
     if asset_dir.join("events.js").try_exists()? || asset_dir.join("events.wasm").try_exists()? {
         for (name, mime) in [
             ("events.js", "text/javascript; charset=utf-8"),
