@@ -9,6 +9,9 @@ a fetch still waiting for data. An interrupted action can already have effects,
 so restarting is explicit. The React tests exercise the client over SSE frames,
 including partial results, failed, interrupted, cancelled and completed states.
 The scaffold test compiles a streaming action and checks the generated form call.
+The starter previously pinned TypeScript 5.6.0, a version missing from npm.
+It now pins the 5.9.3 compiler used by the SDK integration checks and documents
+how to install the two Corvid preview packages from a source checkout.
 [Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
 
 Weekly journal. Non-negotiable. Every entry is one commit.

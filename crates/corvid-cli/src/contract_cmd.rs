@@ -534,10 +534,10 @@ pub fn run_generate_frontend(file: Option<&Path>, framework: &str, out_dir: &Pat
             .with_context(|| format!("writing `{}`", path.display()))?;
     }
     println!(
-        "scaffolded a {framework} frontend into {} ({} file(s)). Next:\n  cd {} && npm install && VITE_CORVID_BACKEND=http://localhost:8080 npm run dev",
+        "scaffolded a {framework} frontend into {} ({} files). Follow {} to install the SDK packages and start the app.",
         out_dir.display(),
         files.len(),
-        out_dir.display(),
+        out_dir.join("README.md").display(),
     );
     Ok(0)
 }
