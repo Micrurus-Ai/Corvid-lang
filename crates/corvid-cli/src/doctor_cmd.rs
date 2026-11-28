@@ -6,7 +6,8 @@
 //! 1. **First run.** `corvid new` and `corvid run` need nothing but this
 //!    binary: a new project's AI step answers from recorded answers, with no
 //!    account or key. Doctor says so in one line.
-//! 2. **Later, when you need them.** Rust (native builds), the wasm target,
+//! 2. **Later, when you need them.** A C compiler (native builds), Rust
+//!    (building Corvid from source, Rust tools), the wasm target,
 //!    a live model, Ollama and Python. A missing one is noted, never an error.
 //! 3. **Settings.** Each `CORVID_*` setting that is set is validated, and a
 //!    value that is set but invalid fails doctor with the value redacted.
@@ -63,10 +64,14 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
 
     let mut ok = true;
     println!("\nLater, when you need them");
+    match corvid_driver::native_linker_status() {
+        Ok(path) => println!("  OK C compiler for native builds ({})", path.display()),
+        Err(missing) => println!("  .. {missing}"),
+    }
     optional(
         command_succeeds("cargo", &["--version"]) && command_succeeds("rustc", &["--version"]),
         "Rust toolchain",
-        "Rust not installed: needed only for `corvid build --target=native` and native servers",
+        "Rust not installed: needed only to build Corvid from source or to write tools in Rust",
     );
     optional(
         command_output("rustup", &["target", "list", "--installed"])
@@ -83,7 +88,7 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
     optional(
         command_succeeds("python3", &["--version"]) || command_succeeds("python", &["--version"]),
         "Python",
-        "Python not installed: needed only to run files from `--target=python`",
+        "Python not installed: needed only for tools written in Python (`tools.py`)",
     );
 
     println!("\nSettings");

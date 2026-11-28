@@ -105,7 +105,7 @@ corvid --version
 corvid doctor
 ```
 
-`corvid doctor` first says whether a first project can run. It can with nothing but the `corvid` binary: the starter's AI step uses recorded answers, so it needs no account or key. Doctor then lists what later features need (Rust for native builds, the Wasm target, a live model, Ollama, Python), each marked present or not, and validates every `CORVID_*` setting that is set. It fails only on a setting that is set but invalid, or a `CORVID_MODEL` whose provider key is missing.
+`corvid doctor` first says whether a first project can run. It can with nothing but the `corvid` binary: the starter's AI step uses recorded answers, so it needs no account or key. Doctor then lists what later features need (a C compiler for native builds, Rust for building Corvid from source or Rust tools, the Wasm target, a live model, Ollama, Python for `tools.py`), each marked present or not, and validates every `CORVID_*` setting that is set. It fails only on a setting that is set but invalid, or a `CORVID_MODEL` whose provider key is missing.
 
 Inside a project, `corvid check` and `corvid run` use `src/main.cor`. For a standalone file, pass its path explicitly. If either project file is missing, the CLI identifies the missing manifest or entry file.
 

@@ -19,6 +19,9 @@ pub mod mcp_codegen;
 pub mod modules;
 pub mod public_failure;
 pub use corvid_codegen_wasm::FORM_CONTROLS_JS;
+/// Whether native builds can link on this machine; the same discovery the
+/// link step uses, so `corvid doctor` cannot disagree with `corvid build`.
+pub use corvid_codegen_cl::host_compiler::native_linker_status;
 pub mod skills;
 pub mod proof_replay;
 mod import_integrity;

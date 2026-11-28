@@ -2,6 +2,27 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### A native build without a C compiler says what to install
+
+Found reproducing the Linux release job: a native build in a container
+with no C compiler failed with `spawn linker cc: No such file or
+directory`, and `corvid doctor` told the person that native builds need
+Rust, which they do not (the runtime ships as a static library; only a
+C compiler links it).
+
+- `corvid_codegen_cl::host_compiler` is the one discovery of the host
+  compiler, used by the executable, shared-library and static-library
+  link steps, which each had their own copy. A tool that is not
+  installed now gets an error saying native builds link with a C
+  compiler, the install command for this OS, and that `corvid run`
+  works without one.
+- `corvid doctor` checks the C compiler through that same function, so
+  doctor and `corvid build` cannot disagree. Rust is now described as
+  needed only to build Corvid from source or write Rust tools, and
+  Python only for `tools.py`, since the Python build target is retired.
+- The release job's archive check installs `gcc` in its container, as a
+  person building natively would.
+
 ### Bring the release workflow back to green
 
 Found by the B23 first-hour audit: the README installs `corvid 0.0.1`

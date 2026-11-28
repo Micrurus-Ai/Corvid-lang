@@ -30,6 +30,7 @@ pub mod outage_lift;
 pub mod outage_plan;
 pub mod errors;
 pub mod latency_rc;
+pub mod host_compiler;
 pub mod link;
 pub mod lowering;
 pub mod module;

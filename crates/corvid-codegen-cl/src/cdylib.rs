@@ -191,14 +191,7 @@ fn link_shared_library(
         std::fs::create_dir_all(parent)
             .map_err(|e| CodegenError::io(format!("create {}: {e}", parent.display())))?;
     }
-    let compiler = cc::Build::new()
-        .opt_level(2)
-        .cargo_metadata(false)
-        .cargo_warnings(false)
-        .host(&target_lexicon::HOST.to_string())
-        .target(&target_lexicon::HOST.to_string())
-        .try_get_compiler()
-        .map_err(|e| CodegenError::link(format!("compiler discovery: {e}")))?;
+    let compiler = crate::host_compiler::host_compiler()?;
 
     let runtime_staticlib_path = crate::runtime_staticlib::runtime_staticlib_path(&compiler)?;
     let link_standalone_runtime = extra_tool_libs.is_empty();
@@ -291,9 +284,9 @@ fn link_shared_library(
         cmd.arg("-o").arg(output_path);
     }
 
-    let output = cmd.output().map_err(|e| {
-        CodegenError::link(format!("spawn linker `{}`: {e}", compiler.path().display()))
-    })?;
+    let output = cmd
+        .output()
+        .map_err(|e| crate::host_compiler::spawn_error("linker", compiler.path(), e))?;
     if !output.status.success() {
         return Err(CodegenError::link(format!(
             "shared-library linker exited {}: {}{}",
@@ -311,25 +304,13 @@ fn link_static_archive(object_path: &Path, output_path: &Path) -> Result<(), Cod
             .map_err(|e| CodegenError::io(format!("create {}: {e}", parent.display())))?;
     }
     if cfg!(windows) {
-        let compiler = cc::Build::new()
-            .opt_level(2)
-            .cargo_metadata(false)
-            .cargo_warnings(false)
-            .host(&target_lexicon::HOST.to_string())
-            .target(&target_lexicon::HOST.to_string())
-            .try_get_compiler()
-            .map_err(|e| CodegenError::link(format!("compiler discovery: {e}")))?;
+        let compiler = crate::host_compiler::host_compiler()?;
         let lib_exe = compiler.path().with_file_name("lib.exe");
         let output = Command::new(&lib_exe)
             .arg(format!("/OUT:{}", output_path.display()))
             .arg(object_path)
             .output()
-            .map_err(|e| {
-                CodegenError::link(format!(
-                    "spawn static librarian `{}`: {e}",
-                    lib_exe.display()
-                ))
-            })?;
+            .map_err(|e| crate::host_compiler::spawn_error("static librarian", &lib_exe, e))?;
         if !output.status.success() {
             return Err(CodegenError::link(format!(
                 "static librarian exited {}: {}{}",
@@ -345,7 +326,9 @@ fn link_static_archive(object_path: &Path, output_path: &Path) -> Result<(), Cod
             .arg(output_path)
             .arg(object_path)
             .output()
-            .map_err(|e| CodegenError::link(format!("spawn `ar`: {e}")))?;
+            .map_err(|e| {
+                crate::host_compiler::spawn_error("static librarian", Path::new("ar"), e)
+            })?;
         if !output.status.success() {
             return Err(CodegenError::link(format!(
                 "ar exited {}: {}{}",
