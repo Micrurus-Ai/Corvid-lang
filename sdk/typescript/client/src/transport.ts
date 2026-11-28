@@ -11,6 +11,7 @@
 // — so the generated per-app code stays a thin, typed veneer over this
 // audited surface. Nothing here is regenerated per app.
 
+import { withCsrf } from "./csrf.js";
 import { CorvidError } from "./errors.js";
 import { connectionForPage, type LiveConnection, type LiveObserver } from "./live-connection.js";
 import { type RouteEvent, type RouteFailure, type RouteStream } from "./events.js";
@@ -272,22 +273,6 @@ function throwRouteFailure(event: RouteEvent<unknown>): void {
   if (event.kind === "interrupted") {
     throw new CorvidError(0, null, "the connection was lost before the stream completed");
   }
-}
-
-/**
- * A state-changing request carries the session's CSRF token: the server
- * requires the `X-CSRF-Token` header to match the readable `corvid_csrf`
- * cookie for every cookie-authenticated POST, PUT, PATCH and DELETE.
- * Outside a browser, or before sign-in, there is no cookie to copy.
- */
-function withCsrf(method: string, headers: Record<string, string>): Record<string, string> {
-  if (["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) return headers;
-  const cookies = typeof document === "undefined" ? "" : document.cookie;
-  const token = cookies
-    .split("; ")
-    .find((cookie) => cookie.startsWith("corvid_csrf="))
-    ?.slice("corvid_csrf=".length);
-  return token ? { "x-csrf-token": decodeURIComponent(token), ...headers } : headers;
 }
 
 async function safeJson(res: Response): Promise<unknown> {
