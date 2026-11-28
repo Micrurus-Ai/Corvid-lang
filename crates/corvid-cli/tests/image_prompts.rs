@@ -78,7 +78,9 @@ agent main() -> String:
     let run = |model: &str| {
         let out = Command::new(bin)
             .current_dir(&project)
-            .args(["run", "src/main.cor"])
+            // `corvid new` projects answer from recorded answers (B21);
+            // this test asks a live local model.
+            .args(["run", "--live", "src/main.cor"])
             .env("CORVID_IO_ROOT", &project)
             .env("CORVID_MODEL", model)
             .env("OLLAMA_BASE_URL", &base)
