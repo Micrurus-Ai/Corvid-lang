@@ -2,6 +2,47 @@
 
 ### Shared actions on the live connection
 
+### B43 SH-2a: `corvid ship --to fly`
+
+`corvid ship --to fly --name <app> --access public|private` deploys an
+app to Fly.io through `flyctl`, in the developer's own account. It runs
+the plan first, and any refusal stops it before a `fly` command runs.
+Then it asks before publishing (`--yes` for scripts), writes the
+Dockerfile and `fly.toml` with the same renderers as `corvid deploy
+paas`, and runs:
+- `fly apps create` when the app is new;
+- `fly secrets import --stage`, with each value sent on stdin and never
+  as an argument;
+- `fly deploy --remote-only`, adding `--no-public-ips` for `private`.
+
+It records the name and access in `target/ship/fly.json` and prints the
+URL. `flyctl` is found on `PATH` or at `CORVID_FLYCTL`.
+
+- **Decided when building:**
+  - Who may reach the app is a deploy-level choice with no default:
+    `public` uses Fly's public IPs, and `private` allocates none, so only
+    the organization's network reaches it.
+  - The host is named (`--to fly`), so a second host is another value,
+    not a change of default.
+  - Errors keep the CLI's convention: a refusal before work exits 1,
+    and a usage error exits 2.
+- **Narrowed, each refused by name:**
+  - A program with databases waits for SH-2b. SQLite needs a Fly volume,
+    or a redeploy loses data, and Postgres creates a billed database.
+  - `--rollback` waits for SH-2c: Fly's docs do not document the
+    `fly releases --json` fields it would read, and they will be
+    confirmed against a real account.
+- **Tested** against a stand-in `flyctl` that records each call and its
+  stdin, covering:
+  - first public and private deploys;
+  - a later deploy reusing the record;
+  - refusals before any call, and answering no;
+  - a secret's value appearing only on stdin, never in arguments or
+    output.
+
+  No real Fly deploy has run: that needs the owner's account, and
+  publishing outside the repository is the owner's call.
+
 ### B43 SH-1: `corvid ship --plan`
 
 `corvid ship --plan [app]` prints the deployment the program needs and

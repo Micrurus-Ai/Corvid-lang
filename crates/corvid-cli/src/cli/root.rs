@@ -847,6 +847,24 @@ pub enum Command {
         /// `real`. Required when the program declares connectors.
         #[arg(long, value_name = "MODE")]
         connector_mode: Option<String>,
+        /// The host to deploy to: `fly`.
+        #[arg(long, value_name = "HOST")]
+        to: Option<String>,
+        /// The app's name on the host. Required on the first deploy, then
+        /// remembered.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Who may reach the app: `public` (anyone with the URL) or
+        /// `private` (only the host's private network). Required on the
+        /// first deploy, then remembered.
+        #[arg(long, value_name = "WHO")]
+        access: Option<String>,
+        /// Answer yes to "this publishes the app", for scripts and CI.
+        #[arg(long)]
+        yes: bool,
+        /// Redeploy the previous release (not built yet).
+        #[arg(long)]
+        rollback: bool,
     },
     /// Generate deployment artifacts for a Corvid backend app.
     Deploy {

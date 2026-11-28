@@ -94,6 +94,31 @@ The model-to-key mapping becomes one public function beside the adapters, so doc
 
 **What the three tiers get.** The backend checks a program's needs at compile time, not at first request. The frontend's dev console can show the same list ("this app needs 3 secrets; 1 is not set"). An assistant asked to deploy the app reads typed requirements instead of guessing from the source.
 
+## SH-2 design: the Fly.io adapter
+
+```text
+$ corvid ship --to fly --name notes-7f3a --access public
+<the plan, as --plan prints it>
+This publishes `notes` to Fly.io as `notes-7f3a`, reachable by anyone with the URL. Continue? [y/N] y
+  create app notes-7f3a        fly apps create notes-7f3a
+  set 2 secrets                fly secrets import --stage   (values read from this shell, sent on stdin)
+  deploy                       fly deploy --remote-only --config target/ship/fly.toml
+Deployed: https://notes-7f3a.fly.dev
+```
+
+- **The host is a stated choice.** `--to fly` names the host. A second host is another `--to` value, never a default.
+- **Who may reach it is asked, never assumed.** `--access public` deploys with Fly's public IPs. `--access private` passes `--no-public-ips`, so the app is reachable only on the organization's private network. The first deploy refuses without it, naming both values. Later deploys reuse the recorded choice unless it is stated again.
+- **The name is the developer's.** `--name` is required on the first deploy and recorded in `target/ship/fly.json` with the access choice, so later deploys reuse both.
+- **Publishing is confirmed.** The command asks before anything is created or uploaded; `--yes` answers for scripts and CI.
+- **The plan's refusals stop it first.** Every refusal `--plan` would print stops the deploy before any `fly` command runs.
+- **Secrets never leave as arguments.** Their values go to `fly secrets import --stage` on stdin, as `NAME=VALUE` lines, so they never appear in a process list, the output or a log.
+- **The files are the deploy package's.** The Dockerfile and `fly.toml` come from the same renderers `corvid deploy paas` uses, written to `target/ship/`.
+- **`flyctl` is found on `PATH`, or at `CORVID_FLYCTL`.** Tests point that variable at a stand-in that records each call and its stdin, so no test touches a real account.
+
+**Narrowed, each refused by name:**
+- A program with databases is refused until SH-2b. SQLite needs a Fly volume, or a redeploy loses the data, and Postgres creates a billed database; each needs its own confirmed step.
+- `--rollback` is refused until SH-2c. Fly's docs do not document the JSON shape of `fly releases`, so rollback is built after one real call confirms it.
+
 ## Slices
 
 - [x] SH-1a. `program_requirements`: the one list above, with tests for each source, imported modules included, and computed secret names reported by agent. Serve's encryption-key check moved onto it, which fixes an imported module's key not being required at start. The OAuth variable rule moved to `corvid_ast` (`ProviderKind::client_id_var`), with a test that every preset reads under its wire name. Model keys are SH-1b.
@@ -112,7 +137,9 @@ The model-to-key mapping becomes one public function beside the adapters, so doc
 - [ ] SH-1d. Model keys in the requirements, from the model catalog: a `model` declaration names a logical model whose provider model the catalog resolves at run time, so the deploy needs the catalog's resolution to list the right key. Until then `corvid ship --plan` asks the developer which provider keys the live app uses.
 - [x] SH-1. `corvid ship --plan`: the deployment the program needs (its variables, each set or not in this shell, with values never printed; databases, traces, sign-in, connector mode, model answers, evaluation baseline, health) and every refusal before publishing: a variable not set, recorded answers, a computed secret name, an unstated connector mode. `corvid ship` without `--plan` is refused by name until SH-2. Planned at first: derive the deployment from the program (secrets, databases, traces, health, identity), print it, ask who may reach the app, refuse a missing secret, and build the signed image. `--image-only` and a dry run (`--plan`).
 - [ ] SH-1e. `corvid ship --image-only`: build the signed image the deploy package describes, and print its digest, for a host Corvid has no adapter for. The question "who may reach the app" moves to SH-2, where it is asked before publishing.
-- [ ] SH-2. The Fly.io adapter through `flyctl`: create or update the app, set secrets in Fly's store, create the Postgres a program declares, deploy the image, and print the URL. Record each deploy, and support `--rollback`.
+- [x] SH-2a. The Fly.io adapter for programs without databases: create the app, stage secrets on stdin, deploy with the stated access, record the name and access, print the URL.
+- [ ] SH-2b. (Then the invention-catalog entry, README row and `corvid tour` demo for `corvid ship`, once a typical app deploys end to end.) Databases on Fly: a volume for SQLite, mounted where the program's location points, and Fly Postgres for a Postgres database, each listed in the plan and confirmed before it is created.
+- [ ] SH-2c. `corvid ship --rollback`: redeploy the previous release's image, after one real `fly releases --json` call confirms its fields. Planned at first as one slice: The Fly.io adapter through `flyctl`: create or update the app, set secrets in Fly's store, create the Postgres a program declares, deploy the image, and print the URL. Record each deploy, and support `--rollback`.
 - [ ] SH-3. Render and Cloud Run adapters.
 
 ## Non-scope

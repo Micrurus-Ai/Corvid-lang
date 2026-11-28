@@ -70,10 +70,10 @@ fn a_project_answering_from_recorded_answers_is_refused() {
 }
 
 #[test]
-fn shipping_without_plan_is_refused_until_an_adapter_exists() {
+fn shipping_without_a_host_is_refused_and_points_at_the_plan() {
     let dir = app_dir(APP);
     let out = Command::new(corvid_bin()).arg("ship").arg(dir.path().join("payments")).output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(out.status.code(), Some(2), "a usage error: {stderr}");
     assert!(stderr.contains("corvid ship --plan"), "{stderr}");
 }

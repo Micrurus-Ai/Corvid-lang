@@ -29,6 +29,21 @@ pub fn run_paas(app: &Path, out: &Path, connector_mode: Option<corvid_ast::Conne
     Ok(())
 }
 
+/// Write the Dockerfile and `fly.toml` `corvid ship --to fly` deploys,
+/// for the Fly app `fly_app`, into `out`: the same renderers `corvid
+/// deploy paas` uses, so `ship` deploys exactly what `deploy` would write.
+/// Returns the paths of the Dockerfile and `fly.toml`.
+pub(crate) fn write_fly_files(app: &Path, out: &Path, fly_app: &str, needs: &DeployNeeds) -> Result<(PathBuf, PathBuf)> {
+    let plan = DeploymentPlan::new(fly_app, needs);
+    fs::create_dir_all(out).with_context(|| format!("create ship dir `{}`", out.display()))?;
+    let dockerfile = out.join("Dockerfile");
+    let dockerfile_from_app = path_for_manifest(&relative_path(app, &dockerfile)?);
+    fs::write(&dockerfile, render_dockerfile_with_plan(plan, app)).context("write Dockerfile")?;
+    let fly_toml = out.join("fly.toml");
+    fs::write(&fly_toml, render_fly(plan, &dockerfile_from_app)).context("write fly.toml")?;
+    Ok((dockerfile, fly_toml))
+}
+
 pub(super) fn render_fly(plan: DeploymentPlan<'_>, dockerfile: &str) -> String {
     let app_name = plan.app_name;
     let port = plan.port;

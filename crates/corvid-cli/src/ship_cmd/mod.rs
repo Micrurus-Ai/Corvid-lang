@@ -1,26 +1,67 @@
 //! `corvid ship`: deploy an app from what the program itself needs
 //! (B43). The plan (`plan.rs`) is what `--plan` prints and what every
-//! deploy checks first; each host is an adapter.
+//! deploy checks first; each host is an adapter (`fly.rs`).
 
+mod fly;
 mod plan;
 pub(crate) use plan::*;
 
+use std::io::{BufRead, Write};
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 
-pub(crate) fn cmd_ship(app: &Path, plan: bool, connector_mode: Option<&str>) -> Result<u8> {
-    if !plan {
-        eprintln!(
-            "error: `corvid ship` deploys to a host through an adapter, and none is built yet \
-             (Fly.io is next). Run `corvid ship --plan` to see what the deploy needs, or \
-             `corvid deploy package|compose|paas|k8s|systemd` to write the deploy files."
-        );
-        return Ok(1);
-    }
-    let connector_mode = crate::run_cmd::parse_connector_mode(connector_mode)?;
+/// The choices `corvid ship` takes from the command line.
+pub(crate) struct ShipArgs<'a> {
+    pub plan: bool,
+    pub connector_mode: Option<&'a str>,
+    pub to: Option<&'a str>,
+    pub name: Option<&'a str>,
+    pub access: Option<&'a str>,
+    pub yes: bool,
+    pub rollback: bool,
+}
+
+pub(crate) fn cmd_ship(app: &Path, args: &ShipArgs<'_>) -> Result<u8> {
+    let connector_mode = crate::run_cmd::parse_connector_mode(args.connector_mode)?;
     let env = |name: &str| std::env::var(name).ok();
     let plan = ShipPlan::read(app, connector_mode, &env)?;
-    print!("{}", plan.render(&env));
-    Ok(if plan.refusals.is_empty() { 0 } else { 1 })
+    if args.plan {
+        print!("{}", plan.render(&env));
+        return Ok(if plan.refusals.is_empty() { 0 } else { 1 });
+    }
+    if args.rollback {
+        bail!(
+            "`corvid ship --rollback` is not built yet: it redeploys the previous release's image, and \
+             waits until Fly's release listing is confirmed against a real account (SH-2c). Use \
+             `fly releases` and `fly deploy --image <ref>` meanwhile."
+        );
+    }
+    let Some(to) = args.to else {
+        bail!("name the host to deploy to: `--to fly`. To see what the deploy needs first, run `corvid ship --plan`.");
+    };
+    match to {
+        "fly" => {
+            print!("{}", plan.render(&env));
+            let options = fly::FlyOptions {
+                name: args.name,
+                access: args.access.map(fly::Access::parse).transpose()?,
+                yes: args.yes,
+            };
+            let app = app.canonicalize()?;
+            fly::ship_to_fly(&app, &plan, &options, &mut ask)
+        }
+        other => bail!("`--to {other}` is not a host Corvid deploys to yet; valid: `fly`"),
+    }
+}
+
+/// Asks a yes-or-no question on the terminal; only `y` or `yes` is yes.
+fn ask(question: &str) -> bool {
+    print!("{question}");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    if std::io::stdin().lock().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }

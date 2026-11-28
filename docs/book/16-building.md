@@ -119,7 +119,18 @@ Before deploying, `corvid ship --plan` prints what the deploy needs:
 - whether its model answers are live;
 - whether its evaluations have a committed baseline.
 
-It ends with "Ready: nothing would stop this deploy" or a list of refusals, and deploys nothing. A project that answers model calls from recorded answers is refused, because a deployed app would serve canned answers. **Not yet:** `corvid ship` without `--plan` is refused until its first host adapter (Fly.io) lands.
+It ends with "Ready: nothing would stop this deploy" or a list of refusals, and deploys nothing. A project that answers model calls from recorded answers is refused, because a deployed app would serve canned answers.
+
+`corvid ship --to fly --name <app> --access public|private` deploys to Fly.io through Fly's CLI (`fly`, signed in with `fly auth login`), in your own Fly account. Before anything runs, it prints the plan and asks you to confirm; `--yes` answers for scripts.
+- **Who may reach it:** `public` gives the app Fly's public addresses. `private` gives it none, so only your Fly organization's private network reaches it. There is no default.
+- **Secrets:** they go to Fly's secret store on standard input, never as command arguments, so no process list or log shows them.
+- **Later deploys:** the name and access are remembered in `target/ship/fly.json`, so later deploys need only `corvid ship --to fly`.
+
+**Not yet:**
+- A program with a `database` is refused, because a Fly deploy needs a volume or a Postgres database created for it. Use `corvid deploy paas` and set the storage up yourself.
+- `--rollback` is refused.
+
+Both are planned.
 
 A program that declares connectors must say how they run once deployed: `--connector-mode mock|replay|real`. Leaving it out is refused, because whether a deployed app reaches real providers is your decision, not a template's. A program that reads a secret whose name is computed at run time is refused too, since no deploy can set a secret nobody can name.
 

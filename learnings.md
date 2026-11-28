@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`corvid ship --to fly --name <app> --access public|private` deploys your app to Fly.io in your own account. It checks the plan first, asks before publishing, and sends your secrets to Fly's secret store without ever putting them on a command line. Later deploys remember the name and who may reach the app. Apps with databases are not supported yet.
+
 `corvid ship --plan` shows what deploying your app needs: each secret it reads (set or not in your shell, never its value), its databases, traces, sign-in, connector mode, whether its model answers are live, and whether its evaluations have a baseline. It ends with "Ready" or the reasons a deploy would stop, and exits 1 when anything would, so CI can run it.
 
 A model call whose provider key is missing now says which key to set: "model `gemini-2.5-pro` is served by Gemini, which needs `GOOGLE_API_KEY` or `GEMINI_API_KEY` set". Before, it read "no LLM adapter registered". Gemini models now also work under the interpreter, as they already did in native builds.

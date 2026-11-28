@@ -504,8 +504,16 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
         },
         Some(Command::Repl) => cmd_repl(),
         Some(Command::Doctor) => cmd_doctor(),
-        Some(Command::Ship { app, plan, connector_mode }) => {
-            crate::ship_cmd::cmd_ship(&app, plan, connector_mode.as_deref())
+        Some(Command::Ship { app, plan, connector_mode, to, name, access, yes, rollback }) => {
+            crate::ship_cmd::cmd_ship(&app, &crate::ship_cmd::ShipArgs {
+                plan,
+                connector_mode: connector_mode.as_deref(),
+                to: to.as_deref(),
+                name: name.as_deref(),
+                access: access.as_deref(),
+                yes,
+                rollback,
+            })
         }
         Some(Command::Audit { file, json }) => audit_cmd::run_audit(&file, json),
         Some(Command::Deploy { command }) => match command {
