@@ -10,6 +10,8 @@ The local page counter must stay available offline. The action, browser callback
 
 ## Verification
 
+- `python scripts/verify_reading_list_upgrade.py PATH_TO_CORVID` upgrades a four-migration SQLite installation with outstanding work. It compares every historical column, checks database integrity, replays the migration and exercises a successful and expired completion.
+
 - `python scripts/verify_reading_list.py PATH_TO_CORVID --channel msedge` runs the authenticated review, conflict, restart, cancellation, extraction and budget checks. Add `--webmcp --remote-mcp` for the browser and scoped MCP assistant checks.
 - `python scripts/verify_reading_list_postgres.py PATH_TO_CORVID` applies the PostgreSQL migrations twice in a disposable cluster, serves a shelf edit, exercises six concurrent starts for one owner and verifies reservation, completion and budget.
 - `python scripts/verify_action_forms.py --cli PATH_TO_CORVID --channel msedge` covers CSRF and effective form destinations. `python scripts/verify_shared_actions.py PATH_TO_CORVID --channel msedge` runs the counter through the CLI, durable worker, keyboard and browser assistant.
