@@ -60,5 +60,7 @@ export type RouteEvent<Item> =
  * (`AgentStream`).
  */
 export interface RouteStream<Item> extends AsyncIterable<RouteEvent<Item>> {
+  /** Generated streams abort the pending HTTP request and stop reading its body. */
+  cancel?(): void;
   result(): Promise<null>;
 }

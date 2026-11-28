@@ -1,0 +1,111 @@
+//! A model file's typed signature: its inputs and outputs, each with an
+//! element type and a shape whose dimensions are fixed sizes or names the
+//! model leaves open.
+
+use std::fmt;
+use std::path::Path;
+
+/// What a model file is, known from its extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelFormat {
+    Onnx,
+}
+
+impl ModelFormat {
+    /// The format of the file at `path`, by its extension, or `None` when
+    /// it is not a model file Corvid reads.
+    pub fn of(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "onnx" => Some(ModelFormat::Onnx),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ModelFormat::Onnx => "onnx",
+        }
+    }
+
+    /// The cargo feature that builds this format's backend.
+    pub fn feature(self) -> &'static str {
+        match self {
+            ModelFormat::Onnx => "onnx",
+        }
+    }
+}
+
+/// The element type of a tensor, as model files declare them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementType {
+    Float32,
+    Float64,
+    Int64,
+    Int32,
+    Bool,
+}
+
+impl ElementType {
+    /// The name Corvid source writes: `Tensor<Float32, [1, 8]>`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ElementType::Float32 => "Float32",
+            ElementType::Float64 => "Float64",
+            ElementType::Int64 => "Int64",
+            ElementType::Int32 => "Int32",
+            ElementType::Bool => "Bool",
+        }
+    }
+}
+
+/// One dimension of a shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dim {
+    Fixed(u64),
+    /// A dimension the model leaves open, by the name the file gives it
+    /// (`batch`), or `?` when the file names none.
+    Named(String),
+}
+
+impl fmt::Display for Dim {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Dim::Fixed(n) => write!(f, "{n}"),
+            Dim::Named(name) => f.write_str(name),
+        }
+    }
+}
+
+/// One input or output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TensorSpec {
+    pub name: String,
+    pub element: ElementType,
+    pub shape: Vec<Dim>,
+}
+
+impl TensorSpec {
+    /// Its type as Corvid source writes it: `Tensor<Float32, [batch, 8]>`.
+    pub fn type_text(&self) -> String {
+        let dims: Vec<String> = self.shape.iter().map(Dim::to_string).collect();
+        format!("Tensor<{}, [{}]>", self.element.name(), dims.join(", "))
+    }
+
+    /// Whether a tensor of `element` and `shape` fits: same element type,
+    /// same rank, and every fixed dimension equal.
+    pub fn accepts(&self, element: ElementType, shape: &[u64]) -> bool {
+        element == self.element
+            && shape.len() == self.shape.len()
+            && self.shape.iter().zip(shape).all(|(dim, size)| match dim {
+                Dim::Fixed(n) => n == size,
+                Dim::Named(_) => true,
+            })
+    }
+}
+
+/// A model's inputs and outputs, in the file's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSignature {
+    pub inputs: Vec<TensorSpec>,
+    pub outputs: Vec<TensorSpec>,
+}

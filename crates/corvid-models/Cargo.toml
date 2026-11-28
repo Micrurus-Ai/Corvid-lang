@@ -1,0 +1,18 @@
+[package]
+name = "corvid-models"
+description = "Model files run in-process: typed signatures read from the file, inference, and the identity every prediction carries (B51)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# ONNX models through tract, pure Rust. Off by default so a repository
+# build does not compile it; `local-models` on corvid-cli turns it on.
+onnx = ["dep:tract-onnx"]
+
+[dependencies]
+sha2 = "0.10"
+tract-onnx = { version = "0.21", optional = true }
+
+[dev-dependencies]
+prost = "0.11"

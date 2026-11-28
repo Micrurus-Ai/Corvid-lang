@@ -1,0 +1,28 @@
+//! Model files run in-process (B51): a model file's typed signature is
+//! read from the file, it runs with no Python and no network, and every
+//! run is named by the file's identity, so a prediction can be traced and
+//! replayed without loading the model. See
+//! `docs/proposals/native-model-inference.md`.
+//!
+//! Each backend is a cargo feature (`onnx`), off unless a build asks for
+//! it. A model whose backend was not built is refused by name
+//! ([`ModelError::BackendNotBuilt`]), never run another way.
+
+mod error;
+mod identity;
+mod model_file;
+#[cfg(feature = "onnx")]
+mod onnx;
+mod signature;
+mod tensor;
+
+pub use error::ModelError;
+pub use identity::{sha256_hex, ModelIdentity};
+pub use model_file::ModelFile;
+pub use signature::{Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
+pub use tensor::{TensorData, TensorValue};
+
+/// The ONNX protobuf types, for building a model in a test without a file
+/// (the backend's own, so the two cannot disagree).
+#[cfg(feature = "onnx")]
+pub use tract_onnx::pb as onnx_proto;

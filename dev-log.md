@@ -6,7 +6,51 @@ The signed-in browser and scoped assistant submit one owner-checked action. The 
 
 Shelves, proposals, reservations and job checkpoints use typed tables. Existing SQLite databases upgrade in place. PostgreSQL accepts one active job from six concurrent starts for a single owner. A trigger rechecks lease expiry after writer contention. The worker exercise exposed a stack overflow, so job execution and replay now use the interpreter stack size already used by HTTP requests. [Design and verification](docs/proposals/reading-list-shared-actions.md)
 
+### React route and action streams
+
+The React starter now renders a streaming action as a form with incremental
+results. Its hook consumes the client's existing route events and type
+definitions. A second call invalidates and aborts the previous reader, including
+a fetch still waiting for data. An interrupted action can already have effects,
+so restarting is explicit. The React tests exercise the client over SSE frames,
+including partial results, failed, interrupted, cancelled and completed states.
+The scaffold test compiles a streaming action and checks the generated form call.
+The starter previously pinned TypeScript 5.6.0, a version missing from npm.
+It now pins the 5.9.3 compiler used by the SDK integration checks and documents
+how to install the two Corvid preview packages from a source checkout.
+[Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
+
 Weekly journal. Non-negotiable. Every entry is one commit.
+
+### `corvid-models`: ONNX model files read and run in-process (B51 N1, first part)
+
+The part of B51 that adds no grammar, built while the grammar waits for
+review (item 12, until 2026-11-30). The new crate `corvid-models` holds
+model files only:
+- `ModelFile::from_bytes` or `open` reads an ONNX file's typed signature
+  from its graph. A weight that older files also list as an input is left
+  out, and an open dimension keeps its name (`Tensor<Float32, [batch, 2]>`).
+- `run` checks every input against the signature, refusing one that does
+  not fit by name, and runs it through `tract`, pure Rust. A plan is built
+  for each distinct set of input shapes and kept.
+- The identity every prediction will carry is the file's SHA-256.
+
+The `tract` backend is the crate's `onnx` feature, off by default:
+`tract` is not in the repository build's dependency tree, so nobody pays
+its 126-second clean build. Without the feature, a model is refused with
+`BackendNotBuilt`, which names `--features local-models`. It is never run
+another way.
+
+A new CI job, `local-models`, runs the crate's tests with and without the
+feature on every push, at Desktop's request. The feature is never
+exercised only by releases, the blind spot that left releases broken for
+three days.
+
+Proof: `crates/corvid-models/tests/onnx_models.rs` builds a two-layer
+model in the test, with no file downloaded or committed. It checks the
+signature without the weights, exact outputs at batch 1 and 2, refusals
+of a wrong width and a wrong element type, the SHA-256 identity, and a
+file that is not a model. `without_backends.rs` checks the refusal.
 
 ### Evals run in `corvid test`, against a committed baseline (B49 E2, E3)
 
