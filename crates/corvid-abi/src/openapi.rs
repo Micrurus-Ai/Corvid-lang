@@ -13,6 +13,7 @@
 //! OpenAPI document so ordinary tooling never trips on Corvid-specific
 //! shapes.
 
+use crate::sdk_gen::TypeName;
 use crate::app_contract::{
     ApplicationContract, ContractAction, ContractField, ContractType, ContractUpload,
 };
@@ -433,16 +434,20 @@ fn scalar_schema(name: &str) -> Option<Value> {
 /// types as `$ref`, and the common generic wrappers unwrapped to the
 /// shape a JSON client actually receives.
 fn schema_for_type_name(name: &str) -> Value {
-    if let Some(scalar) = scalar_schema(name) {
+    schema_for_type_expression(&TypeName::parse(name))
+}
+
+fn schema_for_type_expression(name: &TypeName) -> Value {
+    if let Some(scalar) = scalar_schema(&name.head) {
         return scalar;
     }
-    if let Some((head, inner)) = split_generic(name) {
-        return match head {
+    if let Some(inner) = name.args.first() {
+        return match name.head.as_str() {
             // Grounded<T> is delivered as { value: T, sources: [...] }.
             "Grounded" => json!({
                 "type": "object",
                 "properties": {
-                    "value": schema_for_type_name(inner),
+                    "value": schema_for_type_expression(inner),
                     "sources": { "type": "array", "items": { "type": "object" } }
                 },
                 "required": ["value"]
@@ -450,7 +455,7 @@ fn schema_for_type_name(name: &str) -> Value {
             // Stream<T> is an SSE stream of T; the JSON body schema is
             // the element type (the streaming nature is documented in
             // corvid-ai.json).
-            "Stream" | "Tainted" => schema_for_type_name(inner),
+            "Stream" | "Tainted" => schema_for_type_expression(inner),
             // Upload<Format> is a binary string at the JSON boundary;
             // the accepted-MIME / size constraints attach where the
             // field is projected (schema_for_field).
@@ -459,7 +464,7 @@ fn schema_for_type_name(name: &str) -> Value {
             "Page" => json!({
                 "type": "object",
                 "properties": {
-                    "items": { "type": "array", "items": schema_for_type_name(inner) },
+                    "items": { "type": "array", "items": schema_for_type_expression(inner) },
                     "next_cursor": { "type": ["string", "null"] },
                     "has_more": { "type": "boolean" }
                 },
@@ -470,13 +475,20 @@ fn schema_for_type_name(name: &str) -> Value {
             "Conflict" => conflict_schema(inner),
             // OpenAPI 3.1 is JSON Schema 2020-12, which has no
             // `nullable`; `None` is `null` in the type itself.
-            "Option" => corvid_public_json::schema::nullable(schema_for_type_name(inner)),
-            "List" => corvid_public_json::schema::list(schema_for_type_name(inner)),
+            "Option" => corvid_public_json::schema::nullable(schema_for_type_expression(inner)),
+            "List" => corvid_public_json::schema::list(schema_for_type_expression(inner)),
             "Result" => {
                 // Result<T, E> → `{"tag": "ok", "ok": T}` or
                 // `{"tag": "err", "err": E}`; `tag` is optional on input.
-                let (ok, err) = inner.split_once(',').unwrap_or((inner, "String"));
-                corvid_public_json::schema::result(schema_for_type_name(ok.trim()), schema_for_type_name(err.trim()))
+                corvid_public_json::schema::result(schema_for_type_expression(inner), schema_for_type_expression(name.arg(1)))
+            }
+            "Map" => {
+                let value = schema_for_type_expression(name.arg(1));
+                if inner.head == "String" {
+                    corvid_public_json::schema::text_keyed_map(value)
+                } else {
+                    corvid_public_json::schema::pair_map(schema_for_type_expression(inner), value)
+                }
             }
             _ => json!({ "$ref": format!("#/components/schemas/{name}") }),
         };
@@ -487,13 +499,13 @@ fn schema_for_type_name(name: &str) -> Value {
 
 /// The schema of `Conflict<row>`, one alternative per case, in the shape
 /// [`schema_for_type`] gives a declared sum type.
-fn conflict_schema(row: &str) -> Value {
+fn conflict_schema(row: &TypeName) -> Value {
     use corvid_public_json::schema;
     schema::sum(
         corvid_types::ConflictCase::ALL
             .into_iter()
             .map(|case| {
-                let payload = case.field().map(|_| schema_for_type_name(row)).into_iter().collect();
+                let payload = case.field().map(|_| schema_for_type_expression(row)).into_iter().collect();
                 schema::variant("Conflict", case.name(), payload)
             })
             .collect(),
@@ -524,13 +536,11 @@ fn error_status_responses(
     response_type: &str,
     contract: &ApplicationContract,
 ) -> Vec<(String, Value)> {
-    let Some(("Result", inner)) = split_generic(response_type) else {
+    let response = TypeName::parse(response_type);
+    if response.head != "Result" || response.args.len() != 2 {
         return Vec::new();
-    };
-    let Some((_ok, err)) = inner.split_once(',') else {
-        return Vec::new();
-    };
-    let err = err.trim();
+    }
+    let err = response.arg(1).to_string();
     let Some(err_ty) = contract.types.iter().find(|t| t.name == err) else {
         return Vec::new();
     };
@@ -550,7 +560,7 @@ fn error_status_responses(
                 json!({
                     "description": description,
                     "content": {
-                        "application/json": { "schema": schema_for_type_name(err) }
+                        "application/json": { "schema": schema_for_type_name(&err) }
                     }
                 }),
             )
@@ -558,15 +568,6 @@ fn error_status_responses(
         .collect()
 }
 
-/// Split `Head<Inner>` into `("Head", "Inner")`; `None` if not
-/// generic. `Inner` may itself contain commas (e.g. `Result<A, B>`).
-fn split_generic(name: &str) -> Option<(&str, &str)> {
-    let open = name.find('<')?;
-    if !name.ends_with('>') {
-        return None;
-    }
-    Some((&name[..open], &name[open + 1..name.len() - 1]))
-}
 
 #[cfg(test)]
 mod tests {
@@ -575,6 +576,16 @@ mod tests {
         Capabilities, ContractCallable, ContractField, ContractParam, ContractRoute, ContractType,
         CONTRACT_VERSION,
     };
+
+    #[test]
+    fn nested_generic_route_schemas_preserve_keys_and_nullable_items() {
+        use corvid_public_json::schema;
+        let expected = schema::result(
+            schema::pair_map(json!({"type": "integer"}), schema::list(schema::nullable(json!({"type": "boolean"})))),
+            schema::text_keyed_map(json!({"type": "string"})),
+        );
+        assert_eq!(schema_for_type_name("Result<Map<Int, List<Option<Bool>>>, Map<String, String>>"), expected);
+    }
 
     fn sample() -> ApplicationContract {
         ApplicationContract {

@@ -54,6 +54,10 @@ server feed_app:
         return submit_message(body)
     route GET "/boards/{board: Int}/entries" query Search -> json Page<Delta>:
         return Page([Delta(query.label)], Some(path.board.to_string()))
+    route POST "/flags" body Map<Int, Bool> -> json Map<Int, Bool>:
+        return body
+    route POST "/nested" body Delta -> json Result<Result<Delta, String>, String>:
+        return Ok(Ok(body))
     route POST "/echo" body Delta -> json Delta:
         return body
     route POST "/form" form Delta -> html:

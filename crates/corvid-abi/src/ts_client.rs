@@ -17,6 +17,7 @@
 //!   moat (streaming events, approvals, grounding, pagination) in one
 //!   audited place.
 
+use crate::sdk_gen::TypeName;
 use crate::app_contract::{ApplicationContract, ContractType};
 
 /// A generated source file: a repo-relative-ish filename plus its
@@ -481,7 +482,11 @@ fn action_method(action: &crate::app_contract::ContractAction) -> String {
 /// unwrap to the shape a JSON client actually receives, mirroring the
 /// OpenAPI projection.
 fn ts_type(name: &str) -> String {
-    match name {
+    ts_type_expression(&TypeName::parse(name))
+}
+
+fn ts_type_expression(name: &TypeName) -> String {
+    match name.head.as_str() {
         "Int" | "Float" => return "number".to_string(),
         "String" | "TraceId" => return "string".to_string(),
         // B06 — exact canonical text; JavaScript has no exact decimal
@@ -497,29 +502,34 @@ fn ts_type(name: &str) -> String {
         }
         _ => {}
     }
-    if let Some((head, inner)) = split_generic(name) {
-        return match head {
-            "List" => format!("{}[]", ts_type(inner)),
-            "Option" => format!("{} | null", ts_type(inner)),
-            "Stream" | "Tainted" => ts_type(inner),
+    if let Some(inner) = name.args.first() {
+        return match name.head.as_str() {
+            "List" => format!("Array<{}>", ts_type_expression(inner)),
+            "Option" => format!("{} | null", ts_type_expression(inner)),
+            "Stream" | "Tainted" => ts_type_expression(inner),
             "Grounded" => format!(
                 "{{ value: {}; sources: Array<{{ kind: string; name: string }}> }}",
-                ts_type(inner)
+                ts_type_expression(inner)
             ),
-            "Page" => format!("Page<{}>", ts_type(inner)),
-            "Conflict" => conflict_union(&ts_type(inner)),
+            "Page" => format!("Page<{}>", ts_type_expression(inner)),
+            "Conflict" => conflict_union(&ts_type_expression(inner)),
             "Upload" => "File".to_string(),
             "Result" => {
-                let (ok, err) = inner.split_once(',').unwrap_or((inner, "string"));
+                let ok = inner;
+                let err = name.arg(1);
                 format!(
                     "{{ tag?: \"ok\"; ok: {} }} | {{ tag?: \"err\"; err: {} }}",
-                    ts_type(ok.trim()),
-                    ts_type(err.trim())
+                    ts_type_expression(ok),
+                    ts_type_expression(err)
                 )
             }
             "Map" => {
-                let (_k, v) = inner.split_once(',').unwrap_or(("string", inner));
-                format!("Record<string, {}>", ts_type(v.trim()))
+                let value = ts_type_expression(name.arg(1));
+                if inner.head == "String" {
+                    format!("Record<string, {value}>")
+                } else {
+                    format!("Array<[{}, {value}]>", ts_type_expression(inner))
+                }
             }
             // An unknown generic head keeps its name (a user type).
             _ => name.to_string(),
@@ -546,16 +556,9 @@ fn conflict_union(row: &str) -> String {
 }
 
 fn generic_inner(name: &str) -> Option<String> {
-    split_generic(name).map(|(_, inner)| ts_type(inner))
+    TypeName::parse(name).args.first().map(ts_type_expression)
 }
 
-fn split_generic(name: &str) -> Option<(&str, &str)> {
-    let open = name.find('<')?;
-    if !name.ends_with('>') {
-        return None;
-    }
-    Some((&name[..open], &name[open + 1..name.len() - 1]))
-}
 
 /// Make an identifier safe for TS (the contract already uses valid
 /// identifiers, but a defensive replace keeps generated code from ever
@@ -863,6 +866,14 @@ agent main() -> Job uses http_write:
             !types.contains("Status = string"),
             "the status type must never widen to `string`"
         );
+    }
+
+    #[test]
+    fn nested_route_types_keep_their_declared_shape() {
+        let projected = ts_type("Result<Map<String, List<Option<Int>>>, String>");
+        assert!(projected.contains("ok: Record<string, Array<number | null>>"), "{projected}");
+        assert!(projected.contains("err: string"), "{projected}");
+        assert_eq!(ts_type("Map<Int, Bool>"), "Array<[number, boolean]>");
     }
 
     /// Each streaming route is one `Routes` entry keyed by its method and
