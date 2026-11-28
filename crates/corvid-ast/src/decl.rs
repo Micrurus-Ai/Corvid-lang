@@ -265,6 +265,25 @@ pub struct KeepToken {
     pub span: Span,
 }
 
+/// The environment variable a provider's OAuth client id is read from,
+/// by the provider's wire name: `CORVID_OAUTH_<NAME>_CLIENT_ID`.
+pub fn oauth_client_id_var(provider_name: &str) -> String {
+    format!("CORVID_OAUTH_{}_CLIENT_ID", oauth_env_key(provider_name))
+}
+
+/// The environment variable a provider's OAuth client secret is read
+/// from: `CORVID_OAUTH_<NAME>_CLIENT_SECRET`.
+pub fn oauth_client_secret_var(provider_name: &str) -> String {
+    format!("CORVID_OAUTH_{}_CLIENT_SECRET", oauth_env_key(provider_name))
+}
+
+fn oauth_env_key(provider_name: &str) -> String {
+    provider_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .collect()
+}
+
 /// The provider kind. The named set is fixed (and complete — no
 /// narrowing); `Oidc` covers every other standards-compliant issuer
 /// via its discovery URL.
@@ -293,6 +312,19 @@ impl ProviderKind {
             ProviderKind::Slack => "slack".into(),
             ProviderKind::Oidc { alias, .. } => alias.name.clone(),
         }
+    }
+
+    /// The environment variable this provider's OAuth client id is read
+    /// from. The one naming rule: `corvid serve` reads it, and a deploy
+    /// lists it.
+    pub fn client_id_var(&self) -> String {
+        oauth_client_id_var(&self.wire_name())
+    }
+
+    /// The environment variable this provider's OAuth client secret is
+    /// read from.
+    pub fn client_secret_var(&self) -> String {
+        oauth_client_secret_var(&self.wire_name())
     }
 
     /// The named provider for a bare `provider <name>`, or `None` when

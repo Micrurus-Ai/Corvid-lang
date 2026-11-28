@@ -80,23 +80,9 @@ pub enum ResolvedProvider {
     NeedsDiscovery(Box<DiscoveryNeeded>),
 }
 
-/// The environment variable name a provider's client id is read from.
-pub fn client_id_var(provider_name: &str) -> String {
-    format!("CORVID_OAUTH_{}_CLIENT_ID", env_key(provider_name))
-}
-
-/// The environment variable name a provider's client secret is read
-/// from.
-pub fn client_secret_var(provider_name: &str) -> String {
-    format!("CORVID_OAUTH_{}_CLIENT_SECRET", env_key(provider_name))
-}
-
-fn env_key(provider_name: &str) -> String {
-    provider_name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
-        .collect()
-}
+/// The environment variable names a provider's client id and secret are
+/// read from: one rule in `corvid_ast`, which `corvid ship` reads too.
+pub use corvid_ast::{oauth_client_id_var as client_id_var, oauth_client_secret_var as client_secret_var};
 
 /// Resolve a declared provider into its configuration. `env` reads an
 /// environment variable (injected so tests need not touch the real
@@ -288,6 +274,29 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         move |key: &str| map.get(key).cloned()
+    }
+
+    /// The credential variables come from `ProviderKind::client_id_var`,
+    /// which names by `wire_name`, so every preset must use that name.
+    #[test]
+    fn every_preset_reads_credentials_under_its_wire_name() {
+        let kinds = [
+            ProviderKind::Google,
+            ProviderKind::Github,
+            ProviderKind::Microsoft,
+            ProviderKind::Apple,
+            ProviderKind::Discord,
+            ProviderKind::Slack,
+            ProviderKind::Oidc {
+                discovery_url: "https://id.example.com/.well-known/openid-configuration".into(),
+                alias: Ident::new("staff", Span::new(0, 0)),
+            },
+        ];
+        for kind in kinds {
+            assert_eq!(preset_for(&kind).provider_name, kind.wire_name());
+            assert_eq!(client_id_var(&preset_for(&kind).provider_name), kind.client_id_var());
+            assert_eq!(client_secret_var(&preset_for(&kind).provider_name), kind.client_secret_var());
+        }
     }
 
     #[test]
