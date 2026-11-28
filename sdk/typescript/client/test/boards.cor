@@ -31,6 +31,9 @@ action rename_card(change: RenameCard) -> String requires permission("board.edit
         Some(row) -> saved(Card.save(Card { title: change.title, ..row }))
         None -> saved(Card.insert(Card(change.board, change.card, change.title)))
 
+action check_edit(change: RenameCard) -> Result<String, String> requires permission("board.edit"):
+    return Err("Read the current card before editing.")
+
 @approval(role: "reviewer", risk: "board_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
 action request_review(card: Int) -> Int requires permission("board.edit"):
     approve ReviewCard(card)
@@ -41,7 +44,7 @@ server board_app:
         return Card.where(fn (c) -> c.board == path.board).order_by(fn (c) -> c.card)
 
     route GET "/boards/{board: Int}" -> html:
-        return ui.page("Board", [card_list(path.board), ui.View(form_for(rename_card, RenameCard(path.board, 1, "New title"), "Rename card"))])
+        return ui.page("Board", [card_list(path.board), ui.View(form_for(rename_card, RenameCard(path.board, 1, "New title"), "Rename card")), ui.View(form_for(check_edit, RenameCard(path.board, 1, "Draft"), "Check edit"))])
 
     route POST "/boards/{board: Int}/cards/{card: Int}/{title}" -> json String requires permission("board.view"):
         return match Card.get(path.board, path.card):

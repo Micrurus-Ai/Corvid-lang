@@ -38,10 +38,10 @@ export class LiveActionCalls {
         });
     }
     receive(frame) {
-        const { call, status, body, run } = frame;
+        const { call, status, body, run, form_error } = frame;
         if (typeof call !== "number" || !Number.isSafeInteger(call) || typeof status !== "number" ||
             !Number.isInteger(status) || status < 200 || status > 599 || typeof body !== "string" ||
-            (run !== null && typeof run !== "string"))
+            (run !== null && typeof run !== "string") || (form_error !== undefined && typeof form_error !== "string"))
             throw new Error("Invalid live action reply");
         const request = this.calls.get(call);
         if (!request)
@@ -50,6 +50,8 @@ export class LiveActionCalls {
         if (run !== null)
             headers.set("corvid-run", run);
         const response = new Response(body || null, { status, headers });
+        if (form_error !== undefined)
+            Object.assign(response, { corvidFormError: form_error });
         this.calls.delete(call);
         request.resolve(response);
     }

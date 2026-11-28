@@ -66,6 +66,15 @@ pub(super) fn with_form_csrf(headers: &HeaderMap, body: &Bytes) -> HeaderMap {
 #[derive(Clone)]
 pub(super) struct ReturnedError;
 
+/// Public text for a typed error, shared by native and live form receipts.
+pub(super) fn returned_error_detail(json: &serde_json::Value) -> String {
+    match json.get("err") {
+        Some(serde_json::Value::String(message)) => message.clone(),
+        Some(value) => value.to_string(),
+        None => "Return to the page to see its current state.".to_string(),
+    }
+}
+
 /// The page a browser form gets for the action's `answer`.
 pub(super) async fn page_answer(answer: Response, request: &HeaderMap, public_base: Option<&str>, action: &str) -> Response {
     let status = answer.status();
@@ -78,11 +87,7 @@ pub(super) async fn page_answer(answer: Response, request: &HeaderMap, public_ba
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let text = |key: &str| json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let (heading, detail) = if returned_error {
-        let detail = match json.get("err") {
-            Some(serde_json::Value::String(message)) => message.clone(),
-            Some(value) => value.to_string(),
-            None => "Return to the page to see its current state.".to_string(),
-        };
+        let detail = returned_error_detail(&json);
         (format!("{action} returned an error"), detail)
     } else if status == StatusCode::ACCEPTED {
         (format!("{action} is waiting for approval"), format!("Approval {}", text("approval_id")))

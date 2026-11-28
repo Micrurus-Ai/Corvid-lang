@@ -37,6 +37,9 @@ def exercise_actions(browser, prepare_browser, url, auth, secret, root):
         expect(form.get_by_role("status")).to_have_text("Action completed.")
         expect(titles).to_have_text(["Form edit"])
         assert editor.evaluate("sockets.length === 1 && sockets[0].frames.filter(f => f.type === 'call').length === 1")
+        check = editor.locator("form[data-corvid-action=check_edit]")
+        check.get_by_role("button", name="Check edit").click()
+        expect(check.get_by_role("status")).to_have_text("Read the current card before editing.")
         change = {"board": 42, "card": 1, "title": "Generated edit"}
         assert editor.evaluate("c => api.rename_card(c)", change) == change["title"]
         expect(titles).to_have_text(["Generated edit"])

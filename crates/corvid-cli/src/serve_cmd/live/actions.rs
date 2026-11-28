@@ -63,6 +63,7 @@ impl Dispatcher {
                     "Read this action through its streaming endpoint.",
                 ));
             }
+            let form = matches!(input, Input::Form(_));
             let (mime, bytes) = match input {
                 Input::Json(value) => ("application/json", Bytes::from(value.to_string())),
                 Input::Form(body) => ("application/x-www-form-urlencoded", Bytes::from(body)),
@@ -84,6 +85,8 @@ impl Dispatcher {
             }
             let response = actions::answer_action(&state, endpoint, &headers, &bytes, "live").await;
             let status = response.status().as_u16();
+            let returned_error = form && response.extensions()
+                .get::<crate::serve_cmd::browser_form::ReturnedError>().is_some();
             let run = response
                 .headers()
                 .get(request_traces::RUN_HEADER)
@@ -95,10 +98,12 @@ impl Dispatcher {
                 .await
                 .map_err(|_| 1011u16)?;
             let body = std::str::from_utf8(&bytes).map_err(|_| 1011u16)?;
-            Ok(
-                json!({"type":"action_result","call":call,"status":status,"body":body,"run":run})
-                    .to_string(),
-            )
+            let mut reply = json!({"type":"action_result","call":call,"status":status,"body":body,"run":run});
+            if returned_error {
+                let value = serde_json::from_slice(&bytes).map_err(|_| 1011u16)?;
+                reply["form_error"] = crate::serve_cmd::browser_form::returned_error_detail(&value).into();
+            }
+            Ok(reply.to_string())
         }
         .boxed()
     }

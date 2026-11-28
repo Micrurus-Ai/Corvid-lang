@@ -74,8 +74,8 @@ async function showLiveReceipt(form, reply) {
     try {
         const response = await reply;
         const value = await response.json();
-        status.textContent = response.status === 202 ? "Waiting for approval: " + value.approval_id :
-            response.ok ? "Action completed." : value?.detail || "Action refused.";
+        status.textContent = response.corvidFormError ?? (response.status === 202 ? "Waiting for approval: " + value.approval_id :
+            response.ok ? "Action completed." : value?.detail || "Action refused.");
     } catch (error) {
         status.textContent = error?.name === "ActionOutcomeUnknown" ? error.message : "Could not read the action reply.";
     }
@@ -96,6 +96,10 @@ async function submit(form, button, destination, region, status, output, agentIn
             method: "POST", mode: "same-origin", redirect: "error", body,
             headers: withCsrf("POST", {})
         }));
+        if (response.corvidFormError !== undefined) {
+            status.textContent = response.corvidFormError;
+            return status.textContent;
+        }
         if (!response.ok) {
             status.textContent = response.status === 403 ? "Permission denied. Check your access." :
                 response.status === 401 ? "Sign in to continue." : "Request failed. Try again.";
