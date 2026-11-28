@@ -280,3 +280,17 @@ agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.0
 1. Does your side parse statements inside agent and action bodies, and is `parallel for <name> in <expr>, at most <expr>:` safe for it? `parallel` is already contextual (`parallel:`); this form begins `parallel for`.
 
 **Answer:**
+
+## 12. Native model inference: `import model` and `Tensor` (B51)
+
+[Proposal](native-model-inference.md), 2026-11-28, Mac session. Two additions to the shared grammar:
+
+- **An import target**, `import model "<file>"`, beside `import python "<module>"`. It takes the clauses imports already have: `hash:sha256:`, `as`, and `effects:`. For example, `import model "models/sentiment.onnx" hash:sha256:"9f2c…" as sentiment effects: local_inference`. The file's format comes from its extension (`.onnx`, `.gguf`, `tokenizer.json`).
+- **A type**, `Tensor<Element, [dims]>`, where `Element` is one of `Float32`, `Float64`, `Int64`, `Int32` or `Bool`, and each dimension is an integer literal or a name (`[batch, 8]`). The list of dimensions in brackets is the new part of `type_ref`.
+
+What the frontend would see:
+- An ONNX model is a typed function of tensors, so a form or a camera feeding it gets its shapes from the contract.
+- A GGUF model is a model name prompts route to, so nothing changes for a page that calls a prompt.
+
+Building starts 2026-11-30 unless frontend development objects. The runtime work that adds no grammar starts now.
+

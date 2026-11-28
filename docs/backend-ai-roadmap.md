@@ -60,7 +60,12 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
 
 **C. Deep AI: what no other language offers.**
 
-10. **B51 native model inference.** ONNX and GGUF models run inside a Corvid binary with typed tensors and no Python.
+10. **B51 native model inference.** ONNX and GGUF models run inside a Corvid binary with typed tensors and no Python. **Taken by the Mac session** (2026-11-28). [Proposal](proposals/native-model-inference.md), review-brief item 12; grammar waits until 2026-11-30.
+    - [ ] N1. `Tensor`, `import model` for ONNX through `tract`, shapes checked at compile time, hash pin, traced and replayed predictions, effects and budgets, the `local-models` feature.
+    - [ ] N2. Tokenizers: encode, decode and token counts.
+    - [ ] N3. GGUF language models through candle, as a model prompts route to; Metal on macOS.
+    - [ ] N4. Whisper speech-to-text through candle; transcripts untrusted by default.
+    - [ ] N5. Opt-in faster backends: ONNX Runtime and llama.cpp, chosen per model.
 11. **B54 generation constrained to declared types.** A local model can only produce a value of the declared type.
 12. **B57 embedding types with model identity, with B17's vector search.** Searching with another model's embeddings is a compile error; pgvector and hybrid search come with it.
 

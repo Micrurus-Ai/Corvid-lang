@@ -1,0 +1,97 @@
+# Native model inference (B51)
+
+**Status:** proposal, 2026-11-28. It adds grammar (`import model`, the `Tensor` type), so it goes to frontend development as an item of the review brief and waits one working day. The runtime work that adds no grammar starts meanwhile.
+**Owner:** AI (Mac session), launch track step 10, the head of group C.
+**Roadmap:** B51 in [backend-ai-roadmap](../backend-ai-roadmap.md); [running models](../ml-ecosystem.md#running-models). B54 (generation constrained to declared types) builds on it.
+
+## The problem
+
+To run a classifier, an embedding model, a small language model or speech recognition today, a Corvid program calls out to Python or to a hosted API. That has several costs:
+- the app needs Python installed, or a network and a key;
+- nothing checks that the input has the shape the model expects, so a mistake fails hours later or silently gives garbage;
+- nothing records which model file made a prediction, so a result cannot be traced or replayed.
+
+## The design
+
+```corvid
+import model "models/sentiment.onnx" hash:sha256:"9f2c…" as sentiment effects: local_inference
+import model "models/qwen2.5-0.5b-instruct-q4.gguf" as local_chat effects: local_inference
+
+effect local_inference:
+    latency_ms: 40
+    cost: $0.00
+
+type Review:
+    text: String
+    stars: Int
+
+prompt summarize(review: String) -> Review:
+    route:
+        _ -> local_chat
+    """
+    Summarize this review and guess its stars: {review}
+    """
+
+agent score(features: Tensor<Float32, [1, 8]>) -> Tensor<Float32, [1, 2]>:
+    return sentiment(features)
+```
+
+- **A model file is a typed function.** `import model "<file>" as <name>` reads the file when the program is checked:
+  - The format comes from the extension: `.onnx`, `.gguf`, or a `tokenizer.json`. The compiler knows it for certain, so the source does not repeat it.
+  - An ONNX model becomes a function whose parameters and result are its declared inputs and outputs, with their element types and shapes. A wrong shape known at compile time is a compile error. One input and one output are positional; several outputs become a record with a field per output name.
+  - A GGUF model becomes a model name that prompts route to (`route: _ -> local_chat`), as a declared `model ollama_local:` is today, and that `CORVID_MODEL` can name. Its context length is read from the file, so a prompt the compiler can show is too long for it is refused.
+- **`Tensor<Element, [dims]>`**, the smallest tensor that makes shapes checkable. Element types are `Float32`, `Float64`, `Int64`, `Int32` and `Bool`, matching what model files declare. A dimension is an integer, or a name for one the model leaves open (`[batch, 8]`). A tensor is built with `Tensor.of(values, [1, 8])` and read with `.shape()` and `.to_list()`. A shape that is only known at run time is checked before the call and refused as a typed failure, never passed to the model. B34 (tensors with checked shapes) extends this type; it does not replace it.
+- **Identity and provenance.** The import records the file's SHA-256 when the program is checked. A `hash:sha256:` pin, the same clause as for remote imports, makes a changed file a compile error. Each call is a trace event naming the model, its hash and format, its inputs and its outputs.
+- **Replay without the model.** A replayed run takes each prediction from the trace and never loads the model, as B21's recorded answers answer prompts. A GGUF model answers prompts through the same model registry, so recorded answers, `corvid test` and `--record` work with it unchanged. A `mock` declaration can stand in for an ONNX model in a test.
+- **Effects and budgets.** A model import declares its effects with `effects:`, as a Python import does. A call costs what those effects declare, so `@budget(latency: 200ms)` covers local inference as it covers a hosted model. Each call's measured latency is in the trace. A GPU memory dimension follows with declared placement (B37).
+- **No bundled model and no download.** The program names a file it ships or the developer provides. Which model a project ships, or what `corvid model pull` fetches (B21 F4), is the owner's decision and is not in this proposal.
+
+## Backends and build cost
+
+Every backend below is pure Rust, so building Corvid needs no C++ toolchain and no download at build time. They sit behind one cargo feature, `local-models`, of `corvid-runtime` and `corvid-cli`.
+
+Measured 2026-11-28 on an Apple M3 (8 cores): a clean release build of each crate alone, in an empty project, with downloads.
+
+| Crate | For | Clean release build | Crates pulled in |
+| --- | --- | --- | --- |
+| `tract-onnx` 0.21 | ONNX inference on the CPU; reading an ONNX file's signature | 126 s | 143 |
+| `candle-core`, `candle-nn`, `candle-transformers` 0.8 | GGUF language models, safetensors weights, Whisper; Metal with the `metal` feature | 77 s | 120 |
+| `tokenizers` 0.21 (default features off, `fancy-regex`) | Hugging Face tokenizers, for token counts and model input | 31 s | 85 |
+
+Many of those crates are already in the workspace (serde, rayon, the protobuf and numeric crates), so the cost added to Corvid's own build is less than the sum, and N1 measures it again. Each slice pulls in only its crate: N1 needs `tract-onnx`, N2 `tokenizers`, N3 and N4 `candle`.
+
+- **Off for workspace development, on for releases.** `cargo build` in the repository leaves `local-models` off, so nobody pays for it on every build. The release workflow turns it on by name, so every published `corvid` has it.
+- **Narrowed by refusing.** A `corvid` built without the feature checks a program that imports a model and refuses it: "this corvid was built without local models; install a release, or build with `--features local-models`". It never falls back to a hosted model.
+- **Faster native backends later, by name.** ONNX Runtime (`ort`) adds CoreML, CUDA and the full operator set, and llama.cpp adds the widest GGUF coverage. Both build C++ or download binaries, so they come as separate opt-in features (`onnxruntime`, `llama-cpp`), chosen in `corvid.toml` per model, never picked silently. Listed in the slices.
+
+## Tests
+
+No test downloads a model. An ONNX test model is built in the test from `tract-onnx`'s protobuf types: a two-layer network of a few hundred bytes with known weights, so its outputs are exact. A GGUF test model is a tiny random-weight model written in the test with candle's GGUF writer, small and deterministic. Whisper is tested the same way with a tiny model. A fixture is committed only if it is under 100 KB.
+
+## Alternatives considered
+
+- **ONNX Runtime as the default backend.** It has the widest operator coverage and GPU support, but it downloads a prebuilt C++ library at build time or needs one installed. That would put a network and a C++ dependency in every build. It stays an opt-in backend.
+- **llama.cpp as the default GGUF backend.** It is the fastest and covers the most architectures, but its CMake build adds minutes to every clean build. candle runs the common architectures (Llama, Qwen, Mistral, Phi) in pure Rust with Metal.
+- **A `model` block with a `file:` field** instead of an import. A model file is something the program brings in from outside, as a module or a Python library is, so `import` is the one obvious way. It also reuses `hash:`, `as` and `effects:` with the meaning they already have.
+- **A value-level `Predicted<T>` wrapper** carrying the model's identity on every value, as `Grounded<T>` carries sources. Every arithmetic step on a prediction would need an unwrap, for a fact the trace already holds per call. Revisit if B33 (personal data) or B53 (vision) needs it on values.
+- **Tensors as `List<List<Float>>`.** Shapes cannot be checked, and `Float` is 64-bit while most models take 32-bit input, so every call would round silently.
+
+## Across the tiers
+
+- **Backend:** a model is a typed function, a call is budgeted and traced, and a deployed binary needs no Python.
+- **AI:** local language models answer prompts through the same routing, recorded answers, replay and evaluations as hosted ones. An assistant's action can call a local model with the same approval and budget rules.
+- **Frontend:** nothing in this proposal. Running a model in the browser is B37's declared placement.
+
+## Slices
+
+- [ ] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
+- [ ] N2. Tokenizers: `import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [n]>`, `tok.decode(...)` and `tok.count(text)`, so token counts are known before a call.
+- [ ] N3. GGUF language models through candle, as a model prompts route to, with the context length from the file. Metal on macOS.
+- [ ] N4. Whisper speech-to-text through candle, as a typed stream of segments, with transcripts untrusted (`Tainted`) by default.
+- [ ] N5. Opt-in faster backends: `onnxruntime` and `llama-cpp` features, chosen per model in `corvid.toml`.
+
+## Not in scope
+
+- Training (B35 and later).
+- Choosing, bundling or downloading a model (owner's decision; B21 F4).
+- The browser and other placements (B37).
