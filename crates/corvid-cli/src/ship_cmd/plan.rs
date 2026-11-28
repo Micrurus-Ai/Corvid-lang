@@ -1,7 +1,5 @@
-//! `corvid ship`: deploy an app from what the program itself needs
-//! (B43). SH-1 ships `--plan`, which prints the deployment and every
-//! refusal and deploys nothing. Deploying to a host is SH-2 (Fly.io
-//! first); until then `corvid ship` without `--plan` is refused by name.
+//! The plan `corvid ship` reads from the program: what the deploy needs,
+//! and every refusal that stops it before anything is published.
 //!
 //! The plan reads the same `DeployNeeds` the `corvid deploy` files are
 //! written from, so `ship` and `deploy` cannot disagree about what an app
@@ -170,18 +168,3 @@ impl ShipPlan {
     }
 }
 
-pub(crate) fn cmd_ship(app: &Path, plan: bool, connector_mode: Option<&str>) -> Result<u8> {
-    if !plan {
-        eprintln!(
-            "error: `corvid ship` deploys to a host through an adapter, and none is built yet \
-             (Fly.io is next). Run `corvid ship --plan` to see what the deploy needs, or \
-             `corvid deploy package|compose|paas|k8s|systemd` to write the deploy files."
-        );
-        return Ok(1);
-    }
-    let connector_mode = crate::run_cmd::parse_connector_mode(connector_mode)?;
-    let env = |name: &str| std::env::var(name).ok();
-    let plan = ShipPlan::read(app, connector_mode, &env)?;
-    print!("{}", plan.render(&env));
-    Ok(if plan.refusals.is_empty() { 0 } else { 1 })
-}
