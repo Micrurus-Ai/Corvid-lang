@@ -11,6 +11,9 @@ pub enum ModelError {
     /// This build of Corvid did not compile the format's backend. A model
     /// is refused, never run some other way.
     BackendNotBuilt { path: String, format: &'static str, feature: &'static str },
+    /// The file is a tokenizer, opened where a model with tensors is
+    /// expected, or the other way round.
+    WrongKind { path: String, reason: String },
     /// The file is not a valid model of its format.
     Invalid { path: String, reason: String },
     /// An input does not fit the signature.
@@ -24,13 +27,14 @@ impl fmt::Display for ModelError {
         match self {
             ModelError::Unreadable { path, reason } => write!(f, "cannot read the model `{path}`: {reason}"),
             ModelError::UnknownFormat { path } => {
-                write!(f, "`{path}` is not a model file Corvid reads; it reads `.onnx` files")
+                write!(f, "`{path}` is not a model file Corvid reads; it reads `.onnx` files and `tokenizer.json`")
             }
             ModelError::BackendNotBuilt { path, format, feature } => write!(
                 f,
                 "`{path}` is an {format} model, but this corvid was built without local models; install a release of corvid, or build it with `--features local-models` (the `{feature}` backend)"
             ),
             ModelError::Invalid { path, reason } => write!(f, "`{path}` is not a valid model: {reason}"),
+            ModelError::WrongKind { path, reason } => write!(f, "`{path}`: {reason}"),
             ModelError::InputMismatch { input, expected, got } => {
                 write!(f, "the model's input `{input}` takes {expected}, but was given {got}")
             }

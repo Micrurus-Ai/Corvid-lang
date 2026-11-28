@@ -9,6 +9,9 @@ license.workspace = true
 # ONNX models through tract, pure Rust. Off by default so a repository
 # build does not compile it; `local-models` on corvid-cli turns it on.
 onnx = ["dep:tract-onnx", "dep:prost"]
+# Hugging Face tokenizers, pure Rust: the C regex (`onig`) and C++ suffix
+# array (`esaxx_fast`) defaults are off, `fancy-regex` is used instead.
+tokenizer = ["dep:tokenizers"]
 
 [dependencies]
 serde_json = { workspace = true }
@@ -16,4 +19,5 @@ sha2 = "0.10"
 tract-onnx = { version = "0.23.2", optional = true }
 # Encodes the test models in `testing`; tract already depends on it.
 prost = { version = "0.14", optional = true }
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"], optional = true }
 

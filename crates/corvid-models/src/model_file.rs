@@ -109,6 +109,7 @@ impl ModelFile {
                 .map_err(|reason| ModelError::Invalid { path: self.identity.path.clone(), reason }),
             #[cfg(not(feature = "onnx"))]
             ModelFormat::Onnx => unreachable!("an ONNX model cannot be opened without its backend"),
+            ModelFormat::Tokenizer => unreachable!("a tokenizer never opens as a model with tensors"),
         }
     }
 }
@@ -126,5 +127,9 @@ fn read_signature(named: &str, format: ModelFormat, bytes: &[u8]) -> Result<Mode
             let _ = bytes;
             Err(ModelError::BackendNotBuilt { path: named.to_string(), format: format.name(), feature: format.feature() })
         }
+        ModelFormat::Tokenizer => Err(ModelError::WrongKind {
+            path: named.to_string(),
+            reason: "a tokenizer turns text into token ids; it is opened as a tokenizer, not called with tensors".to_string(),
+        }),
     }
 }

@@ -9,12 +9,18 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFormat {
     Onnx,
+    /// A Hugging Face `tokenizer.json`.
+    Tokenizer,
 }
 
 impl ModelFormat {
     /// The format of the file at `path`, by its extension, or `None` when
     /// it is not a model file Corvid reads.
     pub fn of(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+        if name == "tokenizer.json" || name.ends_with(".tokenizer.json") {
+            return Some(ModelFormat::Tokenizer);
+        }
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "onnx" => Some(ModelFormat::Onnx),
             _ => None,
@@ -24,6 +30,7 @@ impl ModelFormat {
     pub fn name(self) -> &'static str {
         match self {
             ModelFormat::Onnx => "onnx",
+            ModelFormat::Tokenizer => "tokenizer",
         }
     }
 
@@ -31,6 +38,7 @@ impl ModelFormat {
     pub fn feature(self) -> &'static str {
         match self {
             ModelFormat::Onnx => "onnx",
+            ModelFormat::Tokenizer => "tokenizer",
         }
     }
 }

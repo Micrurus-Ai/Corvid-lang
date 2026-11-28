@@ -96,7 +96,7 @@ default = []
 python = ["dep:pyo3"]
 # Local model files run in-process (B51); off unless a build asks for it,
 # so repository builds do not compile the backends.
-local-models = ["corvid-models/onnx"]
+local-models = ["corvid-models/onnx", "corvid-models/tokenizer"]
 
 [dependencies.pyo3]
 workspace = true

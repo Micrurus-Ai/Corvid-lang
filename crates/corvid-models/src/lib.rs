@@ -15,12 +15,14 @@ mod model_file;
 mod onnx;
 mod signature;
 mod tensor;
+mod tokenizer;
 
 pub use error::ModelError;
 pub use identity::{sha256_hex, ModelIdentity};
 pub use model_file::ModelFile;
 pub use signature::{Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
 pub use tensor::{TensorData, TensorValue};
+pub use tokenizer::TokenizerFile;
 
 /// The ONNX protobuf types, for building a model in a test without a file
 /// (the backend's own, so the two cannot disagree).

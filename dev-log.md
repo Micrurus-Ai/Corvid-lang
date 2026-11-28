@@ -76,6 +76,33 @@ how to install the two Corvid preview packages from a source checkout.
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### Tokenizers read in-process (B51 N2, first part)
+
+`corvid_models::TokenizerFile` opens a Hugging Face `tokenizer.json`,
+named by its file's SHA-256 as a model is:
+- `encode` gives the token ids a model takes, special tokens included;
+- `decode` turns ids back into text, refusing an id below zero or beyond
+  `u32` rather than wrapping it;
+- `count` gives the number of tokens, so a prompt's length can be known
+  before a call.
+
+The format is known from the file's name: `tokenizer.json` or
+`*.tokenizer.json`. A tokenizer opened where a model with tensors is
+expected, or the other way round, is refused with the new
+`ModelError::WrongKind`.
+
+The backend is the `tokenizers` crate, behind the new `tokenizer`
+feature, with the C regex (`onig`) and C++ suffix-array (`esaxx_fast`)
+defaults off and `fancy-regex` instead. It is pure Rust: no `cc` or
+`cmake` among its build dependencies. Without the feature, a tokenizer
+is refused by name. `local-models` on the runtime now turns on both
+backends, and the CI `local-models` job tests them together.
+
+Proof: `crates/corvid-models/tests/tokenizers.rs` writes a word-level
+tokenizer in the test. It checks encoding (an unknown word is the unknown
+token), decoding, counting, refused ids, the identity, the name-based
+format and an invalid file. `without_backends.rs` checks the refusal.
+
 ### Correction: the `time` advisory was a stale local lock
 
 The entry below, "Move local models to tract 0.23", says `tract` 0.21 held
