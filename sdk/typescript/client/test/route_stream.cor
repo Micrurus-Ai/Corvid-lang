@@ -26,7 +26,50 @@ agent broken(board: Int) -> Stream<Result<Delta, FeedError>> uses vault_read:
 
 traces: none
 
+identity users:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("public")
+    roles:
+        reviewer: "approvals.decide"
+
+effect send_external:
+    cost: $0.0
+    trust: human_required
+    data: external
+
+tool send_message(req: Delta) -> Delta dangerous uses send_external
+
+agent submit_message(req: Delta) -> Delta uses send_external:
+    approve SendMessage(req)
+    return send_message(req)
+
+type Search:
+    label: String
+
 server feed_app:
+    @approval(role: "reviewer", risk: "external_message", data: "private", expires_ms: 900000, max_cost_usd: $5.0, irreversible: true)
+    route POST "/send" body Delta -> json Delta uses send_external requires authenticated:
+        return submit_message(body)
+    route GET "/boards/{board: Int}/entries" query Search -> json Page<Delta>:
+        return Page([Delta(query.label)], Some(path.board.to_string()))
+    route POST "/flags" body Map<Int, Bool> -> json Map<Int, Bool>:
+        return body
+    route POST "/nested" body Delta -> json Result<Result<Delta, String>, String>:
+        return Ok(Ok(body))
+    route POST "/echo" body Delta -> json Delta:
+        return body
+    route POST "/form" form Delta -> html:
+        return "<p>" + body.text + "</p>"
+    route POST "/digest" body Bytes -> json Bytes:
+        return body
+    @upload(max_bytes: 32, mime: "text/plain")
+    route POST "/files" body Upload<Text> -> json Delta:
+        return Delta(body.text())
+    @upload(max_bytes: 32, mime: "text/plain")
+    route POST "/files/feed" body Upload<Text> -> json Stream<Result<Delta, FeedError>>:
+        return feed(body.size())
     route GET "/boards/{board: Int}/feed" -> json Stream<Result<Delta, FeedError>>:
         return feed(path.board)
     route GET "/boards/{board: Int}/broken" -> json Stream<Result<Delta, FeedError>>:

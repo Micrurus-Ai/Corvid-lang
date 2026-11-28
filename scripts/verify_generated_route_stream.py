@@ -1,4 +1,4 @@
-"""Exercise the generated TypeScript client against a served stream route.
+"""Exercise the generated TypeScript client against served HTTP and stream routes.
 
 Generates the client for sdk/typescript/client/test/route_stream.cor,
 type-checks it with the client's sources and the typed test program
@@ -11,18 +11,21 @@ connection case goes over a real socket rather than a stubbed fetch.
         --tsc path/to/node_modules/typescript/bin/tsc
 """
 import argparse
-from contextlib import ExitStack
+from contextlib import closing, ExitStack
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
+
+from serve_test_session import seed_session
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / "sdk/typescript/client"
@@ -54,8 +57,10 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def serve(cli, port, log):
-    env = dict(os.environ, CORVID_HTTP_ALLOW="api.example.com", NO_PROXY="127.0.0.1")
+def serve(cli, port, log, state, secret):
+    env = dict(os.environ, CORVID_HTTP_ALLOW="api.example.com", NO_PROXY="127.0.0.1",
+               CORVID_SERVE_DATA_DIR=str(state), CORVID_CSRF_SECRET=secret,
+               CORVID_OAUTH_GOOGLE_CLIENT_ID="fixture", CORVID_OAUTH_GOOGLE_CLIENT_SECRET="fixture")
     process = subprocess.Popen(
         [cli, "serve", SDK / "test/route_stream.cor", "--mode", "real", "--listen", f"127.0.0.1:{port}"],
         cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=log)
@@ -121,16 +126,30 @@ def main():
         port = free_port()
         log = open(root / "serve.log", "w+")
         stack.callback(log.close)
-        process = serve(cli, port, log)
+        secret = secrets.token_hex(32)
+        state = root / "state"
+        process = serve(cli, port, log, state, secret)
         stack.callback(process.wait)
         stack.callback(process.kill)
         proxy = dropping_proxy(port)
         stack.callback(proxy.shutdown)
-        subprocess.run(["node", root / "js/route-stream.js", f"http://127.0.0.1:{port}",
-                        f"http://127.0.0.1:{proxy.server_port}"], check=True)
+        # Send the complete small request in one write so an early MIME refusal
+        # does not race the client's still-streaming multipart body on Windows.
+        contents = (b'--corvid\r\nContent-Disposition: form-data; name="file"; filename="x.png"\r\n'
+                    b'Content-Type: image/png\r\n\r\nx\r\n--corvid--\r\n')
+        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
+            connection.request("POST", "/files", contents, {"Content-Type": "multipart/form-data; boundary=corvid"})
+            response = connection.getresponse()
+            assert response.status == 400 and json.load(response)["error"] == "unsupported_media_type"
+        session = seed_session(state / "auth.sqlite", "route-reader", "public", secret)
+        run = subprocess.run(["node", root / "js/route-stream.js", f"http://127.0.0.1:{port}",
+                              f"http://127.0.0.1:{proxy.server_port}"],
+                             env=dict(os.environ, CORVID_TEST_COOKIE=session["Cookie"]))
         log.flush()
         log.seek(0)
         server_log = log.read()
+        if run.returncode:
+            raise RuntimeError(f"generated client failed ({run.returncode}); server log:\n{server_log}")
         assert "http://127.0.0.1:9/Users/ops/vault/notes/7" in server_log, \
             f"the operator's log keeps the full error: {server_log}"
 

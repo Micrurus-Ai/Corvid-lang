@@ -158,6 +158,11 @@ test("typed route arguments fill complete segments and retain literal values", (
   assert.equal(fillPath("/board-{board}", {board: 7}), "/board-7");
   assert.throws(() => fillPath("/{board}", {board: 2 ** 53}), /inexact/i);
   assert.throws(() => fillPath("/{board}", {}), /missing/i);
+  for (const name of [".", "..", ""]) {
+    assert.throws(() => fillPath("/boards/{name}/edit", {name}), /path/i);
+  }
+  assert.throws(() => fillPath("/boards/.{name}/edit", {name: "."}), /change the route/);
+  assert.equal(fillPath("/boards/{name}", {name: "a.b"}), "/boards/a.b");
 });
 
 test("cleanup suppresses a queued terminal error for the released owner", async t => {

@@ -6,9 +6,9 @@
 // and serving one would open an agent no source declared callable.
 //
 // One `CorvidClient` instance is shared by all generated methods. It
-// owns every cross-cutting concern the moat depends on — session
+// owns every cross-cutting concern the moat depends on â€” session
 // cookies, typed errors, the SSE event protocol, and cursor pagination
-// — so the generated per-app code stays a thin, typed veneer over this
+// â€” so the generated per-app code stays a thin, typed veneer over this
 // audited surface. Nothing here is regenerated per app.
 
 import { withCsrf } from "./csrf.js";
@@ -17,19 +17,9 @@ import { callOnLivePage } from "./live-actions.js";
 import { connectionForPage, type LiveConnection, type LiveObserver } from "./live-connection.js";
 import { type RouteEvent, type RouteFailure, type RouteStream } from "./events.js";
 import { type Page, paginate } from "./pagination.js";
-import { fillPath, urlEncodedRecord } from "./path.js";
+import { multipartFile, prepareRoute, type RouteShape } from "./route-request.js";
+export type { RouteShape } from "./route-request.js";
 import { readSseEvents } from "./sse.js";
-
-/**
- * How a generated route call lays out its arguments: the path parameters
- * in path order, then the query record when `query` is true, then the
- * body in the form `body` names.
- */
-export interface RouteShape {
-  readonly params: readonly string[];
-  readonly query: boolean;
-  readonly body: "json" | "form" | null;
-}
 
 /**
  * An action call a reviewer must approve first. Poll `poll` for the
@@ -88,10 +78,7 @@ export class CorvidClient {
       headers: withCsrf("POST", { "content-type": "application/json", ...this.headers }),
       body: JSON.stringify(input ?? {}),
     }));
-    if (res.status === 202) {
-      const queued = (await safeJson(res)) as { approval_id?: string; poll?: string } | null;
-      return { kind: "approval_pending", approvalId: queued?.approval_id ?? "", poll: queued?.poll ?? "" };
-    }
+    if (res.status === 202) return pendingApproval(res);
     return this.parse<T>(res);
   }
 
@@ -107,13 +94,7 @@ export class CorvidClient {
     return this.parse<T>(res);
   }
 
-
-  /**
-   * Call a declared route that returns `Stream<Item>`. `route` is the
-   * method and contract path, as in `"GET /boards/{board}/feed"`, and
-   * `args` follow `shape`. Generated `Api.route` calls this. A path value
-   * that cannot be sent exactly throws here, before any request.
-   */
+  /** Iterate over items from a concrete stream URL. */
   routeStream<Item>(path: string, signal?: AbortSignal): AsyncGenerator<Item>;
   /**
    * Call a declared route that returns `Stream<Item>`. `route` is the
@@ -128,32 +109,27 @@ export class CorvidClient {
     if (call.length !== 2) {
       return routeItems(this.readRouteEvents<Item>(route, { method: "GET", signal: call[0] }));
     }
-    const [shape, args] = call;
-    const space = route.indexOf(" ");
-    const method = route.slice(0, space);
-    const values: Record<string, unknown> = {};
-    let next = 0;
-    for (const name of shape.params) values[name] = args[next++];
-    let path = fillPath(route.slice(space + 1), values);
-    if (shape.query) {
-      const query = urlEncodedRecord(args[next++]);
-      if (query) path += "?" + query;
-    }
-    const headers: Record<string, string> = {};
-    let body: string | undefined;
-    if (shape.body === "json") {
-      body = JSON.stringify(args[next++]);
-      headers["content-type"] = "application/json";
-    } else if (shape.body === "form") {
-      body = urlEncodedRecord(args[next++]);
-      headers["content-type"] = "application/x-www-form-urlencoded";
-    }
-    return this.eventStream<Item>(path, method, headers, body);
+    const { path, init } = prepareRoute(route, call[0], call[1], this.headers);
+    return this.eventStream<Item>(path, init);
   }
 
-  private eventStream<Item>(path: string, method: string, headers: Record<string, string>, body?: string): RouteStream<Item> {
+  /** Dispatch a generated call using the response format declared by its route. */
+  route<T>(route: string, shape: RouteShape, args: readonly unknown[]): Promise<T | ApprovalPending> | RouteStream<T> {
+    if (shape.response === "stream") return this.routeStream<T>(route, shape, args);
+    return this.requestRoute<T>(route, shape, args);
+  }
+
+  private async requestRoute<T>(route: string, shape: RouteShape, args: readonly unknown[]): Promise<T | ApprovalPending> {
+    const { path, init } = prepareRoute(route, shape, args, this.headers);
+    const response = await this.doFetch(this.baseUrl + path, init);
+    if (response.status === 202) return pendingApproval(response);
+    if (shape.response === "html" && response.ok) return (await response.text()) as T;
+    return this.parse<T>(response);
+  }
+
+  private eventStream<Item>(path: string, init: RequestInit): RouteStream<Item> {
     const controller = new AbortController();
-    const gen = this.readRouteEvents<Item>(path, { method, headers, body, signal: controller.signal });
+    const gen = this.readRouteEvents<Item>(path, { ...init, signal: controller.signal });
     return {
       [Symbol.asyncIterator]: () => gen,
       cancel: () => controller.abort(),
@@ -170,14 +146,14 @@ export class CorvidClient {
   actionStream<Item>(name: string, input: unknown): RouteStream<Item> {
     const headers = { accept: "text/event-stream", "content-type": "application/json", ...this.headers };
     const url = `/actions/${encodeURIComponent(name)}`;
-    return this.eventStream<Item>(url, "POST", headers, JSON.stringify(input ?? {}));
+    return this.eventStream<Item>(url, { method: "POST", headers: withCsrf("POST", headers), body: JSON.stringify(input ?? {}) });
   }
 
   private async *readRouteEvents<Item>(path: string, init: RequestInit): AsyncGenerator<RouteEvent<Item>> {
     let res: Response;
     try {
       res = await this.doFetch(this.baseUrl + path, {
-        ...init, credentials: "include", headers: withCsrf(init.method ?? "GET", { accept: "text/event-stream", ...this.headers, ...init.headers } as Record<string,string>),
+        ...init, credentials: "include", headers: init.headers ?? { accept: "text/event-stream", ...this.headers },
       });
     } catch {
       init.signal?.throwIfAborted();
@@ -207,7 +183,6 @@ export class CorvidClient {
     yield { kind: "interrupted" };
   }
 
-  /** Walk a cursor-paginated route to exhaustion. */
   /** Send a file to a multipart POST route. Progress counts multipart body bytes. */
   upload<T>(path: string, file: File, onProgress: (loaded: number, total?: number) => void,
             signal?: AbortSignal): Promise<T> {
@@ -228,13 +203,12 @@ export class CorvidClient {
         resolve(this.parse<T>(response));
       };
       xhr.onloadend = () => signal?.removeEventListener("abort", abort);
-      const form = new FormData();
-      form.append("file", file);
-      xhr.send(form);
+      xhr.send(multipartFile(file));
       signal?.addEventListener("abort", abort, { once: true });
     });
   }
 
+  /** Walk a cursor-paginated route to exhaustion. */
   paginate<Item>(path: string): AsyncGenerator<Item> {
     return paginate<Item>((cursor) => {
       const q = cursor ? `${path}${path.includes("?") ? "&" : "?"}cursor=${encodeURIComponent(cursor)}` : path;
@@ -296,4 +270,12 @@ function routeFailure(data: unknown): RouteFailure {
     error: typeof failure.error === "string" ? failure.error : "handler_failed",
     detail: typeof failure.detail === "string" ? failure.detail : "the server stopped the stream",
   };
+}
+
+async function pendingApproval(response: Response): Promise<ApprovalPending> {
+  const payload = await safeJson(response) as { approval_id?: unknown; poll?: unknown } | null;
+  if (typeof payload?.approval_id !== "string" || typeof payload.poll !== "string") {
+    throw new CorvidError(response.status, payload, "Invalid pending approval response");
+  }
+  return { kind: "approval_pending", approvalId: payload.approval_id, poll: payload.poll };
 }

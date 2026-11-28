@@ -2,6 +2,9 @@
 
 A declared action can use the same connection as a mounted live list. Submit a generated form or call the generated TypeScript method as before. When the connection loses a reply, `ActionOutcomeUnknown` means to check the current state before submitting again. [Live action dispatch](docs/proposals/live-action-dispatch.md)
 
+Use `api.route("METHOD /path", ...args)` for a served HTTP route. Pass path values, query, then body as declared. Results can be typed JSON, pages, document text or a stream. File uploads use the same method. [Calling HTTP routes](sdk/typescript/README.md#calling-http-routes)
+
+
 A checked `button_for(action, input, label)` can carry a prepared record, including the row revision visible to the user. The [project board](examples/project_board/README.md) uses it to submit `move_card`. An authorized assistant reads the same records with `list_cards` and submits the same revision. A typed `Err` now appears on a native form's response page. JSON callers receive the original result.
 
 Entering zero for both products in the storefront returns an empty-cart page
