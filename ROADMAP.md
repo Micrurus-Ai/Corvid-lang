@@ -10,7 +10,9 @@
 
 Frontend implementation follows the [ordered browser frontend queue](docs/frontend-roadmap.md#ordered-tasks), with its own resumable loop.
 
-- [ ] F08 integrated frontend check. Verify the orders item loop and generated route calls against the same stream protocol, then run the orders and live client Edge checks on the integrated revision.
+- [x] F18 application acceptance. The storefront, editor and collaborative workspace passed. The owner waived the independent trial on 2026-11-28. [Acceptance report](docs/proposals/frontend-application-acceptance.md)
+
+- [x] F08 integrated frontend check. Verified the orders item loop and generated route calls against the same stream protocol, then ran the orders and live client Edge checks on the integrated revision.
 - [x] RT-4 / F08 live subscriptions. The generated TypeScript observer and
   Corvid child loop received a missed commit on reconnect and the next live
   edit over RT-3. Edge retained the unaffected row, input focus and selection.

@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Frontend application acceptance closed
+
+On 2026-11-28 the owner accepted the three automated application trials and waived the independent component trial. No independent participant report was received.
+
 ### 2026-11-28 ? Typed reading-list storage and shared submissions
 
 The signed-in browser and scoped assistant submit one owner-checked action. The shared browser form handler delivers the typed receipt and handles CSRF, repeat submissions and permission loss. The page counter runs offline, through the CLI and as a worker task. Existing review routes retain their HTML and JSON responses.
@@ -1556,6 +1560,19 @@ so.
 ### Npm dependency advisories
 
 The shared dependency workflow now checks every tracked npm lockfile and includes development dependencies. New lockfiles join the check automatically. Each package reports its own result, and the job fails on a high or critical finding or an audit error. All five current lockfiles reported zero advisories on 2026-11-27. The five open GitHub alerts on that date cover three Rust crates. The [backend dependency tracker](docs/backend-ai-roadmap.md) records the affected versions and upgrades.
+
+### F18 checkout and sketchbook boundaries
+
+The storefront now returns an empty-cart page when both quantities are zero.
+The acceptance exercises use the cart's declared quantity limits and the
+sketchbook's actual canvas dimensions. The packaged HTTP and local storage
+checks passed. [Results and open dependencies](docs/proposals/frontend-application-acceptance.md)
+
+Hosted Edge passed the responsive storefront and offline sketchbook checks at
+`5299b6fd33cc4d820a21284971f6a86583038fde`, including reload and synchronization
+of the full canvas. F18 still needs F08 to merge, a workspace subscription to
+resume after disconnect, and the independent component report.
+[Hosted run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/45624130574)
 
 ### The parity suite runs the collector at every allocation
 

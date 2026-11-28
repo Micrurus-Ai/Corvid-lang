@@ -1,5 +1,9 @@
 # Corvid — learnings
 
+Entering zero for both products in the storefront returns an empty-cart page
+with a link back to the quantity fields. The packaged checkout accepts up to
+99 of each product. [F18 checkout and editor trials](docs/proposals/frontend-application-acceptance.md)
+
 A reviewer and a scoped assistant submit the same `apply_reviewed_titles` action. Its `ReviewReceipt` contains the typed per-shelf results and a message the reviewer can read. Repeating the request after a restart returns the original outcomes. `read_page(current)` increments the offline page counter and runs as a durable worker task with payload `{"current":40}`. [Review three shelves](docs/book/19-browser-views.md#review-edits-to-three-shelves)
 
 In React, `useCorvidRouteStream(() => api.route("GET /boards/{board}/feed", 7))` exposes typed chunks, status, error, start, cancel and explicit retry. Interrupted streams retain their partial results. Generated calls abort on cancellation, replacement and unmount. The starter binds streaming actions to `CorvidRouteStreamForm`, which collects inputs and displays received chunks. A streaming action may already have committed, so check its outcome before calling it again. [React route streams](sdk/typescript/README.md#react-route-streams)
