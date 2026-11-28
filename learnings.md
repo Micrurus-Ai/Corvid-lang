@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Catch an AI change that makes answers worse before it ships. `corvid test src/main.cor` now runs your `eval` declarations from the recorded answers, with no key, and gives each a score. Record the scores with `corvid test src/main.cor --update-baseline` and commit `.corvid-evals/`. From then on, a score below the baseline fails the run and names the assertions that got worse. See [evals in the build](docs/reference/evals.md).
+
 `corvid serve` answers model calls the way your project declares, as `corvid run` does. With `[models] answers = "recorded"` it answers from `answers/` and says so when it starts ("model calls answered from recorded answers"). Set `CORVID_ANSWERS=live`, or `answers = "live"`, to have it ask a model. Jobs follow the same setting.
 
 `corvid test` answers the prompts your tests call from the recorded answers in `answers/`, as `corvid run` does in a new project. A test needs no API key and gives the same answer on every machine. When a test asks something with no recorded answer, record one with `corvid run --live --record`. To ask a real model in a test run, add `--live`.

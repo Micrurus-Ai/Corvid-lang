@@ -27,7 +27,7 @@ use corvid_driver::{
     load_corvid_config_with_path_for, load_dotenv_walking, render_adversarial_report,
     render_dimension_verification_report, render_import_semantic_summaries, render_spec_report,
     render_spec_site_report, render_test_report, run_adversarial_suite, run_dimension_verification,
-    run_tests_at_path_with_options, test_options, verify_spec_examples,
+    test_options, verify_spec_examples,
     VerdictKind,
     DEFAULT_SAMPLES,
 };
@@ -41,6 +41,7 @@ pub(crate) fn cmd_test(
     model: &str,
     update_snapshots: bool,
     live: bool,
+    update_baseline: bool,
 ) -> Result<u8> {
     match target {
         None => {
@@ -59,7 +60,7 @@ pub(crate) fn cmd_test(
         Some("rewrites") => cmd_test_rewrites(),
         Some("adversarial") => cmd_test_adversarial(count, model),
         Some(other) if other.ends_with(".cor") || Path::new(other).exists() => {
-            cmd_test_file(Path::new(other), update_snapshots, live)
+            cmd_test_file(Path::new(other), update_snapshots, live, update_baseline)
         }
         Some(other) => {
             anyhow::bail!(
@@ -69,7 +70,7 @@ pub(crate) fn cmd_test(
     }
 }
 
-pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool) -> Result<u8> {
+pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool, update_baseline: bool) -> Result<u8> {
     let dotenv_start = path.parent().unwrap_or_else(|| Path::new("."));
     load_dotenv_walking(dotenv_start);
     // A check answers its prompts from the recorded answers, so it needs
@@ -85,10 +86,11 @@ pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool) -> 
         .build()
         .context("failed to initialize async test runtime")?;
     let report = tokio
-        .block_on(run_tests_at_path_with_options(
+        .block_on(corvid_driver::run_checks_at_path(
             path,
             &runtime,
             test_options(path, update_snapshots),
+            update_baseline,
         ))
         .map_err(anyhow::Error::new)?;
     print!("{}", render_test_report(&report, source.as_deref()));

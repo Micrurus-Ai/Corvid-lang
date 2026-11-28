@@ -344,6 +344,11 @@ pub enum Command {
         /// `answers/` (record them with `corvid run --live --record`).
         #[arg(long)]
         live: bool,
+        /// For `.cor` test files: record the evals' scores as the baseline
+        /// in `.corvid-evals/<file>.json`, which later runs are compared
+        /// with. Commit it with the change that moved the scores.
+        #[arg(long)]
+        update_baseline: bool,
         /// Prod-as-test-suite mode (Phase 21 slice 21-inv-G-cli,
         /// wired live in 21-inv-G-cli-wire). Replay every `.jsonl`
         /// in `<DIR>` against the current code and report any

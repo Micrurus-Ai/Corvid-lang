@@ -55,8 +55,8 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
 8. **B46 dynamic fan-out.** Run an agent over any number of inputs within a declared limit, with budgets and replay intact. [Proposal](proposals/dynamic-fan-out.md), 2026-11-28, posted for frontend review as item 11; building starts 2026-12-01.
 9. **B49 evaluations in the build.** Evaluations run in `corvid test` from recorded responses, and a regression fails the run. **Taken by the Mac session** (2026-11-28). [Proposal](proposals/evals-in-the-build.md).
    - [x] E1. One model wiring for `corvid run`, `corvid test` and `corvid eval`; `corvid test` answers prompts from recorded answers, with `--live` to ask a model.
-   - [ ] E2. `corvid test` runs `eval` declarations; each assertion's measured value is a field, and each eval has a score.
-   - [ ] E3. A committed baseline in `.corvid-evals/`, `corvid test --update-baseline`, and a regression fails the run with the cases listed.
+   - [x] E2. `corvid test` runs `eval` declarations; each assertion's measured value is a field, and each eval has a score.
+   - [x] E3. A committed baseline in `.corvid-evals/`, `corvid test --update-baseline`, and a regression fails the run with the cases listed.
 
 **C. Deep AI: what no other language offers.**
 

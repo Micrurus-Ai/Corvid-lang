@@ -287,7 +287,8 @@ Spec: [verification](../../docs/internals/effect-spec/12-verification.md)
 Tour: `corvid tour --topic eval-traces`
 Roadmap: [Phase 20c](../../ROADMAP.md)
 Proof: [eval assertion tests](../../crates/corvid-types/src/lib.rs)
-Non-scope: This is language/checker support; the full eval runner is later workflow tooling.
+In the build: `corvid test` runs a file's evals from its recorded answers, with no key, gives each a score, and fails when one falls below the committed baseline (`corvid test --update-baseline`); see [evals in the build](./evals.md).
+Non-scope: evals run on the interpreter, not natively; a live run (`--live`) is reported, not compared with the baseline.
 
 #### Replay And Receipts
 

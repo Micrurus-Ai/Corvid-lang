@@ -123,6 +123,7 @@ mod replay;
 mod replay_job;
 mod run;
 mod scaffold;
+pub mod eval_baseline;
 mod eval_runner;
 mod test_runner;
 mod trace_fresh;
@@ -165,8 +166,8 @@ pub use eval_runner::{
     CorvidEvalReport, EvalRunnerError,
 };
 pub use test_runner::{
-    render_test_report, run_tests_at_path, run_tests_at_path_with_options, test_options,
-    CorvidTestReport, TestRunnerError,
+    render_test_report, run_checks_at_path, run_tests_at_path, run_tests_at_path_with_options, test_options,
+    BaselineOutcome, CorvidTestReport, TestRunnerError,
 };
 
 

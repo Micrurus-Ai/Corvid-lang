@@ -2,6 +2,42 @@
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### Evals run in `corvid test`, against a committed baseline (B49 E2, E3)
+
+`corvid test <file>` now runs the file's `eval` declarations after its
+tests, answered from the recorded answers. Each eval gets a score:
+- An assertion scores what it measured. For `with confidence P over N
+  runs` that is the share of runs that passed; for `assert similar` and
+  `assert judged`, the score found. Otherwise it scores 1 or 0. The
+  measured value is a field of the VM's assertion result; before, it was
+  only text in a message.
+- An eval scores the mean of its assertions.
+- `--update-baseline` writes the scores to `.corvid-evals/<file>.json`,
+  to be committed and reviewed like `.corvid-snapshots/`.
+- A run fails when an eval's score falls below its baseline, an eval in
+  the baseline is gone, or a new eval fails. The regressed assertions are
+  listed with their scores and baseline scores.
+- An unreadable baseline fails the run instead of switching the gate
+  off.
+- With no baseline, evals are reported but do not gate. An eval measures
+  quality that may start below its target, so a drop is what fails.
+
+The alternatives are in the proposal. Gating on every failing eval would
+force a team to make every eval pass before adopting any. A tolerance
+has nothing to absorb, because recorded answers make scores exact.
+
+Also strengthened: a report used to name a value assertion `assert <expr>`.
+`corvid test` now names each assertion of a test or an eval by its source
+text (`assert summary.urgent`). `IrEvalAssert::span()` gives the span. A
+file of evals alone no longer prints `0 passed, 0 failed`.
+
+Proof: `crates/corvid-cli/tests/test_eval_baseline.rs` runs a scaffolded
+project with no key. It covers reporting with no baseline; recording a
+baseline; the same answers passing; a worse recorded answer failing and
+naming `assert summary.urgent`; a new passing eval allowed; a new
+failing eval and a removed eval refused; and an unreadable baseline
+refused. Reference: `docs/reference/evals.md`.
+
 ### `corvid serve` and jobs answer as the project declares
 
 `corvid serve` and the job runner built their runtimes with the provider

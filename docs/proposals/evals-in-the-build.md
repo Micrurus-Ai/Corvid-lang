@@ -57,9 +57,9 @@ FAILED: 1 eval below its baseline. If the change is intended, record it with `co
 
 ## Slices
 
-- [ ] E1. One model wiring for `corvid run`, `corvid test` and `corvid eval` (the two copies removed). `corvid test` answers prompts from recorded answers, with `--live` to ask a model.
-- [ ] E2. `corvid test` runs `eval` declarations. Each assertion's measured value is a field, and each eval has a score.
-- [ ] E3. The committed baseline in `.corvid-evals/`, `corvid test --update-baseline`, regressions fail the run with the cases listed, plus the docs, the tour and the invention catalog's Trace-Aware Evals entry.
+- [x] E1 (2026-11-28). One model wiring for `corvid run`, `corvid test` and `corvid eval` (the two copies removed). `corvid test` answers prompts from recorded answers, with `--live` to ask a model.
+- [x] E2 (2026-11-28). `corvid test` runs `eval` declarations. Each assertion's measured value is a field, and each eval has a score.
+- [x] E3 (2026-11-28). The committed baseline in `.corvid-evals/`, `corvid test --update-baseline`, regressions fail the run with the cases listed, plus the docs, the tour and the invention catalog's Trace-Aware Evals entry.
 
 ## Not in scope
 

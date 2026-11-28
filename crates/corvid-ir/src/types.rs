@@ -763,6 +763,22 @@ pub enum IrEvalAssert {
     },
 }
 
+impl IrEvalAssert {
+    /// Where the assertion is written.
+    pub fn span(&self) -> Span {
+        match self {
+            IrEvalAssert::Value { span, .. }
+            | IrEvalAssert::Snapshot { span, .. }
+            | IrEvalAssert::Called { span, .. }
+            | IrEvalAssert::Approved { span, .. }
+            | IrEvalAssert::Cost { span, .. }
+            | IrEvalAssert::Similar { span, .. }
+            | IrEvalAssert::Judged { span, .. }
+            | IrEvalAssert::Ordering { span, .. } => *span,
+        }
+    }
+}
+
 /// Callee-side ABI for a refcounted parameter. Non-refcounted params
 /// (Int, Float, Bool) have no RC ABI decision — this enum describes
 /// them as `Owned` trivially (no retain/release either way).

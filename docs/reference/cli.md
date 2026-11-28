@@ -62,6 +62,7 @@ corvid run <file>                       # build and run an agent
 corvid check [file]                     # typecheck file or project src/main.cor
 corvid test <file>                      # run its test declarations; prompts answer from answers/
 corvid test <file> --live               # ask a model for each prompt instead (costs money)
+corvid test <file> --update-baseline    # record the evals' scores in .corvid-evals/ (docs/reference/evals.md)
 corvid bench <file>                     # run a benchmark
 ```
 
