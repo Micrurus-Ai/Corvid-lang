@@ -4,6 +4,10 @@
 
 A page with a negotiated live connection can submit a checked form or call a generated action through its existing socket. Both paths use the HTTP action handler for current authority, body decoding, approval, execution, tracing and public reply formatting. A lost reply leaves an unknown outcome and cannot trigger a second write.
 
+### 2026-11-28 ? Project-board actions
+
+A signed-in editor and a confirmed assistant can move the same card with the revision they observed. Viewers can read the board. The move action preserves newer edits and returns the current card on a conflict. The original shared-actions proposal lacked an observed revision in its example, so an old form could otherwise overwrite a new move. Native form navigation also used to redirect on a typed error. It now shows the public error value, escaped for HTML. Edge and the assistant endpoint ran the same trial after renaming both the action and permission. [Runnable project board](examples/project_board/README.md)
+
 ### Frontend application acceptance closed
 
 On 2026-11-28 the owner accepted the three automated application trials and waived the independent component trial. No independent participant report was received.
@@ -29,6 +33,44 @@ how to install the two Corvid preview packages from a source checkout.
 [Design and usage](docs/proposals/stream-failures.md#reading-a-route-stream-in-react)
 
 Weekly journal. Non-negotiable. Every entry is one commit.
+
+### Correction: the `time` advisory was a stale local lock
+
+The entry below, "Move local models to tract 0.23", says `tract` 0.21 held
+the workspace on a `time` with RUSTSEC-2026-0009. That is wrong. Every
+`Cargo.lock` on `main` had `time` 0.3.47, the patched release, including
+the two B51 commits that locked `tract` 0.21.10. The 0.3.41 that `cargo
+audit` reported came from this checkout's local lock, which had fallen
+behind `main`. `tract-linalg` 0.21.20, the version that caps `time`, was
+only in that stale lock. Desktop caught it. The two `tract` advisories
+were real, and moving to 0.23 was still right.
+
+A local audit is now run against `main`'s lock:
+- `git checkout origin/main -- Cargo.lock` before it; or
+- `cargo audit` against `git show origin/main:Cargo.lock`.
+
+### Move local models to tract 0.23, clearing three advisories
+
+Dependabot flagged two advisories against the `tract` that B51 brought in:
+- GHSA-h668-6x6g-f8r5: an ONNX file's `external_data` location could
+  read any file when the model loads.
+- GHSA-x5mv-8wgw-29hg: an out-of-bounds read in the NNEF tensor parser.
+
+The lock had resolved `tract` to 0.21.10, though the proposal measured
+0.21.20. Raising the floor was not enough. `tract-linalg` 0.21 caps
+`time` below 0.3.42, which kept the workspace on a `time` with
+RUSTSEC-2026-0009, a stack-exhaustion denial of service, patched in
+0.3.47.
+
+`corvid-models` now requires `tract-onnx` 0.23.2 or later (0.23.11 is
+locked) and `prost` 0.14. `time` moves to 0.3.47, and `cargo audit`
+finds no vulnerability. The port is small:
+- the runnable model type lost its generic;
+- `into_runnable` returns its `Arc` itself;
+- a tensor is read through `try_as_plain_ram()`.
+
+Proof: every `corvid-models` and runtime model test passes on 0.23, with
+and without the feature, and `cargo audit` is clean.
 
 ### A local model's call is traced and replayed without the model (B51 N1, runtime)
 

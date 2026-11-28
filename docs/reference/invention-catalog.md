@@ -1081,4 +1081,6 @@ action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board
     return Moved(move.card, move.position)
 ```
 
+A Corvid form and its generated TypeScript action method can also use the page?s authenticated live connection. The action retains its declared policy and approval. An interrupted caller can distinguish an unknown result from a refused action. [Live action dispatch](../proposals/live-action-dispatch.md)
+
 Try it: `corvid tour --topic shared-actions`. Reference: [`corvid serve` actions](./cli.md), [Shared actions](../proposals/shared-actions.md), [Assistant authority](../proposals/assistant-authority.md).

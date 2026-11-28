@@ -2,6 +2,8 @@
 
 A declared action can use the same connection as a mounted live list. Submit a generated form or call the generated TypeScript method as before. When the connection loses a reply, `ActionOutcomeUnknown` means to check the current state before submitting again. [Live action dispatch](docs/proposals/live-action-dispatch.md)
 
+A checked `button_for(action, input, label)` can carry a prepared record, including the row revision visible to the user. The [project board](examples/project_board/README.md) uses it to submit `move_card`. An authorized assistant reads the same records with `list_cards` and submits the same revision. A typed `Err` now appears on a native form's response page. JSON callers receive the original result.
+
 Entering zero for both products in the storefront returns an empty-cart page
 with a link back to the quantity fields. The packaged checkout accepts up to
 99 of each product. [F18 checkout and editor trials](docs/proposals/frontend-application-acceptance.md)

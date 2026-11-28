@@ -170,7 +170,11 @@ pub(super) async fn execute(
     let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone());
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
-    let response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
+    let returned_error = matches!(&outcome, Ok(Value::ResultErr(_)));
+    let mut response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
+    if returned_error {
+        response.extensions_mut().insert(super::browser_form::ReturnedError);
+    }
     with_run_header(state, &runtime, response)
 }
 

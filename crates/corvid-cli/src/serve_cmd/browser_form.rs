@@ -61,17 +61,30 @@ pub(super) fn with_form_csrf(headers: &HeaderMap, body: &Bytes) -> HeaderMap {
     headers
 }
 
+/// The action returned a typed `Err` value. JSON callers receive the ordinary
+/// public Result envelope; a browser form must show the error before leaving.
+#[derive(Clone)]
+pub(super) struct ReturnedError;
+
 /// The page a browser form gets for the action's `answer`.
 pub(super) async fn page_answer(answer: Response, request: &HeaderMap, public_base: Option<&str>, action: &str) -> Response {
     let status = answer.status();
     let back = back_path(request, public_base);
-    if status.is_success() && status != StatusCode::ACCEPTED {
+    let returned_error = answer.extensions().get::<ReturnedError>().is_some() && status.is_success();
+    if status.is_success() && status != StatusCode::ACCEPTED && !returned_error {
         return (StatusCode::SEE_OTHER, [(header::LOCATION, back)]).into_response();
     }
     let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap_or_default();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     let text = |key: &str| json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let (heading, detail) = if status == StatusCode::ACCEPTED {
+    let (heading, detail) = if returned_error {
+        let detail = match json.get("err") {
+            Some(serde_json::Value::String(message)) => message.clone(),
+            Some(value) => value.to_string(),
+            None => "Return to the page to see its current state.".to_string(),
+        };
+        (format!("{action} returned an error"), detail)
+    } else if status == StatusCode::ACCEPTED {
         (format!("{action} is waiting for approval"), format!("Approval {}", text("approval_id")))
     } else {
         let error = text("error");
@@ -154,6 +167,23 @@ mod tests {
         assert_eq!(with_form_csrf(&sent, &Bytes::from_static(b"corvid_csrf=from-field")).get("x-csrf-token").unwrap(), "from-header");
         let json = headers(&[("content-type", "application/json")]);
         assert!(!with_form_csrf(&json, &Bytes::from_static(b"{\"corvid_csrf\":\"x\"}")).contains_key("x-csrf-token"));
+    }
+
+    #[tokio::test]
+    async fn a_typed_error_is_visible_and_escaped_while_an_ordinary_record_redirects() {
+        let request = headers(&[("host", "example.test"), ("referer", "http://example.test/app")]);
+        let body = serde_json::json!({ "tag": "err", "err": "Try <again>" });
+        let ordinary = axum::Json(body.clone()).into_response();
+        assert_eq!(page_answer(ordinary, &request, None, "submit").await.status(), StatusCode::SEE_OTHER);
+
+        let mut error = axum::Json(body).into_response();
+        error.extensions_mut().insert(ReturnedError);
+        let page = page_answer(error, &request, None, "submit").await;
+        assert_eq!(page.status(), StatusCode::OK);
+        let html = axum::body::to_bytes(page.into_body(), 4096).await.unwrap();
+        let html = std::str::from_utf8(&html).unwrap();
+        assert!(html.contains("Try &lt;again&gt;"));
+        assert!(html.contains("href=\"/app\""));
     }
 
     #[test]

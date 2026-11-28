@@ -92,7 +92,7 @@ These are the cases of a built-in `Change<Row>`. Each row carries its revision, 
 | RT-2 | Change matching: each committed write produces `Change<Row>` events for the open subscriptions whose filter it meets, with coalescing by key, on SQLite and Postgres | Claude Code |
 | RT-3 | The transport: one WebSocket per page in `corvid serve`, subscribe and unsubscribe messages, `requires` enforced on subscribe and on session change, heartbeat, reconnect with a fresh snapshot | Codex |
 | RT-4 | The clients: the generated TypeScript client's typed subscriptions, and the Corvid browser binding (F08) | Codex |
-| RT-5 | Action calls over the live connection, once B10 lands | Codex, with Claude Code for B10 |
+| RT-5 | [Action calls over the live connection](live-action-dispatch.md), verified using Corvid forms and generated TypeScript | Codex, with Claude Code for B10 |
 | RT-6 | Several server processes: Postgres `LISTEN`/`NOTIFY` carrying commits between them | Claude Code |
 
 RT-1 and RT-3 can proceed in parallel once the grammar and the wire messages are agreed. RT-2 and RT-3 meet at one runtime interface, which RT-1 writes down: a subscription handle the transport opens and closes, and a stream of `Change<Row>` values it forwards.
