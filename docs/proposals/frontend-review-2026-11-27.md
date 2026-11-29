@@ -306,10 +306,12 @@ Building starts 2026-11-30 unless frontend development objects. The runtime work
 
 ## 13. Embeddings that know their model (launch track C, step 12)
 
-[Proposal](embedding-types.md), 2026-11-29, Mac session. No new grammar productions: each form below already parses. Posted because what the frontend sees changes.
+[Proposal](embedding-types.md), 2026-11-29, Mac session. One grammar addition: a model field may take a string value. Every other form below already parses.
 
 ```corvid
 model text_small:
+    provider: openai
+    name: "text-embedding-3-small"
     embeds: 1536
 
 table Passage:
@@ -322,7 +324,7 @@ agent closest(question: String) -> List<Passage>:
 ```
 
 - `Embedding<model>` is a type whose argument names a declared model, so an embedding from another model is a compile error where it meets this one.
-- `embeds: N` is a model field, like `capability:`; `text_small.embed(text)` and `Passage.nearest(...)` are ordinary calls.
+- `embeds: N` and `provider:` are model fields, like `capability:`. `name: "text-embedding-3-small"` needs `dimension_value` to admit `STRING`, because a provider's model id has dashes and dots; this is the grammar change. `text_small.embed(text)` and `Passage.nearest(...)` are ordinary calls.
 - `meaning: Embedding<text_small> searched approximately` is the one new phrase: a field modifier that plans an HNSW index on PostgreSQL. Exact search is the default.
 
 What the frontend would see:
@@ -332,4 +334,6 @@ Questions:
 1. Is leaving `Embedding` fields out of the contract the right shape, or does any frontend surface need the vectors (for example a client-side similarity view)?
 2. Does `searched approximately` read clearly next to the existing field modifiers (`renamed from`, `retired`), or is there a better word?
 
-Building E1 and E2, which add no field modifier, starts now; `searched approximately` (E3) waits for an answer or one working day.
+3. Is a string value in `model_field` fine for the shared parser?
+
+Building waits for an answer or one working day (from 2026-11-30), because E1 needs the string value.
