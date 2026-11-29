@@ -20,3 +20,13 @@ Blocked by stumble 4: the published release cannot run its own starter. Repeated
 ### Why the release was stale
 
 The release workflow had failed on every platform since 2026-11-25: Linux built on Rust 1.88, which rusqlite 0.43 no longer supports, and the archive test still expected the output of three changes ago. Both are fixed, so nightlies build again (`CORVID_VERSION=nightly` in the install command). The README's default install still picks the latest stable release, `0.0.1`, until the owner publishes a new one.
+
+## Run 1, continued: Linux (Ubuntu 24.04) against `nightly-2026-11-28-efa8c4c`
+
+### Step 1, install
+
+| # | What a newcomer saw | Fix |
+| --- | --- | --- |
+| 5 | **The install fails on stock Ubuntu.** The installer stops with `error while loading shared libraries: libpython3.11.so.1.0` and "On Debian 12, run 'apt-get install libpython3.11'". The `corvid` binary links Python 3.11's shared library, so it cannot start without it. Ubuntu 24.04 ships Python 3.12 and 22.04 ships 3.10, so neither can install it, and the Debian advice does not work there. The release check missed this because its Bookworm container installs `libpython3.11` explicitly. | **Launch blocker**, filed at the front of the launch track: [Python on demand](python-on-demand.md). `corvid` starts with no Python, and Python loads only for a program with Python tools. A release check on stock Ubuntu 22.04 and 24.04 with no Python installed keeps it fixed. |
+
+Steps 2 to 8 are blocked by stumble 5 on Ubuntu. They are repeated once Python on demand lands.

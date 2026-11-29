@@ -34,6 +34,8 @@ First-pass audit on November 23, 2026, from the standard library, the references
 
 ### Launch track (decided by the owner 2026-11-28)
 
+**Blocker, first (2026-11-28):** [Python on demand](proposals/python-on-demand.md). The Linux release links `libpython3.11`, so `corvid` does not start on stock Ubuntu 22.04 or 24.04, the most common Linux a newcomer has. It goes ahead of every launch item because no first hour on Ubuntu can start without it (found by the B23 audit).
+
 **This track comes first, ahead of the ordered tasks below.** The owner set the goal on 2026-11-28: launch sooner and stronger, with a demo that makes developers say "wow" and try Corvid, and a first experience good enough that people who try it keep using it. In the old order, the first item a developer would notice came many weeks after the hardening work. Corvid's defining advantage, one action used by people and agents (B10 and B11), is already built and had nothing AI-native beside it. Under the [roadmap-order law](../AGENTS.md#follow-roadmap-order-by-default) the order is a default; this records the change and its reasons.
 
 What stays first: the in-flight traces declaration (lineage L3a and L3b) is finished before the track starts. A gap that blocks or misleads a first real application is still fixed when found ([make what you find stronger](../AGENTS.md#make-what-you-find-stronger)). The rest of B12 to B19 and the limits block follow the track, except where a track item depends on them.
