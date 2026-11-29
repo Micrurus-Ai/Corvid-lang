@@ -264,10 +264,6 @@ impl Vocab {
         self.tokens.get(usize::try_from(id).ok()?).map(String::as_str)
     }
 
-    pub(super) fn bos_text(&self) -> Option<&str> {
-        self.bos.and_then(|id| self.token_text(id))
-    }
-
     /// The text of the tokens the file names as a sequence's beginning and
     /// end, for a chat template's `bos_token` and `eos_token`.
     pub(super) fn named_bos_text(&self) -> Option<&str> {
