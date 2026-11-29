@@ -11,7 +11,7 @@ The [shared release plan](../ROADMAP.md#releases) sets scope and dates. The two 
 1. **Task-board interface.** Build on the existing [project board](../examples/project_board/README.md). Let a person drag a card or move it using only the keyboard, with a visible destination and an announced outcome. Both paths and a confirmed assistant call use the app's declared action, permissions and expected revision. Test keyboard focus, a stale move, a denied move and a live update in a second session in the board produced by `corvid new board`.
 2. **Visible agent activity.** On the same board, show which agent is acting, what it requested, and whether the request is pending, completed or refused. Use the backend's actual activity, approval and reversal records. A person can approve or decline a pending request and undo a reversible change when authorized. Test refusal, expired authority, and a concurrent edit before undo. Reload the page and verify its history against the server. A confirmed action and a separately required approval must stay distinct.
 
-The dev console's agent graph uses the compiler's `corvid.agent_graph.v1` document. Verify the demo against that document when the example changes. Detailed component, action and performance checks are below.
+The frontend owns the dev console's graph view. Render the compiler's `corvid.agent_graph.v1` document in the console and verify it against the flagship example. Detailed component, action and performance checks are below.
 
 ### v0.3.0 - Foundations
 
@@ -25,7 +25,7 @@ The dev console's agent graph uses the compiler's `corvid.agent_graph.v1` docume
 
 ### v0.5.0 - Ecosystems
 
-- **Browser playground and interoperability.** Run the curated examples without installation. Verify typed browser library imports, component packaging and cleanup through the public tooling.
+- **Browser playground and interoperability.** Run the curated examples without installation. Verify typed browser library imports, component packaging and cleanup through the public tooling. Replace the playground's duplicate module-graph traversal in `corvid-browser/src/multi_file.rs` with the driver's canonical resolution logic while preserving the in-memory file boundary and sandbox diagnostics.
 
 ### v0.6.0 - Machine learning and performance
 
