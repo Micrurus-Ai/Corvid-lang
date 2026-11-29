@@ -260,6 +260,7 @@ mod tests {
 
     #[test]
     fn a_reported_failure_is_a_failed_call_and_a_missing_tool_is_unknown() {
+        let _guard = test_guard();
         let reported = CString::new("reporting_tool").unwrap();
         let silent = CString::new("silent_tool").unwrap();
         unsafe {
