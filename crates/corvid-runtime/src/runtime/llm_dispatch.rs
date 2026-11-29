@@ -1144,7 +1144,7 @@ impl Runtime {
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
             // re-chunk at the recorded boundaries.
-            let resp = self.call_llm_ref(req.as_ref()).await?;
+            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true).await?;
             let text = match resp.value {
                 serde_json::Value::String(s) => s,
                 other => other.to_string(),
@@ -1325,6 +1325,18 @@ impl Runtime {
         trace_rendered_override: Option<&str>,
         cacheable: bool,
     ) -> Result<LlmResponse, RuntimeError> {
+        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false).await
+    }
+
+    /// `call_llm_ref_impl`, told whether the call is a streamed prompt's,
+    /// whose replay reads its result from past the loop that read it.
+    async fn call_llm_ref_streamed(
+        &self,
+        req: LlmRequestRef<'_>,
+        trace_rendered_override: Option<&str>,
+        cacheable: bool,
+        streamed: bool,
+    ) -> Result<LlmResponse, RuntimeError> {
         let req = if req.model.is_empty() {
             req.with_model(self.default_model())
         } else {
@@ -1422,6 +1434,7 @@ impl Runtime {
                     req.args,
                     live_req,
                     &self.llms,
+                    streamed,
                 )
                 .await?
         } else {
