@@ -130,6 +130,8 @@ It ends with "Ready: nothing would stop this deploy" or a list of refusals, and 
 - **Secrets:** they go to Fly's secret store on standard input, never as command arguments, so no process list or log shows them.
 - **Later deploys:** the name, access, region and volume are remembered in `target/ship/fly.json`, so later deploys need only `corvid ship --to fly`.
 
+For a host Corvid has no adapter for, `corvid ship --image-only` builds the image and publishes nothing. It writes the deploy package to `target/ship/package` and builds its Dockerfile with `docker` (or `podman`, through `CORVID_CONTAINER`). It then signs a statement, `image-attestation.dsse.json`, that ties the image's ID to the package it was built from. Signing uses the same `CORVID_DEPLOY_SIGNING_KEY` as `corvid deploy package`. Push the image to your registry yourself; `--tag <ref>` names it.
+
 **Not yet:**
 - `--rollback` is refused. It is planned.
 
