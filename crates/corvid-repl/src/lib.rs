@@ -6,6 +6,7 @@ mod session_source;
 mod source_import;
 mod step_hook;
 mod trace_import;
+mod turn_diagnostics;
 
 use std::collections::HashSet;
 use std::io::IsTerminal;
@@ -539,9 +540,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     fn handle_decl_turn<W: Write>(&mut self, decl: Decl, source: &str, output: &mut W) -> io::Result<()> {
         let import = matches!(decl, Decl::Import(_));
         let key = session_key(&decl);
-        let (staged, replaced) = self.session.with_decl(key.as_deref(), import, source);
+        let (staged, replaced, typed) = self.session.with_decl(key.as_deref(), import, source);
         let before = self.resolver.clone();
-        if !self.accept_session(staged, output)? {
+        if !self.accept_session(staged, Some(typed), output)? {
             return Ok(());
         }
         if replaced && !import {
@@ -566,20 +567,23 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     }
 
     /// Compile `staged` as the session's file and, when it compiles, make
-    /// it the session. Prints the diagnostics and returns false when not.
+    /// it the session. Prints the diagnostics and returns false when not;
+    /// errors in `typed`, the declaration just typed, show in its lines.
     fn accept_session<W: Write>(
         &mut self,
         staged: session_source::SessionSource,
+        typed: Option<usize>,
         output: &mut W,
     ) -> io::Result<bool> {
-        match session_source::compile(&staged.text_with(None)) {
+        let layout = staged.layout(None, typed);
+        match session_source::compile(&layout.text) {
             Ok(program) => {
                 self.resolver = ReplResolveSession::from_decls(program.file.decls);
                 self.session = staged;
                 Ok(true)
             }
             Err(diagnostics) => {
-                self.write_diagnostics(&diagnostics, output)?;
+                self.write_diagnostics(&diagnostics, &layout, output)?;
                 Ok(false)
             }
         }
@@ -603,19 +607,25 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                 names.push(name);
             }
         }
-        Ok(self.accept_session(staged, output)?.then_some(names))
+        Ok(self.accept_session(staged, None, output)?.then_some(names))
     }
 
     /// Compile the session with `source` as the body of a turn agent whose
     /// parameters are the locals so far.
-    fn compile_turn(&self, source: &str, expression: bool) -> Result<CompiledProgram, Vec<Diagnostic>> {
+    fn compile_turn(
+        &self,
+        source: &str,
+        expression: bool,
+    ) -> (session_source::Layout, Result<CompiledProgram, Vec<Diagnostic>>) {
         let params: Vec<(String, String)> = self
             .locals
             .iter()
             .map(|local| (local.name.clone(), local.ty_source.clone()))
             .collect();
         let agent = session_source::turn_agent(&params, source, expression);
-        session_source::compile(&self.session.text_with(Some(&agent)))
+        let layout = self.session.layout(Some(&agent), None);
+        let compiled = session_source::compile(&layout.text);
+        (layout, compiled)
     }
 
     /// A statement or expression runs in the turn agent; its locals carry
@@ -628,8 +638,8 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         allow_interrupt: bool,
     ) -> io::Result<()> {
         let program = match self.compile_turn(source, expression) {
-            Ok(program) => program,
-            Err(diagnostics) => return self.write_diagnostics(&diagnostics, output),
+            (_, Ok(program)) => program,
+            (layout, Err(diagnostics)) => return self.write_diagnostics(&diagnostics, &layout, output),
         };
         let env = match self.eval_turn(&program.ir, output, allow_interrupt)? {
             Some(env) => env,
@@ -1312,8 +1322,8 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         };
 
         let program = match self.compile_turn(expr_src, true) {
-            Ok(program) => program,
-            Err(diagnostics) => return self.write_diagnostics(&diagnostics, output),
+            (_, Ok(program)) => program,
+            (layout, Err(diagnostics)) => return self.write_diagnostics(&diagnostics, &layout, output),
         };
         let value_ty = program
             .ir
@@ -1761,14 +1771,17 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         (result, not_kept)
     }
 
-    /// The compiler's diagnostics for a turn: each message, and its hint.
-    fn write_diagnostics<W: Write>(&self, diagnostics: &[Diagnostic], output: &mut W) -> io::Result<()> {
+    /// The compiler's diagnostics for a turn, each shown in the text it
+    /// falls in: the turn's own input, or the earlier declaration.
+    fn write_diagnostics<W: Write>(
+        &self,
+        diagnostics: &[Diagnostic],
+        layout: &session_source::Layout,
+        output: &mut W,
+    ) -> io::Result<()> {
         self.failed_turns.set(self.failed_turns.get() + 1);
         for diagnostic in diagnostics {
-            writeln!(output, "{}", diagnostic.message)?;
-            if let Some(hint) = &diagnostic.hint {
-                writeln!(output, "  help: {hint}")?;
-            }
+            write!(output, "{}", turn_diagnostics::render(diagnostic, layout))?;
         }
         output.flush()
     }
@@ -2303,6 +2316,34 @@ p.x\n",
         assert!(text.contains("undefined name"), "{text}");
         assert!(text.trim_end().ends_with('1'), "{text}");
         assert!(!repl.session.text_with(None).contains("fn two"));
+    }
+
+    #[test]
+    fn an_error_in_a_later_turn_is_shown_at_the_turns_own_line() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("fn one() -> Int:\n    return 1\n", &mut output, false).unwrap();
+        repl.process_source("x = one()", &mut output, false).unwrap();
+        repl.process_source("if x > 0:\n    y = x + missing\n", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("<input>:2:13"), "{text}");
+        assert!(text.contains("y = x + missing"), "{text}");
+        assert!(!text.contains("repl_session"), "{text}");
+        assert!(!text.contains("__repl"), "{text}");
+    }
+
+    #[test]
+    fn an_error_a_redefinition_causes_elsewhere_names_that_declaration() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("fn a() -> Int:\n    return 1\n", &mut output, false).unwrap();
+        repl.process_source("fn b() -> Int:\n    return a() + 1\n", &mut output, false).unwrap();
+        repl.process_source("fn a() -> String:\n    return \"one\"\n", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("<earlier `b`>"), "{text}");
+        assert!(text.contains("a() + 1"), "{text}");
+        // The redefinition did not compile, so the session keeps the old `a`.
+        assert!(repl.session.text_with(None).contains("fn a() -> Int"));
     }
 
     #[test]
