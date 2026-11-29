@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### GGUF models on the Mac's GPU (Native model inference, N3d)
+
+The `metal` feature, on `corvid-cli` down to `corvid-models`, builds candle with Metal, and a GGUF model then answers on the GPU. Cargo features cannot depend on the platform, and candle's Metal crates build only on Apple systems, so it is its own feature, which the macOS release turns on.
+- **Fallback is visible:** a Mac whose GPU Metal cannot open, such as a virtual machine with no GPU, answers on the CPU. Every `Generated` names its `ComputeDevice`.
+- **Answers can differ between the GPU and the CPU,** since their arithmetic rounds differently. The reference says so, and replay always gives back the recorded answer.
+- **Found:** candle's Metal attention kernel needs a head size of at least 32, so the tiny test model is now 64 wide with heads of 32. Real models use 64 or 128.
+- **Filed:** the device is not yet in the `llm_call` trace event.
+
 ### Prompts routed to a local language model (Native model inference, N3c)
 
 A GGUF import is now a model prompts route to: a `route:` arm, a `progressive:` stage, `rollout`, an ensemble, `escalate_to`, and `CORVID_MODEL`.

@@ -9,6 +9,7 @@ description = "Pipeline orchestrator for the Corvid compiler."
 python = ["corvid-runtime/python"]
 # Local model files run in-process (B51): ONNX and tokenizers.
 local-models = ["corvid-runtime/local-models"]
+metal = ["local-models", "corvid-runtime/metal"]
 
 [dependencies]
 corvid-models = { workspace = true }

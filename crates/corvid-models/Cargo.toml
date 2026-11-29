@@ -15,6 +15,9 @@ tokenizer = ["dep:tokenizers"]
 # GGUF language models through candle, pure Rust: the file's metadata,
 # its tokenizer (built with `tokenizers`) and chat template (`minijinja`).
 gguf = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:minijinja", "dep:minijinja-contrib"]
+# GGUF language models on the GPU through Metal. macOS only, so the macOS
+# release turns it on and no other build does.
+metal = ["gguf", "candle-core/metal", "candle-transformers/metal"]
 
 [dependencies]
 corvid-hex = { workspace = true }

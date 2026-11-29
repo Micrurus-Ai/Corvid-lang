@@ -101,7 +101,7 @@ prompt summarize(review: String) -> String:
     "Summarize this review in one sentence: {review}"
 ```
 
-A GGUF import is a model prompts route to, by the name it is imported as. It works wherever a declared `model` does: in a `route:` arm, a `progressive:` stage, `rollout`, an ensemble or `escalate_to`, and as `CORVID_MODEL=local_chat`. It runs in-process on the CPU, with no network.
+A GGUF import is a model prompts route to, by the name it is imported as. It works wherever a declared `model` does: in a `route:` arm, a `progressive:` stage, `rollout`, an ensemble or `escalate_to`, and as `CORVID_MODEL=local_chat`. It runs in-process, with no network: on the GPU through Metal on a Mac whose `corvid` is built with it (the macOS release is), otherwise on the CPU.
 
 - **Everything comes from the file the hash pins:**
   - *Architectures:* Llama (2, 3 and the others llama.cpp writes as `llama`), Qwen2 and Qwen3. Any other is refused at the import (`E0339`).
@@ -117,6 +117,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
   - a replay answers without reading the weights;
   - recorded answers, when `[models] answers = "recorded"` chooses them, answer before the local model, as they do before any model.
 - **The weights** are read on the first answer and kept. One answer is generated at a time.
+- **GPU and CPU can answer differently.** Their arithmetic rounds differently, so even a greedy answer can change between them. A Mac whose GPU Metal cannot open, such as a virtual machine without one, answers on the CPU. A replay always gives back the recorded answer.
 - **Calling it is refused:** a language model is routed to, never called (`E0243`).
 
 ## Building Corvid with local models
@@ -124,7 +125,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
 The model backends are pure Rust, with no C++ and no download at build time:
 - `tract` runs ONNX models;
 - `tokenizers` reads tokenizers;
-- `candle` runs GGUF language models, with `minijinja` for their chat templates.
+- `candle` runs GGUF language models, with `minijinja` for their chat templates. Its `metal` feature, on `corvid-cli` as `--features metal`, runs them on a Mac's GPU.
 
 They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `corvid` built without it refuses a model import by name, saying how to get one with it, and never runs the model another way.
 
@@ -134,7 +135,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 - A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
 - Differential and mutation replay of a model call. Substitute replay serves it.
-- Metal on macOS: GGUF models run on the CPU for now.
 - SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed answers from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).

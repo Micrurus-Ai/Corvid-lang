@@ -112,13 +112,14 @@ impl TinyGguf {
     }
 }
 
-/// The tiny model's sizes: one layer, 8 wide, two query heads of 4 sharing
-/// one key and value head.
-const EMBEDDING: usize = 8;
+/// The tiny model's sizes: one layer, 64 wide, two query heads of 32
+/// sharing one key and value head. 32 is the smallest head Metal's
+/// attention kernel takes.
+const EMBEDDING: usize = 64;
 const HEADS: usize = 2;
 const KV_HEADS: usize = 1;
 const HEAD_DIM: usize = EMBEDDING / HEADS;
-const FEED_FORWARD: usize = 16;
+const FEED_FORWARD: usize = 128;
 
 impl TinyGguf {
     /// Random weights in the layout of the file's architecture, with the

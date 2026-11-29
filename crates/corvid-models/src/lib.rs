@@ -22,7 +22,7 @@ mod tokenizer;
 pub use error::ModelError;
 pub use gguf::{Architecture, GgufFile, LanguageModelInfo};
 #[cfg(feature = "gguf")]
-pub use gguf::{GenerationSettings, Generated, StopReason};
+pub use gguf::{ComputeDevice, GenerationSettings, Generated, StopReason};
 pub use identity::{sha256_hex, sha256_of_file, ModelIdentity};
 pub use loaded::LoadedModel;
 pub use model_file::ModelFile;

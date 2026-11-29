@@ -76,3 +76,6 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 [features]
 # Local model files run in-process (B51); release builds turn it on.
 local-models = ["corvid-driver/local-models"]
+# Local language models on the GPU through Metal. macOS only: the macOS
+# release builds with it, every other build leaves it off.
+metal = ["local-models", "corvid-driver/metal"]

@@ -34,6 +34,9 @@ fn each_architecture_answers_and_the_same_prompt_gets_the_same_answer() {
         if first.stop == StopReason::MaxTokens {
             assert_eq!(first.answer_tokens, 6, "{architecture}");
         }
+        if cfg!(not(feature = "metal")) {
+            assert_eq!(first.device, corvid_models::ComputeDevice::Cpu, "{architecture}");
+        }
         let second = model.generate(&prompt, greedy(6)).unwrap();
         assert_eq!(first, second, "{architecture}: no temperature gives the same answer twice");
     }

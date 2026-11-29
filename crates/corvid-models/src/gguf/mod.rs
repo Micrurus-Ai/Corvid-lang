@@ -19,7 +19,7 @@ use crate::signature::ModelFormat;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "gguf")]
-pub use generate::{GenerationSettings, Generated, StopReason};
+pub use generate::{ComputeDevice, GenerationSettings, Generated, StopReason};
 
 /// The model families N3 runs, by the file's `general.architecture`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub struct GgufFile {
     template: Option<template::ChatTemplate>,
     /// Read on the first answer; a replayed run never reads them.
     #[cfg(feature = "gguf")]
-    weights: std::sync::Mutex<Option<generate::Weights>>,
+    weights: std::sync::Mutex<Option<generate::Loaded>>,
 }
 
 impl GgufFile {
