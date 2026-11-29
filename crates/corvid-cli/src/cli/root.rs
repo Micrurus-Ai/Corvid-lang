@@ -859,6 +859,15 @@ pub enum Command {
         /// first deploy, then remembered.
         #[arg(long, value_name = "WHO")]
         access: Option<String>,
+        /// Where the app and its data run: a host region code, such as
+        /// `ams` or `iad`. Required on the first deploy, then remembered.
+        #[arg(long, value_name = "CODE")]
+        region: Option<String>,
+        /// The size in GB of the volume that keeps the app's files (a SQLite
+        /// database, a traces folder), or `existing` when the app already
+        /// has one. Required on the first deploy of an app that keeps files.
+        #[arg(long, value_name = "GB")]
+        volume_size: Option<String>,
         /// Answer yes to "this publishes the app", for scripts and CI.
         #[arg(long)]
         yes: bool,

@@ -52,7 +52,7 @@ fn every_deploy_renderer_consumes_one_port_and_standalone_paths() {
     let needs = sample_needs(None);
     let plan = DeploymentPlan::new("test_app", &needs);
     let compose = render_compose(plan, "../..", "target/compose/Dockerfile");
-    let fly = render_fly(plan, "target/paas/Dockerfile");
+    let fly = render_fly(plan, "target/paas/Dockerfile", None);
     let render = render_render(plan, "target/paas/Dockerfile");
     let k8s = render_k8s(plan);
     let systemd = render_systemd_service(plan);
@@ -96,6 +96,10 @@ fn sample_needs(connector_mode: Option<corvid_ast::ConnectorMode>) -> DeployNeed
             name: "notes".into(),
             location: corvid_ast::DatabaseLocation::Path("notes.sqlite".into()),
         }],
+        kept_files: vec![needs::KeptFile {
+            what: "the database `notes`".into(),
+            location: corvid_ast::DatabaseLocation::Path("notes.sqlite".into()),
+        }],
         connector_mode,
     }
 }
@@ -111,7 +115,7 @@ fn every_deploy_output_lists_the_programs_needs_and_invents_nothing() {
     let outputs = [
         ("compose", render_compose(plan, "../..", "Dockerfile")),
         ("compose env", render_compose_env(plan)),
-        ("fly", render_fly(plan, "Dockerfile")),
+        ("fly", render_fly(plan, "Dockerfile", None)),
         ("render", render_render(plan, "Dockerfile")),
         ("paas secrets", render_paas_secrets(plan)),
         ("k8s", render_k8s(plan)),

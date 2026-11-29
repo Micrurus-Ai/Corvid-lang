@@ -15,7 +15,7 @@ pub fn run_paas(app: &Path, out: &Path, connector_mode: Option<corvid_ast::Conne
     let dockerfile_from_app = relative_path(app, &dockerfile)?;
     let dockerfile_from_app = path_for_manifest(&dockerfile_from_app);
     fs::write(&dockerfile, render_dockerfile_with_plan(plan, app)).context("write Dockerfile")?;
-    fs::write(out.join("fly.toml"), render_fly(plan, &dockerfile_from_app))
+    fs::write(out.join("fly.toml"), render_fly(plan, &dockerfile_from_app, None))
         .context("write fly.toml")?;
     fs::write(
         out.join("render.yaml"),
@@ -33,18 +33,34 @@ pub fn run_paas(app: &Path, out: &Path, connector_mode: Option<corvid_ast::Conne
 /// for the Fly app `fly_app`, into `out`: the same renderers `corvid
 /// deploy paas` uses, so `ship` deploys exactly what `deploy` would write.
 /// Returns the paths of the Dockerfile and `fly.toml`.
-pub(crate) fn write_fly_files(app: &Path, out: &Path, fly_app: &str, needs: &DeployNeeds) -> Result<(PathBuf, PathBuf)> {
+pub(crate) fn write_fly_files(
+    app: &Path,
+    out: &Path,
+    fly_app: &str,
+    region: &str,
+    needs: &DeployNeeds,
+) -> Result<(PathBuf, PathBuf)> {
     let plan = DeploymentPlan::new(fly_app, needs);
     fs::create_dir_all(out).with_context(|| format!("create ship dir `{}`", out.display()))?;
     let dockerfile = out.join("Dockerfile");
     let dockerfile_from_app = path_for_manifest(&relative_path(app, &dockerfile)?);
     fs::write(&dockerfile, render_dockerfile_with_plan(plan, app)).context("write Dockerfile")?;
     let fly_toml = out.join("fly.toml");
-    fs::write(&fly_toml, render_fly(plan, &dockerfile_from_app)).context("write fly.toml")?;
+    fs::write(&fly_toml, render_fly(plan, &dockerfile_from_app, Some(region))).context("write fly.toml")?;
     Ok((dockerfile, fly_toml))
 }
 
-pub(super) fn render_fly(plan: DeploymentPlan<'_>, dockerfile: &str) -> String {
+/// The volume an app that keeps files mounts, and where. Fly volume names
+/// allow only lowercase letters, digits and underscores, and are per app.
+pub(crate) const FLY_VOLUME: &str = "data";
+pub(crate) const FLY_VOLUME_MOUNT: &str = "/data";
+
+/// `fly.toml` for the app. `region` is where the app and its data run:
+/// `corvid ship` passes the developer's choice; `corvid deploy paas`
+/// writes a file the developer edits, so it passes `None` and the file
+/// says the region must be chosen. A volume is mounted only for an app
+/// that keeps files (a SQLite database, a traces folder).
+pub(super) fn render_fly(plan: DeploymentPlan<'_>, dockerfile: &str, region: Option<&str>) -> String {
     let app_name = plan.app_name;
     let port = plan.port;
     let health_path = plan.health_path;
@@ -59,17 +75,26 @@ pub(super) fn render_fly(plan: DeploymentPlan<'_>, dockerfile: &str) -> String {
         }
         note
     };
+    let region = match region {
+        Some(region) => format!("primary_region = \"{region}\"\n"),
+        None => "# Where the app and its data run: choose your region (`fly platform regions`).\nprimary_region = \"iad\"\n".to_string(),
+    };
+    let mounts = if plan.needs.keeps_files() {
+        let mut block = String::from("\n# The files the app keeps live on this volume, which outlives a deploy:\n");
+        for file in &plan.needs.kept_files {
+            block.push_str(&format!("#   {}\n", file.what));
+        }
+        block.push_str(&format!("[[mounts]]\n  source = \"{FLY_VOLUME}\"\n  destination = \"{FLY_VOLUME_MOUNT}\"\n"));
+        block
+    } else {
+        String::new()
+    };
     format!(
         r#"app = "{app_name}"
-primary_region = "iad"
-
+{region}
 [build]
   dockerfile = "{dockerfile}"
-{secrets_note}
-[[mounts]]
-  source = "{app_name}_data"
-  destination = "/data"
-
+{secrets_note}{mounts}
 [[services]]
   internal_port = {port}
   protocol = "tcp"

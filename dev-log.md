@@ -1,5 +1,37 @@
 # Corvid dev log
 
+### Apps with databases deploy to Fly (one-command deployment, SH-2b)
+
+`corvid ship --to fly` refused any program with a database. Now:
+- **Files the app keeps:** a SQLite database and a `traces:` folder (`DeployNeeds::kept_files`, read once by both `corvid deploy paas` and `corvid ship`) live on a Fly volume named `data` at `/data`. Each location must point there. A relative path, or a variable whose value is outside `/data`, is refused before any `fly` call, naming the fix.
+- **Region:** `--region` is required on the first deploy and recorded.
+- **Volume:** `--volume-size <GB>` (or `existing`) is required when the app keeps files; the volume is created once with `fly volumes create`, before the deploy that mounts it.
+- **One machine:** an app with a volume deploys with `--ha=false`.
+- **Postgres** is the developer's own database, reached through its location's variable; nothing is created.
+
+**Found and fixed:**
+- **A hardcoded region:** every generated `fly.toml` said `primary_region = "iad"`, a privacy-relevant default no one chose.
+- **A volume nobody asked for:** every app mounted a volume, and `flyctl` creates a missing mounted volume on deploy, so an app without databases was given a billed volume.
+- **An invalid volume name:** it was `{app}_data`, which Fly refuses for any app name with a hyphen.
+- **A garbled plan line:** "sqlite at from `X`".
+
+`corvid deploy paas` writes the region line under a comment saying to choose it, and mounts a volume only for an app that keeps files.
+
+**Proof:** `ship_fly.rs`, against a stand-in `flyctl`, covers six cases:
+- the volume created at the stated size before the deploy, with `--ha=false` and the mount in `fly.toml`;
+- a later deploy creating no second volume;
+- each off-volume location refused with its fix;
+- the region and size required;
+- `--volume-size existing`;
+- no volume for an app without files.
+
+**Not yet:** the invention entry and tour demo wait for one real deploy on the owner's Fly account (SH-ship-proof).
+
+**Alternatives:**
+- Rewriting relative paths to `/data` would make the deployed program keep data where its source does not say.
+- A default region or size hides a consequential choice.
+- Creating a Fly Postgres picks a billed product for the developer.
+
 ### REPL errors point at the turn you typed (RF-3)
 
 The session compiles as one file, so a diagnostic's span is an offset in `repl_session.cor`, a file the person never wrote. `SessionSource::layout` now records each piece of that file: every declaration's start, and for the turn agent which of its lines came from the input, after the four-space indent and the `__repl_value = ` the REPL adds. `turn_diagnostics::render` places a span in its piece and hands it to the driver's `render_pretty`, the renderer `corvid run` uses:

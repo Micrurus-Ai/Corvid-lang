@@ -118,10 +118,27 @@ impl ShipPlan {
         }
         for db in &self.requirements.databases {
             let location = match &db.location {
-                corvid_ast::DatabaseLocation::Path(path) => format!("`{path}`"),
-                corvid_ast::DatabaseLocation::Env(name) => format!("from `{name}`"),
+                corvid_ast::DatabaseLocation::Path(path) => format!("at `{path}`"),
+                corvid_ast::DatabaseLocation::Env(name) => format!("at the location `{name}` holds"),
             };
-            out.push_str(&format!("  {}: {:?} at {}, migrated before the app starts\n", db.name, db.engine, location));
+            let kept = match db.engine {
+                corvid_runtime::tables::TableEngine::Sqlite => "a file, kept on a volume that outlives a deploy",
+                corvid_runtime::tables::TableEngine::Postgres { .. } => {
+                    "your own Postgres server; `corvid ship` creates no database"
+                }
+            };
+            out.push_str(&format!(
+                "  {}: {}, {}, migrated before the app starts\n    {kept}\n",
+                db.name,
+                db.engine.name(),
+                location
+            ));
+        }
+        if self.needs.as_ref().is_some_and(|needs| needs.keeps_files()) {
+            out.push_str("  The app runs on one machine: a volume belongs to one machine.\n");
+            if matches!(&self.requirements.traces, Some(Some(recording)) if recording.location.is_some()) {
+                out.push_str("  The traces folder is kept on the same volume.\n");
+            }
         }
         out.push_str("\nTraces\n");
         out.push_str(match &self.requirements.traces {
