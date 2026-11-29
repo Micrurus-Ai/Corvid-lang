@@ -45,6 +45,9 @@ semver = "1"
 ed25519-dalek = { version = "2", features = ["std"] }
 
 [dev-dependencies]
+# Generation constrained to declared types: the reply schema each prompt
+# sends, checked against the constraint a local model is held to.
+corvid-prompt-format = { workspace = true }
 # Test fixtures that sign releases write keys as hex.
 hex = "0.4"
 tempfile = "3"

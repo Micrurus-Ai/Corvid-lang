@@ -110,7 +110,7 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
       - [ ] N4d. `listen.transcribe(audio) -> Stream<Segment>`, `Segment { start, end, text: Tainted<String> }` in the contract, trace by the audio's hash and replay, docs, tour and invention entry.
     - [ ] N5. Opt-in faster backends: ONNX Runtime and llama.cpp, chosen per model.
 11. **Generation constrained to declared types.** A local model can only produce a value of the declared type. [Proposal](proposals/constrained-generation.md)
-    - [ ] G1. The constraint: a prompt's output schema compiled with llguidance; what cannot be enforced is refused by name.
+    - [x] G1. The constraint (2026-11-29). `corvid_models::OutputConstraint` compiles a prompt's output schema with llguidance in strict mode, with compact separators. `oneOf` becomes `anyOf` only when no value can fit two branches: a differing required `const`, or a required key the other branch forbids, as `Result` writes. A string with a `pattern` is held to it. A format without one is enforced only where the grammar's rule is Corvid's own (`date-time`). Anything else is refused by name. Proved on the reply schemas of every kind of Corvid type (`output_constraints.rs`).
     - [ ] G2. Constrained generation on GGUF models: allowed tokens masked at each step from the file's own tokenizer.
     - [ ] G3. The local adapter: typed prompts routed to a local model are constrained, and `E0244` for a typed answer is lifted.
     - [ ] G4. Docs, tour and invention entry: malformed output cannot happen.

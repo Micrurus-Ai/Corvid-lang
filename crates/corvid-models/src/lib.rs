@@ -10,6 +10,8 @@
 
 #[cfg(any(feature = "gguf", feature = "whisper"))]
 mod device;
+#[cfg(feature = "gguf")]
+mod constraint;
 mod error;
 mod gguf;
 mod identity;
@@ -22,6 +24,8 @@ mod tensor;
 mod tokenizer;
 pub mod whisper;
 
+#[cfg(feature = "gguf")]
+pub use constraint::OutputConstraint;
 pub use error::ModelError;
 pub use gguf::{Architecture, GgufFile, LanguageModelInfo};
 #[cfg(feature = "gguf")]

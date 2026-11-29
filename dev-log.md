@@ -1,5 +1,20 @@
 # Corvid dev log
 
+### The constraint for generating a declared type (Generation constrained to declared types, G1)
+
+`corvid_models::OutputConstraint::new(schema)` takes a prompt's output schema, the one `corvid_prompt_format::reply_schema` builds and hosted providers receive. It compiles it with llguidance (pure Rust, 5 crates; strict mode, compact JSON). Exactness is checked before compiling:
+- **`oneOf`:** llguidance can say it only as `anyOf`, so it is rewritten only when no value can fit two branches. Either a required property's `const` differs, or each pair has a required key the other forbids. `Result` is the second kind: only `ok` or `err` is required, and no other property is allowed. Any other `oneOf` is refused.
+- **Strings:** a string with a `pattern` is held to the pattern, its exact rule. Its `format` and `contentEncoding` only name it. A format with no pattern is enforced only where llguidance's rule is the one Corvid's parser uses, which is `date-time` (RFC 3339, as `Instant` reads). Any other format is refused by name.
+
+**Found and fixed, in its own commit:** `Duration`'s published schema said only `format: duration`, which in ISO 8601 takes days and months that a `Duration` refuses. So a reader checking the schema could send text Corvid refuses. It now carries `DURATION_PATTERN`, the parser's rule, with a test feeding both the same eighteen texts.
+
+**Proof:** `output_constraints.rs` compiles a program whose types cover every kind:
+- records, lists, maps and options;
+- a sum type with a payload, `Result`, and `List` of a sum;
+- `Decimal`, `Duration`, `Instant`, `Currency`, `TimeZone`, `Locale` and `Bytes`.
+
+Each prompt's real reply schema must compile. A Review's public JSON is accepted, and five near misses are refused. `TimeZone`, `Locale` and `ZonedTime` publish no pattern, so they are held to being strings and checked when decoded, as refinements are.
+
 ### Transcribing speech with Whisper (Native model inference, N4c)
 
 `WhisperModel::transcribe(samples, on_segment)` runs candle's Whisper on 16 kHz mono audio, as OpenAI's reference decodes:
