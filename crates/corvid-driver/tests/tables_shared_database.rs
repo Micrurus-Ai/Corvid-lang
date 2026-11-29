@@ -144,6 +144,30 @@ fn an_imported_agent_inside_an_atomic_block_is_checked_in_its_module() {
     );
 }
 
+/// The program's own agents and imported ones are held to one list. An
+/// imported agent's `try ... else` was once allowed inside a transaction,
+/// because the imported copy of the rules had no such entry.
+#[test]
+fn an_imported_agents_try_else_is_refused_inside_an_atomic_block() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "storage.cor", "public database library:\n    engine: sqlite\n    location: \"x.sqlite\"\n");
+    write(
+        dir.path(),
+        "notes.cor",
+        "import \"./storage\" use library\n\ntable Note in library:\n    key id: Int\n    text: String\n\npublic agent add_quietly(id: Int, text: String) -> Int:\n    stored = try Note.insert(Note(id, text)) else Err(\"taken\")\n    return id\n",
+    );
+    let source = "import \"./notes\" use add_quietly\n\nagent main() -> Int:\n    n = 0\n    atomic:\n        n = add_quietly(1, \"hi\")\n    return n\n";
+    write(dir.path(), "main.cor", source);
+    let errors = match compile_to_ir_with_config_at_path(source, &dir.path().join("main.cor"), None) {
+        Ok(_) => panic!("an imported agent's `try ... else` must be refused inside `atomic:`"),
+        Err(errors) => format!("{errors:#?}"),
+    };
+    assert!(
+        errors.contains("cannot hold a `try ... else` (in imported agent `add_quietly`, called inside the block)"),
+        "{errors}"
+    );
+}
+
 #[test]
 fn a_private_database_cannot_be_imported() {
     let dir = tempfile::tempdir().expect("tempdir");
