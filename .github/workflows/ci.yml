@@ -155,6 +155,9 @@ jobs:
               printf '::error title=Crash: %s::%s\n' "$(basename "$core" | tr ':' '_')" \
                 "$(printf '%s\n' "$FRAMES" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')"
             done
+            # Whether the Python plugin the tests load is where they look.
+            printf '::notice title=Python plugin::%s\n' \
+              "$(ls -la target/debug/libcorvid_python.so target/debug/deps/libcorvid_python*.so 2>&1 | tr '\n' ' ')"
             # Which Python the run loaded, for a crash inside it.
             printf '::notice title=Python::%s\n' \
               "$(python3 -c 'import sys,sysconfig as s;print(sys.executable, sys.version.split()[0], s.get_config_var("LIBDIR"), s.get_config_var("LDLIBRARY"))' 2>&1 | head -1)"
@@ -259,6 +262,11 @@ jobs:
 
       - name: cargo test -p corvid-driver --features local-models (model, tokenizer, language and speech model imports)
         run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports --test output_constraints --test speech_model_imports --test model_backends
+
+      # The Python tests load the `corvid_python` plugin beside the test
+      # binary, so it is built first.
+      - name: Build the Python plugin
+        run: cargo build --locked -p corvid-python
 
       - name: cargo test -p corvid-runtime --features python (Python on demand)
         run: bash .github/scripts/annotate-test-failures.sh "Python plugin tests" cargo test --locked -p corvid-runtime --features python --test python_plugin

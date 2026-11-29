@@ -155,12 +155,15 @@ fn no_python() -> RuntimeError {
 
 fn load() -> Result<Plugin, RuntimeError> {
     let python = open_python()?;
-    let Some(path) = plugin_candidates().into_iter().find(|path| path.is_file()) else {
+    let candidates = plugin_candidates();
+    let Some(path) = candidates.iter().find(|path| path.is_file()).cloned() else {
+        let looked: Vec<String> = candidates.iter().map(|path| path.display().to_string()).collect();
         return Err(RuntimeError::PythonUnavailable {
             reason: format!(
                 "this program calls Python, and the `{}` plugin was not found beside `corvid` (its `lib/` \
-                 directory). Reinstall Corvid, or set `CORVID_PYTHON_PLUGIN` to its path",
-                plugin_file_name()
+                 directory; looked at {}). Reinstall Corvid, or set `CORVID_PYTHON_PLUGIN` to its path",
+                plugin_file_name(),
+                looked.join(", ")
             ),
         });
     };
