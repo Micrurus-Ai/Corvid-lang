@@ -78,7 +78,7 @@ fn a_session_initializes_lists_the_tools_and_answers_each() {
     assert_eq!(replies.len(), 6, "{replies:#?}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "corvid");
     let tools: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(tools, ["check", "explain", "callers_of", "impact_of_change", "actions"]);
+    assert_eq!(tools, ["check", "explain", "callers_of", "impact_of_change", "effects_of", "actions"]);
 
     let check = &replies[2]["result"]["structuredContent"];
     assert_eq!(check["compiles"], true, "{check}");
@@ -171,4 +171,51 @@ fn impact_of_change_outside_a_repository_says_so() {
     assert_eq!(replies[0]["result"]["isError"], true);
     let answer = replies[0]["result"]["structuredContent"]["error"].as_str().unwrap().to_string();
     assert!(answer.contains("git repository") || answer.contains("no commit"), "{answer}");
+}
+
+const REFUNDS: &str = r#"type Receipt:
+    id: String
+
+effect refund_call:
+    cost: $0.05
+
+tool issue_refund(id: String) -> Receipt dangerous uses refund_call
+
+prompt reason(id: String) -> String uses refund_call:
+    "Why refund {id}?"
+
+@budget($0.50)
+agent refund(id: String) -> Receipt:
+    why = reason(id)
+    approve IssueRefund(id)
+    return issue_refund(id)
+"#;
+
+/// An agent's effects, its approval and the dangerous tool it guards,
+/// and its worst-case cost: the numbers `@budget` checks.
+#[test]
+fn effects_of_names_the_approval_the_dangerous_call_and_the_worst_case_cost() {
+    let dir = project(REFUNDS);
+    let replies = session(dir.path(), &[call(1, "effects_of", json!({"name": "refund"}))]);
+    let answer = &replies[0]["result"]["structuredContent"];
+    assert_eq!(replies[0]["result"]["isError"], false, "{answer}");
+    assert_eq!(answer["kind"], "agent", "{answer}");
+    assert!(answer["effects"].as_array().unwrap().iter().any(|e| e == "refund_call"), "{answer}");
+    let approval = &answer["approvals"][0];
+    assert_eq!(approval["label"], "IssueRefund", "{answer}");
+    assert_eq!(approval["guards"], "issue_refund", "{answer}");
+    assert_eq!(answer["dangerous_calls"][0]["name"], "issue_refund", "{answer}");
+    // Two calls at $0.05 each.
+    let cost = answer["worst_case"]["cost"].as_f64().unwrap();
+    assert!((cost - 0.10).abs() < 1e-9, "{answer}");
+    assert_eq!(answer["unbounded"], false);
+    assert_eq!(answer["budget"], "@budget($0.50)", "{answer}");
+}
+
+#[test]
+fn effects_of_an_unknown_name_is_refused() {
+    let dir = project(REFUNDS);
+    let replies = session(dir.path(), &[call(1, "effects_of", json!({"name": "refnd"}))]);
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(replies[0]["result"]["structuredContent"]["error"].as_str().unwrap().contains("refnd"));
 }

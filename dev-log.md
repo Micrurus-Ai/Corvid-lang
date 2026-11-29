@@ -1,5 +1,19 @@
 # Corvid dev log
 
+### What an agent can do and cost, for coding AIs (compiler questions, CQ-4)
+
+`corvid mcp serve` answers `effects_of(name)`, which reads the graph `corvid graph` draws (`corvid_driver::agent_graph` and its document), so its numbers are the cost tree `@budget` checks. It returns:
+- the entry's kind, location and effects;
+- each approval, with the dangerous tool it guards;
+- each dangerous tool or connector call, walked through branches, loops and called agents;
+- the worst-case cost by dimension, with `unbounded` when a loop has no bound;
+- for an action, its route, permission and assistant offer;
+- its `@budget` as written, taken from its declaration's text.
+
+No cost or effect logic is written twice. This completes the compiler-questions plan.
+
+**Proof:** `compiler_mcp.rs` asks it about a refund agent: a prompt and a dangerous tool at $0.05 each, an approval, and `@budget($0.50)`. The answer names the approval, the tool it guards, the dangerous call, a worst case of $0.10 and the budget. An unknown name is refused.
+
 ### Transcripts in differential and mutation replay
 
 The narrowing filed with model-call replay, closed the same day. `replay_model_stream` now returns the same served-or-compare decision as `replay_model_call`. In differential replay the transcript runs again, and its end-of-stream record, the one the trace writes, is compared with the recording's, so a difference is a `model_divergence`. In mutation replay a transcript is a substitutable step whose replacement is the result list, `[{"segments": [...], "end": "complete"}]`, served without reading the weights. Test: `a_transcript_replays_differentially_and_with_edits`.
