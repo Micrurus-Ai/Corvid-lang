@@ -310,6 +310,10 @@ pub struct IrImport {
     pub content_hash: Option<IrImportContentHash>,
     pub alias: Option<String>,
     pub span: Span,
+    /// For a model import (B51), the model file the driver opened when it
+    /// checked the program, which the interpreter runs. `None` until the
+    /// driver fills it in, and for every other import.
+    pub model: Option<std::sync::Arc<corvid_models::ModelFile>>,
 }
 
 #[derive(Debug, Clone)]
@@ -324,6 +328,8 @@ pub enum IrImportSource {
     Corvid,
     RemoteCorvid,
     PackageCorvid,
+    /// A local model file (B51).
+    Model,
 }
 
 /// A user-declared struct.
@@ -1577,6 +1583,13 @@ pub enum IrCallKind {
     ClosureLocal {
         local_id: LocalId,
         signature: Type,
+    },
+    /// A call to an imported model file (B51), by the name the program
+    /// imports it under. The runtime holds the opened file under that
+    /// name, so the interpreter runs it and traces the call; native code
+    /// refuses a program with one.
+    Model {
+        name: String,
     },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,

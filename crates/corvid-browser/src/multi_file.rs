@@ -195,6 +195,21 @@ fn load_dfs(
             continue;
         };
         match imp.source {
+            // A model runs in-process, which the playground does not do;
+            // running weights in the browser is a placement decision (B37).
+            ImportSource::Model => {
+                diagnostics.push(Diagnostic {
+                    guarantee_id: None,
+                    severity: Severity::Error,
+                    message: "Model imports are not supported in the playground. \
+                              Install Corvid locally to run a model file."
+                        .to_string(),
+                    span: span_at(source, imp.span),
+                    help: None,
+                    path: Some(path_key.clone()),
+                });
+                continue;
+            }
             ImportSource::Python => {
                 diagnostics.push(Diagnostic {
                     guarantee_id: None,

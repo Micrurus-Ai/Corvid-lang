@@ -854,6 +854,9 @@ pub(super) fn lower_expr(
             )
         }
         IrExprKind::Call { kind, callee_name, args } => match kind {
+            IrCallKind::Model { .. } => {
+                Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
+            }
             IrCallKind::ClosureLocal { local_id, signature } if crate::native_callback_type(signature) => {
                 let var = env.get(local_id).ok_or_else(|| CodegenError::cranelift("unbound callback", expr.span))?.0;
                 let handle = builder.use_var(var);

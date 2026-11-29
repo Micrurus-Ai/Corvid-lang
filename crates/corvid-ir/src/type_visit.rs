@@ -129,6 +129,7 @@ fn visit_expr(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut Type)) {
                 | IrCallKind::Fixture { .. }
                 | IrCallKind::EnumConstructor { .. }
                 | IrCallKind::StructConstructor { .. }
+                | IrCallKind::Model { .. }
                 | IrCallKind::Unknown => {}
             }
             visit_exprs(args, visit);

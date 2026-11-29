@@ -2010,23 +2010,7 @@ fn format_dimension_value(value: &corvid_ast::DimensionValue) -> String {
 }
 
 fn format_typeref(ty: &corvid_ast::TypeRef) -> String {
-    match ty {
-        corvid_ast::TypeRef::Named { name, .. } => name.name.clone(),
-        corvid_ast::TypeRef::Qualified { alias, name, .. } => {
-            format!("{}.{}", alias.name, name.name)
-        }
-        corvid_ast::TypeRef::Generic { name, args, .. } => {
-            let inner: Vec<String> = args.iter().map(format_typeref).collect();
-            format!("{}<{}>", name.name, inner.join(", "))
-        }
-        corvid_ast::TypeRef::Weak { inner, .. } => {
-            format!("Weak<{}>", format_typeref(inner))
-        }
-        corvid_ast::TypeRef::Function { params, ret, .. } => {
-            let ps: Vec<String> = params.iter().map(format_typeref).collect();
-            format!("({}) -> {}", ps.join(", "), format_typeref(ret))
-        }
-    }
+    ty.source_text()
 }
 
 fn collect_turn_locals(

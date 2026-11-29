@@ -44,7 +44,7 @@ impl ModelFormat {
 }
 
 /// The element type of a tensor, as model files declare them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ElementType {
     Float32,
     Float64,
@@ -64,10 +64,32 @@ impl ElementType {
             ElementType::Bool => "Bool",
         }
     }
+
+    /// The element type Corvid source names `name`, if it names one.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "Float32" => ElementType::Float32,
+            "Float64" => ElementType::Float64,
+            "Int64" => ElementType::Int64,
+            "Int32" => ElementType::Int32,
+            "Bool" => ElementType::Bool,
+            _ => return None,
+        })
+    }
+
+    pub const ALL: [ElementType; 5] =
+        [ElementType::Float32, ElementType::Float64, ElementType::Int64, ElementType::Int32, ElementType::Bool];
+}
+
+/// A tensor type as Corvid source writes it: `Tensor<Float32, [batch, 8]>`.
+/// The checker's type names and a model's input errors both say it this way.
+pub fn tensor_type_text(element: ElementType, shape: &[Dim]) -> String {
+    let dims: Vec<String> = shape.iter().map(Dim::to_string).collect();
+    format!("Tensor<{}, [{}]>", element.name(), dims.join(", "))
 }
 
 /// One dimension of a shape.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Dim {
     Fixed(u64),
     /// A dimension the model leaves open, by the name the file gives it
@@ -95,8 +117,7 @@ pub struct TensorSpec {
 impl TensorSpec {
     /// Its type as Corvid source writes it: `Tensor<Float32, [batch, 8]>`.
     pub fn type_text(&self) -> String {
-        let dims: Vec<String> = self.shape.iter().map(Dim::to_string).collect();
-        format!("Tensor<{}, [{}]>", self.element.name(), dims.join(", "))
+        tensor_type_text(self.element, &self.shape)
     }
 
     /// Whether a tensor of `element` and `shape` fits: same element type,

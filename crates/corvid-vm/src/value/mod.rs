@@ -54,6 +54,9 @@ pub enum Value {
     Locale(Arc<corvid_currency::Locale>),
     /// An immutable byte string. Equality is constant-time.
     Bytes(corvid_crypto::Bytes),
+    /// A tensor (B51): its element type, shape and elements, shared,
+    /// since a model's input or output can be large.
+    Tensor(Arc<corvid_models::TensorValue>),
     /// Sensitive text. It displays as `<secret>`, serializes as
     /// `<redacted>` and compares in constant time.
     Secret(corvid_crypto::Secret),
@@ -255,6 +258,7 @@ impl Clone for Value {
             Value::Currency(c) => Value::Currency(*c),
             Value::Locale(l) => Value::Locale(l.clone()),
             Value::Bytes(b) => Value::Bytes(b.clone()),
+            Value::Tensor(t) => Value::Tensor(t.clone()),
             Value::Secret(s) => Value::Secret(s.clone()),
             Value::String(s) => Value::String(s.clone()),
             Value::Bool(b) => Value::Bool(*b),
@@ -318,6 +322,7 @@ impl Value {
             Value::Currency(_) => "Currency".into(),
             Value::Locale(_) => "Locale".into(),
             Value::Bytes(_) => "Bytes".into(),
+            Value::Tensor(_) => "Tensor".into(),
             Value::Secret(_) => "Secret".into(),
             Value::String(_) => "String".into(),
             Value::Bool(_) => "Bool".into(),
@@ -397,6 +402,7 @@ impl PartialEq for Value {
             // Constant-time, wherever the comparison happens: `==`, a
             // record or list field, `contains`, a map key.
             (Value::Bytes(a), Value::Bytes(b)) => a.constant_time_eq(b),
+            (Value::Tensor(a), Value::Tensor(b)) => a == b,
             // Constant-time too, in every position, like `Bytes`.
             (Value::Secret(a), Value::Secret(b)) => a.constant_time_eq(b),
             (Value::Decimal(a), Value::Int(b)) => *a == corvid_decimal::Decimal::from_int(*b),

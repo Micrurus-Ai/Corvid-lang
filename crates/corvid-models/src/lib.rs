@@ -20,7 +20,7 @@ mod tokenizer;
 pub use error::ModelError;
 pub use identity::{sha256_hex, ModelIdentity};
 pub use model_file::ModelFile;
-pub use signature::{Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
+pub use signature::{tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
 pub use tensor::{TensorData, TensorValue};
 pub use tokenizer::TokenizerFile;
 

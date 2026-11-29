@@ -28,6 +28,10 @@ pub enum NotNativeReason {
     PythonImport {
         module: String,
     },
+    /// A local model file (B51), which runs on the interpreter for now.
+    ModelImport {
+        file: String,
+    },
     /// User-declared tool called from compiled code. This is supported
     /// via typed-ABI direct calls, but only when the caller
     /// supplies a tools staticlib (`--with-tools-lib`). Without one,
@@ -119,6 +123,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::PythonImport { module } => write!(
                 f,
                 "program imports Python module `{module}` - native Python FFI is not implemented yet"
+            ),
+            Self::ModelImport { file } => write!(
+                f,
+                "program imports the model `{file}` - local models run on the interpreter; native model calls are planned (B51)"
             ),
             Self::EntryBoundary { reason } => write!(f, "{reason}"),
             Self::HostNotSupported { reason } => write!(f, "{reason}"),
@@ -310,6 +318,9 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
                 return Err(NotNativeReason::PythonImport {
                     module: import.module.clone(),
                 });
+            }
+            IrImportSource::Model => {
+                return Err(NotNativeReason::ModelImport { file: import.module.clone() });
             }
             IrImportSource::Corvid
             | IrImportSource::RemoteCorvid
@@ -524,6 +535,9 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             args,
         } => {
             match kind {
+                IrCallKind::Model { name } => {
+                    return Err(NotNativeReason::ModelImport { file: name.clone() });
+                }
                 IrCallKind::EnumConstructor { .. } => {}
                 IrCallKind::ClosureLocal { signature, .. } if corvid_codegen_cl::native_callback_type(signature) => {}
                 IrCallKind::ClosureLocal { .. } => {

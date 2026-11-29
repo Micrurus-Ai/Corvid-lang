@@ -136,6 +136,14 @@ pub enum Type {
         effect: Effect,
     },
 
+    /// A tensor of `element`s with a shape (B51): `Tensor<Float32, [batch,
+    /// 8]>`. A named dimension is a size two uses in one call must agree
+    /// on; an empty shape is a scalar.
+    Tensor {
+        element: corvid_models::ElementType,
+        shape: Vec<corvid_models::Dim>,
+    },
+
     /// A list of homogeneous elements.
     List(Box<Type>),
 
@@ -406,6 +414,7 @@ impl Type {
             Type::Struct(id) => struct_name(*id).unwrap_or_else(|| "struct".into()),
             Type::ImportedStruct(imported) => imported.name.clone(),
             Type::Function { .. } => "function".into(),
+            Type::Tensor { element, shape } => corvid_models::tensor_type_text(*element, shape),
             Type::List(inner) => format!("List<{}>", name(inner)),
             Type::Map(k, v) => format!("Map<{}, {}>", name(k), name(v)),
             Type::Stream(inner) => format!("Stream<{}>", name(inner)),

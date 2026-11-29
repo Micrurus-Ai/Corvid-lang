@@ -49,6 +49,9 @@ pub enum BuiltIn {
     Locale,
     /// `Bytes`, an immutable byte string with constant-time equality.
     Bytes,
+    /// `Tensor`, the receiver of its constructors (B51):
+    /// `Tensor.float32(values, [1, 8])`.
+    Tensor,
     /// `Secret`, sensitive text that never reaches a trace, a prompt or a log.
     Secret,
     String,
@@ -230,6 +233,7 @@ impl SymbolTable {
         self.builtins.insert("Currency".into(), BuiltIn::Currency);
         self.builtins.insert("Locale".into(), BuiltIn::Locale);
         self.builtins.insert("Bytes".into(), BuiltIn::Bytes);
+        self.builtins.insert("Tensor".into(), BuiltIn::Tensor);
         self.builtins.insert("Secret".into(), BuiltIn::Secret);
         self.builtins.insert("String".into(), BuiltIn::String);
         self.builtins.insert("Bool".into(), BuiltIn::Bool);

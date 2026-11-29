@@ -332,5 +332,6 @@ fn type_ref_contains_grounded(ty: &TypeRef) -> bool {
         TypeRef::Function { params, ret, .. } => {
             params.iter().any(type_ref_contains_grounded) || type_ref_contains_grounded(ret)
         }
+        TypeRef::Tensor { .. } => false,
     }
 }

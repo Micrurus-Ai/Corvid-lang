@@ -186,6 +186,9 @@ impl<'a> Checker<'a> {
             | Type::Nothing
             | Type::JsonValue
             | Type::Unknown => Ok(false),
+            // `{"element", "shape", "data"}`, with `Int64` elements as text
+            // so a JavaScript reader keeps every value (B51).
+            Type::Tensor { .. } => Ok(false),
             Type::Tainted(inner) => self.json_form(inner, direction, seen).map(|_| true),
             // A conflict crosses JSON as a sum type whose payload is its row.
             Type::Option(inner) | Type::List(inner) | Type::Conflict(inner, _) => self.json_form(inner, direction, seen),

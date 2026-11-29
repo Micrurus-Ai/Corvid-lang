@@ -53,6 +53,28 @@ impl TensorValue {
         serde_json::json!({ "element": self.element().name(), "shape": self.shape, "data": data })
     }
 
+    /// The JSON Schema of [`Self::to_json`]'s form for an `element`
+    /// tensor, so a model asked for one is told exactly this shape.
+    pub fn json_schema(element: ElementType) -> serde_json::Value {
+        let item = match element {
+            ElementType::Float32 | ElementType::Float64 => serde_json::json!({ "type": "number" }),
+            ElementType::Int32 => serde_json::json!({ "type": "integer" }),
+            // As text: a JavaScript reader rounds an integer beyond 2^53.
+            ElementType::Int64 => serde_json::json!({ "type": "string", "pattern": "^-?[0-9]+$" }),
+            ElementType::Bool => serde_json::json!({ "type": "boolean" }),
+        };
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "element": { "const": element.name() },
+                "shape": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+                "data": { "type": "array", "items": item },
+            },
+            "required": ["element", "shape", "data"],
+            "additionalProperties": false,
+        })
+    }
+
     /// The tensor a trace recorded, or why the record is not one.
     pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
         let element = value.get("element").and_then(|e| e.as_str()).ok_or("a recorded tensor has no `element`")?;
@@ -91,6 +113,22 @@ impl TensorValue {
             other => return Err(format!("a recorded tensor has element `{other}`, which Corvid does not read")),
         };
         TensorValue::new(shape, data)
+    }
+}
+
+/// A tensor as a person reads it: its type, then its elements in order,
+/// as in `Tensor<Float32, [1, 2]> [14, 26]`.
+impl std::fmt::Display for TensorValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shape: Vec<crate::signature::Dim> = self.shape.iter().map(|d| crate::signature::Dim::Fixed(*d)).collect();
+        let items: Vec<String> = match &self.data {
+            TensorData::Float32(v) => v.iter().map(|x| x.to_string()).collect(),
+            TensorData::Float64(v) => v.iter().map(|x| x.to_string()).collect(),
+            TensorData::Int64(v) => v.iter().map(|x| x.to_string()).collect(),
+            TensorData::Int32(v) => v.iter().map(|x| x.to_string()).collect(),
+            TensorData::Bool(v) => v.iter().map(|x| x.to_string()).collect(),
+        };
+        write!(f, "{} [{}]", crate::signature::tensor_type_text(self.element(), &shape), items.join(", "))
     }
 }
 

@@ -181,7 +181,7 @@ impl Schemas {
                 self.resolve(inner, path, imports);
                 return;
             }
-            TypeRef::Function { .. } => return,
+            TypeRef::Function { .. } | TypeRef::Tensor { .. } => return,
         };
         let Some(record) = self.declarations.get(&key) else {
             return;

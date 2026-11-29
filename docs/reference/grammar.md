@@ -91,6 +91,7 @@ import_decl       ::= 'import' import_target import_constraint* ('as' IDENT)? ('
 
 import_target     ::= STRING_LITERAL             # "./module", "corvid://pkg@1.0.0", "https://…"
                     | 'python' STRING_LITERAL    # external ecosystem: import python "mylib"
+                    | 'model' STRING_LITERAL     # a model file run in-process: import model "models/sentiment.onnx" (B51)
 
 import_constraint ::= 'requires' annotation+ | 'hash' ':' 'sha256' ':' (STRING_LITERAL | IDENT)
 
@@ -179,7 +180,14 @@ database_setting  ::= 'engine' ':' IDENT NEWLINE
 # lambdas and of function-typed locals. Parameters are checked
 # contravariantly, the return type covariantly.
 type_ref          ::= function_type
+                    | tensor_type
                     | IDENT ('.' IDENT)? type_args?
+
+# A shape list is admitted only as Tensor's second argument (B51), so it is
+# never read as a list value. `Tensor<Float32, []>` is a scalar.
+tensor_type       ::= 'Tensor' '<' IDENT ',' '[' (tensor_dim (',' tensor_dim)*)? ']' '>'
+
+tensor_dim        ::= INT_LITERAL | IDENT
 
 function_type     ::= '(' (type_ref (',' type_ref)*)? ')' '->' type_ref
 

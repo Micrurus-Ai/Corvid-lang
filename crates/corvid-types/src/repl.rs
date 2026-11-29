@@ -197,6 +197,17 @@ fn type_to_type_ref(ty: &Type, symbols: &SymbolTable) -> TypeRef {
         Type::JsonError => named_type("JsonError", span),
         Type::RegexMatch => named_type("RegexMatch", span),
         Type::RouteParams(_) if Type::actor() == *ty => named_type("Caller", span),
+        Type::Tensor { element, shape } => TypeRef::Tensor {
+            element: Ident::new(element.name(), span),
+            shape: shape
+                .iter()
+                .map(|dim| match dim {
+                    corvid_models::Dim::Fixed(size) => corvid_ast::TensorDim::Fixed { size: *size, span },
+                    corvid_models::Dim::Named(name) => corvid_ast::TensorDim::Named(Ident::new(name.clone(), span)),
+                })
+                .collect(),
+            span,
+        },
         Type::Function { .. } | Type::RouteParams(_) | Type::Unknown => named_type("Nothing", span),
     }
 }

@@ -77,6 +77,7 @@ fn schema_for_inner(
         Type::String => json!({ "type": "string" }),
         Type::Bool => json!({ "type": "boolean" }),
         Type::Nothing => json!({ "type": "null" }),
+        Type::Tensor { element, .. } => corvid_models::TensorValue::json_schema(*element),
         Type::Map(key, value) => {
             if matches!(**key, Type::String) {
                 schema::text_keyed_map(schema_for_inner(value, types_by_id, visiting))

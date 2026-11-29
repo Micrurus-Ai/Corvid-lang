@@ -253,6 +253,66 @@ how to install the two Corvid preview packages from a source checkout.
 
 Weekly journal. Non-negotiable. Every entry is one commit.
 
+### `import model` and `Tensor`: a model file is a typed function (B51 N1)
+
+A program runs an ONNX file in-process:
+`import model "models/scorer.onnx" as scorer effects: local_inference`,
+then `scorer(Tensor.float32(values, [1, 8]))`. Built as frontend
+development agreed in review item 12.
+- **Grammar.** `import model "<file>"` reuses the `model` keyword after
+  `import`. It needs `as`, refuses `use` and may be pinned with `hash:`.
+  `Tensor<Element, [dims]>` admits a shape list only as `Tensor`'s second
+  argument, so `Tensor<Float32, []>` is a scalar, and it nests in other
+  generics. `grammar.md`, the drift evidence and the VS Code grammar
+  changed together: `model` after `import` is a keyword now, not a
+  namespace.
+- **Checking.** The driver opens each model file relative to its
+  importer (`pipeline/model_imports.rs`) into a `ModelTable` the checker
+  reads:
+  - a missing, invalid or unreadable file, or a build without local
+    models, is E0339;
+  - a changed pinned file is E0340;
+  - a call is typed against the signature; a wrong element type, rank,
+    fixed size or disagreeing named dimension is E0242;
+  - an unknown element is E0241.
+  `@budget` charges each call its import's `effects:`, as for a Python
+  import.
+- **Tensors.** `Type::Tensor` uses `corvid_models::ElementType` and
+  `Dim`, one source. The constructors name their element
+  (`Tensor.float32`, `float64`, `int64`, `int32`, `bool`), so narrowing a
+  `Float` is written; an `Int32` beyond range is refused. `.shape()` and
+  `.to_list()` read a tensor back.
+- **Running.** The IR's model import carries the file the driver
+  opened, so the run uses the weights that were checked. The interpreter
+  calls `Runtime::call_model`, traced and replayed. Native code and
+  WebAssembly refuse a model call by name.
+- **The contract.** A tensor is described by its element and ordered
+  dimensions, a named one kept by name. An import publishes nothing.
+- **The feature.** `corvid-cli`'s `local-models` turns on the runtime's
+  and the driver's, so the ONNX and tokenizer backends; releases turn it
+  on. Without it, an import is refused by name.
+
+Also strengthened: five places each printed a written type their own
+way (the grounded check, the REPL, two LSP features and the differential
+verifier), and all but the verifier dropped a `Weak` type's effect row.
+`TypeRef::source_text()` is now the one printer, and it keeps the row.
+
+Narrowed by refusing, each filed at the front of B51's list:
+- a model with several outputs;
+- a model imported by an imported module;
+- native and WebAssembly model calls.
+
+`linear` is a Corvid keyword, so it cannot name a model.
+
+Proof: `crates/corvid-driver/tests/model_imports.rs` runs a program that
+builds a tensor, calls an in-test model and reads `[14.0, 26.0]`. It
+also covers a wrong shape (E0242), a changed pin (E0340), the right pin,
+a missing file (E0339), `@budget` charging two calls, an unknown element
+(E0241) and the refusal without the feature. Parser tests cover the
+forms and the refusals; the grammar drift gate holds the evidence.
+Reference: `docs/reference/local-models.md`; `corvid tour --topic
+local-models`.
+
 ### Frontend agreed to `import model` and `Tensor`; two of its changes built (B51)
 
 Codex agreed to review item 12 with changes, and the proposal now

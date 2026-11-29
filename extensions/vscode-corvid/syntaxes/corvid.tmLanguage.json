@@ -96,6 +96,18 @@
           }
         },
         {
+          "comment": "An import source keyword (`import model \"<file>\"`, `import python \"<module>\"`) is a keyword, not a namespace.",
+          "match": "\\b(import)\\s+(model|python)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.corvid"
+            },
+            "2": {
+              "name": "keyword.other.import-source.corvid"
+            }
+          }
+        },
+        {
           "match": "\\b(import)\\s+([A-Za-z_][A-Za-z0-9_./-]*)",
           "captures": {
             "1": {
@@ -148,7 +160,7 @@
       "patterns": [
         {
           "name": "support.type.corvid",
-          "match": "\\b(Int|Float|String|Bool|Nothing|List|Map|Stream|Result|Option|Grounded|Tainted|Weak|Partial|ResumeToken|Upload|Page|TraceId|DbHandle|JsonValue|JsonBuilder)\\b"
+          "match": "\\b(Int|Float|String|Bool|Nothing|List|Map|Stream|Result|Option|Grounded|Tainted|Weak|Partial|ResumeToken|Upload|Page|TraceId|DbHandle|JsonValue|JsonBuilder|Tensor|Float32|Float64|Int64|Int32)\\b"
         },
         {
           "name": "entity.name.type.corvid",

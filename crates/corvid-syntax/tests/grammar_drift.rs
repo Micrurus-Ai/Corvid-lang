@@ -290,7 +290,12 @@ import "https://example.org/util.cor" hash:sha256:"11111111111111111111111111111
 import "./std/io" use io_read_text, io_write_text as write
 import python "mylib" as ml effects: network:
     fn lookup(key: String) -> List<String>
+import model "models/sentiment.onnx" hash:sha256:"1111111111111111111111111111111111111111111111111111111111111111" as sentiment effects: local_inference
 "#,
+    ),
+    (
+        "tensors",
+        "agent score(features: Tensor<Float32, [batch, 8]>, scale: Tensor<Float32, []>, many: List<Tensor<Int64, [n]>>) -> Tensor<Float32, [1, 2]>:\n    return features\n",
     ),
     ("native_counter", include_str!("../../../examples/reading_counter/src/main.cor")),
     ("packing_callbacks", include_str!("../../../examples/packing_actions/src/events.cor")),
@@ -916,6 +921,8 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("lambda_param", "statements"),
     ("function_type", "statements"),
     ("retry_expr", "expressions"),
+    ("tensor_type", "tensors"),
+    ("tensor_dim", "tensors"),
 ];
 
 #[test]

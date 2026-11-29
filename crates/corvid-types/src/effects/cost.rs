@@ -932,6 +932,9 @@ impl<'a> CostAnalyzer<'a> {
                 span,
             )));
         }
+        if let Some(model) = self.model_call(callee, span) {
+            return Some(bounded(model));
+        }
         if let Some(imported) = self.imported_call(callee, span) {
             return imported;
         }
@@ -1026,6 +1029,27 @@ impl<'a> CostAnalyzer<'a> {
             }),
             _ => None,
         }
+    }
+
+    /// A call to an imported model file (B51): it costs what its import's
+    /// `effects:` declare, as a Python import's call does, so `@budget`
+    /// covers local inference.
+    fn model_call(&self, callee: &corvid_ast::Expr, span: corvid_ast::Span) -> Option<CostTreeNode> {
+        let corvid_ast::Expr::Ident { name, .. } = callee else { return None };
+        let Some(corvid_resolve::Binding::Decl(id)) = self.resolved.bindings.get(&name.span) else { return None };
+        let entry = self.resolved.symbols.get(*id);
+        if entry.kind != corvid_resolve::DeclKind::Import {
+            return None;
+        }
+        let import = self.file.decls.iter().find_map(|decl| match decl {
+            corvid_ast::Decl::Import(import)
+                if import.span == entry.span && import.source == corvid_ast::ImportSource::Model =>
+            {
+                Some(import)
+            }
+            _ => None,
+        })?;
+        Some(effect_node_for_decl(&name.name, CostNodeKind::Tool, &import.effect_row, Effect::Safe, self.registry, span))
     }
 
     /// A call into another `.cor` module, through a name a `use` lifted or

@@ -312,6 +312,28 @@ pub enum TypeDescription {
     Weak {
         weak: AbiWeakType,
     },
+    /// A tensor (B51): its element type and its ordered dimensions, a
+    /// named one kept by name, so a form or a camera can check a tensor
+    /// it prepared before sending it.
+    Tensor {
+        tensor: AbiTensorType,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbiTensorType {
+    /// `Float32`, `Float64`, `Int64`, `Int32` or `Bool`.
+    pub element: String,
+    pub shape: Vec<AbiTensorDim>,
+}
+
+/// One dimension: `{"size": 8}`, or `{"name": "batch"}` for one the type
+/// leaves open, which every use of the name in one call must agree on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AbiTensorDim {
+    Size { size: u64 },
+    Name { name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

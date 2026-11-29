@@ -72,3 +72,7 @@ ed25519-dalek = { version = "2", features = ["std", "rand_core"] }
 hex = "0.4"
 base64 = "0.22"
 rand_core = { version = "0.6", features = ["getrandom"] }
+
+[features]
+# Local model files run in-process (B51); release builds turn it on.
+local-models = ["corvid-driver/local-models"]

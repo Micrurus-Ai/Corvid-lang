@@ -56,7 +56,8 @@ for (const scope of [
   "entity.name.type.corvid",
   "variable.other.property.corvid",
   "storage.modifier.annotation.corvid",
-  "keyword.other.ai-native.corvid"
+  "keyword.other.ai-native.corvid",
+  "keyword.other.import-source.corvid"
 ]) {
   if (!grammarText.includes(scope)) {
     throw new Error(`Corvid grammar is missing semantic scope: ${scope}`);

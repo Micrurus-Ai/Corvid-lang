@@ -40,6 +40,7 @@ fn render_decl(decl: &Decl, indent: usize, out: &mut String) {
             out.push_str("import ");
             out.push_str(match import.source {
                 ImportSource::Python => "python ",
+                ImportSource::Model => "model ",
                 ImportSource::Corvid | ImportSource::RemoteCorvid | ImportSource::PackageCorvid => {
                     ""
                 }
@@ -1004,45 +1005,7 @@ fn render_params(params: &[Param]) -> String {
 }
 
 fn render_type_ref(ty: &TypeRef) -> String {
-    match ty {
-        TypeRef::Named { name, .. } => name.name.clone(),
-        TypeRef::Qualified { alias, name, .. } => format!("{}.{}", alias.name, name.name),
-        TypeRef::Generic { name, args, .. } => format!(
-            "{}<{}>",
-            name.name,
-            args.iter()
-                .map(render_type_ref)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        TypeRef::Weak { inner, effects, .. } => {
-            let inner = render_type_ref(inner);
-            if let Some(effects) = effects {
-                let names: Vec<&str> = effects
-                    .effects()
-                    .into_iter()
-                    .map(|effect| match effect {
-                        corvid_ast::WeakEffect::ToolCall => "tool_call",
-                        corvid_ast::WeakEffect::Llm => "llm",
-                        corvid_ast::WeakEffect::Approve => "approve",
-                        corvid_ast::WeakEffect::Human => "human",
-                    })
-                    .collect();
-                format!("Weak<{}, {{{}}}>", inner, names.join(", "))
-            } else {
-                format!("Weak<{}>", inner)
-            }
-        }
-        TypeRef::Function { params, ret, .. } => format!(
-            "({}) -> {}",
-            params
-                .iter()
-                .map(render_type_ref)
-                .collect::<Vec<_>>()
-                .join(", "),
-            render_type_ref(ret)
-        ),
-    }
+    ty.source_text()
 }
 
 fn render_literal(literal: &Literal) -> String {

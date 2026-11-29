@@ -644,6 +644,7 @@ fn resolve_child_target(
             })
         }
         ImportSource::Python => unreachable!("python imports are filtered before module loading"),
+        ImportSource::Model => unreachable!("model imports are filtered before module loading"),
     }
 }
 

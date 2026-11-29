@@ -132,6 +132,9 @@ impl<'a> Checker<'a> {
             }
             return Some(sig.ret);
         }
+        if let Some(element) = sig.kind.tensor_constructor_element() {
+            return Some(self.check_tensor_constructor(element, &method.name, args, &sig.params));
+        }
         for (arg, param) in args.iter().zip(&sig.params) {
             let got = self.check_expr_as(arg, Some(param));
             if !got.is_assignable_to(param) {

@@ -1,6 +1,6 @@
 use crate::schema::{
     AbiGroundedType, AbiListType, AbiOptionType, AbiPartialType, AbiResultType, AbiResumeTokenType,
-    AbiWeakType, ScalarTypeName, TypeDescription,
+    AbiTensorDim, AbiTensorType, AbiWeakType, ScalarTypeName, TypeDescription,
 };
 use corvid_ast::WeakEffect;
 use corvid_resolve::{DefId, Resolved};
@@ -37,6 +37,18 @@ pub fn emit_type_description(
         },
         Type::TraceId => TypeDescription::Scalar {
             scalar: ScalarTypeName::TraceId,
+        },
+        Type::Tensor { element, shape } => TypeDescription::Tensor {
+            tensor: AbiTensorType {
+                element: element.name().to_string(),
+                shape: shape
+                    .iter()
+                    .map(|dim| match dim {
+                        corvid_models::Dim::Fixed(size) => AbiTensorDim::Size { size: *size },
+                        corvid_models::Dim::Named(name) => AbiTensorDim::Name { name: name.clone() },
+                    })
+                    .collect(),
+            },
         },
         Type::Struct(def_id) => TypeDescription::Struct {
             name: lookup_name(resolved, names, *def_id),

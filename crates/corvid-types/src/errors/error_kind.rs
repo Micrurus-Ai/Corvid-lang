@@ -172,6 +172,17 @@ pub enum TypeErrorKind {
     /// `Weak<T>` was declared over a non-heap-backed target type.
     InvalidWeakTargetType { got: String },
 
+    /// A `Tensor` whose element type is not one a model file declares:
+    /// `Float32`, `Float64`, `Int64`, `Int32` or `Bool` (B51).
+    TensorElementUnknown { got: String },
+
+    /// A call to an imported model whose arguments do not fit the inputs
+    /// the model file declares (B51).
+    ModelCallMismatch { model: String, problem: String },
+
+    /// An imported model that cannot be called as written (B51).
+    ModelNotCallable { model: String, reason: String },
+
     /// `Weak::new(value)` only accepts heap-backed strong values.
     InvalidWeakNewTarget { got: String },
 
@@ -759,6 +770,9 @@ impl TypeErrorKind {
             Self::InvalidRetryTarget { .. } => "E0215",
             Self::GenericArityMismatch { .. } => "E0216",
             Self::InvalidWeakTargetType { .. } => "E0217",
+            Self::TensorElementUnknown { .. } => "E0241",
+            Self::ModelCallMismatch { .. } => "E0242",
+            Self::ModelNotCallable { .. } => "E0243",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
@@ -1007,6 +1021,11 @@ impl TypeErrorKind {
                 format!(
                     "wrong number of type arguments for `{name}`: expected {expected}, got {got}"
                 )
+            }
+            Self::ModelCallMismatch { model, problem } => format!("the model `{model}` is called wrongly: {problem}"),
+            Self::ModelNotCallable { model, reason } => format!("the model `{model}` cannot be called: {reason}"),
+            Self::TensorElementUnknown { got } => {
+                format!("`{got}` is not a tensor element type; a tensor holds `Float32`, `Float64`, `Int64`, `Int32` or `Bool`")
             }
             Self::InvalidWeakTargetType { got } => {
                 format!("`Weak<T>` requires a heap-backed target type, got `{got}`")
@@ -1584,6 +1603,13 @@ impl TypeErrorKind {
             )),
             Self::InvalidWeakTargetType { .. } => Some(
                 "use `Weak<T>` only with heap-backed types like String, user-declared types, or List<T>".into(),
+            ),
+            Self::ModelCallMismatch { .. } => Some(
+                "give each input a tensor of the element type and shape the model file declares; `corvid check` shows them".into(),
+            ),
+            Self::ModelNotCallable { .. } => None,
+            Self::TensorElementUnknown { .. } => Some(
+                "write the element a model file declares, such as `Tensor<Float32, [1, 8]>`".into(),
             ),
             Self::InvalidWeakNewTarget { .. } => Some(
                 "pass a String, user-declared type, or List<T> value to `Weak::new(...)`".into(),

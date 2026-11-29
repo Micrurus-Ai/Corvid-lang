@@ -256,6 +256,8 @@ fn collect_typeref_dep(ty: &TypeRef, resolved: &Resolved, deps: &mut HashSet<Def
         TypeRef::Weak { inner, .. } => {
             collect_typeref_dep(inner, resolved, deps);
         }
+        // An element type and dimension names are not declarations.
+        TypeRef::Tensor { .. } => {}
         TypeRef::Function { params, ret, .. } => {
             for p in params {
                 collect_typeref_dep(p, resolved, deps);

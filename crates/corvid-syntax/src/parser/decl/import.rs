@@ -37,6 +37,28 @@ impl<'a> Parser<'a> {
                 };
                 (source, path)
             }
+            // `import model "models/sentiment.onnx" as sentiment` (B51):
+            // the `model` keyword names the source.
+            TokKind::KwModel => {
+                self.bump(); // model
+                let module_span = self.peek_span();
+                let module = match self.peek().clone() {
+                    TokKind::StringLit(s) => {
+                        self.bump();
+                        s
+                    }
+                    other => {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: describe_token(&other),
+                                expected: "a model file path string, such as `\"models/sentiment.onnx\"`".into(),
+                            },
+                            span: module_span,
+                        });
+                    }
+                };
+                (ImportSource::Model, module)
+            }
             TokKind::Ident(_) => {
                 let (source_name, source_span) = self.expect_ident()?;
                 let source = match source_name.as_str() {
@@ -46,7 +68,7 @@ impl<'a> Parser<'a> {
                             kind: ParseErrorKind::UnexpectedToken {
                                 got: format!("identifier `{source_name}`"),
                                 expected:
-                                    "an import source (`python`) or a Corvid path string"
+                                    "an import source (`python`, `model`) or a Corvid path string"
                                         .into(),
                             },
                             span: source_span,
@@ -128,15 +150,16 @@ impl<'a> Parser<'a> {
                 span: content_hash.as_ref().unwrap().span,
             });
         }
+        // A model file's hash pin makes a changed file a compile error.
         if !matches!(
             source,
-            ImportSource::Corvid | ImportSource::RemoteCorvid | ImportSource::PackageCorvid
+            ImportSource::Corvid | ImportSource::RemoteCorvid | ImportSource::PackageCorvid | ImportSource::Model
         ) {
             if let Some(hash) = &content_hash {
                 return Err(ParseError {
                     kind: ParseErrorKind::UnexpectedToken {
-                        got: "`hash` on non-Corvid import".into(),
-                        expected: "hash pins only on local Corvid path imports".into(),
+                        got: "`hash` on a Python import".into(),
+                        expected: "hash pins only on Corvid path imports and model files".into(),
                     },
                     span: hash.span,
                 });
@@ -169,6 +192,27 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
+        // A model is called by its alias, and has no declarations to lift.
+        if matches!(source, ImportSource::Model) {
+            if let Some(item) = use_items.first() {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: "`use` on a model import".into(),
+                        expected: "a model is called by its name: `import model \"<file>\" as <name>`".into(),
+                    },
+                    span: item.span,
+                });
+            }
+            if alias.is_none() {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: "a model import with no name".into(),
+                        expected: "`as <name>`, the name the program calls the model by".into(),
+                    },
+                    span: start.merge(self.peek_span()),
+                });
+            }
+        }
 
         let mut end = self.peek_span();
         let mut python_functions = Vec::new();

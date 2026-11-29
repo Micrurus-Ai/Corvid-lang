@@ -95,7 +95,7 @@ pub fn typecheck_with_modules(
     resolved: &Resolved,
     modules: &corvid_resolve::ModuleResolution,
 ) -> Checked {
-    typecheck_with_everything(file, resolved, None, Some(modules))
+    typecheck_with_everything(file, resolved, None, Some(modules), None)
 }
 
 /// Typecheck `file` with both an explicit `corvid.toml` configuration
@@ -108,7 +108,19 @@ pub fn typecheck_with_config_and_modules(
     config: Option<&crate::config::CorvidConfig>,
     modules: &corvid_resolve::ModuleResolution,
 ) -> Checked {
-    typecheck_with_everything(file, resolved, config, Some(modules))
+    typecheck_with_everything(file, resolved, config, Some(modules), None)
+}
+
+/// Typecheck `file` with the model files it imports (B51) opened, so a
+/// call to one is typed against the signature its file declares.
+pub fn typecheck_with_models(
+    file: &File,
+    resolved: &Resolved,
+    config: Option<&crate::config::CorvidConfig>,
+    modules: Option<&corvid_resolve::ModuleResolution>,
+    models: &crate::model_table::ModelTable,
+) -> Checked {
+    typecheck_with_everything(file, resolved, config, modules, Some(models))
 }
 
 /// Typecheck `file`, consuming an optional `corvid.toml` configuration.
@@ -121,7 +133,7 @@ pub fn typecheck_with_config(
     resolved: &Resolved,
     config: Option<&crate::config::CorvidConfig>,
 ) -> Checked {
-    typecheck_with_everything(file, resolved, config, None)
+    typecheck_with_everything(file, resolved, config, None, None)
 }
 
 fn typecheck_with_everything(
@@ -129,6 +141,7 @@ fn typecheck_with_everything(
     resolved: &Resolved,
     config: Option<&crate::config::CorvidConfig>,
     modules: Option<&corvid_resolve::ModuleResolution>,
+    models: Option<&crate::model_table::ModelTable>,
 ) -> Checked {
     // Self-trial round 4 gap (Gap A — schedule decls silently dropped):
     // emit a warning for every `schedule` declaration so reviewers
@@ -166,6 +179,7 @@ fn typecheck_with_everything(
         .collect();
 
     let mut c = Checker::new(file, resolved, modules, &registry);
+    c.models = models;
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
     c.validate_python_import_effects(file);
@@ -450,6 +464,9 @@ struct Checker<'a> {
     /// effect row carries `data: grounded` has its return type
     /// wrapped to `Grounded<T>`.
     registry: &'a crate::effects::EffectRegistry,
+
+    /// The model files the program imports, opened (B51).
+    models: Option<&'a crate::model_table::ModelTable>,
 
     /// Type of each local binding, populated as we enter scopes.
     local_types: HashMap<LocalId, Type>,
@@ -783,6 +800,7 @@ impl<'a> Checker<'a> {
             replay_pattern_bindings: &resolved.replay_pattern_bindings,
             module_resolution,
             registry,
+            models: None,
             local_types: HashMap::new(),
             browser_models: HashMap::new(),
             browser_field_types: HashMap::new(),
@@ -998,6 +1016,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod call;
+mod model_call;
 mod case;
 mod decl;
 mod decl_eval;

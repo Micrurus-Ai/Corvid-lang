@@ -1,0 +1,84 @@
+# Local models: `import model` and `Tensor`
+
+A Corvid program runs a model file in-process, with no Python and no network. The model's inputs and outputs are typed from the file, so a tensor of the wrong shape is a compile error. Every call is traced with the file's identity, so a replay answers it without loading the model.
+
+```corvid
+import model "models/scorer.onnx" hash:sha256:"9f2c…" as scorer effects: local_inference
+
+effect local_inference:
+    latency_ms: 40
+
+agent score(values: List<Float>) -> List<Float>:
+    features = Tensor.float32(values, [1, 8])
+    return scorer(features).to_list()
+```
+
+## Importing a model
+
+`import model "<file>" as <name>` opens the file when the program is checked. The path is relative to the file that imports it. Its kind comes from its name:
+
+| File | What it is |
+| --- | --- |
+| `*.onnx` | An ONNX model, called with tensors. |
+| `tokenizer.json`, `*.tokenizer.json` | A Hugging Face tokenizer. Its `encode`, `decode` and `count` come with the next slice (N2); calling one directly is refused (`E0243`). |
+
+- **`as <name>`** is required: it is the name the program calls the model by. A `use` list is refused, since a model has no declarations to lift.
+- **`hash:sha256:"<64 hex digits>"`** pins the file. A file whose SHA-256 differs is refused (`E0340`), so a changed model is never used by accident.
+- **`effects:`** declares what a call costs, as for a Python import. `@budget` charges each call those effects, so a budget covers local inference.
+- **Nothing is exposed by an import.** Importing a model never publishes an endpoint, never serves the file, and never offers anything to an assistant. Only a declared action or route exposes anything, under its own policy.
+
+A file that is missing, is not a model Corvid reads, or is invalid is refused at the import (`E0339`).
+
+## Tensors
+
+`Tensor<Element, [dims]>` is a tensor type.
+
+- **`Element`** is `Float32`, `Float64`, `Int64`, `Int32` or `Bool`, the types model files declare. Anything else is `E0241`.
+- **Each dimension** is a size (`8`) or a name the type leaves open (`batch`). `Tensor<Float32, []>` is a scalar.
+
+A tensor is built by a constructor that names its element, so narrowing a `Float` to `Float32` is written, never inferred:
+
+| Constructor | Takes |
+| --- | --- |
+| `Tensor.float32(values, shape)`, `Tensor.float64(values, shape)` | `List<Float>` |
+| `Tensor.int64(values, shape)` | `List<Int>` |
+| `Tensor.int32(values, shape)` | `List<Int>`; a value beyond `Int32` is refused, never wrapped |
+| `Tensor.bool(values, shape)` | `List<Bool>` |
+
+- The shape is written as a list. Its integer literals are fixed sizes in the type; any other size is open, checked when the call runs.
+- The number of values must match the shape.
+- `tensor.shape()` gives the sizes as `List<Int>`.
+- `tensor.to_list()` gives the elements in order, as `Float`, `Int` or `Bool`.
+
+In JSON, in traces and in the application contract, a tensor is `{"element", "shape", "data"}`. `Int64` elements are decimal strings, because a JavaScript reader's `JSON.parse` rounds an integer beyond 2^53. The contract describes a tensor's type as its element and ordered dimensions, a named dimension kept by name, so a form or a camera can check a tensor it prepared before sending it.
+
+## Calling a model
+
+A call takes one tensor per input the file declares, in the file's order, and returns its output tensor. Checking happens in two places.
+
+**When the program is checked** (`E0242`), where the sizes are known:
+- the element type, the rank and every fixed size must match;
+- an input's named dimension, such as `batch`, must have one size across all the inputs of the call.
+
+**When the call runs**, for any size known only then:
+- the same rules are checked again, before the model sees the input;
+- an input that does not fit is refused by name.
+
+Each call is traced as `model_call` (the model's name, format and SHA-256, and its inputs) and `model_result` (its outputs and the measured latency). Replaying the trace serves the recorded outputs without building the model. A changed input, or a changed file that would answer the same, diverges instead of being served the old answer.
+
+## Building Corvid with local models
+
+The model backends are pure Rust, with no C++ and no download at build time:
+- `tract` runs ONNX models;
+- `tokenizers` reads tokenizers.
+
+They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `corvid` built without it refuses a model import by name, saying how to get one with it, and never runs the model another way.
+
+## Not yet, refused by name
+
+- A model with several outputs (`E0243`). This is planned: a record with a field per output.
+- A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
+- Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
+- Differential and mutation replay of a model call. Substitute replay serves it.
+
+[Proposal](../proposals/native-model-inference.md).

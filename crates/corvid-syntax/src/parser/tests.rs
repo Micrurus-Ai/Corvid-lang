@@ -848,6 +848,38 @@ prompt classify(ctx: String) -> String:
     // -------------------- imports --------------------
 
     #[test]
+    fn parses_a_model_import_and_tensor_shapes() {
+        let file = parse_file_src(
+            "import model \"models/sentiment.onnx\" as sentiment effects: local_inference\n\nagent a(x: Tensor<Float32, [batch, 8]>, s: Tensor<Bool, []>) -> List<Tensor<Int64, [n]>>:\n    return []\n",
+        );
+        match &file.decls[0] {
+            Decl::Import(i) => {
+                assert!(matches!(i.source, ImportSource::Model));
+                assert_eq!(i.module, "models/sentiment.onnx");
+                assert_eq!(i.alias.as_ref().unwrap().name, "sentiment");
+            }
+            other => panic!("expected a model import, got {other:?}"),
+        }
+        let Decl::Agent(agent) = &file.decls[1] else { panic!("expected an agent") };
+        assert_eq!(agent.params[0].ty.source_text(), "Tensor<Float32, [batch, 8]>");
+        assert_eq!(agent.params[1].ty.source_text(), "Tensor<Bool, []>");
+        assert_eq!(agent.return_ty.source_text(), "List<Tensor<Int64, [n]>>");
+    }
+
+    #[test]
+    fn a_model_import_needs_a_name_and_takes_no_use_list() {
+        for (src, needle) in [
+            ("import model \"m.onnx\"\n", "`as <name>`"),
+            ("import model \"m.onnx\" as m use thing\n", "called by its name"),
+            ("agent a(x: Tensor<Float32>) -> Int:\n    return 1\n", "shape"),
+        ] {
+            let tokens = lex(src).expect("lex failed");
+            let (_, errors) = parse_file(&tokens);
+            assert!(errors.iter().any(|e| format!("{e:?}").contains(needle)), "{src}: {errors:?}");
+        }
+    }
+
+    #[test]
     fn parses_import_python() {
         let file = parse_file_src(r#"import python "anthropic" as anthropic effects: network"#);
         assert_eq!(file.decls.len(), 1);

@@ -6,6 +6,7 @@ license.workspace = true
 description = "Intermediate representation for the Corvid compiler."
 
 [dependencies]
+corvid-models = { workspace = true }
 corvid-ast = { workspace = true }
 corvid-resolve = { workspace = true }
 corvid-types = { workspace = true }

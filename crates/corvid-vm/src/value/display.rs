@@ -28,6 +28,7 @@ impl fmt::Display for Value {
             Value::Currency(c) => write!(f, "{c}"),
             Value::Locale(l) => write!(f, "{l}"),
             Value::Bytes(b) => write!(f, "{b:?}"),
+            Value::Tensor(t) => write!(f, "{t}"),
             // `<secret>`: the text never formats.
             Value::Secret(s) => write!(f, "{s}"),
             Value::String(s) => write!(f, "\"{}\"", escape_display(s)),

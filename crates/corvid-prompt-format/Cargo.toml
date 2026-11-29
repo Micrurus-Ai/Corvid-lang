@@ -6,6 +6,7 @@ license.workspace = true
 description = "JSON Schema generation for Corvid prompt return types. Shared by the interpreter and native code generators so the language-LLM contract has one canonical implementation."
 
 [dependencies]
+corvid-models = { workspace = true }
 corvid-ir = { workspace = true }
 corvid-resolve = { workspace = true }
 corvid-types = { workspace = true }

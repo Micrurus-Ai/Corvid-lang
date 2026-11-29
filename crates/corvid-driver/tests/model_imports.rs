@@ -1,0 +1,107 @@
+//! B51: `import model` and `Tensor` through the driver. A model file is
+//! opened when the program is checked, a call is typed against the
+//! signature it declares, the interpreter runs it, and `@budget` charges
+//! what its import declares. The model is built in the test.
+
+use corvid_driver::{compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use std::path::{Path, PathBuf};
+
+fn project(main: &str, model: Option<&[u8]>) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    if let Some(bytes) = model {
+        std::fs::write(dir.path().join("models").join("linear.onnx"), bytes).unwrap();
+    }
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, main).unwrap();
+    (dir, path)
+}
+
+fn errors(main: &str, path: &Path) -> Vec<String> {
+    match compile_to_ir_with_config_at_path(main, path, None) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics.into_iter().map(|d| format!("[{}] {}", d.code, d.message)).collect(),
+    }
+}
+
+const HEADER: &str = "import model \"models/linear.onnx\" as scorer effects: local_inference\n\n\
+                      effect local_inference:\n    cost: $0.01\n\n";
+
+#[cfg(feature = "local-models")]
+mod with_local_models {
+    use super::*;
+    use corvid_models::testing::linear_model;
+
+    #[tokio::test]
+    async fn a_model_is_called_with_a_tensor_and_runs_with_exact_results() {
+        let main = format!(
+            "{HEADER}agent main() -> List<Float>:\n    x = Tensor.float32([1.0, 1.0], [1, 2])\n    y = scorer(x)\n    return y.to_list()\n"
+        );
+        let (_dir, path) = project(&main, Some(&linear_model()));
+        let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+        let runtime = corvid_runtime::Runtime::builder().build();
+        let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+        assert_eq!(out.to_string(), "[14.0, 26.0]");
+    }
+
+    #[test]
+    fn a_shape_that_does_not_fit_is_a_compile_error() {
+        let main = format!(
+            "{HEADER}agent main() -> List<Float>:\n    x = Tensor.float32([1.0, 1.0, 1.0], [1, 3])\n    return scorer(x).to_list()\n"
+        );
+        let (_dir, path) = project(&main, Some(&linear_model()));
+        let found = errors(&main, &path);
+        assert!(found.iter().any(|e| e.starts_with("[E0242]") && e.contains("Tensor<Float32, [batch, 2]>") && e.contains("not 3")), "{found:#?}");
+    }
+
+    #[test]
+    fn a_pinned_model_that_changed_is_refused() {
+        let pinned = HEADER.replace("as scorer", &format!("hash:sha256:\"{}\" as scorer", "0".repeat(64)));
+        let main = format!("{pinned}agent main() -> Int:\n    return 1\n");
+        let (_dir, path) = project(&main, Some(&linear_model()));
+        let found = errors(&main, &path);
+        assert!(found.iter().any(|e| e.starts_with("[E0340]") && e.contains("has changed")), "{found:#?}");
+
+        let right = HEADER.replace("as scorer", &format!("hash:sha256:\"{}\" as scorer", corvid_models::sha256_hex(&linear_model())));
+        let main = format!("{right}agent main() -> Int:\n    return 1\n");
+        let (_dir, path) = project(&main, Some(&linear_model()));
+        assert_eq!(errors(&main, &path), Vec::<String>::new(), "the right pin checks");
+    }
+
+    #[test]
+    fn a_budget_charges_what_the_model_import_declares() {
+        let main = format!(
+            "{HEADER}@budget($0.015)\nagent main() -> List<Float>:\n    x = Tensor.float32([1.0, 1.0], [1, 2])\n    first = scorer(x)\n    return scorer(first).to_list()\n"
+        );
+        let (_dir, path) = project(&main, Some(&linear_model()));
+        let found = errors(&main, &path);
+        assert!(found.iter().any(|e| e.starts_with("[E0250]")), "two calls at $0.01 exceed $0.015: {found:#?}");
+    }
+}
+
+#[test]
+fn a_missing_model_file_is_refused_at_the_import() {
+    let main = format!("{HEADER}agent main() -> Int:\n    return 1\n");
+    let (_dir, path) = project(&main, None);
+    let found = errors(&main, &path);
+    assert!(found.iter().any(|e| e.starts_with("[E0339]")), "{found:#?}");
+}
+
+#[test]
+fn an_unknown_tensor_element_is_a_compile_error() {
+    let main = "agent main(x: Tensor<Float16, [2]>) -> Int:\n    return 1\n";
+    let (_dir, path) = project(main, None);
+    let found = errors(main, &path);
+    assert!(found.iter().any(|e| e.starts_with("[E0241]") && e.contains("Float16")), "{found:#?}");
+}
+
+/// Without the feature, a model import is refused by name, never run some
+/// other way.
+#[cfg(not(feature = "local-models"))]
+#[test]
+fn without_local_models_a_model_import_is_refused_with_how_to_get_them() {
+    let main = format!("{HEADER}agent main() -> Int:\n    return 1\n");
+    let (_dir, path) = project(&main, Some(b"anything"));
+    let found = errors(&main, &path);
+    assert!(found.iter().any(|e| e.starts_with("[E0339]") && e.contains("--features local-models")), "{found:#?}");
+}

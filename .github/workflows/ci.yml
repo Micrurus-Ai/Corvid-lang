@@ -191,6 +191,9 @@ jobs:
       - name: cargo test -p corvid-runtime --features local-models (model calls)
         run: cargo test --locked -p corvid-runtime --features local-models --test model_calls
 
+      - name: cargo test -p corvid-driver --features local-models (model imports)
+        run: cargo test --locked -p corvid-driver --features local-models --test model_imports
+
       # The same crate without the backend refuses a model by name.
       - name: cargo test -p corvid-runtime --features python (Python on demand)
         run: cargo test --locked -p corvid-runtime --features python --test python_plugin

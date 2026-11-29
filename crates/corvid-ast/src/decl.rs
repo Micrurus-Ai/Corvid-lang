@@ -1372,6 +1372,11 @@ pub enum ImportSource {
     /// resolved through `Corvid.lock`. The source does not carry an
     /// inline hash; the lockfile supplies the immutable URL + digest.
     PackageCorvid,
+    /// `import model "models/sentiment.onnx" as sentiment` (B51): a model
+    /// file run in-process. Its format comes from the file's name, its
+    /// typed signature from the file, and a `hash:sha256:` pin makes a
+    /// changed file a compile error. An import alone publishes nothing.
+    Model,
     // JavaScript, C, MCP — added in later versions.
 }
 

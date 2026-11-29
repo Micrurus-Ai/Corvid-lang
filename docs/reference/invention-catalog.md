@@ -290,6 +290,24 @@ Proof: [eval assertion tests](../../crates/corvid-types/src/lib.rs)
 In the build: `corvid test` runs a file's evals from its recorded answers, with no key, gives each a score, and fails when one falls below the committed baseline (`corvid test --update-baseline`); see [evals in the build](./evals.md).
 Non-scope: evals run on the interpreter, not natively; a live run (`--live`) is reported, not compared with the baseline.
 
+#### Local Models With Checked Tensors
+
+A model file runs in-process, with no Python and no network, and its inputs and outputs are typed from the file. A tensor of the wrong shape is a compile error, a changed file is refused against its `hash:` pin, `@budget` charges the call, and a replay answers it without loading the model.
+
+```corvid
+import model "models/scorer.onnx" hash:sha256:"9f2c…" as scorer effects: local_inference
+
+agent score(values: List<Float>) -> List<Float>:
+    features = Tensor.float32(values, [1, 8])
+    return scorer(features).to_list()
+```
+
+Spec: [local models](./local-models.md)
+Tour: `corvid tour --topic local-models`
+Roadmap: B51 in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
+Proof: [driver tests](../../crates/corvid-driver/tests/model_imports.rs) + [runtime tests](../../crates/corvid-runtime/tests/model_calls.rs) + [model tests](../../crates/corvid-models/tests/onnx_models.rs)
+Non-scope: models with several outputs, models imported by imported modules, native and WebAssembly calls, and tokenizer methods are refused by name for now; no model is bundled or downloaded.
+
 #### Replay And Receipts
 
 Executions become evidence. Traces, deterministic replay, trace-diff, lineage, and signed receipts make behavior changes reviewable.

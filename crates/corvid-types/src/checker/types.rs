@@ -59,7 +59,25 @@ impl<'a> Checker<'a> {
                 ret: Box::new(self.type_ref_to_type(ret)),
                 effect: corvid_ast::Effect::Safe,
             },
+            TypeRef::Tensor { element, shape, .. } => self.tensor_type(element, shape),
         }
+    }
+
+    /// `Tensor<Element, [dims]>` (B51): the element must be one a model
+    /// file declares, and each dimension is a size or a name.
+    pub(super) fn tensor_type(&mut self, element: &corvid_ast::Ident, shape: &[corvid_ast::TensorDim]) -> Type {
+        let Some(element_type) = corvid_models::ElementType::named(&element.name) else {
+            self.errors.push(TypeError::new(TypeErrorKind::TensorElementUnknown { got: element.name.clone() }, element.span));
+            return Type::Unknown;
+        };
+        let shape = shape
+            .iter()
+            .map(|dim| match dim {
+                corvid_ast::TensorDim::Fixed { size, .. } => corvid_models::Dim::Fixed(*size),
+                corvid_ast::TensorDim::Named(name) => corvid_models::Dim::Named(name.name.clone()),
+            })
+            .collect();
+        Type::Tensor { element: element_type, shape }
     }
 
     pub(super) fn imported_type_ref_to_type(
@@ -112,6 +130,7 @@ impl<'a> Checker<'a> {
                 ret: Box::new(self.imported_type_ref_to_type(ret, module)),
                 effect: corvid_ast::Effect::Safe,
             },
+            TypeRef::Tensor { element, shape, .. } => self.tensor_type(element, shape),
         }
     }
 
@@ -483,7 +502,7 @@ fn imported_module_alias_target<'a>(
         corvid_ast::ImportSource::PackageCorvid => {
             corvid_resolve::remote_import_path(&import.module)
         }
-        corvid_ast::ImportSource::Python => return None,
+        corvid_ast::ImportSource::Python | corvid_ast::ImportSource::Model => return None,
     };
     modules.lookup_by_path(&child)
 }

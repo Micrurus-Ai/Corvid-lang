@@ -573,6 +573,9 @@ fn collect_expr_imports(
                 collect_expr_imports(arg, tools, prompts, plan, agent_name)?;
             }
             match kind {
+                IrCallKind::Model { name } => Err(WasmCodegenError::unsupported(format!(
+                    "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
+                ))),
                 IrCallKind::EnumConstructor { .. } => Err(WasmCodegenError::unsupported(
                     "sum-type variants run on the interpreter only".to_string(),
                 )),
@@ -1182,6 +1185,11 @@ fn emit_expr(
             args,
             callee_name,
         } => match kind {
+            IrCallKind::Model { name } => {
+                return Err(WasmCodegenError::unsupported(format!(
+                    "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
+                )));
+            }
             IrCallKind::EnumConstructor { .. } => {
                 return Err(WasmCodegenError::unsupported(
                     "sum-type variants run on the interpreter only".to_string(),

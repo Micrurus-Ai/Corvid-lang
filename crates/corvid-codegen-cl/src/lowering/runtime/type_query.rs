@@ -54,6 +54,11 @@ pub fn mangle_type_name(ty: &Type) -> String {
             )
         }
         Type::Function { .. } => "Function".into(),
+        Type::Tensor { element, shape } => format!(
+            "Tensor_{}_{}",
+            element.name(),
+            shape.iter().map(|dim| dim.to_string()).collect::<Vec<_>>().join("_")
+        ),
         // Result<T,E> and Option<T> are compiler-known
         // tagged unions. Their typeinfo emission (and full native
         // codegen) lands in 18d. For 17c we just need the mangler
@@ -604,6 +609,7 @@ pub fn is_native_value_type(ty: &Type) -> bool {
 
 pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
     match ty {
+        Type::Tensor { .. } => false,
         Type::Map(_, _) => crate::native_string_map(ty),
         Type::Int | Type::Bool | Type::Float | Type::String => true,
         Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Weak(_, _) => true,

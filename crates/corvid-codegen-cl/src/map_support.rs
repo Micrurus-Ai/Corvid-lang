@@ -1,4 +1,8 @@
 //! Map shapes shared by native eligibility, ownership analysis and lowering.
+/// Native code does not hold tensors yet (B51): a program with one runs on
+/// the interpreter, refused here by name, never degraded.
+pub const NATIVE_TENSOR_REQUIREMENTS: &str = "tensors (`Tensor<...>`) and local model calls run on the interpreter; native tensors are planned (B51)";
+
 pub const NATIVE_MAP_REQUIREMENTS: &str = "native maps require String, Decimal, time, currency, locale or Bytes keys and Int, String, text-held scalar, local record, List or Option values of supported types";
 
 /// Whether native code holds a map of type `ty`: its keys are one text

@@ -92,6 +92,9 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0238` | `TypeErrorKind::AmbiguousExternOwnership` | The compiler cannot infer a sound ownership contract for an extern-visible boundary slot without an explicit annotation. |
 | `E0239` | `TypeErrorKind::ExternOwnershipMismatch` | A user-declared ownership annotation disagrees with the compiler's inference for the same extern-visible boundary slot. |
 | `E0240` | `TypeErrorKind::UnknownMethod` | A method call on a type that has no method of that name: neither a builtin method nor, for a record, one added with `extend`. |
+| `E0241` | `TypeErrorKind::TensorElementUnknown` | A `Tensor` whose element type is not one a model file declares: `Float32`, `Float64`, `Int64`, `Int32` or `Bool` (B51). |
+| `E0242` | `TypeErrorKind::ModelCallMismatch` | A call to an imported model whose arguments do not fit the inputs the model file declares (B51). |
+| `E0243` | `TypeErrorKind::ModelNotCallable` | An imported model that cannot be called as written (B51). |
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
 | `E0251` | `TypeErrorKind::BudgetUnbounded` | `@budget` on an agent whose worst case has no bound: a loop, a lambda, recursion or a callee nothing bounds. The budget promises the worst case is at most the limit, which cannot be shown. |
 
@@ -124,6 +127,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0336` | `ModuleLoadError::PackageLockError` | The package lock file could not be read or is invalid. |
 | `E0337` | `ModuleLoadError::PackageNotLocked` | A package import that the lock file does not list. |
 | `E0338` | `ModuleLoadError::Cycle` | Modules import each other in a cycle. |
+| `E0339` | `model import` | An imported model file could not be opened: it is missing, not a model Corvid reads, invalid, or its backend was not built into this corvid. |
+| `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
 
 ## E04xx: JSON and records
 

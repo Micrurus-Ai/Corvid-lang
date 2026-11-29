@@ -398,21 +398,7 @@ fn markdown(value: String) -> Documentation {
 }
 
 fn type_name(ty: &corvid_ast::TypeRef) -> String {
-    match ty {
-        corvid_ast::TypeRef::Named { name, .. } => name.name.clone(),
-        corvid_ast::TypeRef::Qualified { alias, name, .. } => format!("{}.{}", alias.name, name.name),
-        corvid_ast::TypeRef::Generic { name, args, .. } => format!(
-            "{}<{}>",
-            name.name,
-            args.iter().map(type_name).collect::<Vec<_>>().join(", ")
-        ),
-        corvid_ast::TypeRef::Weak { inner, .. } => format!("Weak<{}>", type_name(inner)),
-        corvid_ast::TypeRef::Function { params, ret, .. } => format!(
-            "({}) -> {}",
-            params.iter().map(type_name).collect::<Vec<_>>().join(", "),
-            type_name(ret)
-        ),
-    }
+    ty.source_text()
 }
 
 fn effect_detail(effect: &corvid_ast::EffectDecl) -> String {

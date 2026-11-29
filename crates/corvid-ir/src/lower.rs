@@ -816,6 +816,7 @@ impl<'a> Lowerer<'a> {
             ImportSource::Corvid => IrImportSource::Corvid,
             ImportSource::RemoteCorvid => IrImportSource::RemoteCorvid,
             ImportSource::PackageCorvid => IrImportSource::PackageCorvid,
+            ImportSource::Model => IrImportSource::Model,
         };
         IrImport {
             id,
@@ -827,6 +828,7 @@ impl<'a> Lowerer<'a> {
             }),
             alias: alias_name,
             span: i.span,
+            model: None,
         }
     }
 
@@ -2373,6 +2375,13 @@ impl<'a> Lowerer<'a> {
                                 def_id: self.remap_def_id(owner),
                                 variant_index: idx,
                             }
+                        }
+                        DeclKind::Import
+                            if self.file.decls.iter().any(|decl| matches!(decl,
+                                corvid_ast::Decl::Import(import)
+                                    if import.span == entry.span && import.source == ImportSource::Model)) =>
+                        {
+                            IrCallKind::Model { name: name.name.clone() }
                         }
                         _ => IrCallKind::Unknown,
                     };

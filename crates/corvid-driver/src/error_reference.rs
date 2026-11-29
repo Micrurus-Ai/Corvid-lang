@@ -29,6 +29,8 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E0336", "ModuleLoadError::PackageLockError", "The package lock file could not be read or is invalid."),
     ("E0337", "ModuleLoadError::PackageNotLocked", "A package import that the lock file does not list."),
     ("E0338", "ModuleLoadError::Cycle", "Modules import each other in a cycle."),
+    ("E0339", "model import", "An imported model file could not be opened: it is missing, not a model Corvid reads, invalid, or its backend was not built into this corvid."),
+    ("E0340", "model import", "An imported model file does not match its pinned `hash:sha256:`."),
     ("E0650", "table schema", "Two modules of the program declare a table with the same name."),
     ("E0651", "table schema", "A table's indexes cannot be derived from its keys, unique rules and queries."),
     ("E1001", "native build", "The program cannot be built as native code yet; the message names what stops it."),
@@ -194,6 +196,7 @@ mod tests {
     fn every_written_code_is_described() {
         let sources = [
             include_str!("pipeline/mod.rs"),
+            include_str!("pipeline/model_imports.rs"),
             include_str!("table_schema.rs"),
             include_str!("build/mod.rs"),
             include_str!("contract_closure.rs"),

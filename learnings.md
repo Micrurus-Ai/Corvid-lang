@@ -10,6 +10,8 @@ A model call whose provider key is missing now says which key to set: "model `ge
 
 `corvid deploy` files now list only the variables your program reads, each named with what reads it, and leave the values to the host's secret store. If your program declares connectors, pass `--connector-mode mock|replay|real`. The deploy refuses to pick one for you, and the generated production files no longer set connectors to `mock`.
 
+Run a model file inside your program, with no Python: `import model "models/scorer.onnx" as scorer effects: local_inference`, then `scorer(Tensor.float32(values, [1, 8]))`. The model's inputs and outputs are read from the file when you check the program, so a tensor of the wrong shape is a compile error. Pin the file with `hash:sha256:"…"` and a changed model is refused. `@budget` counts each call, and a replay answers without loading the model. Tensors are `Tensor<Float32, [batch, 8]>`; build one with `Tensor.float32`, `int64` and the rest, and read it with `.shape()` and `.to_list()`. See [local models](docs/reference/local-models.md).
+
 A declared action can use the same connection as a mounted live list. Submit a generated form or call the generated TypeScript method as before. When the connection loses a reply, `ActionOutcomeUnknown` means to check the current state before submitting again. [Live action dispatch](docs/proposals/live-action-dispatch.md)
 
 Use `api.route("METHOD /path", ...args)` for a served HTTP route. Pass path values, query, then body as declared. Results can be typed JSON, pages, document text or a stream. File uploads use the same method. [Calling HTTP routes](sdk/typescript/README.md#calling-http-routes)

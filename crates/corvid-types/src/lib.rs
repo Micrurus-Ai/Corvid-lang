@@ -16,6 +16,7 @@ pub mod duration_literal;
 pub mod effects;
 pub mod errors;
 pub mod law_check;
+pub mod model_table;
 pub mod repl;
 pub mod table_ops;
 pub mod table_columns;
@@ -28,7 +29,7 @@ pub mod type_receiver;
 pub mod types;
 
 pub use checker::{
-    approve_label_for, effect_registry_for, effect_registry_from,
+    approve_label_for, effect_registry_for, effect_registry_from, typecheck_with_models,
     typecheck, typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_modules,
     Checked, ImportedCallKind, ImportedCallTarget,
 };
@@ -47,6 +48,7 @@ pub use effects::{
     ProvenanceViolation,
 };
 pub use errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
+pub use model_table::{LoadedModel, ModelTable};
 pub use law_check::{
     check_dimension, laws_for_rule, DimensionUnderTest, Law, LawCheckResult, Verdict,
     DEFAULT_SAMPLES,

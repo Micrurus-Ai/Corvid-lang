@@ -121,16 +121,79 @@ pub enum TypeRef {
         ret: Box<TypeRef>,
         span: Span,
     },
+
+    /// A tensor with its shape (B51): `Tensor<Float32, [batch, 8]>`.
+    /// `element` names one of `Float32`, `Float64`, `Int64`, `Int32` and
+    /// `Bool`; `Tensor<Float32, []>` is a scalar.
+    Tensor {
+        element: Ident,
+        shape: Vec<TensorDim>,
+        span: Span,
+    },
+}
+
+/// One dimension of a `Tensor` type: a size, or a name the type leaves
+/// open, which two uses in one call must agree on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TensorDim {
+    Fixed { size: u64, span: Span },
+    Named(Ident),
 }
 
 impl TypeRef {
+    /// The type as source writes it: `List<Order>`, `Weak<String>`,
+    /// `(Int) -> Bool`, `Tensor<Float32, [batch, 8]>`. Diagnostics and the
+    /// REPL say a written type this one way.
+    pub fn source_text(&self) -> String {
+        match self {
+            TypeRef::Named { name, .. } => name.name.clone(),
+            TypeRef::Qualified { alias, name, .. } => format!("{}.{}", alias.name, name.name),
+            TypeRef::Generic { name, args, .. } => {
+                let inner: Vec<String> = args.iter().map(TypeRef::source_text).collect();
+                format!("{}<{}>", name.name, inner.join(", "))
+            }
+            // The effect row is part of the type, so it is written out.
+            TypeRef::Weak { inner, effects, .. } => match effects {
+                Some(effects) => {
+                    let names: Vec<&str> = effects
+                        .effects()
+                        .into_iter()
+                        .map(|effect| match effect {
+                            WeakEffect::ToolCall => "tool_call",
+                            WeakEffect::Llm => "llm",
+                            WeakEffect::Approve => "approve",
+                            WeakEffect::Human => "human",
+                        })
+                        .collect();
+                    format!("Weak<{}, {{{}}}>", inner.source_text(), names.join(", "))
+                }
+                None => format!("Weak<{}>", inner.source_text()),
+            },
+            TypeRef::Function { params, ret, .. } => {
+                let ps: Vec<String> = params.iter().map(TypeRef::source_text).collect();
+                format!("({}) -> {}", ps.join(", "), ret.source_text())
+            }
+            TypeRef::Tensor { element, shape, .. } => {
+                let dims: Vec<String> = shape
+                    .iter()
+                    .map(|dim| match dim {
+                        TensorDim::Fixed { size, .. } => size.to_string(),
+                        TensorDim::Named(name) => name.name.clone(),
+                    })
+                    .collect();
+                format!("Tensor<{}, [{}]>", element.name, dims.join(", "))
+            }
+        }
+    }
+
     pub fn span(&self) -> Span {
         match self {
             TypeRef::Named { span, .. }
             | TypeRef::Qualified { span, .. }
             | TypeRef::Generic { span, .. }
             | TypeRef::Weak { span, .. }
-            | TypeRef::Function { span, .. } => *span,
+            | TypeRef::Function { span, .. }
+            | TypeRef::Tensor { span, .. } => *span,
         }
     }
 }

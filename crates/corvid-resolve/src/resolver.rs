@@ -900,6 +900,9 @@ impl Resolver {
                 }
                 self.resolve_type_ref(ret);
             }
+            // An element type (`Float32`) and dimension names (`batch`)
+            // are not declarations; the checker validates them.
+            TypeRef::Tensor { .. } => {}
         }
     }
 

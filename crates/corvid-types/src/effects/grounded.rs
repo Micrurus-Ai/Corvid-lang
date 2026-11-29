@@ -349,21 +349,7 @@ fn is_grounded_type_ref(ty: &corvid_ast::TypeRef) -> bool {
 }
 
 fn format_type_ref(ty: &corvid_ast::TypeRef) -> String {
-    match ty {
-        corvid_ast::TypeRef::Named { name, .. } => name.name.clone(),
-        corvid_ast::TypeRef::Qualified { alias, name, .. } => {
-            format!("{}.{}", alias.name, name.name)
-        }
-        corvid_ast::TypeRef::Generic { name, args, .. } => {
-            let inner: Vec<String> = args.iter().map(format_type_ref).collect();
-            format!("{}<{}>", name.name, inner.join(", "))
-        }
-        corvid_ast::TypeRef::Weak { inner, .. } => format!("Weak<{}>", format_type_ref(inner)),
-        corvid_ast::TypeRef::Function { params, ret, .. } => {
-            let ps: Vec<String> = params.iter().map(format_type_ref).collect();
-            format!("({}) -> {}", ps.join(", "), format_type_ref(ret))
-        }
-    }
+    ty.source_text()
 }
 
 /// Slice 50i — does this effect row mark its results as UNTRUSTED

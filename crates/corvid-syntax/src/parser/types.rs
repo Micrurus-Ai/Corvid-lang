@@ -7,7 +7,7 @@
 use super::{describe_token, Parser};
 use crate::errors::{ParseError, ParseErrorKind};
 use crate::token::TokKind;
-use corvid_ast::{Ident, TypeRef, WeakEffect, WeakEffectRow};
+use corvid_ast::{Ident, TensorDim, TypeRef, WeakEffect, WeakEffectRow};
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_type_ref(&mut self) -> Result<TypeRef, ParseError> {
@@ -75,6 +75,51 @@ impl<'a> Parser<'a> {
             return Ok(TypeRef::Weak {
                 inner: Box::new(inner),
                 effects,
+                span: name_span.merge(end_span),
+            });
+        }
+
+        // `Tensor<Float32, [batch, 8]>` (B51): an element name, then a shape
+        // list, admitted only here, so it is never read as a list value.
+        if name_ident.name == "Tensor" {
+            let (element, element_span) = self.expect_ident()?;
+            self.expect(TokKind::Comma, "`,` before the tensor's shape, as in `Tensor<Float32, [1, 8]>`")?;
+            self.expect(TokKind::LBracket, "the tensor's shape in brackets, such as `[1, 8]` or `[]` for a scalar")?;
+            let mut shape = Vec::new();
+            while !matches!(self.peek(), TokKind::RBracket) {
+                let span = self.peek_span();
+                let dim = match self.peek().clone() {
+                    TokKind::Int(size) if size >= 0 => {
+                        self.bump();
+                        TensorDim::Fixed { size: size as u64, span }
+                    }
+                    TokKind::Ident(name) => {
+                        self.bump();
+                        TensorDim::Named(Ident::new(name, span))
+                    }
+                    other => {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: describe_token(&other),
+                                expected: "a dimension: a size such as `8`, or a name such as `batch`".into(),
+                            },
+                            span,
+                        });
+                    }
+                };
+                shape.push(dim);
+                if matches!(self.peek(), TokKind::Comma) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokKind::RBracket, "`]` to close the tensor's shape")?;
+            let end_span = self.peek_span();
+            self.expect(TokKind::Gt, "`>` to close the tensor type")?;
+            return Ok(TypeRef::Tensor {
+                element: Ident::new(element, element_span),
+                shape,
                 span: name_span.merge(end_span),
             });
         }

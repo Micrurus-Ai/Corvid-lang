@@ -38,6 +38,8 @@ fn to_json(v: &Value) -> serde_json::Value {
         Value::Secret(_) => serde_json::Value::String(corvid_runtime::REDACTED_SECRET.to_string()),
         Value::Int(n) => serde_json::Value::from(*n),
         Value::Float(f) => serde_json::Value::from(*f),
+        // `{"element", "shape", "data"}`, the one tensor form (B51).
+        Value::Tensor(t) => t.to_json(),
         // B06 — exact text, never a JSON number, which would round; the
         // public mapping's one printer.
         Value::Decimal(_)
@@ -542,6 +544,7 @@ fn type_label(t: &Type) -> String {
         Type::Bool => "Bool".into(),
         Type::Nothing => "Nothing".into(),
         Type::Map(_, _) => "Map".into(),
+        Type::Tensor { .. } => "Tensor".into(),
         Type::Struct(_) => "struct".into(),
         Type::ImportedStruct(imported) => imported.name.clone(),
         Type::List(elem) => format!("List<{}>", type_label(elem)),

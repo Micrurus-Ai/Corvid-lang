@@ -232,6 +232,10 @@ pub(crate) fn rust_public_type(ty: &TypeDescription) -> String {
         TypeDescription::Weak { weak } => {
             format!("Weak<{}>", rust_public_type(weak.inner.as_ref()))
         }
+        // A native build refuses a tensor before bindings are generated
+        // (tensors run on the interpreter for now, B51); named for
+        // totality, as the other runtime types are.
+        TypeDescription::Tensor { .. } => "Tensor".to_string(),
     }
 }
 
@@ -342,6 +346,7 @@ pub(crate) fn python_public_type(ty: &TypeDescription) -> String {
         TypeDescription::Weak { weak } => {
             format!("Weak[{}]", python_public_type(weak.inner.as_ref()))
         }
+        TypeDescription::Tensor { .. } => "Tensor".to_string(),
     }
 }
 

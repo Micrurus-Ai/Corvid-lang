@@ -149,21 +149,7 @@ fn format_params(params: &[Param]) -> String {
 }
 
 fn type_ref_name(ty: &TypeRef) -> String {
-    match ty {
-        TypeRef::Named { name, .. } => name.name.clone(),
-        TypeRef::Qualified { alias, name, .. } => format!("{}.{}", alias.name, name.name),
-        TypeRef::Generic { name, args, .. } => format!(
-            "{}<{}>",
-            name.name,
-            args.iter().map(type_ref_name).collect::<Vec<_>>().join(", ")
-        ),
-        TypeRef::Weak { inner, .. } => format!("Weak<{}>", type_ref_name(inner)),
-        TypeRef::Function { params, ret, .. } => format!(
-            "({}) -> {}",
-            params.iter().map(type_ref_name).collect::<Vec<_>>().join(", "),
-            type_ref_name(ret)
-        ),
-    }
+    ty.source_text()
 }
 
 fn effect_row_summary(row: &EffectRow) -> String {

@@ -330,6 +330,7 @@ impl<'a> Checker<'a> {
                 | BuiltIn::Currency
                 | BuiltIn::Locale
                 | BuiltIn::Bytes
+                | BuiltIn::Tensor
                 | BuiltIn::Secret
                 | BuiltIn::String
                 | BuiltIn::Bool

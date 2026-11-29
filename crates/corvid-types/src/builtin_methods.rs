@@ -516,6 +516,21 @@ pub enum BuiltinMethodKind {
     /// `Bytes.from_base64_url(text: String) -> Result<Bytes, String>`;
     /// padding optional.
     BytesFromBase64Url,
+    /// `Tensor.float32(values: List<Float>, shape) -> Tensor<Float32, ...>`
+    /// and its siblings (B51): the element is named, so a `Float` narrowed
+    /// to `Float32` is written, never inferred.
+    TensorFromFloat32,
+    TensorFromFloat64,
+    TensorFromInt64,
+    /// `Tensor.int32(values: List<Int>, shape)`: a value beyond `Int32` is
+    /// refused, never wrapped.
+    TensorFromInt32,
+    TensorFromBool,
+    /// `tensor.shape() -> List<Int>`.
+    TensorShape,
+    /// `tensor.to_list()`: the elements in order, as `Float`, `Int` or
+    /// `Bool`.
+    TensorToList,
     /// `Bytes.sha256() -> Bytes` — the 32-byte digest.
     BytesSha256,
     /// `Bytes.sha384() -> Bytes` — the 48-byte digest.
@@ -630,6 +645,29 @@ impl BuiltinMethodKind {
 
     /// The byte-string, hashing, HMAC, signature, secret-key and password
     /// methods.
+    /// The tensor methods (B51).
+    pub fn is_tensor(self) -> bool {
+        use BuiltinMethodKind::*;
+        matches!(
+            self,
+            TensorFromFloat32 | TensorFromFloat64 | TensorFromInt64 | TensorFromInt32 | TensorFromBool | TensorShape | TensorToList
+        )
+    }
+
+    /// The element type a tensor constructor builds.
+    pub fn tensor_constructor_element(self) -> Option<corvid_models::ElementType> {
+        use corvid_models::ElementType;
+        use BuiltinMethodKind::*;
+        Some(match self {
+            TensorFromFloat32 => ElementType::Float32,
+            TensorFromFloat64 => ElementType::Float64,
+            TensorFromInt64 => ElementType::Int64,
+            TensorFromInt32 => ElementType::Int32,
+            TensorFromBool => ElementType::Bool,
+            _ => return None,
+        })
+    }
+
     pub fn is_crypto(self) -> bool {
         use BuiltinMethodKind::*;
         matches!(
@@ -710,6 +748,23 @@ pub fn builtin_type_method(receiver: &Type, name: &str) -> Option<BuiltinMethodS
         (Type::Bytes, "from_hex") => sig(BytesFromHex, vec![Type::String], bytes_result()),
         (Type::Bytes, "from_base64") => sig(BytesFromBase64, vec![Type::String], bytes_result()),
         (Type::Bytes, "from_base64_url") => sig(BytesFromBase64Url, vec![Type::String], bytes_result()),
+        // The result's shape is read from the shape argument by the
+        // checker; the table gives the element and the parameters.
+        (Type::Tensor { .. }, name) => {
+            let (kind, element, item) = match name {
+                "float32" => (TensorFromFloat32, corvid_models::ElementType::Float32, Type::Float),
+                "float64" => (TensorFromFloat64, corvid_models::ElementType::Float64, Type::Float),
+                "int64" => (TensorFromInt64, corvid_models::ElementType::Int64, Type::Int),
+                "int32" => (TensorFromInt32, corvid_models::ElementType::Int32, Type::Int),
+                "bool" => (TensorFromBool, corvid_models::ElementType::Bool, Type::Bool),
+                _ => return None,
+            };
+            sig(
+                kind,
+                vec![Type::List(Box::new(item)), Type::List(Box::new(Type::Int))],
+                Type::Tensor { element, shape: Vec::new() },
+            )
+        }
         _ => None,
     }
 }
@@ -725,6 +780,9 @@ pub fn builtin_type_receiver(
     match bindings.get(&name.span)? {
         corvid_resolve::Binding::BuiltIn(corvid_resolve::BuiltIn::Instant) => Some(Type::Instant),
         corvid_resolve::Binding::BuiltIn(corvid_resolve::BuiltIn::Bytes) => Some(Type::Bytes),
+        corvid_resolve::Binding::BuiltIn(corvid_resolve::BuiltIn::Tensor) => {
+            Some(Type::Tensor { element: corvid_models::ElementType::Float32, shape: Vec::new() })
+        }
         _ => None,
     }
 }
@@ -978,6 +1036,7 @@ pub const BUILTIN_METHOD_NAMES: &[&str] = &[
     "sha256",
     "sha384",
     "sha512",
+    "shape",
     "size",
     "slice",
     "sort",
@@ -996,6 +1055,7 @@ pub const BUILTIN_METHOD_NAMES: &[&str] = &[
     "to_hex",
     "to_int_truncated",
     "to_json",
+    "to_list",
     "to_lower",
     "to_string",
     "to_upper",
@@ -1057,6 +1117,15 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
         effect: Effect::Safe,
     };
     match (receiver, name) {
+        (Type::Tensor { .. }, "shape") => sig(TensorShape, vec![], Type::List(Box::new(Type::Int))),
+        (Type::Tensor { element, .. }, "to_list") => {
+            let item = match element {
+                corvid_models::ElementType::Float32 | corvid_models::ElementType::Float64 => Type::Float,
+                corvid_models::ElementType::Int64 | corvid_models::ElementType::Int32 => Type::Int,
+                corvid_models::ElementType::Bool => Type::Bool,
+            };
+            sig(TensorToList, vec![], Type::List(Box::new(item)))
+        }
         (Type::String, "length") => sig(StringLength, vec![], Type::Int),
         (Type::String, "to_upper") => sig(StringToUpper, vec![], Type::String),
         (Type::String, "to_lower") => sig(StringToLower, vec![], Type::String),

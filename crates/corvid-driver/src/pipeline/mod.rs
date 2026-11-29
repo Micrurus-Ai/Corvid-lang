@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use corvid_ast::{Decl, File, ImportSource, Span};
 use corvid_resolve::{ModuleResolution, Resolved};
 use corvid_types::{
-    typecheck_with_config, typecheck_with_config_and_modules, Checked, CorvidConfig,
+    typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_models, Checked, CorvidConfig, ModelTable,
 };
 
 use corvid_ir::{lower, lower_with_modules, IrFile};
@@ -28,6 +28,7 @@ mod abi;
 mod contract_types;
 mod compile;
 mod ir;
+mod model_imports;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_with_config};
 pub use compile::{
@@ -42,6 +43,8 @@ pub(crate) struct DriverTypecheck {
     schema_imports: HashMap<PathBuf, contract_types::Imports>,
     import_fingerprint: Option<[u8; 32]>,
     pub(crate) module_checked: HashMap<PathBuf, Checked>,
+    /// The model files the program imports, opened (B51).
+    pub(crate) models: ModelTable,
 }
 
 pub(crate) struct DriverTypecheckOutcome {
@@ -65,16 +68,18 @@ fn typecheck_with_sources(
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> DriverTypecheckOutcome {
+    let (models, model_diagnostics) = if model_imports::has_model_imports(file) {
+        model_imports::load_model_imports(file, source_path)
+    } else {
+        (ModelTable::default(), Vec::new())
+    };
     if has_corvid_imports(file) {
         let (modules, load_errors, digest) = resolve_module_graph(file, source_path, open_source);
-        let diagnostics = load_errors
-            .into_iter()
-            .flat_map(module_load_error_diagnostics)
-            .collect::<Vec<_>>();
-        let checked = typecheck_with_config_and_modules(file, resolved, config, &modules);
+        let mut diagnostics = model_diagnostics;
+        diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
+        let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
         let (module_checked, schema_imports, module_diagnostics) =
             typecheck_imported_modules(&modules, config, open_source);
-        let mut diagnostics = diagnostics;
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
             result: DriverTypecheck {
@@ -83,19 +88,21 @@ fn typecheck_with_sources(
                 import_fingerprint: Some(digest),
                 module_checked,
                 schema_imports,
+                models,
             },
             diagnostics,
         }
     } else {
         DriverTypecheckOutcome {
             result: DriverTypecheck {
-                checked: typecheck_with_config(file, resolved, config),
+                checked: typecheck_with_models(file, resolved, config, None, &models),
                 modules: None,
                 schema_imports: HashMap::new(),
                 import_fingerprint: None,
                 module_checked: HashMap::new(),
+                models,
             },
-            diagnostics: Vec::new(),
+            diagnostics: model_diagnostics,
         }
     }
 }
@@ -116,6 +123,15 @@ pub(crate) fn lower_driver_file(
         None => lower(file, resolved, &typechecked.checked),
     };
     ir.import_fingerprint = typechecked.import_fingerprint;
+    // Each model import carries the file the driver opened (B51), so the
+    // run uses the same weights the program was checked against.
+    for import in &mut ir.imports {
+        if let (corvid_ir::IrImportSource::Model, Some(alias)) = (&import.source, &import.alias) {
+            if let Some(corvid_types::LoadedModel::Tensors(model)) = typechecked.models.get(alias) {
+                import.model = Some(model.clone());
+            }
+        }
+    }
     ir
 }
 
@@ -135,6 +151,25 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..Diagnostic::from(err)
         }));
+        // Narrowed by refusing: a model imported by an imported module is
+        // not opened yet, so its calls could not be typed; it is refused
+        // by name rather than checked as unknown.
+        for decl in &module.file.decls {
+            if let Decl::Import(import) = decl {
+                if import.source == ImportSource::Model {
+                    diagnostics.push(Diagnostic {
+                        origin: Some((module.path.clone(), module.source.clone())),
+                        span: import.span,
+                        message: format!(
+                            "the model `{}` is imported by an imported module; for now a model is imported by the program's own file",
+                            import.module
+                        ),
+                        hint: Some("import the model in the file you check or run, and pass it what the module needs".to_string()),
+                        code: "E0339",
+                    });
+                }
+            }
+        }
         let (module_resolution, load_errors, _) =
             resolve_module_graph(&module.file, &module.path, open_source);
         diagnostics.extend(
