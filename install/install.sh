@@ -287,7 +287,6 @@ if [ "$installed" -eq 0 ]; then
     have git || die "git is required for the source build fallback. Install git and re-run."
 
     src="$stage/src"
-    step "Cloning $REPO to $src"
     case "$VERSION" in
         latest)
             dl "https://api.github.com/repos/${REPO}/releases/latest" "$tmp/release.json" ||
@@ -298,6 +297,11 @@ if [ "$installed" -eq 0 ]; then
         nightly) source_tag="$nightly_tag" ;;
         *) source_tag="$VERSION" ;;
     esac
+    # A version that is neither a release nor a tag is a typo or a
+    # retired build: say so by name, rather than fail inside `git`.
+    git ls-remote --exit-code --tags "https://github.com/${REPO}.git" "refs/tags/$source_tag" >/dev/null 2>&1 ||
+        die "${REPO} has no release or tag named \`$source_tag\`; check CORVID_VERSION, or use \`latest\` or \`nightly\`"
+    step "Cloning $REPO $source_tag to $src"
     git clone --depth 1 --branch "$source_tag" "https://github.com/${REPO}.git" "$src"
 
     step "Building Corvid, the language server and the native runtime"

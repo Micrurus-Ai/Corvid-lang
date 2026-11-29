@@ -32,7 +32,10 @@ function Have($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 $packageEntries = 'bin','lib','std','runtime-py','extensions','src','LICENSE','LICENSE-MIT','LICENSE-APACHE','README.md'
 $receiptName = '.corvid-package-files'
 
-function Remove-PackageEntry([string]$Path) {
+function Remove-PackageEntry {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Path)
+    if (-not $PSCmdlet.ShouldProcess($Path, 'Remove')) { return }
     $attributes = [IO.File]::GetAttributes($Path)
     if ($attributes -band [IO.FileAttributes]::Directory) {
         # Remove a junction itself without traversing its target.
@@ -246,6 +249,12 @@ try {
             }
             'nightly' { $nightlyRel.tag_name }
             default { $Version }
+        }
+        # A version that is neither a release nor a tag is a typo or a
+        # retired build: say so by name, rather than fail inside git.
+        & git ls-remote --exit-code --tags "https://github.com/$Repo.git" "refs/tags/$tag" *> $null
+        if ($LASTEXITCODE -ne 0) {
+            throw "$Repo has no release or tag named '$tag'; check CORVID_VERSION, or use 'latest' or 'nightly'"
         }
         & git clone --depth 1 --branch $tag "https://github.com/$Repo.git" $src
         if ($LASTEXITCODE -ne 0) { throw "Cannot clone requested Corvid version $Version" }
