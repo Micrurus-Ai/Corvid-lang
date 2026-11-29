@@ -14,6 +14,7 @@ onnx = ["dep:tract-onnx", "dep:prost"]
 tokenizer = ["dep:tokenizers"]
 
 [dependencies]
+corvid-hex = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
 tract-onnx = { version = "0.23.2", optional = true }

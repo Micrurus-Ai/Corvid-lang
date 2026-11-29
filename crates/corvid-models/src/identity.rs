@@ -17,5 +17,5 @@ pub struct ModelIdentity {
 /// The SHA-256 of `bytes` in lowercase hexadecimal, as `hash:sha256:`
 /// pins are written.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    corvid_hex::encode(&Sha256::digest(bytes))
 }

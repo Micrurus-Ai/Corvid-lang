@@ -1146,6 +1146,7 @@ dependencies = [
 name = "corvid-models"
 version = "0.0.1"
 dependencies = [
+ "corvid-hex",
  "prost",
  "serde_json",
  "sha2 0.10.9",
