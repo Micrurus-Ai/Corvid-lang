@@ -5,6 +5,7 @@
 //! token is always chosen, so a local model gives the same answer twice.
 
 use super::{Architecture, GgufFile};
+use crate::constraint::OutputConstraint;
 use crate::device::{compute_device, ComputeDevice};
 use crate::error::ModelError;
 use candle_core::quantized::gguf_file;
@@ -120,6 +121,29 @@ impl GgufFile {
     /// the chat template). The weights are read on the first answer and
     /// kept; one answer is generated at a time.
     pub fn generate(&self, prompt: &str, settings: GenerationSettings) -> Result<Generated, ModelError> {
+        self.generate_with(prompt, settings, None)
+    }
+
+    /// Answer `prompt` with a value `constraint` allows, and nothing else:
+    /// at each step only the tokens that keep the answer a valid start of
+    /// such a value may be chosen, and the answer ends when the value is
+    /// complete. An answer that cannot finish within the context or
+    /// `max_tokens` fails, never giving a value cut short.
+    pub fn generate_value(
+        &self,
+        prompt: &str,
+        settings: GenerationSettings,
+        constraint: &OutputConstraint,
+    ) -> Result<Generated, ModelError> {
+        self.generate_with(prompt, settings, Some(constraint))
+    }
+
+    fn generate_with(
+        &self,
+        prompt: &str,
+        settings: GenerationSettings,
+        constraint: Option<&OutputConstraint>,
+    ) -> Result<Generated, ModelError> {
         let failed = |reason: String| ModelError::RunFailed { path: self.identity().path.clone(), reason };
         let prompt_ids = self.encode(prompt)?;
         let context = usize::try_from(self.info().context_length).unwrap_or(usize::MAX);
@@ -129,6 +153,10 @@ impl GgufFile {
                 prompt_ids.len()
             )));
         }
+        let mut matcher = match constraint {
+            Some(constraint) => Some(constraint.matcher(&self.token_env().map_err(&failed)?).map_err(&failed)?),
+            None => None,
+        };
         let mut loaded = self.weights.lock().map_err(|_| failed("an earlier answer failed while generating".to_string()))?;
         if loaded.is_none() {
             let (device, kind) = compute_device();
@@ -138,13 +166,40 @@ impl GgufFile {
         let Loaded { weights, device, kind } = loaded.as_mut().expect("read above");
         let (device, kind) = (device.clone(), *kind);
         weights.start_over();
+        let end_tokens = self.info().end_tokens.clone();
         let mut sampler = LogitsProcessor::from_sampling(settings.seed, sampling(&settings));
-        let answer = answer_tokens(&prompt_ids, context, &self.info().end_tokens, settings.max_tokens, |tokens, position| {
-            let logits = weights.next_logits(tokens, position, &device)?;
+        let answer = answer_tokens(&prompt_ids, context, &end_tokens, settings.max_tokens, |tokens, position| {
+            let mut logits = weights.next_logits(tokens, position, &device)?;
+            if let Some(matcher) = matcher.as_mut() {
+                // The token the model just chose, unless it was the first call.
+                if position > 0 {
+                    matcher.consume_token(tokens[0]).map_err(|error| error.to_string())?;
+                }
+                if matcher.is_stopped() {
+                    return Ok(end_tokens[0]);
+                }
+                allow_only(&mut logits, matcher, &end_tokens)?;
+            }
             let logits = Tensor::new(logits.as_slice(), &device).map_err(|error| error.to_string())?;
             sampler.sample(&logits).map_err(|error| error.to_string())
         })
-        .map_err(failed)?;
+        .map_err(&failed)?;
+        if let Some(matcher) = matcher.as_mut() {
+            let complete = answer.stop == StopReason::EndToken && matcher.is_accepting().unwrap_or(false);
+            if !complete {
+                let limit = match answer.stop {
+                    StopReason::ContextFull => "the model's context",
+                    StopReason::MaxTokens => "its `max_tokens`",
+                    StopReason::EndToken => "the model's end",
+                };
+                let partial = self.decode(&answer.tokens).unwrap_or_default();
+                let shown: String = partial.chars().take(80).collect();
+                return Err(failed(format!(
+                    "the answer did not finish its value within {limit}, after {} tokens: `{shown}`",
+                    answer.tokens.len()
+                )));
+            }
+        }
         let text = self.decode(&answer.tokens)?;
         Ok(Generated {
             text,
@@ -154,6 +209,24 @@ impl GgufFile {
             device: kind,
         })
     }
+}
+
+/// Every token the constraint does not allow next set to minus infinity.
+/// An ending token is allowed only when the value is complete.
+fn allow_only(logits: &mut [f32], matcher: &mut llguidance::Matcher, end_tokens: &[u32]) -> Result<(), String> {
+    let mask = matcher.compute_mask().map_err(|error| error.to_string())?;
+    let accepting = matcher.is_accepting().map_err(|error| error.to_string())?;
+    for (id, logit) in logits.iter_mut().enumerate() {
+        let id = id as u32;
+        let allowed = if end_tokens.contains(&id) { accepting } else { mask.is_allowed(id) };
+        if !allowed {
+            *logit = f32::NEG_INFINITY;
+        }
+    }
+    if logits.iter().all(|logit| *logit == f32::NEG_INFINITY) {
+        return Err("no token can continue the value".to_string());
+    }
+    Ok(())
 }
 
 fn sampling(settings: &GenerationSettings) -> Sampling {

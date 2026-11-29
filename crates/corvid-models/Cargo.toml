@@ -14,7 +14,7 @@ onnx = ["dep:tract-onnx", "dep:prost"]
 tokenizer = ["dep:tokenizers"]
 # GGUF language models through candle, pure Rust: the file's metadata,
 # its tokenizer (built with `tokenizers`) and chat template (`minijinja`).
-gguf = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:minijinja", "dep:minijinja-contrib", "dep:llguidance", "dep:toktrie"]
+gguf = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:minijinja", "dep:minijinja-contrib", "dep:llguidance", "dep:toktrie", "dep:toktrie_hf_tokenizers"]
 # Whisper speech-to-text through candle: a Hugging Face model folder.
 whisper = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:candle-nn", "dep:symphonia", "dep:rubato"]
 # GGUF and Whisper models on the GPU through Metal. macOS only, so the macOS
@@ -41,6 +41,7 @@ minijinja = { version = "3.1", optional = true }
 # grammar, and the tokens it allows at each step, pure Rust.
 llguidance = { version = "1.9.1", default-features = false, optional = true }
 toktrie = { version = "1.9.1", optional = true }
+toktrie_hf_tokenizers = { version = "1.9.1", optional = true }
 # Python string methods (`.strip()`, `.startswith()`), which chat templates use.
 minijinja-contrib = { version = "3.1", features = ["pycompat"], optional = true }
 
