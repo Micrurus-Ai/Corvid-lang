@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### Models imported by imported modules
+
+A filed item, done. An imported `.cor` module may now import its own model files.
+- **Checking:** the driver opens each module's model imports with the module, relative to its file, and types the module against them (`typecheck_with_models`, which the program's own file already used). A module's open models are kept by its path.
+- **Running:** the IR's `IrImport` and its `Model`, `Tokenizer` and `Transcribe` calls carry `declared_in`, the module that declares them; lowering carries a module's model imports into the program's IR; the interpreter finds a model by alias and module, so two modules may each import one as `scorer`.
+- **Traces name the alias alone,** never the module's path, so a trace is portable and replays on another machine.
+
+**Narrowed, and filed:** a GGUF language model in an imported module stays refused by name, because prompts route to a language model by a name that is global to the program.
 ### What an agent can do and cost, for coding AIs (compiler questions, CQ-4)
 
 `corvid mcp serve` answers `effects_of(name)`, which reads the graph `corvid graph` draws (`corvid_driver::agent_graph` and its document), so its numbers are the cost tree `@budget` checks. It returns:

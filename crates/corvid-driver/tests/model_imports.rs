@@ -45,6 +45,46 @@ mod with_local_models {
         assert_eq!(out.to_string(), "[14.0, 26.0]");
     }
 
+    /// An imported module imports its own model, relative to its file,
+    /// and its calls are typed against it, run, traced under the alias and
+    /// replayed, as the program's own are.
+    #[tokio::test]
+    async fn an_imported_module_imports_its_own_model() {
+        let main = "import \"./lib/scoring\" use score\n\nagent main() -> List<Float>:\n    return score(1.0, 1.0)\n";
+        let (dir, path) = project(main, Some(&linear_model()));
+        std::fs::create_dir_all(dir.path().join("lib")).unwrap();
+        std::fs::write(
+            dir.path().join("lib").join("scoring.cor"),
+            "import model \"../models/linear.onnx\" as scorer effects: local_inference\n\n\
+             effect local_inference:\n    cost: $0.01\n\n\
+             public agent score(a: Float, b: Float) -> List<Float>:\n    return scorer(Tensor.float32([a, b], [1, 2])).to_list()\n",
+        )
+        .unwrap();
+        let ir = compile_to_ir_with_config_at_path(main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+        let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+        let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+        assert_eq!(out.to_string(), "[14.0, 26.0]");
+        let trace = runtime.tracer().path().to_path_buf();
+        drop(runtime);
+        let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+        assert!(
+            events.iter().any(|e| matches!(e, corvid_trace_schema::TraceEvent::ModelCall { model, .. } if model == "scorer")),
+            "the trace names the alias, never the module's path"
+        );
+        let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+        assert_eq!(run_ir_with_runtime(&ir, None, vec![], &replay).await.expect("replays").to_string(), out.to_string());
+
+        // A shape that does not fit is still a compile error, inside the module.
+        std::fs::write(
+            dir.path().join("lib").join("scoring.cor"),
+            "import model \"../models/linear.onnx\" as scorer\n\n\
+             public agent score(a: Float, b: Float) -> List<Float>:\n    return scorer(Tensor.float32([a, b, a], [1, 3])).to_list()\n",
+        )
+        .unwrap();
+        let found = errors(main, &path);
+        assert!(found.iter().any(|e| e.starts_with("[E0242]")), "{found:#?}");
+    }
+
     #[test]
     fn a_shape_that_does_not_fit_is_a_compile_error() {
         let main = format!(

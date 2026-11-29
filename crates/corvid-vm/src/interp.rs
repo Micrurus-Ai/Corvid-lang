@@ -2220,8 +2220,8 @@ impl<'ir> Interpreter<'ir> {
             // A local model file (B51): its inputs are tensors, it runs and
             // is traced through the runtime, and a replay is served its
             // recorded outputs without the model.
-            IrCallKind::Model { name } => {
-                let corvid_models::LoadedModel::Tensors(file) = self.opened_model(name, span)? else {
+            IrCallKind::Model { name, declared_in } => {
+                let corvid_models::LoadedModel::Tensors(file) = self.opened_model(name, declared_in.as_deref(), span)? else {
                     return Err(InterpError::new(
                         InterpErrorKind::DispatchFailed(format!("`{name}` is a tokenizer, not a model")),
                         span,
@@ -2255,10 +2255,10 @@ impl<'ir> Interpreter<'ir> {
                 })?;
                 Ok(ExprFlow::Value(Value::Tensor(std::sync::Arc::new(output))))
             }
-            IrCallKind::Tokenizer { name, operation } => {
-                self.call_tokenizer(name, *operation, &arg_values, span).await
+            IrCallKind::Tokenizer { name, operation, declared_in } => {
+                self.call_tokenizer(name, *operation, declared_in.as_deref(), &arg_values, span).await
             }
-            IrCallKind::Transcribe { name } => self.call_transcribe(name, &arg_values, span).await,
+            IrCallKind::Transcribe { name, declared_in } => self.call_transcribe(name, declared_in.as_deref(), &arg_values, span).await,
             IrCallKind::Agent { def_id } => {
                 let agent = self.agents_by_id.get(def_id).copied().ok_or_else(|| {
                     InterpError::new(

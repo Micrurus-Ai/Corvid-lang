@@ -181,7 +181,7 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 ## Not yet, refused by name
 
 - A model with several outputs (`E0243`). This is planned: a record with a field per output.
-- A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
+- A GGUF language model imported by an imported module (`E0339`): prompts route to it by name across the program, so import it in the file that is checked or run. Tensor models, tokenizers and speech models may be imported by any module, each relative to its own file.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
 - SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed streams from a local language model.
 
