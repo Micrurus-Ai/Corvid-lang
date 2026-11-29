@@ -106,7 +106,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
 - **Everything comes from the file the hash pins:**
   - *Architectures:* Llama (2, 3 and the others llama.cpp writes as `llama`), Qwen2 and Qwen3. Any other is refused at the import (`E0339`).
   - *The context length.*
-  - *The tokenizer:* byte-level BPE files with the `qwen2` or `llama-bpe` pre-tokenizer, as Qwen2, Qwen2.5, Qwen3 and Llama 3 ship. It gives the same tokens as the model's own `tokenizer.json`. A SentencePiece file (Llama 2, Mistral, Gemma) or another pre-tokenizer is refused at the import, never tokenized by a guess.
+  - *The tokenizer:* byte-level BPE files with the `qwen2` or `llama-bpe` pre-tokenizer, as Qwen2, Qwen2.5, Qwen3 and Llama 3 ship, and SentencePiece files (`tokenizer.ggml.model = "llama"`), as Llama 2, Mistral and Gemma ship, built the way Hugging Face builds the model's own `tokenizer.json`: pieces merged in the order of their scores, a space written as `▁`, and any character the vocabulary lacks as its UTF-8 bytes. Each gives the same tokens as the model's own `tokenizer.json`. A SentencePiece file whose pieces all have the same score carries no merge order and is refused, as are other tokenizers and pre-tokenizers, never tokenized by a guess.
   - *The chat template:* the prompt is one user message inside the file's template, after any conversation history.
 - **The answer** stops at the model's end token, when the context is full, or at the prompt's `with max_tokens N`. With no `temperature`, the most likely token is always chosen, so the same prompt gets the same answer.
 - **A typed answer cannot be malformed.** A prompt that returns a type, such as `-> Review`, is answered with JSON generated held to the type's reply schema, the one hosted providers are sent. At each step the model may only choose tokens that keep the answer a valid start of a `Review`, and it stops when the value is complete. So it parses and fits the type every time, with no repair attempt; refinements (`Int where it >= 1`) are still checked when it is decoded, as for any model. The prompt is followed by one line, "Answer with JSON of this shape:" and the schema, so the model's own choices agree with the constraint.
@@ -183,6 +183,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 - A model with several outputs (`E0243`). This is planned: a record with a field per output.
 - A GGUF language model imported by an imported module (`E0339`): prompts route to it by name across the program, so import it in the file that is checked or run. Tensor models, tokenizers and speech models may be imported by any module, each relative to its own file.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
-- SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed streams from a local language model.
+- Typed streams from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).

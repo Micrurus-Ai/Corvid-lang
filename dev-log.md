@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### SentencePiece GGUF tokenizers
+
+A filed item, done: a GGUF file with `tokenizer.ggml.model = "llama"` (Llama 2, Mistral, Gemma) now opens. Its tokenizer is a `tokenizers` BPE built as Hugging Face builds the model's own `tokenizer.json`: merges derived from the vocabulary (each piece split into two pieces it holds, ordered by the halves' ids, then all by the whole piece's score, highest first), byte fallback, `▁` for spaces and before the text, and `<s>` added unless the file says otherwise, which is llama.cpp's default for SentencePiece. Token counts and the typed-answer constraint work on it unchanged, because it is a `tokenizers::Tokenizer` like the byte-level one.
+
+**Verified on real files:** for Llama 2 (TheBloke's GGUF header, NousResearch's `tokenizer.json`), the derived merges equal the reference's, all 61,249 in the same order, and the reference test's twelve texts give the same ids and the same decoded text.
+
+**Found:** TheBloke's TinyLlama conversion gives every piece the score 0, so the file carries no merge order; no ordering derived from it reproduces TinyLlama's own tokenizer. Such a file is refused by name, never tokenized by a guess. Its chat template also used `eos_token`, which Corvid's template context lacked; it now has both `bos_token` and `eos_token`, the file's named tokens.
+
+**Proof in CI:** `a_sentencepiece_tokenizer_splits_and_falls_back_to_bytes` with a tiny SentencePiece vocabulary written in the test, and the equal-scores refusal.
+
 ### Models imported by imported modules
 
 A filed item, done. An imported `.cor` module may now import its own model files.

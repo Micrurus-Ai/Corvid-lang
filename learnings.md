@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Llama 2, Mistral and Gemma GGUF files now open: their SentencePiece tokenizer is read from the file and gives the same tokens as the model's own `tokenizer.json`. A conversion that dropped the tokenizer's scores is refused with that reason.
+
 `with max_tokens N` now works on any prompt, not only one that returns a `Stream`: it bounds the answer's length, which matters most for a prompt routed to a local model.
 
 Run a GGUF chat model on llama.cpp: `[models.backends] local_chat = "llama-cpp"` in `corvid.toml`, with a `corvid` built `--features llama-cpp`. Corvid keeps its own tokenizer, chat template and sampling, so typed answers and seeds behave the same as on the built-in engine. See [choosing a faster backend](docs/reference/local-models.md#choosing-a-faster-backend).
