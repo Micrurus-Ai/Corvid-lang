@@ -3,9 +3,13 @@
 //! The weights are read only when the model first transcribes; a replayed
 //! run never reads them.
 
+#[cfg(feature = "whisper")]
+mod audio;
 mod folder;
 mod mel;
 
+#[cfg(feature = "whisper")]
+pub use audio::{decode_audio, AudioError};
 pub use folder::{folder_sha256, FILES};
 pub use mel::{mel_filters, FREQUENCY_BINS, N_FFT, SAMPLE_RATE};
 

@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### Audio for Whisper (Native model inference, N4b)
+
+`corvid_models::whisper::decode_audio(bytes)` turns WAV, MP3, FLAC or Ogg Vorbis into 16 kHz mono, the formats `Upload<Audio>` accepts. It decodes with `symphonia` 0.6 (only those codecs built), mixes channels equally, and resamples with `rubato`'s windowed-sinc resampler. 16 kHz passes through exactly.
+- **Nothing is heard in part.** symphonia's own example skips frames that fail to decode, and a damaged frame changes what was said. So a damaged frame is refused with the time it happens at. So are a sample rate or channel count that changes part way, and a recording shorter than its container declares, which is how a cut-off upload shows.
+- **Tests:**
+  - WAV is written in the test: exact pass-through, a 44.1 kHz stereo tone resampled with its pitch and loudness kept, opposite channels cancelling, and each refusal.
+  - FLAC is a 4.7 KB fixture made with `afconvert`.
+  - MP3 and Ogg have no encoder for a test, so an ignored test decodes files from `CORVID_AUDIO_SAMPLES`. A public Ogg Vorbis clip (6.1 s) and two MP3s (3.2 s and 5.8 minutes) decoded whole.
+- **Crates:** 20 new, no new advisories.
+
 ### Reading a Whisper model folder (Native model inference, N4a)
 
 `corvid_models::WhisperModel` opens a Hugging Face Whisper folder behind the new `whisper` feature, which `local-models` turns on.
