@@ -74,6 +74,7 @@ fn cannot_enforce(reason: &str) -> String {
 fn exact_strings(schema: &mut Value) -> Result<(), String> {
     const SAME_AS_CORVID: [&str; 1] = ["date-time"];
     match schema {
+        Value::Object(object) if names_integer(object.get("type")) => whole_numbers_of_64_bits(schema),
         Value::Object(object) => {
             if object.contains_key("pattern") {
                 object.remove("format");
@@ -90,6 +91,64 @@ fn exact_strings(schema: &mut Value) -> Result<(), String> {
         }
         Value::Array(items) => items.iter_mut().try_for_each(exact_strings),
         _ => Ok(()),
+    }
+}
+
+/// Every integer Corvid reads is an `Int`, a whole number of 64 bits, which
+/// its schema names `format: int64`. The grammar enforces the range itself,
+/// so a model cannot write digits past it, inside any narrower range the
+/// schema states. Another integer format is refused.
+///
+/// llguidance 1.9 reads every bound, and every integer `const` or `enum`
+/// value, as an `f64`, and builds the range from it as an `i64`, negating
+/// the lower end. `i64::MAX` comes back exact (2^63 saturates to it), but
+/// nothing below `LOWEST_EXACT_BOUND` can be said: it rounds to `i64::MIN`,
+/// whose negation overflows. So a model writes `Int`s from there up; the
+/// 1,024 lowest are refused while generating, never written wrong. A stated
+/// bound an `f64` would round is refused by name, so a range is never
+/// widened. `an_int_is_held_to_64_bits` pins both ends.
+fn whole_numbers_of_64_bits(schema: &mut Value) -> Result<(), String> {
+    let Value::Object(object) = schema else { return Ok(()) };
+    if let Some(format) = object.remove("format") {
+        if format != "int64" {
+            let format = format.as_str().map_or_else(|| format.to_string(), str::to_string);
+            return Err(format!("its answer holds an integer of the `{format}` format, which cannot be enforced exactly while generating"));
+        }
+    }
+    for bound in ["exclusiveMinimum", "exclusiveMaximum"] {
+        if object.contains_key(bound) {
+            return Err(format!("its answer holds an integer with an `{bound}`, which cannot be enforced exactly while generating"));
+        }
+    }
+    for (bound, widest) in [("minimum", LOWEST_EXACT_BOUND), ("maximum", i64::MAX)] {
+        let value = match object.get(bound) {
+            None => widest,
+            Some(stated) => {
+                let stated = stated
+                    .as_i64()
+                    .ok_or_else(|| format!("its answer holds an integer whose `{bound}` is not a whole number of 64 bits"))?;
+                if stated as f64 as i64 != stated {
+                    return Err(format!("its answer holds an integer whose `{bound}` {stated} cannot be enforced exactly while generating"));
+                }
+                if bound == "minimum" { stated.max(LOWEST_EXACT_BOUND) } else { stated }
+            }
+        };
+        object.insert(bound.to_string(), json!(value));
+    }
+    Ok(())
+}
+
+/// The lowest `Int` llguidance can enforce: -(2^63 - 1024), the `f64` next
+/// above -2^63. Widening to `i64::MIN` is on the roadmap.
+const LOWEST_EXACT_BOUND: i64 = i64::MIN + 1024;
+
+/// Whether a schema's `type` is `integer`, alone or with `null`, as an
+/// `Option<Int>` writes it.
+fn names_integer(kind: Option<&Value>) -> bool {
+    match kind {
+        Some(Value::String(kind)) => kind == "integer",
+        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "integer"),
+        _ => false,
     }
 }
 
@@ -233,5 +292,29 @@ mod tests {
         assert!(reason.contains("`email`"), "a format Corvid does not read the same way is refused: {reason}");
         let instant = constraint(json!({"type": "string", "format": "date-time"}));
         assert!(instant.accepts(r#""2026-07-11T08:30:00Z""#) && !instant.accepts(r#""yesterday""#));
+        let narrower = json!({"type": "integer", "format": "int32"});
+        let reason = OutputConstraint::new(&narrower).unwrap_err();
+        assert!(reason.contains("`int32`"), "{reason}");
+    }
+
+    /// An `Int` is held to 64 bits by the grammar, so a model cannot write
+    /// a number Corvid would refuse to decode, alone or as an option.
+    #[test]
+    fn an_int_is_held_to_64_bits() {
+        for schema in [json!({"type": "integer", "format": "int64"}), json!({"type": ["integer", "null"], "format": "int64"})] {
+            let int = constraint(schema);
+            assert!(int.accepts("9223372036854775807") && int.accepts("0"));
+            assert!(!int.accepts("9223372036854775808"), "one past the largest is refused");
+            assert!(!int.accepts("-9223372036854775809"));
+            assert!(int.accepts("-9223372036854774784") && int.accepts("9223372036854775000"));
+            assert!(!int.accepts("-9223372036854774785"), "below what llguidance can say, refused, not written wrong");
+            assert!(!int.accepts("1.5"), "an Int is whole");
+        }
+        let stated = constraint(json!({"type": "integer", "minimum": 1, "maximum": 5}));
+        assert!(stated.accepts("5") && !stated.accepts("6") && !stated.accepts("0"), "a stated range is kept");
+        let rounded = json!({"type": "integer", "maximum": 9007199254740995_i64});
+        let reason = OutputConstraint::new(&rounded).unwrap_err();
+        assert!(reason.contains("9007199254740995"), "a bound an f64 would round is refused: {reason}");
+        assert!(constraint(json!({"type": ["integer", "null"], "format": "int64"})).accepts("null"));
     }
 }

@@ -4,6 +4,8 @@
 
 An `Int` is a checked 64-bit integer, but its published schema said only `type: integer`, so a reader could send a number Corvid refuses. Prompt reply schemas and OpenAPI also built that schema in two places. Both now call `corvid_public_json::schema::int()`, which says `format: int64`, the OpenAPI name for that range. This matters for generation constrained to declared types: the constraint now has a stated range to enforce.
 
+**The constraint holds an integer to 64 bits.** A random-weight model wrote integers of any length, which Corvid then refuses to decode. `OutputConstraint` now gives every integer the `Int` range, inside any narrower stated one, and refuses another integer format, exclusive bounds, and a stated bound an `f64` would round. llguidance 1.9 reads bounds, and integer `const` and `enum` values, as `f64` and negates the lower end, which overflows on `i64::MIN`; every spelling of the lowest values hit it. So the 1,024 lowest `Int`s are refused while generating, never written wrong, and the widening is filed at the front of the task's roadmap section. `an_int_is_held_to_64_bits` pins both ends.
+
 ### The constraint for generating a declared type (Generation constrained to declared types, G1)
 
 ### The shared-actions and compiler-questions tours play to the end
