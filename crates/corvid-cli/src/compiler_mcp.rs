@@ -117,14 +117,6 @@ fn tool_result(answer: Value, is_error: bool) -> Value {
     })
 }
 
-/// 1-based line and column (in characters) of a byte offset.
-fn line_column(source: &str, offset: usize) -> (usize, usize) {
-    let before = &source[..offset.min(source.len())];
-    let line = before.matches('\n').count() + 1;
-    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
-    (line, column)
-}
-
 fn check(project: &Project) -> Value {
     let source = match project.source() {
         Ok(source) => source,
@@ -142,7 +134,7 @@ fn check(project: &Project) -> Value {
                 Some((path, text)) => (path.display().to_string(), text.as_str()),
                 None => (project.entry.display().to_string(), source.as_str()),
             };
-            let (line, column) = line_column(text, diagnostic.span.start);
+            let (line, column) = corvid_ast::line_column(text, diagnostic.span.start);
             json!({
                 "code": diagnostic.code,
                 "severity": if diagnostic.code.starts_with('W') { "warning" } else { "error" },

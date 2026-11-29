@@ -43,6 +43,7 @@ pub mod callers;
 pub mod change_impact;
 pub mod declaration_text;
 pub mod program_requirements;
+pub mod run_error;
 mod table_schema;
 pub use table_schema::{declared_databases, table_schemas, DeclaredDatabase};
 pub use program_requirements::{program_requirements, NeededWhen, ProgramRequirements, RequiredVariable, VariableReader};

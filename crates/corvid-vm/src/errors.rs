@@ -13,11 +13,16 @@ use std::fmt;
 pub struct InterpError {
     pub kind: InterpErrorKind,
     pub span: Span,
+    /// The agent whose body the error arose in, set at the first agent
+    /// boundary it crosses. With the program's IR it names the file
+    /// `span` is in: an agent from an imported module has that module's
+    /// spans (`IrFile::agent_sources`).
+    pub agent: Option<String>,
 }
 
 impl InterpError {
     pub fn new(kind: InterpErrorKind, span: Span) -> Self {
-        Self { kind, span }
+        Self { kind, span, agent: None }
     }
 
     /// Whether this failure is the outside world's (see

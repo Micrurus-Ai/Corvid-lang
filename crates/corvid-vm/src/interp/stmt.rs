@@ -22,6 +22,11 @@ impl<'ir> Interpreter<'ir> {
         let flow = self.eval_block(&agent.body).await;
         self.cost_budget = saved_budget;
         self.cost_used = saved_used;
+        // The innermost agent an error arose in owns its span.
+        let flow = flow.map_err(|mut error| {
+            error.agent.get_or_insert_with(|| agent.name.clone());
+            error
+        });
         match flow? {
             Flow::Return(v) => Ok(v),
             Flow::Normal => Ok(Value::Nothing),

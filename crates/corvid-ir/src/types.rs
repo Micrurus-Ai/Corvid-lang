@@ -18,6 +18,11 @@ pub struct IrFile {
     pub types: Vec<IrType>,
     pub tools: Vec<IrTool>,
     pub prompts: Vec<IrPrompt>,
+    /// The file of each agent that came from an imported module, by
+    /// agent name; an agent of the root file is not listed. A span is an
+    /// offset into its agent's file, so this says which file a run
+    /// error's span is in.
+    pub agent_sources: std::collections::HashMap<String, std::path::PathBuf>,
     pub agents: Vec<IrAgent>,
     pub evals: Vec<IrEval>,
     pub tests: Vec<IrTest>,
