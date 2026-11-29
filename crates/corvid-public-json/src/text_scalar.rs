@@ -111,6 +111,16 @@ pub fn needs_a_string(ty: &Type, found: &J) -> String {
     }
 }
 
+/// The text `corvid_time::Duration::parse` reads: a sign, `PT`, then at
+/// least one of hours, minutes and seconds in that order, a fraction of up
+/// to nine digits on seconds only. ISO 8601's `duration` format also takes
+/// days, weeks, months and years, which a Duration refuses, so the schema
+/// states the narrower rule; a reader that checks it never sends what
+/// Corvid refuses. Written without lookahead, which not every pattern
+/// engine has.
+pub const DURATION_PATTERN: &str =
+    "^[+-]?PT([0-9]+H([0-9]+M)?([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+M([0-9]+(\\.[0-9]{1,9})?S)?|[0-9]+(\\.[0-9]{1,9})?S)$";
+
 /// The JSON Schema for a text-scalar type by name, as OpenAPI and
 /// prompt schemas publish it. `None` for any other name.
 pub fn json_schema_by_name(name: &str) -> Option<J> {
@@ -124,6 +134,7 @@ pub fn json_schema_by_name(name: &str) -> Option<J> {
         "Duration" => json!({
             "type": "string",
             "format": "duration",
+            "pattern": DURATION_PATTERN,
             "description": "an ISO 8601 duration of hours, minutes and seconds, such as PT1H30M",
         }),
         "Instant" => json!({ "type": "string", "format": "date-time" }),
@@ -196,5 +207,23 @@ mod tests {
     fn other_types_are_not_text_scalars() {
         assert_eq!(name(&Type::Float), None);
         assert_eq!(json_schema_by_name("Float"), None);
+    }
+}
+
+#[cfg(test)]
+mod duration_pattern_tests {
+    use super::DURATION_PATTERN;
+
+    /// The pattern and the parser agree: what one takes the other takes.
+    #[test]
+    fn the_duration_pattern_is_the_parsers_rule() {
+        let pattern = regex::Regex::new(DURATION_PATTERN).unwrap();
+        for text in [
+            "PT1H", "PT1H30M", "PT1H30M5S", "PT45M", "PT2.5S", "-PT1S", "+PT0S", "PT1H5S", "PT0.123456789S",
+            "PT", "P1D", "PT1.5M", "PT1S2M", "PT0.1234567890S", "1H", "PT-1S", "PTS", "pt1h",
+        ] {
+            let parsed = corvid_time::Duration::parse(text).is_ok();
+            assert_eq!(pattern.is_match(text), parsed, "{text}: the parser says {parsed}");
+        }
     }
 }
