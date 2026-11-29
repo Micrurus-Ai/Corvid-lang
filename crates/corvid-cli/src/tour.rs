@@ -36,15 +36,17 @@ pub fn render_tour_list() -> String {
     out
 }
 
+/// A topic as a newcomer reads it: what it is, where to read more, and
+/// what it does not do yet. Its roadmap and test paths stay in the catalog
+/// for the docs and the playground; they meant nothing to someone trying
+/// Corvid (first-hour audit, macOS stumble 14).
 pub fn render_topic_card(topic: &TourTopic) -> String {
     format!(
-        "Topic: {title}\nCategory: {category}\n\n{pitch}\n\nSpec: {spec}\nRoadmap: {roadmap}\nTest: {test}\nNon-scope: {non_scope}\n\n",
+        "{title} ({category})\n\n{pitch}\n\nLearn more: {spec}\nNot yet: {non_scope}\n\n",
         title = topic.title,
         category = topic.category,
         pitch = topic.pitch,
         spec = topic.spec,
-        roadmap = topic.roadmap,
-        test = topic.test,
         non_scope = topic.non_scope,
     )
 }

@@ -27,3 +27,15 @@ fn every_tour_topic_plays_to_the_end() {
         .collect();
     assert!(broken.is_empty(), "{} topic(s) stopped in the REPL:\n{}", broken.len(), broken.join("\n"));
 }
+
+/// A topic ends with what to try next, named from its own declarations,
+/// and its card leaves the catalog's internal paths out (first-hour audit,
+/// macOS stumble 14).
+#[test]
+fn a_topic_says_what_to_try_and_hides_internal_paths() {
+    let out = play("cost-budgets");
+    assert!(out.contains("Try `:inspect "), "{out}");
+    assert!(out.contains("`:cost "), "{out}");
+    assert!(!out.contains("Roadmap:") && !out.contains("\nTest: "), "{out}");
+    assert!(out.contains("Learn more: "), "{out}");
+}

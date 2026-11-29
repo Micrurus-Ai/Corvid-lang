@@ -180,8 +180,29 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         let result = source_import::import_all(&parsed);
         if let Some(names) = self.accept_decls(result.decls, output)? {
             writeln!(output, "loaded: {}", names.join(", "))?;
+            write!(output, "{}", self.what_to_try())?;
         }
         output.flush()
+    }
+
+    /// What a person can do next with a loaded demo, named from its own
+    /// declarations, so a tour does not end at a bare prompt (first-hour
+    /// audit, macOS stumble 14).
+    fn what_to_try(&self) -> String {
+        let agent = self.resolver.decls().iter().find_map(|decl| match decl {
+            Decl::Agent(agent) if agent.action.is_none() => Some(agent.name.name.clone()),
+            _ => None,
+        });
+        let first = self.resolver.decls().iter().find_map(|decl| corvid_resolve::decl_name(decl).map(str::to_string));
+        let mut ideas = Vec::new();
+        if let Some(name) = first.as_deref() {
+            ideas.push(format!("`:inspect {name}` to see a declaration"));
+        }
+        if let Some(agent) = agent.as_deref() {
+            ideas.push(format!("`:cost {agent}` for an agent's worst-case cost"));
+        }
+        ideas.push("or type an expression to run it".to_string());
+        format!("\nTry {}. `:help` lists every command; Ctrl-D leaves.\n", ideas.join(", "))
     }
 
     fn run_interactive(&mut self) -> io::Result<()> {
@@ -604,7 +625,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             let import = matches!(decl, Decl::Import(_));
             staged = staged.with_decl(key.as_deref(), import, text).0;
             if let (Some(name), false) = (key, import) {
-                names.push(name);
+                names.push(session_source::shown_name(&name).to_string());
             }
         }
         Ok(self.accept_session(staged, None, output)?.then_some(names))

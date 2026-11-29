@@ -116,7 +116,7 @@ impl SessionSource {
 }
 
 /// A session key as a person wrote the name: `effect search` is `search`.
-fn shown_name(key: &str) -> &str {
+pub(crate) fn shown_name(key: &str) -> &str {
     key.strip_prefix("effect ")
         .or_else(|| key.strip_prefix("model "))
         .unwrap_or(key)

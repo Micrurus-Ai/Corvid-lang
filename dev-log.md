@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### A tour topic says what to try next (first-hour audit, stumble 14)
+
+A tour topic ended at a bare `>>>`, and its card showed the catalog's internal "Roadmap:" and "Test:" paths. The card now shows the title, the pitch, "Learn more:" and "Not yet:". Loading ends with a "Try" line named from the topic's own declarations: `:inspect` a declaration, `:cost` an agent, or an expression. `:help` lists the rest.
+
+Found with it: `loaded:` listed an effect as `effect cheap_call`, the session's internal key. It now shows the name.
+
+**Proof:** `tour_plays.rs` checks the cost-budgets topic for the "Try" line and the hidden paths, and every topic still plays to the end.
+
+**Filed:** a written suggestion per topic.
+
 ### A run error shows its file, line and column (first-hour audit, stumble 16)
 
 `corvid run` printed a run error as `error: [392..448] prompt ...`: byte offsets a newcomer cannot use. A span does not say which file it is in, and an agent from an imported module has that module's spans, so simply mapping offsets into the root file would point at the wrong line.
