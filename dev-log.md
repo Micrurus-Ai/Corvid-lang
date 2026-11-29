@@ -2,6 +2,8 @@
 
 ### Shared actions on the live connection
 
+A page with a negotiated live connection can submit a checked form or call a generated action through its existing socket. Both paths use the HTTP action handler for current authority, body decoding, approval, execution, tracing and public reply formatting. A lost reply leaves an unknown outcome and cannot trigger a second write. Native and live forms also use the same public error text when an action returns a typed error. Two signed-in Edge sessions checked form and SDK calls, approval, CSRF, authorization and reconnect.
+
 ### Python on demand: `corvid` starts on stock Ubuntu
 
 Found by the B23 Linux run: the Linux release linked `libpython3.11`, so
@@ -178,8 +180,6 @@ all five.
   no-hidden-defaults rule forbids).
 - **Filed:** six example apps keep hand-written `deploy/` folders with
   the old variables.
-
-A page with a negotiated live connection can submit a checked form or call a generated action through its existing socket. Both paths use the HTTP action handler for current authority, body decoding, approval, execution, tracing and public reply formatting. A lost reply leaves an unknown outcome and cannot trigger a second write. Native and live forms also use the same public error text when an action returns a typed error. Two signed-in Edge sessions checked form and SDK calls, approval, CSRF, authorization and reconnect.
 
 ### 2026-11-28 ? Generated HTTP route calls
 
