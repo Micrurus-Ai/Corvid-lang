@@ -132,7 +132,6 @@ pub fn verify_ops_snapshot(
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
-    use rand_core::OsRng;
 
     fn sample_snapshot() -> OpsShowSnapshot {
         OpsShowSnapshot {
@@ -149,7 +148,7 @@ mod tests {
     }
 
     fn fresh_key() -> SigningKey {
-        SigningKey::generate(&mut OsRng)
+        corvid_crypto::new_ed25519_signing_key().expect("a signing key")
     }
 
     /// Slice 43P-LR (positive): sign → verify produces the

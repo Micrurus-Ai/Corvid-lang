@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### Advisory: curve25519-dalek (RUSTSEC-2026-0620)
+
+`cargo audit` failed on RUSTSEC-2026-0620, published 2026-11-29: a scalar multiplication bug in `curve25519-dalek`'s AVX-512 backend, fixed in 5.1.0. Corvid had it twice: 5.0.0 through `jsonwebtoken`, bumped to 5.1.0, and 4.1.3 through `ed25519-dalek` 2, which has no patched release. corvid-abi, corvid-cli, corvid-crypto, corvid-driver and corvid-runtime moved to `ed25519-dalek` 3 together, since they pass keys and signatures to each other. Coordinated with Desktop, who owns deploy signing.
+
+**Strengthened:** version 3 drops `SigningKey::generate(&mut OsRng)`, which seven places called, each tied to one `rand_core` version. Every key is now made by `corvid_crypto::new_ed25519_signing_key`, seeded from the one OS entropy source (`fill_random`), with its seed wiped once the key holds it.
+
+**Proof:** `cargo audit` clean; corvid-crypto, corvid-abi, the driver's library, JWT, `ops show`, `ship_image`, `deploy_manifests` and `build_server` tests pass.
+
 ### SDK generators refuse tensors by name
 
 The first step of "Tensors in the SDKs", taken at Desktop's request. Every SDK generator now refuses a contract that holds a tensor or a model's outputs record, before writing anything: `emit_ts_client`, `emit_react_frontend` and `emit_sdk` return `Result`, and `sdk_gen::refuse_unwritable` lists each place (a type's field, a route's response, an agent's input, a live view's rows) with its type. The CLI prints the list and writes nothing. Before this, a route or public agent with a tensor generated client code that did not compile in any of the four languages.

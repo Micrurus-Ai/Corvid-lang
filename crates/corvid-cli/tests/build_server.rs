@@ -696,9 +696,6 @@ fn mint_csrf_for_test(binding: &str, secret: &[u8]) -> String {
 ///     simulation) returns a non-zero exit.
 #[test]
 fn rendered_server_ops_show_signs_snapshot_and_cli_verifies_it() {
-    use ed25519_dalek::SigningKey;
-    use rand_core::OsRng;
-
     let dir = tempfile::tempdir().expect("tempdir");
     let src_dir = dir.path().join("src");
     std::fs::create_dir_all(&src_dir).expect("src dir");
@@ -723,7 +720,7 @@ fn rendered_server_ops_show_signs_snapshot_and_cli_verifies_it() {
         .join("server")
         .join(server_binary_name("hello"));
 
-    let signing_key = SigningKey::generate(&mut OsRng);
+    let signing_key = corvid_crypto::new_ed25519_signing_key().expect("a signing key");
     let signing_hex = hex::encode(signing_key.to_bytes());
     let pubkey_hex = hex::encode(signing_key.verifying_key().as_bytes());
 
@@ -830,7 +827,7 @@ fn rendered_server_ops_show_signs_snapshot_and_cli_verifies_it() {
 
     // 3. Verifying with the WRONG pubkey (MITM simulation) is
     // refused with a non-zero exit.
-    let attacker_key = SigningKey::generate(&mut OsRng);
+    let attacker_key = corvid_crypto::new_ed25519_signing_key().expect("a signing key");
     let wrong_pubkey_path = dir.path().join("attacker.pub");
     std::fs::write(
         &wrong_pubkey_path,

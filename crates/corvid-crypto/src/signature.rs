@@ -22,7 +22,7 @@
 //! nothing, so the answer is `false`, the same as for a forged
 //! signature: a program checking a signature branches on one question.
 
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 
 use crate::Bytes;
 
@@ -47,6 +47,16 @@ pub fn verify_ed25519(message: &Bytes, signature: &Bytes, public_key: &Bytes) ->
         return false;
     };
     verify_ed25519_signature(&public_key, message.as_slice(), &Signature::from_bytes(&signature))
+}
+
+/// A new Ed25519 signing key, its 32-byte seed drawn from the operating
+/// system's secure generator ([`crate::fill_random`]) and wiped once the
+/// key holds it. Every key Corvid makes, for releases, deploys and tests,
+/// comes from here, so none depends on a particular `rand` version.
+pub fn new_ed25519_signing_key() -> Result<SigningKey, String> {
+    let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+    crate::fill_random(seed.as_mut())?;
+    Ok(SigningKey::from_bytes(&seed))
 }
 
 /// Whether `signature` is a valid Ed25519 signature of `message` under

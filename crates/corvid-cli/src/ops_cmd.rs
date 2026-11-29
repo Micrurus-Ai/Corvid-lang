@@ -49,7 +49,6 @@ mod tests {
     use super::*;
     use corvid_runtime::ops_show::{sign_ops_snapshot, OpsShowSnapshot};
     use ed25519_dalek::SigningKey;
-    use rand_core::OsRng;
 
     fn snapshot() -> OpsShowSnapshot {
         OpsShowSnapshot {
@@ -83,7 +82,7 @@ mod tests {
     #[test]
     fn ops_show_verifies_envelope_signed_with_matching_key() {
         let dir = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = corvid_crypto::new_ed25519_signing_key().expect("a signing key");
         let envelope_path = write_envelope(dir.path(), &key);
         let pubkey_path = write_pubkey(dir.path(), &key);
         let code = run_ops_show(&envelope_path, &pubkey_path).unwrap();
@@ -98,8 +97,8 @@ mod tests {
     #[test]
     fn ops_show_refuses_envelope_signed_with_wrong_key() {
         let dir = tempfile::tempdir().unwrap();
-        let server_key = SigningKey::generate(&mut OsRng);
-        let attacker_key = SigningKey::generate(&mut OsRng);
+        let server_key = corvid_crypto::new_ed25519_signing_key().expect("a signing key");
+        let attacker_key = corvid_crypto::new_ed25519_signing_key().expect("a signing key");
         let envelope_path = write_envelope(dir.path(), &attacker_key);
         let pubkey_path = write_pubkey(dir.path(), &server_key);
         let err = run_ops_show(&envelope_path, &pubkey_path)
@@ -118,7 +117,7 @@ mod tests {
     #[test]
     fn ops_show_refuses_malformed_envelope_file() {
         let dir = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = corvid_crypto::new_ed25519_signing_key().expect("a signing key");
         let envelope_path = dir.path().join("ops.json");
         std::fs::write(&envelope_path, "not a dsse envelope").unwrap();
         let pubkey_path = write_pubkey(dir.path(), &key);
