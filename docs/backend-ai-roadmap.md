@@ -107,7 +107,7 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
         - [x] N4d-3 (2026-11-29). `Segment` in the application contract, public JSON and prompt schemas, with `Duration` as its ISO text, so a page, a route stream and an assistant see one shape.
         - [x] N4d-4 (2026-11-29). Docs, tour and the invention entry: "Transcripts That Cannot Give Orders", `corvid tour --topic speech-to-text`.
     - [ ] N5. Opt-in faster backends: ONNX Runtime and llama.cpp, chosen per model. [Design](proposals/native-model-inference.md#n5-in-detail-opt-in-faster-backends)
-      - [ ] N5a. `[models.backends]` in `corvid.toml` and its check; ONNX Runtime through `ort` (`load-dynamic`, a library path the deployer names, no download) on the CPU; the backend recorded in each `model_call`; refusals by name; a CI job running the ONNX tests on both backends.
+      - [x] N5a (2026-11-29). `[models.backends]` in `corvid.toml` and its check; ONNX Runtime through `ort` (`load-dynamic`, a library path the deployer names, no download) on the CPU; the backend recorded in each `model_call`; refusals by name; a CI job running the ONNX tests on both backends.
       - [ ] N5b. ONNX Runtime execution providers (CoreML, CUDA), named in `[models.onnxruntime] providers`.
       - [ ] N5c. llama.cpp for GGUF language models, with Corvid's tokenizer, chat template and constraint. Off in releases until the owner decides.
 11. **Generation constrained to declared types.** A local model can only produce a value of the declared type. [Proposal](proposals/constrained-generation.md)

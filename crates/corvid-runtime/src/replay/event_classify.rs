@@ -93,6 +93,7 @@ mod tests {
             format: "onnx".into(),
             sha256: "00".into(),
             inputs: Vec::new(),
+            backend: None,
         };
         let result = TraceEvent::ModelResult { ts_ms: 1, run_id: "r".into(), model: "m".into(), outputs: Vec::new(), latency_ms: 0 };
         for event in [call, result] {

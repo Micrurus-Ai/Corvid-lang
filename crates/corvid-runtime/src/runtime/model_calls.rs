@@ -30,6 +30,7 @@ impl Runtime {
                 format: identity.format.name().to_string(),
                 sha256: identity.sha256.clone(),
                 inputs: recorded_inputs.clone(),
+                backend: (file.backend() != corvid_models::ModelBackend::Builtin).then(|| file.backend().name().to_string()),
             });
         }
         let started = std::time::Instant::now();

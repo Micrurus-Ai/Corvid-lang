@@ -73,7 +73,7 @@ fn typecheck_with_sources(
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> DriverTypecheckOutcome {
     let (models, mut model_diagnostics) = if model_imports::has_model_imports(file) {
-        model_imports::load_model_imports(file, source_path)
+        model_imports::load_model_imports(file, source_path, config)
     } else {
         (ModelTable::default(), Vec::new())
     };

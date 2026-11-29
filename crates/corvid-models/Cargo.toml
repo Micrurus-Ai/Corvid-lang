@@ -17,6 +17,9 @@ tokenizer = ["dep:tokenizers"]
 gguf = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:minijinja", "dep:minijinja-contrib", "dep:llguidance", "dep:toktrie", "dep:toktrie_hf_tokenizers"]
 # Whisper speech-to-text through candle: a Hugging Face model folder.
 whisper = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:candle-nn", "dep:symphonia", "dep:rubato"]
+# ONNX models run by ONNX Runtime, for a model `corvid.toml` names under
+# `[models.backends]`; the signature is still read with tract.
+onnxruntime = ["onnx", "dep:ort"]
 # GGUF and Whisper models on the GPU through Metal. macOS only, so the macOS
 # release turns it on and no other build does.
 metal = ["gguf", "whisper", "candle-core/metal", "candle-transformers/metal", "candle-nn/metal"]
@@ -42,6 +45,10 @@ minijinja = { version = "3.1", optional = true }
 llguidance = { version = "1.9.1", default-features = false, optional = true }
 toktrie = { version = "1.9.1", optional = true }
 toktrie_hf_tokenizers = { version = "1.9.1", optional = true }
+# ONNX Runtime, opt in (Native model inference N5a): loaded at run time
+# from the library path the deployer names, so nothing is downloaded or
+# built from C++. A release candidate, pinned exactly.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17"], optional = true }
 # Python string methods (`.strip()`, `.startswith()`), which chat templates use.
 minijinja-contrib = { version = "3.1", features = ["pycompat"], optional = true }
 

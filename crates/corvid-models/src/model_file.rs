@@ -21,13 +21,49 @@ pub struct ModelFile {
     // model opens, so nothing reads it.
     #[cfg_attr(not(feature = "onnx"), allow(dead_code))]
     bytes: Arc<[u8]>,
+    /// The engine that runs it, `corvid.toml`'s `[models.backends]` choice.
+    engine: ModelBackend,
+    /// The ONNX Runtime library, for a model it runs.
+    #[cfg_attr(not(feature = "onnxruntime"), allow(dead_code))]
+    library: Option<std::path::PathBuf>,
     backend: OnceLock<Result<Backend, ModelError>>,
+}
+
+/// The engine that runs a model with tensors. `Builtin` is the pure-Rust
+/// backend every corvid with local models has (tract, for ONNX); another is
+/// used only when `corvid.toml` names it for the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelBackend {
+    Builtin,
+    OnnxRuntime,
+}
+
+impl ModelBackend {
+    /// The name `corvid.toml` and a trace use for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ModelBackend::Builtin => "tract",
+            ModelBackend::OnnxRuntime => "onnxruntime",
+        }
+    }
+
+    /// The backend `corvid.toml` names, or `None` for a name it does not
+    /// know. A GGUF import's `llama-cpp` comes with N5c.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "tract" => Some(ModelBackend::Builtin),
+            "onnxruntime" => Some(ModelBackend::OnnxRuntime),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]
 enum Backend {
     #[cfg(feature = "onnx")]
     Onnx(crate::onnx::OnnxModel),
+    #[cfg(feature = "onnxruntime")]
+    OnnxRuntime(crate::onnx_runtime::OrtModel),
 }
 
 impl ModelFile {
@@ -46,8 +82,39 @@ impl ModelFile {
             identity: ModelIdentity { path: named.to_string(), format, sha256: sha256_hex(bytes) },
             signature,
             bytes: Arc::from(bytes),
+            engine: ModelBackend::Builtin,
+            library: None,
             backend: OnceLock::new(),
         })
+    }
+
+    /// The model, run by ONNX Runtime loaded from `library`. A corvid built
+    /// without the `onnxruntime` feature refuses it by name, and never runs
+    /// the model another way.
+    pub fn on_onnx_runtime(mut self, library: &Path) -> Result<Self, ModelError> {
+        if !cfg!(feature = "onnxruntime") {
+            return Err(ModelError::BackendNotBuilt { path: self.identity.path.clone(), format: "ONNX Runtime", feature: "onnxruntime" });
+        }
+        self.engine = ModelBackend::OnnxRuntime;
+        self.library = Some(library.to_path_buf());
+        Ok(self)
+    }
+
+    /// Load what the engine needs before the program starts, so a library
+    /// that cannot be loaded stops the program before it runs, not at its
+    /// first prediction. Nothing to do for the built-in backend.
+    pub fn prepare_backend(&self) -> Result<(), ModelError> {
+        match (self.engine, &self.library) {
+            #[cfg(feature = "onnxruntime")]
+            (ModelBackend::OnnxRuntime, Some(library)) => crate::onnx_runtime::load_onnx_runtime(library)
+                .map_err(|reason| ModelError::RunFailed { path: self.identity.path.clone(), reason }),
+            _ => Ok(()),
+        }
+    }
+
+    /// The engine that runs the model.
+    pub fn backend(&self) -> ModelBackend {
+        self.engine
     }
 
     pub fn identity(&self) -> &ModelIdentity {
@@ -118,6 +185,10 @@ impl ModelFile {
             Ok(Backend::Onnx(model)) => model
                 .run(inputs)
                 .map_err(|reason| ModelError::RunFailed { path: self.identity.path.clone(), reason }),
+            #[cfg(feature = "onnxruntime")]
+            Ok(Backend::OnnxRuntime(model)) => model
+                .run(inputs)
+                .map_err(|reason| ModelError::RunFailed { path: self.identity.path.clone(), reason }),
             #[cfg(not(feature = "onnx"))]
             Ok(_) => unreachable!("no backend was built, so no model could be opened"),
         }
@@ -125,6 +196,13 @@ impl ModelFile {
 
     fn build(&self) -> Result<Backend, ModelError> {
         match self.identity.format {
+            #[cfg(feature = "onnxruntime")]
+            ModelFormat::Onnx if self.engine == ModelBackend::OnnxRuntime => {
+                self.prepare_backend()?;
+                crate::onnx_runtime::OrtModel::new(&self.bytes)
+                    .map(Backend::OnnxRuntime)
+                    .map_err(|reason| ModelError::RunFailed { path: self.identity.path.clone(), reason })
+            }
             #[cfg(feature = "onnx")]
             ModelFormat::Onnx => crate::onnx::OnnxModel::parse(&self.bytes)
                 .map(Backend::Onnx)

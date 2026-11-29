@@ -1,5 +1,16 @@
 # Corvid dev log
 
+### ONNX Runtime as an opt-in backend (Native model inference, N5a)
+
+`corvid.toml` now chooses the engine that runs each imported model: `[models.backends] scorer = "onnxruntime"`, with the library named under `[models.onnxruntime] library`.
+- **`corvid-models`:** `ModelFile::on_onnx_runtime(library)` and `prepare_backend()`; `onnx_runtime.rs` runs a session through `ort` 2.0.0-rc.15 (pinned) in `load-dynamic` mode, so no binary is downloaded and no C++ is built. One process loads one library, and a second path is refused by name. Every tensor element Corvid has converts both ways.
+- **Driver:** the choice is checked where model imports are opened. An unknown import name, an unknown backend, a backend for a non-ONNX model, a missing `library` or a missing file is `E0339`. The library path is relative to `corvid.toml`, as `[io] root` is, so `CorvidConfig` now remembers the file it was read from. `[models]` and `[models.onnxruntime]` refuse unknown keys, so `[models.backend]` cannot leave a model on a backend nobody chose.
+- **Runtime:** the VM loads each chosen engine before the program starts, except on replay, which reads every prediction from its trace. `model_call` gains an optional `backend`, written only for a non-built-in engine.
+
+**Found and fixed, in its own commit:** an unreadable `corvid.toml` was treated as no config at all, so `corvid check` passed and every setting in it, security and cost policies among them, silently stopped applying. Its loader's comment claimed otherwise. Every compile now reports `E0245` with the parser's message and line; all 19 `corvid.toml` files in the repository still parse.
+
+**Proof:** `onnx_runtime_backend.rs` runs the three test models on both backends with identical outputs, including `Int64` past 2^53, and refuses a second library. `model_backends.rs` covers each refusal, the misspelled table, the refusal without the feature, and, with the feature, a run on ONNX Runtime equal to tract's, the backend in the trace, and replay. Verified locally against ONNX Runtime 1.32.0 from Microsoft's PyPI wheel. A new CI job installs the same wheel, pinned, and runs both.
+
 ### The REPL compiles its session as a file (RF-1, RF-2; first-hour stumble 8)
 
 The REPL had a second pipeline beside the file one: each turn's declarations were parsed on their own and checked with the single-file checker. Imports could not resolve, so it refused them, and every turn's spans started at zero. Now the session is kept as source text, the accepted declarations in order with imports first. Each turn compiles the whole session through the driver at `repl_session.cor` in the working directory (`compile_program_at_path`, new, which `compile_to_ir_with_config_at_path` now calls). An expression or statement turn runs in a turn agent written into the same text, whose parameters carry earlier locals, each with its type written as source (`corvid_types::type_source`).

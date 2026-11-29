@@ -85,6 +85,7 @@ impl Runtime {
                 format: identity.format.name().to_string(),
                 sha256: identity.sha256.clone(),
                 inputs: recorded_input.clone(),
+                backend: None,
             });
         }
         let started = std::time::Instant::now();

@@ -71,6 +71,7 @@ impl Runtime {
                 format: identity.format.name().to_string(),
                 sha256: identity.sha256.clone(),
                 inputs: inputs.clone(),
+                backend: None,
             });
         }
         if let Some(replay) = self.replay_source()? {

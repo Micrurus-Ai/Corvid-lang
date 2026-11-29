@@ -1,0 +1,108 @@
+//! Native model inference N5a: `corvid.toml` chooses the engine that runs
+//! each imported model, by the name the program imports it as. A model with
+//! no entry runs on its pure-Rust backend. A choice Corvid cannot honor is
+//! refused when the program is checked, never replaced by another, and a
+//! misspelled table is an error, never ignored. With `--features
+//! onnxruntime` and `CORVID_ONNXRUNTIME_LIBRARY`, a model runs on ONNX
+//! Runtime, gives what tract gives, records its backend, and replays.
+#![cfg(feature = "local-models")]
+
+use corvid_driver::compile_to_ir_with_config_at_path;
+use corvid_models::testing::{linear_model, WORD_TOKENIZER};
+use corvid_types::CorvidConfig;
+use std::path::{Path, PathBuf};
+
+const MAIN: &str = "import model \"models/linear.onnx\" as scorer effects: local_inference\n\n\
+                    effect local_inference:\n    cost: $0.01\n\n\
+                    agent main() -> List<Float>:\n    return scorer(Tensor.float32([1.0, 1.0], [1, 2])).to_list()\n";
+
+fn project(main: &str, toml: &str) -> (tempfile::TempDir, PathBuf, Option<CorvidConfig>) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    std::fs::write(dir.path().join("models").join("linear.onnx"), linear_model()).unwrap();
+    std::fs::write(dir.path().join("models").join("tokenizer.json"), WORD_TOKENIZER).unwrap();
+    std::fs::write(dir.path().join("corvid.toml"), toml).unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, main).unwrap();
+    let config = CorvidConfig::load_from_path(&dir.path().join("corvid.toml")).ok().flatten();
+    (dir, path, config)
+}
+
+fn errors(main: &str, path: &Path, config: Option<&CorvidConfig>) -> Vec<String> {
+    match compile_to_ir_with_config_at_path(main, path, config) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics.into_iter().map(|d| format!("[{}] {}", d.code, d.message)).collect(),
+    }
+}
+
+#[test]
+fn a_choice_corvid_cannot_honor_is_refused_when_checked() {
+    let cases = [
+        ("[models.backends]\nscorer = \"onnxruntime\"\n", "needs the library to load"),
+        ("[models.backends]\nscorrer = \"tract\"\n", "imports no model by that name; it imports `scorer`"),
+        ("[models.backends]\nscorer = \"tensorrt\"\n", "names no backend"),
+        ("[models.backends]\nscorer = \"onnxruntime\"\n\n[models.onnxruntime]\nlibrary = \"lib/missing.dylib\"\n", "does not exist"),
+    ];
+    for (toml, expected) in cases {
+        let (_dir, path, config) = project(MAIN, toml);
+        let found = errors(MAIN, &path, config.as_ref());
+        assert!(found.iter().any(|e| e.starts_with("[E0339]") && e.contains(expected)), "{toml}: {found:#?}");
+    }
+
+    // An engine is chosen for ONNX models only.
+    let tokenizer = "import model \"models/tokenizer.json\" as tok\n\nagent main() -> Int:\n    return tok.count(\"a b\")\n";
+    let (_dir, path, config) = project(tokenizer, "[models.backends]\ntok = \"onnxruntime\"\n");
+    let found = errors(tokenizer, &path, config.as_ref());
+    assert!(found.iter().any(|e| e.contains("chooses an engine for an ONNX model")), "{found:#?}");
+
+    // No entry: the pure-Rust backend, with nothing to configure.
+    let (_dir, path, config) = project(MAIN, "[models]\n");
+    assert_eq!(errors(MAIN, &path, config.as_ref()), Vec::<String>::new());
+}
+
+#[test]
+fn a_misspelled_table_is_an_error_never_ignored() {
+    // `backend`, not `backends`: the whole file would otherwise be dropped.
+    let (_dir, path, _) = project(MAIN, "[models]\nbackend = { scorer = \"onnxruntime\" }\n");
+    let found = errors(MAIN, &path, None);
+    assert!(found.iter().any(|e| e.starts_with("[E0245]") && e.contains("backend")), "{found:#?}");
+}
+
+#[cfg(not(feature = "onnxruntime"))]
+#[test]
+fn a_corvid_without_onnx_runtime_refuses_the_choice_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("libonnxruntime.dylib");
+    std::fs::write(&library, b"not loaded").unwrap();
+    let toml = format!("[models.backends]\nscorer = \"onnxruntime\"\n\n[models.onnxruntime]\nlibrary = \"{}\"\n", library.display());
+    let (_dir, path, config) = project(MAIN, &toml);
+    let found = errors(MAIN, &path, config.as_ref());
+    assert!(found.iter().any(|e| e.starts_with("[E0339]") && e.contains("`onnxruntime`")), "{found:#?}");
+}
+
+#[cfg(feature = "onnxruntime")]
+#[tokio::test]
+async fn a_model_runs_on_onnx_runtime_records_its_backend_and_replays() {
+    use corvid_driver::run_ir_with_runtime;
+    use corvid_trace_schema::{read_events_from_path, TraceEvent};
+    let library = std::env::var("CORVID_ONNXRUNTIME_LIBRARY")
+        .expect("set CORVID_ONNXRUNTIME_LIBRARY to an ONNX Runtime library to test the onnxruntime backend");
+    let toml = format!("[models.backends]\nscorer = \"onnxruntime\"\n\n[models.onnxruntime]\nlibrary = \"{library}\"\n");
+    let (dir, path, config) = project(MAIN, &toml);
+    let ir = compile_to_ir_with_config_at_path(MAIN, &path, config.as_ref()).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+    let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+    assert_eq!(answer.to_string(), "[14.0, 26.0]", "what tract gives for the same input");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+    let events = read_events_from_path(&trace).unwrap();
+    let backend = events.iter().find_map(|event| match event {
+        TraceEvent::ModelCall { model, backend, .. } if model == "scorer" => Some(backend.clone()),
+        _ => None,
+    });
+    assert_eq!(backend, Some(Some("onnxruntime".to_string())), "the trace records the engine");
+
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    let replayed = run_ir_with_runtime(&ir, None, vec![], &replay).await.expect("replays");
+    assert_eq!(replayed.to_string(), answer.to_string());
+}

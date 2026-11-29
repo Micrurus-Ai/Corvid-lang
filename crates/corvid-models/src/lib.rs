@@ -19,6 +19,8 @@ mod loaded;
 mod model_file;
 #[cfg(feature = "onnx")]
 mod onnx;
+#[cfg(feature = "onnxruntime")]
+mod onnx_runtime;
 mod signature;
 mod tensor;
 mod tokenizer;
@@ -34,7 +36,9 @@ pub use gguf::{GenerationSettings, Generated, StopReason};
 pub use device::ComputeDevice;
 pub use identity::{sha256_hex, sha256_of_file, ModelIdentity};
 pub use loaded::LoadedModel;
-pub use model_file::ModelFile;
+pub use model_file::{ModelBackend, ModelFile};
+#[cfg(feature = "onnxruntime")]
+pub use onnx_runtime::load_onnx_runtime;
 pub use signature::{tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
 pub use tensor::{TensorData, TensorValue};
 pub use tokenizer::{TokenizerFile, TokenizerOperation};

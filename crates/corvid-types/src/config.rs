@@ -27,6 +27,10 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct CorvidConfig {
+    /// The `corvid.toml` this was read from, when it was read from one: a
+    /// relative path inside it is relative to that file's directory.
+    #[serde(skip)]
+    pub source: Option<PathBuf>,
     #[serde(rename = "effect-system")]
     pub effect_system: EffectSystemConfig,
     #[serde(rename = "package-policy")]
@@ -65,12 +69,30 @@ pub struct CorvidConfig {
     pub models: ModelsConfig,
 }
 
-/// B21: parsed `[models]` table.
+/// B21: parsed `[models]` table. An unknown key is an error, so a misspelled
+/// `[models.backends]` never leaves a model on a backend nobody chose.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ModelsConfig {
     /// `"recorded"` or `"live"`; read by [`ModelsConfig::source`].
     pub answers: Option<String>,
+    /// Native model inference N5: `[models.backends]`, the engine that runs
+    /// each imported model, by the name the program imports it as. A model
+    /// with no entry runs on its pure-Rust backend; no other is ever picked
+    /// for it.
+    pub backends: std::collections::BTreeMap<String, String>,
+    /// `[models.onnxruntime]`, for a model run by ONNX Runtime.
+    pub onnxruntime: OnnxRuntimeConfig,
+}
+
+/// `[models.onnxruntime]`: where ONNX Runtime is loaded from. Corvid
+/// searches no directories and downloads nothing.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct OnnxRuntimeConfig {
+    /// The library (`libonnxruntime.dylib`, `.so` or `onnxruntime.dll`),
+    /// absolute or relative to the directory of `corvid.toml`.
+    pub library: Option<std::path::PathBuf>,
 }
 
 /// Where a project's model answers come from.
@@ -312,7 +334,7 @@ impl CorvidConfig {
             }
         };
         toml::from_str::<Self>(&bytes)
-            .map(Some)
+            .map(|config| Some(CorvidConfig { source: Some(path.to_path_buf()), ..config }))
             .map_err(|e| DimensionConfigError::ParseError {
                 path: path.to_path_buf(),
                 message: e.to_string(),

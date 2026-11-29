@@ -79,3 +79,6 @@ local-models = ["corvid-driver/local-models"]
 # Local language models on the GPU through Metal. macOS only: the macOS
 # release builds with it, every other build leaves it off.
 metal = ["local-models", "corvid-driver/metal"]
+# ONNX Runtime for the models `corvid.toml` names under `[models.backends]`,
+# loaded from `[models.onnxruntime] library`. Off in releases for now.
+onnxruntime = ["local-models", "corvid-driver/onnxruntime"]
