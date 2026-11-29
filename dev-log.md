@@ -1,5 +1,18 @@
 # Corvid dev log
 
+### Reading a Whisper model folder (Native model inference, N4a)
+
+`corvid_models::WhisperModel` opens a Hugging Face Whisper folder behind the new `whisper` feature, which `local-models` turns on.
+- **Identity:** the SHA-256 of a manifest, one `<sha256>  <file>` line per file in name order, as `sha256sum` prints them. A change to the config, the tokenizer or the weights is a changed model.
+- **Checked at open, each refusal naming what is wrong:**
+  - the folder holds all three files;
+  - `config.json` says `"model_type": "whisper"` and 80 or 128 mel bins;
+  - the tokenizer has Whisper's control tokens;
+  - the safetensors header declares encoder and decoder tensors.
+  The weights themselves are not read.
+- **What it says:** whether the model is multilingual (OpenAI's vocabulary rule), and whether it has timestamp tokens.
+- **Mel filters:** computed in code with Slaney's mel scale and area normalization, as Whisper's preprocessing does. `whisper_reference.rs` is an ignored test fed the published `melfilters.bytes` files. They matched to 1.9e-9 (80 bins) and 3.7e-9 (128 bins), float rounding, so no table of numbers is shipped.
+
 ### GGUF models on the Mac's GPU (Native model inference, N3d)
 
 The `metal` feature, on `corvid-cli` down to `corvid-models`, builds candle with Metal, and a GGUF model then answers on the GPU. Cargo features cannot depend on the platform, and candle's Metal crates build only on Apple systems, so it is its own feature, which the macOS release turns on.

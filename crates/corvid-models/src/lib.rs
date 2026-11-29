@@ -18,6 +18,7 @@ mod onnx;
 mod signature;
 mod tensor;
 mod tokenizer;
+pub mod whisper;
 
 pub use error::ModelError;
 pub use gguf::{Architecture, GgufFile, LanguageModelInfo};
@@ -29,6 +30,7 @@ pub use model_file::ModelFile;
 pub use signature::{tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
 pub use tensor::{TensorData, TensorValue};
 pub use tokenizer::{TokenizerFile, TokenizerOperation};
+pub use whisper::{SpeechModelInfo, WhisperModel};
 
 /// The ONNX protobuf types, for building a model in a test without a file
 /// (the backend's own, so the two cannot disagree).

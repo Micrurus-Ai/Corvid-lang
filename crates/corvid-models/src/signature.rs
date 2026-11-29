@@ -13,12 +13,18 @@ pub enum ModelFormat {
     Tokenizer,
     /// A GGUF language model, which prompts route to.
     Gguf,
+    /// A Whisper speech-to-text model: a Hugging Face model folder.
+    Whisper,
 }
 
 impl ModelFormat {
     /// The format of the file at `path`, by its extension, or `None` when
     /// it is not a model file Corvid reads.
     pub fn of(path: &Path) -> Option<Self> {
+        // A folder is a Hugging Face model; Whisper is the one Corvid reads.
+        if path.is_dir() {
+            return Some(ModelFormat::Whisper);
+        }
         let name = path.file_name()?.to_str()?.to_ascii_lowercase();
         if name == "tokenizer.json" || name.ends_with(".tokenizer.json") {
             return Some(ModelFormat::Tokenizer);
@@ -35,6 +41,7 @@ impl ModelFormat {
             ModelFormat::Onnx => "onnx",
             ModelFormat::Tokenizer => "tokenizer",
             ModelFormat::Gguf => "gguf",
+            ModelFormat::Whisper => "whisper",
         }
     }
 
@@ -44,6 +51,7 @@ impl ModelFormat {
             ModelFormat::Onnx => "onnx",
             ModelFormat::Tokenizer => "tokenizer",
             ModelFormat::Gguf => "gguf",
+            ModelFormat::Whisper => "whisper",
         }
     }
 }

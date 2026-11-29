@@ -1259,6 +1259,7 @@ name = "corvid-models"
 version = "0.0.1"
 dependencies = [
  "candle-core",
+ "candle-nn",
  "candle-transformers",
  "corvid-hex",
  "minijinja",

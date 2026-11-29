@@ -6,9 +6,13 @@ mod gguf;
 #[cfg(feature = "onnx")]
 mod onnx;
 mod tokenizer;
+#[cfg(feature = "whisper")]
+mod whisper;
 
 #[cfg(feature = "gguf")]
 pub use gguf::{TinyGguf, CONTROL_TOKENS, TINY_CHAT_TEMPLATE};
 #[cfg(feature = "onnx")]
 pub use onnx::*;
 pub use tokenizer::WORD_TOKENIZER;
+#[cfg(feature = "whisper")]
+pub use whisper::TinyWhisper;

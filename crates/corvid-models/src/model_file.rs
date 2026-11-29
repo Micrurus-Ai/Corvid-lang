@@ -131,8 +131,8 @@ impl ModelFile {
                 .map_err(|reason| ModelError::Invalid { path: self.identity.path.clone(), reason }),
             #[cfg(not(feature = "onnx"))]
             ModelFormat::Onnx => unreachable!("an ONNX model cannot be opened without its backend"),
-            ModelFormat::Tokenizer | ModelFormat::Gguf => {
-                unreachable!("a tokenizer or a language model never opens as a model with tensors")
+            ModelFormat::Tokenizer | ModelFormat::Gguf | ModelFormat::Whisper => {
+                unreachable!("a tokenizer, a language model or a speech model never opens as a model with tensors")
             }
         }
     }
@@ -154,6 +154,10 @@ fn read_signature(named: &str, format: ModelFormat, bytes: &[u8]) -> Result<Mode
         ModelFormat::Tokenizer => Err(ModelError::WrongKind {
             path: named.to_string(),
             reason: "a tokenizer turns text into token ids; it is opened as a tokenizer, not called with tensors".to_string(),
+        }),
+        ModelFormat::Whisper => Err(ModelError::WrongKind {
+            path: named.to_string(),
+            reason: "a Whisper model turns speech into text; it is opened as a speech model, not called with tensors".to_string(),
         }),
         ModelFormat::Gguf => Err(ModelError::WrongKind {
             path: named.to_string(),
