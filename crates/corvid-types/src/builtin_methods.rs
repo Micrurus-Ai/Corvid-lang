@@ -265,6 +265,9 @@ pub enum BuiltinMethodKind {
     /// credentials C2): the person's provider token kept at sign-in. Not
     /// pure: it reads runtime state, so the runtime records each read.
     CallerToken,
+    /// `__browser_fields(initial: T) -> Map<String, List<String>>`: the
+    /// compiler's own call for a component's declared browser state, never
+    /// written in a program, so the function reference leaves it out.
     BrowserFields,
 
     // ----- HTTP-boundary uploads (slice 52c-2) --------------------
@@ -365,7 +368,8 @@ pub enum BuiltinMethodKind {
     /// String` with a literal replacement: a template whose `$1` and
     /// `${name}` references the checker validated.
     StringReplaceRegex,
-    /// The same call with a replacement computed at run time, which is
+    /// `String.replace_regex(pattern: String, replacement: String) ->
+    /// String` with a replacement computed at run time, which is
     /// inserted exactly as written. The IR lowerer selects this kind
     /// through [`refine_builtin_method_kind`]; the table never returns
     /// it.
@@ -520,16 +524,19 @@ pub enum BuiltinMethodKind {
     /// and its siblings (B51): the element is named, so a `Float` narrowed
     /// to `Float32` is written, never inferred.
     TensorFromFloat32,
+    /// `Tensor.float64(values: List<Float>, shape) -> Tensor<Float64, ...>`.
     TensorFromFloat64,
+    /// `Tensor.int64(values: List<Int>, shape) -> Tensor<Int64, ...>`.
     TensorFromInt64,
-    /// `Tensor.int32(values: List<Int>, shape)`: a value beyond `Int32` is
+    /// `Tensor.int32(values: List<Int>, shape) -> Tensor<Int32, ...>`: a value beyond `Int32` is
     /// refused, never wrapped.
     TensorFromInt32,
+    /// `Tensor.bool(values: List<Bool>, shape) -> Tensor<Bool, ...>`.
     TensorFromBool,
     /// `tensor.shape() -> List<Int>`.
     TensorShape,
-    /// `tensor.to_list()`: the elements in order, as `Float`, `Int` or
-    /// `Bool`.
+    /// `tensor.to_list() -> List<Float | Int | Bool>`: the elements in
+    /// order, as the element type's Corvid type.
     TensorToList,
     /// `Bytes.sha256() -> Bytes` — the 32-byte digest.
     BytesSha256,
