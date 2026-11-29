@@ -114,3 +114,24 @@ fn a_model_names_only_its_outputs_type_and_only_with_several() {
     let found = errors(&main, &path);
     assert!(found.iter().any(|e| e.starts_with("[E0243]") && e.contains("one output") && e.contains("Tensor<Float32, [batch, 2]>")), "{found:#?}");
 }
+
+/// The contract declares `pair.Outputs` with its tensor fields, and names
+/// it in full where an agent returns it; every SDK generator refuses it by
+/// name, since none can declare a dotted name or a tensor yet.
+#[test]
+fn the_contract_declares_the_record_and_the_sdks_refuse_it_by_name() {
+    let main = format!("{HEADER}public agent detect(x: Tensor<Float32, [1, 2]>) -> pair.Outputs:\n    return pair(x)\n");
+    let (_dir, path) = project(&main, &two_output_model("doubled", "negated"));
+    let contract = corvid_driver::compile_to_application_contract_with_config(&main, path.to_str().unwrap(), "test", None)
+        .unwrap_or_else(|d| panic!("{d:#?}"));
+    let outputs = contract.types.iter().find(|ty| ty.name == "pair.Outputs").expect("the contract declares pair.Outputs");
+    let fields: Vec<(&str, &str)> = outputs.fields.iter().map(|f| (f.name.as_str(), f.type_name.as_str())).collect();
+    assert_eq!(fields, [("doubled", "Tensor<Float32, [batch, 2]>"), ("negated", "Tensor<Float32, [batch, 2]>")]);
+    let detect = contract.agents.iter().find(|agent| agent.name == "detect").expect("the public agent");
+    assert_eq!(detect.output_type, "pair.Outputs");
+    assert_eq!(detect.inputs[0].type_name, "Tensor<Float32, [1, 2]>");
+
+    let refusal = corvid_abi::ts_client::emit_ts_client(&contract).unwrap_err().to_string();
+    assert!(refusal.contains("the result of agent `detect`: `pair.Outputs` names a model's outputs record"), "{refusal}");
+    assert!(refusal.contains("input `x` of agent `detect`: `Tensor<Float32, [1, 2]>` holds a tensor"), "{refusal}");
+}

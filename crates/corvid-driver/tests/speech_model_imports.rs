@@ -175,7 +175,7 @@ async fn the_contract_and_public_json_describe_a_segment() {
     assert_eq!(fields, [("start", "Duration"), ("end", "Duration"), ("text", "Tainted<String>")]);
     assert!(contract.agents.iter().any(|agent| agent.name == "notes"), "the public agent");
 
-    let typescript: String = corvid_abi::ts_client::emit_ts_client(&contract).into_iter().map(|file| file.contents).collect();
+    let typescript: String = corvid_abi::ts_client::emit_ts_client(&contract).expect("the contract can be written").into_iter().map(|file| file.contents).collect();
     assert!(typescript.contains("Segment"), "the client names Segment");
     let openapi = corvid_abi::openapi::emit_openapi(&contract).to_string();
     assert!(openapi.contains("\"Segment\""), "the OpenAPI document describes Segment");

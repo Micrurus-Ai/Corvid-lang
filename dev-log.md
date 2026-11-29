@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### SDK generators refuse tensors by name
+
+The first step of "Tensors in the SDKs", taken at Desktop's request. Every SDK generator now refuses a contract that holds a tensor or a model's outputs record, before writing anything: `emit_ts_client`, `emit_react_frontend` and `emit_sdk` return `Result`, and `sdk_gen::refuse_unwritable` lists each place (a type's field, a route's response, an agent's input, a live view's rows) with its type. The CLI prints the list and writes nothing. Before this, a route or public agent with a tensor generated client code that did not compile in any of the four languages.
+
+The check enumerates the contract's typed positions instead of walking its JSON, so a media type such as `application/vnd.api+json` is never mistaken for a dotted name.
+
+**Found and fixed (its own commit):** the contract wrote a tensor's type as the parser's debug form (`Tensor { element: Ident { ... } }`), because its type-name writer fell back to `{:?}` for any type it did not list. It now writes tensors and function types through `TypeRef::source_text`, the one writer of a written type, and its match lists every kind of type, so a new one cannot fall through again. It also names a model's outputs record in full (`detector.Outputs`) where a field or result uses it, instead of the bare `Outputs` it wrote for every qualified name.
+
+**Proof in CI:** `sdk_refusals.rs` (every generator gives one refusal naming each place; a contract without tensors is written as before), `the_contract_declares_the_record_and_the_sdks_refuse_it_by_name`, and `a_tensor_is_named_as_source_writes_it`.
+
 ### Releases include ONNX Runtime (owner decision, 2026-11-29)
 
 The owner chose option B. Every release builds with `corvid-cli/onnxruntime` beside `local-models` (and `metal` on macOS). It costs nothing in size or build time: `ort` is built with no default features and `load-dynamic`, so it downloads and links nothing, and it opens only the library a project names under `[models.onnxruntime] library`.

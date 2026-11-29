@@ -58,7 +58,7 @@ fn models() -> String {
         &registry,
         &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
     );
-    emit_sdk(&contract, SdkLanguage::Python).remove(0).contents
+    emit_sdk(&contract, SdkLanguage::Python).unwrap().remove(0).contents
 }
 
 const SCRIPT: &str = r#"

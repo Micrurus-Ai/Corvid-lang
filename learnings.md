@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`corvid contract ts-client` and the other SDK commands now refuse a program whose public surface holds a tensor, saying where, instead of writing client code that does not compile. Return the values a client needs, such as `tensor.to_list()`, until SDKs gain a tensor type.
+
 A model with several outputs can now be called: `found = detector(image)` returns `detector.Outputs`, with a field per output (`found.boxes`, `found.scores`), typed from the file. A tensor's `to_json()` and `T.from_json` now work too. See [calling a model](docs/reference/local-models.md#calling-a-model).
 
 A prompt routed to a local model may now return a typed stream, `-> Stream<Review>`. It is answered as a hosted model answers one: a single `Review`, held to its shape while it is written. See [local language models](docs/reference/local-models.md#answering-prompts-with-a-local-language-model).

@@ -15,11 +15,11 @@ use crate::app_contract::{ApplicationContract, ContractAction, ContractCallable}
 use crate::ts_client::{emit_ts_client, GeneratedFile};
 
 /// Generate the React starter project files for a contract.
-pub fn emit_react_frontend(contract: &ApplicationContract) -> Vec<GeneratedFile> {
+pub fn emit_react_frontend(contract: &ApplicationContract) -> Result<Vec<GeneratedFile>, crate::sdk_gen::SdkRefusal> {
     let mut files = Vec::new();
 
     // The generated typed client goes under src/corvid/.
-    for gf in emit_ts_client(contract) {
+    for gf in emit_ts_client(contract)? {
         files.push(GeneratedFile {
             filename: format!("src/corvid/{}", gf.filename),
             contents: gf.contents,
@@ -39,7 +39,7 @@ pub fn emit_react_frontend(contract: &ApplicationContract) -> Vec<GeneratedFile>
     files.push(GeneratedFile { filename: "src/App.tsx".into(), contents: app_tsx(contract) });
     files.push(GeneratedFile { filename: "README.md".into(), contents: README.into() });
 
-    files
+    Ok(files)
 }
 
 fn app_tsx(contract: &ApplicationContract) -> String {
@@ -271,7 +271,7 @@ action watch(topic: String) -> Stream<String> requires authenticated:
 public agent helper(x: Int) -> Int:
     return x
 ",
-        ));
+        )).unwrap();
         let names: Vec<&str> = files.iter().map(|f| f.filename.as_str()).collect();
         for required in [
             "package.json",
@@ -316,7 +316,7 @@ public agent helper(x: Int) -> Int:
             "action score(n: Int) -> Int requires anyone:
     return n
 ",
-        ));
+        )).unwrap();
         let app = &files.iter().find(|f| f.filename == "src/App.tsx").unwrap().contents;
         assert!(app.contains("api.score(Number(v.n))"));
     }

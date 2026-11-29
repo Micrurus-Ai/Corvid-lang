@@ -15,6 +15,9 @@ use crate::app_contract::ApplicationContract;
 use crate::ts_client::GeneratedFile;
 
 mod type_name;
+
+mod unwritable;
+pub use unwritable::{refuse_unwritable, SdkRefusal};
 pub(crate) use type_name::TypeName;
 
 mod swift;
@@ -56,10 +59,12 @@ impl SdkLanguage {
     }
 }
 
-/// Generate the SDK files for a contract in the chosen language.
-pub fn emit_sdk(contract: &ApplicationContract, lang: SdkLanguage) -> Vec<GeneratedFile> {
-    match lang {
-        SdkLanguage::TypeScript => crate::ts_client::emit_ts_client(contract),
+/// Generate the SDK files for a contract in the chosen language, or
+/// refuse, naming each type no SDK writes yet.
+pub fn emit_sdk(contract: &ApplicationContract, lang: SdkLanguage) -> Result<Vec<GeneratedFile>, SdkRefusal> {
+    refuse_unwritable(contract)?;
+    Ok(match lang {
+        SdkLanguage::TypeScript => return crate::ts_client::emit_ts_client(contract),
         SdkLanguage::Swift => vec![GeneratedFile {
             filename: "Models.swift".to_string(),
             contents: emit_swift(contract),
@@ -72,7 +77,7 @@ pub fn emit_sdk(contract: &ApplicationContract, lang: SdkLanguage) -> Vec<Genera
             filename: "models.py".to_string(),
             contents: emit_python(contract),
         }],
-    }
+    })
 }
 
 const NOTE_SCAFFOLD: &str =
@@ -159,14 +164,14 @@ public agent latest(n: Int) -> Order:
         assert_eq!(schema["required"], serde_json::json!(["orderId", "created-at"]));
         assert_eq!(schema["properties"]["orderId"]["x-corvid-field"], "order_id");
 
-        let ts = emit_sdk(&c, SdkLanguage::TypeScript).into_iter().find(|f| f.filename == "types.ts").unwrap().contents;
+        let ts = emit_sdk(&c, SdkLanguage::TypeScript).unwrap().into_iter().find(|f| f.filename == "types.ts").unwrap().contents;
         assert!(ts.contains("  orderId: number;") && ts.contains("  \"created-at\": string;"), "{ts}");
 
-        let swift = &emit_sdk(&c, SdkLanguage::Swift)[0].contents;
+        let swift = &emit_sdk(&c, SdkLanguage::Swift).unwrap()[0].contents;
         assert!(swift.contains("public var order_id: Int") && swift.contains("case order_id = \"orderId\""), "{swift}");
-        let kotlin = &emit_sdk(&c, SdkLanguage::Kotlin)[0].contents;
+        let kotlin = &emit_sdk(&c, SdkLanguage::Kotlin).unwrap()[0].contents;
         assert!(kotlin.contains("put(\"orderId\"") && kotlin.contains("obj[\"created-at\"]"), "{kotlin}");
-        let python = &emit_sdk(&c, SdkLanguage::Python)[0].contents;
+        let python = &emit_sdk(&c, SdkLanguage::Python).unwrap()[0].contents;
         assert!(python.contains("(\"order_id\", \"orderId\", ") && python.contains("    order_id: int"), "{python}");
     }
 
@@ -190,11 +195,11 @@ public agent full() -> BoardError:
     #[test]
     fn emit_sdk_dispatches_by_language() {
         let c = contract_for(SRC);
-        assert_eq!(emit_sdk(&c, SdkLanguage::Swift)[0].filename, "Models.swift");
-        assert_eq!(emit_sdk(&c, SdkLanguage::Kotlin)[0].filename, "Models.kt");
-        assert_eq!(emit_sdk(&c, SdkLanguage::Python)[0].filename, "models.py");
+        assert_eq!(emit_sdk(&c, SdkLanguage::Swift).unwrap()[0].filename, "Models.swift");
+        assert_eq!(emit_sdk(&c, SdkLanguage::Kotlin).unwrap()[0].filename, "Models.kt");
+        assert_eq!(emit_sdk(&c, SdkLanguage::Python).unwrap()[0].filename, "models.py");
         // TypeScript reuses the 51l generator (types.ts + api.ts).
-        let ts = emit_sdk(&c, SdkLanguage::TypeScript);
+        let ts = emit_sdk(&c, SdkLanguage::TypeScript).unwrap();
         assert!(ts.iter().any(|f| f.filename == "types.ts"));
         assert!(ts.iter().any(|f| f.filename == "api.ts"));
     }
