@@ -351,3 +351,18 @@ Questions:
 2. Any concern with `with batch` answers arriving hours later through a durable agent, for progress display?
 
 Building waits for an answer or one working day (from 2026-11-30).
+
+## 15. Tensors in the generated clients
+
+[Proposal](sdk-tensors.md), 2026-11-29, Mac session, taken at Desktop's request. No Corvid grammar changes; it changes what `types.ts` declares.
+
+What the frontend would see:
+- `Tensor<Float32, [batch, 8]>` becomes `{ element: "Float32"; shape: [number, 8]; data: number[] }`. `Int64` data is `string[]`, exact text.
+- A model's outputs record keeps its Corvid name through a namespace: `export namespace detector { export interface Outputs { ... } }`, written `detector.Outputs`.
+- Until this ships, `corvid contract ts-client` refuses a contract with a tensor by name (on main since 3c5073cf).
+
+Questions:
+1. Is the tuple `shape` (`[number, 8]`) useful to you, or would you rather have `number[]`?
+2. Is a TypeScript `namespace` acceptable in `types.ts` for `detector.Outputs`, or does your build forbid namespaces (for example with `isolatedModules`)?
+
+Building the TypeScript form waits for an answer or one working day (from 2026-11-30).
