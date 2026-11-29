@@ -211,13 +211,48 @@ Steps:
 
 Not in N4: translation (`<|translate|>`), word-level timestamps, and live microphone input (B37 placement). Each is a later step.
 
+## N5 in detail: opt-in faster backends
+
+The pure-Rust backends stay the default and the only ones a release builds without being asked. A faster backend is chosen per model, by name, in `corvid.toml`, and a program never runs on one it did not name.
+
+```toml
+# corvid.toml
+[models.backends]
+scorer = "onnxruntime"      # an ONNX import, run by ONNX Runtime
+local_chat = "llama-cpp"    # a GGUF import, run by llama.cpp
+
+[models.onnxruntime]
+library = "/opt/onnxruntime/lib/libonnxruntime.dylib"
+```
+
+- **Chosen in `corvid.toml`, not in source.** Which engine runs a model is a property of the machine (CoreML on a Mac, CUDA on a GPU server, the CPU in CI), not of the program, so the same source runs on each. An import with no entry runs on its pure-Rust backend (`tract` for ONNX, `candle` for GGUF). The entry's key is the name the program imports the model as; a key that names no model import, or a backend the format has none of, is a check error naming the imports and the backends.
+- **Refused by name, never degraded.** A backend this `corvid` was built without (`--features onnxruntime`, `--features llama-cpp`), or a library that cannot be loaded, refuses to start the program and says which. It never falls back to the pure-Rust backend.
+- **Loading a native library is explicit.** ONNX Runtime is loaded at run time from `[models.onnxruntime] library`, the path the author or deployer chose; Corvid searches no directories and downloads nothing, at build time or at run time. Omitting `library` while a model names `onnxruntime` refuses to start. (`ort`'s `load-dynamic` mode: no C++ build and no download.) A library older than the ONNX Runtime API Corvid needs is refused with both versions.
+- **llama.cpp builds C++.** The `llama-cpp` feature compiles llama.cpp with CMake, so it needs a C++ toolchain, and it is off in releases until the owner decides otherwise. Corvid keeps its own GGUF tokenizer and chat template: the prompt is tokenized by Corvid and the token ids are handed to llama.cpp, so token counts, the constraint's token trie and the context check are the same on both backends.
+- **The same everywhere else.** The signature still comes from the file when the program is checked; the hash pin, effects, budgets, traces and replay are unchanged. A `model_call` records the backend that ran it, because two engines can round differently; replay serves the recorded answer whichever backend recorded it.
+
+Across the tiers:
+- **Backend:** a model the pure-Rust backends run slowly, or an operator `tract` lacks, runs on ONNX Runtime or llama.cpp without changing the program.
+- **Frontend:** nothing changes; a page sees the same typed results.
+- **AI:** an assistant's declared action that calls a model behaves the same on every backend, with the backend visible in the trace.
+
+Simpler alternatives considered:
+- **A `backend:` clause on the import.** Shorter to find, but it ties the source to one machine's engine, and it would be grammar both sides parse for a deployment choice.
+- **Picking the fastest backend built in.** Fewer lines of config, but a program's numbers would change with how Corvid was built, silently. Refused under "no hidden defaults".
+- **Downloading ONNX Runtime at build time** (`ort`'s default). Simplest to set up, but every build would fetch a binary from the network. The library is installed by the deployer and named instead.
+
+Steps:
+- N5a: `[models.backends]` and its check, ONNX Runtime through `ort` with `load-dynamic` on the CPU, the backend in the trace, and the refusals. A CI job installs ONNX Runtime from its official release and runs the ONNX tests on both backends, which must agree within each output's tolerance.
+- N5b: ONNX Runtime execution providers (CoreML, CUDA), named in `[models.onnxruntime] providers`.
+- N5c: llama.cpp for GGUF language models, with Corvid's tokenizer, chat template and constraint.
+
 ## Slices
 
 - [x] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
 - [x] N2. Tokenizers: `import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [n]>`, `tok.decode(...)` and `tok.count(text)`, so token counts are known before a call.
 - [x] N3. GGUF language models through candle, as a model prompts route to, with the context length from the file. Metal on macOS.
 - [x] N4. Whisper speech-to-text through candle, as a typed stream of segments, with transcripts untrusted (`Tainted`) by default.
-- [ ] N5. Opt-in faster backends: `onnxruntime` and `llama-cpp` features, chosen per model in `corvid.toml`.
+- [ ] N5. Opt-in faster backends: `onnxruntime` and `llama-cpp` features, chosen per model in `corvid.toml`. [Design](#n5-in-detail-opt-in-faster-backends)
 
 ## Not in scope
 
