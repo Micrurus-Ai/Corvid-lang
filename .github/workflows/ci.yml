@@ -146,7 +146,18 @@ jobs:
                   -ex "disassemble \$pc, +32" \
                   "${EXEC_PATH:-target/debug/corvid}" "$core" 2>&1 | head -400 || true
               echo ""
+              # A job log needs a signed-in account to read, while an
+              # annotation is public, so the crashing frames also go into
+              # one: whoever reads the run sees where it crashed.
+              FRAMES=$(gdb --batch -ex "set pagination off" -ex "bt 24" \
+                  "${EXEC_PATH:-target/debug/corvid}" "$core" 2>/dev/null \
+                | grep -E '^#' | cut -c1-180 | head -24)
+              printf '::error title=Crash: %s::%s\n' "$(basename "$core" | tr ':' '_')" \
+                "$(printf '%s\n' "$FRAMES" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')"
             done
+            # Which Python the run loaded, for a crash inside it.
+            printf '::notice title=Python::%s\n' \
+              "$(python3 -c 'import sys,sysconfig as s;print(sys.executable, sys.version.split()[0], s.get_config_var("LIBDIR"), s.get_config_var("LDLIBRARY"))' 2>&1 | head -1)"
             if [ "$CORE_FOUND" -eq 0 ]; then
               echo "[no core files generated]"
               echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null)"
