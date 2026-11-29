@@ -175,7 +175,10 @@ jobs:
           CORVID_BUILD_SHA: ${{ needs.prepare.outputs.short_sha }}
           CORVID_BUILD_DATE: ${{ needs.prepare.outputs.commit_date }}
           CORVID_RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-cli -p corvid-lsp -p corvid-python --features corvid-cli/local-models
+        # Metal (GGUF models on the GPU) only on macOS: candle's Metal crates
+        # build only on Apple systems, and a Mac without a GPU answers on
+        # the CPU, so CI runners are safe.
+        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-cli -p corvid-lsp -p corvid-python --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-cli/local-models,corvid-cli/metal' || 'corvid-cli/local-models' }}
 
       # The generated container runs on Debian 12. Link its release binary
       # against the same glibc and Python ABI on both Linux architectures.
