@@ -1597,6 +1597,12 @@ pub enum IrCallKind {
         name: String,
         operation: corvid_models::TokenizerOperation,
     },
+    /// `listen.transcribe(audio)` on an imported speech model (Native
+    /// model inference N4d): `name` is the import's alias. It answers a
+    /// `Stream<Segment>`, traced and replayed as a streamed model call.
+    Transcribe {
+        name: String,
+    },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,
 }

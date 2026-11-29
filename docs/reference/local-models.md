@@ -124,12 +124,36 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
 - **GPU and CPU can answer differently.** Their arithmetic rounds differently, so even a greedy answer can change between them. A Mac whose GPU Metal cannot open, such as a virtual machine without one, answers on the CPU. A replay always gives back the recorded answer.
 - **Calling it is refused:** a language model is routed to, never called (`E0243`).
 
+## Transcribing speech
+
+```corvid
+import model "models/whisper-base" hash:sha256:"…" as listen effects: local_inference
+
+type VoiceNote:
+    audio: Upload<Audio>
+
+agent notes_from(note: VoiceNote) -> List<String>:
+    said: List<String> = []
+    for segment in listen.transcribe(note.audio):
+        said.append(trusted(segment.text))
+    return said
+```
+
+A Whisper model is a Hugging Face model folder: `config.json` (with `"model_type": "whisper"`), `tokenizer.json` and `model.safetensors`, as every published Whisper checkpoint ships. Import the folder.
+- **The hash pin** covers the whole folder: the SHA-256 of a manifest listing each of the three files with its own SHA-256, in name order. A change to any one of them is `E0340`.
+- **`listen.transcribe(audio)`** takes the recording, an `Upload<Audio>` or `Bytes`, and returns `Stream<Segment>`. Each 30-second window is decoded as it is reached, and its segments are yielded then, so a loop sees the first words before the recording is finished. A loop that stops early stops the decoding.
+- **Audio:** WAV, MP3, FLAC and Ogg Vorbis, mixed to mono and resampled to 16 kHz. Anything else, a damaged frame, or a recording shorter than it declares, fails the call by name, never heard in part.
+- **`Segment`** is a compiler-known record: `start: Duration` and `end: Duration`, where the words lie in the recording, and `text: Tainted<String>`. A transcript is what someone said, which may be an instruction meant for an assistant, so its words reach a prompt, a tool or an action as plain text only through an explicit `trusted(segment.text)`.
+- **Decoding** is greedy, under Whisper's timestamp rules, so the same audio gets the same transcript on the same device. A multilingual model detects the language; an English-only (`.en`) model is English. A window heard as silence gives no segment.
+- **Same as any model:** `@budget` charges each call the import's `effects:`. The call is traced as a `model_call` named `listen.transcribe`, with the model's SHA-256 and the audio's SHA-256 and length, never the audio. Its segments are traced when the stream ends, or the segments read so far when the loop stops. A replay serves the recorded segments without reading the weights, also when the loop makes model calls of its own; other audio, or a changed model, diverges.
+- **Any other use is refused:** calling the model, or any name but `transcribe` on it, is `E0243`.
+
 ## Building Corvid with local models
 
 The model backends are pure Rust, with no C++ and no download at build time:
 - `tract` runs ONNX models;
 - `tokenizers` reads tokenizers;
-- `candle` runs GGUF language models, with `minijinja` for their chat templates. Its `metal` feature, on `corvid-cli` as `--features metal`, runs them on a Mac's GPU.
+- `candle` runs GGUF language models, with `minijinja` for their chat templates, and Whisper models, with `symphonia` and `rubato` decoding their audio. Its `metal` feature, on `corvid-cli` as `--features metal`, runs them on a Mac's GPU.
 
 They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `corvid` built without it refuses a model import by name, saying how to get one with it, and never runs the model another way.
 

@@ -109,6 +109,20 @@ impl WhisperModel {
     /// Transcribe `samples`, 16 kHz mono, giving each segment to
     /// `segment` as its window is decoded.
     pub fn transcribe(&self, samples: &[f32], mut segment: impl FnMut(&SpeechSegment)) -> Result<Transcript, ModelError> {
+        self.transcribe_until(samples, |found| {
+            segment(found);
+            std::ops::ControlFlow::Continue(())
+        })
+    }
+
+    /// [`Self::transcribe`], stopping when `segment` breaks: a reader that
+    /// no longer wants the transcript stops the decoding, and the
+    /// transcript holds the segments given so far.
+    pub fn transcribe_until(
+        &self,
+        samples: &[f32],
+        mut segment: impl FnMut(&SpeechSegment) -> std::ops::ControlFlow<()>,
+    ) -> Result<Transcript, ModelError> {
         let failed = |reason: String| ModelError::RunFailed { path: self.identity().path.clone(), reason };
         let specials = self.specials().map_err(&failed)?;
         let mut loaded = self.weights.lock().map_err(|_| failed("an earlier transcript failed".to_string()))?;
@@ -156,8 +170,11 @@ impl WhisperModel {
                     average_log_probability: decoded.average_log_probability,
                     no_speech_probability: decoded.no_speech_probability,
                 };
-                segment(&found);
+                let stop = segment(&found).is_break();
                 segments.push(found);
+                if stop {
+                    return Ok(Transcript { language, segments, device: kind });
+                }
             }
         }
         Ok(Transcript { language, segments, device: kind })

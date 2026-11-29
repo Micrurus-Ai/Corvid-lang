@@ -1,14 +1,15 @@
-//! The model files a program imports, on the interpreter (B51): finding
-//! the file the driver opened for an import, and running a tokenizer's
-//! `encode`, `decode` and `count` through the runtime, which traces each
-//! one and serves it on replay.
+//! The model files a program imports, on the interpreter (Native model
+//! inference): finding the file the driver opened for an import, running a
+//! tokenizer's `encode`, `decode` and `count`, and a speech model's
+//! `transcribe`, through the runtime, which traces each one and serves it
+//! on replay.
 
 use super::{ExprFlow, Interpreter};
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::Value;
 use corvid_ast::Span;
 use corvid_models::{LoadedModel, TokenizerOperation};
-use corvid_runtime::{TokenizerInput, TokenizerOutput};
+use corvid_runtime::{AudioInput, TokenizerInput, TokenizerOutput, TranscriptSegment};
 use std::sync::Arc;
 
 impl<'ir> Interpreter<'ir> {
@@ -59,4 +60,54 @@ impl<'ir> Interpreter<'ir> {
             TokenizerOutput::Count(count) => Value::Int(count),
         }))
     }
+
+    /// `listen.transcribe(audio)`: a stream of `Segment`s, each yielded as
+    /// its window is decoded. The audio is an `Upload` or `Bytes`.
+    pub(super) async fn call_transcribe(&self, name: &str, args: &[Value], span: Span) -> Result<ExprFlow, InterpError> {
+        let dispatch = |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
+        let LoadedModel::Speech(file) = self.opened_model(name, span)? else {
+            return Err(dispatch(format!("`{name}` is not a speech model")));
+        };
+        let audio = match args {
+            [Value::Bytes(bytes)] => AudioInput { sha256: corvid_crypto::sha256(bytes).to_hex(), bytes: Arc::from(bytes.as_slice()) },
+            [Value::Struct(upload)] => {
+                let bytes = crate::upload::upload_content(upload).map_err(dispatch)?;
+                AudioInput { sha256: crate::upload::upload_sha256_hex(upload), bytes: Arc::from(bytes.as_slice()) }
+            }
+            _ => return Err(dispatch(format!("`{name}.transcribe` takes the recording, an `Upload<Audio>` or `Bytes`"))),
+        };
+        let mut segments = self
+            .runtime
+            .transcribe(name, file, audio)
+            .await
+            .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
+        let (sender, stream) = crate::value::StreamValue::channel(super::effect_compose::default_stream_backpressure());
+        stream.spawn_producer(async move {
+            while let Some(item) = futures::StreamExt::next(&mut segments).await {
+                let next = item
+                    .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))
+                    .and_then(|segment| segment_value(&segment).map_err(|message| InterpError::new(InterpErrorKind::DispatchFailed(message), span)));
+                let stop = next.is_err();
+                if !sender.send(next).await || stop {
+                    break;
+                }
+            }
+        });
+        Ok(ExprFlow::Value(Value::Stream(stream)))
+    }
+}
+
+/// A transcript segment as the compiler-known `Segment` record, its fields
+/// in the order `corvid_types::segment_fields` lists them.
+fn segment_value(segment: &TranscriptSegment) -> Result<Value, String> {
+    let at = |ms: u64| {
+        i64::try_from(ms)
+            .ok()
+            .and_then(|ms| corvid_time::Duration::of(ms, corvid_time::TimeUnit::Milliseconds).ok())
+            .map(Value::Duration)
+            .ok_or_else(|| format!("a segment's time {ms} ms is out of range"))
+    };
+    let values = [at(segment.start_ms)?, at(segment.end_ms)?, Value::String(Arc::from(segment.text.as_str()))];
+    let fields = corvid_types::segment_fields().into_iter().map(|(name, _)| name.to_string()).zip(values);
+    Ok(Value::Struct(crate::value::StructValue::new(corvid_types::SEGMENT_TYPE_ID, "Segment", fields)))
 }

@@ -151,6 +151,11 @@ pub fn emit_type_description(
         Type::RegexMatch => TypeDescription::Struct {
             name: "RegexMatch".to_string(),
         },
+        // A transcript's segment, named by its compiler-known name like
+        // `JsonError`; the contract's projections describe its fields.
+        Type::Segment => TypeDescription::Struct {
+            name: "Segment".to_string(),
+        },
         // B06 — `Decimal` has no C ABI form: native code holds it as
         // its exact text internally, and extern-c boundaries refuse it.
         // Named opaque, like `RegexMatch`, so signed manifests stay

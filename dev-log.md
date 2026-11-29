@@ -1,5 +1,18 @@
 # Corvid dev log
 
+### Transcribing speech in a program (Native model inference, N4d-1 and N4d-2)
+
+`import model "models/whisper-base" as listen` now imports a Whisper folder as a speech model, and `listen.transcribe(audio)` streams its transcript.
+- **Types.** `Segment` is a compiler-known record (`start: Duration`, `end: Duration`, `text: Tainted<String>`), listed once in `corvid_types::segment_fields`, which the checker, the prompt schema and the VM all read; its runtime id is reserved beside the others. `transcribe` takes an `Upload` or `Bytes` and is typed `Stream<Segment>`; any other use of a speech model is `E0243`. Native and WebAssembly code refuse it by name, as they do every model call.
+- **Running.** Lowered to `IrCallKind::Transcribe`. The runtime decodes and transcribes on a blocking thread and hands each segment over as its window is decoded. `WhisperModel::transcribe_until` lets the reader stop the decoding: a loop that stops reading stops the model.
+- **Trace and replay.** One `model_call` named `listen.transcribe` when the stream opens, with the audio's SHA-256 and length, never the audio; one `model_result` with every segment delivered when it ends, as `complete`, `error` or `cancelled`, as streamed connector calls are recorded.
+
+**Found and fixed:** a stream's result is recorded when the stream ends, after whatever the loop reading it did, but replay read a call's result as the very next event. A loop that called a model per segment would have diverged. The replay cursor now has `take_ahead`, which reads a later event without moving and steps over it when it is reached, and the transcript's replay uses it. `a_loop_that_calls_a_model_per_segment_replays` pins it.
+
+**Filed:** whether streamed connector calls and streamed prompts have the same gap (a test per kind, then `take_ahead` where needed), and replaying an entry agent that returns a stream, which ends the replay before the stream is read. The N4 proposal also said `collect` turns a stream into a list; Corvid has no `collect`, so it now says a loop that appends each makes one.
+
+**Proof:** `speech_model_imports.rs` with a random-weight Whisper folder written in the test (seed 5 hears words in a short tone). The streamed segments equal what the same folder transcribes from the same decoded audio. The trace holds the audio's hash and length and every segment. A replay gives the same segments without reading the weights, other audio diverges, and a loop that asks a local GGUF model about each segment replays. A `String` argument is `E0242`, calling the model or another name `E0243`, and the text cannot be returned as `String` without `trusted`.
+
 ### Malformed output cannot happen, in public (Generation constrained to declared types, G4)
 
 The invention ships with its proof: a README row, an invention catalog entry and a proof-matrix row in `docs/reference/inventions.md`, each naming the tests that back the claim, and `corvid tour --topic constrained-generation`. The tour compiles without a model file, as every tour topic does, so it declares the type and the prompt and says how to route it to a `.gguf` file. The local models entries no longer list typed answers as refused; typed streams are. The task is done; its open items are typed streams, the lowest `Int` values and the vendored llguidance.

@@ -232,6 +232,15 @@ impl<'a> Checker<'a> {
                 "a `Secret` has no JSON form, because its text must never leave the program",
                 "keep the secret out of the encoded value and pass it straight to the tool that needs it",
             )),
+            // A transcript's segment crosses JSON with `start` and `end` as
+            // their exact duration text; its words stay `Tainted`.
+            Type::Segment => match direction {
+                Direction::Encode => Ok(true),
+                Direction::Decode => Err(NoForm::new(
+                    "a `Segment` is produced by a speech model's `transcribe`, not read from JSON",
+                    "decode the fields into a record you declare",
+                )),
+            },
             Type::RegexMatch => Err(NoForm::new(
                 "a `RegexMatch` describes a position in one text and has no JSON form",
                 "copy the fields you need into a record you declare",

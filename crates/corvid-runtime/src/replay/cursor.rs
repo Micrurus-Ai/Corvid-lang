@@ -5,11 +5,29 @@ use corvid_trace_schema::TraceEvent;
 #[derive(Debug, Clone)]
 pub(crate) struct TraceCursor {
     next: usize,
+    /// Events further on, already read by [`Self::take_ahead`]: a
+    /// stream's result, recorded when the stream ended, after whatever
+    /// the program did with its items. The cursor steps over them.
+    taken: std::collections::BTreeSet<usize>,
 }
 
 impl TraceCursor {
     pub(crate) fn new(next: usize) -> Self {
-        Self { next }
+        Self { next, taken: Default::default() }
+    }
+
+    /// The first event from the cursor on, not yet read, for which
+    /// `predicate` holds, read without moving the cursor. A streamed
+    /// call's result is recorded when its stream ends, so the events of
+    /// the loop that read it come between the call and its result; the
+    /// replayed stream needs its items when it opens.
+    pub(crate) fn take_ahead<F>(&mut self, events: &[TraceEvent], predicate: F) -> Option<TraceEvent>
+    where
+        F: Fn(&TraceEvent) -> bool,
+    {
+        let index = (self.next..events.len()).find(|index| !self.taken.contains(index) && predicate(&events[*index]))?;
+        self.taken.insert(index);
+        Some(events[index].clone())
     }
 
     pub(crate) fn current_step(&self) -> usize {
@@ -104,7 +122,7 @@ impl TraceCursor {
 
     fn skip_dispatch_metadata(&mut self, events: &[TraceEvent]) {
         while let Some(event) = events.get(self.next) {
-            if is_dispatch_metadata(event) {
+            if is_dispatch_metadata(event) || self.taken.contains(&self.next) {
                 self.next += 1;
             } else {
                 break;

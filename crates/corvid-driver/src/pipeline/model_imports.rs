@@ -8,7 +8,7 @@
 
 use crate::diagnostic::Diagnostic;
 use corvid_ast::{Decl, File, ImportSource};
-use corvid_models::{GgufFile, ModelError, ModelFile, ModelFormat, TokenizerFile};
+use corvid_models::{GgufFile, ModelError, ModelFile, ModelFormat, TokenizerFile, WhisperModel};
 use corvid_types::{LoadedModel, ModelTable};
 use std::path::Path;
 use std::sync::Arc;
@@ -43,6 +43,9 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path) -> (ModelTable
                 TokenizerFile::open(&path, &import.module).map(|tokenizer| LoadedModel::Tokenizer(Arc::new(tokenizer)))
             }
             Some(ModelFormat::Gguf) => GgufFile::open(&path, &import.module).map(|model| LoadedModel::Language(Arc::new(model))),
+            Some(ModelFormat::Whisper) => {
+                WhisperModel::open(&path, &import.module).map(|model| LoadedModel::Speech(Arc::new(model)))
+            }
             _ => ModelFile::open(&path, &import.module).map(|model| LoadedModel::Tensors(Arc::new(model))),
         };
         let loaded = match opened {

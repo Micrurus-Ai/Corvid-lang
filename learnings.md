@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Transcribe speech inside your program: import a Whisper model folder (`import model "models/whisper-base" as listen`), then `for segment in listen.transcribe(note.audio):` reads each `Segment` (`start`, `end`, `text`) as its 30-second window is decoded. WAV, MP3, FLAC and Ogg Vorbis are read. The words are untrusted until you write `trusted(segment.text)`. Each transcript is traced by the audio's hash and replayed without the model. See [transcribing speech](docs/reference/local-models.md#transcribing-speech).
+
 A prompt routed to a local model can now return a type: `prompt judge(text: String) -> Review:` with `route: _ -> local_chat` answers a `Review`. The model is held to the type's JSON shape while it writes, token by token, so the answer always parses and fits, with no repair attempt. A type whose shape cannot be held exactly is refused when you check the program. Records print their fields in declared order now, every run. See [local language models](docs/reference/local-models.md#answering-prompts-with-a-local-language-model).
 
 Ask the compiler who uses something: `corvid mcp serve` now answers `callers_of(name)` with every use of an action, agent, prompt, tool or function across screens, routes, agents, tests and imported modules. Each answer names how it is used (a call, a form, a button, assistant exposure), where, and on which line.

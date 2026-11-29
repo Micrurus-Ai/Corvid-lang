@@ -196,6 +196,7 @@ fn type_to_type_ref(ty: &Type, symbols: &SymbolTable) -> TypeRef {
         Type::JsonBuilder => named_type("JsonBuilder", span),
         Type::JsonError => named_type("JsonError", span),
         Type::RegexMatch => named_type("RegexMatch", span),
+        Type::Segment => named_type("Segment", span),
         Type::RouteParams(_) if Type::actor() == *ty => named_type("Caller", span),
         Type::Tensor { element, shape } => TypeRef::Tensor {
             element: Ident::new(element.name(), span),

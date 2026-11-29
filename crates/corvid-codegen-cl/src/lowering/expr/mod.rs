@@ -854,7 +854,7 @@ pub(super) fn lower_expr(
             )
         }
         IrExprKind::Call { kind, callee_name, args } => match kind {
-            IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } => {
+            IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
             IrCallKind::ClosureLocal { local_id, signature } if crate::native_callback_type(signature) => {

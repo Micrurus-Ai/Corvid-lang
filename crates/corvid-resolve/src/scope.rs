@@ -156,6 +156,10 @@ pub enum BuiltIn {
     /// `find_all_regex` return. Nameable so helper agents can take a
     /// match as a parameter; only the regex methods construct one.
     RegexMatch,
+    /// `Segment`, the compiler-known record a speech model's
+    /// `transcribe` streams (Native model inference N4d). Nameable so a
+    /// helper agent can take one; only `transcribe` constructs one.
+    Segment,
     /// B01 — `JsonError`, the compiler-known record `T.from_json`
     /// returns on failure. Nameable so a helper agent can take the error
     /// and a signature can return `Result<T, JsonError>`; only
@@ -287,6 +291,7 @@ impl SymbolTable {
         self.builtins.insert("Taken".into(), BuiltIn::Taken);
         // B03 — see the `BuiltIn::RegexMatch` docstring.
         self.builtins.insert("RegexMatch".into(), BuiltIn::RegexMatch);
+        self.builtins.insert("Segment".into(), BuiltIn::Segment);
         // B01 — see the `BuiltIn::JsonError` docstring.
         self.builtins.insert("JsonError".into(), BuiltIn::JsonError);
         self.builtins.insert("Caller".into(), BuiltIn::Caller);

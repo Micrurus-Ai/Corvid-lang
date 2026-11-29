@@ -28,6 +28,19 @@ impl<'a> Checker<'a> {
                 ));
                 return Type::Unknown;
             }
+            LoadedModel::Speech(_) => {
+                for arg in args {
+                    let _ = self.check_expr(arg);
+                }
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::ModelNotCallable {
+                        model: model.to_string(),
+                        reason: format!("a speech model is used through `{model}.transcribe(audio)`"),
+                    },
+                    span,
+                ));
+                return Type::Unknown;
+            }
             LoadedModel::Tokenizer(_) => {
                 for arg in args {
                     let _ = self.check_expr(arg);
@@ -152,6 +165,7 @@ impl<'a> Checker<'a> {
                     format!("a language model has no `{}`; it answers prompts routed to it, as `route: _ -> {model}`", member.name),
                 );
             }
+            LoadedModel::Speech(_) => return self.check_transcribe(model, member, &arg_types, span),
             LoadedModel::Tokenizer(_) => {}
         }
         let Some(operation) = corvid_models::TokenizerOperation::named(&member.name) else {
@@ -211,6 +225,44 @@ impl<'a> Checker<'a> {
         tokenizer_result(operation)
     }
 
+    /// `listen.transcribe(audio)` on an imported speech model (Native model
+    /// inference N4d): the audio is an `Upload<Audio>` or `Bytes`, and the
+    /// transcript streams as `Segment`s, one as each window is decoded.
+    fn check_transcribe(&mut self, model: &str, member: &corvid_ast::Ident, arg_types: &[(Type, Span)], span: Span) -> Type {
+        if member.name != "transcribe" {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ModelNotCallable {
+                    model: model.to_string(),
+                    reason: format!("a speech model has no `{}`; it has `transcribe(audio)`", member.name),
+                },
+                span,
+            ));
+            return Type::Unknown;
+        }
+        let transcript = Type::Stream(Box::new(Type::Segment));
+        let [(given, arg_span)] = arg_types else {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ArityMismatch { callee: format!("{model}.transcribe"), expected: 1, got: arg_types.len() },
+                span,
+            ));
+            return transcript;
+        };
+        let fits = matches!(given, Type::Unknown) || given.is_assignable_to(&Type::Bytes) || is_audio_upload(given);
+        if !fits {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ModelCallMismatch {
+                    model: model.to_string(),
+                    problem: format!(
+                        "`transcribe` takes the recording, an `Upload<Audio>` or `Bytes`, but was given `{}`",
+                        given.display_name()
+                    ),
+                },
+                *arg_span,
+            ));
+        }
+        transcript
+    }
+
     /// `Tensor.float32(values, [1, 8])`: the values are a list of the
     /// element's Corvid type, and the shape a list whose integer literals
     /// are fixed sizes; any other size is open, checked when the call runs.
@@ -267,4 +319,12 @@ fn tokenizer_result(operation: corvid_models::TokenizerOperation) -> Type {
         corvid_models::TokenizerOperation::Decode => Type::String,
         corvid_models::TokenizerOperation::Count => Type::Int,
     }
+}
+
+/// An `Upload` whose format is audio. Corvid's upload format tags are
+/// names only the contract reads, so every `Upload` reaches the checker
+/// as one type; the audio is decoded by its content when it runs, and a
+/// file that is not audio Corvid reads is refused then, by name.
+fn is_audio_upload(ty: &Type) -> bool {
+    matches!(ty, Type::Upload(_))
 }
