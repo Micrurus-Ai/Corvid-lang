@@ -173,7 +173,7 @@ fn every_reference_app_produces_a_complete_deploy_package() {
         );
 
         // Every artifact the packager promises (see
-        // `crates/corvid-cli/src/deploy_cmd.rs::run_package`).
+        // `crates/corvid-cli/src/deploy_cmd/package.rs::run_package`).
         let required: &[&str] = &[
             "Dockerfile",
             "oci-labels.json",

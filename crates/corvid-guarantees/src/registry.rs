@@ -2114,10 +2114,10 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              deploy.",
         out_of_scope_reason: "",
         positive_test_refs: &[
-            "crates/corvid-cli/src/deploy_cmd.rs::deploy_attestation_binds_to_cdylib_digest_when_provided",
+            "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_attestation_binds_to_cdylib_digest_when_provided",
         ],
         adversarial_test_refs: &[
-            "crates/corvid-cli/src/deploy_cmd.rs::deploy_attestation_marks_chain_incomplete_without_cdylib",
+            "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_attestation_marks_chain_incomplete_without_cdylib",
         ],
     },
     Guarantee {
@@ -2137,11 +2137,11 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              lands when 43V wires `cargo metadata` into the SBOM.",
         out_of_scope_reason: "",
         positive_test_refs: &[
-            "crates/corvid-cli/src/deploy_cmd.rs::deploy_sbom_is_structurally_valid_spdx_2_3",
-            "crates/corvid-cli/src/deploy_cmd.rs::deploy_sbom_names_app_source_and_corvid_runtime",
+            "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_is_structurally_valid_spdx_2_3",
+            "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_names_app_source_and_corvid_runtime",
         ],
         adversarial_test_refs: &[
-            "crates/corvid-cli/src/deploy_cmd.rs::deploy_sbom_names_app_source_and_corvid_runtime",
+            "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_names_app_source_and_corvid_runtime",
         ],
     },
     Guarantee {

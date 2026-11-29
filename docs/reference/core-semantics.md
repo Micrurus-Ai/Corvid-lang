@@ -1335,11 +1335,11 @@ Building the same `corvid deploy package` input twice on the same host with two 
 
 **Positive tests:**
 
-- `crates/corvid-cli/src/deploy_cmd.rs::deploy_attestation_binds_to_cdylib_digest_when_provided`
+- `crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_attestation_binds_to_cdylib_digest_when_provided`
 
 **Adversarial tests:**
 
-- `crates/corvid-cli/src/deploy_cmd.rs::deploy_attestation_marks_chain_incomplete_without_cdylib`
+- `crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_attestation_marks_chain_incomplete_without_cdylib`
 
 #### `deploy.sbom_completeness`
 - **class**: runtime_checked
@@ -1349,12 +1349,12 @@ Building the same `corvid deploy package` input twice on the same host with two 
 
 **Positive tests:**
 
-- `crates/corvid-cli/src/deploy_cmd.rs::deploy_sbom_is_structurally_valid_spdx_2_3`
-- `crates/corvid-cli/src/deploy_cmd.rs::deploy_sbom_names_app_source_and_corvid_runtime`
+- `crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_is_structurally_valid_spdx_2_3`
+- `crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_names_app_source_and_corvid_runtime`
 
 **Adversarial tests:**
 
-- `crates/corvid-cli/src/deploy_cmd.rs::deploy_sbom_names_app_source_and_corvid_runtime`
+- `crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_names_app_source_and_corvid_runtime`
 
 ### Release channels
 

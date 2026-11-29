@@ -137,5 +137,5 @@ The callback receives a borrowed UTF-8 JSON array of arguments and its byte leng
 |---|---|---|---|
 | ABI descriptor + attestation embedded in cdylib | `abi_descriptor.canonical_json_embedded` + `abi_attestation.dsse_envelope_embedded` | Static / RuntimeChecked | `crates/corvid-abi/` |
 | Bilateral verifier reconstructs the descriptor | `abi_attestation.bilateral_verifier_reproduces` | RuntimeChecked | `crates/corvid-abi-verify/` |
-| Deploy package binds to the cdylib's bytes | `deploy.attestation_chain` (43O) | RuntimeChecked | `crates/corvid-cli/src/deploy_cmd.rs` |
+| Deploy package binds to the cdylib's bytes | `deploy.attestation_chain` (43O) | RuntimeChecked | `crates/corvid-cli/src/deploy_cmd/package.rs` |
 | Upgrade refuses claim regressions | `upgrade.claim_regression_check` (43Q) | RuntimeChecked | `crates/corvid-cli/src/upgrade_cmd.rs` |
