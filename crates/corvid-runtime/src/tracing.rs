@@ -410,10 +410,24 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Generate a run id from the current wall clock. Good enough for v0.5 —
-/// uniqueness inside a single process. UUIDs arrive when we need them.
+/// A new run's id, unique among the runs of every process: the start
+/// time in milliseconds, so ids sort by start, then this process's count
+/// of runs and a random tag. A trace is written to a file named by its
+/// run's id, so two runs that started in the same millisecond, two
+/// requests to `corvid serve` or two programs writing one traces folder,
+/// must never share one. With `CORVID_DETERMINISTIC_SEED` set the tag is
+/// left out, so a deterministic run's ids are the same every time.
 pub fn fresh_run_id() -> String {
-    format!("run-{}", now_ms())
+    static RUNS: AtomicU64 = AtomicU64::new(0);
+    let count = RUNS.fetch_add(1, Ordering::Relaxed);
+    let started = now_ms();
+    if deterministic_seed().is_some() {
+        return format!("run-{started}-{count}");
+    }
+    let mut tag = [0u8; 4];
+    // Without entropy the count still keeps this process's runs apart.
+    let _ = corvid_crypto::fill_random(&mut tag);
+    format!("run-{started}-{count}-{}", corvid_hex::encode(&tag))
 }
 
 pub fn deterministic_seed() -> Option<u64> {
@@ -429,6 +443,20 @@ pub fn deterministic_seed() -> Option<u64> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Runs started in the same millisecond, here thousands of them from
+    /// several threads, each get an id of their own, so no trace file is
+    /// written by two runs.
+    #[test]
+    fn runs_started_together_get_different_ids() {
+        let ids: Vec<String> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..4).map(|_| scope.spawn(|| (0..2_000).map(|_| fresh_run_id()).collect::<Vec<_>>())).collect();
+            workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect()
+        });
+        let distinct: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(distinct.len(), ids.len());
+        assert!(ids.iter().all(|id| id.starts_with("run-")), "{:?}", &ids[..3]);
+    }
 
     /// A secret embedded in a recorded request URL, or quoted in its
     /// error detail, is redacted within the text.

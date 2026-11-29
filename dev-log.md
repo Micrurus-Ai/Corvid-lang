@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Run ids never repeat
+
+`serve_request_traces` failed on main: two requests to `corvid serve` got the same run id. A run's id was `run-<milliseconds>`, and each run's trace is written to a file named by it, so two runs that started in the same millisecond, two requests or two programs writing one traces folder, shared one trace file. An id is now the start time (so ids still sort), this process's count of runs and a random tag; with `CORVID_DETERMINISTIC_SEED` the tag is left out, so deterministic ids stay the same. `runs_started_together_get_different_ids` makes 8,000 ids from four threads and finds no repeat; bundle, replay and trace tests pass unchanged.
+
 ### First-hour audit on macOS (FH-3)
 
 Run 3 of the [first-hour audit](docs/proposals/first-hour-audit-results.md#run-3-macos-simulated-clean-environment-against-nightly-2026-11-29-9d7d4ec), against `nightly-2026-11-29-9d7d4ec` in a simulated fresh account. Python on demand fixed run 2's stopper, so all eight steps ran. Eight stumbles:
