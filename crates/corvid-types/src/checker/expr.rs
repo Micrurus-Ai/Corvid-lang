@@ -365,6 +365,8 @@ impl<'a> Checker<'a> {
                 | BuiltIn::Conflict
                 // B03 — a `RegexMatch` comes only from the regex methods.
                 | BuiltIn::RegexMatch
+                // A `Segment` comes only from a speech model's `transcribe`.
+                | BuiltIn::Segment
                 // B01 — a `JsonError` comes only from `from_json`.
                 | BuiltIn::JsonError
                 // B10 — a `Caller` comes only from a verified session.
@@ -565,11 +567,11 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Partial(inner) => self.check_partial_field(inner, field, span),
-            Type::JsonError | Type::RegexMatch => {
-                let fields: Vec<(&str, Type)> = if matches!(target_ty, Type::JsonError) {
-                    crate::builtin_methods::json_error_fields().into()
-                } else {
-                    crate::builtin_methods::regex_match_fields().into()
+            Type::JsonError | Type::RegexMatch | Type::Segment => {
+                let fields: Vec<(&str, Type)> = match target_ty {
+                    Type::JsonError => crate::builtin_methods::json_error_fields().into(),
+                    Type::Segment => crate::builtin_methods::segment_fields().into(),
+                    _ => crate::builtin_methods::regex_match_fields().into(),
                 };
                 match fields.into_iter().find(|(name, _)| *name == field.name) {
                     Some((_, ty)) => ty,

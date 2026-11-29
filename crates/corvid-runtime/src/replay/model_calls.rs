@@ -52,4 +52,45 @@ impl ReplaySource {
             })),
         }
     }
+
+    /// The recorded result of a streamed model call, `transcribe`: the
+    /// call must come next, and its result, recorded when the stream
+    /// ended, is read from wherever it lies ahead, past the events of the
+    /// loop that read the stream.
+    pub fn replay_model_stream(
+        &self,
+        model: &str,
+        sha256: &str,
+        inputs: &[serde_json::Value],
+    ) -> Result<Vec<serde_json::Value>, RuntimeError> {
+        if !matches!(self.mode, ReplayMode::Substitute) {
+            return Err(RuntimeError::LocalModelFailed {
+                model: model.to_string(),
+                message: "differential and mutation replay do not handle local model calls yet; replay this trace in substitute mode".to_string(),
+            });
+        }
+        let described = format!("model={model} sha256={sha256} inputs={}", serde_json::Value::Array(inputs.to_vec()));
+        let mut cursor = self.cursor.lock().unwrap();
+        cursor
+            .expect_next(
+                &self.events,
+                |event| {
+                    matches!(
+                        event,
+                        TraceEvent::ModelCall { model: m, sha256: h, inputs: i, .. }
+                            if m == model && h == sha256 && i.as_slice() == inputs
+                    )
+                },
+                "model_call",
+                described.clone(),
+            )
+            .map_err(RuntimeError::ReplayDivergence)?;
+        match cursor.take_ahead(&self.events, |event| matches!(event, TraceEvent::ModelResult { model: m, .. } if m == model)) {
+            Some(TraceEvent::ModelResult { outputs, .. }) => Ok(outputs),
+            _ => Err(RuntimeError::LocalModelFailed {
+                model: model.to_string(),
+                message: "the trace holds the call but not its result".to_string(),
+            }),
+        }
+    }
 }

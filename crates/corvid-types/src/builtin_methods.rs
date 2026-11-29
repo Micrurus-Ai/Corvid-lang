@@ -834,6 +834,22 @@ pub fn regex_match_fields() -> [(&'static str, Type); 4] {
     ]
 }
 
+/// The fields of the compiler-known `Segment` record, in display order:
+/// where the words start and end in the recording, and the words. The
+/// checker types `segment.text` from this list and the runtime builds
+/// `Segment` values from it.
+pub fn segment_fields() -> [(&'static str, Type); 3] {
+    [
+        ("start", Type::Duration),
+        ("end", Type::Duration),
+        ("text", Type::Tainted(Box::new(Type::String))),
+    ]
+}
+
+/// The type id runtime `Segment` records carry, reserved like
+/// [`JSON_ERROR_TYPE_ID`], just below the `Response` record band.
+pub const SEGMENT_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 4);
+
 /// The type id runtime `RegexMatch` records carry, reserved like
 /// [`JSON_ERROR_TYPE_ID`].
 pub const REGEX_MATCH_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 1);
@@ -882,11 +898,12 @@ pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::
 /// compiler-known record takes the next free id below these and joins
 /// this list; the test beside it fails if two share an id, which would
 /// make the interpreter mistake one record for the other.
-pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 4] = [
+pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 5] = [
     ("JsonError", JSON_ERROR_TYPE_ID),
     ("RegexMatch", REGEX_MATCH_TYPE_ID),
     ("Response", RESPONSE_TYPE_ID),
     ("Conflict", CONFLICT_TYPE_ID),
+    ("Segment", SEGMENT_TYPE_ID),
 ];
 
 /// The ids native code gives the record it holds a `Response<Body>`

@@ -194,6 +194,18 @@ fn schema_for_inner(
         // matched; a model has no such text to point into, so it is
         // not a prompt return type. Permissive, like `DbHandle`.
         Type::RegexMatch => json!({}),
+        // A transcript's segment: its fields from the one list the checker
+        // types them by, `start` and `end` as their duration text.
+        Type::Segment => schema::record(
+            corvid_types::segment_fields()
+                .into_iter()
+                .map(|(name, ty)| schema::RecordField {
+                    name: name.to_string(),
+                    schema: schema_for_inner(&ty, types_by_id, visiting),
+                    optional: false,
+                })
+                .collect(),
+        ),
         // A model never produces or receives a secret: the checker
         // refuses a `Secret` in a prompt's parameters and return type.
         // Should one reach a schema anyway, nothing validates against it.

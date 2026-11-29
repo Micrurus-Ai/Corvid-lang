@@ -200,7 +200,7 @@ Across the tiers:
 
 Simpler alternatives considered:
 - **Returning `String`.** That is the shortest, but it loses the timing a caption or a "jump to" link needs. It also hands an assistant untrusted words as trusted text.
-- **`List<Segment>`.** It is simpler to build, but a page waits for the whole recording. A `Stream` gives the same values as they come, and `collect` makes a list.
+- **`List<Segment>`.** It is simpler to build, but a page waits for the whole recording. A `Stream` gives the same values as they come, and a loop that appends each makes a list.
 - **Importing `model.safetensors` and finding the other two files beside it.** It is shorter to write, but the hash would pin only the weights, so a changed tokenizer would go unseen.
 
 Steps:

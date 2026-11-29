@@ -647,6 +647,7 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 | corvid_ir::IrCallKind::ClosureLocal { .. }
                 | corvid_ir::IrCallKind::Model { .. }
                 | corvid_ir::IrCallKind::Tokenizer { .. }
+                | corvid_ir::IrCallKind::Transcribe { .. }
                 | corvid_ir::IrCallKind::Unknown => false,
                 corvid_ir::IrCallKind::Agent { .. }
                 | corvid_ir::IrCallKind::StructConstructor { .. }

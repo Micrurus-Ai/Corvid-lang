@@ -131,6 +131,7 @@ fn visit_expr(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut Type)) {
                 | IrCallKind::StructConstructor { .. }
                 | IrCallKind::Model { .. }
                 | IrCallKind::Tokenizer { .. }
+                | IrCallKind::Transcribe { .. }
                 | IrCallKind::Unknown => {}
             }
             visit_exprs(args, visit);

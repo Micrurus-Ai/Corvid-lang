@@ -2050,13 +2050,22 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// `tok.encode(text)`: an operation on an imported tokenizer (B51 N2).
+    /// `tok.encode(text)`: an operation on an imported tokenizer (Native
+    /// model inference N2), or `listen.transcribe(audio)` on a speech model.
     fn tokenizer_call(&self, target: &Expr, field: &Ident, args: &[Expr]) -> Option<IrExprKind> {
         let Expr::Ident { name, .. } = target else { return None };
         let Binding::Decl(id) = self.bindings.get(&name.span)? else { return None };
         let entry = self.symbols.get(*id);
         if entry.kind != DeclKind::Import || !self.is_model_import(entry.span) {
             return None;
+        }
+        // The checker allowed `transcribe` only on a speech model.
+        if field.name == "transcribe" {
+            return Some(IrExprKind::Call {
+                kind: IrCallKind::Transcribe { name: name.name.clone() },
+                callee_name: format!("{}.transcribe", name.name),
+                args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+            });
         }
         let operation = corvid_models::TokenizerOperation::named(&field.name)?;
         Some(IrExprKind::Call {

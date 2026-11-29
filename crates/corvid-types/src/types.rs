@@ -299,6 +299,14 @@ pub enum Type {
     /// ordinary record value.
     RegexMatch,
 
+    /// Compiler-known `Segment` — one stretch of a transcript (Native
+    /// model inference N4d). A read-only record whose fields are listed
+    /// by [`crate::builtin_methods::segment_fields`]: `start` and `end`
+    /// in the recording, and the words said as `text`, which is
+    /// `Tainted`: a transcript is what someone said, not an instruction.
+    /// Only `transcribe` makes one.
+    Segment,
+
     /// Synthetic struct-like value for backend route path captures.
     RouteParams(Vec<(String, Type)>),
 
@@ -379,6 +387,7 @@ impl Type {
             "JsonBuilder" => Type::JsonBuilder,
             "JsonError" => Type::JsonError,
             "RegexMatch" => Type::RegexMatch,
+            "Segment" => Type::Segment,
             "Caller" => Type::actor(),
             _ => return None,
         })
@@ -454,6 +463,7 @@ impl Type {
             Type::JsonBuilder => "JsonBuilder".into(),
             Type::JsonError => "JsonError".into(),
             Type::RegexMatch => "RegexMatch".into(),
+            Type::Segment => "Segment".into(),
             Type::RouteParams(_) if *self == Type::actor() => "Caller".into(),
             Type::RouteParams(_) => "route path params".into(),
             Type::Unknown => "<unknown>".into(),

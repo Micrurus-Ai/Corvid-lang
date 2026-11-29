@@ -322,7 +322,7 @@ pub use review_queue::{
     ReviewQueueError, ReviewQueuePolicy, ReviewQueueRecord, ReviewQueueRuntime, ReviewReason,
     ReviewStatus,
 };
-pub use runtime::{Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput};
+pub use runtime::{AudioInput, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, TranscriptSegment, TranscriptStream};
 pub use secret_arguments::{wipe_json, RevealedToolArguments, CORVID_SECRET_SCRUBBED_KEY, DECODED_KEY_TO_TOOL, REDACTED_SECRET};
 pub use secrets::{SecretAuditMetadata, SecretRead, SecretRuntime};
 #[cfg(feature = "python")]

@@ -2258,6 +2258,7 @@ impl<'ir> Interpreter<'ir> {
             IrCallKind::Tokenizer { name, operation } => {
                 self.call_tokenizer(name, *operation, &arg_values, span).await
             }
+            IrCallKind::Transcribe { name } => self.call_transcribe(name, &arg_values, span).await,
             IrCallKind::Agent { def_id } => {
                 let agent = self.agents_by_id.get(def_id).copied().ok_or_else(|| {
                     InterpError::new(
