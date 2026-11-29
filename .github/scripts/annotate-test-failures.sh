@@ -17,7 +17,8 @@ if [ "$status" -ne 0 ]; then
   detail=$(grep -m1 -E "looked at|PythonUnavailable" "$log" | cut -c1-1200)
   # The line after each `panicked at` holds the message.
   messages=$(grep -A2 "panicked at" "$log" | grep -v "panicked at\|^--$\|^note:" | cut -c1-220 | head -20)
-  body=$(printf '%s\n%s\n%s\n' "$lines" "$messages" "$detail" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+  # An annotation holds 4096 characters, so the one full line goes first.
+  body=$(printf '%s\n%s\n%s\n' "$detail" "$lines" "$messages" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
   printf '::error title=%s (exit %s)::%s\n' "$title" "$status" "$body"
 fi
 exit "$status"
