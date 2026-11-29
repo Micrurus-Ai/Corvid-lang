@@ -304,9 +304,38 @@ agent score(values: List<Float>) -> List<Float>:
 
 Spec: [local models](./local-models.md)
 Tour: `corvid tour --topic local-models`
-Roadmap: B51 in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
+Roadmap: Native model inference in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [driver tests](../../crates/corvid-driver/tests/model_imports.rs) + [tokenizer driver tests](../../crates/corvid-driver/tests/tokenizer_imports.rs) + [runtime tests](../../crates/corvid-runtime/tests/model_calls.rs) + [tokenizer runtime tests](../../crates/corvid-runtime/tests/tokenizer_calls.rs) + [language model driver tests](../../crates/corvid-driver/tests/language_model_imports.rs) + [GGUF tests](../../crates/corvid-models/tests/gguf_generation.rs) + [model tests](../../crates/corvid-models/tests/onnx_models.rs)
-Non-scope: models with several outputs, models imported by imported modules, native and WebAssembly calls, SentencePiece GGUF tokenizers and typed answers from a local language model are refused by name for now; GGUF runs on the CPU; no model is bundled or downloaded.
+Non-scope: models with several outputs, models imported by imported modules, native and WebAssembly calls, SentencePiece GGUF tokenizers and typed streams from a local language model are refused by name for now; no model is bundled or downloaded.
+
+#### Malformed Output Cannot Happen
+
+A typed prompt routed to a local model can only answer a value of its type. At every step the model may only choose tokens that keep the answer a valid start of the type's JSON, and the answer ends when the value is complete, so it parses and fits every time, with no repair attempt. The constraint is the reply schema hosted providers are sent, built once from the declared type. A type it cannot hold exactly is refused when the program is checked, never run unconstrained.
+
+```corvid
+import model "models/qwen2.5-0.5b-instruct-q4_k_m.gguf" as local_chat effects: local_inference
+
+type Tone:
+    | Warm
+    | Neutral
+    | Harsh
+
+type Review:
+    summary: String
+    stars: Int
+    tone: Tone
+
+prompt judge(text: String) -> Review:
+    route:
+        _ -> local_chat
+    "Judge this review: {text}"
+```
+
+Spec: [local language models](./local-models.md#answering-prompts-with-a-local-language-model), [design](../proposals/constrained-generation.md)
+Tour: `corvid tour --topic constrained-generation`
+Roadmap: Generation constrained to declared types in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
+Proof: [typed local prompts](../../crates/corvid-driver/tests/language_model_imports.rs) + [every kind of type](../../crates/corvid-driver/tests/output_constraints.rs) + [random-weight generation](../../crates/corvid-models/tests/gguf_constrained.rs) + [the constraint](../../crates/corvid-models/src/constraint.rs)
+Non-scope: local models only, as hosted providers keep their own structured-output modes; typed streams, refinement ranges and lengths, and the 1,024 lowest `Int` values are not constrained, and refinements are checked when decoded.
 
 #### Replay And Receipts
 

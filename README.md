@@ -188,6 +188,7 @@ Each entry has a runnable tour, a specification and tests. The [full catalog](do
 | AI-Native Ergonomics | [AI-Native Keywords](./docs/reference/invention-catalog.md#ai-native-keywords) | `corvid tour --topic language-keywords` |
 | AI-Native Ergonomics | [Trace-Aware Evals](./docs/reference/invention-catalog.md#trace-aware-evals) | `corvid tour --topic eval-traces` |
 | AI-Native Ergonomics | [Local Models With Checked Tensors](./docs/reference/invention-catalog.md#local-models-with-checked-tensors) | `corvid tour --topic local-models` |
+| AI-Native Ergonomics | [Malformed Output Cannot Happen](./docs/reference/invention-catalog.md#malformed-output-cannot-happen) | `corvid tour --topic constrained-generation` |
 | AI-Native Ergonomics | [Replay And Receipts](./docs/reference/invention-catalog.md#replay-and-receipts) | `corvid tour --topic replay-receipts` |
 | AI-Native Ergonomics | [Effect-Audited Skills](./docs/reference/invention-catalog.md#effect-audited-skills) | — |
 | AI-Native Ergonomics | [Typed MCP In One Command](./docs/reference/invention-catalog.md#typed-mcp-in-one-command) | — |
