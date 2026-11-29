@@ -1,5 +1,25 @@
 # Corvid dev log
 
+### Transcribing speech with Whisper (Native model inference, N4c)
+
+`WhisperModel::transcribe(samples, on_segment)` runs candle's Whisper on 16 kHz mono audio, as OpenAI's reference decodes:
+- **Windows:** the audio is padded with 30 seconds of silence and cut into whole 30-second windows.
+- **Language:** a multilingual model detects it first, and an English-only model starts from `<|startoftranscript|>` alone.
+- **Decoding:** greedy, under the timestamp rules. The first token is a timestamp; timestamps pair up and never go back; and when the timestamps together are likelier than any word, a timestamp is chosen.
+- **Segments:** a window the model hears as silence gives none. Each segment is handed over as its window is decoded, so N4d can stream them.
+- **The weights** are read on the first transcript and kept.
+
+**Found and fixed while testing:** in the last window, which is mostly padding, the model placed a segment after the recording had ended, at 25.56 s of a 12 s remainder. A segment that starts after the recording is words never said, so it is dropped, and every time is kept inside the recording. A unit test pins it.
+
+**Proof:**
+- *Shape, with random weights:* a tiny random-weight model, its tensors named by candle's own loader and filled from a seeded generator, checks the transcript's shape. Segments are in order and inside the recording, and the same audio gets the same transcript. A model without timestamps gives one segment per window; a multilingual model names a language.
+- *Words, with a real model:* `whisper_reference_speech.rs`, ignored and fed `CORVID_WHISPER_REFERENCE`, transcribed OpenAI's `whisper-tiny.en` on the JFK clip as "And so my fellow Americans ask not what your country can do for you / ask what you can do for your country." The model was downloaded for this check only and is not committed.
+- *Speed, release build, 11 s clip:* 0.8 s on the CPU and 0.3 s on Metal once warm. The first Metal run on a machine took 9.2 s while macOS compiled and cached the kernels.
+
+**Also:** `ComputeDevice` moved to `device.rs` for both model kinds (a separate refactor commit), and `metal` now covers Whisper too.
+
+**Filed:** the reference's temperature fallback for hard audio.
+
 ### Audio for Whisper (Native model inference, N4b)
 
 `corvid_models::whisper::decode_audio(bytes)` turns WAV, MP3, FLAC or Ogg Vorbis into 16 kHz mono, the formats `Upload<Audio>` accepts. It decodes with `symphonia` 0.6 (only those codecs built), mixes channels equally, and resamples with `rubato`'s windowed-sinc resampler. 16 kHz passes through exactly.

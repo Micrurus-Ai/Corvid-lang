@@ -17,9 +17,9 @@ tokenizer = ["dep:tokenizers"]
 gguf = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:minijinja", "dep:minijinja-contrib"]
 # Whisper speech-to-text through candle: a Hugging Face model folder.
 whisper = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:candle-nn", "dep:symphonia", "dep:rubato"]
-# GGUF language models on the GPU through Metal. macOS only, so the macOS
+# GGUF and Whisper models on the GPU through Metal. macOS only, so the macOS
 # release turns it on and no other build does.
-metal = ["gguf", "candle-core/metal", "candle-transformers/metal"]
+metal = ["gguf", "whisper", "candle-core/metal", "candle-transformers/metal", "candle-nn/metal"]
 
 [dependencies]
 corvid-hex = { workspace = true }

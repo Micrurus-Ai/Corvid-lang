@@ -13,11 +13,23 @@ pub struct TinyWhisper {
     /// that is not Whisper's.
     pub without_token: Option<String>,
     pub with_timestamps: bool,
+    /// A multilingual model, which detects the language it hears: its
+    /// vocabulary is Whisper's full size.
+    pub multilingual: bool,
+    /// Seeds the random weights, so a different seed is a different model.
+    pub weights_seed: u64,
 }
 
 impl Default for TinyWhisper {
     fn default() -> Self {
-        TinyWhisper { model_type: "whisper".to_string(), mel_bins: 80, without_token: None, with_timestamps: true }
+        TinyWhisper {
+            model_type: "whisper".to_string(),
+            mel_bins: 80,
+            without_token: None,
+            with_timestamps: true,
+            multilingual: false,
+            weights_seed: 1,
+        }
     }
 }
 
@@ -66,7 +78,7 @@ impl TinyWhisper {
             "d_model": 64,
             "encoder_attention_heads": 2,
             "encoder_layers": 1,
-            "vocab_size": self.tokens().len(),
+            "vocab_size": if self.multilingual { 51865 } else { self.tokens().len() },
             "max_target_positions": 448,
             "decoder_attention_heads": 2,
             "decoder_layers": 1,
@@ -75,18 +87,33 @@ impl TinyWhisper {
         .to_string()
     }
 
-    /// A safetensors file holding one tensor each for the encoder and the
-    /// decoder: enough to open, not to transcribe.
-    fn weights() -> Vec<u8> {
-        let header = serde_json::json!({
-            "model.encoder.conv1.bias": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]},
-            "model.decoder.layer_norm.bias": {"dtype": "F32", "shape": [1], "data_offsets": [4, 8]}
-        })
-        .to_string();
-        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
-        bytes.extend_from_slice(header.as_bytes());
-        bytes.extend_from_slice(&[0u8; 8]);
-        bytes
+    /// Random weights for every tensor candle's Whisper reads, named by
+    /// candle's own loader, each value from a seeded generator, so the same
+    /// seed is the same model.
+    fn write_weights(&self, path: &Path) {
+        use candle_core::{DType, Device, Tensor};
+        let varmap = candle_nn::VarMap::new();
+        let builder = candle_nn::VarBuilder::from_varmap(&varmap, DType::F32, &Device::Cpu);
+        let config: candle_transformers::models::whisper::Config =
+            serde_json::from_str(&self.config_json()).expect("the tiny config");
+        candle_transformers::models::whisper::model::Whisper::load(&builder, config).expect("the tiny model's tensors");
+        let mut state = self.weights_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let data = varmap.data().lock().expect("the weights");
+        let mut names: Vec<&String> = data.keys().collect();
+        names.sort();
+        for name in names {
+            let var = &data[name];
+            let values: Vec<f32> = (0..var.elem_count())
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    (((state >> 40) as f32 / (1u64 << 24) as f32) - 0.5) * 0.2
+                })
+                .collect();
+            let tensor = Tensor::from_vec(values, var.shape(), &Device::Cpu).expect("a weight");
+            var.set(&tensor).expect("a weight of its shape");
+        }
+        drop(data);
+        varmap.save(path).expect("model.safetensors");
     }
 
     /// Write the folder's three files into `folder`.
@@ -94,6 +121,6 @@ impl TinyWhisper {
         std::fs::create_dir_all(folder).expect("the model folder");
         std::fs::write(folder.join("config.json"), self.config_json()).expect("config.json");
         std::fs::write(folder.join("tokenizer.json"), self.tokenizer_json()).expect("tokenizer.json");
-        std::fs::write(folder.join("model.safetensors"), Self::weights()).expect("model.safetensors");
+        self.write_weights(&folder.join("model.safetensors"));
     }
 }

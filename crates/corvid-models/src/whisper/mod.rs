@@ -7,10 +7,14 @@
 mod audio;
 mod folder;
 mod mel;
+#[cfg(feature = "whisper")]
+mod transcribe;
 
 #[cfg(feature = "whisper")]
 pub use audio::{decode_audio, AudioError};
 pub use folder::{folder_sha256, FILES};
+#[cfg(feature = "whisper")]
+pub use transcribe::{SpeechSegment, Transcript};
 pub use mel::{mel_filters, FREQUENCY_BINS, N_FFT, SAMPLE_RATE};
 
 use crate::error::ModelError;
@@ -44,6 +48,9 @@ pub struct WhisperModel {
     config: candle_transformers::models::whisper::Config,
     #[cfg(feature = "whisper")]
     tokenizer: tokenizers::Tokenizer,
+    /// Read on the first transcript; a replayed run never reads them.
+    #[cfg(feature = "whisper")]
+    weights: std::sync::Mutex<Option<transcribe::Loaded>>,
 }
 
 impl WhisperModel {
@@ -95,7 +102,7 @@ impl WhisperModel {
             multilingual: config.vocab_size >= 51865,
             timestamps: tokenizer.token_to_id("<|0.00|>").is_some(),
         };
-        Ok(WhisperModel { identity, folder: folder.to_path_buf(), info, config, tokenizer })
+        Ok(WhisperModel { identity, folder: folder.to_path_buf(), info, config, tokenizer, weights: std::sync::Mutex::new(None) })
     }
 
     // Refused by name: the backend was not built into this corvid.
@@ -132,5 +139,13 @@ impl WhisperModel {
     /// The id of one of the tokenizer's tokens, such as `<|en|>`.
     pub fn token_id(&self, token: &str) -> Option<u32> {
         self.tokenizer.token_to_id(token)
+    }
+}
+
+#[cfg(feature = "whisper")]
+impl WhisperModel {
+    /// Whether the weights have been read, which a replayed run never does.
+    pub fn weights_read(&self) -> bool {
+        self.weights.lock().map(|weights| weights.is_some()).unwrap_or(true)
     }
 }
