@@ -11,6 +11,8 @@ pub enum ModelFormat {
     Onnx,
     /// A Hugging Face `tokenizer.json`.
     Tokenizer,
+    /// A GGUF language model, which prompts route to.
+    Gguf,
 }
 
 impl ModelFormat {
@@ -23,6 +25,7 @@ impl ModelFormat {
         }
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "onnx" => Some(ModelFormat::Onnx),
+            "gguf" => Some(ModelFormat::Gguf),
             _ => None,
         }
     }
@@ -31,6 +34,7 @@ impl ModelFormat {
         match self {
             ModelFormat::Onnx => "onnx",
             ModelFormat::Tokenizer => "tokenizer",
+            ModelFormat::Gguf => "gguf",
         }
     }
 
@@ -39,6 +43,7 @@ impl ModelFormat {
         match self {
             ModelFormat::Onnx => "onnx",
             ModelFormat::Tokenizer => "tokenizer",
+            ModelFormat::Gguf => "gguf",
         }
     }
 }

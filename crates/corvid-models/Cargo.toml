@@ -12,6 +12,9 @@ onnx = ["dep:tract-onnx", "dep:prost"]
 # Hugging Face tokenizers, pure Rust: the C regex (`onig`) and C++ suffix
 # array (`esaxx_fast`) defaults are off, `fancy-regex` is used instead.
 tokenizer = ["dep:tokenizers"]
+# GGUF language models through candle, pure Rust: the file's metadata,
+# its tokenizer (built with `tokenizers`) and chat template (`minijinja`).
+gguf = ["tokenizer", "dep:candle-core", "dep:minijinja", "dep:minijinja-contrib"]
 
 [dependencies]
 corvid-hex = { workspace = true }
@@ -21,4 +24,13 @@ tract-onnx = { version = "0.23.2", optional = true }
 # Encodes the test models in `testing`; tract already depends on it.
 prost = { version = "0.14", optional = true }
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"], optional = true }
+candle-core = { version = "0.11.1", optional = true }
+minijinja = { version = "3.1", optional = true }
+# Python string methods (`.strip()`, `.startswith()`), which chat templates use.
+minijinja-contrib = { version = "3.1", features = ["pycompat"], optional = true }
 
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# The reference tokenizer a GGUF tokenizer is compared with.
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }

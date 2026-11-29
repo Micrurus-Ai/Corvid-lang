@@ -26,3 +26,17 @@ fn a_tokenizer_is_refused_with_the_way_to_get_local_models() {
         other => panic!("expected the backend to be refused, got {other:?}"),
     }
 }
+
+#[cfg(not(feature = "gguf"))]
+#[test]
+fn a_gguf_model_is_refused_with_the_way_to_get_local_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat.gguf");
+    std::fs::write(&path, b"GGUF").unwrap();
+    match corvid_models::GgufFile::open(&path, "models/chat.gguf") {
+        Err(error @ ModelError::BackendNotBuilt { .. }) => {
+            assert!(error.to_string().contains("--features local-models"), "{error}");
+        }
+        other => panic!("expected the backend to be refused, got {other:?}"),
+    }
+}

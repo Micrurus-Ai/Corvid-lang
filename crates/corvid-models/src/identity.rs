@@ -19,3 +19,20 @@ pub struct ModelIdentity {
 pub fn sha256_hex(bytes: &[u8]) -> String {
     corvid_hex::encode(&Sha256::digest(bytes))
 }
+
+/// The SHA-256 of the file at `path`, read a piece at a time, so a model
+/// of several gigabytes is never held in memory to name it.
+pub fn sha256_of_file(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(corvid_hex::encode(&hasher.finalize()))
+}

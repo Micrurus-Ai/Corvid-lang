@@ -131,7 +131,9 @@ impl ModelFile {
                 .map_err(|reason| ModelError::Invalid { path: self.identity.path.clone(), reason }),
             #[cfg(not(feature = "onnx"))]
             ModelFormat::Onnx => unreachable!("an ONNX model cannot be opened without its backend"),
-            ModelFormat::Tokenizer => unreachable!("a tokenizer never opens as a model with tensors"),
+            ModelFormat::Tokenizer | ModelFormat::Gguf => {
+                unreachable!("a tokenizer or a language model never opens as a model with tensors")
+            }
         }
     }
 }
@@ -152,6 +154,10 @@ fn read_signature(named: &str, format: ModelFormat, bytes: &[u8]) -> Result<Mode
         ModelFormat::Tokenizer => Err(ModelError::WrongKind {
             path: named.to_string(),
             reason: "a tokenizer turns text into token ids; it is opened as a tokenizer, not called with tensors".to_string(),
+        }),
+        ModelFormat::Gguf => Err(ModelError::WrongKind {
+            path: named.to_string(),
+            reason: "a GGUF language model answers prompts; it is opened as a language model, not called with tensors".to_string(),
         }),
     }
 }

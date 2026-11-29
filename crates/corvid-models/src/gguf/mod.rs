@@ -1,0 +1,149 @@
+//! A GGUF language model (B51 N3), opened for a program: everything a
+//! prompt needs comes from the one file its hash pins, the architecture,
+//! context length, tokenizer and chat template, so no second file can
+//! disagree with the model. The weights are read only when the model first
+//! generates; a replayed run never reads them.
+
+#[cfg(feature = "gguf")]
+mod metadata;
+#[cfg(feature = "gguf")]
+mod template;
+#[cfg(feature = "gguf")]
+mod vocab;
+
+use crate::error::ModelError;
+use crate::identity::ModelIdentity;
+use crate::signature::ModelFormat;
+use std::path::{Path, PathBuf};
+
+/// The model families N3 runs, by the file's `general.architecture`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Architecture {
+    /// Llama 2 and 3, Mistral, and the other files llama.cpp writes as `llama`.
+    Llama,
+    Qwen2,
+    Qwen3,
+}
+
+impl Architecture {
+    pub const ALL: [Architecture; 3] = [Architecture::Llama, Architecture::Qwen2, Architecture::Qwen3];
+
+    /// The name a GGUF file gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Architecture::Llama => "llama",
+            Architecture::Qwen2 => "qwen2",
+            Architecture::Qwen3 => "qwen3",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|architecture| architecture.name() == name)
+    }
+}
+
+/// What a GGUF file says about the model, read when the program is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageModelInfo {
+    pub architecture: Architecture,
+    /// The most tokens the model attends to, prompt and answer together.
+    pub context_length: u64,
+    /// The tokens that end an answer.
+    pub end_tokens: Vec<u32>,
+}
+
+#[derive(Debug)]
+pub struct GgufFile {
+    identity: ModelIdentity,
+    path: PathBuf,
+    info: LanguageModelInfo,
+    #[cfg(feature = "gguf")]
+    vocab: vocab::Vocab,
+    #[cfg(feature = "gguf")]
+    template: Option<template::ChatTemplate>,
+}
+
+impl GgufFile {
+    /// Open the GGUF file at `path`, named `named` in the program. Its
+    /// SHA-256 is computed as it is read, a piece at a time, so a file of
+    /// several gigabytes is never held in memory.
+    pub fn open(path: &Path, named: &str) -> Result<Self, ModelError> {
+        if ModelFormat::of(path) != Some(ModelFormat::Gguf) {
+            return Err(ModelError::WrongKind { path: named.to_string(), reason: "a language model is a `.gguf` file".to_string() });
+        }
+        let sha256 = crate::identity::sha256_of_file(path)
+            .map_err(|error| ModelError::Unreadable { path: named.to_string(), reason: error.to_string() })?;
+        let identity = ModelIdentity { path: named.to_string(), format: ModelFormat::Gguf, sha256 };
+        Self::read(path, identity)
+    }
+
+    #[cfg(feature = "gguf")]
+    fn read(path: &Path, identity: ModelIdentity) -> Result<Self, ModelError> {
+        let invalid = |reason: String| ModelError::Invalid { path: identity.path.clone(), reason };
+        let mut file = std::fs::File::open(path)
+            .map_err(|error| ModelError::Unreadable { path: identity.path.clone(), reason: error.to_string() })?;
+        let content = candle_core::quantized::gguf_file::Content::read(&mut file)
+            .map_err(|error| invalid(format!("it is not a GGUF file: {error}")))?;
+        let read = metadata::Metadata::new(&content.metadata);
+        let info = read.language_model_info().map_err(invalid)?;
+        let vocab = vocab::Vocab::from_metadata(&read).map_err(invalid)?;
+        let template = read
+            .optional_string("tokenizer.chat_template")
+            .map_err(invalid)?
+            .map(|source| template::ChatTemplate::new(source, &vocab))
+            .transpose()
+            .map_err(invalid)?;
+        Ok(GgufFile { identity, path: path.to_path_buf(), info, vocab, template })
+    }
+
+    // Refused by name: the backend was not built into this corvid.
+    #[cfg(not(feature = "gguf"))]
+    fn read(_path: &Path, identity: ModelIdentity) -> Result<Self, ModelError> {
+        Err(ModelError::BackendNotBuilt {
+            path: identity.path,
+            format: ModelFormat::Gguf.name(),
+            feature: ModelFormat::Gguf.feature(),
+        })
+    }
+
+    pub fn identity(&self) -> &ModelIdentity {
+        &self.identity
+    }
+
+    pub fn info(&self) -> &LanguageModelInfo {
+        &self.info
+    }
+
+    /// Where the file is, for reading its weights when it first generates.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// `prompt` as the model is given it: inside the file's chat template
+    /// as one user message, or as it is when the file has none.
+    #[cfg(feature = "gguf")]
+    pub fn prompt_text(&self, prompt: &str) -> Result<String, ModelError> {
+        match &self.template {
+            Some(template) => template.render_user(prompt).map_err(|reason| self.failed(reason)),
+            None => Ok(prompt.to_string()),
+        }
+    }
+
+    /// The token ids of `text`, its special tokens recognized, with the
+    /// file's beginning-of-sequence token when it asks for one.
+    #[cfg(feature = "gguf")]
+    pub fn encode(&self, text: &str) -> Result<Vec<u32>, ModelError> {
+        self.vocab.encode(text).map_err(|reason| self.failed(reason))
+    }
+
+    /// The text `ids` stand for, special tokens left out.
+    #[cfg(feature = "gguf")]
+    pub fn decode(&self, ids: &[u32]) -> Result<String, ModelError> {
+        self.vocab.decode(ids).map_err(|reason| self.failed(reason))
+    }
+
+    #[cfg(feature = "gguf")]
+    fn failed(&self, reason: String) -> ModelError {
+        ModelError::RunFailed { path: self.identity.path.clone(), reason }
+    }
+}

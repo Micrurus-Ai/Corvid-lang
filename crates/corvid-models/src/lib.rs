@@ -9,6 +9,7 @@
 //! ([`ModelError::BackendNotBuilt`]), never run another way.
 
 mod error;
+mod gguf;
 mod identity;
 mod loaded;
 mod model_file;
@@ -19,7 +20,8 @@ mod tensor;
 mod tokenizer;
 
 pub use error::ModelError;
-pub use identity::{sha256_hex, ModelIdentity};
+pub use gguf::{Architecture, GgufFile, LanguageModelInfo};
+pub use identity::{sha256_hex, sha256_of_file, ModelIdentity};
 pub use loaded::LoadedModel;
 pub use model_file::ModelFile;
 pub use signature::{tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};

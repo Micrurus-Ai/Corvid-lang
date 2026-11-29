@@ -1,5 +1,17 @@
 # Corvid dev log
 
+### Reading a GGUF language model (B51 N3a)
+
+`corvid_models::GgufFile` opens a `.gguf` file behind the new `gguf` feature (candle-core's reader), which `local-models` turns on. Everything a prompt needs comes from the one file the hash pins:
+- **Identity:** the SHA-256, computed as the file streams, so a multi-gigabyte model is never held in memory.
+- **What it is:** the architecture (`llama`, `qwen2`, `qwen3`; any other is refused by name), the context length and the ending tokens.
+- **Tokenizer:** built from `tokenizer.ggml.*` with Hugging Face `tokenizers`. Only byte-level BPE (`gpt2`) with the `qwen2` or `llama-bpe` pre-tokenizer is taken, each with the split its model's own `tokenizer.json` declares. Control tokens are special, and a beginning token the file asks for is never doubled.
+- **Chat template:** compiled with minijinja and its Python-method layer, then rendered once at open, so a template that cannot be used is refused at the import.
+
+The tokenizer is proved against real models: `tests/gguf_reference.rs`, an ignored test driven by `CORVID_GGUF_REFERENCE`, gave the same ids and decoded text as the model's own `tokenizer.json` for Qwen2.5-0.5B-Instruct and Llama-3.2-1B-Instruct on 12 texts. The texts cover Unicode, emoji, code, digits, contractions, CRLF and control tokens. The test read only the first 12 MB of each GGUF file, which holds the metadata; nothing is committed.
+
+Simpler choices refused: a `tokenizer:` clause (new grammar, and a second file that can disagree with the model), and guessing the pre-tokenizer from the architecture (silent when wrong). SentencePiece files are filed on the roadmap as a widening.
+
 ### Tokenizers in programs (B51 N2)
 
 `import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [tokens]>`, `tok.decode(ids) -> String` and `tok.count(text) -> Int`. They are written as calls on the import, so no grammar changed.

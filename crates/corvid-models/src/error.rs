@@ -27,7 +27,7 @@ impl fmt::Display for ModelError {
         match self {
             ModelError::Unreadable { path, reason } => write!(f, "cannot read the model `{path}`: {reason}"),
             ModelError::UnknownFormat { path } => {
-                write!(f, "`{path}` is not a model file Corvid reads; it reads `.onnx` files and `tokenizer.json`")
+                write!(f, "`{path}` is not a model file Corvid reads; it reads `.onnx` and `.gguf` files and `tokenizer.json`")
             }
             ModelError::BackendNotBuilt { path, format, feature } => write!(
                 f,

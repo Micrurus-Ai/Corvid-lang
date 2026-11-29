@@ -127,6 +127,38 @@ Simpler alternatives considered:
 - **Frontend:** nothing yet. A form's "too long" message from the same count is a later step through a declared action.
 - **AI:** an assistant sees counts and ids only through declared actions; an import exposes nothing.
 
+## N3 in detail: GGUF language models
+
+```corvid
+import model "models/qwen2.5-0.5b-instruct-q4_k_m.gguf" hash:sha256:"…" as local_chat effects: local_inference
+
+prompt summarize(review: String) -> String:
+    route:
+        _ -> local_chat
+    """
+    Summarize this review in one sentence: {review}
+    """
+```
+
+- **A GGUF import is a model prompts route to.** `local_chat` goes wherever a declared `model` goes: in a `route:` arm, a `progressive:` stage, an ensemble, `escalate_to`, and as `CORVID_MODEL=local_chat`. A prompt routed there runs through the same model registry as a hosted model, so traces, recorded answers, `--record`, replay, `corvid test` and evaluations work unchanged. No new syntax: a route target may now name a GGUF import.
+- **Everything comes from the one file the hash pins.** The architecture, context length, tokenizer and chat template are all read from the GGUF metadata. No second file can disagree with the model.
+  - *Architectures:* `llama` (Llama 2 and 3, Mistral and the others llama.cpp files as `llama`), `qwen2` and `qwen3`, run by candle's quantized models. Any other `general.architecture` is refused by name at the import (`E0339`), naming the ones supported.
+  - *Tokenizer:* built from `tokenizer.ggml.*` with Hugging Face `tokenizers`. N3 takes the byte-level BPE files (`tokenizer.ggml.model = "gpt2"`) whose pre-tokenizer it knows exactly: `qwen2` and `llama-bpe` (Llama 3). A SentencePiece file (`llama`) or an unknown `tokenizer.ggml.pre` is refused by name, never tokenized with a guessed rule, because a wrong split gives fluent nonsense with no error. Control tokens (`token_type` 3) are special, so `<|im_start|>` is one token.
+  - *Chat template:* `tokenizer.chat_template` is rendered with `minijinja`, with the prompt as one `user` message and `add_generation_prompt` true. A file without a template is given the prompt text as it is. That follows from the file, so it is not a default Corvid chooses.
+- **Generation is bounded and stated.**
+  - *Stopping:* at the end-of-sequence token, at the end of the file's context, or at the prompt's or model's declared `max_tokens`, whichever comes first.
+  - *Sampling:* the declared `temperature` and `top_p`. With no temperature, decoding is greedy, so a local model answers the same text twice. Replay serves the recorded text either way.
+- **A prompt that cannot fit is a compile error.** The template's literal text is counted with the file's tokenizer when the program is checked. If it alone fills the context, the prompt is refused (`E0242`). A prompt that overflows only with its arguments fails when it runs, as a typed `LocalModelFailed`, before any token is generated.
+- **Costs:** a routed prompt charges the import's `effects:`, as a model call does.
+- **Metal** on macOS is a second step of the slice, behind candle's `metal` feature, which the macOS release turns on. Until then, the CPU runs every model.
+
+Simpler alternatives considered:
+- **A `tokenizer:` clause naming a `tokenizer.json`.** It is exact by construction. But it adds grammar, and it lets a second file disagree with the model the hash pins. Many published GGUF files ship no `tokenizer.json` at all.
+- **A separate `model local_chat:` block with a `file:` field.** That was refused for N1 too; the import already says where the file comes from.
+- **Guessing the pre-tokenizer from the architecture**, as some loaders do. It was refused because a wrong guess is silent.
+
+Steps: N3a reads a GGUF file (metadata, tokenizer, template, identity) in `corvid-models`. N3b generates with candle. N3c routes prompts to it, with the compile-time length check, traces, docs and tests. N3d adds Metal. Each step's test model is a tiny random-weight GGUF written in the test.
+
 ## Slices
 
 - [x] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
