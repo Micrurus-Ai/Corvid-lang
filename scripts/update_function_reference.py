@@ -25,16 +25,26 @@ def render():
     source = (ROOT / "crates/corvid-types/src/builtin_methods.rs").read_text(encoding="utf-8")
     enum = source.split("pub enum BuiltinMethodKind {", 1)[1].split("\n}", 1)[0]
     groups = {}
+    documented = 0
     for variant in re.finditer(r"((?:^    ///[^\n]*\n)+)    (\w+),$", enum, re.M):
-        signature = re.search(r"`([^`]+ -> [^`]+)`", variant[1])
+        # A long signature wraps across doc lines, so read the comment as one.
+        doc = " ".join(line.strip().removeprefix("///").strip() for line in variant[1].splitlines())
+        signature = re.search(r"`([^`]+ -> [^`]+)`", doc)
         if not signature:
             raise ValueError(f"Missing documented signature for {variant[2]}")
         call = signature[1]
         group = call.split(".", 1)[0].split("<", 1)[0] if "." in call else "Built-in functions"
         # `T.method` signatures (typed JSON) apply to every type.
         group = "Every type" if group == "T" else group
-        groups.setdefault(group, []).append(call)
-    if sum(map(len, groups.values())) != len(re.findall(r"^    \w+,$", enum, re.M)):
+        documented += 1
+        # Two kinds of one call (`replace_regex` with a checked or a
+        # run-time replacement) are listed once.
+        # A `__name` call is the compiler's own, never written in a program.
+        if call.startswith("__"):
+            continue
+        if call not in groups.setdefault(group, []):
+            groups[group].append(call)
+    if documented != len(re.findall(r"^    \w+,$", enum, re.M)):
         raise ValueError("Every builtin method needs a documented signature")
     scope = (ROOT / "crates/corvid-resolve/src/scope.rs").read_text(encoding="utf-8")
     for signature in re.findall(r"^    /// Call: `([^`]+)`\.$", scope, re.M):
