@@ -175,7 +175,7 @@ jobs:
           CORVID_BUILD_SHA: ${{ needs.prepare.outputs.short_sha }}
           CORVID_BUILD_DATE: ${{ needs.prepare.outputs.commit_date }}
           CORVID_RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-cli -p corvid-lsp -p corvid-python
+        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-cli -p corvid-lsp -p corvid-python --features corvid-cli/local-models
 
       # The generated container runs on Debian 12. Link its release binary
       # against the same glibc and Python ABI on both Linux architectures.
@@ -191,7 +191,7 @@ jobs:
             -e CORVID_BUILD_SHA -e CORVID_BUILD_DATE -e CORVID_RELEASE_TAG -e RELEASE_TARGET rust:1.89-bookworm sh -ec '
               apt-get update -qq && apt-get install -y -qq python3-dev
               cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-runtime
-              cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-cli -p corvid-lsp -p corvid-python
+              cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-cli -p corvid-lsp -p corvid-python --features corvid-cli/local-models
               python3 install/rust_notices.py "$RELEASE_TARGET" target/corvid-rust-notices.txt
             '
 
@@ -333,7 +333,9 @@ jobs:
           # Mac without the framework; the plugin resolves Python's symbols
           # from whichever Python 3 the runtime opens at the first call.
           for binary in bin/corvid bin/corvid-lsp lib/libcorvid_python.dylib; do
-            if otool -L "dist/corvid-$RELEASE_TARGET/$binary" | grep -i python; then
+            # `otool -L` lists a library's own name first, so look only at
+            # its dependencies for a Python library.
+            if otool -L "dist/corvid-$RELEASE_TARGET/$binary" | tail -n +2 | grep -E 'Python\.framework|libpython'; then
               echo "$binary links a Python library; it must load Python on demand" >&2
               exit 1
             fi

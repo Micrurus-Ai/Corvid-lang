@@ -350,7 +350,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libpython3.11 \
  && cp -L /usr/lib/*-linux-gnu/libpython3.11.so.1.0 /libpython3.11.so.1.0
 # Older releases can omit the Python package or dependency inventory.
 RUN --mount=from=corvid-distribution,source=/opt/corvid,target=/distribution \
-    set -eu; mkdir /licenses /runtime-py; \
+    set -eu; mkdir /licenses /runtime-py /python-plugin; \
+    if [ -f /distribution/lib/libcorvid_python.so ]; then \
+        cp /distribution/lib/libcorvid_python.so /python-plugin/; \
+    fi; \
     if [ -d /distribution/runtime-py/corvid_runtime ]; then \
         cp -R /distribution/runtime-py/corvid_runtime /runtime-py/; \
     fi; \
@@ -362,6 +365,9 @@ FROM gcr.io/distroless/python3-debian12
 COPY --from=python-runtime /libpython3.11.so.1.0 /usr/lib/libpython3.11.so.1.0
 COPY --from=python-runtime /licenses/ /usr/share/doc/corvid/
 COPY --from=python-runtime /runtime-py/ /opt/corvid/runtime-py/
+# Python on demand: the plugin `corvid` opens on the first Python call,
+# from `<binary>/../lib/`.
+COPY --from=python-runtime /python-plugin/ /usr/local/lib/
 ENV PYTHONPATH=/opt/corvid/runtime-py
 LABEL org.opencontainers.image.title="{app_name}"
 LABEL dev.corvid.app="{app_name}"
