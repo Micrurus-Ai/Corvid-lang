@@ -2,7 +2,7 @@
 
 **Status:** proposal, 2026-11-28. It adds statement grammar shared with the frontend, so it is posted for frontend review (item 11 of [the review brief](frontend-review-2026-11-27.md)) and built after one working day without objection.
 **Owner:** backend and AI (Claude Code, Windows session).
-**Roadmap:** [launch track](../backend-ai-roadmap.md#launch-track-decided-by-the-owner-2026-11-28) step 8.
+**Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 8.
 
 ## The problem
 

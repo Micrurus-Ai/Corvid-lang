@@ -2,7 +2,7 @@
 
 **Status:** proposal, 2026-11-28. It adds a CLI command and an MCP server, no shared grammar, so it is built in its turn on the launch track without waiting for frontend review.
 **Owner:** backend and AI (Claude Code, Windows session).
-**Roadmap:** [launch track](../backend-ai-roadmap.md#launch-track-decided-by-the-owner-2026-11-28) step 6.
+**Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 6.
 
 ## The problem
 

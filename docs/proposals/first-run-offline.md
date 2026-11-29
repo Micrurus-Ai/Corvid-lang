@@ -2,7 +2,7 @@
 
 **Status:** F1 to F3 built 2026-11-28; F3b and F4 to come. Proposed 2026-11-28. It adds a project setting and CLI flags, no shared grammar, so it is built after lineage L3 without waiting for frontend review.
 **Owner:** backend and AI (Claude Code, Windows session).
-**Roadmap:** [launch track](../backend-ai-roadmap.md#launch-track-decided-by-the-owner-2026-11-28) step 1; B49 (evaluations in the build) builds on it.
+**Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 1; B49 (evaluations in the build) builds on it.
 
 ## The problem
 

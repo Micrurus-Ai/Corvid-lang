@@ -32,7 +32,25 @@ First-pass audit on November 23, 2026, from the standard library, the references
 | npm ecosystem | Every npm package | Browser-side custom elements consumed through forms (frontend F09 covers browser modules). | No server-side Node.js interoperability. |
 | Services | smtplib, boto3, Stripe SDK | Gmail, Slack, calendar, Microsoft 365, tasks and file connectors. | No SMTP, S3-compatible object storage or webhook verification. |
 
-### Launch track (decided by the owner 2026-11-28)
+### Releases
+
+Organized by version on the owner's instruction (2026-11-28). Each version lists its tasks; each task's slices and status stay in [Task progress](#task-progress) below, and the [ordered tasks](#ordered-tasks) table gives the order within a version.
+- **No beta releases.** Corvid launches as `v0.2.0` when its tasks are done, and building continues in public.
+- **`0.x` means the language may still change.** 1.0 is the stability promise.
+- **Every tag needs the owner's go-ahead,** because it publishes outside the repository.
+
+| Version | Theme | Tasks | Status |
+| --- | --- | --- | --- |
+| **v0.2.0** | **The launch.** Try it in a minute, a demo that makes developers say "wow", and AI no other language has | Trying it: B21, B23, B43. The demo: B24, B47, B22, B27, B46, B49. Deep AI: B51, B54, B17, B57. Launch blocker: Python on demand (done). Then the launch items, each owner-approved. | In progress. Done: B47, B49, Python on demand, B21 F1 to F3, B43 SH-1 to SH-2a. B24 and B27 wait on frontend F-P1 and F-P3. |
+| **v0.3.0** | **The foundations, finished in public.** The remaining slices of what is mostly built, and agents reaching outside the app | Remaining slices of B01, B03, B04, B05, B06, B09, B10, B11, B14. Then B12, B13, B25, B26, B28, B32. | After the launch |
+| **v0.4.0** | **Agents at scale.** Memory, retrieval, people in the loop, and learning from use | B31, B44, B45, B48, B50, B55, B56, B58, B61, B62, B29, B30, B33 | Planned |
+| **v0.5.0** | **The ecosystems.** Python, npm, data formats and services, proved against real applications | B02, B07, B08, B15, B16, B18, B19, B20, B42, B52, B60 | Planned |
+| **v0.6.0** | **Machine learning and performance** | B34, B35, B36, B37, B53, B59, B38, B41 | Planned |
+| **1.0** | **The stability promise.** Programs written for 1.0 keep compiling | B39, B40, and a written compatibility policy | Planned |
+
+### v0.2.0: the launch (launch track, decided by the owner 2026-11-28)
+
+The launch includes every launch-track item below: A, B (all of it, by the owner's choice on 2026-11-28, so the launch also waits on frontend F-P1 and F-P3) and C.
 
 **Fixed 2026-11-28:** [Python on demand](proposals/python-on-demand.md) (PY-1 to PY-3). The Linux release links `libpython3.11`, so `corvid` does not start on stock Ubuntu 22.04 or 24.04, the most common Linux a newcomer has. It goes ahead of every launch item because no first hour on Ubuntu can start without it (found by the B23 audit).
 

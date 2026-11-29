@@ -2,7 +2,7 @@
 
 **Status:** built, 2026-11-28. No grammar.
 **Owner:** backend (Claude Code, Windows session).
-**Roadmap:** the front of the [launch track](../backend-ai-roadmap.md#launch-track-decided-by-the-owner-2026-11-28). It blocks a first install on Ubuntu, found by the [first-hour audit](first-hour-audit-results.md).
+**Roadmap:** the front of the [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28). It blocks a first install on Ubuntu, found by the [first-hour audit](first-hour-audit-results.md).
 
 ## The problem
 

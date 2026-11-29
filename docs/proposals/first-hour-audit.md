@@ -2,7 +2,7 @@
 
 **Status:** plan, 2026-11-28. A process, not a feature: no grammar, no review.
 **Owner:** Windows session for Windows and Linux; the Mac session for macOS.
-**Roadmap:** [launch track](../backend-ai-roadmap.md#launch-track-decided-by-the-owner-2026-11-28) step 2.
+**Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 2.
 
 ## Why
 

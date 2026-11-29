@@ -2,7 +2,7 @@
 
 **Status:** proposal, 2026-11-28. A CLI command, no shared grammar. The owner decided the target on 2026-11-28: a provider-neutral core, Fly.io first.
 **Owner:** backend (Claude Code, Windows session).
-**Roadmap:** [launch track](../backend-ai-roadmap.md#launch-track-decided-by-the-owner-2026-11-28) step 3.
+**Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 3.
 
 ## The problem
 
