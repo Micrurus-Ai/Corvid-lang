@@ -97,6 +97,10 @@ jobs:
         run: python install/test_upgrade.py
       - name: Build a stable source fallback from a tagged checkout
         run: python install/test_source_install.py
+      # install.sh's own nightly selection, which Linux and macOS run.
+      - name: Pick the newest nightly by publish time
+        if: runner.os != 'Windows'
+        run: python install/test_newest_nightly.py
 
   smoke-linux:
     name: smoke (ubuntu)

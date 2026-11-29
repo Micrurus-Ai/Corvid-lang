@@ -196,13 +196,23 @@ case "$VERSION" in
         else
             api_body=""
         fi
-        # Parse `tag_name` lines without depending on `jq`
-        # (which the installer doesn't require its user to
-        # have on PATH). Match the JSON quoting GitHub uses.
+        # The newest nightly by when it was published. GitHub lists
+        # releases by tag name, so on a day with several nightlies the
+        # first one listed is the alphabetically last commit hash, not
+        # the newest. Each release's `tag_name` comes before its
+        # `published_at` (assets carry no `published_at`), so pair them,
+        # keep the nightlies, and take the latest time: ISO times sort
+        # as text. Parsed without `jq`, which the installer does not
+        # require its user to have.
+        # BEGIN newest-nightly (install/test_newest_nightly.py runs this part)
         nightly_tag="$(printf '%s\n' "$api_body" \
-            | grep -E '"tag_name"[[:space:]]*:[[:space:]]*"nightly-[^"]+"' \
+            | grep -oE '"(tag_name|published_at)"[[:space:]]*:[[:space:]]*"[^"]*"' \
+            | sed -E 's/"([a-z_]+)"[[:space:]]*:[[:space:]]*"([^"]*)"/\1 \2/' \
+            | awk '$1 == "tag_name" { tag = $2 } $1 == "published_at" { if (tag ~ /^nightly-/) print $2, tag; tag = "" }' \
+            | sort -r \
             | head -n 1 \
-            | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
+            | cut -d ' ' -f 2)"
+        # END newest-nightly
         if [ -z "$nightly_tag" ]; then
             die "no nightly release found at ${api} — release.yml may not have produced one yet, or the GitHub API rate-limited the unauthenticated request. Try `CORVID_VERSION=latest` for the most recent stable, or pin a specific nightly tag with e.g. \`CORVID_VERSION=nightly-2026-06-04-abc1234\`."
         fi
