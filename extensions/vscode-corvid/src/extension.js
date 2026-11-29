@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const {addPackageImport} = require("./catalog");
 const vscode = require("vscode");
@@ -91,20 +92,36 @@ function resolveServerPath(context) {
   const configured = vscode.workspace
     .getConfiguration("corvid")
     .get("lsp.path", "");
+  const exe = process.platform === "win32" ? "corvid-lsp.exe" : "corvid-lsp";
+  // The `corvid-lsp` on PATH first, so the server matches the `corvid` a
+  // terminal runs. An editor that was open while Corvid was installed has
+  // the PATH from before, so the installer's own folder comes next.
   const candidates = [
     configured,
     process.env.CORVID_LSP_PATH,
     repoBinary(context, "debug"),
     repoBinary(context, "release"),
-    "corvid-lsp",
+    onPath(exe),
+    process.env.CORVID_HOME && path.join(process.env.CORVID_HOME, "bin", exe),
+    path.join(os.homedir(), ".corvid", "bin", exe),
   ].filter(Boolean);
 
   for (const candidate of candidates) {
-    if (candidate === "corvid-lsp" || fs.existsSync(candidate)) {
+    if (fs.existsSync(candidate)) {
       return candidate;
     }
   }
   return "corvid-lsp";
+}
+
+// The full path of `exe` in a folder on PATH, or `undefined`.
+function onPath(exe) {
+  for (const folder of (process.env.PATH || "").split(path.delimiter)) {
+    if (folder && fs.existsSync(path.join(folder, exe))) {
+      return path.join(folder, exe);
+    }
+  }
+  return undefined;
 }
 
 function repoBinary(context, profile) {
