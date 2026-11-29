@@ -53,6 +53,10 @@ impl LlmAdapter for QuarantinedLlmAdapter {
         self.inner.handles(model)
     }
 
+    fn precedes_local_models(&self) -> bool {
+        self.inner.precedes_local_models()
+    }
+
     fn call<'a>(
         &'a self,
         req: &'a LlmRequestRef<'a>,

@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### Prompts routed to a local language model (Native model inference, N3c)
+
+A GGUF import is now a model prompts route to: a `route:` arm, a `progressive:` stage, `rollout`, an ensemble, `escalate_to`, and `CORVID_MODEL`.
+- **Dispatch order:** the interpreter registers each GGUF import's adapter, `LocalLanguageModel`, by alias when it starts on the IR. Every entry point builds its runtime before compiling, so this is the one place all of them pass. The registry asks adapters that answer before local models first: the test stand-in and recorded answers, marked by the new `precedes_local_models`. Then it asks local models, then everything else, so a provider that answers every model never takes a local model's prompts. A substitute replay quarantines local models too.
+- **Checks:** the route-target check accepts a GGUF import. A prompt routed to one must return `String` or `Stream<String>` (`E0244`). That is narrowed by refusing, and generation constrained to declared types widens it. The prompt's own words, inside the chat template, are counted with the file's tokenizer, and refused (`E0244`) when they alone fill the context. Calling the model directly is `E0243`.
+- **Cost:** `@budget` charges each call the import's effects. The worst case is the dearest model file any of the prompt's dispatch clauses can reach, then the existing multipliers count the calls. Before this, a routed local prompt cost nothing in the analysis.
+- **Found and filed:** `with max_tokens` takes only streaming prompts, so a `String` prompt routed to a local model is bounded only by the file's context. Filed as one `max_tokens` for every prompt.
+
 ### Generating with a GGUF model (Native model inference, N3b)
 
 ### A declared embedder that cannot run is refused, not searched lexically

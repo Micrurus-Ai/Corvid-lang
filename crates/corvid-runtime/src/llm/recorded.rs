@@ -109,6 +109,11 @@ fn read_answers(path: &Path) -> Result<HashMap<String, serde_json::Value>, Runti
 }
 
 impl LlmAdapter for RecordedAnswers {
+    /// A run that chose it asks no model, so it answers before local models.
+    fn precedes_local_models(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &str {
         RECORDED_ANSWERS
     }

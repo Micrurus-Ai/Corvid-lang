@@ -183,6 +183,13 @@ struct Interpreter<'ir> {
 
 impl<'ir> Interpreter<'ir> {
     fn new(ir: &'ir IrFile, runtime: &'ir Runtime) -> Self {
+        // The GGUF models the program imports answer the prompts routed to
+        // them, by the name each is imported as (B51 N3).
+        for import in &ir.imports {
+            if let (Some(alias), Some(corvid_models::LoadedModel::Language(file))) = (&import.alias, &import.model) {
+                runtime.register_local_language_model(alias, file.clone());
+            }
+        }
         let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
         let tools_by_id: HashMap<DefId, &IrTool> = ir.tools.iter().map(|t| (t.id, t)).collect();
         let prompts_by_id: HashMap<DefId, &IrPrompt> =

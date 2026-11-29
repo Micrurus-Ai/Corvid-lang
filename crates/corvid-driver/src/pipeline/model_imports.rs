@@ -8,7 +8,7 @@
 
 use crate::diagnostic::Diagnostic;
 use corvid_ast::{Decl, File, ImportSource};
-use corvid_models::{ModelError, ModelFile, ModelFormat, TokenizerFile};
+use corvid_models::{GgufFile, ModelError, ModelFile, ModelFormat, TokenizerFile};
 use corvid_types::{LoadedModel, ModelTable};
 use std::path::Path;
 use std::sync::Arc;
@@ -42,6 +42,7 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path) -> (ModelTable
             Some(ModelFormat::Tokenizer) => {
                 TokenizerFile::open(&path, &import.module).map(|tokenizer| LoadedModel::Tokenizer(Arc::new(tokenizer)))
             }
+            Some(ModelFormat::Gguf) => GgufFile::open(&path, &import.module).map(|model| LoadedModel::Language(Arc::new(model))),
             _ => ModelFile::open(&path, &import.module).map(|model| LoadedModel::Tensors(Arc::new(model))),
         };
         let loaded = match opened {
@@ -51,10 +52,7 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path) -> (ModelTable
                 continue;
             }
         };
-        let identity = match &loaded {
-            LoadedModel::Tensors(model) => model.identity().clone(),
-            LoadedModel::Tokenizer(tokenizer) => tokenizer.identity().clone(),
-        };
+        let identity = loaded.identity().clone();
         if let Some(pin) = &import.content_hash {
             if !pin.hex.eq_ignore_ascii_case(&identity.sha256) {
                 diagnostics.push(Diagnostic {

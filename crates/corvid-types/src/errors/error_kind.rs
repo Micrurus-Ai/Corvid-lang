@@ -183,6 +183,9 @@ pub enum TypeErrorKind {
     /// An imported model that cannot be called as written (B51).
     ModelNotCallable { model: String, reason: String },
 
+    /// A prompt routed to an imported language model it cannot use (B51 N3).
+    LocalModelPrompt { prompt: String, model: String, problem: String },
+
     /// `Weak::new(value)` only accepts heap-backed strong values.
     InvalidWeakNewTarget { got: String },
 
@@ -773,6 +776,7 @@ impl TypeErrorKind {
             Self::TensorElementUnknown { .. } => "E0241",
             Self::ModelCallMismatch { .. } => "E0242",
             Self::ModelNotCallable { .. } => "E0243",
+            Self::LocalModelPrompt { .. } => "E0244",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
@@ -1024,6 +1028,9 @@ impl TypeErrorKind {
             }
             Self::ModelCallMismatch { model, problem } => format!("the model `{model}` is called wrongly: {problem}"),
             Self::ModelNotCallable { model, reason } => format!("the model `{model}` cannot be called: {reason}"),
+            Self::LocalModelPrompt { prompt, model, problem } => {
+                format!("the prompt `{prompt}` cannot use the local model `{model}`: {problem}")
+            }
             Self::TensorElementUnknown { got } => {
                 format!("`{got}` is not a tensor element type; a tensor holds `Float32`, `Float64`, `Int64`, `Int32` or `Bool`")
             }
@@ -1608,6 +1615,9 @@ impl TypeErrorKind {
                 "give each input a tensor of the element type and shape the model file declares; `corvid check` shows them".into(),
             ),
             Self::ModelNotCallable { .. } => None,
+            Self::LocalModelPrompt { .. } => Some(
+                "route the prompt to a model that fits it, or change the prompt; `corvid check` shows the model's context length".into(),
+            ),
             Self::TensorElementUnknown { .. } => Some(
                 "write the element a model file declares, such as `Tensor<Float32, [1, 8]>`".into(),
             ),

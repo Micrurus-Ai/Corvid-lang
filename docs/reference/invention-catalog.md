@@ -292,7 +292,7 @@ Non-scope: evals run on the interpreter, not natively; a live run (`--live`) is 
 
 #### Local Models With Checked Tensors
 
-A model file runs in-process, with no Python and no network, and its inputs and outputs are typed from the file. A tensor of the wrong shape is a compile error, a changed file is refused against its `hash:` pin, `@budget` charges the call, and a replay answers it without loading the model. An imported `tokenizer.json` gives `tok.encode`, `tok.decode` and `tok.count`, traced and replayed the same way, so a prompt's token count is known before a call.
+A model file runs in-process, with no Python and no network, and its inputs and outputs are typed from the file. A tensor of the wrong shape is a compile error, a changed file is refused against its `hash:` pin, `@budget` charges the call, and a replay answers it without loading the model. An imported `tokenizer.json` gives `tok.encode`, `tok.decode` and `tok.count`, traced and replayed the same way, so a prompt's token count is known before a call. A `.gguf` language model is a model prompts route to, with its tokenizer and chat template read from the file and a prompt too long for its context refused when the program is checked.
 
 ```corvid
 import model "models/scorer.onnx" hash:sha256:"9f2c…" as scorer effects: local_inference
@@ -305,8 +305,8 @@ agent score(values: List<Float>) -> List<Float>:
 Spec: [local models](./local-models.md)
 Tour: `corvid tour --topic local-models`
 Roadmap: B51 in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
-Proof: [driver tests](../../crates/corvid-driver/tests/model_imports.rs) + [tokenizer driver tests](../../crates/corvid-driver/tests/tokenizer_imports.rs) + [runtime tests](../../crates/corvid-runtime/tests/model_calls.rs) + [tokenizer runtime tests](../../crates/corvid-runtime/tests/tokenizer_calls.rs) + [model tests](../../crates/corvid-models/tests/onnx_models.rs)
-Non-scope: models with several outputs, models imported by imported modules, and native and WebAssembly calls are refused by name for now; no model is bundled or downloaded.
+Proof: [driver tests](../../crates/corvid-driver/tests/model_imports.rs) + [tokenizer driver tests](../../crates/corvid-driver/tests/tokenizer_imports.rs) + [runtime tests](../../crates/corvid-runtime/tests/model_calls.rs) + [tokenizer runtime tests](../../crates/corvid-runtime/tests/tokenizer_calls.rs) + [language model driver tests](../../crates/corvid-driver/tests/language_model_imports.rs) + [GGUF tests](../../crates/corvid-models/tests/gguf_generation.rs) + [model tests](../../crates/corvid-models/tests/onnx_models.rs)
+Non-scope: models with several outputs, models imported by imported modules, native and WebAssembly calls, SentencePiece GGUF tokenizers and typed answers from a local language model are refused by name for now; GGUF runs on the CPU; no model is bundled or downloaded.
 
 #### Replay And Receipts
 

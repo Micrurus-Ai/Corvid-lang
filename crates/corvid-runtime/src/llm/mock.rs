@@ -248,6 +248,11 @@ impl EnvVarMockAdapter {
 }
 
 impl LlmAdapter for EnvVarMockAdapter {
+    /// A run that chose it asks no model, so it answers before local models.
+    fn precedes_local_models(&self) -> bool {
+        true
+    }
+
     fn supports_tool_turns(&self) -> bool { true }
 
     fn name(&self) -> &str {

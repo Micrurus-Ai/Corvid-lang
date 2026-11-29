@@ -33,10 +33,17 @@ impl ChatTemplate {
     }
 
     pub(super) fn render_user(&self, prompt: &str) -> Result<String, String> {
+        self.render(&[("user", prompt)])
+    }
+
+    /// A conversation, each message `(role, content)`, ready for the
+    /// assistant's answer.
+    pub(super) fn render(&self, messages: &[(&str, &str)]) -> Result<String, String> {
         let template = self.environment.get_template(NAME).map_err(|error| error.to_string())?;
+        let messages: Vec<_> = messages.iter().map(|&(role, content)| context! { role => role, content => content }).collect();
         template
             .render(context! {
-                messages => vec![context! { role => "user", content => prompt }],
+                messages => messages,
                 add_generation_prompt => true,
                 bos_token => self.bos_token.as_str(),
             })

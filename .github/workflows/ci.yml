@@ -191,8 +191,8 @@ jobs:
       - name: cargo test -p corvid-runtime --features local-models (model and tokenizer calls)
         run: cargo test --locked -p corvid-runtime --features local-models --test model_calls --test tokenizer_calls
 
-      - name: cargo test -p corvid-driver --features local-models (model and tokenizer imports)
-        run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports
+      - name: cargo test -p corvid-driver --features local-models (model, tokenizer and language model imports)
+        run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports
 
       - name: cargo test -p corvid-runtime --features python (Python on demand)
         run: cargo test --locked -p corvid-runtime --features python --test python_plugin

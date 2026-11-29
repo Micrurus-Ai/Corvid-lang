@@ -1,4 +1,4 @@
-# Local models: `import model` and `Tensor`
+# Local models: `import model`, `Tensor` and local language models
 
 A Corvid program runs a model file in-process, with no Python and no network. The model's inputs and outputs are typed from the file, so a tensor of the wrong shape is a compile error. Every call is traced with the file's identity, so a replay answers it without loading the model.
 
@@ -21,6 +21,7 @@ agent score(values: List<Float>) -> List<Float>:
 | --- | --- |
 | `*.onnx` | An ONNX model, called with tensors. |
 | `tokenizer.json`, `*.tokenizer.json` | A Hugging Face tokenizer, used through `encode`, `decode` and `count` ([below](#using-a-tokenizer)). |
+| `*.gguf` | A language model, which prompts route to ([below](#answering-prompts-with-a-local-language-model)). |
 
 - **`as <name>`** is required: it is the name the program calls the model by. A `use` list is refused, since a model has no declarations to lift.
 - **`hash:sha256:"<64 hex digits>"`** pins the file. A file whose SHA-256 differs is refused (`E0340`), so a changed model is never used by accident.
@@ -86,11 +87,44 @@ agent fits(question: String) -> Bool:
 - **Traced and replayed like a model call.** Each operation is a `model_call` and `model_result` named `tok.encode`, `tok.decode` or `tok.count`, with the file's SHA-256. A replay serves the recorded answer, so a run that branches on a count takes the same branch. A changed input or a changed file diverges.
 - **`@budget`** charges each operation the import's `effects:`.
 
+## Answering prompts with a local language model
+
+```corvid
+import model "models/qwen2.5-0.5b-instruct-q4_k_m.gguf" as local_chat effects: local_inference
+
+effect local_inference:
+    cost: $0.00
+
+prompt summarize(review: String) -> String:
+    route:
+        _ -> local_chat
+    "Summarize this review in one sentence: {review}"
+```
+
+A GGUF import is a model prompts route to, by the name it is imported as. It works wherever a declared `model` does: in a `route:` arm, a `progressive:` stage, `rollout`, an ensemble or `escalate_to`, and as `CORVID_MODEL=local_chat`. It runs in-process on the CPU, with no network.
+
+- **Everything comes from the file the hash pins:**
+  - *Architectures:* Llama (2, 3 and the others llama.cpp writes as `llama`), Qwen2 and Qwen3. Any other is refused at the import (`E0339`).
+  - *The context length.*
+  - *The tokenizer:* byte-level BPE files with the `qwen2` or `llama-bpe` pre-tokenizer, as Qwen2, Qwen2.5, Qwen3 and Llama 3 ship. It gives the same tokens as the model's own `tokenizer.json`. A SentencePiece file (Llama 2, Mistral, Gemma) or another pre-tokenizer is refused at the import, never tokenized by a guess.
+  - *The chat template:* the prompt is one user message inside the file's template, after any conversation history.
+- **The answer** stops at the model's end token, when the context is full, or at the prompt's `with max_tokens N` on a streaming prompt. With no `temperature`, the most likely token is always chosen, so the same prompt gets the same answer.
+- **The answer is text for now.** A prompt routed to a local model returns `String` or `Stream<String>`; any other return type is refused (`E0244`). Typed answers come with generation constrained to declared types.
+- **A prompt that cannot fit is refused before it runs.** If a prompt's own words, inside the chat template, already fill the context, that is `E0244` when the program is checked. A prompt that overflows only with its arguments fails when it runs, before anything is generated.
+- **Same as any model:**
+  - `@budget` charges each call the import's `effects:`;
+  - every call is traced as an `llm_call` under the import's name;
+  - a replay answers without reading the weights;
+  - recorded answers, when `[models] answers = "recorded"` chooses them, answer before the local model, as they do before any model.
+- **The weights** are read on the first answer and kept. One answer is generated at a time.
+- **Calling it is refused:** a language model is routed to, never called (`E0243`).
+
 ## Building Corvid with local models
 
 The model backends are pure Rust, with no C++ and no download at build time:
 - `tract` runs ONNX models;
-- `tokenizers` reads tokenizers.
+- `tokenizers` reads tokenizers;
+- `candle` runs GGUF language models, with `minijinja` for their chat templates.
 
 They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `corvid` built without it refuses a model import by name, saying how to get one with it, and never runs the model another way.
 
@@ -100,5 +134,7 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 - A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
 - Differential and mutation replay of a model call. Substitute replay serves it.
+- Metal on macOS: GGUF models run on the CPU for now.
+- SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed answers from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).

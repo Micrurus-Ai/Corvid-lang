@@ -11,6 +11,7 @@
 
 pub mod anthropic;
 pub mod gemini;
+pub mod local_model;
 pub mod mock;
 pub mod ollama;
 pub mod openai;
@@ -285,6 +286,11 @@ pub trait LlmAdapter: Send + Sync {
     /// dispatch — first match wins, in registration order.
     fn handles(&self, model: &str) -> bool;
 
+    /// Whether this adapter answers before a program's local models: the
+    /// test stand-in and recorded answers do, since a run that chose them
+    /// asks no model (B21). Providers do not.
+    fn precedes_local_models(&self) -> bool { false }
+
     /// Perform the call. Implementations may take however long they need;
     /// the interpreter awaits.
     fn call<'a>(
@@ -341,6 +347,13 @@ pub type LlmChunkStream =
 #[derive(Clone, Default)]
 pub struct LlmRegistry {
     adapters: Vec<Arc<dyn LlmAdapter>>,
+    /// The program's own local models, by the name it imports each as
+    /// (B51 N3). Registered when the program starts, after the runtime is
+    /// built, so shared by every clone of the registry.
+    local: Arc<std::sync::RwLock<Vec<Arc<dyn LlmAdapter>>>>,
+    /// Whether a substitute replay quarantined every adapter, so a local
+    /// model registered later is quarantined too.
+    quarantined: bool,
     health: Arc<Mutex<BTreeMap<String, ProviderHealth>>>,
 }
 
@@ -373,6 +386,41 @@ impl LlmRegistry {
             })
             .collect();
         self.adapters = wrapped;
+        self.quarantined = true;
+        let mut local = self.local.write().unwrap();
+        let wrapped: Vec<Arc<dyn LlmAdapter>> = local
+            .iter()
+            .cloned()
+            .map(|inner| {
+                let wrap: Arc<dyn LlmAdapter> = Arc::new(QuarantinedLlmAdapter::wrap(inner));
+                wrap
+            })
+            .collect();
+        *local = wrapped;
+    }
+
+    /// Add a local model the program imports, replacing one of the same
+    /// name. It answers after the test stand-in and recorded answers and
+    /// before every provider.
+    pub fn register_local(&self, adapter: Arc<dyn LlmAdapter>) {
+        let adapter: Arc<dyn LlmAdapter> =
+            if self.quarantined { Arc::new(QuarantinedLlmAdapter::wrap(adapter)) } else { adapter };
+        let mut local = self.local.write().unwrap();
+        local.retain(|existing| existing.name() != adapter.name());
+        local.push(adapter);
+    }
+
+    /// The adapter that answers `model`: the first registered one that
+    /// answers before local models, then a local model, then the rest in
+    /// registration order.
+    fn adapter_for(&self, model: &str) -> Option<Arc<dyn LlmAdapter>> {
+        if let Some(adapter) = self.adapters.iter().find(|a| a.precedes_local_models() && a.handles(model)) {
+            return Some(adapter.clone());
+        }
+        if let Some(adapter) = self.local.read().unwrap().iter().find(|a| a.handles(model)) {
+            return Some(adapter.clone());
+        }
+        self.adapters.iter().find(|a| !a.precedes_local_models() && a.handles(model)).cloned()
     }
 
     /// Dispatch `req` to the first adapter whose `handles` returns true.
@@ -392,12 +440,7 @@ impl LlmRegistry {
         } else {
             req.model
         };
-        let adapter = self
-            .adapters
-            .iter()
-            .find(|a| a.handles(model))
-            .ok_or_else(|| no_adapter_error(model))?
-            .clone();
+        let adapter = self.adapter_for(model).ok_or_else(|| no_adapter_error(model))?;
         adapter.stream(req).await
     }
 
@@ -410,12 +453,7 @@ impl LlmRegistry {
         } else {
             req.model
         };
-        let adapter = self
-            .adapters
-            .iter()
-            .find(|a| a.handles(model))
-            .ok_or_else(|| no_adapter_error(model))?
-            .clone();
+        let adapter = self.adapter_for(model).ok_or_else(|| no_adapter_error(model))?;
         let adapter_name = adapter.name().to_string();
         if req.tool_turn.is_some() && !adapter.supports_tool_turns() {
             return Err(RuntimeError::AdapterFailed {
@@ -440,14 +478,12 @@ impl LlmRegistry {
 
     /// Names of all registered adapters, in registration order.
     pub fn names(&self) -> Vec<String> {
-        self.adapters.iter().map(|a| a.name().to_string()).collect()
+        let local = self.local.read().unwrap();
+        self.adapters.iter().chain(local.iter()).map(|a| a.name().to_string()).collect()
     }
 
     pub fn adapter_name_for_model(&self, model: &str) -> Option<String> {
-        self.adapters
-            .iter()
-            .find(|adapter| adapter.handles(model))
-            .map(|adapter| adapter.name().to_string())
+        self.adapter_for(model).map(|adapter| adapter.name().to_string())
     }
 
     pub fn health(&self) -> Vec<ProviderHealth> {
@@ -525,6 +561,46 @@ mod tests {
         // A model no known provider serves; a known provider without its
         // key is `ModelKeyMissing` (see `providers`).
         assert!(matches!(err, RuntimeError::NoAdapter(ref m) if m == "my-own-model"));
+    }
+
+    /// An adapter that answers every model with its own name, and says
+    /// whether it answers before local models.
+    struct Named(&'static str, bool, Option<&'static str>);
+
+    impl LlmAdapter for Named {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn handles(&self, model: &str) -> bool {
+            self.2.is_none_or(|only| only == model)
+        }
+        fn precedes_local_models(&self) -> bool {
+            self.1
+        }
+        fn call<'a>(&'a self, _req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
+            Box::pin(async move { Ok(LlmResponse::new(serde_json::json!(self.0), TokenUsage::default())) })
+        }
+    }
+
+    /// B51 N3: a program's local model answers after the test stand-in and
+    /// recorded answers, and before a provider, even one that answers every
+    /// model; a local model registered again replaces the first.
+    #[test]
+    fn a_local_model_answers_after_stand_ins_and_before_providers() {
+        let mut providers = LlmRegistry::new();
+        providers.register(Arc::new(Named("any-provider", false, None)));
+        providers.register_local(Arc::new(Named("local_chat", false, Some("local_chat"))));
+        assert_eq!(providers.adapter_name_for_model("local_chat").as_deref(), Some("local_chat"));
+        assert_eq!(providers.adapter_name_for_model("gpt-4o").as_deref(), Some("any-provider"));
+
+        let mut stand_in = LlmRegistry::new();
+        stand_in.register(Arc::new(Named("recorded-answers", true, None)));
+        stand_in.register_local(Arc::new(Named("local_chat", false, Some("local_chat"))));
+        assert_eq!(stand_in.adapter_name_for_model("local_chat").as_deref(), Some("recorded-answers"));
+
+        let clone = providers.clone();
+        providers.register_local(Arc::new(Named("local_chat", false, Some("local_chat"))));
+        assert_eq!(clone.names().iter().filter(|name| *name == "local_chat").count(), 1, "replaced, and shared by clones");
     }
 
     #[tokio::test]

@@ -95,6 +95,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0241` | `TypeErrorKind::TensorElementUnknown` | A `Tensor` whose element type is not one a model file declares: `Float32`, `Float64`, `Int64`, `Int32` or `Bool` (B51). |
 | `E0242` | `TypeErrorKind::ModelCallMismatch` | A call to an imported model whose arguments do not fit the inputs the model file declares (B51). |
 | `E0243` | `TypeErrorKind::ModelNotCallable` | An imported model that cannot be called as written (B51). |
+| `E0244` | `TypeErrorKind::LocalModelPrompt` | A prompt routed to an imported language model it cannot use (B51 N3). |
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
 | `E0251` | `TypeErrorKind::BudgetUnbounded` | `@budget` on an agent whose worst case has no bound: a loop, a lambda, recursion or a callee nothing bounds. The budget promises the worst case is at most the limit, which cannot be shown. |
 

@@ -15,6 +15,19 @@ impl<'a> Checker<'a> {
         let mismatch = |problem: String| TypeErrorKind::ModelCallMismatch { model: model.to_string(), problem };
         let file = match loaded {
             LoadedModel::Tensors(file) => file,
+            LoadedModel::Language(_) => {
+                for arg in args {
+                    let _ = self.check_expr(arg);
+                }
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::ModelNotCallable {
+                        model: model.to_string(),
+                        reason: format!("a language model answers prompts routed to it, as `route: _ -> {model}`"),
+                    },
+                    span,
+                ));
+                return Type::Unknown;
+            }
             LoadedModel::Tokenizer(_) => {
                 for arg in args {
                     let _ = self.check_expr(arg);
@@ -129,8 +142,17 @@ impl<'a> Checker<'a> {
             checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
             Type::Unknown
         };
-        if let LoadedModel::Tensors(_) = loaded {
-            return refuse(self, format!("a model has no `{}`; it is called with its inputs, as `{model}(...)`", member.name));
+        match loaded {
+            LoadedModel::Tensors(_) => {
+                return refuse(self, format!("a model has no `{}`; it is called with its inputs, as `{model}(...)`", member.name));
+            }
+            LoadedModel::Language(_) => {
+                return refuse(
+                    self,
+                    format!("a language model has no `{}`; it answers prompts routed to it, as `route: _ -> {model}`", member.name),
+                );
+            }
+            LoadedModel::Tokenizer(_) => {}
         }
         let Some(operation) = corvid_models::TokenizerOperation::named(&member.name) else {
             return refuse(

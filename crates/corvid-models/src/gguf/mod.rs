@@ -137,6 +137,20 @@ impl GgufFile {
         }
     }
 
+    /// A conversation as the model is given it, each message `(role,
+    /// content)`, inside the file's chat template. A file without one takes
+    /// a single message only, as it is.
+    #[cfg(feature = "gguf")]
+    pub fn conversation_text(&self, messages: &[(&str, &str)]) -> Result<String, ModelError> {
+        match (&self.template, messages) {
+            (Some(template), _) => template.render(messages).map_err(|reason| self.failed(reason)),
+            (None, [(_, content)]) => Ok(content.to_string()),
+            (None, _) => Err(self.failed(
+                "the file has no chat template, so it takes one prompt, not a conversation".to_string(),
+            )),
+        }
+    }
+
     /// The token ids of `text`, its special tokens recognized, with the
     /// file's beginning-of-sequence token when it asks for one.
     #[cfg(feature = "gguf")]
@@ -161,5 +175,22 @@ impl GgufFile {
     /// Whether the weights have been read, which a replayed run never does.
     pub fn weights_read(&self) -> bool {
         self.weights.lock().map(|weights| weights.is_some()).unwrap_or(true)
+    }
+}
+
+impl GgufFile {
+    /// How many tokens `prompt` is once the file's chat template holds it,
+    /// for checking, before anything runs, that a prompt fits the context.
+    pub fn prompt_token_count(&self, prompt: &str) -> Result<u64, ModelError> {
+        #[cfg(feature = "gguf")]
+        {
+            let text = self.prompt_text(prompt)?;
+            Ok(self.encode(&text)?.len() as u64)
+        }
+        #[cfg(not(feature = "gguf"))]
+        {
+            let _ = prompt;
+            unreachable!("a GGUF file cannot be opened without its backend")
+        }
     }
 }

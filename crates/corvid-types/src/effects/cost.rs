@@ -1018,7 +1018,8 @@ impl<'a> CostAnalyzer<'a> {
             corvid_resolve::DeclKind::Prompt => {
                 let prompt = find_prompt(self.file, name)?;
                 // A step is located where it is called, as tool steps are.
-                let mut node = effect_node_for_prompt(prompt, self.registry);
+                let local = |model: &str| self.local_model_costs(model);
+                let mut node = effect_node_for_prompt(prompt, self.registry, &local);
                 node.span = span;
                 Some(bounded(node))
             }
@@ -1059,6 +1060,24 @@ impl<'a> CostAnalyzer<'a> {
             _ => None,
         })?;
         Some(effect_node_for_decl(&name.name, CostNodeKind::Tool, &import.effect_row, Effect::Safe, self.registry, span))
+    }
+
+    /// What one call to the model a prompt routes to, by `name`, costs when
+    /// it is a model file the program imports (B51 N3): its import's
+    /// `effects:`. `None` for a declared model, whose cost the prompt's own
+    /// effects carry.
+    fn local_model_costs(&self, name: &str) -> Option<HashMap<String, f64>> {
+        let import = self.file.decls.iter().find_map(|decl| match decl {
+            corvid_ast::Decl::Import(import)
+                if import.source == corvid_ast::ImportSource::Model
+                    && import.alias.as_ref().is_some_and(|alias| alias.name == name) =>
+            {
+                Some(import)
+            }
+            _ => None,
+        })?;
+        let effects: Vec<&str> = import.effect_row.effects.iter().map(|effect| effect.name.name.as_str()).collect();
+        Some(numeric_dimensions_from_profile(&self.registry.compose(&effects)))
     }
 
     /// A call into another `.cor` module, through a name a `use` lifted or
@@ -1344,6 +1363,7 @@ fn effect_node_for_decl(
 fn effect_node_for_prompt(
     prompt: &corvid_ast::PromptDecl,
     registry: &EffectRegistry,
+    local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, f64>>,
 ) -> CostTreeNode {
     let effect_names: Vec<&str> = prompt
         .effect_row
@@ -1353,6 +1373,12 @@ fn effect_node_for_prompt(
         .collect();
     let profile = registry.compose(&effect_names);
     let mut costs = numeric_dimensions_from_profile(&profile);
+    // A model file the prompt routes to (B51 N3) costs what its import
+    // declares on each call. The worst case is the dearest one it can
+    // reach; the multipliers below then count the calls.
+    for (dimension, value) in dearest_local_model(prompt, local_model_costs) {
+        *costs.entry(dimension).or_insert(0.0) += value;
+    }
     if prompt.params.iter().any(|p| matches!(p.ty, corvid_ast::TypeRef::Function { .. })) {
         // Each tool call can require another provider turn before the final response.
         for value in costs.values_mut() {
@@ -1410,6 +1436,40 @@ fn effect_node_for_prompt(
         dangerous: false,
         file: None,
     }
+}
+
+/// Per dimension, the most any one model file the prompt can reach costs
+/// per call, over every model its dispatch clauses name.
+fn dearest_local_model(
+    prompt: &corvid_ast::PromptDecl,
+    local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, f64>>,
+) -> HashMap<String, f64> {
+    let mut models: Vec<&corvid_ast::Ident> = Vec::new();
+    if let Some(route) = &prompt.route {
+        models.extend(route.arms.iter().map(|arm| &arm.model));
+    }
+    if let Some(progressive) = &prompt.progressive {
+        models.extend(progressive.stages.iter().map(|stage| &stage.model));
+    }
+    if let Some(rollout) = &prompt.rollout {
+        models.extend([&rollout.variant, &rollout.baseline]);
+    }
+    if let Some(ensemble) = &prompt.ensemble {
+        models.extend(ensemble.models.iter());
+        models.extend(ensemble.disagreement_escalation.iter());
+    }
+    if let Some(adversarial) = &prompt.adversarial {
+        models.extend([&adversarial.proposer, &adversarial.challenger, &adversarial.adjudicator]);
+    }
+    models.extend(prompt.stream.escalate_to.iter());
+    let mut dearest: HashMap<String, f64> = HashMap::new();
+    for costs in models.iter().filter_map(|model| local_model_costs(&model.name)) {
+        for (dimension, value) in costs {
+            let slot = dearest.entry(dimension).or_insert(0.0);
+            *slot = slot.max(value);
+        }
+    }
+    dearest
 }
 
 fn numeric_dimensions_from_profile(profile: &ComposedProfile) -> HashMap<String, f64> {
