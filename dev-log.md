@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### `with max_tokens` bounds any prompt
+
+A filed item, done. `with max_tokens N` was one of the stream-only modifiers, so a `String` prompt routed to a local model, which has no `model` declaration to carry `max_tokens:`, could only be bounded by the file's whole context. The sampling settings already carried a prompt's `max_tokens` to every adapter, the local one included; only the checker refused it. It now bounds any prompt's answer, and a stream is still also checked as it arrives. `min_confidence`, `backpressure` and `escalate_to` stay stream-only. Proof: a `String` prompt with `with max_tokens 3` on the tiny local model answers exactly what the file gives with that limit.
+
 ### A local answer's engine and device in the trace
 
 A filed item, done: `llm_result` gains optional `engine` and `device`, which the local adapter fills from what generated the answer (`Generated.device`, `GgufFile::engine`), through two new fields on `LlmResponse`. Hosted models, cache hits and older traces leave them out, so every trace still reads. llama.cpp's device is the one its build puts it on (`metal` builds only), not candle's probe. A reader comparing two runs can now tell a rounding difference between engines or devices from a changed model. Codex's trace reader sees two new optional fields.

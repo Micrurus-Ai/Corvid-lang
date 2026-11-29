@@ -217,3 +217,35 @@ fn a_budget_charges_the_prompt_the_import_declares() {
     let found = errors(&main, &path);
     assert!(found.iter().any(|e| e.starts_with("[E0250]")), "a $0.01 local prompt exceeds $0.005: {found:#?}");
 }
+
+/// `with max_tokens N` bounds a `String` prompt's answer, as it does a
+/// stream's: the answer is what the same file gives with that limit.
+#[tokio::test]
+async fn max_tokens_bounds_a_string_prompts_answer() {
+    let main = format!(
+        "{HEADER}prompt brief(text: String) -> String:\n    route:\n        _ -> local_chat\n    with max_tokens 3\n    \"Summarize {{text}}\"\n\nagent main() -> String:\n    return brief(\"hello\")\n"
+    );
+    let (dir, path) = project(&main, &TinyGguf { context_length: 512, ..TinyGguf::default() });
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+    let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+    let rendered = read_events_from_path(&trace)
+        .unwrap()
+        .into_iter()
+        .find_map(|e| match e {
+            TraceEvent::LlmCall { rendered: Some(rendered), .. } => Some(rendered),
+            _ => None,
+        })
+        .unwrap();
+    let file = opened(&ir);
+    let bounded = file
+        .generate(&file.prompt_text(&rendered).unwrap(), GenerationSettings { temperature: None, top_p: None, max_tokens: Some(3), seed: 0 })
+        .unwrap();
+    assert!(bounded.answer_tokens <= 3, "{bounded:?}");
+    match &answer {
+        corvid_vm::Value::String(text) => assert_eq!(text.as_ref(), bounded.text.as_str()),
+        other => panic!("{other:?}"),
+    }
+}

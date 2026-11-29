@@ -151,7 +151,9 @@ prompt classify(text: String) -> String:
 ```
 
 The model declaration sets the model's defaults; a per-prompt
-`with temperature 0.7` overrides them for that prompt only.
+`with temperature 0.7` overrides them for that prompt only, and
+`with max_tokens 200` bounds its answer, whether it returns a value or
+a stream; a stream is also checked as it arrives.
 Anything left unset falls through to the provider's default. The
 resolved values ride the request to all four provider adapters and
 are recorded in the trace's `llm_call` event, so a replayed run

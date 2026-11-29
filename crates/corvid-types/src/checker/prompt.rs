@@ -28,8 +28,9 @@ impl<'a> Checker<'a> {
                 context: format!("return type of function-calling prompt `{}`", p.name.name),
             }, p.return_ty.span()));
         }
+        // `with max_tokens N` bounds any prompt's answer; on a stream it is
+        // also checked as the answer arrives.
         let has_stream_modifiers = p.stream.min_confidence.is_some()
-            || p.stream.max_tokens.is_some()
             || p.stream.backpressure.is_some()
             || p.stream.escalate_to.is_some();
 
