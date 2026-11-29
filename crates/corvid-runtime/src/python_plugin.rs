@@ -68,8 +68,16 @@ fn python_library_candidates() -> Vec<PathBuf> {
         found.push(PathBuf::from(path));
         return found;
     }
-    // The library the machine's own `python3` reports.
-    let ask = "import sysconfig,os;d=sysconfig.get_config_var('LIBDIR') or '';l=sysconfig.get_config_var('LDLIBRARY') or '';print(os.path.join(d,l))";
+    // On macOS, the frameworks python.org and Homebrew install, newest
+    // first, before asking `python3`: Apple's `/usr/bin/python3` stub opens
+    // an install dialog on a Mac without the developer tools.
+    if cfg!(target_os = "macos") {
+        found.extend(macos_framework_libraries());
+    }
+    // The library the machine's own `python3` reports. A framework build
+    // names its library relative to `PYTHONFRAMEWORKPREFIX`, not `LIBDIR`.
+    let ask = "import sysconfig,os;g=sysconfig.get_config_var;l=g('LDLIBRARY') or '';\
+               d=g('PYTHONFRAMEWORKPREFIX') if g('PYTHONFRAMEWORK') else g('LIBDIR');print(os.path.join(d or '',l))";
     if let Ok(out) = std::process::Command::new("python3").args(["-c", ask]).output() {
         let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if out.status.success() && !path.is_empty() {
@@ -89,6 +97,34 @@ fn python_library_candidates() -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// Python framework libraries on macOS, newest Python first: python.org's
+/// (`/Library/Frameworks`) and Homebrew's (Apple silicon and Intel).
+fn macos_framework_libraries() -> Vec<PathBuf> {
+    let mut versions: Vec<(u32, PathBuf)> = Vec::new();
+    let mut add_versions_of = |framework: PathBuf| {
+        let Ok(entries) = std::fs::read_dir(framework.join("Versions")) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(minor) = name.strip_prefix("3.").and_then(|minor| minor.parse::<u32>().ok()) else { continue };
+            let library = entry.path().join("Python");
+            if minor >= 8 && library.is_file() {
+                versions.push((minor, library));
+            }
+        }
+    };
+    add_versions_of(PathBuf::from("/Library/Frameworks/Python.framework"));
+    for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        let Ok(entries) = std::fs::read_dir(prefix) else { continue };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with("python@3.") {
+                add_versions_of(entry.path().join("Frameworks").join("Python.framework"));
+            }
+        }
+    }
+    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    versions.into_iter().map(|(_, library)| library).collect()
 }
 
 #[cfg(unix)]
