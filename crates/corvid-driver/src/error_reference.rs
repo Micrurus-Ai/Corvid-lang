@@ -132,6 +132,13 @@ fn variant_docs(source: &str, enum_name: &str) -> BTreeMap<String, String> {
     docs
 }
 
+/// One code's entry in the reference: the diagnostic kind that declares
+/// it and what it means. Read from the same kinds the reference page is
+/// generated from, so a tool explaining a code cannot drift from the docs.
+pub fn explain(code: &str) -> Option<(String, String)> {
+    entries().remove(code.trim()).map(|entry| (entry.kind, entry.meaning))
+}
+
 /// The reference, as `docs/reference/errors.md` holds it.
 pub fn error_reference() -> String {
     let entries = entries();

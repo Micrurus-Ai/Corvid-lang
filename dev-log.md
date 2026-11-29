@@ -18,6 +18,31 @@ A GGUF import is now a model prompts route to: a `route:` arm, a `progressive:` 
 
 ### Generating with a GGUF model (Native model inference, N3b)
 
+### Compiler questions for coding AIs, CQ-1: `corvid mcp serve`
+
+`corvid mcp serve [project]` runs the compiler as an MCP server over
+stdio, so a coding assistant (Claude Code, Cursor and others) asks the
+compiler about a project instead of guessing from text. It is read-only:
+it never writes a file, runs a program or calls a model. Its three tools
+each read the code path the build uses:
+- `check`: the project's diagnostics, with code, severity, message, hint,
+  file, line and column, from the same compile `corvid check` runs;
+- `explain(code)`: an error code's meaning, from the diagnostic kinds the
+  error reference is generated from, through a new
+  `error_reference::explain`;
+- `actions`: every action, from the Application Contract.
+
+- **One protocol:** `mcp_protocol.rs` holds the protocol version, the
+  `initialize` reply and the JSON-RPC shapes. The served app's assistant
+  endpoint (`POST /mcp`) now uses it too, so the two servers cannot
+  disagree.
+- **Decided when building:** the command is `corvid mcp serve`, not
+  `corvid mcp`, which is already the group for MCP servers a program
+  uses (`corvid mcp regen`).
+- **Tested:** a recorded session covers `initialize`, a notification,
+  `tools/list` and each tool, a type error with its code and line, and
+  an unknown code or tool refused by name.
+
 ### A declared embedder that cannot run is refused, not searched lexically
 
 Filed while mapping deploy requirements. `[rag] embedder = "openai"` with

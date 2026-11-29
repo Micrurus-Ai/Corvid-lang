@@ -103,6 +103,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             }
         },
         Some(Command::Mcp(kind)) => match kind {
+            crate::cli::root::McpCommand::Serve { path } => crate::compiler_mcp::cmd_mcp_serve(&path),
             crate::cli::root::McpCommand::Regen { name } => {
                 crate::commands::add::cmd_mcp_regen(&name)
             }

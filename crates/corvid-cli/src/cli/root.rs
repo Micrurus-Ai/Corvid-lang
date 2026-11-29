@@ -1072,6 +1072,15 @@ pub enum SkillCommand {
 /// `corvid mcp <verb>` — maintenance for configured MCP servers.
 #[derive(clap::Subcommand, Debug)]
 pub enum McpCommand {
+    /// Run the compiler as an MCP server over stdio, so a coding assistant
+    /// can ask about this project: its diagnostics, what an error code
+    /// means, and its actions. Read-only: it never writes a file, runs a
+    /// program or calls a model.
+    Serve {
+        /// The project directory (entry `src/main.cor`) or a `.cor` file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Re-discover a configured server's tools and regenerate its
     /// typed module (`src/mcp/<name>.cor`).
     Regen {

@@ -34,8 +34,6 @@ use super::{auth_error, enforce_route_policy, epoch_ms, EnforcedRouteActor, Serv
 
 /// Where the assistant endpoint is served.
 pub(super) const MCP_PATH: &str = "/mcp";
-/// The MCP version this endpoint speaks when the client names none.
-const PROTOCOL_VERSION: &str = "2025-06-18";
 /// How long a pending confirmation waits for the person. Fixed: a short
 /// window only removes risk, and a longer one is a decision for
 /// on-behalf-of authority (B11).
@@ -154,14 +152,7 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
         .filter(|o| grant.as_ref().is_none_or(|g| g.mode_for(&o.endpoint.name).is_some()))
         .collect();
     match method {
-        "initialize" => rpc_result(
-            id,
-            json!({
-                "protocolVersion": request["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSION),
-                "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "corvid", "version": env!("CARGO_PKG_VERSION") },
-            }),
-        ),
+        "initialize" => rpc_result(id, crate::mcp_protocol::initialize_result(&request)),
         "ping" => rpc_result(id, json!({})),
         "tools/list" => rpc_result(
             id,
@@ -342,9 +333,9 @@ fn trace_confirmation(state: &ServeState, id: &str, action: &str, actor: &str, s
 }
 
 fn rpc_result(id: Json_, result: Json_) -> Response {
-    Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
+    Json(crate::mcp_protocol::result(id, result)).into_response()
 }
 
 fn rpc_error(id: Json_, code: i64, message: &str) -> Response {
-    Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })).into_response()
+    Json(crate::mcp_protocol::error(id, code, message)).into_response()
 }

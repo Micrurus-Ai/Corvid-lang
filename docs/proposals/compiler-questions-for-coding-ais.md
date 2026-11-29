@@ -13,10 +13,10 @@ Corvid's compiler already knows the whole application across tiers: every screen
 ## The design
 
 ```text
-$ corvid mcp
+$ corvid mcp serve
 ```
 
-`corvid mcp` runs a Model Context Protocol server over stdio for the project in the current directory. A coding assistant (Claude Code, Cursor, Copilot and others) adds it once, and then asks the compiler instead of guessing. Every tool is read-only, answers in typed JSON, and is computed by the same code the CLI and the editor use.
+`corvid mcp serve` runs a Model Context Protocol server over stdio for the project in the current directory. A coding assistant (Claude Code, Cursor, Copilot and others) adds it once, and then asks the compiler instead of guessing. Every tool is read-only, answers in typed JSON, and is computed by the same code the CLI and the editor use.
 
 | Tool | Answers |
 | --- | --- |
@@ -47,8 +47,8 @@ $ corvid mcp
 
 ## Slices
 
-- [ ] CQ-1. `corvid mcp` over stdio with `check`, `explain` and `actions`, tested with a recorded MCP session.
-- [ ] CQ-2. `callers_of` across tiers, from the editor service's index, with a test that finds a screen, a route, an agent and an assistant exposure for one action.
+- [x] CQ-1. `corvid mcp serve` over stdio with `check`, `explain` and `actions`, tested with a recorded MCP session.
+- [ ] CQ-2. (With it, the invention-catalog entry, README row and `corvid tour` demo: the cross-tier answer is the invention.) `callers_of` across tiers, from the editor service's index, with a test that finds a screen, a route, an agent and an assistant exposure for one action.
 - [ ] CQ-3. `impact_of_change` from the contract diff, with a test that changes an action's input and lists every affected caller.
 - [ ] CQ-4. `effects_of` with the worst-case cost.
 
