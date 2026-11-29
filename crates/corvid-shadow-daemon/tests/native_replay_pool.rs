@@ -24,6 +24,7 @@ agent main() -> Int:
     let recorded_trace = tmp.path().join("recorded-native.jsonl");
     let recorded = std::process::Command::new(&binary)
         .env("CORVID_TRACE_PATH", &recorded_trace)
+        .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", "{\"answer\":42}")
         .output()
