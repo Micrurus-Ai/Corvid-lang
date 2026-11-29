@@ -80,26 +80,33 @@ fn mk_or(parts: Vec<String>) -> String {
     }
 }
 
-fn num_digits(n: i64) -> usize {
+fn num_digits(n: i128) -> usize {
     n.abs().to_string().len()
 }
 
+/// A regex for the integers from `left` to `right`, each end included when
+/// given. It works in `i128`, so a range reaching `i64::MIN` is built
+/// without overflowing when its lower end is negated.
 pub fn rx_int_range(left: Option<i64>, right: Option<i64>) -> Result<String> {
+    rx_wide_int_range(left.map(i128::from), right.map(i128::from))
+}
+
+fn rx_wide_int_range(left: Option<i128>, right: Option<i128>) -> Result<String> {
     match (left, right) {
         (None, None) => Ok("-?(0|[1-9][0-9]*)".to_string()),
         (Some(left), None) => {
             if left < 0 {
                 Ok(mk_or(vec![
-                    rx_int_range(Some(left), Some(-1))?,
-                    rx_int_range(Some(0), None)?,
+                    rx_wide_int_range(Some(left), Some(-1))?,
+                    rx_wide_int_range(Some(0), None)?,
                 ]))
             } else {
                 let max_value = "9"
                     .repeat(num_digits(left))
-                    .parse::<i64>()
+                    .parse::<i128>()
                     .map_err(|e| anyhow!("Failed to parse max value for left {}: {}", left, e))?;
                 Ok(mk_or(vec![
-                    rx_int_range(Some(left), Some(max_value))?,
+                    rx_wide_int_range(Some(left), Some(max_value))?,
                     format!("[1-9][0-9]{{{},}}", num_digits(left)),
                 ]))
             }
@@ -107,11 +114,11 @@ pub fn rx_int_range(left: Option<i64>, right: Option<i64>) -> Result<String> {
         (None, Some(right)) => {
             if right >= 0 {
                 Ok(mk_or(vec![
-                    rx_int_range(Some(0), Some(right))?,
-                    rx_int_range(None, Some(-1))?,
+                    rx_wide_int_range(Some(0), Some(right))?,
+                    rx_wide_int_range(None, Some(-1))?,
                 ]))
             } else {
-                Ok(format!("-{}", rx_int_range(Some(-right), None)?))
+                Ok(format!("-{}", rx_wide_int_range(Some(-right), None)?))
             }
         }
         (Some(left), Some(right)) => {
@@ -124,12 +131,12 @@ pub fn rx_int_range(left: Option<i64>, right: Option<i64>) -> Result<String> {
             }
             if left < 0 {
                 if right < 0 {
-                    Ok(format!("(-{})", rx_int_range(Some(-right), Some(-left))?))
+                    Ok(format!("(-{})", rx_wide_int_range(Some(-right), Some(-left))?))
                 } else {
                     Ok(format!(
                         "(-{}|{})",
-                        rx_int_range(Some(0), Some(-left))?,
-                        rx_int_range(Some(0), Some(right))?
+                        rx_wide_int_range(Some(0), Some(-left))?,
+                        rx_wide_int_range(Some(0), Some(right))?
                     ))
                 }
             } else if num_digits(left) == num_digits(right) {
@@ -148,8 +155,8 @@ pub fn rx_int_range(left: Option<i64>, right: Option<i64>) -> Result<String> {
                     return Ok(format!("({lpref}[{lx}-{rx}])"));
                 }
 
-                let mut left_rec = lpref.parse::<i64>().unwrap_or(0);
-                let mut right_rec = rpref.parse::<i64>().unwrap_or(0);
+                let mut left_rec = lpref.parse::<i128>().unwrap_or(0);
+                let mut right_rec = rpref.parse::<i128>().unwrap_or(0);
                 if left_rec >= right_rec {
                     return Err(anyhow!(
                         "Invalid recursive range: left_rec ({}) must be less than right_rec ({})",
@@ -171,19 +178,19 @@ pub fn rx_int_range(left: Option<i64>, right: Option<i64>) -> Result<String> {
                 }
 
                 if left_rec <= right_rec {
-                    let inner = rx_int_range(Some(left_rec), Some(right_rec))?;
+                    let inner = rx_wide_int_range(Some(left_rec), Some(right_rec))?;
                     parts.push(format!("{inner}[0-9]"));
                 }
 
                 Ok(mk_or(parts))
             } else {
-                let break_point = 10_i64
+                let break_point = 10_i128
                     .checked_pow(num_digits(left) as u32)
                     .ok_or_else(|| anyhow!("Overflow when calculating break point"))?
                     - 1;
                 Ok(mk_or(vec![
-                    rx_int_range(Some(left), Some(break_point))?,
-                    rx_int_range(Some(break_point + 1), Some(right))?,
+                    rx_wide_int_range(Some(left), Some(break_point))?,
+                    rx_wide_int_range(Some(break_point + 1), Some(right))?,
                 ]))
             }
         }
@@ -367,11 +374,11 @@ pub fn rx_float_range(
                 Ok(mk_or(vec![
                     rx_float_range(
                         Some(left),
-                        Some(10f64.powi(num_digits(left_int_part) as i32)),
+                        Some(10f64.powi(num_digits(i128::from(left_int_part)) as i32)),
                         left_inclusive,
                         false,
                     )?,
-                    format!("[1-9][0-9]{{{},}}(\\.[0-9]+)?", num_digits(left_int_part)),
+                    format!("[1-9][0-9]{{{},}}(\\.[0-9]+)?", num_digits(i128::from(left_int_part))),
                 ]))
             }
         }
@@ -506,31 +513,31 @@ pub fn rx_float_range(
     }
 }
 
+/// The inclusive integer range a number schema allows. A bound the schema
+/// wrote as an integer is used exactly, so the ends of the `i64` range are
+/// kept; a fractional or float bound is rounded inward. An exclusive bound
+/// at the very end of `i64`, which no `i64` lies past, saturates there.
 pub(super) fn normalize_integer_bounds(num: &NumberSchema) -> (Option<i64>, Option<i64>) {
-    let minimum = match num.get_minimum() {
-        (Some(min_val), true) => {
-            if min_val.fract() != 0.0 {
-                Some(min_val.ceil())
-            } else {
-                Some(min_val + 1.0)
-            }
-        }
-        (Some(min_val), false) => Some(min_val.ceil()),
-        _ => None,
-    }
-    .map(|val| val as i64);
-    let maximum = match num.get_maximum() {
-        (Some(max_val), true) => {
-            if max_val.fract() != 0.0 {
-                Some(max_val.floor())
-            } else {
-                Some(max_val - 1.0)
-            }
-        }
-        (Some(max_val), false) => Some(max_val.floor()),
-        _ => None,
-    }
-    .map(|val| val as i64);
+    let minimum = match num.get_minimum_bound() {
+        (Some(bound), exclusive) => Some(match (bound.exact, exclusive) {
+            (Some(exact), false) => exact,
+            (Some(exact), true) => exact.saturating_add(1),
+            (None, false) => bound.value.ceil() as i64,
+            (None, true) if bound.value.fract() != 0.0 => bound.value.ceil() as i64,
+            (None, true) => (bound.value + 1.0) as i64,
+        }),
+        (None, _) => None,
+    };
+    let maximum = match num.get_maximum_bound() {
+        (Some(bound), exclusive) => Some(match (bound.exact, exclusive) {
+            (Some(exact), false) => exact,
+            (Some(exact), true) => exact.saturating_sub(1),
+            (None, false) => bound.value.floor() as i64,
+            (None, true) if bound.value.fract() != 0.0 => bound.value.floor() as i64,
+            (None, true) => (bound.value - 1.0) as i64,
+        }),
+        (None, _) => None,
+    };
     (minimum, maximum)
 }
 
@@ -852,6 +859,30 @@ mod test_ranges {
             }
         }
     }
+
+    /// The ends of the `i64` range, which an `f64` cannot hold: the range
+    /// is built exactly, and negating `i64::MIN` does not overflow.
+    #[test]
+    fn test_int_range_at_the_ends_of_i64() {
+        let full = rx_int_range(Some(i64::MIN), Some(i64::MAX)).unwrap();
+        let re = Regex::new(&format!("^{full}$")).unwrap();
+        for n in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX] {
+            assert!(re.is_match(&n.to_string()), "{n} is an i64");
+        }
+        assert!(!re.is_match("9223372036854775808"), "one past i64::MAX");
+        assert!(!re.is_match("-9223372036854775809"), "one past i64::MIN");
+
+        let lowest = rx_int_range(Some(i64::MIN), Some(i64::MIN + 2)).unwrap();
+        let re = Regex::new(&format!("^{lowest}$")).unwrap();
+        assert!(re.is_match("-9223372036854775808") && re.is_match("-9223372036854775806"));
+        assert!(!re.is_match("-9223372036854775805") && !re.is_match("-9223372036854775809"));
+
+        let from_min = rx_int_range(Some(i64::MIN), None).unwrap();
+        assert!(Regex::new(&format!("^{from_min}$")).unwrap().is_match("-9223372036854775808"));
+        let to_max = rx_int_range(None, Some(i64::MAX)).unwrap();
+        let re = Regex::new(&format!("^{to_max}$")).unwrap();
+        assert!(re.is_match("9223372036854775807") && !re.is_match("9223372036854775808"));
+    }
 }
 
 #[cfg(test)]
@@ -948,20 +979,20 @@ mod test_number_bounds {
                 minimum: if self.exclusive_minimum {
                     None
                 } else {
-                    self.minimum
+                    self.minimum.map(Into::into)
                 },
                 maximum: if self.exclusive_maximum {
                     None
                 } else {
-                    self.maximum
+                    self.maximum.map(Into::into)
                 },
                 exclusive_minimum: if self.exclusive_minimum {
-                    self.minimum
+                    self.minimum.map(Into::into)
                 } else {
                     None
                 },
                 exclusive_maximum: if self.exclusive_maximum {
-                    self.maximum
+                    self.maximum.map(Into::into)
                 } else {
                     None
                 },
