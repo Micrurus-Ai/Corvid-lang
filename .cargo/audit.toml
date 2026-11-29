@@ -22,4 +22,7 @@ ignore = [
     # ttf-parser: unmaintained, no fixed release. A transitive dependency of
     # font handling.
     "RUSTSEC-2026-0192",
+    # paste: unmaintained, no fixed release. A compile-time macro used by
+    # gemm, which candle (local GGUF and Whisper models) depends on.
+    "RUSTSEC-2024-0436",
 ]

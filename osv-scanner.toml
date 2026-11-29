@@ -3,7 +3,7 @@
 #
 # OSV reads GitHub's advisories (GHSA) as well as RustSec's, so it catches
 # what `cargo audit` cannot see. The job fails on any finding not listed
-# here. The entries are the same four "unmaintained" notices
+# here. The entries are the same five "unmaintained" notices
 # .cargo/audit.toml accepts, and the job fails if the two lists differ.
 # Change both together. Never add an entry for a vulnerability.
 
@@ -22,3 +22,7 @@ reason = "instant: unmaintained, no fixed release. A transitive dependency."
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0192"
 reason = "ttf-parser: unmaintained, no fixed release. A transitive dependency of font handling."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste: unmaintained, no fixed release. A compile-time macro used by gemm, which candle (local GGUF and Whisper models) depends on."
