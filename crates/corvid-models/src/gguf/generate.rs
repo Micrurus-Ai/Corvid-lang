@@ -199,8 +199,13 @@ impl GgufFile {
         };
         let mut loaded = self.weights.lock().map_err(|_| failed("an earlier answer failed while generating".to_string()))?;
         if loaded.is_none() {
-            let (device, kind) = compute_device();
+            let (device, mut kind) = compute_device();
             let weights = Weights::read(self, &device).map_err(&failed)?;
+            // llama.cpp puts the model on the GPU exactly when the build has
+            // `metal`, whatever candle's device is.
+            if self.engine() == super::GgufEngine::LlamaCpp {
+                kind = if cfg!(all(feature = "metal", target_os = "macos")) { ComputeDevice::Metal } else { ComputeDevice::Cpu };
+            }
             *loaded = Some(Loaded { weights, device, kind });
         }
         let Loaded { weights, device, kind } = loaded.as_mut().expect("read above");

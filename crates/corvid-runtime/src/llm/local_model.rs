@@ -6,7 +6,7 @@
 //! recorded answers and evaluations treat it as any other model.
 
 use crate::errors::RuntimeError;
-use crate::llm::{LlmAdapter, LlmRequestRef, LlmResponse, TokenUsage};
+use crate::llm::{LlmAdapter, LlmRequestRef, LlmResponse};
 use corvid_models::GgufFile;
 use futures::future::BoxFuture;
 use std::sync::Arc;
@@ -51,7 +51,7 @@ impl LlmAdapter for LocalLanguageModel {
             .await
             .map_err(|error| failed(format!("the model's run was interrupted: {error}")))?
             .map_err(failed)?;
-            Ok(LlmResponse::new(generated.0, generated.1))
+            Ok(generated)
         })
     }
 }
@@ -87,7 +87,7 @@ fn generate(
     messages: &[(&str, &str)],
     settings: corvid_models::GenerationSettings,
     schema: Option<&serde_json::Value>,
-) -> Result<(serde_json::Value, TokenUsage), String> {
+) -> Result<LlmResponse, String> {
     let text = file.conversation_text(messages).map_err(|error| error.to_string())?;
     let generated = match schema {
         Some(schema) => {
@@ -102,12 +102,17 @@ fn generate(
         None => serde_json::Value::String(generated.text.clone()),
     };
     let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
-    let usage = TokenUsage {
+    let usage = crate::llm::TokenUsage {
         prompt_tokens: count(generated.prompt_tokens),
         completion_tokens: count(generated.answer_tokens),
         total_tokens: count(generated.prompt_tokens.saturating_add(generated.answer_tokens)),
     };
-    Ok((answer, usage))
+    let mut response = LlmResponse::new(answer, usage);
+    // The trace records what generated it: two engines or devices can
+    // round differently.
+    response.engine = Some(file.engine().name().to_string());
+    response.device = Some(generated.device.name().to_string());
+    Ok(response)
 }
 
 // A corvid without local models cannot open a GGUF file, so it never
@@ -126,6 +131,6 @@ fn generate(
     _messages: &[(&str, &str)],
     _settings: (),
     _schema: Option<&serde_json::Value>,
-) -> Result<(serde_json::Value, TokenUsage), String> {
+) -> Result<LlmResponse, String> {
     Err("this corvid was built without local models; install a release, or build with `--features local-models`".to_string())
 }

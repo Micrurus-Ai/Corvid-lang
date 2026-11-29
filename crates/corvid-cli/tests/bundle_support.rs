@@ -567,6 +567,8 @@ fn write_classify_trace(
             model_version: None,
             result: serde_json::json!(result),
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         },
         TraceEvent::RunCompleted {
             ts_ms: 5,

@@ -72,6 +72,8 @@ pub fn llm_events(run_id: &str, writer: &str, agent: &str, prompt: &str, result:
             model_version: None,
             result: result.clone(),
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         },
         TraceEvent::RunCompleted {
             ts_ms: 5,

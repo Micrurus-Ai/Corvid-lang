@@ -66,6 +66,17 @@ async fn a_routed_prompt_is_answered_by_the_local_model_traced_and_replayed_with
         })
         .expect("the call is traced under the name the model is imported as");
     assert!(rendered.starts_with("Summarize ") && rendered.contains("hello"), "{rendered}");
+    // The result names what generated it, since engines and devices round
+    // differently.
+    let (engine, device) = events
+        .iter()
+        .find_map(|e| match e {
+            TraceEvent::LlmResult { model: Some(model), engine, device, .. } if model == "local_chat" => Some((engine.clone(), device.clone())),
+            _ => None,
+        })
+        .expect("the result is traced");
+    assert_eq!(engine.as_deref(), Some("candle"));
+    assert!(matches!(device.as_deref(), Some("cpu" | "metal")), "{device:?}");
     // The answer is the model's own: the same file, given the same text in
     // its chat template, answers the same.
     let file = opened(&ir);

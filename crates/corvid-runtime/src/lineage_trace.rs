@@ -460,6 +460,8 @@ mod tests {
                 model_version: None,
                 result: json!("text"),
                 chunk_boundaries: None,
+                engine: None,
+                device: None,
             },
             TraceEvent::ApprovalRequest { ts_ms: 10, run_id: RUN.into(), label: "SendEmail".into(), args: vec![] },
             TraceEvent::ApprovalResponse { ts_ms: 12, run_id: RUN.into(), label: "SendEmail".into(), approved: false },
@@ -506,6 +508,8 @@ mod tests {
             model_version: None,
             result: json!("text"),
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         };
         let usage = |ts_ms, tokens_in: u64, cost: f64| TraceEvent::HostEvent {
             ts_ms,

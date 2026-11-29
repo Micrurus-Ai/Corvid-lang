@@ -1229,6 +1229,8 @@ impl Runtime {
                                     model_version: model_version.clone(),
                                     result: serde_json::Value::String(text.clone()),
                                     chunk_boundaries: Some(bounds.clone()),
+                                    engine: None,
+                                    device: None,
                                 });
                             }
                         }
@@ -1264,6 +1266,8 @@ impl Runtime {
                                 model_version: model_version.clone(),
                                 result: serde_json::Value::String(text.clone()),
                                 chunk_boundaries: Some(bounds.clone()),
+                                engine: None,
+                                device: None,
                             });
                         }
                         Some((
@@ -1399,6 +1403,8 @@ impl Runtime {
                         model_version: trace_model_version.clone(),
                         result: cached.value.clone(),
                         chunk_boundaries: None,
+                        engine: None,
+                        device: None,
                     });
                 }
                 return Ok(PromptCache::cached_response(cached));
@@ -1534,6 +1540,8 @@ impl Runtime {
                 model_version: result_trace_model_version,
                 result: resp.value.clone(),
                         chunk_boundaries: None,
+                engine: resp.engine.clone(),
+                device: resp.device.clone(),
             });
         }
         Ok(resp)

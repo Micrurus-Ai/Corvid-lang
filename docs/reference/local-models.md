@@ -121,6 +121,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
   - a replay answers without reading the weights;
   - recorded answers, when `[models] answers = "recorded"` chooses them, answer before the local model, as they do before any model.
 - **The weights** are read on the first answer and kept. One answer is generated at a time.
+- **The trace says what answered:** each answer's `llm_result` records `engine` (`candle` or `llama-cpp`) and `device` (`cpu` or `metal`).
 - **GPU and CPU can answer differently.** Their arithmetic rounds differently, so even a greedy answer can change between them. A Mac whose GPU Metal cannot open, such as a virtual machine without one, answers on the CPU. A replay always gives back the recorded answer.
 - **Calling it is refused:** a language model is routed to, never called (`E0243`).
 

@@ -261,6 +261,8 @@ impl Tracer {
                 model_version,
                 result,
                 chunk_boundaries,
+                engine,
+                device,
             } => TraceEvent::LlmResult {
                 ts_ms,
                 run_id,
@@ -269,6 +271,8 @@ impl Tracer {
                 model_version,
                 result: r.redact(result),
                 chunk_boundaries,
+                engine,
+                device,
             },
             TraceEvent::LlmCall {
                 ts_ms,

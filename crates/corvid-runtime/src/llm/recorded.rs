@@ -133,6 +133,8 @@ impl LlmAdapter for RecordedAnswers {
                     confidence: None,
                     calibration: None,
                     chunk_boundaries: None,
+                    engine: None,
+                    device: None,
                 }),
                 None => Err(RuntimeError::Other(format!(
                     "prompt `{}` has no recorded answer for what it asked; record one with `corvid run --live --record`, which asks a model once and keeps its answer in `{}`",

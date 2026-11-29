@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### A local answer's engine and device in the trace
+
+A filed item, done: `llm_result` gains optional `engine` and `device`, which the local adapter fills from what generated the answer (`Generated.device`, `GgufFile::engine`), through two new fields on `LlmResponse`. Hosted models, cache hits and older traces leave them out, so every trace still reads. llama.cpp's device is the one its build puts it on (`metal` builds only), not candle's probe. A reader comparing two runs can now tell a rounding difference between engines or devices from a changed model. Codex's trace reader sees two new optional fields.
+
 ### A run that returns a stream ends with it
 
 The second filed replay item: an entry agent that returns a `Stream` recorded `run_completed` as soon as it returned, before anything read the stream, so the calls made while the stream was read came after the run's end in the trace, and a replay stopped at `run_completed` with the trace not used up.
