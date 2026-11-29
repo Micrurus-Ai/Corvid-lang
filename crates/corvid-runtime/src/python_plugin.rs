@@ -65,16 +65,18 @@ fn plugin_candidates() -> Vec<PathBuf> {
 }
 
 /// The cargo profile directory (`target/debug`, `target/release`, or the
-/// profile under `CARGO_TARGET_DIR`) that `exe` was built into: its nearest
-/// ancestor holding both `deps/` and `build/`. A test binary sits in
-/// `deps/`, or, with cargo's newer build-directory layout, in
-/// `build/<package>/<hash>/out/`. An installed `corvid` has no such
-/// ancestor, so this never looks outside a build.
+/// profile under `CARGO_TARGET_DIR`) that `exe` was built into, where cargo
+/// puts the plugin: its nearest ancestor holding the lock file cargo keeps
+/// there (`.cargo-lock`, or `.cargo-artifact-lock` in newer cargo). A test
+/// binary sits in `deps/`, or, with cargo's newer build-directory layout,
+/// in `build/<package>/<hash>/out/`, whose profile directory has no
+/// `deps/`. An installed `corvid` has no such ancestor, so this never looks
+/// outside a build.
 fn cargo_profile_dir(exe: &std::path::Path) -> Option<PathBuf> {
     exe.ancestors()
         .skip(1)
         .take(6)
-        .find(|dir| dir.join("deps").is_dir() && dir.join("build").is_dir())
+        .find(|dir| dir.join(".cargo-lock").is_file() || dir.join(".cargo-artifact-lock").is_file())
         .map(std::path::Path::to_path_buf)
 }
 
@@ -309,11 +311,17 @@ mod cargo_profile_tests {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("target").join("debug");
         let old = profile.join("deps");
-        let new = profile.join("build").join("corvid-runtime").join("586e36134c8e862d").join("out");
         std::fs::create_dir_all(&old).unwrap();
-        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(profile.join(".cargo-lock"), "").unwrap();
         assert_eq!(cargo_profile_dir(&old.join("python_plugin-1")), Some(profile.clone()));
-        assert_eq!(cargo_profile_dir(&new.join("python_plugin-1")), Some(profile));
+
+        // The newer layout, as CI's cargo writes it: no `deps/`, the test
+        // binary four folders down, and the newer lock file's name.
+        let newer = root.path().join("other").join("debug");
+        let binary_dir = newer.join("build").join("corvid-runtime").join("586e36134c8e862d").join("out");
+        std::fs::create_dir_all(&binary_dir).unwrap();
+        std::fs::write(newer.join(".cargo-artifact-lock"), "").unwrap();
+        assert_eq!(cargo_profile_dir(&binary_dir.join("python_plugin-1")), Some(newer));
 
         let install = root.path().join("usr").join("local").join("bin");
         std::fs::create_dir_all(&install).unwrap();
