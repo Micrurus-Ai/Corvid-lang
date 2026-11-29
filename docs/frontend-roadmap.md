@@ -13,6 +13,10 @@ The [shared release plan](../ROADMAP.md#releases) sets scope and dates. The two 
 
 2. **Visible agent activity.** On the same board, show which agent is acting, what it requested, and whether the request is pending, completed or refused. Use the backend's actual activity, approval and reversal records. A person can approve or decline a pending request and undo a reversible change when authorized. Test refusal, expired authority, and a concurrent edit before undo. Reload the page and verify its history against the server. A confirmed action and a separately required approval must stay distinct.
 
+   - [ ] **Backend dependency.** Expose a protected read for this board that survives a page reload and identifies the acting agent, its requested move, the confirmation decision, any separately required reviewer approval, and the action outcome. The current confirmation response gives the assistant decision links for one proposal. The reviewer queue lists pending approvals for a tenant. The board needs records it can correlate to the move and show to the signed-in person.
+   - [ ] **Reversal dependency.** Expose the recorded change and an authorized reversal that checks the revision produced by that change. If another edit has advanced the card, undo must preserve that edit and report the conflict.
+   - [ ] **Frontend verification once available.** Render those records on the generated board and exercise the permitted decisions and undo in Edge. Compare the reloaded history with the protected server read after completion, refusal, authority expiry and a conflicting edit.
+
 The frontend owns the dev console's graph view. Render the compiler's `corvid.agent_graph.v1` document in the console and verify it against the flagship example. Detailed component, action and performance checks are below.
 
 ### v0.3.0 - Foundations
