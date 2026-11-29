@@ -27,6 +27,15 @@ on:
 permissions:
   contents: read
 
+# One release build per ref at a time. A push to main while a nightly
+# builds keeps that build, and a newer push replaces any run still
+# waiting, so the queue never holds superseded commits: each nightly
+# comes from the latest main. Version tags have their own ref, so a
+# release is never dropped for a nightly.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   prepare:
     runs-on: ubuntu-latest
