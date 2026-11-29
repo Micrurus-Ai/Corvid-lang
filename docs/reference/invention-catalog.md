@@ -335,7 +335,7 @@ Spec: [local language models](./local-models.md#answering-prompts-with-a-local-l
 Tour: `corvid tour --topic constrained-generation`
 Roadmap: Generation constrained to declared types in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [typed local prompts](../../crates/corvid-driver/tests/language_model_imports.rs) + [every kind of type](../../crates/corvid-driver/tests/output_constraints.rs) + [random-weight generation](../../crates/corvid-models/tests/gguf_constrained.rs) + [the constraint](../../crates/corvid-models/src/constraint.rs)
-Non-scope: local models only, as hosted providers keep their own structured-output modes; typed streams, refinement ranges and lengths, and the 1,024 lowest `Int` values are not constrained, and refinements are checked when decoded.
+Non-scope: local models only, as hosted providers keep their own structured-output modes; typed streams and refinement ranges and lengths are not constrained, and refinements are checked when decoded.
 
 #### Transcripts That Cannot Give Orders
 

@@ -1160,7 +1160,7 @@ agent board_controls(card: Int) -> String:
         spec: "docs/reference/local-models.md#answering-prompts-with-a-local-language-model",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-driver/tests/language_model_imports.rs",
-        non_scope: "Local models only: hosted providers keep their own structured-output modes. Typed streams, numeric ranges and string lengths in refinements, and the 1,024 lowest `Int` values are not constrained; refinements are checked when decoded. No model is bundled or downloaded.",
+        non_scope: "Local models only: hosted providers keep their own structured-output modes. Typed streams, and numeric ranges and string lengths in refinements, are not constrained; refinements are checked when decoded. No model is bundled or downloaded.",
         source: r#"type Tone:
     | Warm
     | Neutral

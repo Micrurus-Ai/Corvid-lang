@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### Every `Int` can be generated: exact integer bounds in llguidance
+
+The constraint refused the 1,024 lowest `Int`s, because llguidance 1.9 read integer bounds as `f64` and overflowed negating `i64::MIN` (filed earlier today). The stronger fix is in the library, not around it, and Corvid already vendors llguidance. The vendored copy now keeps a bound written as an integer exactly (`Bound { value, exact }`) and builds integer ranges in `i128`; see `vendor/llguidance/CORVID.md`. Corvid's workaround, an allow-list of the lowest values and a refusal of bounds an `f64` would round, is gone: a model can write every `Int`, and a stated range is kept exactly, also past 2^53 and for exclusive bounds.
+
+**Proof:** `test_int_range_at_the_ends_of_i64` in the vendored `numeric.rs` and llguidance's 56 other library tests, run against the published crate's dev-dependencies; `an_int_is_held_to_64_bits` (both ends, exact bounds past 2^53, exclusive bounds, a fractional bound refused).
+
+**Upstream:** both vendored changes are prepared as a pull request for llguidance, to post only with the owner's OK; the vendored copy goes when they are released.
+
 ### Transcripts that cannot give orders, in public (Native model inference, N4d-4)
 
 The speech-to-text invention ships with its proof: a README row, an invention catalog entry and a proof-matrix row naming the tests behind each claim, and `corvid tour --topic speech-to-text`. The tour compiles without a model folder, as every topic does, so it reads `List<Segment>` and shows the explicit `trusted(segment.text)`; its pitch says how to import a Whisper folder. Native model inference now has N1 to N4 done; N5, opt-in faster backends, remains.
