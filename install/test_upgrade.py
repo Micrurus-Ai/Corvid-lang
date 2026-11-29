@@ -2,6 +2,7 @@
 import io
 import hashlib
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -121,7 +122,7 @@ mkdir "$7"''',
             path.write_bytes(("#!/bin/sh\n" + body + "\n").encode())
             path.chmod(0o755)
 
-    def package(version):
+    def package(version, extension=False):
         if WINDOWS:
             source = work / "cli.rs"
             source.write_text('fn main() { println!("corvid ' + version + '"); }')
@@ -139,6 +140,10 @@ mkdir "$7"''',
                 info = tarfile.TarInfo("std/version")
                 info.size = len(version)
                 out.addfile(info, io.BytesIO(version.encode()))
+                if extension:
+                    info = tarfile.TarInfo("extensions/corvid.vsix")
+                    info.size = len(b"vsix")
+                    out.addfile(info, io.BytesIO(b"vsix"))
 
     def run(success=True, extra=()):
         attempt = subprocess.run([*command, *extra], env=env, cwd=work, capture_output=True, text=True)
@@ -256,6 +261,49 @@ mkdir "$7"''',
                                         cwd=work, text=True)
         assert probe.strip() == "corvid v1", probe
         run(extra=["--uninstall"])
+
+        # A new account has no shell startup file. The installer creates the
+        # one the login shell reads, so a new terminal finds corvid, and the
+        # uninstaller takes the lines out again.
+        darwin = platform.system() == "Darwin"
+        for login_shell, startup in (("/bin/zsh", ".zshrc"),
+                                     ("/bin/bash", ".bash_profile" if darwin else ".bashrc"),
+                                     ("/bin/sh", ".profile")):
+            fresh = work / ("new account " + startup)
+            fresh.mkdir()
+            root = fresh / ".corvid"
+            env.update(HOME=str(fresh), SHELL=login_shell, CORVID_HOME=str(root), CORVID_NO_MODIFY_PROFILE="0")
+            package("v1")
+            output = run()
+            assert "warning" not in output.lower(), output
+            created = fresh / startup
+            assert sorted(p.name for p in fresh.iterdir() if p.name != ".corvid") == [startup], list(fresh.iterdir())
+            probe = subprocess.check_output([shell, "-c", '. "$HOME/' + startup + '"; corvid --version'],
+                                            env=env, cwd=work, text=True)
+            assert probe.strip() == "corvid v1", probe
+            run(extra=["--uninstall"])
+            assert "corvid" not in created.read_text(), created.read_text()
+
+        # On macOS, VS Code's command lives inside its app until the person
+        # puts it on PATH; the installer finds it there.
+        if darwin:
+            fresh = work / "new account with VS Code"
+            app_bin = fresh / "Applications/Visual Studio Code.app/Contents/Resources/app/bin"
+            app_bin.mkdir(parents=True)
+            log = work / "code.log"
+            (app_bin / "code").write_bytes(b'#!/bin/sh\necho "$*" > "$CODE_LOG"\n')
+            (app_bin / "code").chmod(0o755)
+            root = fresh / ".corvid"
+            # Only the system's commands and the mocks, so no editor this
+            # machine has installed is found or touched.
+            env.update(HOME=str(fresh), SHELL="/bin/zsh", CORVID_HOME=str(root), CODE_LOG=str(log),
+                       CORVID_SKIP_EDITOR_EXTENSION="0", PATH=str(mocks) + ":/usr/bin:/bin:/usr/sbin:/sbin")
+            package("v1", extension=True)
+            output = run()
+            assert "code will highlight .cor files" in output, output
+            assert log.read_text().strip() == "--install-extension " + str(root.resolve() / "extensions/corvid.vsix") + " --force", log.read_text()
+            env["CORVID_SKIP_EDITOR_EXTENSION"] = "1"
+            run(extra=["--uninstall"])
     else:
         package("v1")
         env.pop("OFFLINE")

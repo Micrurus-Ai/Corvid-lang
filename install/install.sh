@@ -33,6 +33,34 @@ have()  { command -v "$1" >/dev/null 2>&1; }
 package_entries="bin lib std runtime-py extensions src LICENSE LICENSE-MIT LICENSE-APACHE README.md"
 receipt=.corvid-package-files
 
+# The shell startup files the installer may edit, in one list: `each_profile
+# cmd` runs `cmd <file>` for each. `.bash_profile` is the one bash reads
+# when macOS Terminal opens a login shell.
+each_profile() {
+    for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc"; do
+        "$@" "$rc"
+    done
+}
+
+# Remove the exact three lines added for this installation from `$1`.
+remove_profile_lines() {
+    rc="$1"
+    [ -f "$rc" ] || return 0
+    [ -f "$ROOT/.corvid-profile-${rc##*/}" ] || return 0
+    CORVID_REMOVE_LINE="$(cat "$ROOT/.corvid-profile-${rc##*/}")" awk '
+        { lines[NR]=$0 }
+        END {
+            for (i=1; i<=NR; i++) {
+                if (lines[i]=="# corvid" &&
+                    lines[i+1]==ENVIRON["CORVID_REMOVE_LINE"] &&
+                    lines[i+2]=="export PATH=\"$CORVID_HOME/bin:$PATH\"") { i+=2; continue }
+                print lines[i]
+            }
+        }' "$rc" > "$lock/profile"
+    if ! cmp -s "$rc" "$lock/profile"; then cat "$lock/profile" > "$rc"; fi
+    rm -f "$lock/profile" "$ROOT/.corvid-profile-${rc##*/}"
+}
+
 uninstall() {
     [ -d "$ROOT" ] || return 0
     ROOT="$(cd "$ROOT" && pwd -P)"
@@ -42,22 +70,7 @@ uninstall() {
     trap 'rm -f "$lock/profile"; rmdir "$lock"' EXIT
     trap 'exit 1' INT TERM
     # Edit only the exact three lines added for this installation.
-    for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
-        [ -f "$rc" ] || continue
-        [ -f "$ROOT/.corvid-profile-${rc##*/}" ] || continue
-        CORVID_REMOVE_LINE="$(cat "$ROOT/.corvid-profile-${rc##*/}")" awk '
-            { lines[NR]=$0 }
-            END {
-                for (i=1; i<=NR; i++) {
-                    if (lines[i]=="# corvid" &&
-                        lines[i+1]==ENVIRON["CORVID_REMOVE_LINE"] &&
-                        lines[i+2]=="export PATH=\"$CORVID_HOME/bin:$PATH\"") { i+=2; continue }
-                    print lines[i]
-                }
-            }' "$rc" > "$lock/profile"
-        if ! cmp -s "$rc" "$lock/profile"; then cat "$lock/profile" > "$rc"; fi
-        rm -f "$lock/profile" "$ROOT/.corvid-profile-${rc##*/}"
-    done
+    each_profile remove_profile_lines
     for entry in $package_entries; do
         if grep -Fxq "$entry" "$ROOT/$receipt"; then rm -rf "${ROOT:?}/$entry"; fi
     done
@@ -75,6 +88,26 @@ case "${1-}" in
     *) die "unknown installer argument: $1" ;;
 esac
 
+# The command that installs extensions into the editor whose command is
+# named `$1`: the one on PATH, or on macOS the one inside the editor's app,
+# which is not on PATH until the person chooses to put it there.
+editor_command() {
+    if have "$1"; then printf '%s\n' "$1"; return 0; fi
+    [ "$os_kernel" = darwin ] || return 1
+    case "$1" in
+        code) app="Visual Studio Code" ;;
+        cursor) app="Cursor" ;;
+        codium) app="VSCodium" ;;
+        windsurf) app="Windsurf" ;;
+        *) return 1 ;;
+    esac
+    for apps in "$HOME/Applications" /Applications; do
+        command="$apps/$app.app/Contents/Resources/app/bin/$1"
+        if [ -x "$command" ]; then printf '%s\n' "$command"; return 0; fi
+    done
+    return 1
+}
+
 install_editor_support() {
     if [ "${CORVID_SKIP_EDITOR_EXTENSION:-0}" = "1" ]; then
         warn "Skipping editor support (CORVID_SKIP_EDITOR_EXTENSION=1)"
@@ -88,21 +121,19 @@ install_editor_support() {
     fi
 
     found=0
-    for editor in code cursor codium windsurf; do
-        if ! have "$editor"; then
-            continue
-        fi
+    for name in code cursor codium windsurf; do
+        editor="$(editor_command "$name")" || continue
         found=1
-        step "Installing Corvid syntax highlighting with $editor"
+        step "Installing Corvid syntax highlighting with $name"
         if "$editor" --install-extension "$vsix" --force; then
-            ok "$editor will highlight .cor files automatically"
+            ok "$name will highlight .cor files automatically"
         else
-            warn "$editor extension installation failed; run: $editor --install-extension \"$vsix\" --force"
+            warn "$name extension installation failed; run: \"$editor\" --install-extension \"$vsix\" --force"
         fi
     done
 
     if [ "$found" -eq 0 ]; then
-        warn "No supported editor CLI found; the bundled extension remains at $vsix"
+        warn "No supported editor found; to add Corvid highlighting later, open VS Code, Cursor, VSCodium or Windsurf and run \"Extensions: Install from VSIX...\" with $vsix"
     fi
 }
 
@@ -351,29 +382,47 @@ bin="$ROOT/bin"
 quoted_root="$(printf '%s' "$ROOT" | sed "s/'/'\\\\''/g")"
 home_line="export CORVID_HOME='$quoted_root'"
 path_ready=0
+
+# Add Corvid to PATH in `$1` if it exists and does not set CORVID_HOME
+# itself; a file already holding this installation's lines counts.
+add_profile_lines() {
+    rc="$1"
+    [ -f "$rc" ] || return 0
+    if [ -f "$ROOT/.corvid-profile-${rc##*/}" ] &&
+        grep -Fxq "$home_line" "$rc" &&
+        grep -Fxq 'export PATH="$CORVID_HOME/bin:$PATH"' "$rc"; then
+        path_ready=1
+    elif ! grep -v '^[[:space:]]*#' "$rc" | grep -q 'CORVID_HOME'; then
+        {
+            if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then printf '\n'; fi
+            printf '# corvid\n'
+            printf '%s\n' "$home_line"
+            printf 'export PATH="$CORVID_HOME/bin:$PATH"\n'
+        } >> "$rc"
+        printf '%s\n' "$home_line" > "$ROOT/.corvid-profile-${rc##*/}"
+        ok "  updated $rc"
+        path_ready=1
+    fi
+}
 case "${CORVID_NO_MODIFY_PROFILE:-0}:${PATH-}:" in
     *":$bin:"*) path_ready=1; ok "$bin already on PATH" ;;
     1:*) : ;;
     *)
         step "Adding $bin to PATH in shell rc files"
-        for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
-            [ -f "$rc" ] || continue
-            if [ -f "$ROOT/.corvid-profile-${rc##*/}" ] &&
-                grep -Fxq "$home_line" "$rc" &&
-                grep -Fxq 'export PATH="$CORVID_HOME/bin:$PATH"' "$rc"; then
-                path_ready=1
-            elif ! grep -v '^[[:space:]]*#' "$rc" | grep -q 'CORVID_HOME'; then
-                {
-                    if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then printf '\n'; fi
-                    printf '# corvid\n'
-                    printf '%s\n' "$home_line"
-                    printf 'export PATH="$CORVID_HOME/bin:$PATH"\n'
-                } >> "$rc"
-                printf '%s\n' "$home_line" > "$ROOT/.corvid-profile-${rc##*/}"
-                ok "  updated $rc"
-                path_ready=1
+        each_profile add_profile_lines
+        # A new account has no startup file yet, so a new terminal would not
+        # find corvid: create the one the login shell reads.
+        if [ "$path_ready" -eq 0 ]; then
+            case "${SHELL##*/}" in
+                zsh) rc="$HOME/.zshrc" ;;
+                bash) if [ "$os_kernel" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
+                *) rc="$HOME/.profile" ;;
+            esac
+            if [ ! -e "$rc" ] && : > "$rc" 2>/dev/null; then
+                add_profile_lines "$rc"
             fi
-        done
+        fi
+        [ "$path_ready" -eq 1 ] || warn "no shell startup file was changed, so a new terminal will not find corvid; add the two lines below to yours"
         ;;
 esac
 
