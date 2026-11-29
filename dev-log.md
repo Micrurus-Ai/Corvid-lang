@@ -8,6 +8,8 @@ The check enumerates the contract's typed positions instead of walking its JSON,
 
 **Found and fixed (its own commit):** the contract wrote a tensor's type as the parser's debug form (`Tensor { element: Ident { ... } }`), because its type-name writer fell back to `{:?}` for any type it did not list. It now writes tensors and function types through `TypeRef::source_text`, the one writer of a written type, and its match lists every kind of type, so a new one cannot fall through again. It also names a model's outputs record in full (`detector.Outputs`) where a field or result uses it, instead of the bare `Outputs` it wrote for every qualified name.
 
+**Then the parser:** the contract's type-name parser reads a tensor's shape as one argument, so `Tensor<Float32, [batch, 8]>` is no longer split at the comma inside it (`a_tensor_shape_is_one_argument`). The tensor forms themselves follow, the TypeScript one after frontend review (item 15).
+
 **Proof in CI:** `sdk_refusals.rs` (every generator gives one refusal naming each place; a contract without tensors is written as before), `the_contract_declares_the_record_and_the_sdks_refuse_it_by_name`, and `a_tensor_is_named_as_source_writes_it`.
 
 ### Releases include ONNX Runtime (owner decision, 2026-11-29)

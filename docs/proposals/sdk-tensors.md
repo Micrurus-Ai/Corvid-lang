@@ -61,7 +61,7 @@ The same in Swift (`enum detector { struct Outputs: Codable { ... } }`), Kotlin 
 ## Steps
 
 - [x] Every generator refuses a tensor or outputs record by name (2026-11-29).
-- [ ] The type-name parser reads a shape.
+- [x] The type-name parser reads a shape (2026-11-29).
 - [ ] TypeScript: the tensor form and the namespace, after frontend review.
 - [ ] Swift, Kotlin and Python: the same forms, each round-tripped by the existing SDK round-trip tests.
 - [ ] The refusal is removed once all four write both.
