@@ -136,13 +136,20 @@ impl TensorSpec {
     /// Whether a tensor of `element` and `shape` fits: same element type,
     /// same rank, and every fixed dimension equal.
     pub fn accepts(&self, element: ElementType, shape: &[u64]) -> bool {
-        element == self.element
-            && shape.len() == self.shape.len()
-            && self.shape.iter().zip(shape).all(|(dim, size)| match dim {
-                Dim::Fixed(n) => n == size,
-                Dim::Named(_) => true,
-            })
+        tensor_fits(self.element, &self.shape, element, shape)
     }
+}
+
+/// Whether a tensor of `element` and `shape` is a `Tensor<want, [dims]>`:
+/// same element type, same rank, and every fixed dimension equal. A
+/// model's inputs and a decoded tensor are both held to it.
+pub fn tensor_fits(want: ElementType, dims: &[Dim], element: ElementType, shape: &[u64]) -> bool {
+    element == want
+        && shape.len() == dims.len()
+        && dims.iter().zip(shape).all(|(dim, size)| match dim {
+            Dim::Fixed(n) => n == size,
+            Dim::Named(_) => true,
+        })
 }
 
 /// A model's inputs and outputs, in the file's order.

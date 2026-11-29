@@ -45,6 +45,12 @@ pub trait ValueReader {
         let _ = value;
         Err(no_json_form(&Type::Secret))
     }
+    /// A `Tensor`, written in its one JSON form (`TensorValue::to_json`).
+    /// Only the interpreter holds tensors, so every other reader refuses.
+    fn tensor(&mut self, value: &Self::Value) -> Result<corvid_models::TensorValue, String> {
+        let _ = value;
+        Err("a `Tensor` is held only by the interpreter".to_string())
+    }
 }
 
 /// Encode `value`, of type `ty`, as public JSON.
@@ -134,6 +140,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::Conflict(row, _) => self.sum(&crate::conflict_decl(row), value)?,
             Type::JsonError => self.record(&crate::json_error_decl(), value)?,
             Type::Segment => self.record(&crate::segment_decl(), value)?,
+            Type::Tensor { .. } => self.reader.tensor(value)?.to_json(),
             // The cursor-pagination envelope `{items, next_cursor, has_more}`.
             Type::Page(item) => {
                 let span = corvid_ast::Span::new(0, 0);

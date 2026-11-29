@@ -1386,6 +1386,7 @@ dependencies = [
  "corvid-currency",
  "corvid-decimal",
  "corvid-ir",
+ "corvid-models",
  "corvid-resolve",
  "corvid-time",
  "corvid-types",

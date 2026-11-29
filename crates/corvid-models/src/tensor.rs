@@ -77,19 +77,24 @@ impl TensorValue {
 
     /// The tensor a trace recorded, or why the record is not one.
     pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
-        let element = value.get("element").and_then(|e| e.as_str()).ok_or("a recorded tensor has no `element`")?;
+        let element = value.get("element").and_then(|e| e.as_str()).ok_or("a tensor's JSON has no `element`")?;
         let shape: Vec<u64> = value
             .get("shape")
             .and_then(|s| s.as_array())
-            .ok_or("a recorded tensor has no `shape`")?
+            .ok_or("a tensor's JSON has no `shape`")?
             .iter()
-            .map(|d| d.as_u64().ok_or("a recorded tensor's shape holds a value that is not a size"))
+            .map(|d| d.as_u64().ok_or("a tensor's shape holds a value that is not a size"))
             .collect::<Result<_, _>>()?;
-        let items = value.get("data").and_then(|d| d.as_array()).ok_or("a recorded tensor has no `data`")?;
-        let bad = || format!("a recorded `{element}` tensor holds a value of another type");
+        let items = value.get("data").and_then(|d| d.as_array()).ok_or("a tensor's JSON has no `data`")?;
+        let bad = || format!("a `{element}` tensor holds a value of another type");
         let data = match element {
             "Float32" => TensorData::Float32(
-                items.iter().map(|x| x.as_f64().map(|x| x as f32).ok_or_else(bad)).collect::<Result<_, _>>()?,
+                // Rounded to the nearest `Float32`, as the element type says;
+                // a number past its range is refused, never made infinite.
+                items
+                    .iter()
+                    .map(|x| x.as_f64().map(|x| x as f32).filter(|x| x.is_finite()).ok_or_else(bad))
+                    .collect::<Result<_, _>>()?,
             ),
             "Float64" => TensorData::Float64(items.iter().map(|x| x.as_f64().ok_or_else(bad)).collect::<Result<_, _>>()?),
             // A decimal string, as traces write it, or a plain number, as
@@ -110,7 +115,7 @@ impl TensorValue {
                     .collect::<Result<_, _>>()?,
             ),
             "Bool" => TensorData::Bool(items.iter().map(|x| x.as_bool().ok_or_else(bad)).collect::<Result<_, _>>()?),
-            other => return Err(format!("a recorded tensor has element `{other}`, which Corvid does not read")),
+            other => return Err(format!("a tensor's element `{other}` is not one Corvid reads")),
         };
         TensorValue::new(shape, data)
     }
