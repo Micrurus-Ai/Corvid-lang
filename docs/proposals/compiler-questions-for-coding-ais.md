@@ -59,7 +59,7 @@ Why the editor index and not the agent graph: the graph lists steps an entry poi
 ## Slices
 
 - [x] CQ-1. `corvid mcp serve` over stdio with `check`, `explain` and `actions`, tested with a recorded MCP session.
-- [ ] CQ-2. (With it, the invention-catalog entry, README row and `corvid tour` demo: the cross-tier answer is the invention.) `callers_of` across tiers, from the editor service's index, with a test that finds a screen, a route, an agent and an assistant exposure for one action.
+- [x] CQ-2. (With it, the invention-catalog entry, README row and `corvid tour` demo: the cross-tier answer is the invention.) `callers_of` across tiers, from the editor service's index, with a test that finds a screen, a route, an agent and an assistant exposure for one action.
 - [ ] CQ-3. `impact_of_change` from the contract diff, with a test that changes an action's input and lists every affected caller.
 - [ ] CQ-4. `effects_of` with the worst-case cost.
 

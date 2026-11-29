@@ -49,3 +49,10 @@ The install command was the README's, with `CORVID_VERSION=nightly`.
 | 6 | **The install fails on a Mac unless it has python.org's Python 3.15 exactly.** The installer stages the binary, then prints `dyld: Library not loaded: /Library/Frameworks/Python.framework/Versions/3.15/Python` and stops with `error: staged corvid failed its version check`. The macOS `corvid` linked the framework the build machine had, so it cannot start without that exact version; this Mac's 3.12 and 3.13 do not help. The installer's last line says nothing about what to do. | Fixed by [Python on demand](python-on-demand.md) (`4b52b2e5`): no macOS binary links Python, and the release check refuses one that does. The installer now names the framework an older release needs and points to the latest release. |
 
 Steps 2 to 8 are repeated against the first nightly that carries Python on demand.
+
+### Step 6, the tour (found 2026-11-28 while adding a topic)
+
+| # | What a newcomer saw | Fix |
+| --- | --- | --- |
+| 6 | `corvid tour --topic shared-actions`, which the README sends people to, fails. The REPL that plays a tour first refused `identity` and `action` as declarations, because its keyword list was a second copy of the file parser's and had fallen behind. | Fixed: the REPL asks the parser's own `at_decl_start`, the same rule a file follows, so every declaration a program may hold is accepted. |
+| 7 | With that fixed, the same tour still stops: the REPL types an action's `by: Caller` parameter as a `String` input, so `button_for(archive_card, card, "Archive")` is refused as taking 2 inputs. A file never counts `Caller` as an input. | To fix next: the REPL type-checks a declaration the way the checker does in a file, with `Caller` known. |

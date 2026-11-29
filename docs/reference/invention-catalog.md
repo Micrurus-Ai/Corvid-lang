@@ -862,6 +862,30 @@ Roadmap: B47 in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [driver tests](../../crates/corvid-driver/tests/agent_graph.rs) + [command tests](../../crates/corvid-cli/tests/graph_cmd.rs)
 Non-scope: a run's actual path (`corvid trace lineage`); an imported module's own entry points.
 
+#### Ask the Compiler, Not the Text
+
+A coding assistant learning a Python or TypeScript app searches text and guesses who calls what; it misses the screen that posts to an endpoint, or the assistant tool built from it. `corvid mcp serve` gives the assistant the compiler instead. It is a read-only Model Context Protocol server over stdio, and it answers from the same code paths the build uses:
+- `check`: diagnostics with codes and positions;
+- `explain`: what an error code means;
+- `actions`: every action, from the Application Contract;
+- `callers_of`: every use of an action, agent, prompt, tool or function, in every tier and module.
+
+```console
+$ corvid mcp serve        # an assistant calls tools/call callers_of {"name": "move_card"}
+form                agent board_controls       src/main.cor:27
+call                test moves_a_card          src/main.cor:41
+call                agent sweep                src/report.cor:6
+assistant_exposure  action move_card           src/main.cor:19
+```
+
+`callers_of` reads the resolver's bindings, the ones go-to-definition uses, for every module the module graph loads, so a caller in another file is found through its `use` or `alias.name` import. The server never writes a file, runs a program or calls a model.
+
+Spec: [compiler questions for coding AIs](../proposals/compiler-questions-for-coding-ais.md)
+Tour: `corvid tour --topic compiler-questions`
+Roadmap: Compiler questions for coding AIs in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
+Proof: [driver tests](../../crates/corvid-driver/tests/callers.rs) + [MCP session tests](../../crates/corvid-cli/tests/compiler_mcp.rs)
+Non-scope: what a change to the working tree breaks (`impact_of_change`, next) and an effect and cost summary (`effects_of`); writing code.
+
 ### The Application Surface
 
 #### Define Once, Get Everything

@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Ask the compiler who uses something: `corvid mcp serve` now answers `callers_of(name)` with every use of an action, agent, prompt, tool or function across screens, routes, agents, tests and imported modules. Each answer names how it is used (a call, a form, a button, assistant exposure), where, and on which line.
+
 Run a language model inside your program: `import model "models/qwen2.5-0.5b-instruct-q4_k_m.gguf" as local_chat`, then `route: _ -> local_chat` in a prompt, or `CORVID_MODEL=local_chat`. The model's tokenizer, chat template and context length come from the file. A prompt too long for it is refused when you check the program. Each answer is traced, replayed and budgeted like a hosted model's. Llama 3, Qwen2, Qwen2.5 and Qwen3 files run today, on the CPU, answering `String` prompts. See [local language models](docs/reference/local-models.md#answering-prompts-with-a-local-language-model).
 
 Give your coding assistant the compiler: `corvid mcp serve` runs an MCP server over stdio for the project in the current directory. It answers `check` (diagnostics with codes and positions), `explain` (what an error code means) and `actions` (every action with its inputs, permission and assistant exposure). It is read-only, and never writes, runs or calls a model.

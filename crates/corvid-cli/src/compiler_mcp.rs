@@ -11,6 +11,8 @@
 //!   `corvid check` runs;
 //! - `explain(code)`: an error code's meaning, from the diagnostic kinds
 //!   the error reference is generated from;
+//! - `callers_of(name)`: every use of a declaration, in every tier and
+//!   module, from the resolver's bindings (`corvid_driver::callers`);
 //! - `actions()`: every action, from the Application Contract.
 
 use std::io::{BufRead, Write};
@@ -61,6 +63,16 @@ fn tool_descriptions() -> Value {
                 "type": "object",
                 "properties": { "code": { "type": "string", "description": "A diagnostic code such as E0208 or W0280." } },
                 "required": ["code"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "callers_of",
+            "description": "Every use of an action, agent, prompt, tool or function, in every tier and module: each call, form (form_for), button (button_for), route handler or other reference, and an action's assistant exposure, with the declaration that holds it, file, line and column.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string", "description": "The declaration's name, such as move_card." } },
+                "required": ["name"],
                 "additionalProperties": false,
             },
         },
@@ -129,6 +141,18 @@ fn explain(arguments: &Value) -> Value {
     }
 }
 
+fn callers_of(project: &Project, arguments: &Value) -> Value {
+    let source = match project.source() {
+        Ok(source) => source,
+        Err(problem) => return tool_result(json!({ "error": problem }), true),
+    };
+    let name = arguments["name"].as_str().unwrap_or_default().trim();
+    match corvid_driver::callers::callers_of(&source, &project.entry, name) {
+        Ok(callers) => tool_result(json!({ "name": name, "callers": callers }), false),
+        Err(problem) => tool_result(json!({ "error": problem }), true),
+    }
+}
+
 fn actions(project: &Project) -> Value {
     let source = match project.source() {
         Ok(source) => source,
@@ -158,6 +182,7 @@ fn handle(project: &Project, request: &Value) -> Option<Value> {
             match request["params"]["name"].as_str().unwrap_or_default() {
                 "check" => mcp_protocol::result(id, check(project)),
                 "explain" => mcp_protocol::result(id, explain(arguments)),
+                "callers_of" => mcp_protocol::result(id, callers_of(project, arguments)),
                 "actions" => mcp_protocol::result(id, actions(project)),
                 other => mcp_protocol::error(id, -32602, &format!("unknown tool `{other}`")),
             }

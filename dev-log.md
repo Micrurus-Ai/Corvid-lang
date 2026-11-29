@@ -17,6 +17,33 @@ Each prompt's real reply schema must compile. A Review's public JSON is accepted
 
 ### Transcribing speech with Whisper (Native model inference, N4c)
 
+### Compiler questions for coding AIs, CQ-2: `callers_of`
+
+`corvid mcp serve` gains `callers_of(name)`: every use of an action,
+agent, prompt, tool or function, in every tier and module. Each answer
+names the use (`call`, `form`, `button`, `assistant_exposure`,
+`reference`), the declaration that holds it (`agent board_controls`,
+`route POST /cards/move`, `test doubles`) and its file, line and column.
+`corvid_driver::callers` reads the resolver's bindings, the ones
+go-to-definition uses, for the root and every module the module graph
+loads. A use in another module is found through that module's `use` or
+`alias.name` import. Test and eval assertions are searched as well as
+bodies. An unknown name is refused with its near matches.
+
+- **Invention, shipped with its proof:** "Ask the Compiler, Not the
+  Text" has a catalog entry, a README row, a proof-matrix row and a
+  `corvid tour --topic compiler-questions` demo.
+- **Found and fixed while adding the tour:**
+  - The REPL kept its own copy of the keywords that start a declaration,
+    which had no `identity` or `action`. So `corvid tour --topic
+    shared-actions`, which the README sends newcomers to, failed.
+  - It now asks the parser's `at_decl_start`.
+- **Found, filed:**
+  - The REPL then types `by: Caller` as a `String` input, so both tours
+    still stop at `button_for` (first-hour stumble 7).
+  - `corvid graph` lists the forms that call an action with its own
+    walk, which should read `callers`.
+
 `WhisperModel::transcribe(samples, on_segment)` runs candle's Whisper on 16 kHz mono audio, as OpenAI's reference decodes:
 - **Windows:** the audio is padded with 30 seconds of silence and cut into whole 30-second windows.
 - **Language:** a multilingual model detects it first, and an English-only model starts from `<|startoftranscript|>` alone.

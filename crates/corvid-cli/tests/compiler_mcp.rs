@@ -71,13 +71,14 @@ fn a_session_initializes_lists_the_tools_and_answers_each() {
             call(3, "check", json!({})),
             call(4, "actions", json!({})),
             call(5, "explain", json!({"code": "e0208"})),
+            call(6, "callers_of", json!({"name": "move_card"})),
         ],
     );
     // The notification gets no reply.
-    assert_eq!(replies.len(), 5, "{replies:#?}");
+    assert_eq!(replies.len(), 6, "{replies:#?}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "corvid");
     let tools: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(tools, ["check", "explain", "actions"]);
+    assert_eq!(tools, ["check", "explain", "callers_of", "actions"]);
 
     let check = &replies[2]["result"]["structuredContent"];
     assert_eq!(check["compiles"], true, "{check}");
@@ -112,4 +113,13 @@ fn an_unknown_code_or_tool_is_refused_by_name() {
     assert_eq!(replies[0]["result"]["isError"], true);
     assert!(replies[0]["result"]["structuredContent"]["error"].as_str().unwrap().contains("E9999"));
     assert_eq!(replies[1]["error"]["code"], -32602);
+}
+
+#[test]
+fn callers_of_names_the_assistant_exposure_of_an_action() {
+    let dir = project(BOARD);
+    let replies = session(dir.path(), &[call(1, "callers_of", json!({"name": "move_card"}))]);
+    let callers = &replies[0]["result"]["structuredContent"]["callers"];
+    let uses: Vec<&str> = callers.as_array().unwrap().iter().map(|c| c["use"].as_str().unwrap()).collect();
+    assert!(uses.contains(&"assistant_exposure"), "{callers}");
 }

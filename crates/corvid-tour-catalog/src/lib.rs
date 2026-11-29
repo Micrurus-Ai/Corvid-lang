@@ -1099,6 +1099,46 @@ agent refund_bot(id: String, items: Int where between(1, 50)) -> String:
 "#,
     },
     TourTopic {
+        name: "compiler-questions",
+        title: "Ask the Compiler, Not the Text",
+        category: "Verification",
+        pitch: "`corvid mcp serve` runs the compiler as a read-only Model Context Protocol server, so a coding assistant asks it instead of searching text. `check` gives diagnostics with codes and positions, `explain` what a code means, `actions` every action from the Application Contract, and `callers_of` every use of a declaration in every tier and module: the form and button that name an action, the agents and tests that call it, and its assistant exposure, each with the declaration that holds it and its line. Load this demo, then point an MCP client at `corvid mcp serve` and ask `callers_of` for `move_card`.",
+        spec: "docs/proposals/compiler-questions-for-coding-ais.md",
+        roadmap: "docs/backend-ai-roadmap.md",
+        test: "crates/corvid-driver/tests/callers.rs",
+        non_scope: "What a change to the working tree breaks (`impact_of_change`) and an effect and cost summary (`effects_of`) are the next slices; the server never writes code.",
+        source: r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+    delegation: up_to 8 hours
+
+type Column:
+    | Todo
+    | Done
+
+type MoveCard:
+    card: Int
+    to: Column
+    position: Int where between(0, 500)
+
+action move_card(move: MoveCard, by: Caller) -> Int requires permission("board.edit"):
+    assistants: allow "Move a card to another column."
+    return move.position
+
+action archive_card(card: Int, by: Caller) -> Int requires permission("board.edit"):
+    return card
+
+agent board_controls(card: Int) -> String:
+    move = form_for(move_card, MoveCard(card, Done, 0), "Move")
+    archive = button_for(archive_card, card, "Archive")
+    return move + archive
+"#,
+    },
+    TourTopic {
         name: "local-models",
         title: "Local Models With Checked Tensors",
         category: "AI-native ergonomics",
