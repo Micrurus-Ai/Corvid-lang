@@ -60,8 +60,9 @@ fn constraints() -> HashMap<String, OutputConstraint> {
 #[test]
 fn every_kind_of_type_is_enforced_exactly() {
     let constraints = constraints();
-    let review = r#"{"summary":"Good","stars":4,"score":0.5,"liked":true,"tags":["a"],"counts":{"x":1},"note":null,"tone":{"tag":"variant","type":"Tone","variant":"Warm"},"price":"19.99","took":"PT1H30M","at":"2026-07-11T08:30:00Z","currency":"EUR","time_zone":"Europe/Berlin","locale":"de-DE","data":"3q2-7w"}"#;
-    assert!(constraints["judge"].accepts(review), "the public JSON of a Review");
+    // Written as Corvid writes public JSON: keys sorted.
+    let review = public(r#"{"summary":"Good","stars":4,"score":0.5,"liked":true,"tags":["a"],"counts":{"x":1},"note":null,"tone":{"tag":"variant","type":"Tone","variant":"Warm"},"price":"19.99","took":"PT1H30M","at":"2026-07-11T08:30:00Z","currency":"EUR","time_zone":"Europe/Berlin","locale":"de-DE","data":"3q2-7w"}"#);
+    assert!(constraints["judge"].accepts(&review), "the public JSON of a Review");
     for (field, wrong) in [
         ("\"price\":\"19.99\"", "\"price\":\"nineteen\""),
         ("\"took\":\"PT1H30M\"", "\"took\":\"P1D\""),
@@ -71,7 +72,13 @@ fn every_kind_of_type_is_enforced_exactly() {
     ] {
         assert!(!constraints["judge"].accepts(&review.replace(field, wrong)), "{wrong} is refused");
     }
-    assert!(constraints["check"].accepts(r#"{"tag":"ok","ok":3}"#) && constraints["check"].accepts(r#"{"tag":"err","err":"no"}"#));
-    assert!(!constraints["check"].accepts(r#"{"tag":"ok","ok":"3"}"#));
+    assert!(constraints["check"].accepts(&public(r#"{"tag":"ok","ok":3}"#)));
+    assert!(constraints["check"].accepts(&public(r#"{"tag":"err","err":"no"}"#)));
+    assert!(!constraints["check"].accepts(&public(r#"{"tag":"ok","ok":"3"}"#)));
     assert!(constraints["tags"].accepts("[]"));
+}
+
+/// `json` as Corvid writes it: compact, with sorted keys.
+fn public(json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(json).unwrap().to_string()
 }

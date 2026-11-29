@@ -150,3 +150,10 @@ opt-level = 0
 # variable info can override per-shell with
 # `RUSTFLAGS='-C debuginfo=2'`.
 debug = "line-tables-only"
+
+# llguidance turns on serde_json's `preserve_order` for every crate in the
+# build, which would make Corvid's JSON key order depend on whether local
+# models are built in. The vendored copy differs only in not asking for it;
+# see vendor/llguidance/CORVID.md.
+[patch.crates-io]
+llguidance = { path = "vendor/llguidance" }

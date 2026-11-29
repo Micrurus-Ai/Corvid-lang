@@ -1,5 +1,17 @@
 # Corvid dev log
 
+### One JSON key order in every build
+
+**Found while checking G3 with local models built in:** ten driver and runtime tests failed only in that build, all over JSON key order. llguidance 1.9.1, added with generation constrained to declared types, turns on serde_json's `preserve_order` in its `Cargo.toml`. Cargo unifies features across a build, so in any `corvid` built with local models, as releases are, `serde_json::Map` became insertion-ordered for every crate. JSON keys then came out in insertion order, not the sorted order Corvid documents ([printed results](docs/proposals/printed-results.md), the typed-JSON C bridge). Where a map was filled from a `HashMap`, the order was random from run to run. No release had shipped with it.
+
+**The fix:** `vendor/llguidance` is llguidance 1.9.1 with that one feature request removed, patched in from the workspace `Cargo.toml` (`vendor/llguidance/CORVID.md`). llguidance keeps its own `IndexMap` for schema properties, so it builds unchanged and reads a schema's properties in sorted order, the order Corvid writes them. A model held to a record's schema now writes its keys sorted, as Corvid's own JSON is. `cargo tree --workspace --all-features` shows no `preserve_order`.
+
+**Alternatives considered:** turning `preserve_order` on everywhere would make dev builds match releases, but about 120 places write JSON, and any map built from a `HashMap` would print in random order, with no way to check them all. Sorting at each place that writes JSON has the same reach. Removing the feature restores sorted keys, deterministic by construction, in every build.
+
+**Guard:** `crates/corvid-models/tests/json_key_order.rs`, built with the local-model backends in CI, fails if any crate turns the feature back on. Removing the vendored copy is filed for when llguidance makes the feature optional.
+
+**Also fixed, in its own commit:** `a_reported_failure_is_a_failed_call_and_a_missing_tool_is_unknown` used the process-wide tool registry without the module's test guard, so it failed now and then under parallel runs.
+
 ### Typed prompts on a local model (Generation constrained to declared types, G3)
 
 A prompt routed to an imported GGUF model may now return any type whose reply schema the constraint can hold exactly. `E0244` for a typed answer is lifted.
