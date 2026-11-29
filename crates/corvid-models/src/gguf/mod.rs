@@ -5,6 +5,8 @@
 //! generates; a replayed run never reads them.
 
 #[cfg(feature = "gguf")]
+mod generate;
+#[cfg(feature = "gguf")]
 mod metadata;
 #[cfg(feature = "gguf")]
 mod template;
@@ -15,6 +17,9 @@ use crate::error::ModelError;
 use crate::identity::ModelIdentity;
 use crate::signature::ModelFormat;
 use std::path::{Path, PathBuf};
+
+#[cfg(feature = "gguf")]
+pub use generate::{GenerationSettings, Generated, StopReason};
 
 /// The model families N3 runs, by the file's `general.architecture`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +66,9 @@ pub struct GgufFile {
     vocab: vocab::Vocab,
     #[cfg(feature = "gguf")]
     template: Option<template::ChatTemplate>,
+    /// Read on the first answer; a replayed run never reads them.
+    #[cfg(feature = "gguf")]
+    weights: std::sync::Mutex<Option<generate::Weights>>,
 }
 
 impl GgufFile {
@@ -93,7 +101,7 @@ impl GgufFile {
             .map(|source| template::ChatTemplate::new(source, &vocab))
             .transpose()
             .map_err(invalid)?;
-        Ok(GgufFile { identity, path: path.to_path_buf(), info, vocab, template })
+        Ok(GgufFile { identity, path: path.to_path_buf(), info, vocab, template, weights: std::sync::Mutex::new(None) })
     }
 
     // Refused by name: the backend was not built into this corvid.
@@ -145,5 +153,13 @@ impl GgufFile {
     #[cfg(feature = "gguf")]
     fn failed(&self, reason: String) -> ModelError {
         ModelError::RunFailed { path: self.identity.path.clone(), reason }
+    }
+}
+
+#[cfg(feature = "gguf")]
+impl GgufFile {
+    /// Whether the weights have been read, which a replayed run never does.
+    pub fn weights_read(&self) -> bool {
+        self.weights.lock().map(|weights| weights.is_some()).unwrap_or(true)
     }
 }

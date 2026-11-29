@@ -4,6 +4,8 @@
 //! so a test can write the file it refuses.
 
 use candle_core::quantized::gguf_file::{self, Value};
+use candle_core::quantized::{GgmlDType, QTensor};
+use candle_core::{Device, Tensor};
 
 /// What [`TinyGguf::write`] puts in the file.
 #[derive(Debug, Clone)]
@@ -14,6 +16,8 @@ pub struct TinyGguf {
     pub pre: String,
     pub chat_template: Option<String>,
     pub add_bos: bool,
+    /// Seeds the random weights, so a different seed is a different model.
+    pub weights_seed: u64,
 }
 
 /// A template in Qwen's shape: each message between `<|im_start|>` and
@@ -36,6 +40,7 @@ impl Default for TinyGguf {
             pre: "qwen2".to_string(),
             chat_template: Some(TINY_CHAT_TEMPLATE.to_string()),
             add_bos: false,
+            weights_seed: 1,
         }
     }
 }
@@ -98,9 +103,82 @@ impl TinyGguf {
         if let Some(template) = &self.chat_template {
             metadata.push(("tokenizer.chat_template".into(), Value::String(template.clone())));
         }
+        let tensors = self.weights(tokens.len(), &mut metadata);
         let entries: Vec<(&str, &Value)> = metadata.iter().map(|(key, value)| (key.as_str(), value)).collect();
+        let tensor_entries: Vec<(&str, &QTensor)> = tensors.iter().map(|(name, tensor)| (name.as_str(), tensor)).collect();
         let mut bytes = std::io::Cursor::new(Vec::new());
-        gguf_file::write(&mut bytes, &entries, &[]).expect("the tiny GGUF file is written");
+        gguf_file::write(&mut bytes, &entries, &tensor_entries).expect("the tiny GGUF file is written");
         bytes.into_inner()
+    }
+}
+
+/// The tiny model's sizes: one layer, 8 wide, two query heads of 4 sharing
+/// one key and value head.
+const EMBEDDING: usize = 8;
+const HEADS: usize = 2;
+const KV_HEADS: usize = 1;
+const HEAD_DIM: usize = EMBEDDING / HEADS;
+const FEED_FORWARD: usize = 16;
+
+impl TinyGguf {
+    /// Random weights in the layout of the file's architecture, with the
+    /// metadata its loader reads. A family Corvid does not run gets none.
+    fn weights(&self, vocab: usize, metadata: &mut Vec<(String, Value)>) -> Vec<(String, QTensor)> {
+        let arch = self.architecture.as_str();
+        if !["llama", "qwen2", "qwen3"].contains(&arch) {
+            return Vec::new();
+        }
+        let count = |n: usize| Value::U32(n as u32);
+        metadata.extend([
+            (format!("{arch}.attention.head_count"), count(HEADS)),
+            (format!("{arch}.attention.head_count_kv"), count(KV_HEADS)),
+            (format!("{arch}.embedding_length"), count(EMBEDDING)),
+            (format!("{arch}.block_count"), count(1)),
+            (format!("{arch}.feed_forward_length"), count(FEED_FORWARD)),
+            (format!("{arch}.attention.layer_norm_rms_epsilon"), Value::F32(1e-6)),
+            (format!("{arch}.rope.freq_base"), Value::F32(10000.0)),
+            (format!("{arch}.rope.dimension_count"), count(HEAD_DIM)),
+            (format!("{arch}.attention.key_length"), count(HEAD_DIM)),
+        ]);
+        let mut state = self.weights_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let mut tensor = |name: &str, dims: &[usize], ones: bool| {
+            let len: usize = dims.iter().product();
+            let values: Vec<f32> = (0..len)
+                .map(|_| {
+                    if ones {
+                        return 1.0;
+                    }
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    ((state >> 40) as f32 / (1u64 << 24) as f32) - 0.5
+                })
+                .collect();
+            let tensor = Tensor::from_vec(values, dims, &Device::Cpu).expect("a weight tensor");
+            (name.to_string(), QTensor::quantize(&tensor, GgmlDType::F32).expect("an f32 weight"))
+        };
+        let kv = KV_HEADS * HEAD_DIM;
+        let mut tensors = vec![
+            tensor("token_embd.weight", &[vocab, EMBEDDING], false),
+            tensor("output_norm.weight", &[EMBEDDING], true),
+            tensor("output.weight", &[vocab, EMBEDDING], false),
+            tensor("blk.0.attn_norm.weight", &[EMBEDDING], true),
+            tensor("blk.0.ffn_norm.weight", &[EMBEDDING], true),
+            tensor("blk.0.attn_q.weight", &[EMBEDDING, EMBEDDING], false),
+            tensor("blk.0.attn_k.weight", &[kv, EMBEDDING], false),
+            tensor("blk.0.attn_v.weight", &[kv, EMBEDDING], false),
+            tensor("blk.0.attn_output.weight", &[EMBEDDING, EMBEDDING], false),
+            tensor("blk.0.ffn_gate.weight", &[FEED_FORWARD, EMBEDDING], false),
+            tensor("blk.0.ffn_up.weight", &[FEED_FORWARD, EMBEDDING], false),
+            tensor("blk.0.ffn_down.weight", &[EMBEDDING, FEED_FORWARD], false),
+        ];
+        if arch == "qwen2" {
+            tensors.push(tensor("blk.0.attn_q.bias", &[EMBEDDING], false));
+            tensors.push(tensor("blk.0.attn_k.bias", &[kv], false));
+            tensors.push(tensor("blk.0.attn_v.bias", &[kv], false));
+        }
+        if arch == "qwen3" {
+            tensors.push(tensor("blk.0.attn_q_norm.weight", &[HEAD_DIM], true));
+            tensors.push(tensor("blk.0.attn_k_norm.weight", &[HEAD_DIM], true));
+        }
+        tensors
     }
 }

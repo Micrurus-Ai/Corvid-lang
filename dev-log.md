@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### Generating with a GGUF model (Native model inference, N3b)
+
+`GgufFile::generate(prompt, settings)` answers through candle-transformers' quantized Llama, Qwen2 and Qwen3 on the CPU:
+- **Order:** the prompt goes through once, then one token at a time.
+- **Stopping:** at an end token (left out of the answer), at a full context, or at `max_tokens`. The `Generated` result says which.
+- **Choosing tokens:** with no temperature, or 0, the most likely token is always taken, so the same prompt gets the same answer. A declared temperature (and top_p) samples with a seed.
+- **The weights** are read on the first answer and kept. One answer is generated at a time, since the attention cache is the model's. A prompt that leaves no room in the context is refused before the weights are read.
+
+The loop that chooses tokens takes the model as a function, so unit tests drive it with a scripted stand-in and check each stop reason and what the model is given at each step exactly. A random-weight model cannot be made to emit an end token on demand. `TinyGguf` now writes random weights in each architecture's layout, one layer eight wide. The integration tests run all three architectures, and check that the answer is repeatable, that different weights answer differently, and that a seeded sample repeats. candle-transformers added five crates.
+
 ### Reading a GGUF language model (B51 N3a)
 
 `corvid_models::GgufFile` opens a `.gguf` file behind the new `gguf` feature (candle-core's reader), which `local-models` turns on. Everything a prompt needs comes from the one file the hash pins:
