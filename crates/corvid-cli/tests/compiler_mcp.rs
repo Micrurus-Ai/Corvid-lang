@@ -78,7 +78,7 @@ fn a_session_initializes_lists_the_tools_and_answers_each() {
     assert_eq!(replies.len(), 6, "{replies:#?}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "corvid");
     let tools: Vec<&str> = replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(tools, ["check", "explain", "callers_of", "actions"]);
+    assert_eq!(tools, ["check", "explain", "callers_of", "impact_of_change", "actions"]);
 
     let check = &replies[2]["result"]["structuredContent"];
     assert_eq!(check["compiles"], true, "{check}");
@@ -122,4 +122,53 @@ fn callers_of_names_the_assistant_exposure_of_an_action() {
     let callers = &replies[0]["result"]["structuredContent"]["callers"];
     let uses: Vec<&str> = callers.as_array().unwrap().iter().map(|c| c["use"].as_str().unwrap()).collect();
     assert!(uses.contains(&"assistant_exposure"), "{callers}");
+}
+
+/// Runs git in `dir` with a fixed identity, so the test commits nothing
+/// in anyone's name and reads no global configuration.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Corvid test", "-c", "user.email=test@corvid.invalid", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// The working tree's change is compared with the last commit: the
+/// changed action is named with its assistant exposure.
+#[test]
+fn impact_of_change_compares_the_working_tree_with_the_last_commit() {
+    let dir = project(BOARD);
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-q", "-m", "board"]);
+    let changed = BOARD.replace("between(0, 500)", "between(0, 100)").replace(
+        "action move_card(move: MoveCard, by: Caller)",
+        "action move_card(move: MoveCard, note: String, by: Caller)",
+    );
+    std::fs::write(dir.path().join("src").join("main.cor"), changed).unwrap();
+
+    let replies = session(dir.path(), &[call(1, "impact_of_change", json!({}))]);
+    let answer = &replies[0]["result"]["structuredContent"];
+    assert_eq!(replies[0]["result"]["isError"], false, "{answer}");
+    let changed: Vec<&str> = answer["impact"]["changed"].as_array().unwrap().iter().map(|c| c["declaration"].as_str().unwrap()).collect();
+    assert!(changed.contains(&"action move_card") && changed.contains(&"type MoveCard"), "{answer}");
+    let action = answer["impact"]["changed"].as_array().unwrap().iter().find(|c| c["declaration"] == "action move_card").unwrap();
+    assert!(action["callers"].as_array().unwrap().iter().any(|c| c["use"] == "assistant_exposure"), "{answer}");
+}
+
+#[test]
+fn impact_of_change_outside_a_repository_says_so() {
+    let dir = project(BOARD);
+    let replies = session(dir.path(), &[call(1, "impact_of_change", json!({}))]);
+    assert_eq!(replies[0]["result"]["isError"], true);
+    let answer = replies[0]["result"]["structuredContent"]["error"].as_str().unwrap().to_string();
+    assert!(answer.contains("git repository") || answer.contains("no commit"), "{answer}");
 }

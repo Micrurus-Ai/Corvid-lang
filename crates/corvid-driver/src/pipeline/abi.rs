@@ -84,6 +84,20 @@ pub fn compile_to_application_contract_with_config(
     generated_at: &str,
     config: Option<&CorvidConfig>,
 ) -> Result<corvid_abi::app_contract::ApplicationContract, Vec<Diagnostic>> {
+    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None)
+}
+
+/// [`compile_to_application_contract_with_config`], with each imported
+/// file read through `open_source` when it returns the file's bytes, and
+/// from disk when it returns `None`. The change-impact question compiles
+/// the last commit's version this way.
+pub(crate) fn compile_to_application_contract_with_sources(
+    source: &str,
+    source_path_for_contract: &str,
+    generated_at: &str,
+    config: Option<&CorvidConfig>,
+    open_source: &dyn Fn(&std::path::Path) -> Option<Vec<u8>>,
+) -> Result<corvid_abi::app_contract::ApplicationContract, Vec<Diagnostic>> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let tokens = match lex(source) {
         Ok(t) => t,
@@ -96,11 +110,12 @@ pub fn compile_to_application_contract_with_config(
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
     let resolved = resolve(&file);
     diagnostics.extend(resolved.errors.iter().cloned().map(Diagnostic::from));
-    let outcome = super::typecheck_driver_file(
+    let outcome = super::typecheck_with_sources(
         &file,
         &resolved,
         std::path::Path::new(source_path_for_contract),
         config,
+        open_source,
     );
     diagnostics.extend(outcome.diagnostics);
     let checked = outcome.result.checked;

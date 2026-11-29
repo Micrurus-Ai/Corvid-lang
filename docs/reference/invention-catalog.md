@@ -920,7 +920,8 @@ A coding assistant learning a Python or TypeScript app searches text and guesses
 - `check`: diagnostics with codes and positions;
 - `explain`: what an error code means;
 - `actions`: every action, from the Application Contract;
-- `callers_of`: every use of an action, agent, prompt, tool or function, in every tier and module.
+- `callers_of`: every use of an action, agent, prompt, tool or function, in every tier and module;
+- `impact_of_change`: what the uncommitted changes do, against the last commit: each declaration changed, added or removed, every use of each, and each action change a client of the published contract would see, breaking ones first.
 
 ```console
 $ corvid mcp serve        # an assistant calls tools/call callers_of {"name": "move_card"}
@@ -930,7 +931,7 @@ call                agent sweep                src/report.cor:6
 assistant_exposure  action move_card           src/main.cor:19
 ```
 
-`callers_of` reads the resolver's bindings, the ones go-to-definition uses, for every module the module graph loads, so a caller in another file is found through its `use` or `alias.name` import. The server never writes a file, runs a program or calls a model.
+`callers_of` reads the resolver's bindings, the ones go-to-definition uses, for every module the module graph loads, so a caller in another file is found through its `use` or `alias.name` import. `impact_of_change` compares each declaration's written text with the last commit's and finds the uses with the same index, so it answers even when the change stops the program compiling. Then the contract diff is skipped, and the answer says why. The server never writes a file, runs a program or calls a model.
 
 Spec: [compiler questions for coding AIs](../proposals/compiler-questions-for-coding-ais.md)
 Tour: `corvid tour --topic compiler-questions`

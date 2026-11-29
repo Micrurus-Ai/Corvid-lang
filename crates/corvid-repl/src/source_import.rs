@@ -10,8 +10,10 @@ use std::path::Path;
 
 /// Result of parsing and resolving a source file for import.
 pub struct ParsedSource {
-    pub source: String,
     pub file: File,
+    /// Each declaration's text, annotations and all
+    /// (`corvid_driver::declaration_text`).
+    texts: Vec<String>,
     pub resolved: Resolved,
     pub dep_graph: DepGraph,
     pub errors: Vec<String>,
@@ -58,9 +60,13 @@ pub fn parse_text(source: String, path: &Path) -> Result<ParsedSource, String> {
     let errors: Vec<String> = resolved.errors.iter().map(|e| e.to_string()).collect();
     let dep_graph = build_dep_graph(&file, &resolved);
 
+    let texts = corvid_driver::declaration_text::declaration_texts(&source, &file)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     Ok(ParsedSource {
-        source,
         file,
+        texts,
         resolved,
         dep_graph,
         errors,
@@ -153,17 +159,9 @@ fn collect_forward_deps(
     }
 }
 
-/// The text of the file's declaration at `index`: from the end of the
-/// one before it to its own end. A declaration's span starts at its
-/// keyword, so this is what carries its `@` annotations, its visibility
-/// and the comments above it.
+/// The text of the file's declaration at `index`.
 fn decl_text(source: &ParsedSource, index: usize) -> String {
-    let start = match index {
-        0 => 0,
-        _ => source.file.decls[index - 1].span().end,
-    };
-    let end = source.file.decls[index].span().end;
-    source.source[start..end].trim_start().to_string()
+    source.texts[index].clone()
 }
 
 /// A `./` or `../` import in a file outside the working directory, which

@@ -1,5 +1,32 @@
 # Corvid dev log
 
+### What a change does, for coding AIs (compiler questions, CQ-3)
+
+`corvid mcp serve` answers `impact_of_change()` against the last commit:
+- **Changed declarations:** each one changed, added or removed, by kind and name (`action move_card`, `type MoveCard`).
+- **Uses:** every use of each in every tier.
+- **Contract changes:** each action change a client of the published contract would see, breaking ones first.
+
+`corvid_driver::change_impact` does the comparison, reading the base through a function, and the MCP tool supplies the last commit with `git show HEAD:<path>`. The changed files it compares are the entry and every changed or new `.cor` file under the project.
+
+**Why not the contract diff alone,** as first planned: the change this is for, an action input that its callers no longer fit, stops the working tree compiling, and then there is no contract. Declaration text needs only a parse, and `callers_of` resolves without type-checking, so those two parts still answer. The contract part says why it was skipped.
+
+**Reuse:**
+- The last commit's contract reads its imported modules from the last commit, through `compile_to_application_contract_with_sources`, the module loader's existing source override. The public contract compile now calls it.
+- Declaration text, annotations and all, moved into `corvid_driver::declaration_text`. The REPL's source import now reads it, and cuts each file once instead of once per declaration.
+- `corvid_resolve::decl_kind_name` is public, for the labels.
+
+**Found and fixed:** a declaration's text ran on through the blank lines after it, so adding a blank line would have looked like a change.
+
+**Proof:**
+- `change_impact.rs` (driver):
+  - a changed action input lists the action with its form and assistant exposure;
+  - a narrower input range is a breaking contract change;
+  - a change that stops compiling still lists callers and says why the contract was skipped;
+  - added and removed declarations are named;
+  - a changed module is compared from its own base.
+- `compiler_mcp.rs`: a real temporary git repository, committed with a fixed identity and no global configuration, then changed and asked.
+
 ### `with max_tokens` bounds any prompt
 
 A filed item, done. `with max_tokens N` was one of the stream-only modifiers, so a `String` prompt routed to a local model, which has no `model` declaration to carry `max_tokens:`, could only be bounded by the file's whole context. The sampling settings already carried a prompt's `max_tokens` to every adapter, the local one included; only the checker refused it. It now bounds any prompt's answer, and a stream is still also checked as it arrives. `min_confidence`, `backpressure` and `escalate_to` stay stream-only. Proof: a `String` prompt with `with max_tokens 3` on the tiny local model answers exactly what the file gives with that limit.
