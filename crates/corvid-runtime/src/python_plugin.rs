@@ -202,15 +202,63 @@ pub(crate) struct PythonError {
     pub traceback: String,
 }
 
-/// Sends one request to the plugin, loading it (and Python) first.
-pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, RuntimeError> {
+/// One request's text, and where its reply goes.
+type PythonJob = (CString, std::sync::mpsc::SyncSender<Result<String, RuntimeError>>);
+
+thread_local! {
+    /// Whether this is the thread every Python call runs on.
+    static ON_PYTHON_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Sends `text` to the plugin from this thread, loading it first.
+fn send_here(text: &CString) -> Result<String, RuntimeError> {
     let plugin = plugin()?;
-    let text = CString::new(request.to_string()).map_err(|e| RuntimeError::Marshal(e.to_string()))?;
-    let reply = unsafe {
+    Ok(unsafe {
         let raw = (plugin.request)(text.as_ptr());
         let reply = CStr::from_ptr(raw).to_string_lossy().into_owned();
         (plugin.free)(raw);
         reply
+    })
+}
+
+/// The thread every Python call runs on. Python keeps state for each
+/// thread that calls into it and tears it down when that thread exits.
+/// Python 3.14 does that in a thread-exit destructor, which crashed a
+/// short-lived caller thread on exit (a `cargo test` thread, a blocking
+/// task). So one thread, started on the first call and never exiting,
+/// owns every call; callers wait for its reply.
+fn python_thread() -> &'static std::sync::Mutex<std::sync::mpsc::Sender<PythonJob>> {
+    static THREAD: OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<PythonJob>>> = OnceLock::new();
+    THREAD.get_or_init(|| {
+        let (jobs, queue) = std::sync::mpsc::channel::<PythonJob>();
+        std::thread::Builder::new()
+            .name("corvid-python".into())
+            .spawn(move || {
+                ON_PYTHON_THREAD.with(|on| on.set(true));
+                for (text, reply) in queue {
+                    let _ = reply.send(send_here(&text));
+                }
+            })
+            .expect("start the thread Python calls run on");
+        std::sync::Mutex::new(jobs)
+    })
+}
+
+/// Sends one request to the plugin, loading it (and Python) first, on the
+/// thread every Python call runs on.
+pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, RuntimeError> {
+    let text = CString::new(request.to_string()).map_err(|e| RuntimeError::Marshal(e.to_string()))?;
+    // A call Python itself makes back into Corvid is already on the thread.
+    let reply = if ON_PYTHON_THREAD.with(|on| on.get()) {
+        send_here(&text)?
+    } else {
+        let (reply_to, reply) = std::sync::mpsc::sync_channel(1);
+        python_thread()
+            .lock()
+            .map_err(|_| RuntimeError::Marshal("the Python thread's queue is poisoned".into()))?
+            .send((text, reply_to))
+            .map_err(|_| RuntimeError::Marshal("the thread Python calls run on has stopped".into()))?;
+        reply.recv().map_err(|_| RuntimeError::Marshal("the thread Python calls run on has stopped".into()))??
     };
     let mut reply: Value = serde_json::from_str(&reply).map_err(|e| RuntimeError::Marshal(format!("python plugin reply: {e}")))?;
     if let Some(ok) = reply.get_mut("ok") {

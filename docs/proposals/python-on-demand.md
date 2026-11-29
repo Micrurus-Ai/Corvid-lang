@@ -72,6 +72,10 @@ Policy stays on the host. `PythonSandboxProfile`'s effect check runs before any 
 - [x] PY-2. A release check on stock Ubuntu 22.04 and 24.04 with no Python installed: install, doctor, `corvid new`, `corvid run`. A second check with Python 3.12 runs `corvid new --with-python-tools`.
 - [x] PY-3. `corvid doctor` reports whether Python tools can load, through the same lookup the runtime uses.
 
+## Found after shipping (2026-11-29)
+
+Every Python call runs on one long-lived thread, `corvid-python`. Python keeps state per calling thread and, from 3.14, tears it down in a thread-exit destructor, which crashed short-lived callers when they exited. A test calls Python from eight threads and checks every call ran on the same Python thread.
+
 ## Non-scope
 
 - Choosing among several installed Pythons. The first `libpython3` found is used, and `CORVID_PYTHON_LIBRARY` overrides it.

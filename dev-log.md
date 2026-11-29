@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Every Python call runs on one thread (Python on demand, CI red since 4b52b2e5)
+
+CI on main failed in every run since Python on demand landed. The Python tests crashed with SIGSEGV on the Linux runner, and passed everywhere else.
+
+**Finding the cause:** the job log, where the post-mortem wrote the gdb backtrace, needs a signed-in account. So CI now also writes each core's top frames, and which Python the run loaded, as annotations, which anyone can read. They showed two things:
+- The runner image had moved to Python 3.14.4.
+- The crash is in `__nptl_deallocate_tsd`, from `start_thread`: a thread-exit destructor. Python keeps state for each thread that calls into it, and 3.14 tears it down when that thread exits. A short-lived caller thread, which is what `cargo test` gives each test, crashed on exit.
+
+Locally, with 3.12, it never happened.
+
+**The fix:** every Python call now runs on one thread, `corvid-python`, started on the first call and never exiting. Callers send their request and wait for the reply, and a call Python makes back into Corvid runs directly on that thread. This does not depend on the Python version, and it is how an embedded interpreter is meant to be used: one thread owns it.
+
+**Proof:**
+- `calls_from_short_lived_threads_all_run_on_one_python_thread` calls `threading.get_ident()` from eight short-lived threads and requires one answer.
+- The 3.14 crash itself is confirmed by the next CI run, since running 3.14 here would mean downloading a third-party build.
+
+**Also fixed:** CI's core-file upload, which failed on the `::` in a test thread's name.
 ### Models with several outputs (Native model inference N6)
 
 A filed item, done. A call of an ONNX model with several outputs returns `detector.Outputs`, a record with a field per output, named and typed as the file declares them; the model runs once. [Design](docs/proposals/native-model-inference.md#n6-in-detail-models-with-several-outputs), written before the code.
