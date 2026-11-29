@@ -158,6 +158,19 @@ jobs:
           fi
           exit $EXIT
 
+      # A core is named after the crashing thread (`%e`), and a test
+      # thread's name holds `::` (`runtime::python...`), which an artifact
+      # path refuses, so the upload failed and no core was kept.
+      - name: Name coredumps so they can be uploaded
+        if: failure()
+        run: |
+          for core in /tmp/cores/*; do
+            [ -e "$core" ] || continue
+            safe=$(dirname "$core")/$(basename "$core" | tr ':"<>|*?' '_______')
+            [ "$core" = "$safe" ] || sudo mv "$core" "$safe"
+          done
+          sudo chmod -R a+r /tmp/cores 2>/dev/null || true
+
       - name: Upload workspace-test coredumps on failure
         if: failure()
         uses: actions/upload-artifact@v4
