@@ -130,6 +130,15 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
     - [ ] E5. Local sentence-embedding models through `import model`.
     - [ ] E6. Docs, tour, invention entry.
 
+13. **AI breadth.** Every kind of model on one declaration: hosted transcription (the same `Stream<Segment>` as local Whisper), speech, images, reranking, hybrid search, provider caching and batch requests, each typed, costed and replayable. [Proposal](proposals/ai-breadth.md), review-brief item 14.
+    - [ ] B1. Hosted `transcribe` (OpenAI), the same `Stream<Segment>` as local Whisper.
+    - [ ] B2. `speak(text) -> Bytes` (OpenAI).
+    - [ ] B3. `draw(prompt) -> Bytes` (OpenAI).
+    - [ ] B4. `rerank(query, documents)` (Cohere, and a local cross-encoder).
+    - [ ] B5. Hybrid search on embedding columns (after E2, E3).
+    - [ ] B6. `with provider_cache` (Anthropic, OpenAI).
+    - [ ] B7. `with batch` on prompts from durable agents.
+    - [ ] B8. Docs, tour, invention entry.
 **D. Launch.** **Decided by the owner 2026-11-28:** no beta releases. When the AI part (C) is finished, Corvid launches as `v0.2.0` and building continues in public. `0.x` says the language may still change; 1.0 waits for a stability promise. Before the `v0.2.0` tag: the release pipeline green on all six platforms, CI green on main, and a first-hour audit with no stumbles on Windows, macOS and Linux. These are 33J4 (benchmark page), 33J5 (blog and launch post), 33L (launch GIF and announcement drafts) and 33M (friends-and-family round). Each publishes outside the repository, so the owner approves each before it goes out.
 
 ### Ordered tasks
