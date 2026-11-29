@@ -161,6 +161,7 @@ fn deploy_needs_refuse_what_a_deploy_cannot_set() {
         traces: None,
         connectors: Vec::new(),
         identity_providers: Vec::new(),
+        calls_models: false,
     };
     let computed = corvid_driver::ProgramRequirements { computed_secret_names: vec!["fetch_key".into()], ..base.clone() };
     let error = DeployNeeds::from_requirements(&computed, None).unwrap_err().to_string();

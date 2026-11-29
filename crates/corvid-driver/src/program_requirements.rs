@@ -38,6 +38,9 @@ pub struct ProgramRequirements {
     pub connectors: Vec<String>,
     /// The wire names of the declared sign-in providers.
     pub identity_providers: Vec<String>,
+    /// Whether the program calls a prompt, so where its model answers come
+    /// from (recorded or live) matters to a deploy.
+    pub calls_models: bool,
 }
 
 /// One environment variable a program reads.
@@ -130,6 +133,12 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
 
     let mut variables = Vec::new();
     let mut computed_secret_names = Vec::new();
+    let mut calls_models = false;
+    corvid_ir::for_each_expr(&ir, &mut |_, expr| {
+        if matches!(&expr.kind, IrExprKind::Call { kind: IrCallKind::Prompt { .. }, .. }) {
+            calls_models = true;
+        }
+    });
 
     // Secret reads in code: the name is the first argument when literal.
     corvid_ir::for_each_expr(&ir, &mut |agent, expr| {
@@ -229,5 +238,5 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
     identity_providers.sort();
     identity_providers.dedup();
     let connectors = ir.connectors.iter().map(|connector| connector.name.clone()).collect();
-    Ok(ProgramRequirements { variables, computed_secret_names, databases, traces, connectors, identity_providers })
+    Ok(ProgramRequirements { variables, computed_secret_names, databases, traces, connectors, identity_providers, calls_models })
 }
