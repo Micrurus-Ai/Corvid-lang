@@ -1,6 +1,6 @@
 # The REPL compiles its session as a file
 
-**Status:** RF-1 and RF-2 built 2026-11-29; RF-3 next. No grammar.
+**Status:** built 2026-11-29 (RF-1 to RF-3). No grammar.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** [first-hour audit](first-hour-audit-results.md) stumble 8. The tour is the first hour's step 6, and 11 of its topics stop at the REPL.
 
@@ -41,7 +41,7 @@ The REPL keeps its session as **source text**: the accepted declarations in orde
 
 - [x] RF-1. Keep the session as source text and compile declaration turns through the file pipeline, with imports. Redefinition replaces text. Every tour topic plays to the end, guarded by `tour_plays.rs` playing all of them.
 - [x] RF-2. Expression and statement turns through the same compiled session, with locals carried between turns as today.
-- [ ] RF-3. Diagnostics shown with the turn's own lines, and a test for an error in a later turn.
+- [x] RF-3. Diagnostics shown with the turn's own lines, and a test for an error in a later turn.
 
 ## What building it found
 

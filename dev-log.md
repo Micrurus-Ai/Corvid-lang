@@ -1,5 +1,20 @@
 # Corvid dev log
 
+### REPL errors point at the turn you typed (RF-3)
+
+The session compiles as one file, so a diagnostic's span is an offset in `repl_session.cor`, a file the person never wrote. `SessionSource::layout` now records each piece of that file: every declaration's start, and for the turn agent which of its lines came from the input, after the four-space indent and the `__repl_value = ` the REPL adds. `turn_diagnostics::render` places a span in its piece and hands it to the driver's `render_pretty`, the renderer `corvid run` uses:
+- **In the turn just typed:** shown as `<input>` at the person's own line and column.
+- **In an earlier declaration:** shown under ``<earlier `b`>``. This is where an error lands when a redefinition breaks a declaration that used the old one.
+- **In an imported module:** shown in that module, as before.
+- **About the whole program,** such as an unreadable `corvid.toml` (E0245): the message alone.
+- **In the REPL's own words** (the turn agent's head, where carried locals' types are written): the message alone.
+
+**Proof:** `an_error_in_a_later_turn_is_shown_at_the_turns_own_line` checks `<input>:2:13` for an error on a second line, and that neither `repl_session` nor `__repl` appears. `an_error_a_redefinition_causes_elsewhere_names_that_declaration` checks the redefinition case. The layout tests check that columns and lines survive the indent and the value binding.
+
+**Alternatives:**
+- Printing message and hint alone, as RF-1 did, loses where the error is.
+- A second renderer for the REPL would copy the driver's.
+
 ### ONNX Runtime's execution providers (Native model inference, N5b)
 
 `[models.onnxruntime] providers = ["coreml", "cpu"]` (or `"cuda"`) runs ONNX Runtime models on an accelerator, in priority order, the CPU when left out.

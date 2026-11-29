@@ -38,8 +38,9 @@ impl SessionSource {
     /// The session with one more declaration. A declaration whose name
     /// the session already holds replaces that declaration's text, as
     /// editing the file would; the flag says whether it did. An import
-    /// already in the session, word for word, is not added twice.
-    pub(crate) fn with_decl(&self, name: Option<&str>, import: bool, text: &str) -> (Self, bool) {
+    /// already in the session, word for word, is not added twice. The
+    /// index names the new declaration for [`SessionSource::layout`].
+    pub(crate) fn with_decl(&self, name: Option<&str>, import: bool, text: &str) -> (Self, bool, usize) {
         let text = text.trim_end().to_string();
         let existing = self.entries.iter().position(|entry| match (name, &entry.name) {
             (Some(name), Some(held)) => name == held && entry.import == import,
@@ -52,23 +53,125 @@ impl SessionSource {
             import,
             text,
         };
-        match existing {
-            Some(index) => next.entries[index] = entry,
-            None => next.entries.push(entry),
-        }
-        (next, existing.is_some())
+        let index = match existing {
+            Some(index) => {
+                next.entries[index] = entry;
+                index
+            }
+            None => {
+                next.entries.push(entry);
+                next.entries.len() - 1
+            }
+        };
+        (next, existing.is_some(), index)
     }
 
     /// The session as one file: its imports first, then its other
     /// declarations in the order they were accepted, then `turn_agent`.
-    pub(crate) fn text_with(&self, turn_agent: Option<&str>) -> String {
-        let imports = self.entries.iter().filter(|entry| entry.import);
-        let rest = self.entries.iter().filter(|entry| !entry.import);
-        let mut parts: Vec<&str> = imports.chain(rest).map(|entry| entry.text.as_str()).collect();
-        parts.extend(turn_agent);
-        let mut text = parts.join("\n\n");
+    /// `typed` is the declaration the person just typed, whose errors are
+    /// shown against their own input.
+    pub(crate) fn layout(&self, turn_agent: Option<&TurnAgent>, typed: Option<usize>) -> Layout {
+        let imports = self.entries.iter().enumerate().filter(|(_, entry)| entry.import);
+        let rest = self.entries.iter().enumerate().filter(|(_, entry)| !entry.import);
+        let mut text = String::new();
+        let mut pieces = Vec::new();
+        for (index, entry) in imports.chain(rest) {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            let label = match (Some(index) == typed, &entry.name) {
+                (true, _) => INPUT_LABEL.to_string(),
+                (false, Some(name)) => format!("<earlier `{}`>", shown_name(name)),
+                (false, None) => "<earlier declaration>".to_string(),
+            };
+            pieces.push(Piece {
+                start: text.len(),
+                label,
+                written: entry.text.clone(),
+                lines: None,
+            });
+            text.push_str(&entry.text);
+        }
+        if let Some(agent) = turn_agent {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            pieces.push(Piece {
+                start: text.len(),
+                label: INPUT_LABEL.to_string(),
+                written: agent.input.clone(),
+                lines: Some(agent.lines.clone()),
+            });
+            text.push_str(&agent.text);
+        }
         text.push('\n');
-        text
+        Layout { text, pieces }
+    }
+
+    /// [`SessionSource::layout`]'s text alone.
+    #[cfg(test)]
+    pub(crate) fn text_with(&self, turn_agent: Option<&TurnAgent>) -> String {
+        self.layout(turn_agent, None).text
+    }
+}
+
+/// A session key as a person wrote the name: `effect search` is `search`.
+fn shown_name(key: &str) -> &str {
+    key.strip_prefix("effect ")
+        .or_else(|| key.strip_prefix("model "))
+        .unwrap_or(key)
+}
+
+/// What an error in the person's own input is shown under.
+pub(crate) const INPUT_LABEL: &str = "<input>";
+
+/// The session's file, and where each part of it was written.
+pub(crate) struct Layout {
+    pub(crate) text: String,
+    pieces: Vec<Piece>,
+}
+
+struct Piece {
+    /// Where the piece starts in the session's file.
+    start: usize,
+    /// What it is shown under: `<input>`, or the earlier declaration.
+    label: String,
+    /// The text as it was written, which its errors are shown against.
+    written: String,
+    /// For the turn agent, which of its lines came from the input; a
+    /// declaration is in the file exactly as written.
+    lines: Option<Vec<LineMap>>,
+}
+
+/// One line of the turn agent that came from the person's input.
+#[derive(Debug, Clone)]
+struct LineMap {
+    /// Where the line starts in the turn agent's text.
+    agent_start: usize,
+    /// The words the REPL wrote before the input on this line.
+    prefix: usize,
+    /// Where the line starts in the input.
+    input_start: usize,
+    len: usize,
+}
+
+impl Layout {
+    /// Where `offset` of the session's file was written: the label, the
+    /// text, and the offset in that text. `None` for a part the REPL wrote
+    /// itself (the turn agent's head and its last line).
+    pub(crate) fn place(&self, offset: usize) -> Option<(&str, &str, usize)> {
+        let piece = self.pieces.iter().rev().find(|piece| piece.start <= offset)?;
+        let local = offset - piece.start;
+        match &piece.lines {
+            None => (local <= piece.written.len()).then_some((piece.label.as_str(), piece.written.as_str(), local)),
+            Some(lines) => {
+                let line = lines
+                    .iter()
+                    .find(|line| line.agent_start <= local && local <= line.agent_start + line.prefix + line.len)?;
+                let column = local.saturating_sub(line.agent_start + line.prefix);
+                Some((piece.label.as_str(), piece.written.as_str(), line.input_start + column))
+            }
+        }
     }
 }
 
@@ -85,27 +188,56 @@ pub(crate) fn compile(source: &str) -> Result<CompiledProgram, Vec<Diagnostic>> 
     compile_program_at_path(source, &path, config.as_ref())
 }
 
+/// The agent an expression or statement turn runs in, and which of its
+/// lines came from the input.
+pub(crate) struct TurnAgent {
+    pub(crate) text: String,
+    input: String,
+    lines: Vec<LineMap>,
+}
+
 /// The agent an expression or statement turn runs in. Each earlier
 /// local arrives as a parameter of its written type; an expression's
 /// value is bound to [`TURN_VALUE_NAME`] so the REPL can print it.
-pub(crate) fn turn_agent(params: &[(String, String)], input: &str, expression: bool) -> String {
+pub(crate) fn turn_agent(params: &[(String, String)], input: &str, expression: bool) -> TurnAgent {
     let params = params
         .iter()
         .map(|(name, ty)| format!("{name}: {ty}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut body = String::new();
-    let lines = input.trim_end().lines().skip_while(|line| line.trim().is_empty());
-    for (index, line) in lines.enumerate() {
-        body.push_str("    ");
-        if index == 0 && expression {
-            body.push_str(TURN_VALUE_NAME);
-            body.push_str(" = ");
+    let mut text = format!("agent {TURN_AGENT_NAME}({params}) -> Nothing:\n");
+    let mut lines = Vec::new();
+    let mut input_start = 0;
+    let mut started = false;
+    for raw in input.trim_end().split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let line_start = input_start;
+        input_start += raw.len();
+        if !started && line.trim().is_empty() {
+            continue;
         }
-        body.push_str(line);
-        body.push('\n');
+        let mut prefix = "    ".to_string();
+        if !started && expression {
+            prefix.push_str(TURN_VALUE_NAME);
+            prefix.push_str(" = ");
+        }
+        started = true;
+        lines.push(LineMap {
+            agent_start: text.len(),
+            prefix: prefix.len(),
+            input_start: line_start,
+            len: line.len(),
+        });
+        text.push_str(&prefix);
+        text.push_str(line);
+        text.push('\n');
     }
-    format!("agent {TURN_AGENT_NAME}({params}) -> Nothing:\n{body}    return nothing\n")
+    text.push_str("    return nothing\n");
+    TurnAgent {
+        text,
+        input: input.to_string(),
+        lines,
+    }
 }
 
 /// How the session's imports name an imported struct: by the name a
@@ -152,10 +284,11 @@ mod tests {
 
     #[test]
     fn a_redefinition_replaces_the_text_where_it_stood() {
-        let (session, _) = SessionSource::default().with_decl(Some("a"), false, "fn a() -> Int:\n    return 1");
-        let (session, _) = session.with_decl(Some("b"), false, "fn b() -> Int:\n    return a()");
-        let (session, replaced) = session.with_decl(Some("a"), false, "fn a() -> Int:\n    return 2");
+        let (session, _, _) = SessionSource::default().with_decl(Some("a"), false, "fn a() -> Int:\n    return 1");
+        let (session, _, _) = session.with_decl(Some("b"), false, "fn b() -> Int:\n    return a()");
+        let (session, replaced, index) = session.with_decl(Some("a"), false, "fn a() -> Int:\n    return 2");
         assert!(replaced);
+        assert_eq!(index, 0);
         assert_eq!(
             session.text_with(None),
             "fn a() -> Int:\n    return 2\n\nfn b() -> Int:\n    return a()\n"
@@ -164,9 +297,9 @@ mod tests {
 
     #[test]
     fn imports_come_first_and_are_not_repeated() {
-        let (session, _) = SessionSource::default().with_decl(Some("a"), false, "fn a() -> Int:\n    return 1");
-        let (session, _) = session.with_decl(None, true, "import \"std:json\" use parse");
-        let (session, replaced) = session.with_decl(None, true, "import \"std:json\" use parse");
+        let (session, _, _) = SessionSource::default().with_decl(Some("a"), false, "fn a() -> Int:\n    return 1");
+        let (session, _, _) = session.with_decl(None, true, "import \"std:json\" use parse");
+        let (session, replaced, _) = session.with_decl(None, true, "import \"std:json\" use parse");
         assert!(replaced);
         assert_eq!(
             session.text_with(None),
@@ -178,8 +311,30 @@ mod tests {
     fn an_expression_turn_binds_its_value_inside_the_turn_agent() {
         let agent = turn_agent(&[("x".into(), "Int".into())], "x + 1\n", true);
         assert_eq!(
-            agent,
+            agent.text,
             "agent __repl_turn__(x: Int) -> Nothing:\n    __repl_value = x + 1\n    return nothing\n"
         );
+    }
+
+    #[test]
+    fn a_place_in_the_turn_agent_is_the_same_place_in_the_input() {
+        let (session, _, _) = SessionSource::default().with_decl(Some("a"), false, "fn a() -> Int:\n    return 1");
+        let input = "\nif x > 0:\n    y = x + missing\n";
+        let agent = turn_agent(&[("x".into(), "Int".into())], input, false);
+        let layout = session.layout(Some(&agent), None);
+        let at = layout.text.find("missing").unwrap();
+        assert_eq!(layout.place(at), Some((INPUT_LABEL, input, input.find("missing").unwrap())));
+        // The REPL's own words are no place in the input.
+        assert_eq!(layout.place(layout.text.find("return nothing").unwrap()), None);
+        // An earlier declaration is shown under its own name.
+        assert_eq!(layout.place(layout.text.find("return 1").unwrap()).map(|p| p.0), Some("<earlier `a`>"));
+    }
+
+    #[test]
+    fn an_expression_keeps_its_columns() {
+        let input = "1 + missing";
+        let agent = turn_agent(&[], input, true);
+        let layout = SessionSource::default().layout(Some(&agent), None);
+        assert_eq!(layout.place(layout.text.find("missing").unwrap()).map(|p| p.2), Some(4));
     }
 }
