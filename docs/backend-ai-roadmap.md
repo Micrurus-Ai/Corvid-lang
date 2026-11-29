@@ -96,7 +96,6 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
       - [ ] N3c. Route prompts to a GGUF import and `CORVID_MODEL`, with the compile-time length check, traces, recorded answers, docs and the invention entry.
       - [ ] N3d. Metal on macOS.
       - [ ] Widen: SentencePiece GGUF tokenizers (`tokenizer.ggml.model = "llama"`: Llama 2, Mistral, Gemma) and other pre-tokenizers. They are refused by name today, because a guessed split gives fluent nonsense.
-    - [ ] N3. GGUF language models through candle, as a model prompts route to; Metal on macOS.
     - [ ] N4. Whisper speech-to-text through candle; transcripts untrusted by default.
     - [ ] N5. Opt-in faster backends: ONNX Runtime and llama.cpp, chosen per model.
 11. **Generation constrained to declared types.** A local model can only produce a value of the declared type.
