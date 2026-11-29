@@ -284,9 +284,19 @@ fn wait_until_ready(port: u16) -> bool {
 /// listener.
 struct ServedApp(Child);
 impl Drop for ServedApp {
+    /// Stops the server. When the test is failing, the server's own stderr
+    /// is printed: "did not become ready" alone hid why it never started
+    /// (on Linux CI, a missing Python plugin).
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+        if std::thread::panicking() {
+            if let Some(mut stderr) = self.0.stderr.take() {
+                let mut text = String::new();
+                let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+                eprintln!("--- the server's stderr ---\n{}\n--- end ---", text.trim_end());
+            }
+        }
     }
 }
 
