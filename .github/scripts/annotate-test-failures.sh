@@ -13,9 +13,11 @@ status=$?
 if [ "$status" -ne 0 ]; then
   lines=$(grep -E "panicked at|^test .* \.\.\. FAILED|^---- .* stdout ----|^test result:|signal: [0-9]+|SIGSEGV|SIGABRT|error\[|^error:" "$log" \
     | grep -v "test result: ok" | cut -c1-220 | head -40)
+  # A refusal that names paths is longer; keep one in full.
+  detail=$(grep -m1 -E "looked at|PythonUnavailable" "$log" | cut -c1-1200)
   # The line after each `panicked at` holds the message.
   messages=$(grep -A2 "panicked at" "$log" | grep -v "panicked at\|^--$\|^note:" | cut -c1-220 | head -20)
-  body=$(printf '%s\n%s\n' "$lines" "$messages" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
+  body=$(printf '%s\n%s\n%s\n' "$lines" "$messages" "$detail" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
   printf '::error title=%s (exit %s)::%s\n' "$title" "$status" "$body"
 fi
 exit "$status"

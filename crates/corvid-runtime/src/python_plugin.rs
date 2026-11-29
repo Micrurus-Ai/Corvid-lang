@@ -161,8 +161,9 @@ fn load() -> Result<Plugin, RuntimeError> {
         return Err(RuntimeError::PythonUnavailable {
             reason: format!(
                 "this program calls Python, and the `{}` plugin was not found beside `corvid` (its `lib/` \
-                 directory; looked at {}). Reinstall Corvid, or set `CORVID_PYTHON_PLUGIN` to its path",
+                 directory; running `{}`, looked at {}). Reinstall Corvid, or set `CORVID_PYTHON_PLUGIN` to its path",
                 plugin_file_name(),
+                std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_else(|e| format!("<unknown: {e}>")),
                 looked.join(", ")
             ),
         });
