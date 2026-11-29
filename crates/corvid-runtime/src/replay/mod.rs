@@ -572,6 +572,21 @@ impl ReplaySource {
         tool: &str,
         args: &[serde_json::Value],
     ) -> Result<serde_json::Value, RuntimeError> {
+        self.replay_tool(tool, args, false)
+    }
+
+    /// The recorded result of a streamed tool or connector call. Its
+    /// result is recorded when the stream ends, after the events of the
+    /// loop that read it, so it is read from wherever it lies ahead.
+    pub fn replay_tool_stream(
+        &self,
+        tool: &str,
+        args: &[serde_json::Value],
+    ) -> Result<serde_json::Value, RuntimeError> {
+        self.replay_tool(tool, args, true)
+    }
+
+    fn replay_tool(&self, tool: &str, args: &[serde_json::Value], streamed: bool) -> Result<serde_json::Value, RuntimeError> {
         let mut cursor = self.cursor.lock().unwrap();
         match &self.mode {
             ReplayMode::Substitute => {
@@ -679,14 +694,14 @@ impl ReplaySource {
                     }
                     recorded
                 };
-                let recorded_result = cursor.next_event(&self.events);
+                let recorded_result = tool_result(&mut cursor, &self.events, tool, streamed);
                 if step == mutation.step_1based {
                     return mutated_json_result(mutation, &recorded_call, recorded_result);
                 }
                 return replayed_json_result(tool, self.scrubbed_results.unwrap(tool, recorded_result));
             }
         }
-        let recorded_result = cursor.next_event(&self.events);
+        let recorded_result = tool_result(&mut cursor, &self.events, tool, streamed);
         replayed_json_result(tool, self.scrubbed_results.unwrap(tool, recorded_result))
     }
 
@@ -814,8 +829,31 @@ impl ReplaySource {
         args: &[serde_json::Value],
         live_req: LlmRequestRef<'_>,
         llms: &LlmRegistry,
+        streamed: bool,
     ) -> Result<LlmResponse, RuntimeError> {
         let mut replayed_chunk_boundaries: Option<Vec<u64>> = None;
+        // A streamed prompt's result is recorded when its stream ends,
+        // after the events of the loop that read it, so it is read from
+        // wherever it lies ahead; any other call's result comes next.
+        let result_matches = |event: &TraceEvent| {
+            matches!(event, TraceEvent::LlmResult { prompt: expected_prompt, model: expected_model, model_version: expected_model_version, .. }
+                if expected_prompt == prompt
+                    && expected_model.as_deref() == recorded_model
+                    && expected_model_version.as_deref() == recorded_model_version)
+        };
+        let next_result = |cursor: &mut TraceCursor| -> TraceEvent {
+            if streamed {
+                cursor.take_ahead(&self.events, result_matches).unwrap_or_else(|| TraceEvent::RunCompleted {
+                    ts_ms: 0,
+                    run_id: "<eof>".into(),
+                    ok: false,
+                    result: None,
+                    error: Some(format!("the trace holds no result for the streamed prompt `{prompt}`")),
+                })
+            } else {
+                cursor.next_event(&self.events)
+            }
+        };
         let (result_step, recorded_result) = {
             let mut cursor = self.cursor.lock().unwrap();
             match &self.mode {
@@ -842,7 +880,7 @@ impl ReplaySource {
                         )
                         .map_err(RuntimeError::ReplayDivergence)?;
                     let result_step = display_step(cursor.next_event_step(&self.events));
-                    let recorded_result = match cursor.next_event(&self.events) {
+                    let recorded_result = match next_result(&mut cursor) {
                         TraceEvent::LlmResult {
                             prompt: expected_prompt,
                             model: expected_model,
@@ -922,7 +960,7 @@ impl ReplaySource {
                         }
                         recorded
                     };
-                    let recorded_result = cursor.next_event(&self.events);
+                    let recorded_result = next_result(&mut cursor);
                     if step == mutation.step_1based {
                         return mutated_llm_result(mutation, &recorded_call, recorded_result);
                     }
@@ -1265,4 +1303,23 @@ mod tests {
             &actual_args
         ));
     }
+}
+
+/// A tool call's recorded result: the next event, or for a streamed call
+/// the first `tool_result` of that tool ahead, past the events of the loop
+/// that read the stream. A trace that ends first reads as its end, which
+/// the caller reports as a divergence.
+fn tool_result(cursor: &mut cursor::TraceCursor, events: &[TraceEvent], tool: &str, streamed: bool) -> TraceEvent {
+    if !streamed {
+        return cursor.next_event(events);
+    }
+    cursor
+        .take_ahead(events, |event| matches!(event, TraceEvent::ToolResult { tool: recorded, .. } if recorded == tool))
+        .unwrap_or_else(|| TraceEvent::RunCompleted {
+            ts_ms: 0,
+            run_id: "<eof>".into(),
+            ok: false,
+            result: None,
+            error: Some(format!("the trace holds no result for the stream `{tool}`")),
+        })
 }

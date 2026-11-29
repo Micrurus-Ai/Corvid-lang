@@ -49,7 +49,7 @@ impl Runtime {
             });
         }
         if let Some(replay) = self.replay_source()? {
-            let recorded = replay.replay_tool_call(name, &args)?;
+            let recorded = replay.replay_tool_stream(name, &args)?;
             return Ok(replayed_stream(name, recorded));
         }
         let spec = self

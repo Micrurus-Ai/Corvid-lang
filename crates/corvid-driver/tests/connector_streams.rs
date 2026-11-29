@@ -52,6 +52,13 @@ agent lines_of(question: String) -> String uses model_read:
     for delta in lines(question):
         text = text + delta.text + ";"
     return text
+
+agent nested(question: String) -> String uses model_read:
+    text = ""
+    for delta in complete(question):
+        for line in lines(delta.text):
+            text = text + line.text + ";"
+    return text
 "#;
 
 fn compile() -> (tempfile::TempDir, corvid_ir::IrFile) {
@@ -228,4 +235,36 @@ async fn mock_mode_streams_the_declared_events() {
         .build();
 
     assert_eq!(run(&ir, &rt, "all_of").await.expect("mocks"), text("mocked reply"));
+}
+
+/// The loop that reads a stream makes calls of its own, so they are
+/// recorded between the stream's call and its result, which is written
+/// when the stream ends; the replay still serves every call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_whose_loop_makes_calls_replays() {
+    let (_dir, ir) = compile();
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/complete"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(
+            "data: {\"text\":\"a\"}\n\ndata: {\"text\":\"b\"}\n\ndata: [DONE]\n\n",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1/lines"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{\"text\":\"x\"}\n{\"text\":\"y\"}\n"))
+        .mount(&server)
+        .await;
+    let trace_dir = tempfile::tempdir().unwrap();
+    let rt = real(&ir, *server.address(), Some(trace_dir.path()));
+    let live = run(&ir, &rt, "nested").await.expect("streams");
+    assert_eq!(live, text("x;y;x;y;"));
+    let trace_path = rt.tracer().path().to_path_buf();
+    drop(rt);
+
+    let replay = Runtime::builder()
+        .connector_mode(Some(corvid_ast::ConnectorMode::Replay))
+        .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir))
+        .replay_from(&trace_path)
+        .build();
+    assert_eq!(run(&ir, &replay, "nested").await.expect("replays"), live);
 }

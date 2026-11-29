@@ -1,5 +1,20 @@
 # Corvid dev log
 
+### A run that returns a stream ends with it
+
+The second filed replay item: an entry agent that returns a `Stream` recorded `run_completed` as soon as it returned, before anything read the stream, so the calls made while the stream was read came after the run's end in the trace, and a replay stopped at `run_completed` with the trace not used up.
+- **The run now ends when the stream does.** `StreamValue` gains a one-time end hook, run when the stream ends, fails, or is dropped part way. The run's end (`end_run`, now one function for both run entries) sets it to check the replay and record `run_completed`, with the error the stream ended with, if any.
+- **Nothing about the stream changes:** the hook rides on the stream the agent returned, so provenance, resume tokens and backpressure are as before. A replay divergence found at the end is the stream's last item, never swallowed.
+
+**Proof:** `a_run_that_returns_a_stream_ends_with_it_and_replays`: three chunks, a prompt per chunk, `run_completed` the trace's last event, and the replayed stream equal to the live one. The VM, driver and CLI suites pass, including `corvid serve`'s streamed routes.
+
+### Streams replay when their loop makes calls
+
+A filed check, made: streamed connector calls and streamed prompts are recorded like `transcribe`, the call when the stream opens and the result when it ends, so the loop reading the stream records its own calls in between. Their replay read the result as the very next event, so it diverged on the loop's first call. Both failed their new tests before the fix.
+- **Connector streams:** `replay_tool_stream` reads the `tool_result` ahead with the cursor's `take_ahead`; `replay_tool_call` is unchanged for whole calls.
+- **Streamed prompts:** the streaming path passes `streamed` to `replay_llm_call`, which reads the `llm_result` ahead, in substitute, differential and mutation replay.
+- **Forcing the order:** with one chunk and an unbounded buffer, the stream ends before the loop's first call, so a test can pass by timing; the prompt test uses a three-chunk adapter and a one-place buffer, and checks in the trace that the loop's calls come before the stream's result.
+
 ### llama.cpp as an opt-in GGUF backend (Native model inference, N5c)
 
 `[models.backends] local_chat = "llama-cpp"` runs a GGUF model's forward pass on llama.cpp, through `llama-cpp-2` 0.1.161 (pinned, default features off, its CMake build about two minutes on an M3). Native model inference is now done, N1 to N5.

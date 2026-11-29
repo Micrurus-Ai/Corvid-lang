@@ -90,24 +90,7 @@ async fn run_configured(
         Err(e) => Err(e),
     };
 
-    let result_json = match &outcome {
-        Ok((value, _env)) => Some(recorded_run_result(ir, agent, value)?),
-        Err(_) => None,
-    };
-    let error_text = outcome.as_ref().err().map(|error| error.to_string());
-    if should_validate_run_completion(&outcome) {
-        runtime
-            .complete_run(outcome.is_ok(), result_json.as_ref(), error_text.as_deref())
-            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), Span::new(0, 0)))?;
-    }
-    runtime.tracer().emit(TraceEvent::RunCompleted {
-        ts_ms: corvid_runtime::now_ms(),
-        run_id: runtime.tracer().run_id().to_string(),
-        ok: outcome.is_ok(),
-        result: result_json,
-        error: error_text,
-    });
-    outcome
+    end_run(ir, agent, runtime, outcome)
 }
 
 /// Run an agent with step-through control. The `hook` receives events at
@@ -166,24 +149,7 @@ pub async fn run_agent_stepping(
         })
         .await;
 
-    let result_json = match &outcome {
-        Ok((value, _)) => Some(recorded_run_result(ir, agent, value)?),
-        Err(_) => None,
-    };
-    let error_text = outcome.as_ref().err().map(|error| error.to_string());
-    if should_validate_run_completion(&outcome) {
-        runtime
-            .complete_run(outcome.is_ok(), result_json.as_ref(), error_text.as_deref())
-            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), Span::new(0, 0)))?;
-    }
-    runtime.tracer().emit(TraceEvent::RunCompleted {
-        ts_ms: corvid_runtime::now_ms(),
-        run_id: runtime.tracer().run_id().to_string(),
-        ok: outcome.is_ok(),
-        result: result_json,
-        error: error_text,
-    });
-    outcome
+    end_run(ir, agent, runtime, outcome)
 }
 
 /// Pre-bind specific locals and run an agent. Used by tests that want
@@ -282,5 +248,55 @@ fn prepare_model_backends(ir: &IrFile, runtime: &Runtime) -> Result<(), InterpEr
             })?;
         }
     }
+    Ok(())
+}
+
+/// End the run: check its end against a replay, when it should be, and
+/// record it. A run whose entry agent returns a stream ends when the
+/// stream does, so the calls made while it is read belong to the run, in
+/// the trace and on replay, rather than coming after its end.
+fn end_run(
+    ir: &IrFile,
+    agent: &corvid_ir::IrAgent,
+    runtime: &Runtime,
+    outcome: Result<(Value, Env), InterpError>,
+) -> Result<(Value, Env), InterpError> {
+    let result_json = match &outcome {
+        Ok((value, _)) => Some(recorded_run_result(ir, agent, value)?),
+        Err(_) => None,
+    };
+    if let Ok((Value::Stream(stream), _)) = &outcome {
+        let runtime = runtime.clone();
+        stream.on_end(Box::new(move |error| {
+            let result = if error.is_none() { result_json.as_ref() } else { None };
+            complete_run(&runtime, error.is_none(), result, error.as_deref(), true)
+        }));
+        return outcome;
+    }
+    let error_text = outcome.as_ref().err().map(|error| error.to_string());
+    complete_run(runtime, outcome.is_ok(), result_json.as_ref(), error_text.as_deref(), should_validate_run_completion(&outcome))?;
+    outcome
+}
+
+/// Check the run's end against a replay, when it should be, and record it.
+fn complete_run(
+    runtime: &Runtime,
+    ok: bool,
+    result: Option<&serde_json::Value>,
+    error: Option<&str>,
+    validate: bool,
+) -> Result<(), InterpError> {
+    if validate {
+        runtime
+            .complete_run(ok, result, error)
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), Span::new(0, 0)))?;
+    }
+    runtime.tracer().emit(TraceEvent::RunCompleted {
+        ts_ms: corvid_runtime::now_ms(),
+        run_id: runtime.tracer().run_id().to_string(),
+        ok,
+        result: result.cloned(),
+        error: error.map(str::to_string),
+    });
     Ok(())
 }

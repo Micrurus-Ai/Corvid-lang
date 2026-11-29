@@ -940,3 +940,135 @@ async fn first_chunk_deadline_cancels_the_producer_awaiting_its_tool() {
     assert!(tokio::time::timeout(std::time::Duration::from_secs(1), observed)
         .await.expect("producer kept running after its stream timed out").is_err());
 }
+
+/// A streaming adapter for tests: `generate` arrives as three chunks, one
+/// at a time; every other prompt is answered whole.
+struct Chunked;
+
+impl corvid_runtime::llm::LlmAdapter for Chunked {
+    fn name(&self) -> &str {
+        "chunked"
+    }
+    fn handles(&self, model: &str) -> bool {
+        model == "chunked"
+    }
+    fn call<'a>(
+        &'a self,
+        req: &'a corvid_runtime::llm::LlmRequestRef<'a>,
+    ) -> futures::future::BoxFuture<'a, Result<corvid_runtime::llm::LlmResponse, RuntimeError>> {
+        let answer = if req.prompt == "generate" { "a b c".to_string() } else { format!("loud:{}", req.rendered) };
+        Box::pin(async move { Ok(corvid_runtime::llm::LlmResponse::new(json!(answer), TokenUsage::default())) })
+    }
+    fn stream<'a>(
+        &'a self,
+        req: &'a corvid_runtime::llm::LlmRequestRef<'a>,
+    ) -> futures::future::BoxFuture<'a, Result<corvid_runtime::llm::LlmChunkStream, RuntimeError>> {
+        Box::pin(async move {
+            assert_eq!(req.prompt, "generate");
+            let chunks: Vec<Result<corvid_runtime::llm::LlmStreamChunk, RuntimeError>> = ["a ", "b ", "c"]
+                .iter()
+                .enumerate()
+                .map(|(i, delta)| {
+                    Ok(corvid_runtime::llm::LlmStreamChunk { delta: delta.to_string(), done: i == 2, usage: None, confidence: None })
+                })
+                .collect();
+            let stream: corvid_runtime::llm::LlmChunkStream = Box::pin(futures::stream::iter(chunks));
+            Ok(stream)
+        })
+    }
+}
+
+/// A loop that reads a streamed prompt calls another prompt per chunk, so
+/// those calls are recorded between the stream's call and its result,
+/// which is written when the stream ends; the replay still serves both.
+#[tokio::test]
+async fn a_streamed_prompt_whose_loop_calls_a_prompt_replays() {
+    let src = "\
+prompt generate(ctx: String) -> Stream<String>:
+    with backpressure bounded(1)
+    \"Generate {ctx}\"
+
+prompt shout(word: String) -> String:
+    \"Shout {word}\"
+
+agent loud(ctx: String) -> List<String>:
+    said: List<String> = []
+    for chunk in generate(ctx):
+        said.append(shout(chunk))
+    return said
+";
+    let ir = ir_of(src);
+    let dir = tempfile::tempdir().unwrap();
+    let rt = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .llm(Arc::new(Chunked))
+        .default_model("chunked")
+        .trace_to(dir.path())
+        .build();
+    let live = run_agent(&ir, "loud", vec![Value::String(Arc::from("ctx"))], &rt).await.expect("run");
+    let Value::List(said) = &live else { panic!("{live:?}") };
+    assert_eq!(said.iter_cloned().len(), 3, "three chunks, three calls: {live}");
+    let trace = rt.tracer().path().to_path_buf();
+    drop(rt);
+    let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+    let kinds: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            TraceEvent::LlmCall { prompt, .. } => Some(format!("call {prompt}")),
+            TraceEvent::LlmResult { prompt, .. } => Some(format!("result {prompt}")),
+            _ => None,
+        })
+        .collect();
+    assert_ne!(kinds.get(1).map(String::as_str), Some("result generate"), "the loop's calls come before the stream's result: {kinds:?}");
+    let replay = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .default_model("chunked")
+        .replay_from(&trace)
+        .build();
+    let replayed = run_agent(&ir, "loud", vec![Value::String(Arc::from("ctx"))], &replay).await.expect("replays");
+    assert_eq!(replayed.to_string(), live.to_string());
+}
+
+/// An entry agent that returns a stream completes its run when the stream
+/// ends, so the calls made while it is read come before `run_completed` in
+/// the trace, and the run replays.
+#[tokio::test]
+async fn a_run_that_returns_a_stream_ends_with_it_and_replays() {
+    let src = "\
+prompt generate(ctx: String) -> Stream<String>:
+    with backpressure bounded(1)
+    \"Generate {ctx}\"
+
+prompt shout(word: String) -> String:
+    \"Shout {word}\"
+
+agent relay(ctx: String) -> Stream<String>:
+    for chunk in generate(ctx):
+        yield shout(chunk)
+";
+    let ir = ir_of(src);
+    let dir = tempfile::tempdir().unwrap();
+    let rt = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .llm(Arc::new(Chunked))
+        .default_model("chunked")
+        .trace_to(dir.path())
+        .build();
+    let live = collect_stream(run_agent(&ir, "relay", vec![Value::String(Arc::from("ctx"))], &rt).await.expect("run"))
+        .await
+        .expect("collect");
+    assert_eq!(live.len(), 3);
+    let trace = rt.tracer().path().to_path_buf();
+    drop(rt);
+    let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+    assert!(matches!(events.last(), Some(TraceEvent::RunCompleted { ok: true, .. })), "the run ends last: {:?}", events.last());
+    let replay = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .default_model("chunked")
+        .replay_from(&trace)
+        .build();
+    let replayed = collect_stream(run_agent(&ir, "relay", vec![Value::String(Arc::from("ctx"))], &replay).await.expect("replays"))
+        .await
+        .expect("the replayed stream reaches its end");
+    assert_eq!(replayed, live);
+}
