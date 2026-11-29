@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+On a new Mac account, the installer now creates `~/.zshrc` when there is none, so a new terminal finds `corvid`, and it installs the editor extension into VS Code, Cursor, VSCodium or Windsurf even when their command is not on your PATH. A budget error now shows the worst-case cost, the limit and the calls that add up to it.
+
 `corvid contract ts-client` and the other SDK commands now refuse a program whose public surface holds a tensor, saying where, instead of writing client code that does not compile. Return the values a client needs, such as `tensor.to_list()`, until SDKs gain a tensor type.
 
 A model with several outputs can now be called: `found = detector(image)` returns `detector.Outputs`, with a field per output (`found.boxes`, `found.scores`), typed from the file. A tensor's `to_json()` and `T.from_json` now work too. See [calling a model](docs/reference/local-models.md#calling-a-model).

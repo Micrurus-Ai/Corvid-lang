@@ -35,5 +35,5 @@ The results go in `docs/proposals/first-hour-audit-results.md`, one section per 
 
 - [ ] FH-1. Windows: a run on a fresh user account, then fix what it found.
 - [ ] FH-2. Linux (Ubuntu): a run in a fresh container, then fix what it found.
-- [ ] FH-3. macOS: a run by the Mac session on a fresh account, then fix what it found.
+- [x] FH-3. macOS: a run by the Mac session on a fresh account, then fix what it found. Run 3, 2026-11-29: eight stumbles, four fixed, four filed or passed to their owners ([results](first-hour-audit-results.md#run-3-macos-simulated-clean-environment-against-nightly-2026-11-29-9d7d4ec)).
 - [ ] FH-4. A second run on each OS after the fixes, then again after B24.
