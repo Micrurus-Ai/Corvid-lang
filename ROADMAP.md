@@ -24,6 +24,8 @@ Frontend development has confirmed the pairings below. The [frontend release que
 | **v0.6.0** | **Machine learning and performance** | Tensors with checked shapes, Automatic differentiation, MLIR code generation, Declared placement of model work, Computer vision, Training as durable work, Structured concurrency at scale, C and C++ headers | Desktop and mobile targets for the same interface code, as Codex places them. | Planned |
 | **1.0** | **The stability promise.** Programs written for 1.0 keep compiling | Ownership-based memory on every target, Type inference design, and a written compatibility policy | The same compatibility promise for interface code. | Planned |
 
+- [ ] Verify task-board interaction on the generated starter in Edge. The frontend reuses the protected page and declared move form for cross-session refresh and drag. [Frontend acceptance](docs/frontend-roadmap.md#v020---launch)
+
 
 - [x] RT-5. Verified Corvid and generated TypeScript action calls over an authenticated live WebSocket, including approval, refused calls and a lost reply with no repeated mutation. [Design and acceptance](docs/proposals/live-action-dispatch.md)
 

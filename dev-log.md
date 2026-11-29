@@ -25063,3 +25063,7 @@ the provider's submit response as completion. Focused parser, checker,
 contract, startup, and differential-render tests are green; workspace
 check is green with the required Python 3.14 ABI-forward compatibility
 environment flag.
+
+## Project board interaction for v0.2.0
+
+The existing browser trial copied the example and opened two tabs under one identity. The updated trial scaffolds the board, opens an independent viewer session, and checks focus, drag, receipts, stale and denied moves, confirmed assistant calls and automatic refresh. The frontend submits the destination's declared action form and rereads the permission-checked board. Local checks exercised the example through a prebuilt CLI. Verification of the updated CLI and the Edge trial is pending on hosted Windows.

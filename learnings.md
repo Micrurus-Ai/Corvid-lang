@@ -8658,3 +8658,7 @@ runs, naming the parameter, the value and the bound, in `corvid run` and
 compiled programs alike. `random_token(8)` and a `PasswordCost` with too
 little memory now fail to compile.
 
+
+## Moving cards on the project board
+
+A destination button carries the displayed card revision. A drop activates that same button. The protected board page supplies each session's current cards and controls after a move. A confirmed assistant move uses the same action and revision check. [Browser learning guide](docs/book/19-browser-views.md#move-a-project-card)
