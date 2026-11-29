@@ -1051,7 +1051,7 @@ impl TypeErrorKind {
                 format!("the `at most` limit of a `parallel for` {problem}")
             }
             Self::FanOutList { got } => {
-                format!("`parallel for` runs over a `List`, and this is a `{got}`")
+                format!("`parallel for` runs over a `List`, and this is {}", a_type(got))
             }
             Self::TensorElementUnknown { got } => {
                 format!("`{got}` is not a tensor element type; a tensor holds `Float32`, `Float64`, `Int64`, `Int32` or `Bool`")
@@ -1351,7 +1351,7 @@ impl TypeErrorKind {
             }
             Self::TableUniqueRule { table, message } => format!("a `unique` line in table `{table}` cannot hold: {message}"),
             Self::TableOrderUnordered { column, type_name } => {
-                format!("`order_by` reads column `{column}`, a `{type_name}`, which has no order")
+                format!("`order_by` reads column `{column}`, {}, which has no order", a_type(type_name))
             }
             Self::DatabaseSettingRequired { database, setting, allowed } => {
                 format!("database `{database}` does not say `{setting}`; it must be one of {allowed}")
@@ -1547,7 +1547,7 @@ impl TypeErrorKind {
                 ("Decimal", "Float") => "convert with `.to_decimal()`, which keeps the digits the Float shows, or declare the value as a `Decimal` from the start".into(),
                 ("Float", "Decimal") => "convert with `.to_float()`, which gives the nearest Float".into(),
                 ("Float", "Int") => "write the number as a `Float` literal (`3.0`), or convert a value with `.to_float()`, which gives the nearest Float; an `Int` is never widened silently".into(),
-                _ => format!("change the value to produce a `{expected}`, or update the signature"),
+                _ => format!("change the value to produce {}, or update the signature", a_type(expected)),
             }),
             Self::InvalidDecimalLiteral { .. } => Some(
                 "a `Decimal` holds at most 38 significant digits, at most 28 of them after the point".into(),
@@ -1663,7 +1663,7 @@ impl TypeErrorKind {
                 effects.join(", ")
             )),
             Self::ReturnTypeMismatch { expected, .. } => Some(format!(
-                "change the final `return` to produce a `{expected}`, or update the declared return type"
+                "change the final `return` to produce {}, or update the declared return type", a_type(expected)
             )),
             Self::DirectPythonCallUnsupported { .. } => Some(
                 "declare a bodyless `fn` signature in the indented Python import block".into(),
@@ -1758,8 +1758,11 @@ impl TypeErrorKind {
                     "add `approve {expected_approve_label}({args})` in the same lexical block as the dangerous call, or move the dangerous action behind a checked approval helper"
                 ))
             }
+            // `@budget` and `@cost` both declare the `cost` limit, so the
+            // hint names the dimension, not an annotation the program may
+            // not have written.
             Self::EffectConstraintViolation { dimension, .. } => Some(format!(
-                "relax the `@{dimension}` constraint, or remove the call that violates it"
+                "raise the declared `{dimension}` limit, or remove a call on its path"
             )),
             Self::BudgetUnbounded { .. } => Some(
                 "bound the loop: iterate a list literal, `range(start, end)`, a parameter or field refined with `between`, or a query's `take(n)`; a recursive agent cannot have a budget"
@@ -2038,4 +2041,11 @@ impl TypeErrorKind {
             ),
         }
     }
+}
+
+/// A type named with its article, as a sentence says it: "an `Int`",
+/// "a `String`".
+fn a_type(name: &str) -> String {
+    let article = if name.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+    format!("{article} `{name}`")
 }

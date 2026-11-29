@@ -1,5 +1,16 @@
 # Corvid dev log
 
+### First-hour audit on macOS (FH-3)
+
+Run 3 of the [first-hour audit](docs/proposals/first-hour-audit-results.md#run-3-macos-simulated-clean-environment-against-nightly-2026-11-29-9d7d4ec), against `nightly-2026-11-29-9d7d4ec` in a simulated fresh account. Python on demand fixed run 2's stopper, so all eight steps ran. Eight stumbles:
+- **Fixed:** a new terminal did not find `corvid` (the installer only edits startup files that exist, and a new account has none); the editor extension was skipped on a Mac with VS Code (its `code` command is inside the app); the extension could not start the language server in an editor opened before the install; the budget error dropped its cost, its limit and its path (the renderer cut every headline at its first colon), and its hint named `@cost` for a program that wrote `@budget`.
+- **Filed:** runtime errors print byte offsets (spans need their module; five copies of the offset-to-line function become one); tour topics end with nothing to try.
+- **Passed to Desktop:** an edit does not show on `corvid serve` reload (52n), and `corvid ship --plan` refuses the web starter for recorded answers it does not use.
+
+Also fixed: "produce a `Int`" now reads "an `Int`" in each message that names a type with an article.
+
+**Proof:** `install/test_upgrade.py` installs into an empty home for zsh, bash and sh, sources the created file and runs `corvid`, then uninstalls; on macOS it finds VS Code inside its app. The old installer fails it. `a_budget_violation_shows_its_cost_and_limit` renders the note.
+
 ### Advisory: curve25519-dalek (RUSTSEC-2026-0620)
 
 `cargo audit` failed on RUSTSEC-2026-0620, published 2026-11-29: a scalar multiplication bug in `curve25519-dalek`'s AVX-512 backend, fixed in 5.1.0. Corvid had it twice: 5.0.0 through `jsonwebtoken`, bumped to 5.1.0, and 4.1.3 through `ed25519-dalek` 2, which has no patched release. corvid-abi, corvid-cli, corvid-crypto, corvid-driver and corvid-runtime moved to `ed25519-dalek` 3 together, since they pass keys and signatures to each other. Coordinated with Desktop, who owns deploy signing.

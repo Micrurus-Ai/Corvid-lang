@@ -157,7 +157,13 @@ switch ($Version) {
         } catch {
             throw "Could not query GitHub releases API at $apiUrl (rate-limited or offline?). Try `$env:CORVID_VERSION='latest' for the most recent stable, or pin a specific nightly tag with e.g. `$env:CORVID_VERSION='nightly-2026-06-04-abc1234'. Underlying error: $($_.Exception.Message)"
         }
-        $nightlyRel = $apiObj | Where-Object { $_.tag_name -like 'nightly-*' } | Select-Object -First 1
+        # The newest nightly by when it was published: GitHub lists
+        # releases by tag name, so on a day with several nightlies the
+        # first listed is the alphabetically last commit hash, not the newest.
+        $nightlyRel = $apiObj |
+            Where-Object { $_.tag_name -like 'nightly-*' -and $_.published_at } |
+            Sort-Object { [datetime]$_.published_at } -Descending |
+            Select-Object -First 1
         if (-not $nightlyRel) {
             throw "No nightly release found at $apiUrl  - release.yml may not have produced one yet."
         }

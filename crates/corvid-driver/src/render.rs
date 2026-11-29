@@ -46,15 +46,22 @@ pub fn render_pretty_with_severity(
     };
     let kind = ReportKind::Custom(header, accent);
 
+    let headline = short_headline(&diag.message);
+    let label = label_for(&diag.message);
     let mut builder = Report::build(kind, filename.as_str(), span.start)
         .with_config(Config::default().with_color(with_color))
         .with_code(code)
-        .with_message(short_headline(&diag.message))
+        .with_message(&headline)
         .with_label(
             Label::new((filename.as_str(), span))
-                .with_message(label_for(&diag.message))
+                .with_message(&label)
                 .with_color(accent),
         );
+    // What the short headline left out, such as a budget's worst case and
+    // its limit, unless the label already shows the whole message.
+    if let Some(detail) = left_out(&diag.message, &headline, &label) {
+        builder = builder.with_note(detail);
+    }
 
     if let Some(hint) = &diag.hint {
         builder = builder.with_help(hint.as_str());
@@ -152,6 +159,16 @@ fn short_headline(msg: &str) -> String {
     msg.to_string()
 }
 
+/// The part of `msg` the headline dropped, when the label does not show
+/// it either.
+fn left_out<'a>(msg: &'a str, headline: &str, label: &str) -> Option<&'a str> {
+    if label == msg {
+        return None;
+    }
+    let detail = msg.strip_prefix(headline)?.trim_start_matches(':').trim();
+    (!detail.is_empty()).then_some(detail)
+}
+
 fn label_for(msg: &str) -> String {
     // A per-error hint for the underline caret. These are human-readable
     // phrasings that complement the top headline.
@@ -198,6 +215,23 @@ mod tests {
             label_for(msg),
             "return value lacks a proven grounded source"
         );
+    }
+
+    /// A budget's worst case, its limit and the path that costs most
+    /// reach the screen: the headline stops at the first colon, so they
+    /// are written as a note.
+    #[test]
+    fn a_budget_violation_shows_its_cost_and_limit() {
+        let diag = Diagnostic {
+            span: Span::new(0, 6),
+            message: "effect constraint violated in agent `planner`: cost: $0.15 > $0.10 budget (path: classify → classify)".into(),
+            hint: None,
+            code: "E0250",
+            origin: None,
+        };
+        let rendered = render_pretty(&diag, Path::new("main.cor"), "@budget($0.10)\n");
+        assert!(rendered.contains("cost: $0.15 > $0.10 budget (path: classify → classify)"), "{rendered}");
+        assert!(rendered.contains("effect constraint violated in agent `planner`"), "{rendered}");
     }
 
     #[test]

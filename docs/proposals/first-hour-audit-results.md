@@ -57,3 +57,36 @@ Steps 2 to 8 are repeated against the first nightly that carries Python on deman
 | 6 | `corvid tour --topic shared-actions`, which the README sends people to, fails. The REPL that plays a tour first refused `identity` and `action` as declarations, because its keyword list was a second copy of the file parser's and had fallen behind. | Fixed: the REPL asks the parser's own `at_decl_start`, the same rule a file follows, so every declaration a program may hold is accepted. |
 | 7 | With that fixed, the same tour still stops: the REPL types an action's `by: Caller` parameter as a `String` input, so `button_for(archive_card, card, "Archive")` is refused as taking 2 inputs. A file never counts `Caller` as an input. | Fixed: the form checker told an action's caller apart by a span lookup, and each REPL turn's spans start again at zero, so an earlier action's `by: Caller` read another declaration's type. It now tells the caller apart by the declared type's name. `tour_plays.rs` plays both topics to the end. |
 | 8 | Playing every tour topic, 18 of them stop before their end. **Seven** stop with "expected `agent` after constraint annotations" (dimensional-effects, provenance-propagation, cost-budgets, confidence-gates, replay-receipts, replay-quarantine, adversarial-tests): played a line at a time, an `@` annotation reaches the REPL before the declaration it belongs to. **Eleven** use `import "std:..."` (file-io, replay-safe-secrets, secrets, provenance-cache, governed-retrieval, mcp, deterministic-time, json, tables, sqlite, application-surface), and the REPL answers "imports are not supported in `corvid repl` yet". | Annotations fixed 2026-11-28: a turn's leading `@` lines now belong to the declaration below them (`is_single_line_turn`), and the seven topics play to the end, guarded by `tour_plays.rs`. The eleven topics with `import` fixed 2026-11-29: the REPL compiles its session as a file ([proposal](repl-as-a-file.md)), and `tour_plays.rs` plays every topic. |
+
+## Run 3: macOS, simulated clean environment, against `nightly-2026-11-29-9d7d4ec`
+
+The Mac session, 2026-11-29, on the same Apple Silicon Mac (macOS 26.5.2), simulated the same way as run 2:
+- `env -i`, an empty `HOME`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `SHELL=/bin/zsh`;
+- no keys, and no Rust, Node or Corvid on the path;
+- VS Code installed as an app, its `code` command not on the path, as on most Macs.
+
+The install command was the README's, pinned with `CORVID_VERSION=nightly-2026-11-29-9d7d4ec`. This nightly has Python on demand, so stumble 6 is gone: the binary starts.
+
+| Step | Time | Result |
+| --- | --- | --- |
+| 1. Install | 7 s | Installs; `corvid doctor` ends "Nothing to fix." |
+| 2. First project | under 1 s | Greeting and the AI step's summary, with no account or key, once the shell finds `corvid` (stumble 9). |
+| 3. Change it | | The refusal names `corvid run --live --record`. The live half was not run, because it needs a provider key and is billed. |
+| 4. Editor | | The extension installs once the installer finds VS Code (stumble 10). The language server reports a type error on the right line, and go to definition lands on the declaration. Highlighting was not watched in the editor window. |
+| 5. A served app | | `corvid serve` serves the page; an edit does not show on reload (stumble 13). |
+| 6. The tour | | Three topics play to the end (stumble 14). |
+| 7. Wrong on purpose | | Type error and missing `traces:` are clear; the budget error was not (stumble 12). |
+| 8. Ship | | `corvid ship --plan` is readable, but refuses the web starter (stumble 15). |
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 9 | 2 | **A new terminal does not find `corvid`.** The installer said "Adding … to PATH in shell rc files", but it only edits startup files that already exist, and a new macOS account has no `~/.zshrc`, so it changed nothing and said nothing. | Fixed: when none exists, the installer creates the one the login shell reads (`~/.zshrc` for zsh, `~/.bash_profile` for bash on macOS, `~/.bashrc` on Linux, `~/.profile` otherwise), and warns if it still changed none. One list drives both adding and removing the lines. `test_upgrade.py` installs into an empty home for each shell, sources the file and runs `corvid`, and uninstalls; the old installer fails it. |
+| 10 | 4 | **The editor extension is not installed on a Mac with VS Code.** The installer looks for `code` on the path, and VS Code's command lives inside its app until the person runs "Install 'code' command in PATH". It said "No supported editor CLI found". | Fixed: on macOS the installer also looks inside the app (`/Applications` and `~/Applications`) for VS Code, Cursor, VSCodium and Windsurf. When it finds none, it says how to install from inside the editor. `test_upgrade.py` covers it on macOS. |
+| 11 | 4 | The extension starts `corvid-lsp` from the path, so an editor that was open while Corvid was installed cannot start the language server until it is restarted. | Fixed: the extension takes `corvid-lsp` from the path first, then from `$CORVID_HOME/bin` and `~/.corvid/bin`. |
+| 12 | 7 | **The budget error did not say the cost or the budget.** It read "effect constraint violated in agent `main`" and "relax the `@cost` constraint", though the program wrote `@budget`. The checker's message held "cost: $0.150 > $0.100 budget (path: …)", but the renderer cut every headline at its first colon and dropped the rest. | Fixed: what a headline leaves out is shown as a note, for every diagnostic, and the hint names the dimension ("raise the declared `cost` limit"). Also "produce a `Int`" now reads "an `Int`" in every such message. |
+| 13 | 5 | An edit does not show on reload: `corvid serve` reads the program once, and nothing says to restart it. | Filed: reload on edit is part of `corvid dev` (roadmap 52n); told Desktop, who owns `serve`, to say "restart to pick up edits" until then. |
+| 14 | 6 | Each topic ends at a `>>>` prompt with nothing to try next, and the header shows internal labels ("Roadmap: Phase 20d", "Test: crates/… tests"). The budget topic loads a program within its budget, so nothing visible happens. | Filed: a "Try:" line per topic, such as the change that makes the budget refuse, and the internal labels moved out of the newcomer's view. |
+| 15 | 8 | `corvid ship --plan` refuses the web starter because it "answers model calls from recorded answers", but the starter has no model calls: `corvid new --web` writes `answers = "recorded"` and an answers file it does not need. | Told Desktop, who owns `ship` and the starters: refuse recorded answers only for a program that calls a model, and leave them out of a starter with no prompts. |
+| 16 | 3 | A runtime error prints byte offsets (`error: [384..425] prompt ...`) instead of a file and line. The interpreter's spans do not say which file they are in, so mapping them to the program's own file would point at the wrong line for an error in an imported module. | Filed: runtime spans carry their module, and `corvid run` prints `file:line:column` like a compile error. Found with it: five copies of the offset-to-line function (`corvid-driver` twice, `corvid-cli`, `corvid-browser` twice), to become one. |
+
+Repeated after these fixes reach a nightly, as FH-4.
