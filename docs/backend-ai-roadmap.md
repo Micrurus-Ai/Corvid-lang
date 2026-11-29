@@ -102,7 +102,11 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
       - [x] N3d. Metal on macOS (2026-11-29). The `metal` feature on `corvid-cli` (and `corvid-driver`, `corvid-runtime`, `corvid-models`) runs GGUF models on the GPU. A Mac whose GPU Metal cannot open answers on the CPU, and each `Generated` says which device answered. The macOS release turns the feature on.
       - [ ] Record the device in the trace. `Generated.device` says whether the GPU or the CPU answered, but the `llm_call` event does not carry it yet. A reader comparing two runs cannot tell a rounding difference from a changed model. Stronger: the local adapter records the device with the model's identity.
       - [ ] Widen: SentencePiece GGUF tokenizers (`tokenizer.ggml.model = "llama"`: Llama 2, Mistral, Gemma) and other pre-tokenizers. They are refused by name today, because a guessed split gives fluent nonsense.
-    - [ ] N4. Whisper speech-to-text through candle; transcripts untrusted by default.
+    - [ ] N4. Whisper speech-to-text through candle; transcripts untrusted by default. [Design](proposals/native-model-inference.md#n4-in-detail-speech-to-text-with-whisper)
+      - [ ] N4a. Read a Whisper model folder (config, tokenizer, weights; the pin hashes a manifest of all three) and compute its mel filters, checked against the published values.
+      - [ ] N4b. Decode WAV, MP3, FLAC and Ogg Vorbis to 16 kHz mono (`symphonia`, `rubato`).
+      - [ ] N4c. Transcribe with timestamps through candle's Whisper, greedy, with a tiny random-weight model written in the test.
+      - [ ] N4d. `listen.transcribe(audio) -> Stream<Segment>`, `Segment { start, end, text: Tainted<String> }` in the contract, trace by the audio's hash and replay, docs, tour and invention entry.
     - [ ] N5. Opt-in faster backends: ONNX Runtime and llama.cpp, chosen per model.
 11. **Generation constrained to declared types.** A local model can only produce a value of the declared type.
 12. **Embedding types with model identity, with AI breadth's vector search.** Searching with another model's embeddings is a compile error; pgvector and hybrid search come with it.

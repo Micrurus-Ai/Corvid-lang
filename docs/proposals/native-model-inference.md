@@ -159,6 +159,57 @@ Simpler alternatives considered:
 
 Steps: N3a reads a GGUF file (metadata, tokenizer, template, identity) in `corvid-models`. N3b generates with candle. N3c routes prompts to it, with the compile-time length check, traces, docs and tests. N3d adds Metal. Each step's test model is a tiny random-weight GGUF written in the test.
 
+## N4 in detail: speech to text with Whisper
+
+```corvid
+import model "models/whisper-base" hash:sha256:"…" as listen effects: local_inference
+
+type VoiceNote:
+    audio: Upload<Audio>
+
+agent notes_from(note: VoiceNote) -> Stream<Segment>:
+    for segment in listen.transcribe(note.audio):
+        yield segment
+```
+
+- **A Whisper model is a Hugging Face model folder:** `config.json` (with `"model_type": "whisper"`), `tokenizer.json` and `model.safetensors`, the shape every published Whisper checkpoint has. candle reads exactly these three files, so nothing is converted or guessed.
+  - *The hash pin* covers the whole folder: the SHA-256 of a manifest listing each of the three files with its own SHA-256, in name order. A change to any one of them is `E0340`.
+  - *A single whisper.cpp file* (`ggml-*.bin`) is refused by name for now. It is an older format that candle does not read, and reading it would mean a second weights loader.
+- **`listen.transcribe(audio)`** takes an `Upload<Audio>` or `Bytes` and returns `Stream<Segment>`:
+  - Each 30-second window is decoded as it is reached, so a page can show the transcript as it grows, and a server can stream it.
+  - Calling the model itself, or any other name on it, is refused (`E0243`).
+- **`Segment` is a compiler-known record:** `start: Duration`, `end: Duration` and `text: Tainted<String>`.
+  - *Untrusted by default:* a transcript is what someone said, which may be an instruction meant for an assistant. So its text is `Tainted`. Reaching a prompt, a tool or an action as trusted text takes an explicit `trusted(segment.text)`, which the source shows and the reviewer sees.
+  - *The contract* describes `Segment`, so a form, a page or an assistant sees the same shape.
+- **Audio:**
+  - *Decoding:* WAV, MP3, FLAC and Ogg Vorbis are decoded with `symphonia` (pure Rust), mixed to mono and resampled to 16 kHz with `rubato`. Those are the formats `Upload<Audio>` accepts. Any other is refused by name when the call runs.
+  - *Mel filters:* computed in code with the formula Whisper's own preprocessing uses (Slaney-style, 80 or 128 bins from `config.json`). They are checked against the published filter values in an ignored reference test, as the GGUF tokenizer is.
+- **Decoding:** Whisper's timestamp tokens give each segment's start and end. A multilingual model detects the language; an English-only (`.en`) model is English.
+  - *Determinism:* decoding is greedy, so the same audio gets the same transcript on the same device.
+  - *No guessing:* the temperature fallback Whisper's reference uses for hard audio is not applied silently. A window that fails the reference's quality checks (compression ratio or average log probability) is still returned, marked as such in the trace.
+- **Trace and replay:**
+  - *What is recorded:* each call is a `model_call` named `listen.transcribe`, with the model's identity and the audio's SHA-256 and length, never the audio itself, and a `model_result` with the segments.
+  - *Replay:* it serves the recorded segments for the same audio, without reading the weights. Different audio, or a changed model, diverges.
+- **Costs:** a call charges the import's `effects:`, as every model call does.
+
+Across the tiers:
+- **Frontend:** an `Upload<Audio>` field is already a form's file picker with the accepted types from the contract. A `Stream<Segment>` route streams to the page as segments arrive.
+- **Backend:** transcription runs in-process, with no Python, no network and no key, and the recorded transcript replays.
+- **AI:** an assistant can be given a transcript only through a declared action. Because its text is `Tainted`, spoken words cannot steer a prompt or a tool without the author's explicit `trusted`.
+
+Simpler alternatives considered:
+- **Returning `String`.** That is the shortest, but it loses the timing a caption or a "jump to" link needs. It also hands an assistant untrusted words as trusted text.
+- **`List<Segment>`.** It is simpler to build, but a page waits for the whole recording. A `Stream` gives the same values as they come, and `collect` makes a list.
+- **Importing `model.safetensors` and finding the other two files beside it.** It is shorter to write, but the hash would pin only the weights, so a changed tokenizer would go unseen.
+
+Steps:
+- N4a: read a Whisper folder (config, tokenizer, weights, manifest hash), and compute mel filters, checked against the published ones.
+- N4b: decode audio to 16 kHz mono.
+- N4c: transcribe with timestamps, with a tiny random-weight model written in the test.
+- N4d: `listen.transcribe`, `Segment`, the stream, trace and replay, docs.
+
+Not in N4: translation (`<|translate|>`), word-level timestamps, and live microphone input (B37 placement). Each is a later step.
+
 ## Slices
 
 - [x] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
