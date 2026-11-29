@@ -77,3 +77,36 @@ fn shipping_without_a_host_is_refused_and_points_at_the_plan() {
     assert_eq!(out.status.code(), Some(2), "a usage error: {stderr}");
     assert!(stderr.contains("corvid ship --plan"), "{stderr}");
 }
+
+/// Recorded answers matter to a deploy only when the program asks a model:
+/// a program that calls none is not refused for them, and the starters
+/// that call no model (`--web`, `board`) do not write them at all (Mac
+/// first-hour audit, stumble 15).
+#[test]
+fn recorded_answers_are_refused_only_for_a_program_that_calls_a_model() {
+    let dir = app_dir(APP);
+    let app = dir.path().join("payments");
+    std::fs::write(app.join("corvid.toml"), "name = \"payments\"\n\n[models]\nanswers = \"recorded\"\n").unwrap();
+    std::fs::create_dir_all(app.join("answers")).unwrap();
+    let (_, out) = plan(&app, &[("STRIPE_WEBHOOK_SECRET", "whsec_x")]);
+    assert!(!out.contains("canned answers"), "{out}");
+    assert!(out.contains("the app calls no model"), "{out}");
+
+    // A program that calls a model: the route asks it.
+    let asks = format!("prompt label(text: String) -> String:\n    \"Label {{text}}\"\n\n{APP}").replace("return body.id", "return label(body.id)");
+    std::fs::write(app.join("src").join("main.cor"), asks).unwrap();
+    let (code, out) = plan(&app, &[("STRIPE_WEBHOOK_SECRET", "whsec_x")]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("canned answers"), "{out}");
+}
+
+#[test]
+fn the_web_starter_writes_no_recorded_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(corvid_bin()).args(["new", "site", "--web"]).current_dir(dir.path()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let site = dir.path().join("site");
+    assert!(!site.join("answers").exists());
+    let config = std::fs::read_to_string(site.join("corvid.toml")).unwrap();
+    assert!(!config.contains("[models]") && config.contains("[http]"), "{config}");
+}

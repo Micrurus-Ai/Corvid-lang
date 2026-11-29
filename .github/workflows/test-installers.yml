@@ -116,19 +116,28 @@ jobs:
         with:
           key: smoke-installer
 
-      - name: Install via install.sh against this checkout
+      - name: An unknown version is refused by name, before anything is cloned
         env:
-          # Force the source-build fallback by pointing at a tag that
-          # cannot exist. The fallback builds from this very repo.
           CORVID_VERSION: nonexistent-test-tag
+          CORVID_REPO: ${{ github.repository }}
+          CORVID_HOME: ${{ runner.temp }}/.corvid-refused
+        run: |
+          set -uo pipefail
+          if sh install/install.sh --from-source 2>refused.txt; then echo "an unknown version installed"; exit 1; fi
+          cat refused.txt
+          grep -q "has no release or tag named" refused.txt
+
+      - name: Build from source with this branch's install.sh
+        env:
+          # The source build, chosen explicitly, of the newest nightly.
+          CORVID_VERSION: nightly
           CORVID_REPO: ${{ github.repository }}
           CORVID_HOME: ${{ runner.temp }}/.corvid
         run: |
           set -euxo pipefail
           # Run the script directly (not via curl|sh) so we test this branch's
-          # install.sh, not main's. CORVID_REPO + CORVID_VERSION are read by
-          # the script; the intentionally-broken version forces cargo fallback.
-          sh install/install.sh
+          # install.sh, not main's.
+          sh install/install.sh --from-source
 
       - name: corvid is on PATH
         run: |
@@ -168,20 +177,20 @@ jobs:
       - name: Install (Unix)
         if: matrix.os == 'macos-latest'
         env:
-          CORVID_VERSION: nonexistent-test-tag
+          CORVID_VERSION: nightly
           CORVID_REPO: ${{ github.repository }}
           CORVID_HOME: ${{ runner.temp }}/.corvid
-        run: sh install/install.sh
+        run: sh install/install.sh --from-source
 
       - name: Install (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         env:
-          CORVID_VERSION: nonexistent-test-tag
+          CORVID_VERSION: nightly
           CORVID_REPO: ${{ github.repository }}
           CORVID_HOME: ${{ runner.temp }}\.corvid
         run: |
-          .\install\install.ps1
+          .\install\install.ps1 -FromSource
 
       - name: Verify corvid is callable
         shell: bash

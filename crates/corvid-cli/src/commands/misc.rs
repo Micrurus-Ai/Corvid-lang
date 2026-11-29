@@ -41,6 +41,11 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
     } else if web {
         std::fs::write(root.join("src/main.cor"), include_str!("web_starter.cor"))?;
     }
+    // The board and web starters call no model, so the AI starter's
+    // recorded answers would only puzzle someone reading the project.
+    if board || web {
+        drop_recorded_answers(&root)?;
+    }
     println!("created new Corvid project at `{}`", root.display());
     println!("\nNext steps:");
     println!("  cd {name}");
@@ -61,6 +66,30 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
         println!("  corvid run src/python_tools_example.cor \"Hello\"");
     }
     Ok(0)
+}
+
+/// Removes the AI starter's recorded answers from a starter that calls no
+/// model: its `answers/` folder and the `[models]` table in `corvid.toml`.
+fn drop_recorded_answers(root: &Path) -> Result<()> {
+    let answers = root.join("answers");
+    if answers.is_dir() {
+        std::fs::remove_dir_all(&answers).with_context(|| format!("remove `{}`", answers.display()))?;
+    }
+    let config = root.join("corvid.toml");
+    let text = std::fs::read_to_string(&config)?;
+    let kept = match text.find("
+[models]") {
+        Some(start) => {
+            let rest = &text[start + 1..];
+            let end = rest[1..].find("
+[").map(|next| start + 1 + next + 2).unwrap_or(text.len());
+            format!("{}{}", &text[..start + 1], &text[end..])
+        }
+        None => text,
+    };
+    std::fs::write(&config, kept.trim_end().to_string() + "
+")?;
+    Ok(())
 }
 
 pub(crate) fn cmd_check(file: &Path) -> Result<u8> {

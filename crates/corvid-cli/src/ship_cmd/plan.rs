@@ -90,7 +90,8 @@ impl ShipPlan {
         let answers_recorded = corvid_driver::load_recorded_answers(&source_path)
             .map_err(|problem| anyhow::anyhow!(problem))?
             .is_some();
-        if answers_recorded {
+        // Recorded answers matter only to a program that asks a model.
+        if answers_recorded && requirements.calls_models {
             refusals.push(ShipRefusal::RecordedAnswers);
         }
         let eval_baseline = app.join(".corvid-evals").is_dir();
@@ -162,7 +163,11 @@ impl ShipPlan {
         }
         out.push_str(&format!(
             "\nModel answers\n  {}\n",
-            if self.answers_recorded { "recorded answers (refused for a deploy)" } else { "live" }
+            match (self.requirements.calls_models, self.answers_recorded) {
+                (false, _) => "the app calls no model",
+                (true, true) => "recorded answers (refused for a deploy)",
+                (true, false) => "live",
+            }
         ));
         out.push_str(&format!(
             "\nEvaluations\n  {}\n",
