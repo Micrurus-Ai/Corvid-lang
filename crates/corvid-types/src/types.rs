@@ -633,6 +633,22 @@ impl Type {
                     && pb.iter().zip(pa.iter()).all(|(b, a)| b.is_assignable_to(a))
                     && ra.is_assignable_to(rb)
             }
+            // A tensor fits a tensor type of its element and rank whose
+            // every size it meets: a fixed size meets the same size or a
+            // named (open) one; a named size is not known, so it never
+            // meets a fixed one.
+            (
+                Type::Tensor { element: ea, shape: sa },
+                Type::Tensor { element: eb, shape: sb },
+            ) => {
+                ea == eb
+                    && sa.len() == sb.len()
+                    && sa.iter().zip(sb).all(|(a, b)| match (a, b) {
+                        (_, corvid_models::Dim::Named(_)) => true,
+                        (corvid_models::Dim::Fixed(a), corvid_models::Dim::Fixed(b)) => a == b,
+                        (corvid_models::Dim::Named(_), corvid_models::Dim::Fixed(_)) => false,
+                    })
+            }
             // Legacy compatibility: Grounded<T> remains assignable to T.
             // New code should prefer `.unwrap_discarding_sources()` so the
             // provenance drop is visible in source and IR.
@@ -663,6 +679,31 @@ impl Type {
             (Type::List(a), Type::List(b)) => Type::List(Box::new(a.join(b)?)),
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tensor_tests {
+    use super::Type;
+    use corvid_models::{Dim, ElementType};
+
+    fn tensor(element: ElementType, shape: &[Dim]) -> Type {
+        Type::Tensor { element, shape: shape.to_vec() }
+    }
+
+    /// A fixed size fits the same size or a named one; a named size never
+    /// fits a fixed one; element and rank must match.
+    #[test]
+    fn a_tensor_fits_a_type_whose_sizes_it_meets() {
+        let fixed = tensor(ElementType::Float32, &[Dim::Fixed(1), Dim::Fixed(8)]);
+        let batch = tensor(ElementType::Float32, &[Dim::Named("batch".into()), Dim::Fixed(8)]);
+        let other_name = tensor(ElementType::Float32, &[Dim::Named("n".into()), Dim::Fixed(8)]);
+        assert!(fixed.is_assignable_to(&batch));
+        assert!(batch.is_assignable_to(&other_name), "an open size fits any open size");
+        assert!(!batch.is_assignable_to(&fixed), "an unknown size is never promised fixed");
+        assert!(!fixed.is_assignable_to(&tensor(ElementType::Float32, &[Dim::Fixed(1), Dim::Fixed(9)])));
+        assert!(!fixed.is_assignable_to(&tensor(ElementType::Float64, &[Dim::Fixed(1), Dim::Fixed(8)])));
+        assert!(!fixed.is_assignable_to(&tensor(ElementType::Float32, &[Dim::Fixed(8)])));
     }
 }
 
