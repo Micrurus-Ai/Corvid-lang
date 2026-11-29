@@ -23,6 +23,8 @@ mod prompt;
 mod replay;
 #[path = "interp/run_validate.rs"]
 mod run_validate;
+#[path = "interp/parallel_arms.rs"]
+mod parallel_arms;
 #[path = "interp/stmt.rs"]
 mod stmt;
 #[path = "interp/stream_ops.rs"]
