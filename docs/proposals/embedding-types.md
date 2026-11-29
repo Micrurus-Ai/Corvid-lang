@@ -1,6 +1,6 @@
 # Embeddings that know their model
 
-**Status:** proposed 2026-11-29. No new grammar productions; posted to frontend development as item 13 of the [review brief](frontend-review-2026-11-27.md) because the contract changes.
+**Status:** proposed 2026-11-29. One grammar addition, a string value in a model field; posted to frontend development as item 13 of the [review brief](frontend-review-2026-11-27.md).
 **Owner:** AI (Mac session), launch track C, step 12.
 **Roadmap:** "Embedding types with model identity" in [backend-ai-roadmap](../backend-ai-roadmap.md); retrieval in [ml-ecosystem](../ml-ecosystem.md).
 
@@ -18,6 +18,8 @@ Python and TypeScript libraries have the same failure: a vector store holds `flo
 
 ```corvid
 model text_small:
+    provider: openai
+    name: "text-embedding-3-small"
     embeds: 1536
 
 table Passage:
@@ -33,6 +35,7 @@ agent closest(question: String) -> List<Passage>:
 ```
 
 - **`Embedding<model>` is a type that names its model.** The argument is a declared `model` (or a model the program imports, below). `Embedding<text_small>` and `Embedding<other>` are different types even when both have 1,536 dimensions, so searching `Passage.meaning` with `other.embed(question)` is a compile error naming both models. There is no conversion between them, because none is meaningful.
+- **The model says exactly which model it is.** `provider:` and `name:` pin the provider's model, because the vectors are only comparable with vectors from that exact model; changing either is a change to the data's meaning, so it belongs in the source, not in `corvid.toml`. A model field's value may now be a string, for `name:` (the only grammar addition: `dimension_value` gains `STRING`).
 - **`embeds: N` makes a model an embedding model** and states its dimension. The provider's answer is checked against it on every call; a vector of another length fails the call by name, never stored.
 - **`model.embed(text)` returns `Embedding<model>`.** It is a model call like a prompt: traced, replayed from its trace, charged to `@budget` by the model's effects, and routed to the provider the model names, as prompts are today (OpenAI and Ollama embeddings are already implemented in the runtime).
 - **`Table.nearest(fn (row) -> row.column, query)`** returns the rows closest to `query`, by cosine similarity, as a query that may continue with `.where(...)` first and `.take(n)` after, like every table query. It is a compile error unless the column is an `Embedding<m>` and the query is an `Embedding<m>` of the same `m`.
@@ -55,7 +58,7 @@ agent closest(question: String) -> List<Passage>:
 
 ## Steps
 
-- [ ] E1. `Embedding<model>`, `embeds: N`, and `model.embed(text)` for OpenAI and Ollama models through the existing embedders: typed, traced, replayed, budgeted, the dimension checked. `Embedding` has no public JSON form.
+- [ ] E1. A string value in a model field (`name: "text-embedding-3-small"`), `provider:`, `Embedding<model>`, `embeds: N`, and `model.embed(text)` for OpenAI and Ollama models through the existing embedders: typed, traced, replayed, budgeted, the dimension checked. `Embedding` has no public JSON form.
 - [ ] E2. An `Embedding<m>` table column on SQLite and `Table.nearest(...)`, exact, with the model check.
 - [ ] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index.
 - [ ] E4. `std/rag.cor` moves onto tables: `rag_search` without an embedder is refused by name instead of falling back to keyword search, and the `[rag] embedder` setting is retired in favor of the model in the type, with a migration note.
