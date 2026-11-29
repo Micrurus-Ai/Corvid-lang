@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### Releases include ONNX Runtime (owner decision, 2026-11-29)
+
+The owner chose option B. Every release builds with `corvid-cli/onnxruntime` beside `local-models` (and `metal` on macOS). It costs nothing in size or build time: `ort` is built with no default features and `load-dynamic`, so it downloads and links nothing, and it opens only the library a project names under `[models.onnxruntime] library`.
+
+llama.cpp stays out of releases until it is built and tested on all six release targets. That is filed at the front of the backends section, with what stronger looks like. Until then a release refuses `llama-cpp` by name (`ModelError::BackendNotBuilt`) and never runs another engine in its place, and `candle` gives the same answers. `docs/reference/local-models.md` says both.
+
 ### Every Python call runs on one thread (Python on demand, CI red since 4b52b2e5)
 
 CI on main failed in every run since Python on demand landed. The Python tests crashed with SIGSEGV on the Linux runner, and passed everywhere else.

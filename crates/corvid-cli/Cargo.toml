@@ -80,8 +80,11 @@ local-models = ["corvid-driver/local-models"]
 # release builds with it, every other build leaves it off.
 metal = ["local-models", "corvid-driver/metal"]
 # ONNX Runtime for the models `corvid.toml` names under `[models.backends]`,
-# loaded from `[models.onnxruntime] library`. Off in releases for now.
+# loaded from `[models.onnxruntime] library`, the copy the user installed.
+# Releases build with it (owner, 2026-11-29); nothing is loaded unless a
+# project names it.
 onnxruntime = ["local-models", "corvid-driver/onnxruntime"]
 # llama.cpp for the GGUF models `corvid.toml` names under `[models.backends]`.
-# Compiles llama.cpp with CMake; off in releases for now.
+# Compiles llama.cpp with CMake; off in releases until it is built and tested
+# on every release target (on the roadmap).
 llama-cpp = ["local-models", "corvid-driver/llama-cpp"]
