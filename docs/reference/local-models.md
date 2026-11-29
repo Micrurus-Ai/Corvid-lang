@@ -165,7 +165,8 @@ library = "/opt/onnxruntime/lib/libonnxruntime.so"
 - **Chosen, never guessed.** A model with no entry runs on `tract`. An entry naming a model the program does not import, a backend Corvid does not know, a backend for a model that is not ONNX, a missing `library`, or a file that does not exist is an error when the program is checked (`E0339`). A misspelled table, such as `[models.backend]`, makes `corvid.toml` unreadable (`E0245`), never ignored. A `corvid` built without the backend refuses it by name.
 - **Loaded before the program starts.** A library that cannot be loaded stops the run before anything happens. One program loads one library.
 - **The same program.** The signature is still read from the file when the program is checked, and the hash pin, effects, budgets and replay are unchanged. Each `model_call` in the trace records `backend: "onnxruntime"`, because two engines can round differently; a replay serves the recorded answer without loading the library.
-- **Not yet:** ONNX Runtime's GPU and CoreML execution providers, and llama.cpp for GGUF models. Both are planned, each named in `corvid.toml`.
+- **Execution providers:** `[models.onnxruntime] providers = ["coreml", "cpu"]` runs on Apple's Neural Engine and GPU, `["cuda", "cpu"]` on an NVIDIA GPU, in priority order; left out, the CPU. ONNX Runtime runs each part of a model on the first provider that supports it, so the CPU runs what an accelerator cannot. An unknown or repeated name, or an empty list, is `E0339` when the program is checked; a provider the library was built without stops the program before it starts (CUDA needs Microsoft's GPU build), never skipped. The trace names the providers: `backend: "onnxruntime[coreml,cpu]"`. An accelerator can round differently from the CPU.
+- **Not yet:** llama.cpp for GGUF models, planned and named in `corvid.toml` the same way.
 
 ## Building Corvid with local models
 

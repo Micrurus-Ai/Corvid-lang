@@ -21,7 +21,7 @@ fn library() -> std::path::PathBuf {
 fn both(bytes: &[u8]) -> (ModelFile, ModelFile) {
     let library = library();
     let tract = ModelFile::from_bytes("models/m.onnx", ModelFormat::Onnx, bytes).unwrap();
-    let ort = ModelFile::from_bytes("models/m.onnx", ModelFormat::Onnx, bytes).unwrap().on_onnx_runtime(&library).unwrap();
+    let ort = ModelFile::from_bytes("models/m.onnx", ModelFormat::Onnx, bytes).unwrap().on_onnx_runtime(&library, &[]).unwrap();
     assert_eq!(ort.backend(), ModelBackend::OnnxRuntime);
     assert_eq!(tract.signature(), ort.signature(), "the signature is read the same way");
     (tract, ort)
@@ -58,4 +58,36 @@ fn one_process_loads_one_library() {
     let other = loaded.with_file_name("libonnxruntime-another.dylib");
     let refused = load_onnx_runtime(&other).unwrap_err();
     assert!(refused.contains("already loaded"), "{refused}");
+}
+
+/// N5b: a model on CoreML, where the library has it, gives what tract
+/// gives within float rounding, and a provider the library lacks stops
+/// the model before it runs, never skipped for the CPU.
+#[test]
+fn an_execution_provider_runs_the_model_or_refuses_it() {
+    use corvid_models::ExecutionProvider;
+    let library = library();
+    let open = |providers: &[ExecutionProvider]| {
+        ModelFile::from_bytes("models/m.onnx", ModelFormat::Onnx, &linear_model()).unwrap().on_onnx_runtime(&library, providers).unwrap()
+    };
+    let cpu = open(&[]);
+    assert_eq!(cpu.backend_label().as_deref(), Some("onnxruntime"));
+    let input = float32(vec![1, 2], vec![1.0, 1.0]);
+    let expected = cpu.run(&[input.clone()]).unwrap();
+    for (provider, available) in [(ExecutionProvider::CoreMl, cfg!(target_os = "macos")), (ExecutionProvider::Cuda, false)] {
+        let model = open(&[provider, ExecutionProvider::Cpu]);
+        assert_eq!(model.backend_label().unwrap(), format!("onnxruntime[{},cpu]", provider.name()));
+        match model.prepare_backend() {
+            Ok(()) => {
+                assert!(available, "{} should not be in this library", provider.name());
+                let got = model.run(&[input.clone()]).unwrap();
+                let (TensorData::Float32(got), TensorData::Float32(want)) = (&got[0].data, &expected[0].data) else { panic!() };
+                assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1e-2 * b.abs().max(1.0)), "{got:?} vs {want:?}");
+            }
+            Err(error) => {
+                assert!(!available, "{}: {error}", provider.name());
+                assert!(error.to_string().contains(provider.name()), "{error}");
+            }
+        }
+    }
 }

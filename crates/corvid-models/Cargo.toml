@@ -48,7 +48,7 @@ toktrie_hf_tokenizers = { version = "1.9.1", optional = true }
 # ONNX Runtime, opt in (Native model inference N5a): loaded at run time
 # from the library path the deployer names, so nothing is downloaded or
 # built from C++. A release candidate, pinned exactly.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17"], optional = true }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17", "coreml", "cuda"], optional = true }
 # Python string methods (`.strip()`, `.startswith()`), which chat templates use.
 minijinja-contrib = { version = "3.1", features = ["pycompat"], optional = true }
 

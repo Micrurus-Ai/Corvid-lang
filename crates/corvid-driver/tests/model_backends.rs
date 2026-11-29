@@ -80,6 +80,41 @@ fn a_corvid_without_onnx_runtime_refuses_the_choice_by_name() {
     assert!(found.iter().any(|e| e.starts_with("[E0339]") && e.contains("`onnxruntime`")), "{found:#?}");
 }
 
+/// N5b: `providers` names execution providers Corvid runs, each once.
+#[cfg(feature = "onnxruntime")]
+#[tokio::test]
+async fn execution_providers_are_checked_by_name() {
+    let library = std::env::var("CORVID_ONNXRUNTIME_LIBRARY")
+        .expect("set CORVID_ONNXRUNTIME_LIBRARY to an ONNX Runtime library to test the onnxruntime backend");
+    for (providers, expected) in [
+        ("[\"tpu\"]", "not an execution provider Corvid runs; it runs `cpu`, `coreml`, `cuda`"),
+        ("[\"cpu\", \"cpu\"]", "names `cpu` twice"),
+        ("[]", "is empty"),
+    ] {
+        let toml = format!("[models.backends]\nscorer = \"onnxruntime\"\n\n[models.onnxruntime]\nlibrary = \"{library}\"\nproviders = {providers}\n");
+        let (_dir, path, config) = project(MAIN, &toml);
+        let found = errors(MAIN, &path, config.as_ref());
+        assert!(found.iter().any(|e| e.starts_with("[E0339]") && e.contains(expected)), "{providers}: {found:#?}");
+    }
+    let toml = format!("[models.backends]\nscorer = \"onnxruntime\"\n\n[models.onnxruntime]\nlibrary = \"{library}\"\nproviders = [\"cuda\", \"cpu\"]\n");
+    let (_dir, path, config) = project(MAIN, &toml);
+    assert_eq!(errors(MAIN, &path, config.as_ref()), Vec::<String>::new(), "names are checked when the program is; availability when it starts");
+    // A provider the library lacks stops the run before it starts.
+    if !cuda_in(&library) {
+        let ir = compile_to_ir_with_config_at_path(MAIN, &path, config.as_ref()).unwrap();
+        let runtime = corvid_runtime::Runtime::builder().build();
+        let refused = corvid_driver::run_ir_with_runtime(&ir, None, vec![], &runtime).await.unwrap_err();
+        assert!(refused.to_string().contains("no `cuda` execution provider"), "{refused}");
+    }
+}
+
+/// Whether the library under test was built with CUDA, as only GPU builds
+/// are: said by `CORVID_ONNXRUNTIME_HAS_CUDA`, never guessed.
+#[cfg(feature = "onnxruntime")]
+fn cuda_in(_library: &str) -> bool {
+    std::env::var_os("CORVID_ONNXRUNTIME_HAS_CUDA").is_some()
+}
+
 #[cfg(feature = "onnxruntime")]
 #[tokio::test]
 async fn a_model_runs_on_onnx_runtime_records_its_backend_and_replays() {

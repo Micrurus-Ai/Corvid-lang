@@ -1,5 +1,14 @@
 # Corvid dev log
 
+### ONNX Runtime's execution providers (Native model inference, N5b)
+
+`[models.onnxruntime] providers = ["coreml", "cpu"]` (or `"cuda"`) runs ONNX Runtime models on an accelerator, in priority order, the CPU when left out.
+- **Checked twice, skipped never.** An unknown or repeated name, or an empty list, is `E0339` when the program is checked. When it starts, each provider must be one the loaded library has (`is_available`), and each registers with `error_on_failure`, so a missing CUDA stops the program instead of running it on the CPU. `ort`'s own default is to skip a provider that fails, silently.
+- **The trace says where it ran:** `backend: "onnxruntime[coreml,cpu]"`, since an accelerator can round differently; the CPU alone stays `"onnxruntime"`.
+- **Cost:** `ort`'s `coreml` and `cuda` features compile only the registration code; nothing is linked or downloaded, and the library decides what exists.
+
+**Proof:** on an M3 with ONNX Runtime 1.32.0, the linear model on CoreML gives tract's outputs within float rounding, and CUDA is refused by name before the model runs (`an_execution_provider_runs_the_model_or_refuses_it`). `execution_providers_are_checked_by_name` covers the check-time refusals and a run that names CUDA refused at start. A run on a GPU is not verified: neither this machine nor CI has one; the test reads `CORVID_ONNXRUNTIME_HAS_CUDA` for a machine that does.
+
 ### ONNX Runtime as an opt-in backend (Native model inference, N5a)
 
 `corvid.toml` now chooses the engine that runs each imported model: `[models.backends] scorer = "onnxruntime"`, with the library named under `[models.onnxruntime] library`.

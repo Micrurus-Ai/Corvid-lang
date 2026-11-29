@@ -93,6 +93,11 @@ pub struct OnnxRuntimeConfig {
     /// The library (`libonnxruntime.dylib`, `.so` or `onnxruntime.dll`),
     /// absolute or relative to the directory of `corvid.toml`.
     pub library: Option<std::path::PathBuf>,
+    /// N5b: the execution providers to run on, in priority order: `cpu`,
+    /// `coreml` (Apple's Neural Engine and GPU) or `cuda` (an NVIDIA GPU).
+    /// Left out, the CPU. One that the library cannot register stops the
+    /// program before it starts; it is never skipped.
+    pub providers: Option<Vec<String>>,
 }
 
 /// Where a project's model answers come from.

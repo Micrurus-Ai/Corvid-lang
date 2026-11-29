@@ -8,7 +8,7 @@
 
 use crate::diagnostic::Diagnostic;
 use corvid_ast::{Decl, File, ImportSource};
-use corvid_models::{GgufFile, ModelBackend, ModelError, ModelFile, ModelFormat, TokenizerFile, WhisperModel};
+use corvid_models::{ExecutionProvider, GgufFile, ModelBackend, ModelError, ModelFile, ModelFormat, TokenizerFile, WhisperModel};
 use corvid_types::{CorvidConfig, LoadedModel, ModelTable};
 use std::path::Path;
 use std::sync::Arc;
@@ -140,7 +140,23 @@ fn on_backend(model: ModelFile, name: &str, chosen: &str, config: Option<&Corvid
             if !library.is_file() {
                 return Err(wrong(format!("the ONNX Runtime library `{}` that `corvid.toml` names does not exist", library.display())));
             }
-            model.on_onnx_runtime(&library)
+            let mut providers = Vec::new();
+            for named in models.and_then(|models| models.onnxruntime.providers.as_ref()).into_iter().flatten() {
+                let provider = ExecutionProvider::named(named).ok_or_else(|| {
+                    wrong(format!(
+                        "`[models.onnxruntime] providers` names `{named}`, which is not an execution provider Corvid runs; it runs {}",
+                        ExecutionProvider::ALL.iter().map(|p| format!("`{}`", p.name())).collect::<Vec<_>>().join(", ")
+                    ))
+                })?;
+                if providers.contains(&provider) {
+                    return Err(wrong(format!("`[models.onnxruntime] providers` names `{named}` twice")));
+                }
+                providers.push(provider);
+            }
+            if models.and_then(|models| models.onnxruntime.providers.as_ref()).is_some_and(Vec::is_empty) {
+                return Err(wrong("`[models.onnxruntime] providers` is empty; name at least `cpu`".to_string()));
+            }
+            model.on_onnx_runtime(&library, &providers)
         }
         None => Err(wrong(format!(
             "`[models.backends] {name} = \"{chosen}\"` names no backend; an ONNX model runs on `tract` (the default) or `onnxruntime`"

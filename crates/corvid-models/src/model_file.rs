@@ -26,6 +26,8 @@ pub struct ModelFile {
     /// The ONNX Runtime library, for a model it runs.
     #[cfg_attr(not(feature = "onnxruntime"), allow(dead_code))]
     library: Option<std::path::PathBuf>,
+    /// ONNX Runtime's execution providers, in priority order.
+    providers: Vec<ExecutionProvider>,
     backend: OnceLock<Result<Backend, ModelError>>,
 }
 
@@ -58,6 +60,33 @@ impl ModelBackend {
     }
 }
 
+/// An ONNX Runtime execution provider (N5b). ONNX Runtime runs each part
+/// of a model on the first provider in the list that supports it, as it
+/// partitions every graph; the CPU runs what an accelerator cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionProvider {
+    Cpu,
+    CoreMl,
+    Cuda,
+}
+
+impl ExecutionProvider {
+    pub const ALL: [ExecutionProvider; 3] = [ExecutionProvider::Cpu, ExecutionProvider::CoreMl, ExecutionProvider::Cuda];
+
+    /// The name `corvid.toml` and a trace use for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ExecutionProvider::Cpu => "cpu",
+            ExecutionProvider::CoreMl => "coreml",
+            ExecutionProvider::Cuda => "cuda",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|provider| provider.name() == name)
+    }
+}
+
 #[derive(Debug)]
 enum Backend {
     #[cfg(feature = "onnx")]
@@ -84,6 +113,7 @@ impl ModelFile {
             bytes: Arc::from(bytes),
             engine: ModelBackend::Builtin,
             library: None,
+            providers: Vec::new(),
             backend: OnceLock::new(),
         })
     }
@@ -91,13 +121,28 @@ impl ModelFile {
     /// The model, run by ONNX Runtime loaded from `library`. A corvid built
     /// without the `onnxruntime` feature refuses it by name, and never runs
     /// the model another way.
-    pub fn on_onnx_runtime(mut self, library: &Path) -> Result<Self, ModelError> {
+    pub fn on_onnx_runtime(mut self, library: &Path, providers: &[ExecutionProvider]) -> Result<Self, ModelError> {
         if !cfg!(feature = "onnxruntime") {
             return Err(ModelError::BackendNotBuilt { path: self.identity.path.clone(), format: "ONNX Runtime", feature: "onnxruntime" });
         }
         self.engine = ModelBackend::OnnxRuntime;
         self.library = Some(library.to_path_buf());
+        self.providers = if providers.is_empty() { vec![ExecutionProvider::Cpu] } else { providers.to_vec() };
         Ok(self)
+    }
+
+    /// The engine as a trace names it: `onnxruntime`, with its providers
+    /// when one is not the CPU alone (`onnxruntime[coreml,cpu]`), because
+    /// each can round differently. `None` for the built-in backend.
+    pub fn backend_label(&self) -> Option<String> {
+        match self.engine {
+            ModelBackend::Builtin => None,
+            ModelBackend::OnnxRuntime if self.providers == [ExecutionProvider::Cpu] => Some("onnxruntime".to_string()),
+            ModelBackend::OnnxRuntime => Some(format!(
+                "onnxruntime[{}]",
+                self.providers.iter().map(|provider| provider.name()).collect::<Vec<_>>().join(",")
+            )),
+        }
     }
 
     /// Load what the engine needs before the program starts, so a library
@@ -107,6 +152,7 @@ impl ModelFile {
         match (self.engine, &self.library) {
             #[cfg(feature = "onnxruntime")]
             (ModelBackend::OnnxRuntime, Some(library)) => crate::onnx_runtime::load_onnx_runtime(library)
+                .and_then(|()| crate::onnx_runtime::check_providers(&self.providers))
                 .map_err(|reason| ModelError::RunFailed { path: self.identity.path.clone(), reason }),
             _ => Ok(()),
         }
@@ -199,7 +245,7 @@ impl ModelFile {
             #[cfg(feature = "onnxruntime")]
             ModelFormat::Onnx if self.engine == ModelBackend::OnnxRuntime => {
                 self.prepare_backend()?;
-                crate::onnx_runtime::OrtModel::new(&self.bytes)
+                crate::onnx_runtime::OrtModel::new(&self.bytes, &self.providers)
                     .map(Backend::OnnxRuntime)
                     .map_err(|reason| ModelError::RunFailed { path: self.identity.path.clone(), reason })
             }

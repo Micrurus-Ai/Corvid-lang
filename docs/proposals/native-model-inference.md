@@ -242,8 +242,8 @@ Simpler alternatives considered:
 - **Downloading ONNX Runtime at build time** (`ort`'s default). Simplest to set up, but every build would fetch a binary from the network. The library is installed by the deployer and named instead.
 
 Steps:
-- N5a: `[models.backends]` and its check, ONNX Runtime through `ort` with `load-dynamic` on the CPU, the backend in the trace, and the refusals. A CI job installs ONNX Runtime from its official release and runs the ONNX tests on both backends, which must agree within each output's tolerance.
-- N5b: ONNX Runtime execution providers (CoreML, CUDA), named in `[models.onnxruntime] providers`.
+- N5a (built 2026-11-29): `[models.backends]` and its check, ONNX Runtime through `ort` with `load-dynamic` on the CPU, the backend in the trace, and the refusals. A CI job installs ONNX Runtime from its official release and runs the ONNX tests on both backends, which must agree within each output's tolerance.
+- N5b: ONNX Runtime execution providers (CoreML, CUDA), named in `[models.onnxruntime] providers`, in priority order. Built 2026-11-29.
 - N5c: llama.cpp for GGUF language models, with Corvid's tokenizer, chat template and constraint.
 
 ## Slices

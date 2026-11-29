@@ -36,7 +36,7 @@ pub use gguf::{GenerationSettings, Generated, StopReason};
 pub use device::ComputeDevice;
 pub use identity::{sha256_hex, sha256_of_file, ModelIdentity};
 pub use loaded::LoadedModel;
-pub use model_file::{ModelBackend, ModelFile};
+pub use model_file::{ExecutionProvider, ModelBackend, ModelFile};
 #[cfg(feature = "onnxruntime")]
 pub use onnx_runtime::load_onnx_runtime;
 pub use signature::{tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};

@@ -4,6 +4,7 @@
 //! downloaded and no C++ is built. The signature is still read with tract
 //! when the program is checked, so a call is typed the same on both.
 
+use crate::model_file::ExecutionProvider;
 use crate::tensor::{TensorData, TensorValue};
 use ort::session::Session;
 use ort::value::{DynValue, Tensor, TensorElementType, ValueType};
@@ -57,9 +58,41 @@ impl std::fmt::Debug for OrtModel {
     }
 }
 
+/// Whether the loaded library has each provider. A provider it was built
+/// without stops the program before it starts, never skipped.
+pub(crate) fn check_providers(providers: &[ExecutionProvider]) -> Result<(), String> {
+    use ort::ep::ExecutionProvider as _;
+    for provider in providers {
+        let available = match provider {
+            ExecutionProvider::Cpu => Ok(true),
+            ExecutionProvider::CoreMl => ort::ep::CoreML::is_available(),
+            ExecutionProvider::Cuda => ort::ep::CUDA::is_available(),
+        }
+        .map_err(|error| error.to_string())?;
+        if !available {
+            return Err(format!(
+                "the ONNX Runtime library has no `{}` execution provider; install a build of ONNX Runtime that has it, or leave it out of `[models.onnxruntime] providers`",
+                provider.name()
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl OrtModel {
-    pub(crate) fn new(bytes: &[u8]) -> Result<Self, String> {
+    pub(crate) fn new(bytes: &[u8], providers: &[ExecutionProvider]) -> Result<Self, String> {
+        // Each provider must register, or the model is not built: a
+        // provider is never skipped for the next one.
+        let dispatch: Vec<ort::ep::ExecutionProviderDispatch> = providers
+            .iter()
+            .map(|provider| match provider {
+                ExecutionProvider::Cpu => ort::ep::CPU::default().build().error_on_failure(),
+                ExecutionProvider::CoreMl => ort::ep::CoreML::default().build().error_on_failure(),
+                ExecutionProvider::Cuda => ort::ep::CUDA::default().build().error_on_failure(),
+            })
+            .collect();
         let session = Session::builder(environment()?)
+            .and_then(|builder| builder.with_execution_providers(dispatch).map_err(Into::into))
             .and_then(|mut builder| builder.commit_from_memory(bytes))
             .map_err(|error| format!("ONNX Runtime cannot build the model: {error}"))?;
         let inputs = session.inputs().iter().map(|input| input.name().to_string()).collect();
