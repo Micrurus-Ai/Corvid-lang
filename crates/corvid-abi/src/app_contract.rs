@@ -670,6 +670,7 @@ pub fn emit_application_contract(
             _ => None,
         })
         .chain(builtin_segment(checked))
+        .chain(model_outputs(checked))
         .collect();
     let connector_wire = connector_wire(file, &names);
 
@@ -1162,6 +1163,41 @@ fn builtin_segment(checked: &Checked) -> Option<ContractType> {
             .collect(),
         variants: Vec::new(),
     })
+}
+
+/// Each `model.Outputs` the program writes (Native model inference N6),
+/// described as a record with a field per output, each a tensor, in the
+/// file's order, so a page reads the shape a route returns.
+fn model_outputs(checked: &Checked) -> Vec<ContractType> {
+    let found = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    for ty in checked.type_refs.values() {
+        ty.mentions(&|ty| {
+            if let corvid_types::Type::ModelOutputs(outputs) = ty {
+                found.borrow_mut().entry(outputs.type_name()).or_insert_with(|| outputs.clone());
+            }
+            false
+        });
+    }
+    found
+        .into_inner()
+        .into_iter()
+        .map(|(name, outputs)| ContractType {
+            name,
+            fields: outputs
+                .fields
+                .iter()
+                .map(|(name, ty)| ContractField {
+                    json_key: None,
+                    name: name.clone(),
+                    type_name: ty.display_name(),
+                    bounds: ContractBounds::default(),
+                    ui: Default::default(),
+                    upload: None,
+                })
+                .collect(),
+            variants: Vec::new(),
+        })
+        .collect()
 }
 
 fn contract_type(t: &corvid_ast::TypeDecl, names: &ContractTypes<'_>) -> ContractType {

@@ -582,6 +582,7 @@ fn type_label(t: &Type) -> String {
         Type::JsonError => "JsonError".into(),
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
+        Type::ModelOutputs(outputs) => outputs.type_name().into(),
         Type::Decimal => "Decimal".into(),
         Type::Duration => "Duration".into(),
         Type::Instant => "Instant".into(),

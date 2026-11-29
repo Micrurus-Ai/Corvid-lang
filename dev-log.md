@@ -1,5 +1,21 @@
 # Corvid dev log
 
+### Models with several outputs (Native model inference N6)
+
+A filed item, done. A call of an ONNX model with several outputs returns `detector.Outputs`, a record with a field per output, named and typed as the file declares them; the model runs once. [Design](docs/proposals/native-model-inference.md#n6-in-detail-models-with-several-outputs), written before the code.
+- **The type** is `Type::ModelOutputs` (the model's name, its file's SHA-256 and the fields), written in source with the qualified type names imported modules already use, so there is no new grammar. It belongs to its model: another model's outputs are another type. One function (`model_result_type`) types both the call and `detector.Outputs`, so the two cannot disagree.
+- **Running:** the runtime already returned and traced every output; the interpreter now keeps all of them in a record with a reserved type id. Replay and differential replay are unchanged.
+- **JSON and the contract:** an object with a field per output; the contract declares the record.
+- **Names:** an output name must be a plain Corvid name, checked by `corvid_syntax::is_plain_name`, which the lexer's own rules back; any other is refused by name, never renamed.
+
+**Simpler alternatives considered:** a map from output name to tensor (no new type, but every read is an untyped `Option`), and a method per output (`detector.boxes(image)`, which runs the model again for each output). The record is what a first-time reader expects, and the shortest form stays the one-output call.
+
+**Found and fixed:** a `Tensor` had no public JSON form although the checker said it had: `t.to_json()` and a route returning one type-checked and failed when they ran. Tensors now cross public JSON in their one form, the trace's, held to the declared type when decoded; a `Float32` past its range is refused instead of becoming infinite (its own commit). The new reserved type id first fell inside the native `Response` record band, which the guard test caught; the band now ends below it.
+
+**Found and filed:** the SDK generators cannot write a tensor (the type-name parser splits a shape at its comma, and no emitter has a tensor form), so a route returning one generates code that does not compile; filed with the frontend told. An output name that is not a Corvid name is filed to widen with a naming clause.
+
+**Proof in CI:** `model_outputs.rs` (five tests) and `tensor_json.rs` (two).
+
 ### Typed streams from local language models
 
 A filed item, done. A prompt returning `Stream<Review>` routed to a GGUF model was refused (`E0244`). It is now answered as a hosted model answers it: one `Review`, generated held to the item type's reply schema, as the stream's one value; the driver builds that schema (`local_prompts.rs`) and counts its shape line against the context, as for a whole typed answer.

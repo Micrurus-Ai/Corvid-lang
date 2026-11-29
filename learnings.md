@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A model with several outputs can now be called: `found = detector(image)` returns `detector.Outputs`, with a field per output (`found.boxes`, `found.scores`), typed from the file. A tensor's `to_json()` and `T.from_json` now work too. See [calling a model](docs/reference/local-models.md#calling-a-model).
+
 A prompt routed to a local model may now return a typed stream, `-> Stream<Review>`. It is answered as a hosted model answers one: a single `Review`, held to its shape while it is written. See [local language models](docs/reference/local-models.md#answering-prompts-with-a-local-language-model).
 
 Llama 2, Mistral and Gemma GGUF files now open: their SentencePiece tokenizer is read from the file and gives the same tokens as the model's own `tokenizer.json`. A conversion that dropped the tokenizer's scores is refused with that reason.

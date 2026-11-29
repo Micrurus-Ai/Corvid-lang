@@ -86,6 +86,25 @@ pub fn segment_decl() -> corvid_ir::IrType {
     }
 }
 
+/// The record declaration of a `model.Outputs` (Native model inference
+/// N6): the reserved [`corvid_types::MODEL_OUTPUTS_TYPE_ID`], the name a
+/// program writes, and a field per output in the file's order, so a
+/// model's outputs cross JSON as an object of tensors.
+pub fn model_outputs_decl(outputs: &corvid_types::ModelOutputs) -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::MODEL_OUTPUTS_TYPE_ID,
+        name: outputs.type_name(),
+        fields: outputs
+            .fields
+            .iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.clone(), ty: ty.clone(), refinement: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
 /// The sum-type declaration of a `Conflict<Row>` (B09): the reserved
 /// [`corvid_types::CONFLICT_TYPE_ID`] and one variant per
 /// [`corvid_types::ConflictCase`], in order, whose one field, if it has

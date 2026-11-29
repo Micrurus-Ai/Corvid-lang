@@ -57,19 +57,12 @@ impl<'a> Checker<'a> {
         };
         let signature = file.signature().clone();
         let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
-        // Narrowed by refusing: several outputs need a record of them.
-        let [output] = signature.outputs.as_slice() else {
-            self.errors.push(TypeError::new(
-                TypeErrorKind::ModelNotCallable {
-                    model: model.to_string(),
-                    reason: format!(
-                        "it has {} outputs, and a model with several outputs is not callable yet (planned: a record with a field per output)",
-                        signature.outputs.len()
-                    ),
-                },
-                span,
-            ));
-            return Type::Unknown;
+        let result = match model_result_type(model, &file) {
+            Ok(result) => result,
+            Err(reason) => {
+                self.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
+                return Type::Unknown;
+            }
         };
         if arg_types.len() != signature.inputs.len() {
             self.errors.push(TypeError::new(
@@ -137,7 +130,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        Type::Tensor { element: output.element, shape: output.shape.clone() }
+        result
     }
 
     /// `tok.encode(text)`, `tok.decode(ids)` or `tok.count(text)` on an
@@ -305,6 +298,32 @@ impl<'a> Checker<'a> {
             })
             .collect();
         Type::Tensor { element, shape }
+    }
+}
+
+/// What a call of the model imported as `model` returns: its one output's
+/// tensor, or `model.Outputs`, a record with a field per output, named and
+/// typed as the file declares them (Native model inference N6). The call
+/// and the type written as `model.Outputs` both take it from here. An
+/// output whose name cannot be a field is refused by name, never renamed.
+pub(crate) fn model_result_type(model: &str, file: &corvid_models::ModelFile) -> Result<Type, String> {
+    let tensor = |output: &corvid_models::TensorSpec| Type::Tensor { element: output.element, shape: output.shape.clone() };
+    match file.signature().outputs.as_slice() {
+        [] => Err("its file declares no outputs".to_string()),
+        [output] => Ok(tensor(output)),
+        outputs => {
+            if let Some(output) = outputs.iter().find(|output| !corvid_syntax::is_plain_name(&output.name)) {
+                return Err(format!(
+                    "its output `{}` cannot be a field name, so its outputs cannot be read by name; name the outputs with plain names when the model is exported",
+                    output.name
+                ));
+            }
+            Ok(Type::ModelOutputs(crate::ModelOutputs {
+                model: model.to_string(),
+                sha256: file.identity().sha256.clone(),
+                fields: outputs.iter().map(|output| (output.name.clone(), tensor(output))).collect(),
+            }))
+        }
     }
 }
 

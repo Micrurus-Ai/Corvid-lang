@@ -246,6 +246,34 @@ Steps:
 - N5b: ONNX Runtime execution providers (CoreML, CUDA), named in `[models.onnxruntime] providers`, in priority order. Built 2026-11-29.
 - N5c: llama.cpp for GGUF language models, with Corvid's tokenizer, chat template and constraint. Built 2026-11-29.
 
+## N6 in detail: models with several outputs
+
+Written 2026-11-29. Many exported models have more than one output: a classifier gives `logits` and `probabilities`, an encoder `last_hidden_state` and `pooler_output`, a detector `boxes`, `scores` and `labels`. Today such a model is refused (`E0243`).
+
+```corvid
+import model "models/detector.onnx" as detector effects: local_inference
+
+agent detect(image: Tensor<Float32, [1, 3, 640, 640]>) -> detector.Outputs:
+    return detector(image)
+
+agent boxes(image: Tensor<Float32, [1, 3, 640, 640]>) -> Tensor<Float32, [n, 4]>:
+    return detect(image).boxes
+```
+
+- **A call returns one record, `detector.Outputs`, with a field per output,** named as the file names it and typed from the file: `found.boxes` is `Tensor<Float32, [n, 4]>`. The model runs once, and every output it computed is there.
+- **The type is named after the model,** `detector.Outputs`, written with the qualified type names imported modules already use, so a function can take or return it with no new grammar. It belongs to that model: another model's outputs are another type, even with the same fields, because their numbers mean different things (as `Embedding<model>` does).
+- **One output stays a tensor.** `scorer(x)` on a one-output model returns `Tensor<...>` as it does today, so the common case stays the shortest.
+- **An output whose name is not a Corvid name** (`onnx::Gemm_12`, `output.1`, a keyword) is refused by name where the model is called or its outputs are named, with the name and a hint to name it in the export. Renaming it silently would hide which output is which. This is a narrowing, filed to widen with a renaming clause on the import.
+- **Same as every model call:** traced with each output by name, replayed from the trace without the model, differential replay compares each output, `@budget` charges the import's effects.
+- **Its JSON form is an object with a field per output,** each in a tensor's JSON form (`element`, `shape`, `data`), as for any record of tensors; the application contract describes it as a record named `detector.Outputs`. The SDK generators cannot write a tensor yet, nor a dotted name; that gap, which plain tensors already had, is filed on the roadmap for both.
+
+**Alternatives considered:**
+- *A map from output name to tensor.* No new type, but `outputs["boxes"]` is an `Option` of an untyped tensor, so a misspelled name and a wrong shape are found only when the program runs.
+- *Choosing one output at the call, `detector.boxes(image)`.* Short, but a program that needs two outputs runs the model twice.
+- *Fields renamed to valid names (`onnx__Gemm_12`).* Works on every file, but the program's names no longer match the file's, and two names can collide.
+
+**Across the tiers:** the backend gets every output typed from the file; the frontend sees only the fields an action chooses to return; an assistant reaches the model only through a declared action, with its budget.
+
 ## Slices
 
 - [x] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
@@ -253,6 +281,7 @@ Steps:
 - [x] N3. GGUF language models through candle, as a model prompts route to, with the context length from the file. Metal on macOS.
 - [x] N4. Whisper speech-to-text through candle, as a typed stream of segments, with transcripts untrusted (`Tainted`) by default.
 - [x] N5. Opt-in faster backends: `onnxruntime` and `llama-cpp` features, chosen per model in `corvid.toml`. [Design](#n5-in-detail-opt-in-faster-backends)
+- [x] N6. Models with several outputs: a call returns `model.Outputs`, a record with a field per output. [Design](#n6-in-detail-models-with-several-outputs)
 
 ## Not in scope
 

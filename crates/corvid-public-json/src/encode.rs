@@ -141,6 +141,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::JsonError => self.record(&crate::json_error_decl(), value)?,
             Type::Segment => self.record(&crate::segment_decl(), value)?,
             Type::Tensor { .. } => self.reader.tensor(value)?.to_json(),
+            Type::ModelOutputs(outputs) => self.record(&crate::model_outputs_decl(outputs), value)?,
             // The cursor-pagination envelope `{items, next_cursor, has_more}`.
             Type::Page(item) => {
                 let span = corvid_ast::Span::new(0, 0);

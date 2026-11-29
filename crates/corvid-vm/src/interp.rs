@@ -2316,18 +2316,15 @@ impl<'ir> Interpreter<'ir> {
                         }
                     }
                 }
+                let names: Vec<String> = file.signature().outputs.iter().map(|output| output.name.clone()).collect();
                 let outputs = self
                     .runtime
                     .call_model(name, file, inputs)
                     .await
                     .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-                let output = outputs.into_iter().next().ok_or_else(|| {
-                    InterpError::new(
-                        InterpErrorKind::DispatchFailed(format!("the model `{name}` returned no output")),
-                        span,
-                    )
-                })?;
-                Ok(ExprFlow::Value(Value::Tensor(std::sync::Arc::new(output))))
+                Ok(ExprFlow::Value(model_files::model_result(name, names, outputs).map_err(|message| {
+                    InterpError::new(InterpErrorKind::DispatchFailed(message), span)
+                })?))
             }
             IrCallKind::Tokenizer { name, operation, declared_in } => {
                 self.call_tokenizer(name, *operation, declared_in.as_deref(), &arg_values, span).await

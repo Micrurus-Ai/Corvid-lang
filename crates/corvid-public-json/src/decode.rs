@@ -175,6 +175,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 }
             }
             Type::Conflict(row, _) => self.decode_variant(json, &crate::conflict_decl(row), path),
+            Type::ModelOutputs(outputs) => self.decode_record(json, &crate::model_outputs_decl(outputs), path),
             // `{"element", "shape", "data"}`, held to the declared element
             // type and every fixed size.
             Type::Tensor { element, shape } => {

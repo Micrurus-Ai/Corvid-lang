@@ -110,6 +110,7 @@ pub fn mangle_type_name(ty: &Type) -> String {
         Type::JsonError => "JsonError".into(),
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
+        Type::ModelOutputs(outputs) => outputs.type_name(),
         Type::Decimal => "Decimal".into(),
         Type::Duration => "Duration".into(),
         Type::Instant => "Instant".into(),
@@ -617,7 +618,7 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
     match ty {
         // A transcript comes from a speech model, which runs on the
         // interpreter, like a tensor.
-        Type::Tensor { .. } | Type::Segment => false,
+        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) => false,
         Type::Map(_, _) => crate::native_string_map(ty),
         Type::Int | Type::Bool | Type::Float | Type::String => true,
         Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Weak(_, _) => true,

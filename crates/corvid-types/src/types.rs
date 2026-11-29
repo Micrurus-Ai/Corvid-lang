@@ -90,6 +90,28 @@ impl ConflictCases {
     }
 }
 
+/// The outputs of one imported model, as `Type::ModelOutputs` holds them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModelOutputs {
+    /// The name the model is imported as.
+    pub model: String,
+    /// The model file's SHA-256, so two imports of different files under
+    /// one name are different types.
+    pub sha256: String,
+    /// Each output's name and tensor type, in the file's order.
+    pub fields: Vec<(String, Type)>,
+}
+
+impl ModelOutputs {
+    /// The type's name as a program writes it, `detector.Outputs`.
+    pub fn type_name(&self) -> String {
+        format!("{}.{}", self.model, Self::NAME)
+    }
+
+    /// The name after the model's, in `detector.Outputs`.
+    pub const NAME: &'static str = "Outputs";
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Type {
     // Primitives
@@ -307,6 +329,12 @@ pub enum Type {
     /// Only `transcribe` makes one.
     Segment,
 
+    /// What a call of a model with several outputs returns (Native model
+    /// inference N6), written `detector.Outputs`: a read-only record with a
+    /// field per output, named and typed as the file declares it. It
+    /// belongs to its model: another model's outputs are another type.
+    ModelOutputs(ModelOutputs),
+
     /// Synthetic struct-like value for backend route path captures.
     RouteParams(Vec<(String, Type)>),
 
@@ -464,6 +492,7 @@ impl Type {
             Type::JsonError => "JsonError".into(),
             Type::RegexMatch => "RegexMatch".into(),
             Type::Segment => "Segment".into(),
+            Type::ModelOutputs(outputs) => outputs.type_name(),
             Type::RouteParams(_) if *self == Type::actor() => "Caller".into(),
             Type::RouteParams(_) => "route path params".into(),
             Type::Unknown => "<unknown>".into(),
@@ -534,6 +563,7 @@ impl Type {
             Type::Map(a, b) | Type::Result(a, b) => a.mentions(found) || b.mentions(found),
             Type::Function { params, ret, .. } => ret.mentions(found) || params.iter().any(|p| p.mentions(found)),
             Type::RouteParams(params) => params.iter().any(|(_, param)| param.mentions(found)),
+            Type::ModelOutputs(outputs) => outputs.fields.iter().any(|(_, field)| field.mentions(found)),
             _ => false,
         }
     }
@@ -568,6 +598,13 @@ impl Type {
                 let mut found = ret.replace_within(replace);
                 for param in params {
                     found |= param.replace_within(replace);
+                }
+                found
+            }
+            Type::ModelOutputs(outputs) => {
+                let mut found = false;
+                for (_, field) in &mut outputs.fields {
+                    found |= field.replace_within(replace);
                 }
                 found
             }

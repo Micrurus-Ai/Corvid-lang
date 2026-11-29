@@ -222,12 +222,39 @@ impl<'a> Checker<'a> {
         self.imported_named_type(module, target.export.def_id, &target.export.name)
     }
 
+    /// `detector.Outputs`, the record a call of a model with several
+    /// outputs returns (Native model inference N6), from the same function
+    /// that types the call. A model names no other type.
+    fn model_type_ref(&mut self, model: &str, loaded: crate::LoadedModel, name: &str, span: corvid_ast::Span) -> Type {
+        let refuse = |checker: &mut Self, reason: String| {
+            checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
+            Type::Unknown
+        };
+        let crate::LoadedModel::Tensors(file) = loaded else {
+            return refuse(self, format!("only a model called with tensors has `{model}.{}`", crate::ModelOutputs::NAME));
+        };
+        if name != crate::ModelOutputs::NAME {
+            return refuse(self, format!("a model names one type, `{model}.{}`, not `{model}.{name}`", crate::ModelOutputs::NAME));
+        }
+        match super::model_call::model_result_type(model, &file) {
+            Ok(outputs @ Type::ModelOutputs(_)) => outputs,
+            Ok(tensor) => refuse(
+                self,
+                format!("it has one output, so a call returns `{}`; `{model}.{name}` is the record of a model with several", tensor.display_name()),
+            ),
+            Err(reason) => refuse(self, reason),
+        }
+    }
+
     fn qualified_type_ref_to_type(
         &mut self,
         alias: &str,
         name: &str,
         span: corvid_ast::Span,
     ) -> Type {
+        if let Some(loaded) = self.models.and_then(|models| models.get(alias)) {
+            return self.model_type_ref(alias, loaded.clone(), name, span);
+        }
         let Some(modules) = self.module_resolution else {
             self.errors.push(TypeError::new(
                 TypeErrorKind::CorvidImportNotYetResolved {

@@ -55,7 +55,21 @@ In JSON, in traces and in the application contract, a tensor is `{"element", "sh
 
 ## Calling a model
 
-A call takes one tensor per input the file declares, in the file's order, and returns its output tensor. Checking happens in two places.
+A call takes one tensor per input the file declares, in the file's order, and returns its output tensor. Checking happens in two places, below.
+
+**A model with several outputs** returns one record, `scorer.Outputs`, with a field per output, named and typed as the file declares them. The model runs once:
+
+```corvid
+import model "models/detector.onnx" as detector effects: local_inference
+
+agent boxes(image: Tensor<Float32, [1, 3, 640, 640]>) -> Tensor<Float32, [n, 4]>:
+    found = detector(image)
+    return found.boxes
+```
+
+- `detector.Outputs` is a type a function can take or return. It belongs to its model: another model's outputs are another type, even with the same fields.
+- `to_json()` writes it as an object with a field per output, each in a tensor's JSON form.
+- An output whose name is not a plain Corvid name, such as `onnx::Gemm_12`, `output.1` or a keyword, is refused when the program is checked (`E0243`), naming it. Give the outputs plain names when the model is exported.
 
 **When the program is checked** (`E0242`), where the sizes are known:
 - the element type, the rank and every fixed size must match;
@@ -180,7 +194,7 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 
 ## Not yet, refused by name
 
-- A model with several outputs (`E0243`). This is planned: a record with a field per output.
+- A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
 - A GGUF language model imported by an imported module (`E0339`): prompts route to it by name across the program, so import it in the file that is checked or run. Tensor models, tokenizers and speech models may be imported by any module, each relative to its own file.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
 

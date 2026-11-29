@@ -101,6 +101,21 @@ impl<'ir> Interpreter<'ir> {
     }
 }
 
+/// What a model call returns, as the checker types it
+/// (`corvid_types::checker`'s `model_result_type`): its one output, or a
+/// `name.Outputs` record with a field per output, in the file's order.
+pub(super) fn model_result(name: &str, names: Vec<String>, outputs: Vec<corvid_models::TensorValue>) -> Result<Value, String> {
+    if names.len() != outputs.len() {
+        return Err(format!("the model `{name}` declares {} outputs but returned {}", names.len(), outputs.len()));
+    }
+    let mut outputs = outputs.into_iter().map(|output| Value::Tensor(Arc::new(output)));
+    if names.len() == 1 {
+        return outputs.next().ok_or_else(|| format!("the model `{name}` returned no output"));
+    }
+    let record = format!("{name}.{}", corvid_types::ModelOutputs::NAME);
+    Ok(Value::Struct(crate::value::StructValue::new(corvid_types::MODEL_OUTPUTS_TYPE_ID, record, names.into_iter().zip(outputs))))
+}
+
 /// A transcript segment as the compiler-known `Segment` record, its fields
 /// in the order `corvid_types::segment_fields` lists them.
 fn segment_value(segment: &TranscriptSegment) -> Result<Value, String> {
