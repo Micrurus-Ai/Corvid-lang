@@ -132,6 +132,10 @@ impl Vocab {
         Ok(Vocab { tokenizer, tokens, bos })
     }
 
+    pub(super) fn tokenizer(&self) -> &Tokenizer {
+        &self.tokenizer
+    }
+
     /// The text of token `id`, as the chat template names it.
     pub(super) fn token_text(&self, id: u32) -> Option<&str> {
         self.tokens.get(usize::try_from(id).ok()?).map(String::as_str)

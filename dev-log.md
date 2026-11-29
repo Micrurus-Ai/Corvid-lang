@@ -1,8 +1,21 @@
 # Corvid dev log
 
+### GGUF generation held to a declared type (Generation constrained to declared types, G2)
+
+`GgufFile::generate_value(prompt, settings, &constraint)` generates as `generate` does, but at each step every token the constraint does not allow next gets minus infinity before greedy choice or sampling:
+- **The token trie** is built once per file, on its first constrained answer, from the tokenizer Corvid already reads from the GGUF metadata (`toktrie_hf_tokenizers`), with the model's ending tokens as its ends.
+- **Ending:** an ending token is allowed only when the value is complete, and generation stops when the grammar can take nothing more.
+- **Cannot finish:** an answer that runs out of the model's context or its `max_tokens` first fails with `RunFailed`, naming the limit and showing the start of what was written, never a value cut short.
+
+**Proof:** `gguf_constrained.rs` uses the tiny model with random weights, so nothing but the constraint makes an answer valid. Over four weight seeds, greedy and two sampled seeds each, every answer to a record of an `Int`, a `Bool`, a two-variant sum type and a list of `Bool` parses, fits the type, and the answers differ, so they come from the model. Greedy constrained answers repeat, and a `max_tokens` of 3 is refused with "did not finish".
+
+**Found and fixed, in their own commits:** an `Int`'s schema said only `integer`, and the constraint let a model write integers of any length; both are above.
+
 ### `Int` published as a 64-bit integer, from one place
 
 An `Int` is a checked 64-bit integer, but its published schema said only `type: integer`, so a reader could send a number Corvid refuses. Prompt reply schemas and OpenAPI also built that schema in two places. Both now call `corvid_public_json::schema::int()`, which says `format: int64`, the OpenAPI name for that range. This matters for generation constrained to declared types: the constraint now has a stated range to enforce.
+
+**The constraint holds an integer to 64 bits.** A random-weight model wrote integers of any length, which Corvid then refuses to decode. `OutputConstraint` now gives every integer the `Int` range, inside any narrower stated one, and refuses another integer format, exclusive bounds, and a stated bound an `f64` would round. llguidance 1.9 reads bounds, and integer `const` and `enum` values, as `f64` and negates the lower end, which overflows on `i64::MIN`; every spelling of the lowest values hit it. So the 1,024 lowest `Int`s are refused while generating, never written wrong, and the widening is filed at the front of the task's roadmap section. `an_int_is_held_to_64_bits` pins both ends.
 
 ### The constraint for generating a declared type (Generation constrained to declared types, G1)
 

@@ -69,6 +69,9 @@ pub struct GgufFile {
     /// Read on the first answer; a replayed run never reads them.
     #[cfg(feature = "gguf")]
     weights: std::sync::Mutex<Option<generate::Loaded>>,
+    /// The tokenizer as a token trie, built for the first constrained answer.
+    #[cfg(feature = "gguf")]
+    token_env: TokenTrie,
 }
 
 impl GgufFile {
@@ -101,7 +104,7 @@ impl GgufFile {
             .map(|source| template::ChatTemplate::new(source, &vocab))
             .transpose()
             .map_err(invalid)?;
-        Ok(GgufFile { identity, path: path.to_path_buf(), info, vocab, template, weights: std::sync::Mutex::new(None) })
+        Ok(GgufFile { identity, path: path.to_path_buf(), info, vocab, template, weights: std::sync::Mutex::new(None), token_env: TokenTrie::default() })
     }
 
     // Refused by name: the backend was not built into this corvid.
@@ -192,5 +195,33 @@ impl GgufFile {
             let _ = prompt;
             unreachable!("a GGUF file cannot be opened without its backend")
         }
+    }
+}
+
+#[cfg(feature = "gguf")]
+impl GgufFile {
+    /// The file's tokenizer as the token trie a constraint masks over, built
+    /// once, with the model's ending tokens as its ends.
+    fn token_env(&self) -> Result<toktrie::TokEnv, String> {
+        if let Some(env) = self.token_env.0.get() {
+            return Ok(env.clone());
+        }
+        let mut bytes = toktrie_hf_tokenizers::ByteTokenizer::from_tokenizer(self.vocab.tokenizer().clone())
+            .map_err(|error| format!("its tokenizer cannot constrain generation: {error}"))?;
+        bytes.set_eos_tokens(&self.info.end_tokens);
+        let env = bytes.into_tok_env(None).map_err(|error| format!("its tokenizer cannot constrain generation: {error}"))?;
+        Ok(self.token_env.0.get_or_init(|| env).clone())
+    }
+}
+
+/// The token trie, built once; a trie has no useful debug form.
+#[cfg(feature = "gguf")]
+#[derive(Default)]
+struct TokenTrie(std::sync::OnceLock<toktrie::TokEnv>);
+
+#[cfg(feature = "gguf")]
+impl std::fmt::Debug for TokenTrie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.get().is_some() { "TokenTrie(built)" } else { "TokenTrie(not built)" })
     }
 }
