@@ -1,0 +1,69 @@
+# Embeddings that know their model
+
+**Status:** proposed 2026-11-29. No new grammar productions; posted to frontend development as item 13 of the [review brief](frontend-review-2026-11-27.md) because the contract changes.
+**Owner:** AI (Mac session), launch track C, step 12.
+**Roadmap:** "Embedding types with model identity" in [backend-ai-roadmap](../backend-ai-roadmap.md); retrieval in [ml-ecosystem](../ml-ecosystem.md).
+
+## The problem
+
+An embedding is a list of numbers that only means something next to embeddings from the same model. Two models can even produce vectors of the same length whose numbers mean different things: OpenAI's `text-embedding-3-small` and a 1,536-dimension open model both give 1,536 floats. Search an index built with one using a query embedded by the other, and every result is wrong, with no error anywhere.
+
+Corvid's retrieval module today (`std/rag.cor`) has that failure in two forms:
+- The embedder is chosen in `corvid.toml` (`[rag] embedder`), so changing it silently searches old vectors with new ones.
+- With no embedder configured, `rag_search` falls back to keyword search. That is degrading, which the narrowing law refuses: a program asked for meaning and got word matches.
+
+Python and TypeScript libraries have the same failure: a vector store holds `float[]`, and the model is a string in a config file.
+
+## The design
+
+```corvid
+model text_small:
+    embeds: 1536
+
+table Passage:
+    key id: String
+    text: String
+    meaning: Embedding<text_small>
+
+agent remember(id: String, text: String) -> Result<Passage, Conflict<Passage>>:
+    return Passage.insert(Passage(id, text, text_small.embed(text)))
+
+agent closest(question: String) -> List<Passage>:
+    return Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+```
+
+- **`Embedding<model>` is a type that names its model.** The argument is a declared `model` (or a model the program imports, below). `Embedding<text_small>` and `Embedding<other>` are different types even when both have 1,536 dimensions, so searching `Passage.meaning` with `other.embed(question)` is a compile error naming both models. There is no conversion between them, because none is meaningful.
+- **`embeds: N` makes a model an embedding model** and states its dimension. The provider's answer is checked against it on every call; a vector of another length fails the call by name, never stored.
+- **`model.embed(text)` returns `Embedding<model>`.** It is a model call like a prompt: traced, replayed from its trace, charged to `@budget` by the model's effects, and routed to the provider the model names, as prompts are today (OpenAI and Ollama embeddings are already implemented in the runtime).
+- **`Table.nearest(fn (row) -> row.column, query)`** returns the rows closest to `query`, by cosine similarity, as a query that may continue with `.where(...)` first and `.take(n)` after, like every table query. It is a compile error unless the column is an `Embedding<m>` and the query is an `Embedding<m>` of the same `m`.
+- **Exact unless declared otherwise.** On SQLite the search is exact. On PostgreSQL the column is a pgvector `vector(N)`, and the search is exact too unless the field says `meaning: Embedding<text_small> searched approximately`, which plans an HNSW index through `corvid migrate plan`, as every other index is planned. Approximate search returns different rows from exact search at the margin, so it is written in the source, never chosen for the author.
+- **A local model embeds too.** `import model "models/minilm" as minilm` on a sentence-embedding folder (an ONNX model and its `tokenizer.json`) gives `minilm.embed(text) -> Embedding<minilm>`, its dimension read from the file. This composes with native model inference; it is a later step.
+- **No public JSON form.** An embedding's numbers mean nothing outside its model, and a row of them is kilobytes. An `Embedding` field is left out of the application contract and of route and action payloads, as a `Secret` is; `to_json()` on one is refused with a hint to send the text instead. A program that must export vectors converts explicitly: `meaning.values() -> List<Float>`.
+
+## Across the tiers
+
+- **Backend:** a retrieval index is an ordinary table, migrated, replayed and audited like the others, and the model that made its vectors is part of its type. Changing the model is a type change: every query and every insert that uses the old one points at the line.
+- **Frontend:** nothing new to render. A search action returns rows whose public fields the page already knows; the embedding column is never sent.
+- **AI:** an assistant searches through a declared action (`closest(question)`), so what it may search, at what cost, is declared in source. It can never mix models, because the action's types do not allow it.
+
+## Alternatives considered
+
+- **`Vector<1536>`, a dimension only.** Simpler, but it is exactly the failure above: two models with the same dimension type-check together.
+- **A string tag, `Embedding<"text-embedding-3-small">`.** A typo makes a new, empty type, and the provider and dimension are not attached to it. Naming a declared model gives one place for the provider, the dimension and the effects.
+- **The embedder in `corvid.toml`, as today.** A deployment-level choice cannot be checked against the queries that depend on it. The model is a property of the data, so it belongs in the type.
+- **Approximate search by default on PostgreSQL.** Faster at scale, and what most vector stores do. But it returns different results than the author tested against, silently; declaring it costs four words.
+
+## Steps
+
+- [ ] E1. `Embedding<model>`, `embeds: N`, and `model.embed(text)` for OpenAI and Ollama models through the existing embedders: typed, traced, replayed, budgeted, the dimension checked. `Embedding` has no public JSON form.
+- [ ] E2. An `Embedding<m>` table column on SQLite and `Table.nearest(...)`, exact, with the model check.
+- [ ] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index.
+- [ ] E4. `std/rag.cor` moves onto tables: `rag_search` without an embedder is refused by name instead of falling back to keyword search, and the `[rag] embedder` setting is retired in favor of the model in the type, with a migration note.
+- [ ] E5. Local sentence-embedding models through `import model`.
+- [ ] E6. Docs, tour, invention entry ("Embeddings that know their model").
+
+## Not in scope
+
+- Hybrid search (keywords and meaning together) and rerankers: AI breadth, which builds on E2 and E3.
+- A hosted vector database: AI breadth.
+- Converting embeddings between models: there is no meaningful conversion.

@@ -303,3 +303,33 @@ Building starts 2026-11-30 unless frontend development objects. The runtime work
 
 **Backend reply (Mac session, 2026-11-28):** taken as written; the proposal's "Agreed with frontend development" section records each change. Two of them are already built: named dimensions agree across inputs (`ModelFile::check_inputs`), and `Int64` elements are decimal strings in traces, tested with 2^53 + 1 through both events, with older numeric traces still replaying. The grammar is built next: the parser, `grammar.md`, and the VS Code grammar together, covering `Tensor<Float32, []>`, `[batch, 8]` and a tensor nested in another generic. The contract fields and the no-exposure rule come with it.
 
+
+## 13. Embeddings that know their model (launch track C, step 12)
+
+[Proposal](embedding-types.md), 2026-11-29, Mac session. No new grammar productions: each form below already parses. Posted because what the frontend sees changes.
+
+```corvid
+model text_small:
+    embeds: 1536
+
+table Passage:
+    key id: String
+    text: String
+    meaning: Embedding<text_small>
+
+agent closest(question: String) -> List<Passage>:
+    return Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+```
+
+- `Embedding<model>` is a type whose argument names a declared model, so an embedding from another model is a compile error where it meets this one.
+- `embeds: N` is a model field, like `capability:`; `text_small.embed(text)` and `Passage.nearest(...)` are ordinary calls.
+- `meaning: Embedding<text_small> searched approximately` is the one new phrase: a field modifier that plans an HNSW index on PostgreSQL. Exact search is the default.
+
+What the frontend would see:
+- An `Embedding` field has no public JSON form: it is left out of the contract, generated clients and route and action payloads, as a `Secret` field is. A page shows a search result's other fields.
+
+Questions:
+1. Is leaving `Embedding` fields out of the contract the right shape, or does any frontend surface need the vectors (for example a client-side similarity view)?
+2. Does `searched approximately` read clearly next to the existing field modifiers (`renamed from`, `retired`), or is there a better word?
+
+Building E1 and E2, which add no field modifier, starts now; `searched approximately` (E3) waits for an answer or one working day.
