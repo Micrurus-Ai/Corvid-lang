@@ -1875,6 +1875,8 @@ fn a_route_stream_sends_typed_items_and_a_sanitized_failure() {
         .arg(&source)
         .args(["--mode", "real", "--listen"])
         .arg(format!("127.0.0.1:{port}"))
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .env("CORVID_HTTP_ALLOW", "api.example.com")
         .current_dir(repo_root())
         .stdout(std::process::Stdio::null())
