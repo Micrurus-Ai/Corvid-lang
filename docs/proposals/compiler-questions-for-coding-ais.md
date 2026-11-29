@@ -45,6 +45,17 @@ $ corvid mcp serve
 | A JSON CLI command per question | Useful too, and each tool could also be `corvid query <tool>`; MCP is the one assistants discover on their own. |
 | Let the server apply fixes | A tool that edits code behind the assistant's back hides changes from the person. Read-only keeps the person in control. |
 
+## CQ-2 design: who calls it, in every tier
+
+`callers_of(name)` answers with one entry per use. Each entry has:
+- the **use**: `call`, `form` (`form_for`), `button` (`button_for`), `assistant exposure` (the action's `assistants:` line), or `route handler`;
+- the **declaration that holds it**, by kind and name (`agent board_controls`, `route POST /cards/move`, `action archive_card`, `test moves_a_card`);
+- the **file, line and column**.
+
+It reads the editor service's resolved references (`corvid_lsp::navigation`), which resolve names exactly as go-to-definition does. To each reference it adds the declaration whose span contains it. It does this for the root module and every module the module graph loads, and a `use` or `alias.name` reference in another module resolves through `ResolvedModule.imports`, the same graph `@budget` and `corvid graph` follow. A name that is not a declaration is refused by name, with the closest matches.
+
+Why the editor index and not the agent graph: the graph lists steps an entry point takes (tool, prompt and agent calls), but not a form or button that names an action, and those are the cross-tier callers this question is for.
+
 ## Slices
 
 - [x] CQ-1. `corvid mcp serve` over stdio with `check`, `explain` and `actions`, tested with a recorded MCP session.
