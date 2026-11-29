@@ -1,6 +1,6 @@
 # Python on demand
 
-**Status:** proposal, 2026-11-28. No grammar.
+**Status:** built, 2026-11-28. No grammar.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** the front of the [launch track](../backend-ai-roadmap.md#launch-track-decided-by-the-owner-2026-11-28). It blocks a first install on Ubuntu, found by the [first-hour audit](first-hour-audit-results.md).
 
@@ -68,9 +68,9 @@ Policy stays on the host. `PythonSandboxProfile`'s effect check runs before any 
 
 ## Slices
 
-- [ ] PY-1. Move the `pyo3` code into `libcorvid_python` (stable ABI), loaded on the first Python tool call. A missing Python is refused by name at that call. The CLI no longer links Python.
-- [ ] PY-2. A release check on stock Ubuntu 22.04 and 24.04 with no Python installed: install, doctor, `corvid new`, `corvid run`. A second check with Python 3.12 runs `corvid new --with-python-tools`.
-- [ ] PY-3. `corvid doctor` reports whether Python tools can load, through the same lookup the runtime uses.
+- [x] PY-1. Move the `pyo3` code into `libcorvid_python` (stable ABI), loaded on the first Python tool call. A missing Python is refused by name at that call. The CLI no longer links Python.
+- [x] PY-2. A release check on stock Ubuntu 22.04 and 24.04 with no Python installed: install, doctor, `corvid new`, `corvid run`. A second check with Python 3.12 runs `corvid new --with-python-tools`.
+- [x] PY-3. `corvid doctor` reports whether Python tools can load, through the same lookup the runtime uses.
 
 ## Non-scope
 

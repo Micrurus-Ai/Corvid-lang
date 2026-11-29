@@ -3,21 +3,15 @@
 //! Companion to slice 33Q1a's `corvid serve --with-tools-cdylib`. When
 //! a Corvid project ships a `tools.py` file next to the source (the
 //! shape `corvid new` scaffolds), this module locates it, embeds the
-//! system Python interpreter via PyO3, walks the registered
+//! `corvid_python` plugin (loaded on demand), walks the registered
 //! `@tool("<name>")` implementations in
 //! `corvid_runtime.registry._TOOL_IMPLS`, and returns a
 //! [`crate::ToolRegistry`] whose handlers bridge each Corvid-side
 //! tool call back into the user's Python coroutine via
 //! `asyncio.run(coro)`.
 //!
-//! Compiled only with `feature = "python"`; corvid-cli enables it by
-//! default so the shipped CLI binary always includes the autoloader.
-//! The binary picks up `libpython` at runtime via PyO3's
-//! `auto-initialize` (workspace pyo3 config). Users running
-//! `corvid serve` against a project that has a `tools.py` are
-//! already committed to having Python available; users whose project
-//! is pure-cdylib pay only the libpython-link cost at load time and
-//! never enter the autoloader path.
+//! Compiled with `feature = "python"`. The runtime links no Python: the
+//! plugin and Python load only when a project has a `tools.py`.
 //!
 //! Why `runtime/python/corvid_runtime/registry.py`'s `_TOOL_IMPLS` is
 //! the right introspection target: when a user writes
@@ -36,14 +30,13 @@
 //! entries with the same name.
 
 #![cfg(feature = "python")]
-#![allow(unsafe_code)]
 
 use std::path::Path;
-use std::sync::Arc;
 
-use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
-use serde_json::Value;
+
+
+
+use serde_json::{json, Value};
 
 use crate::errors::RuntimeError;
 use crate::tools::ToolRegistry;
@@ -156,196 +149,62 @@ fn find_bundled_corvid_runtime() -> Option<std::path::PathBuf> {
     None
 }
 
-/// Embed Python via PyO3, import `tools` from `project_root` (which
-/// triggers the `@tool("...")` decorators), and return a
-/// [`ToolRegistry`] whose handlers dispatch through PyO3 to the
-/// user's coroutines.
+/// Import the project's `tools.py` through the `corvid_python` plugin
+/// (which runs its `@tool("...")` decorators), and return a
+/// [`ToolRegistry`] whose handlers dispatch each call back to the plugin.
 ///
-/// The Python module name we import is literally `tools` — that's the
-/// path-less form `import tools` resolves via `sys.path`, which we
-/// prepend `project_root` to. PyO3's `auto-initialize` ensures the
-/// interpreter is ready before we acquire the GIL.
-///
-/// Errors propagate through [`RuntimeError::PythonFailed`] with the
-/// full traceback included — failure modes include "tools.py raised
-/// at import" (user error in tools.py) and
-/// "`corvid_runtime` package not importable" (typically a missing
-/// `PYTHONPATH` entry, or the project's `tools.py` started fresh
-/// without going through `corvid new`).
-pub fn install_python_tools(
-    source_path: &Path,
-) -> Result<ToolRegistry, RuntimeError> {
-    let ToolsPyDiscovery::Found {
-        tools_py_path: _,
-        project_root,
-    } = find_tools_py(source_path)
-    else {
+/// The plugin is loaded only here, when a `tools.py` exists, so a project
+/// without one never needs Python. Failures surface as
+/// [`RuntimeError::PythonFailed`] with Python's traceback ("tools.py raised
+/// at import", "`corvid_runtime` package not importable"), or as
+/// [`RuntimeError::PythonUnavailable`] naming what to install.
+pub fn install_python_tools(source_path: &Path) -> Result<ToolRegistry, RuntimeError> {
+    let ToolsPyDiscovery::Found { tools_py_path: _, project_root } = find_tools_py(source_path) else {
         return Ok(ToolRegistry::default());
     };
-
-    Python::attach(|py| {
-        let result: PyResult<ToolRegistry> = (|| {
-            // Prepend the project root to sys.path so `import tools`
-            // resolves to <project_root>/tools.py.
-            let sys = py.import("sys")?;
-            let path = sys.getattr("path")?;
-            let project_root_str = project_root
-                .to_str()
-                .ok_or_else(|| pyo3::exceptions::PyValueError::new_err(
-                    "project root path is not valid UTF-8",
-                ))?;
-            path.call_method1("insert", (0, project_root_str))?;
-
-            // Slice 33Q6: prepend the bundled `corvid_runtime`
-            // package's parent directory to sys.path so user
-            // tools.py files can do `from corvid_runtime import
-            // tool` without operators having to set PYTHONPATH.
-            // `find_bundled_corvid_runtime` checks (in order):
-            //
-            // 1. Install layout: `<binary_parent>/../runtime-py/`
-            //    (where `release.yml` stages the package alongside
-            //    the binary). This is the friends-and-family-
-            //    reviewer path — they `curl ... | sh` install
-            //    script and just-works.
-            // 2. Dev layout: `<workspace_root>/runtime/python/`
-            //    (where the source lives during development). This
-            //    is the maintainer path — `cargo run -p corvid-cli`
-            //    without a release tarball.
-            //
-            // Without 33Q6, a fresh `corvid new` project's tools.py
-            // crashed at `from corvid_runtime import tool` with
-            // `ModuleNotFoundError`, because `corvid_runtime` is
-            // NOT on PyPI and a release-installed reviewer had no
-            // PYTHONPATH for it. The scaffold's "Next steps" output
-            // even told them `pip install corvid-runtime` — broken
-            // before they could exercise Surface 3 of the trial.
-            // Filed by maintainer-as-reviewer-2026-06-05 P1.1.
-            if let Some(runtime_py_dir) = find_bundled_corvid_runtime() {
-                if let Some(s) = runtime_py_dir.to_str() {
-                    path.call_method1("insert", (0, s))?;
-                }
-            }
-
-            // Importing `tools` runs the user's module top-level code,
-            // which registers every decorated implementation via
-            // `corvid_runtime.registry._TOOL_IMPLS`.
-            py.import("tools")?;
-
-            // Read the registry the decorators populated.
-            let registry_mod = py.import("corvid_runtime.registry")?;
-            let impls_obj = registry_mod.getattr("_TOOL_IMPLS")?;
-            let impls = impls_obj.cast::<PyDict>().map_err(|err| {
-                pyo3::exceptions::PyTypeError::new_err(format!(
-                    "corvid_runtime.registry._TOOL_IMPLS is not a dict: {err}"
-                ))
-            })?;
-
-            let mut registry = ToolRegistry::default();
-            for (name_obj, fn_obj) in impls.iter() {
-                let tool_name: String = name_obj.extract()?;
-                // Promote the borrowed Python callable to a long-lived
-                // `Py<PyAny>` so the registered handler can re-acquire it
-                // outside this `with_gil` scope.
-                let callable: Py<PyAny> = fn_obj.unbind();
-                register_python_tool(&mut registry, tool_name, callable);
-            }
-            Ok(registry)
-        })();
-        result.map_err(|err| python_import_error(py, err))
-    })
+    // Slice 33Q6: the bundled `corvid_runtime` package comes first on
+    // `sys.path`, so `from corvid_runtime import tool` works with no
+    // PYTHONPATH (install layout `<bin>/../runtime-py/`, or the source
+    // tree's `runtime/python/` in development).
+    let runtime_py = find_bundled_corvid_runtime().and_then(|dir| dir.to_str().map(str::to_string));
+    let request = json!({
+        "op": "load_tools",
+        "project_root": project_root.to_string_lossy(),
+        "runtime_py": runtime_py,
+    });
+    let names = crate::python_plugin::request(&request)?.map_err(|error| RuntimeError::PythonFailed {
+        module: error.module,
+        function: error.function,
+        traceback: error.traceback,
+    })?;
+    let mut registry = ToolRegistry::default();
+    for name in names.as_array().into_iter().flatten().filter_map(Value::as_str) {
+        register_python_tool(&mut registry, name.to_string());
+    }
+    Ok(registry)
 }
 
-/// Build a Rust handler that dispatches through PyO3 to the user's
-/// Python coroutine and register it under `name` on `registry`.
-///
-/// The handler captures `callable` (a `Py<PyAny>` referencing the
-/// user's `async def` function). On each tool call:
-///
-/// 1. Acquire the GIL.
-/// 2. Convert `Vec<serde_json::Value>` args to a Python tuple via
-///    [`crate::python_ffi::json_to_py`].
-/// 3. Create the registry coroutine for a sync or async implementation.
-/// 4. Run the coroutine to completion via `asyncio.run(coro)`.
-/// 5. Convert the result back to `serde_json::Value`.
-///
-/// All steps run synchronously while holding the GIL. That's the
-/// honest cost of embedded-Python tool dispatch: each call blocks
-/// until the user's coroutine returns. `corvid serve` is a
-/// demonstration / development path; high-throughput production
-/// uses the cdylib path (`--with-tools-cdylib`) where Python is
-/// not involved at runtime.
-fn register_python_tool(registry: &mut ToolRegistry, name: String, callable: Py<PyAny>) {
-    // `Py<PyAny>` does NOT impl `Clone` — clone requires the GIL via
-    // `clone_ref(py)`. Wrap in an `Arc` so the registered Rust handler
-    // closure (a `Fn`, called from many tokio tasks) can cheaply
-    // produce a new reference per invocation without entering the
-    // GIL just to refcount-bump.
-    let callable: Arc<Py<PyAny>> = Arc::new(callable);
+/// Register a handler for the Python tool `name` that dispatches each call
+/// to the plugin on a blocking thread, so the runtime's other tasks keep
+/// running while Python executes.
+fn register_python_tool(registry: &mut ToolRegistry, name: String) {
     let captured_name = name.clone();
     registry.register(name, move |args: Vec<Value>| {
-        let captured_name = captured_name.clone();
-        let callable = Arc::clone(&callable);
+        let tool = captured_name.clone();
         async move {
-            let dispatch_name = captured_name.clone();
-            // GIL-acquiring sync block executed on the tokio worker thread.
+            let request = json!({"op": "invoke_tool", "name": tool, "args": args});
+            let dispatch_tool = tool.clone();
             tokio::task::spawn_blocking(move || {
-                Python::attach(|py| {
-                    dispatch_python_tool(py, callable.as_ref(), &dispatch_name, &args)
+                crate::python_plugin::request(&request)?.map_err(|error| RuntimeError::ToolFailed {
+                    tool: dispatch_tool,
+                    message: error.traceback,
                 })
             })
             .await
             .map_err(|join_err| RuntimeError::ToolFailed {
-                tool: captured_name.clone(),
+                tool: tool.clone(),
                 message: format!("python tool join error: {join_err}"),
             })?
         }
     });
-}
-
-/// Sync core of the Python tool dispatch — runs inside `with_gil`
-/// on a tokio blocking thread. Doing this on a blocking thread
-/// (not the async worker thread that called .await) keeps the
-/// runtime's other tasks unblocked while the Python coroutine
-/// executes.
-fn dispatch_python_tool(
-    py: Python<'_>,
-    callable: &Py<PyAny>,
-    tool_name: &str,
-    args: &[Value],
-) -> Result<Value, RuntimeError> {
-    let result: PyResult<Value> = (|| {
-        let py_args = args
-            .iter()
-            .map(|arg| crate::python_ffi::json_to_py(py, arg))
-            .collect::<PyResult<Vec<_>>>()?;
-        let tuple = PyTuple::new(py, py_args)?;
-
-        let registry = py.import("corvid_runtime.registry")?;
-        let coro = registry.call_method1("invoke_tool", (callable.bind(py), tuple))?;
-        let asyncio = py.import("asyncio")?;
-        let result = asyncio.call_method1("run", (coro,))?;
-        crate::python_ffi::py_to_json(&result)
-    })();
-    result.map_err(|err| {
-        let traceback = crate::python_ffi::format_python_error(py, &err)
-            .unwrap_or_else(|| err.to_string());
-        RuntimeError::ToolFailed {
-            tool: tool_name.to_string(),
-            message: format!("python dispatch error:\n{traceback}"),
-        }
-    })
-}
-
-/// Convert a PyO3 error that surfaced during tools.py import (sys.path
-/// manipulation, `import tools`, registry lookup) into a
-/// [`RuntimeError`] with the Python traceback preserved so the
-/// operator sees the same diagnostic they would in a Python REPL.
-fn python_import_error(py: Python<'_>, err: PyErr) -> RuntimeError {
-    let traceback = crate::python_ffi::format_python_error(py, &err)
-        .unwrap_or_else(|| err.to_string());
-    RuntimeError::PythonFailed {
-        module: "tools".to_string(),
-        function: "<import>".to_string(),
-        traceback,
-    }
 }

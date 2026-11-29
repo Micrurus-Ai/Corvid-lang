@@ -311,7 +311,7 @@ if "$stage/bin/corvid" --version 2>"$tmp/version.err"; then
 else
     cat "$tmp/version.err" >&2
     if [ "$os_kernel" = linux ] && grep -Fq 'libpython3.11.so.1.0: cannot open shared object file' "$tmp/version.err"; then
-        die "Corvid requires the Python 3.11 shared runtime. On Debian 12, run 'apt-get install libpython3.11' as root, then rerun the installer."
+        die "This Corvid release needs Python 3.11's shared library (on Debian 12: 'apt-get install libpython3.11'). Releases from v0.2.0 start without Python: install the latest instead."
     fi
     die "staged corvid failed its version check"
 fi

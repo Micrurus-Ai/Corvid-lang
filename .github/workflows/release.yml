@@ -175,7 +175,7 @@ jobs:
           CORVID_BUILD_SHA: ${{ needs.prepare.outputs.short_sha }}
           CORVID_BUILD_DATE: ${{ needs.prepare.outputs.commit_date }}
           CORVID_RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-cli -p corvid-lsp
+        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-cli -p corvid-lsp -p corvid-python
 
       # The generated container runs on Debian 12. Link its release binary
       # against the same glibc and Python ABI on both Linux architectures.
@@ -191,7 +191,7 @@ jobs:
             -e CORVID_BUILD_SHA -e CORVID_BUILD_DATE -e CORVID_RELEASE_TAG -e RELEASE_TARGET rust:1.89-bookworm sh -ec '
               apt-get update -qq && apt-get install -y -qq python3-dev
               cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-runtime
-              cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-cli -p corvid-lsp
+              cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-cli -p corvid-lsp -p corvid-python
               python3 install/rust_notices.py "$RELEASE_TARGET" target/corvid-rust-notices.txt
             '
 
@@ -301,6 +301,12 @@ jobs:
             *windows-msvc*) cp "target/${{ matrix.target }}/release/corvid_runtime.lib" "$stage/lib/" ;;
             *)              cp "target/${{ matrix.target }}/release/libcorvid_runtime.a" "$stage/lib/" ;;
           esac
+          # Python on demand: the plugin the runtime opens on the first Python call.
+          case "${{ matrix.target }}" in
+            *windows-msvc*) cp "target/${{ matrix.target }}/release/corvid_python.dll" "$stage/lib/" ;;
+            *apple-darwin*) cp "target/${{ matrix.target }}/release/libcorvid_python.dylib" "$stage/lib/" ;;
+            *)              cp "target/${{ matrix.target }}/release/libcorvid_python.so" "$stage/lib/" ;;
+          esac
           cp -R std "$stage/std"
           # Slice 33Q6 (maintainer-as-reviewer-2026-06-05 P1.1): ship the
           # `corvid_runtime` Python package alongside the binary so the
@@ -323,8 +329,14 @@ jobs:
         env:
           RELEASE_TARGET: ${{ matrix.target }}
         run: |
-          for cli in corvid corvid-lsp; do
-            otool -L "dist/corvid-$RELEASE_TARGET/bin/$cli" | awk '{print $1}' | grep -Fx "$CORVID_PYTHON_FRAMEWORK"
+          # Python on demand: the binaries link no Python, so they start on a
+          # Mac without the framework; the plugin resolves Python's symbols
+          # from whichever Python 3 the runtime opens at the first call.
+          for binary in bin/corvid bin/corvid-lsp lib/libcorvid_python.dylib; do
+            if otool -L "dist/corvid-$RELEASE_TARGET/$binary" | grep -i python; then
+              echo "$binary links a Python library; it must load Python on demand" >&2
+              exit 1
+            fi
           done
 
       - name: Archive (tar.gz)
@@ -360,6 +372,35 @@ jobs:
           else
             python install/test_release_archive.py "$archive" "$version"
           fi
+
+      - name: Start on stock Ubuntu with no Python (Python on demand)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          for image in ubuntu:22.04 ubuntu:24.04; do
+            docker run --rm -v "$PWD/dist:/dist:ro" "$image" sh -ec '
+              mkdir -p /opt/corvid && tar -xzf "/dist/corvid-$1.tar.gz" --strip-components=1 -C /opt/corvid
+              export CORVID_HOME=/opt/corvid PATH=/opt/corvid/bin:$PATH
+              ! ls /usr/lib/*-linux-gnu/libpython3* 2>/dev/null
+              corvid --version
+              cd /tmp && corvid new notes >/dev/null && cd notes && corvid run | grep -q "Hello, Corvid"
+              cd /tmp && corvid new --with-python-tools tools_app >/dev/null && cd tools_app
+              if corvid run src/python_tools_example.cor hello 2>err.txt; then exit 1; fi
+              grep -q "no Python 3 shared library was found" err.txt
+              echo "$0: starts with no Python; Python tools refused by name"
+            ' "$image" "$TARGET"
+          done
+          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 sh -ec '
+            apt-get update -qq >/dev/null && apt-get install -y -qq python3 libpython3.12t64 >/dev/null
+            mkdir -p /opt/corvid && tar -xzf "/dist/corvid-$0.tar.gz" --strip-components=1 -C /opt/corvid
+            export CORVID_HOME=/opt/corvid PATH=/opt/corvid/bin:$PATH
+            cd /tmp && corvid new --with-python-tools tools_app >/dev/null && cd tools_app
+            test "$(corvid run src/python_tools_example.cor hello)" = hello
+            echo "ubuntu:24.04 with Python 3.12: Python tools run"
+          ' "$TARGET"
 
       - name: Run a Python tool in the generated application image
         if: runner.os == 'Linux'

@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`corvid` now starts with no Python installed, so it installs on stock Ubuntu 22.04 and 24.04. Python loads only for tools written in Python (`tools.py`), from whichever Python 3.8 or newer the machine has. A Python-tools program on a machine without Python is refused at its first Python call, naming the package to install.
+
 `corvid ship --to fly --name <app> --access public|private` deploys your app to Fly.io in your own account. It checks the plan first, asks before publishing, and sends your secrets to Fly's secret store without ever putting them on a command line. Later deploys remember the name and who may reach the app. Apps with databases are not supported yet.
 
 `corvid ship --plan` shows what deploying your app needs: each secret it reads (set or not in your shell, never its value), its databases, traces, sign-in, connector mode, whether its model answers are live, and whether its evaluations have a baseline. It ends with "Ready" or the reasons a deploy would stop, and exits 1 when anything would, so CI can run it.

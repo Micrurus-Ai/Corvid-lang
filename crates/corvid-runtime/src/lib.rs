@@ -107,6 +107,11 @@ pub mod provenance {
 pub mod python_ffi;
 #[cfg(feature = "python")]
 pub mod python_tools;
+// Loading a shared library and calling across its C boundary is unsafe;
+// it is confined to this one module.
+#[cfg(feature = "python")]
+#[allow(unsafe_code)]
+pub mod python_plugin;
 pub mod queue;
 pub mod mcp;
 pub mod rag;

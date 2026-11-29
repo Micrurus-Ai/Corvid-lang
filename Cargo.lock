@@ -1178,6 +1178,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "corvid-python"
+version = "0.0.1"
+dependencies = [
+ "pyo3",
+ "pyo3-build-config",
+ "serde_json",
+]
+
+[[package]]
 name = "corvid-repl"
 version = "0.0.1"
 dependencies = [
@@ -1250,7 +1259,6 @@ dependencies = [
  "opentelemetry_sdk",
  "pdf-extract",
  "postgres",
- "pyo3",
  "rand_core 0.6.4",
  "reqwest 0.12.28",
  "rusqlite",

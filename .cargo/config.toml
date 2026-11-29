@@ -1,0 +1,6 @@
+[env]
+# Build pyo3 as an extension module: the `corvid-python` plugin, its only
+# user, resolves Python's symbols from whichever Python 3 shared library
+# the runtime opens at the first Python call, instead of linking one
+# version at build time (Python on demand, docs/proposals/python-on-demand.md).
+PYO3_BUILD_EXTENSION_MODULE = "1"

@@ -1,0 +1,259 @@
+//! Python tools for Corvid, as a shared library the runtime opens only
+//! when a program calls Python (Python on demand).
+//!
+//! The boundary is one C function taking a JSON request and returning a
+//! JSON reply, so the runtime links no Python and nothing above this
+//! boundary changes:
+//!
+//! - `{"op":"call","module","function","args","typed"}` calls
+//!   `module.function(*args)`; `typed` decodes through `json.dumps`, so a
+//!   value that is not JSON-shaped is refused by Python's own encoder.
+//! - `{"op":"load_tools","project_root","runtime_py"}` imports the
+//!   project's `tools.py` and replies with the names its `@tool`
+//!   decorators registered.
+//! - `{"op":"invoke_tool","name","args"}` runs one of those tools to
+//!   completion.
+//!
+//! A reply is `{"ok": value}` or `{"error": {"kind","module","function",
+//! "traceback"}}`. The plugin uses only Python's stable ABI, so any Python
+//! 3.8 or newer serves it.
+
+use std::collections::HashMap;
+use std::ffi::{c_char, CStr, CString};
+use std::sync::{Mutex, OnceLock};
+
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList, PyTuple};
+use pyo3::IntoPyObjectExt;
+use serde_json::{json, Map, Number, Value};
+
+/// The boundary's version. The runtime refuses a plugin whose version it
+/// does not speak, by name, instead of misreading its replies.
+pub const ABI_VERSION: u32 = 1;
+
+#[no_mangle]
+pub extern "C" fn corvid_python_abi() -> u32 {
+    ABI_VERSION
+}
+
+/// Handles one JSON request; the reply must be released with
+/// [`corvid_python_free`].
+///
+/// # Safety
+/// `request` must be a NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_python_request(request: *const c_char) -> *mut c_char {
+    let reply = match unsafe { CStr::from_ptr(request) }.to_str().map_err(|e| e.to_string()).and_then(|text| {
+        serde_json::from_str::<Value>(text).map_err(|e| e.to_string())
+    }) {
+        Ok(request) => handle(&request),
+        Err(problem) => error_reply("request", "<parse>", format!("malformed request: {problem}"), "python_failed"),
+    };
+    CString::new(reply.to_string()).unwrap_or_default().into_raw()
+}
+
+/// Releases a reply from [`corvid_python_request`].
+///
+/// # Safety
+/// `reply` must come from `corvid_python_request` and be freed once.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_python_free(reply: *mut c_char) {
+    if !reply.is_null() {
+        drop(unsafe { CString::from_raw(reply) });
+    }
+}
+
+fn handle(request: &Value) -> Value {
+    static INITIALIZED: OnceLock<()> = OnceLock::new();
+    INITIALIZED.get_or_init(|| Python::initialize());
+    let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let args: Vec<Value> = request.get("args").and_then(Value::as_array).cloned().unwrap_or_default();
+    match request.get("op").and_then(Value::as_str) {
+        Some("call") => {
+            let typed = request.get("typed").and_then(Value::as_bool).unwrap_or(false);
+            call(&text("module"), &text("function"), &args, typed)
+        }
+        Some("load_tools") => load_tools(&text("project_root"), request.get("runtime_py").and_then(Value::as_str)),
+        Some("invoke_tool") => invoke_tool(&text("name"), &args),
+        other => error_reply("request", "<op>", format!("unknown request op {other:?}"), "python_failed"),
+    }
+}
+
+fn error_reply(module: &str, function: &str, traceback: String, kind: &str) -> Value {
+    json!({"error": {"kind": kind, "module": module, "function": function, "traceback": traceback}})
+}
+
+fn call(module: &str, function: &str, args: &[Value], typed: bool) -> Value {
+    Python::attach(|py| {
+        let result = (|| -> PyResult<Value> {
+            let function_obj = py.import(module)?.getattr(function)?;
+            let py_args = args.iter().map(|arg| json_to_py(py, arg)).collect::<PyResult<Vec<_>>>()?;
+            let result = function_obj.call1(PyTuple::new(py, py_args)?)?;
+            if typed { typed_python_result(&result) } else { py_to_json(&result) }
+        })();
+        match result {
+            Ok(value) => json!({ "ok": value }),
+            Err(err) => {
+                let traceback = format_python_error(py, &err).unwrap_or_else(|| err.to_string());
+                let traceback = if traceback.contains("Traceback") {
+                    traceback
+                } else {
+                    format!("Traceback (most recent call last):\n{traceback}")
+                };
+                error_reply(module, function, traceback, "python_failed")
+            }
+        }
+    })
+}
+
+/// The tool callables `tools.py` registered, by name.
+fn tools() -> &'static Mutex<HashMap<String, Py<PyAny>>> {
+    static TOOLS: OnceLock<Mutex<HashMap<String, Py<PyAny>>>> = OnceLock::new();
+    TOOLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn load_tools(project_root: &str, runtime_py: Option<&str>) -> Value {
+    Python::attach(|py| {
+        let result = (|| -> PyResult<Vec<String>> {
+            // `import tools` resolves to <project_root>/tools.py, and the
+            // bundled `corvid_runtime` package (when found) comes first.
+            let path = py.import("sys")?.getattr("path")?;
+            path.call_method1("insert", (0, project_root))?;
+            if let Some(runtime_py) = runtime_py {
+                path.call_method1("insert", (0, runtime_py))?;
+            }
+            py.import("tools")?;
+            let impls_obj = py.import("corvid_runtime.registry")?.getattr("_TOOL_IMPLS")?;
+            let impls = impls_obj.cast::<PyDict>().map_err(|err| {
+                pyo3::exceptions::PyTypeError::new_err(format!("corvid_runtime.registry._TOOL_IMPLS is not a dict: {err}"))
+            })?;
+            let mut names = Vec::new();
+            let mut registered = tools().lock().expect("python tools lock");
+            for (name_obj, fn_obj) in impls.iter() {
+                let name: String = name_obj.extract()?;
+                registered.insert(name.clone(), fn_obj.unbind());
+                names.push(name);
+            }
+            Ok(names)
+        })();
+        match result {
+            Ok(names) => json!({ "ok": names }),
+            Err(err) => {
+                let traceback = format_python_error(py, &err).unwrap_or_else(|| err.to_string());
+                error_reply("tools", "<import>", traceback, "python_failed")
+            }
+        }
+    })
+}
+
+fn invoke_tool(name: &str, args: &[Value]) -> Value {
+    Python::attach(|py| {
+        let callable = match tools().lock().expect("python tools lock").get(name) {
+            Some(callable) => callable.clone_ref(py),
+            None => return error_reply("tools", name, format!("no Python tool named `{name}` was loaded"), "tool_failed"),
+        };
+        let result = (|| -> PyResult<Value> {
+            let py_args = args.iter().map(|arg| json_to_py(py, arg)).collect::<PyResult<Vec<_>>>()?;
+            let tuple = PyTuple::new(py, py_args)?;
+            let coro = py.import("corvid_runtime.registry")?.call_method1("invoke_tool", (callable.bind(py), tuple))?;
+            let result = py.import("asyncio")?.call_method1("run", (coro,))?;
+            py_to_json(&result)
+        })();
+        match result {
+            Ok(value) => json!({ "ok": value }),
+            Err(err) => {
+                let traceback = format_python_error(py, &err).unwrap_or_else(|| err.to_string());
+                error_reply("tools", name, format!("python dispatch error:\n{traceback}"), "tool_failed")
+            }
+        }
+    })
+}
+
+fn json_to_py(py: Python<'_>, value: &Value) -> PyResult<Py<PyAny>> {
+    Ok(match value {
+        Value::Null => py.None(),
+        Value::Bool(value) => value.into_py_any(py)?,
+        Value::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                value.into_py_any(py)?
+            } else if let Some(value) = value.as_u64() {
+                value.into_py_any(py)?
+            } else if let Some(value) = value.as_f64() {
+                value.into_py_any(py)?
+            } else {
+                py.None()
+            }
+        }
+        Value::String(value) => value.into_py_any(py)?,
+        Value::Array(values) => {
+            let items = values.iter().map(|value| json_to_py(py, value)).collect::<PyResult<Vec<_>>>()?;
+            PyList::new(py, items)?.into_any().unbind()
+        }
+        Value::Object(values) => {
+            let dict = PyDict::new(py);
+            for (key, value) in values {
+                dict.set_item(key, json_to_py(py, value)?)?;
+            }
+            dict.into_any().unbind()
+        }
+    })
+}
+
+/// A typed import accepts JSON-shaped Python values. Python's encoder
+/// diagnoses unsupported objects and cycles before the declared type is
+/// decoded.
+fn typed_python_result(value: &Bound<'_, PyAny>) -> PyResult<Value> {
+    let py = value.py();
+    let options = PyDict::new(py);
+    options.set_item("allow_nan", false)?;
+    let json: String = py.import("json")?.getattr("dumps")?.call((value,), Some(&options))?.extract()?;
+    serde_json::from_str(&json).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+fn py_to_json(value: &Bound<'_, PyAny>) -> PyResult<Value> {
+    if value.is_none() {
+        return Ok(Value::Null);
+    }
+    if let Ok(value) = value.extract::<bool>() {
+        return Ok(Value::Bool(value));
+    }
+    if let Ok(value) = value.extract::<i64>() {
+        return Ok(Value::Number(value.into()));
+    }
+    if let Ok(value) = value.extract::<u64>() {
+        return Ok(Value::Number(value.into()));
+    }
+    if let Ok(value) = value.extract::<f64>() {
+        if let Some(number) = Number::from_f64(value) {
+            return Ok(Value::Number(number));
+        }
+    }
+    if let Ok(value) = value.extract::<String>() {
+        return Ok(Value::String(value));
+    }
+    if let Ok(dict) = value.cast::<PyDict>() {
+        let mut object = Map::new();
+        for (key, value) in dict.iter() {
+            object.insert(key.extract::<String>()?, py_to_json(&value)?);
+        }
+        return Ok(Value::Object(object));
+    }
+    if let Ok(list) = value.cast::<PyList>() {
+        return list.iter().map(|item| py_to_json(&item)).collect::<PyResult<Vec<_>>>().map(Value::Array);
+    }
+    if let Ok(tuple) = value.cast::<PyTuple>() {
+        return tuple.iter().map(|item| py_to_json(&item)).collect::<PyResult<Vec<_>>>().map(Value::Array);
+    }
+    Ok(Value::String(value.str()?.to_string()))
+}
+
+fn format_python_error(py: Python<'_>, err: &PyErr) -> Option<String> {
+    let formatted = py
+        .import("traceback")
+        .ok()?
+        .getattr("format_exception")
+        .ok()?
+        .call1((err.get_type(py), err.value(py), err.traceback(py)))
+        .ok()?;
+    Some(formatted.extract::<Vec<String>>().ok()?.join(""))
+}

@@ -43,6 +43,11 @@ pub enum RuntimeError {
     /// An LLM adapter returned an error (HTTP, parse, etc.).
     AdapterFailed { adapter: String, message: String },
 
+    /// The program calls Python, and Python (or the Corvid Python plugin)
+    /// cannot be loaded here; `reason` says what to install. A refusal,
+    /// not an outage: retrying cannot help.
+    PythonUnavailable { reason: String },
+
     /// A Python FFI import/call failed.
     PythonFailed {
         module: String,
@@ -208,6 +213,7 @@ impl RuntimeError {
             | Self::UnknownPrompt(_)
             | Self::NoAdapter(_)
             | Self::ModelKeyMissing { .. }
+            | Self::PythonUnavailable { .. }
             | Self::PythonPolicyDenied { .. }
             | Self::ApprovalDenied { .. }
             | Self::ApprovalQueued { .. }
@@ -255,6 +261,7 @@ impl fmt::Display for RuntimeError {
             Self::AdapterFailed { adapter, message } => {
                 write!(f, "LLM adapter `{adapter}` failed: {message}")
             }
+            Self::PythonUnavailable { reason } => f.write_str(reason),
             Self::PythonFailed {
                 module,
                 function,

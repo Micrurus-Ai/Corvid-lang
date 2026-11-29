@@ -4,7 +4,7 @@ The installer targets Windows, macOS and Linux. The available architectures depe
 
 ## Candidate runtime prerequisites
 
-The Linux x64 and ARM64 archives use the Python 3.11 shared runtime at CLI startup. On Debian 12, install the `libpython3.11` package before running the installer. Both native architectures have passed the installer, language-server, Python host-tool and relocated web-application checks.
+`corvid` needs no Python to start. It loads Python only when a program uses tools written in Python (`tools.py`), and then it uses whichever Python 3.8 or newer the machine has, through its shared library. On Ubuntu 24.04, that is `sudo apt install libpython3.12t64`. A program with Python tools on a machine without Python is refused at its first Python call, with that advice. Each release is checked on stock Ubuntu 22.04 and 24.04 with no Python installed, and again with Python 3.12 running Python tools.
 
 The macOS candidate uses the Python framework at `/Library/Frameworks/Python.framework/Versions/<version>/Python`. Both `corvid` and `corvid-lsp` load it at startup. Use a framework installation of CPython 3.14 on Intel Macs or CPython 3.15 on Apple Silicon. A virtual environment alone does not supply that system path.
 

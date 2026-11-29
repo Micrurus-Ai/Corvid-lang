@@ -66,7 +66,7 @@ jobs:
           restore-keys: ${{ runner.os }}-workspace-deps-
 
       - name: Build the runtime archive for native integration tests
-        run: cargo build --locked -p corvid-runtime
+        run: cargo build --locked -p corvid-runtime -p corvid-python
 
       - name: cargo check --workspace
         run: cargo check --locked --workspace --all-targets
@@ -192,6 +192,9 @@ jobs:
         run: cargo test --locked -p corvid-runtime --features local-models --test model_calls
 
       # The same crate without the backend refuses a model by name.
+      - name: cargo test -p corvid-runtime --features python (Python on demand)
+        run: cargo test --locked -p corvid-runtime --features python --test python_plugin
+
       - name: cargo test -p corvid-models (no backend)
         run: cargo test --locked -p corvid-models
 

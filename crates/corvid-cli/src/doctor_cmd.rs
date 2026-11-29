@@ -85,11 +85,11 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
         "Ollama",
         "Ollama not installed: needed only for local-model demos",
     );
-    optional(
-        command_succeeds("python3", &["--version"]) || command_succeeds("python", &["--version"]),
-        "Python",
-        "Python not installed: needed only for tools written in Python (`tools.py`)",
-    );
+    // The same lookup a program's first Python call makes.
+    match corvid_runtime::python_plugin::python_status() {
+        Ok(_) => println!("  OK Python tools (`tools.py`) can load"),
+        Err(missing) => println!("  .. Python tools unavailable, needed only for `tools.py`: {missing}"),
+    }
 
     println!("\nSettings");
     let mut unset = Vec::new();

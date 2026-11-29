@@ -26,6 +26,7 @@ members = [
     "crates/corvid-codegen-wasm",
     "crates/corvid-runtime-core",
     "crates/corvid-runtime",
+    "crates/corvid-python",
     "crates/corvid-connector-runtime",
     "crates/corvid-macros",
     "crates/corvid-test-tools",
@@ -82,7 +83,9 @@ insta = "1"
 tempfile = "3"
 
 # Python interop (optional, opt-in per crate)
-pyo3 = { version = "0.29", features = ["auto-initialize", "abi3-py38"] }
+# Used only by the corvid-python plugin: the stable ABI, initialized by
+# the plugin itself, so any Python 3.8 or newer serves it.
+pyo3 = { version = "0.29", features = ["abi3-py38"] }
 
 # internal crates
 corvid-ast      = { path = "crates/corvid-ast" }

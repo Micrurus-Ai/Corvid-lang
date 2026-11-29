@@ -1,0 +1,21 @@
+[package]
+name = "corvid-python"
+description = "Python tools for Corvid, loaded only when a program uses them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# A shared library the runtime opens on the first Python call, so the
+# `corvid` binary itself links no Python and starts on any machine.
+[lib]
+name = "corvid_python"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { workspace = true }
+serde_json = { workspace = true }
+
+[build-dependencies]
+pyo3-build-config = "0.29"

@@ -1,0 +1,194 @@
+//! Loads the `corvid_python` plugin on the first Python call (Python on
+//! demand). The runtime links no Python: a program that never calls Python
+//! runs on a machine with none, and one that does gets a named refusal
+//! when no Python 3 is found, at that call.
+//!
+//! On Linux and macOS, Python's shared library is opened first with global
+//! symbol visibility, so the plugin's `Py*` symbols resolve against it. It
+//! is found through `CORVID_PYTHON_LIBRARY`, then the library `python3`
+//! reports, then the usual `libpython3.N` names. On Windows the plugin
+//! links `python3.dll`, the stable-ABI library every Python 3 installs.
+//! The plugin is found through `CORVID_PYTHON_PLUGIN`, then the binary's
+//! `../lib/`, then beside the binary.
+
+use std::ffi::{c_char, CStr, CString};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use serde_json::Value;
+
+use crate::errors::RuntimeError;
+
+/// The boundary version this runtime speaks (the plugin's `ABI_VERSION`).
+const ABI_VERSION: u32 = 1;
+
+type RequestFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
+type FreeFn = unsafe extern "C" fn(*mut c_char);
+
+struct Plugin {
+    // Kept open for the process's life: the plugin and Python stay loaded.
+    _python: Option<libloading::Library>,
+    _plugin: libloading::Library,
+    request: RequestFn,
+    free: FreeFn,
+}
+
+/// The plugin file's name on this platform.
+pub fn plugin_file_name() -> &'static str {
+    if cfg!(windows) {
+        "corvid_python.dll"
+    } else if cfg!(target_os = "macos") {
+        "libcorvid_python.dylib"
+    } else {
+        "libcorvid_python.so"
+    }
+}
+
+/// Where the plugin is looked for, in order.
+fn plugin_candidates() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if let Some(path) = std::env::var_os("CORVID_PYTHON_PLUGIN") {
+        found.push(PathBuf::from(path));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            found.push(dir.join("..").join("lib").join(plugin_file_name()));
+            found.push(dir.join(plugin_file_name()));
+            // A test binary lives in `target/<profile>/deps/`.
+            found.push(dir.join("..").join(plugin_file_name()));
+        }
+    }
+    found
+}
+
+/// Python 3 shared libraries to try, in order (Linux and macOS).
+fn python_library_candidates() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if let Some(path) = std::env::var_os("CORVID_PYTHON_LIBRARY") {
+        found.push(PathBuf::from(path));
+        return found;
+    }
+    // The library the machine's own `python3` reports.
+    let ask = "import sysconfig,os;d=sysconfig.get_config_var('LIBDIR') or '';l=sysconfig.get_config_var('LDLIBRARY') or '';print(os.path.join(d,l))";
+    if let Ok(out) = std::process::Command::new("python3").args(["-c", ask]).output() {
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() && !path.is_empty() {
+            found.push(PathBuf::from(&path));
+            // `LDLIBRARY` may name the static archive; its shared sibling.
+            if let Some(stem) = path.strip_suffix(".a") {
+                found.push(PathBuf::from(format!("{stem}.so.1.0")));
+                found.push(PathBuf::from(format!("{stem}.dylib")));
+            }
+        }
+    }
+    for minor in (8..=15).rev() {
+        if cfg!(target_os = "macos") {
+            found.push(PathBuf::from(format!("libpython3.{minor}.dylib")));
+        } else {
+            found.push(PathBuf::from(format!("libpython3.{minor}.so.1.0")));
+        }
+    }
+    found
+}
+
+#[cfg(unix)]
+fn open_python() -> Result<Option<libloading::Library>, RuntimeError> {
+    use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
+    for candidate in python_library_candidates() {
+        if let Ok(library) = unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
+            return Ok(Some(library.into()));
+        }
+    }
+    Err(no_python())
+}
+
+#[cfg(windows)]
+fn open_python() -> Result<Option<libloading::Library>, RuntimeError> {
+    // The plugin links `python3.dll`; Windows finds it when the plugin loads.
+    Ok(None)
+}
+
+fn no_python() -> RuntimeError {
+    RuntimeError::PythonUnavailable {
+        reason: "this program calls Python, and no Python 3 shared library was found. Install Python 3.8 or \
+                 newer with its shared library (for example `sudo apt install libpython3.12t64` on Ubuntu 24.04), \
+                 or set `CORVID_PYTHON_LIBRARY` to its path"
+            .into(),
+    }
+}
+
+fn load() -> Result<Plugin, RuntimeError> {
+    let python = open_python()?;
+    let Some(path) = plugin_candidates().into_iter().find(|path| path.is_file()) else {
+        return Err(RuntimeError::PythonUnavailable {
+            reason: format!(
+                "this program calls Python, and the `{}` plugin was not found beside `corvid` (its `lib/` \
+                 directory). Reinstall Corvid, or set `CORVID_PYTHON_PLUGIN` to its path",
+                plugin_file_name()
+            ),
+        });
+    };
+    let plugin = unsafe { libloading::Library::new(&path) }.map_err(|error| {
+        if cfg!(windows) {
+            no_python()
+        } else {
+            RuntimeError::PythonUnavailable { reason: format!("load `{}`: {error}", path.display()) }
+        }
+    })?;
+    unsafe {
+        let abi: libloading::Symbol<unsafe extern "C" fn() -> u32> = plugin
+            .get(b"corvid_python_abi\0")
+            .map_err(|error| RuntimeError::PythonUnavailable { reason: format!("`{}` is not a Corvid Python plugin: {error}", path.display()) })?;
+        let version = abi();
+        if version != ABI_VERSION {
+            return Err(RuntimeError::PythonUnavailable {
+                reason: format!(
+                    "`{}` speaks plugin version {version}, and this `corvid` speaks {ABI_VERSION}; install them together",
+                    path.display()
+                ),
+            });
+        }
+        let request: RequestFn = *plugin.get::<RequestFn>(b"corvid_python_request\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
+        let free: FreeFn = *plugin.get::<FreeFn>(b"corvid_python_free\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
+        Ok(Plugin { _python: python, _plugin: plugin, request, free })
+    }
+}
+
+fn plugin() -> Result<&'static Plugin, RuntimeError> {
+    static PLUGIN: OnceLock<Result<Plugin, RuntimeError>> = OnceLock::new();
+    PLUGIN.get_or_init(load).as_ref().map_err(Clone::clone)
+}
+
+/// A failed request, as the plugin described it.
+pub(crate) struct PythonError {
+    pub module: String,
+    pub function: String,
+    pub traceback: String,
+}
+
+/// Sends one request to the plugin, loading it (and Python) first.
+pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, RuntimeError> {
+    let plugin = plugin()?;
+    let text = CString::new(request.to_string()).map_err(|e| RuntimeError::Marshal(e.to_string()))?;
+    let reply = unsafe {
+        let raw = (plugin.request)(text.as_ptr());
+        let reply = CStr::from_ptr(raw).to_string_lossy().into_owned();
+        (plugin.free)(raw);
+        reply
+    };
+    let mut reply: Value = serde_json::from_str(&reply).map_err(|e| RuntimeError::Marshal(format!("python plugin reply: {e}")))?;
+    if let Some(ok) = reply.get_mut("ok") {
+        return Ok(Ok(ok.take()));
+    }
+    let error = reply.get("error").cloned().unwrap_or_default();
+    let field = |key: &str| error.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    Ok(Err(PythonError { module: field("module"), function: field("function"), traceback: field("traceback") }))
+}
+
+/// Whether Python tools can load here, for `corvid doctor`: the same
+/// lookup the first Python call makes.
+pub fn python_status() -> Result<PathBuf, String> {
+    plugin().map_err(|e| e.to_string())?;
+    Ok(plugin_candidates().into_iter().find(|path| path.is_file()).unwrap_or_default())
+}
+

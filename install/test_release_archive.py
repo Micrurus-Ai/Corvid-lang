@@ -170,7 +170,10 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     cli = root / "bin" / ("corvid.exe" if windows else "corvid")
     lsp = root / "bin" / ("corvid-lsp.exe" if windows else "corvid-lsp")
     runtime = root / "lib" / ("corvid_runtime.lib" if windows else "libcorvid_runtime.a")
-    for required in (lsp, runtime, root / "lib/corvid-rust-notices.txt",
+    # Python on demand: the plugin the runtime opens on the first Python call.
+    python_plugin = root / "lib" / ("corvid_python.dll" if windows else
+                                    "libcorvid_python.dylib" if sys.platform == "darwin" else "libcorvid_python.so")
+    for required in (lsp, runtime, python_plugin, root / "lib/corvid-rust-notices.txt",
                      root / "std/ui.cor", root / "runtime-py/corvid_runtime/__init__.py",
                      root / "extensions/corvid.vsix", root / "LICENSE"):
         if not required.is_file() or not required.stat().st_size:

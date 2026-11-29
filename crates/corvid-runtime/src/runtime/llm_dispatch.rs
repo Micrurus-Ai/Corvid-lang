@@ -127,9 +127,7 @@ impl Runtime {
                 let member = member.to_owned();
                 let args = implementation_args.to_vec();
                 tokio::task::spawn_blocking(move || {
-                    crate::PythonRuntime::new().call_with_decoder(
-                        &module, &member, &args, &policy, crate::python_ffi::typed_python_result,
-                    )
+                    crate::PythonRuntime::new().call(&module, &member, &args, &policy, true)
                 }).await.map_err(|e| RuntimeError::ToolFailed { tool: name.into(), message: e.to_string() })?
             }
             #[cfg(not(feature = "python"))]

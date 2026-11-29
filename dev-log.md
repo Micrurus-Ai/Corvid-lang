@@ -2,6 +2,43 @@
 
 ### Shared actions on the live connection
 
+### Python on demand: `corvid` starts on stock Ubuntu
+
+Found by the B23 Linux run: the Linux release linked `libpython3.11`, so
+`corvid` could not start on Ubuntu 24.04 (Python 3.12) or 22.04 (3.10),
+even for a program that never calls Python.
+
+- **The plugin:** `corvid-python` is a new cdylib built on Python's
+  stable ABI. It holds everything that touches `pyo3`: JSON to Python
+  and back, tracebacks, the `tools.py` import and tool dispatch. Its
+  boundary is one C function taking a JSON request and returning a JSON
+  reply, with an ABI version the runtime checks.
+- **The runtime links no Python:** `corvid-runtime` drops `pyo3`.
+  `python_plugin.rs` loads the plugin on the first Python call. On
+  Linux and macOS it first opens the machine's own Python 3 shared
+  library with global visibility, found through `CORVID_PYTHON_LIBRARY`,
+  then `python3`'s `sysconfig`, then the usual names. The effect policy
+  is still checked before any request.
+- **No Python means a named refusal:** `PythonUnavailable` says what to
+  install, at the first Python call and never at start.
+- **Proved on stock Ubuntu 24.04** in a container:
+  - with no Python, `corvid` starts and the first project runs;
+  - a `tools.py` project is refused by name;
+  - with `libpython3.12t64` installed, the same project runs.
+
+  The release now checks this on Ubuntu 22.04 and 24.04 (PY-2), stages
+  the plugin in `lib/`, and requires it in the archive check. The macOS
+  check is inverted: no binary may link a Python framework. `corvid
+  doctor` reports whether Python tools can load, through the same
+  lookup (PY-3).
+- **Alternatives considered:**
+  - bundling Python 3.11 (about 30 MB, and a second Python to patch);
+  - one archive per Python version;
+  - dropping Python tools from the CLI;
+  - a third-party package archive for Ubuntu.
+
+  None fixes how Python loads.
+
 ### B43 SH-2a: `corvid ship --to fly`
 
 `corvid ship --to fly --name <app> --access public|private` deploys an
