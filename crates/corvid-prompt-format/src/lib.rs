@@ -72,7 +72,7 @@ fn schema_for_inner(
     visiting: &mut Vec<DefId>,
 ) -> Value {
     match ty {
-        Type::Int => json!({ "type": "integer" }),
+        Type::Int => corvid_public_json::schema::int(),
         Type::Float => json!({ "type": "number" }),
         Type::String => json!({ "type": "string" }),
         Type::Bool => json!({ "type": "boolean" }),
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn primitives_match_json_schema_types() {
         let by_id = empty();
-        assert_eq!(schema_for(&Type::Int, &by_id), json!({"type": "integer"}));
+        assert_eq!(schema_for(&Type::Int, &by_id), json!({"type": "integer", "format": "int64"}));
         assert_eq!(schema_for(&Type::Float, &by_id), json!({"type": "number"}));
         assert_eq!(schema_for(&Type::String, &by_id), json!({"type": "string"}));
         assert_eq!(schema_for(&Type::Bool, &by_id), json!({"type": "boolean"}));
@@ -426,10 +426,10 @@ mod tests {
         let by_id = empty();
         assert_eq!(
             schema_for(&Type::Option(Box::new(Type::Int)), &by_id),
-            json!({"type": ["integer", "null"]})
+            json!({"type": ["integer", "null"], "format": "int64"})
         );
         let result = schema_for(&Type::Result(Box::new(Type::Int), Box::new(Type::String)), &by_id);
-        assert_eq!(result["oneOf"][0]["properties"]["ok"], json!({"type": "integer"}));
+        assert_eq!(result["oneOf"][0]["properties"]["ok"], json!({"type": "integer", "format": "int64"}));
         assert_eq!(result["oneOf"][0]["required"], json!(["ok"]));
         assert_eq!(result["oneOf"][1]["properties"]["err"], json!({"type": "string"}));
 

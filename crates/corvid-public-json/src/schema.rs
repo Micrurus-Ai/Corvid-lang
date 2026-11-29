@@ -15,6 +15,12 @@
 
 use serde_json::{json, Map, Value};
 
+/// An `Int`: a whole number of 64 bits, as OpenAPI's `int64` format
+/// names it, so a reader knows a larger one is refused.
+pub fn int() -> Value {
+    json!({ "type": "integer", "format": "int64" })
+}
+
 /// Allow `null` alongside `schema`: added to a simple `type`, otherwise
 /// the schema and `null` as alternatives.
 pub fn nullable(schema: Value) -> Value {

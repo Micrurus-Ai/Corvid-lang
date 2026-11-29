@@ -414,7 +414,7 @@ fn schema_for_upload(upload: &ContractUpload) -> Value {
 /// non-scalar (named type / generic).
 fn scalar_schema(name: &str) -> Option<Value> {
     Some(match name {
-        "Int" => json!({ "type": "integer" }),
+        "Int" => corvid_public_json::schema::int(),
         "Float" => json!({ "type": "number" }),
         "String" | "TraceId" => json!({ "type": "string" }),
         // B06 — the shared schema for each exact-text type.
@@ -581,7 +581,7 @@ mod tests {
     fn nested_generic_route_schemas_preserve_keys_and_nullable_items() {
         use corvid_public_json::schema;
         let expected = schema::result(
-            schema::pair_map(json!({"type": "integer"}), schema::list(schema::nullable(json!({"type": "boolean"})))),
+            schema::pair_map(schema::int(), schema::list(schema::nullable(json!({"type": "boolean"})))),
             schema::text_keyed_map(json!({"type": "string"})),
         );
         assert_eq!(schema_for_type_name("Result<Map<Int, List<Option<Bool>>>, Map<String, String>>"), expected);
