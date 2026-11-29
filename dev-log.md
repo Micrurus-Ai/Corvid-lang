@@ -1,5 +1,26 @@
 # Corvid dev log
 
+### The REPL compiles its session as a file (RF-1, RF-2; first-hour stumble 8)
+
+The REPL had a second pipeline beside the file one: each turn's declarations were parsed on their own and checked with the single-file checker. Imports could not resolve, so it refused them, and every turn's spans started at zero. Now the session is kept as source text, the accepted declarations in order with imports first. Each turn compiles the whole session through the driver at `repl_session.cor` in the working directory (`compile_program_at_path`, new, which `compile_to_ir_with_config_at_path` now calls). An expression or statement turn runs in a turn agent written into the same text, whose parameters carry earlier locals, each with its type written as source (`corvid_types::type_source`).
+- **Redefinition** replaces the earlier declaration's text, and a turn that does not compile leaves the session as it was.
+- **The REPL-only checking path is gone:** `ReplSession` and the per-turn resolvers.
+- **A tour loads its demo as one file,** as `:import` does, so a declaration may use one below it. It says when a turn did not compile, and `tour_plays.rs` plays all 45 topics.
+
+**Found and fixed:**
+- the topics imported `./std/...`, which exists only in the repository; they now import `std:`;
+- the tour's compile test used the single-file pipeline and never opened imports; it now compiles each topic from its own folder;
+- a carried `Tainted<T>` local came back as `Grounded<T>`;
+- a function-typed local came back as `Nothing`; it is now not kept, and the REPL says so;
+- `:type` read an arbitrary local's type;
+- trace import's declarations had no text;
+- source import lost a declaration's `@` annotations.
+
+**Filed:** function-typed locals, errors pointing into the session file (RF-3), and `:cost` using the single-file checker.
+
+**Simpler alternatives:**
+- Teaching the REPL's resolver the module graph would keep two pipelines.
+- Compiling topics as files and skipping the REPL would leave the REPL unable to import.
 ### Every `Int` can be generated: exact integer bounds in llguidance
 
 The constraint refused the 1,024 lowest `Int`s, because llguidance 1.9 read integer bounds as `f64` and overflowed negating `i64::MIN` (filed earlier today). The stronger fix is in the library, not around it, and Corvid already vendors llguidance. The vendored copy now keeps a bound written as an integer exactly (`Bound { value, exact }`) and builds integer ranges in `i128`; see `vendor/llguidance/CORVID.md`. Corvid's workaround, an allow-list of the lowest values and a refusal of bounds an `f64` would round, is gone: a model can write every `Int`, and a stated range is kept exactly, also past 2^53 and for exclusive bounds.

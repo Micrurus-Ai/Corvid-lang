@@ -10,15 +10,17 @@ use std::path::Path;
 
 /// Result of parsing and resolving a source file for import.
 pub struct ParsedSource {
+    pub source: String,
     pub file: File,
     pub resolved: Resolved,
     pub dep_graph: DepGraph,
     pub errors: Vec<String>,
 }
 
-/// Result of a selective import: which declarations were pulled in.
+/// Result of an import: the declarations pulled in, each with its text,
+/// and the file's own imports first.
 pub struct ImportResult {
-    pub decls: Vec<Decl>,
+    pub decls: Vec<(Decl, String)>,
     pub imported_names: Vec<String>,
     pub dependency_names: Vec<String>,
 }
@@ -27,7 +29,12 @@ pub struct ImportResult {
 pub fn parse_source(path: &Path) -> Result<ParsedSource, String> {
     let source = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+    parse_text(source, path)
+}
 
+/// Parse and resolve `source`, named `path` in messages and for where its
+/// relative imports point.
+pub fn parse_text(source: String, path: &Path) -> Result<ParsedSource, String> {
     let tokens = lex(&source)
         .map_err(|errs| format!("lex errors in `{}`: {:?}", path.display(), errs))?;
 
@@ -40,11 +47,19 @@ pub fn parse_source(path: &Path) -> Result<ParsedSource, String> {
         ));
     }
 
+    if let Some(module) = relative_import_outside_working_dir(&file, path) {
+        return Err(format!(
+            "`{}` imports `{module}` relative to its own folder, which is not the working directory;              the REPL session resolves imports from the working directory, so start `corvid repl` in that folder",
+            path.display()
+        ));
+    }
+
     let resolved = resolve(&file);
     let errors: Vec<String> = resolved.errors.iter().map(|e| e.to_string()).collect();
     let dep_graph = build_dep_graph(&file, &resolved);
 
     Ok(ParsedSource {
+        source,
         file,
         resolved,
         dep_graph,
@@ -55,16 +70,12 @@ pub fn parse_source(path: &Path) -> Result<ParsedSource, String> {
 /// Import all declarations from a parsed source.
 pub fn import_all(source: &ParsedSource) -> ImportResult {
     let mut imported_names = Vec::new();
-    let decls: Vec<Decl> = source
-        .file
-        .decls
-        .iter()
-        .filter(|d| decl_name(d).is_some())
-        .cloned()
+    let decls: Vec<(Decl, String)> = (0..source.file.decls.len())
+        .map(|index| (source.file.decls[index].clone(), decl_text(source, index)))
         .collect();
 
-    for d in &decls {
-        if let Some(name) = decl_name(d) {
+    for (d, _) in &decls {
+        if let (Some(name), false) = (decl_name(d), matches!(d, Decl::Import(_))) {
             imported_names.push(name.to_string());
         }
     }
@@ -98,7 +109,11 @@ pub fn import_selective(
     let mut imported_names = Vec::new();
     let mut dependency_names = Vec::new();
 
-    for d in &source.file.decls {
+    for (index, d) in source.file.decls.iter().enumerate() {
+        if matches!(d, Decl::Import(_)) {
+            decls.push((d.clone(), decl_text(source, index)));
+            continue;
+        }
         let name = match decl_name(d) {
             Some(n) => n,
             None => continue,
@@ -108,7 +123,7 @@ pub fn import_selective(
             None => continue,
         };
         if needed.contains(&def_id) {
-            decls.push(d.clone());
+            decls.push((d.clone(), decl_text(source, index)));
             if def_id == target_id {
                 imported_names.push(name.to_string());
             } else {
@@ -136,4 +151,38 @@ fn collect_forward_deps(
             }
         }
     }
+}
+
+/// The text of the file's declaration at `index`: from the end of the
+/// one before it to its own end. A declaration's span starts at its
+/// keyword, so this is what carries its `@` annotations, its visibility
+/// and the comments above it.
+fn decl_text(source: &ParsedSource, index: usize) -> String {
+    let start = match index {
+        0 => 0,
+        _ => source.file.decls[index - 1].span().end,
+    };
+    let end = source.file.decls[index].span().end;
+    source.source[start..end].trim_start().to_string()
+}
+
+/// A `./` or `../` import in a file outside the working directory, which
+/// the session (compiled from the working directory) would resolve from
+/// the wrong folder.
+fn relative_import_outside_working_dir(file: &File, path: &Path) -> Option<String> {
+    let folder = path.parent().map(|p| if p.as_os_str().is_empty() { Path::new(".") } else { p })?;
+    let here = std::env::current_dir().ok()?;
+    let same = match (folder.canonicalize(), here.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if same {
+        return None;
+    }
+    file.decls.iter().find_map(|decl| match decl {
+        Decl::Import(import) if import.module.starts_with("./") || import.module.starts_with("../") => {
+            Some(import.module.clone())
+        }
+        _ => None,
+    })
 }

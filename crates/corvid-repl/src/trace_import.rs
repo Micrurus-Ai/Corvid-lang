@@ -318,6 +318,81 @@ fn infer_typeref(
     (ty, type_decls)
 }
 
+/// A generated declaration written as source, so it joins the REPL
+/// session's text like any typed declaration.
+pub fn decl_source(decl: &Decl) -> String {
+    let params = |params: &[Param]| {
+        params
+            .iter()
+            .map(|param| format!("{}: {}", param.name.name, param.ty.source_text()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match decl {
+        Decl::Type(ty) => {
+            let mut text = format!("type {}:", ty.name.name);
+            for field in &ty.fields {
+                text.push_str(&format!("\n    {}: {}", field.name.name, field.ty.source_text()));
+            }
+            text
+        }
+        Decl::Tool(tool) => format!(
+            "tool {}({}) -> {}",
+            tool.name.name,
+            params(&tool.params),
+            tool.return_ty.source_text()
+        ),
+        Decl::Prompt(prompt) => format!(
+            "prompt {}({}) -> {}:\n    \"{}\"",
+            prompt.name.name,
+            params(&prompt.params),
+            prompt.return_ty.source_text(),
+            string_literal_body(&prompt.template)
+        ),
+        other => unreachable!("trace import generates types, tools and prompts, not {:?}", other.span()),
+    }
+}
+
+/// `text` escaped for the inside of a `"..."` literal.
+fn string_literal_body(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod decl_source_tests {
+    use super::*;
+
+    #[test]
+    fn a_recorded_prompt_is_written_as_a_prompt_with_its_template_escaped() {
+        let mut mocks = TraceMocks::default();
+        mocks.prompts.insert(
+            "summarize".into(),
+            vec![RecordedPromptCall {
+                args: vec![JsonValue::String("text".into())],
+                result: JsonValue::String("short".into()),
+                rendered: Some("Say \"hi\"\nthen stop".into()),
+            }],
+        );
+        let import = build_import(&mocks);
+        let texts: Vec<String> = import.decls.iter().map(decl_source).collect();
+        assert_eq!(
+            texts,
+            vec!["prompt summarize(arg: String) -> String:\n    \"Say \\\"hi\\\"\\nthen stop\"".to_string()]
+        );
+    }
+}
+
 fn json_args_match(recorded: &[JsonValue], actual: &[JsonValue]) -> bool {
     if recorded.len() != actual.len() {
         return false;

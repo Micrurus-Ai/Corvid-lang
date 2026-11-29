@@ -1355,6 +1355,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "corvid-ast",
+ "corvid-driver",
  "corvid-ir",
  "corvid-resolve",
  "corvid-runtime",

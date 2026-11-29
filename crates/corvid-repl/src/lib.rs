@@ -2,6 +2,7 @@
 
 mod file_watch;
 mod replay;
+mod session_source;
 mod source_import;
 mod step_hook;
 mod trace_import;
@@ -11,12 +12,13 @@ use std::io::IsTerminal;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use corvid_ast::{Decl, Expr, Stmt};
-use corvid_ir::{lower, IrBlock, IrFile, IrStmt};
+use corvid_ast::Decl;
+use corvid_driver::{CompiledProgram, Diagnostic};
+use corvid_ir::{IrBlock, IrFile, IrStmt};
 use corvid_resolve::{ReplResolveSession, ResolvedTurn};
 use corvid_runtime::Runtime;
 use corvid_syntax::{lex, parse_repl_input, ReplItem};
-use corvid_types::{Checked, ReplLocal, ReplSession, Type};
+use corvid_types::{Checked, Type};
 use corvid_vm::{
     render_value, run_agent_stepping, Env, ExecutionTrace, InterpError, InterpErrorKind,
     RecordingHook, ReplayForkHook, StepAction, StepEvent, StepHook, StepMode, Value,
@@ -27,19 +29,23 @@ use rustyline::DefaultEditor;
 
 const PROMPT: &str = ">>> ";
 const CONT_PROMPT: &str = "... ";
-const REPL_AGENT_NAME: &str = "__repl_turn__";
+const REPL_AGENT_NAME: &str = session_source::TURN_AGENT_NAME;
 const HISTORY_FILE: &str = "history";
 
 #[derive(Clone)]
 struct StoredLocal {
     name: String,
     ty: Type,
+    /// `ty` as source, for the next turn agent's parameter.
+    ty_source: String,
     value: Value,
 }
 
 pub struct Repl {
+    /// The session's declarations as source, compiled as one file each turn.
+    session: session_source::SessionSource,
+    /// The declarations as last compiled, for the commands that read them.
     resolver: ReplResolveSession,
-    typer: ReplSession,
     locals: Vec<StoredLocal>,
     runtime: Runtime,
     tokio: tokio::runtime::Runtime,
@@ -48,6 +54,9 @@ pub struct Repl {
     last_trace: Option<ExecutionTrace>,
     last_ir: Option<IrFile>,
     watcher: Option<file_watch::FileWatchManager>,
+    /// Turns that printed compiler errors, so a tour can say its demo
+    /// did not load cleanly.
+    failed_turns: std::cell::Cell<usize>,
 }
 
 enum ReadTurn {
@@ -84,8 +93,8 @@ impl Repl {
             .build()
             .map_err(io::Error::other)?;
         Ok(Self {
+            session: session_source::SessionSource::default(),
             resolver: ReplResolveSession::new(),
-            typer: ReplSession::new(),
             locals: Vec::new(),
             runtime: Runtime::builder().build(),
             tokio,
@@ -94,6 +103,7 @@ impl Repl {
             last_trace: None,
             last_ir: None,
             watcher: None,
+            failed_turns: std::cell::Cell::new(0),
         })
     }
 
@@ -126,6 +136,14 @@ impl Repl {
             writeln!(writer, "Loading demo into the REPL:\n")?;
             writeln!(writer, "{source}")?;
             repl.load_source(source, &mut writer)?;
+            let failed = repl.failed_turns.get();
+            if failed > 0 {
+                writeln!(
+                    writer,
+                    "
+This demo did not load cleanly: {failed} of its turns did not compile. Please report it."
+                )?;
+            }
             writer.flush()?;
         }
 
@@ -147,9 +165,22 @@ impl Repl {
         Ok(())
     }
 
+    /// Load a demo the way a file is compiled: all its declarations at
+    /// once, so one may use a name declared below it.
     fn load_source<W: Write>(&mut self, source: &str, output: &mut W) -> io::Result<()> {
-        let reader = io::Cursor::new(source.as_bytes());
-        self.run_loop(reader, output)
+        let parsed = match source_import::parse_text(source.to_string(), &session_source::session_path()) {
+            Ok(parsed) => parsed,
+            Err(message) => {
+                self.failed_turns.set(self.failed_turns.get() + 1);
+                writeln!(output, "{message}")?;
+                return output.flush();
+            }
+        };
+        let result = source_import::import_all(&parsed);
+        if let Some(names) = self.accept_decls(result.decls, output)? {
+            writeln!(output, "loaded: {}", names.join(", "))?;
+        }
+        output.flush()
     }
 
     fn run_interactive(&mut self) -> io::Result<()> {
@@ -273,7 +304,7 @@ impl Repl {
         }
         match lex(source) {
             Ok(tokens) => match parse_repl_input(&tokens) {
-                Ok(item) => self.handle_item(item, output, allow_interrupt)?,
+                Ok(item) => self.handle_item(item, source, output, allow_interrupt)?,
                 Err(errors) => self.write_errors(errors, output)?,
             },
             Err(errors) => self.write_errors(errors, output)?,
@@ -491,157 +522,131 @@ impl Repl {
     fn handle_item<W: Write>(
         &mut self,
         item: ReplItem,
+        source: &str,
         output: &mut W,
         allow_interrupt: bool,
     ) -> io::Result<()> {
         match item {
-            ReplItem::Decl(decl) => self.handle_decl_turn(decl, output),
-            ReplItem::Stmt(stmt) => self.handle_stmt_turn(stmt, output, allow_interrupt),
-            ReplItem::Expr(expr) => self.handle_expr_turn(expr, output, allow_interrupt),
+            ReplItem::Decl(decl) => self.handle_decl_turn(decl, source, output),
+            ReplItem::Stmt(_) => self.handle_run_turn(source, false, output, allow_interrupt),
+            ReplItem::Expr(_) => self.handle_run_turn(source, true, output, allow_interrupt),
         }
     }
 
-    fn handle_decl_turn<W: Write>(&mut self, decl: Decl, output: &mut W) -> io::Result<()> {
-        if matches!(decl, Decl::Import(_)) {
-            writeln!(output, "imports are not supported in `corvid repl` yet")?;
-            output.flush()?;
+    /// A declaration joins the session's text, replacing an earlier one of
+    /// the same name, and the whole session compiles as a file. A turn that
+    /// does not compile leaves the session as it was.
+    fn handle_decl_turn<W: Write>(&mut self, decl: Decl, source: &str, output: &mut W) -> io::Result<()> {
+        let import = matches!(decl, Decl::Import(_));
+        let key = session_key(&decl);
+        let (staged, replaced) = self.session.with_decl(key.as_deref(), import, source);
+        let before = self.resolver.clone();
+        if !self.accept_session(staged, output)? {
             return Ok(());
         }
-
-        let name = corvid_resolve::decl_name(&decl).map(|s| s.to_string());
-        let is_redefine = name
-            .as_deref()
-            .is_some_and(|n| self.resolver.has_decl(n));
-
-        if is_redefine {
-            match self.resolver.redefine_decl(decl) {
-                Some(result) => {
-                    if !result.resolved.resolved.errors.is_empty() {
-                        self.write_resolve_errors(&result.resolved, output)?;
-                        return Ok(());
-                    }
-
-                    let checked = self.typer.typecheck_decl_turn(
-                        &result.resolved.file,
-                        &result.resolved.resolved,
-                    );
-                    if self.write_type_errors(&checked, output)? {
-                        return Ok(());
-                    }
-
+        if replaced && !import {
+            if let Some(result) = before.clone().redefine_decl(decl) {
+                writeln!(
+                    output,
+                    "\x1b[33m(redefined {kind} `{name}`)\x1b[0m",
+                    kind = result.new_kind,
+                    name = result.name,
+                )?;
+                if !result.affected_names.is_empty() {
                     writeln!(
                         output,
-                        "\x1b[33m(redefined {kind} `{name}`)\x1b[0m",
-                        kind = result.new_kind,
-                        name = result.name,
+                        "  \x1b[2maffected: {}\x1b[0m",
+                        result.affected_names.join(", ")
                     )?;
-
-                    if !result.affected_names.is_empty() {
-                        writeln!(
-                            output,
-                            "  \x1b[2maffected: {}\x1b[0m",
-                            result.affected_names.join(", ")
-                        )?;
-                    }
-                    output.flush()?;
                 }
-                None => {
-                    writeln!(output, "failed to redefine declaration")?;
-                    output.flush()?;
-                }
+                output.flush()?;
             }
-        } else {
-            let turn = self.resolver.resolve_decl_turn(decl.clone());
-            if self.write_resolve_errors(&turn, output)? {
-                return Ok(());
-            }
-
-            let checked = self.typer.typecheck_decl_turn(&turn.file, &turn.resolved);
-            if self.write_type_errors(&checked, output)? {
-                return Ok(());
-            }
-
-            self.resolver.commit_decl(decl);
         }
         Ok(())
     }
 
-    fn handle_stmt_turn<W: Write>(
+    /// Compile `staged` as the session's file and, when it compiles, make
+    /// it the session. Prints the diagnostics and returns false when not.
+    fn accept_session<W: Write>(
         &mut self,
-        stmt: Stmt,
+        staged: session_source::SessionSource,
         output: &mut W,
-        allow_interrupt: bool,
-    ) -> io::Result<()> {
-        let base = self.resolver.resolve_current();
-        if self.write_resolve_errors(&base, output)? {
-            return Ok(());
+    ) -> io::Result<bool> {
+        match session_source::compile(&staged.text_with(None)) {
+            Ok(program) => {
+                self.resolver = ReplResolveSession::from_decls(program.file.decls);
+                self.session = staged;
+                Ok(true)
+            }
+            Err(diagnostics) => {
+                self.write_diagnostics(&diagnostics, output)?;
+                Ok(false)
+            }
         }
-
-        let build = self.typer.build_stmt_turn(stmt, &base.resolved.symbols);
-        let turn = self.resolver.resolve_agent_turn(build.agent.clone());
-        if self.write_resolve_errors(&turn, output)? {
-            return Ok(());
-        }
-
-        let checked_turn = self.typer.typecheck_turn(&turn.file, &turn.resolved, build);
-        if self.write_type_errors(&checked_turn.checked, output)? {
-            return Ok(());
-        }
-
-        let ir = lower(&turn.file, &turn.resolved, &checked_turn.checked);
-        let env = match self.eval_turn(&ir, output, allow_interrupt)? {
-            Some(env) => env,
-            None => return Ok(()),
-        };
-
-        self.commit_turn_locals(
-            &ir,
-            &checked_turn.checked,
-            &env,
-            checked_turn.build.result_name.as_deref(),
-        );
-        Ok(())
     }
 
-    fn handle_expr_turn<W: Write>(
+    /// Add several declarations, each with its text, and compile once.
+    /// Returns the names they define, or `None` (with the diagnostics
+    /// printed) when the session with them does not compile.
+    fn accept_decls<W: Write>(
         &mut self,
-        expr: Expr,
+        decls: Vec<(Decl, String)>,
+        output: &mut W,
+    ) -> io::Result<Option<Vec<String>>> {
+        let mut staged = self.session.clone();
+        let mut names = Vec::new();
+        for (decl, text) in &decls {
+            let key = session_key(decl);
+            let import = matches!(decl, Decl::Import(_));
+            staged = staged.with_decl(key.as_deref(), import, text).0;
+            if let (Some(name), false) = (key, import) {
+                names.push(name);
+            }
+        }
+        Ok(self.accept_session(staged, output)?.then_some(names))
+    }
+
+    /// Compile the session with `source` as the body of a turn agent whose
+    /// parameters are the locals so far.
+    fn compile_turn(&self, source: &str, expression: bool) -> Result<CompiledProgram, Vec<Diagnostic>> {
+        let params: Vec<(String, String)> = self
+            .locals
+            .iter()
+            .map(|local| (local.name.clone(), local.ty_source.clone()))
+            .collect();
+        let agent = session_source::turn_agent(&params, source, expression);
+        session_source::compile(&self.session.text_with(Some(&agent)))
+    }
+
+    /// A statement or expression runs in the turn agent; its locals carry
+    /// into the next turn, and an expression's value is printed.
+    fn handle_run_turn<W: Write>(
+        &mut self,
+        source: &str,
+        expression: bool,
         output: &mut W,
         allow_interrupt: bool,
     ) -> io::Result<()> {
-        let base = self.resolver.resolve_current();
-        if self.write_resolve_errors(&base, output)? {
-            return Ok(());
-        }
-
-        let build = self.typer.build_expr_turn(expr, &base.resolved.symbols);
-        let turn = self.resolver.resolve_agent_turn(build.agent.clone());
-        if self.write_resolve_errors(&turn, output)? {
-            return Ok(());
-        }
-
-        let checked_turn = self.typer.typecheck_turn(&turn.file, &turn.resolved, build);
-        if self.write_type_errors(&checked_turn.checked, output)? {
-            return Ok(());
-        }
-
-        let ir = lower(&turn.file, &turn.resolved, &checked_turn.checked);
-        let env = match self.eval_turn(&ir, output, allow_interrupt)? {
+        let program = match self.compile_turn(source, expression) {
+            Ok(program) => program,
+            Err(diagnostics) => return self.write_diagnostics(&diagnostics, output),
+        };
+        let env = match self.eval_turn(&program.ir, output, allow_interrupt)? {
             Some(env) => env,
             None => return Ok(()),
         };
-
-        let result = self.commit_turn_locals(
-            &ir,
-            &checked_turn.checked,
-            &env,
-            checked_turn.build.result_name.as_deref(),
-        );
+        let result_name = expression.then_some(session_source::TURN_VALUE_NAME);
+        let (result, not_kept) = self.commit_turn_locals(&program, &env, result_name);
+        for (name, ty) in not_kept {
+            writeln!(
+                output,
+                "`{name}` is not kept for later turns: a `{ty}` cannot be written as a parameter yet"
+            )?;
+        }
         if let Some(value) = result {
             writeln!(output, "{}", render_value(&value))?;
-            output.flush()?;
         }
-        Ok(())
+        output.flush()
     }
 
     fn eval_turn<W: Write>(
@@ -1293,8 +1298,8 @@ impl Repl {
                 return Ok(());
             }
         };
-        let item = match parse_repl_input(&tokens) {
-            Ok(ReplItem::Expr(expr)) => expr,
+        match parse_repl_input(&tokens) {
+            Ok(ReplItem::Expr(_)) => {}
             Ok(_) => {
                 writeln!(output, ":type expects an expression, not a statement or declaration")?;
                 output.flush()?;
@@ -1306,48 +1311,24 @@ impl Repl {
             }
         };
 
-        let base = self.resolver.resolve_current();
-        if !base.resolved.errors.is_empty() {
-            self.write_resolve_errors(&base, output)?;
-            return Ok(());
-        }
-
-        let build = self.typer.build_expr_turn(item, &base.resolved.symbols);
-        let turn = self.resolver.resolve_agent_turn(build.agent.clone());
-        if !turn.resolved.errors.is_empty() {
-            self.write_resolve_errors(&turn, output)?;
-            return Ok(());
-        }
-
-        let checked_turn = self.typer.typecheck_turn(&turn.file, &turn.resolved, build);
-        if !checked_turn.checked.errors.is_empty() {
-            self.write_type_errors(&checked_turn.checked, output)?;
-            return Ok(());
-        }
-
-        // Find the result type. The synthetic agent wraps the expression
-        // in a `let __repl_result__ = <expr>`, so the result type is the
-        // type assigned to that local.
-        let result_name = checked_turn.build.result_name.as_deref();
-        let result_ty = if let Some(_name) = result_name {
-            checked_turn
-                .checked
-                .local_types
-                .values()
-                .next()
-                .cloned()
-        } else {
-            None
+        let program = match self.compile_turn(expr_src, true) {
+            Ok(program) => program,
+            Err(diagnostics) => return self.write_diagnostics(&diagnostics, output),
         };
-
-        match result_ty {
-            Some(ty) => {
-                let display = display_type_rich(&ty, &turn.resolved.symbols);
-                writeln!(output, "{display}")?;
-            }
-            None => {
-                writeln!(output, "<could not infer type>")?;
-            }
+        let value_ty = program
+            .ir
+            .agents
+            .iter()
+            .find(|agent| agent.name == REPL_AGENT_NAME)
+            .and_then(|agent| {
+                agent.body.stmts.iter().find_map(|stmt| match stmt {
+                    IrStmt::Let { name, ty, .. } if name == session_source::TURN_VALUE_NAME => Some(ty.clone()),
+                    _ => None,
+                })
+            });
+        match value_ty {
+            Some(ty) => writeln!(output, "{}", display_type_rich(&ty, &program.resolved.symbols))?,
+            None => writeln!(output, "<could not infer type>")?,
         }
         output.flush()
     }
@@ -1355,8 +1336,8 @@ impl Repl {
     fn cmd_reset<W: Write>(&mut self, scope: &str, output: &mut W) -> io::Result<()> {
         match scope {
             "" | "all" => {
+                self.session = session_source::SessionSource::default();
                 self.resolver = corvid_resolve::ReplResolveSession::new();
-                self.typer = ReplSession::new();
                 self.locals.clear();
                 self.last_trace = None;
                 self.last_ir = None;
@@ -1364,7 +1345,6 @@ impl Repl {
             }
             "locals" => {
                 self.locals.clear();
-                self.typer.commit_locals(Vec::new());
                 writeln!(output, "locals cleared (declarations preserved)")?;
             }
             other => {
@@ -1545,18 +1525,14 @@ impl Repl {
 
         let result = trace_import::build_import(&mocks);
 
-        // Add generated declarations to the session.
-        for decl in &result.decls {
-            let name = corvid_resolve::decl_name(decl).map(|s| s.to_string());
-            if let Some(ref n) = name {
-                if self.resolver.has_decl(n) {
-                    self.resolver.redefine_decl(decl.clone());
-                } else {
-                    self.resolver.commit_decl(decl.clone());
-                }
-            } else {
-                self.resolver.commit_decl(decl.clone());
-            }
+        // Add generated declarations to the session, written as source.
+        let decls = result
+            .decls
+            .iter()
+            .map(|decl| (decl.clone(), trace_import::decl_source(decl)))
+            .collect();
+        if self.accept_decls(decls, output)?.is_none() {
+            return Ok(());
         }
 
         // Replace the runtime with the one carrying mock handlers.
@@ -1629,17 +1605,8 @@ impl Repl {
             source_import::import_all(&source)
         };
 
-        for decl in &import_result.decls {
-            let name = corvid_resolve::decl_name(decl).map(|s| s.to_string());
-            if let Some(ref n) = name {
-                if self.resolver.has_decl(n) {
-                    self.resolver.redefine_decl(decl.clone());
-                } else {
-                    self.resolver.commit_decl(decl.clone());
-                }
-            } else {
-                self.resolver.commit_decl(decl.clone());
-            }
+        if self.accept_decls(import_result.decls, output)?.is_none() {
+            return Ok(());
         }
 
         writeln!(output, "\x1b[1mimported from `{}`:\x1b[0m", path.display())?;
@@ -1693,22 +1660,9 @@ impl Repl {
                     }
 
                     let result = source_import::import_all(&source);
-                    let mut redefined = Vec::new();
-                    for decl in &result.decls {
-                        let name = corvid_resolve::decl_name(decl).map(|s| s.to_string());
-                        if let Some(ref n) = name {
-                            if self.resolver.has_decl(n) {
-                                if let Some(redef) = self.resolver.redefine_decl(decl.clone()) {
-                                    redefined.push(redef.name.clone());
-                                }
-                            } else {
-                                self.resolver.commit_decl(decl.clone());
-                                if let Some(n) = name {
-                                    redefined.push(n);
-                                }
-                            }
-                        }
-                    }
+                    let Some(redefined) = self.accept_decls(result.decls, output)? else {
+                        continue;
+                    };
 
                     if !redefined.is_empty() {
                         writeln!(
@@ -1746,14 +1700,18 @@ impl Repl {
         output.flush()
     }
 
+    /// Keep the turn's locals for the next turn: its parameters and every
+    /// binding it made. A local whose type cannot be written as a
+    /// parameter is not kept, and is returned with its type so the person
+    /// is told. Returns the expression's value too, when there is one.
     fn commit_turn_locals(
         &mut self,
-        ir: &IrFile,
-        checked: &Checked,
+        program: &CompiledProgram,
         env: &Env,
         result_name: Option<&str>,
-    ) -> Option<Value> {
-        let agent = ir
+    ) -> (Option<Value>, Vec<(String, String)>) {
+        let agent = program
+            .ir
             .agents
             .iter()
             .find(|agent| agent.name == REPL_AGENT_NAME)
@@ -1768,6 +1726,7 @@ impl Repl {
                 committed.push(StoredLocal {
                     name: param.name.clone(),
                     ty: param.ty.clone(),
+                    ty_source: String::new(),
                     value,
                 });
             }
@@ -1775,24 +1734,43 @@ impl Repl {
 
         let result = collect_turn_locals(
             &agent.body,
-            checked,
+            &program.checked,
             env,
             result_name,
             &mut seen_names,
             &mut committed,
         );
 
-        self.locals = committed;
-        self.typer.commit_locals(
-            self.locals
-                .iter()
-                .map(|local| ReplLocal {
-                    name: local.name.clone(),
-                    ty: local.ty.clone(),
-                })
-                .collect(),
-        );
-        result
+        let symbols = &program.resolved.symbols;
+        let modules = program.modules.as_ref();
+        let imported = |ty: &corvid_types::ImportedStructType| session_source::imported_type_ref(modules, ty);
+        let mut not_kept = Vec::new();
+        self.locals = committed
+            .into_iter()
+            .filter_map(|mut local| match corvid_types::type_source(&local.ty, symbols, &imported) {
+                Some(source) => {
+                    local.ty_source = source;
+                    Some(local)
+                }
+                None => {
+                    not_kept.push((local.name, local.ty.display_name()));
+                    None
+                }
+            })
+            .collect();
+        (result, not_kept)
+    }
+
+    /// The compiler's diagnostics for a turn: each message, and its hint.
+    fn write_diagnostics<W: Write>(&self, diagnostics: &[Diagnostic], output: &mut W) -> io::Result<()> {
+        self.failed_turns.set(self.failed_turns.get() + 1);
+        for diagnostic in diagnostics {
+            writeln!(output, "{}", diagnostic.message)?;
+            if let Some(hint) = &diagnostic.hint {
+                writeln!(output, "  help: {hint}")?;
+            }
+        }
+        output.flush()
     }
 
     fn write_resolve_errors<W: Write>(
@@ -1807,19 +1785,12 @@ impl Repl {
         Ok(true)
     }
 
-    fn write_type_errors<W: Write>(&self, checked: &Checked, output: &mut W) -> io::Result<bool> {
-        if checked.errors.is_empty() {
-            return Ok(false);
-        }
-        self.write_errors(checked.errors.iter(), output)?;
-        Ok(true)
-    }
-
     fn write_errors<W: Write, I, E>(&self, errors: I, output: &mut W) -> io::Result<()>
     where
         I: IntoIterator<Item = E>,
         E: std::fmt::Display,
     {
+        self.failed_turns.set(self.failed_turns.get() + 1);
         for error in errors {
             writeln!(output, "{error}")?;
         }
@@ -2036,6 +2007,7 @@ fn collect_turn_locals(
                         committed.push(StoredLocal {
                             name: name.clone(),
                             ty: ty.clone(),
+                            ty_source: String::new(),
                             value,
                         });
                     }
@@ -2085,6 +2057,7 @@ fn collect_turn_locals(
                         committed.push(StoredLocal {
                             name: var_name.clone(),
                             ty,
+                            ty_source: String::new(),
                             value,
                         });
                     }
@@ -2105,6 +2078,17 @@ fn collect_turn_locals(
     }
 
     result
+}
+
+/// The name a declaration holds its place in the session by, so a later
+/// one of the same name replaces it. An `effect` or `model` is named
+/// too, though name resolution does not list them.
+fn session_key(decl: &Decl) -> Option<String> {
+    match decl {
+        Decl::Effect(effect) => Some(format!("effect {}", effect.name.name)),
+        Decl::Model(model) => Some(format!("model {}", model.name.name)),
+        _ => corvid_resolve::decl_name(decl).map(str::to_string),
+    }
 }
 
 /// Whether a turn ends with its first line: true for a one-line turn, and
@@ -2301,6 +2285,55 @@ p.x\n",
         assert!(text.contains("run start: inc"), "unexpected output: {text}");
         assert!(text.contains("run complete"), "unexpected output: {text}");
         assert!(text.contains("left replay mode"), "unexpected output: {text}");
+    }
+
+    #[test]
+    fn a_turn_that_does_not_compile_is_counted_and_leaves_the_session_as_it_was() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("fn one() -> Int:
+    return 1
+", &mut output, false).unwrap();
+        repl.process_source("fn two() -> Int:
+    return missing
+", &mut output, false).unwrap();
+        assert_eq!(repl.failed_turns.get(), 1);
+        repl.process_source("one()", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("undefined name"), "{text}");
+        assert!(text.trim_end().ends_with('1'), "{text}");
+        assert!(!repl.session.text_with(None).contains("fn two"));
+    }
+
+    #[test]
+    fn a_standard_library_import_reaches_later_turns() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        for turn in [
+            "import \"std:json\" use json_parse, json_get_int",
+            "agent id_of(text: String) -> Result<Int, String>:
+    parsed = json_parse(text)?
+    return json_get_int(parsed, \"id\")
+",
+            "id_of(\"{\\\"id\\\": 7}\")",
+        ] {
+            repl.process_source(turn, &mut output, false).unwrap();
+        }
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(repl.failed_turns.get(), 0, "{text}");
+        assert!(text.contains("Ok(7)"), "{text}");
+    }
+
+    #[test]
+    fn locals_carry_into_the_next_turn_with_their_written_types() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("x = 41", &mut output, false).unwrap();
+        repl.process_source("y = x + 1", &mut output, false).unwrap();
+        repl.process_source("y", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.trim_end().ends_with("42"), "{text}");
+        assert_eq!(repl.locals.iter().map(|l| l.ty_source.as_str()).collect::<Vec<_>>(), ["Int", "Int"]);
     }
 
     #[test]
