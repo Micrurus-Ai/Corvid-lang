@@ -337,6 +337,29 @@ Roadmap: Generation constrained to declared types in [backend-ai-roadmap.md](../
 Proof: [typed local prompts](../../crates/corvid-driver/tests/language_model_imports.rs) + [every kind of type](../../crates/corvid-driver/tests/output_constraints.rs) + [random-weight generation](../../crates/corvid-models/tests/gguf_constrained.rs) + [the constraint](../../crates/corvid-models/src/constraint.rs)
 Non-scope: local models only, as hosted providers keep their own structured-output modes; typed streams, refinement ranges and lengths, and the 1,024 lowest `Int` values are not constrained, and refinements are checked when decoded.
 
+#### Transcripts That Cannot Give Orders
+
+Speech becomes text inside the program, with no Python, no network and no key. `listen.transcribe(audio)` streams each `Segment` as its window is decoded. A segment's words are `Tainted`: what someone said cannot steer a prompt, a tool or an action until the source writes `trusted(segment.text)`. Each transcript is traced by the audio's hash, never the audio, and replays without the model, and the contract lists `Segment`, so every client and an assistant see one shape.
+
+```corvid
+import model "models/whisper-base" as listen effects: local_inference
+
+type VoiceNote:
+    audio: Upload<Audio>
+
+agent notes_from(note: VoiceNote) -> List<String>:
+    said: List<String> = []
+    for segment in listen.transcribe(note.audio):
+        said.append(trusted(segment.text))
+    return said
+```
+
+Spec: [transcribing speech](./local-models.md#transcribing-speech), [design](../proposals/native-model-inference.md#n4-in-detail-speech-to-text-with-whisper)
+Tour: `corvid tour --topic speech-to-text`
+Roadmap: Native model inference in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
+Proof: [speech imports](../../crates/corvid-driver/tests/speech_model_imports.rs) + [transcription](../../crates/corvid-models/tests/whisper_transcription.rs) + [audio decoding](../../crates/corvid-models/tests/whisper_audio.rs) + [Whisper folders](../../crates/corvid-models/tests/whisper_folders.rs)
+Non-scope: translation, word-level timestamps and live microphone input are later steps; decoding is greedy, without Whisper's temperature fallback; native and WebAssembly code refuse it.
+
 #### Replay And Receipts
 
 Executions become evidence. Traces, deterministic replay, trace-diff, lineage, and signed receipts make behavior changes reviewable.

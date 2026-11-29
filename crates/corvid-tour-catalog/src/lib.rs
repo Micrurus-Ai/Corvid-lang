@@ -1175,6 +1175,22 @@ prompt judge(text: String) -> Review:
     "Judge this review: {text}"
 "#,
     },
+    TourTopic {
+        name: "speech-to-text",
+        title: "Transcripts That Cannot Give Orders",
+        category: "AI-native ergonomics",
+        pitch: "Speech becomes text inside the program, with no Python, no network and no key. Import a Whisper model folder (`import model \"models/whisper-base\" as listen effects: local_inference`) and `for segment in listen.transcribe(note.audio):` yields each `Segment` as its 30-second window is decoded, so a page shows the words while the recording is still being read. A segment's `text` is `Tainted<String>`: a transcript is what someone said, and words spoken into a microphone cannot steer a prompt, a tool or an action until the source says `trusted(segment.text)`. The call is traced by the audio's hash, never the audio, and replays without the model; the contract lists `Segment`, so the generated clients and an assistant see the same shape, and a page labels it a machine transcript. This demo reads segments; route a recording through your own Whisper folder to make them.",
+        spec: "docs/reference/local-models.md#transcribing-speech",
+        roadmap: "docs/backend-ai-roadmap.md",
+        test: "crates/corvid-driver/tests/speech_model_imports.rs",
+        non_scope: "Translation, word-level timestamps and live microphone input are later steps; decoding is greedy, without Whisper's temperature fallback for hard audio; native and WebAssembly code refuse it. No model is bundled or downloaded.",
+        source: r#"agent words(segments: List<Segment>) -> List<String>:
+    said: List<String> = []
+    for segment in segments:
+        said.append(trusted(segment.text))
+    return said
+"#,
+    },
 ];
 
 /// Look up a topic by its stable kebab-case `name`.

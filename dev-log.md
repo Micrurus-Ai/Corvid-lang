@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Transcripts that cannot give orders, in public (Native model inference, N4d-4)
+
+The speech-to-text invention ships with its proof: a README row, an invention catalog entry and a proof-matrix row naming the tests behind each claim, and `corvid tour --topic speech-to-text`. The tour compiles without a model folder, as every topic does, so it reads `List<Segment>` and shows the explicit `trusted(segment.text)`; its pitch says how to import a Whisper folder. Native model inference now has N1 to N4 done; N5, opt-in faster backends, remains.
+
 ### A transcript's segment in the contract and public JSON (Native model inference, N4d-3)
 
 `Segment` reaches every tier from its one field list, `corvid_types::segment_fields`:
