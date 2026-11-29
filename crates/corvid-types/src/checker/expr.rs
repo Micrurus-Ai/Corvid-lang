@@ -846,7 +846,7 @@ impl<'a> Checker<'a> {
 // record diagnostics; malformed types degrade to `Type::Unknown`
 // (the prompt/tool decl's own typecheck has already emitted any
 // diagnostics).
-fn type_ref_to_type_readonly(tr: &corvid_ast::TypeRef, checker: &Checker<'_>) -> Type {
+pub(super) fn type_ref_to_type_readonly(tr: &corvid_ast::TypeRef, checker: &Checker<'_>) -> Type {
     use corvid_ast::TypeRef;
     match tr {
         TypeRef::Named { name, .. } => {

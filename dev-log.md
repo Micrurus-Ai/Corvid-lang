@@ -2,6 +2,22 @@
 
 ### The constraint for generating a declared type (Generation constrained to declared types, G1)
 
+### The shared-actions and compiler-questions tours play to the end
+
+First-hour audit stumble 7. The form checker read each action
+parameter's type from a map keyed by source span. Each REPL turn's spans
+start again at zero, so in the tour an earlier action's `by: Caller`
+could read another declaration's type (`String`) and count as an input,
+and `button_for` refused the action. `action_inputs` now tells the caller
+apart by the declared type's name, through the checker's read-only type
+resolver. `tour_plays.rs` plays both topics and fails on any REPL
+refusal.
+
+Found playing every topic, filed as stumble 8 at the front of the
+roadmap: 18 topics still stop at the REPL. Seven break because a
+line-at-a-time `@` annotation arrives before its declaration, and eleven
+because the REPL refuses `import "std:..."`.
+
 `corvid_models::OutputConstraint::new(schema)` takes a prompt's output schema, the one `corvid_prompt_format::reply_schema` builds and hosted providers receive. It compiles it with llguidance (pure Rust, 5 crates; strict mode, compact JSON). Exactness is checked before compiling:
 - **`oneOf`:** llguidance can say it only as `anyOf`, so it is rewritten only when no value can fit two branches. Either a required property's `const` differs, or each pair has a required key the other forbids. `Result` is the second kind: only `ok` or `err` is required, and no other property is allowed. Any other `oneOf` is refused.
 - **Strings:** a string with a `pattern` is held to the pattern, its exact rule. Its `format` and `contentEncoding` only name it. A format with no pattern is enforced only where llguidance's rule is the one Corvid's parser uses, which is `date-time` (RFC 3339, as `Instant` reads). Any other format is refused by name.

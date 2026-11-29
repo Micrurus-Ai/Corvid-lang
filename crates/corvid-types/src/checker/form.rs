@@ -402,7 +402,12 @@ impl<'a> Checker<'a> {
     fn action_inputs(&self, agent: &AgentDecl) -> Vec<(String, Type)> {
         agent
             .params
+            // The caller is told apart by its declared type's name, not by
+            // a span lookup: at the REPL each turn's spans start again at
+            // zero, so an earlier action's `by: Caller` could read another
+            // declaration's recorded type and count as an input.
             .iter()
+            .filter(|param| !is_caller(&super::expr::type_ref_to_type_readonly(&param.ty, self)))
             .filter_map(|param| Some((param.name.name.clone(), self.type_refs.get(&param.ty.span())?.clone())))
             .filter(|(_, ty)| !is_caller(ty))
             .collect()
