@@ -384,9 +384,10 @@ pub fn interpreter_runtime(
     // CORVID_IO_ROOT / CORVID_MODEL.
     builder = builder.http_policy(load_http_egress_policy(path));
 
-    // Slice 46g: install the [rag] embedder when configured; the
-    // executing rag tools degrade to lexical search without one.
-    if let Some(embedder) = load_rag_embedder(path) {
+    // Slice 46g: install the [rag] embedder when configured. Lexical
+    // search only when none is declared; a declared embedder that cannot
+    // run refuses here, by name.
+    if let Some(embedder) = load_rag_embedder(path).map_err(anyhow::Error::msg)? {
         builder = builder.rag_embedder(embedder);
     }
 
@@ -847,15 +848,25 @@ pub fn answers_dir_for(source_path: &Path) -> std::path::PathBuf {
         .join("answers")
 }
 
+/// The `[rag]` embedder `corvid.toml` declares. `Ok(None)` when it
+/// declares none, which is the one case retrieval uses term-scored
+/// lexical search. A declared embedder that cannot run (its key is not
+/// set, or its name is not a provider) is refused by name rather than
+/// silently searching lexically, so a program never quietly gets weaker
+/// results than its configuration asks for.
 pub fn load_rag_embedder(
     source_path: &Path,
-) -> Option<std::sync::Arc<dyn corvid_runtime::rag::RagEmbedder>> {
-    let (_, config) = load_corvid_config_with_path_for(source_path)?;
-    let provider = config.rag.embedder.as_deref()?;
+) -> Result<Option<std::sync::Arc<dyn corvid_runtime::rag::RagEmbedder>>, String> {
+    let Some((_, config)) = load_corvid_config_with_path_for(source_path) else { return Ok(None) };
+    let Some(provider) = config.rag.embedder.as_deref() else { return Ok(None) };
     let model = config.rag.model.clone().unwrap_or_default();
-    match provider {
+    Ok(match provider {
         "openai" => {
-            let key = std::env::var("OPENAI_API_KEY").ok()?;
+            let key = std::env::var("OPENAI_API_KEY").ok().filter(|key| !key.trim().is_empty()).ok_or_else(|| {
+                "`[rag] embedder = \"openai\"` needs `OPENAI_API_KEY`, which is not set. Set it, or remove \
+                 the `embedder` line to search lexically"
+                    .to_string()
+            })?;
             let model = if model.is_empty() {
                 "text-embedding-3-small".to_string()
             } else {
@@ -877,8 +888,13 @@ pub fn load_rag_embedder(
             }
             Some(std::sync::Arc::new(embedder))
         }
-        _ => None,
-    }
+        other => {
+            return Err(format!(
+                "`[rag] embedder = \"{other}\"` is not an embedder Corvid runs; valid: `\"openai\"`, `\"ollama\"`. \
+                 Remove the `embedder` line to search lexically"
+            ))
+        }
+    })
 }
 
 /// Slice 46f: build the MCP server map from `[mcp.servers]` in

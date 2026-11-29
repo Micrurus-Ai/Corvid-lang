@@ -783,7 +783,7 @@ Non-scope: No JSON Path / JSONata / JMESPath query language (nested access via `
 2. **Honest failures**: missing index, bad arguments, embedder errors, and policy rejections are `Result::Err` values, never traps.
 3. **Provenance on every chunk**: each retrieved `RagChunkEnvelope` carries its `provenance_key` + `effect_meta` — checkable, threadable values.
 4. **Replay substitution**: the calls are traced like every executing tool; on replay the recorded results return and the embedder never fires.
-5. **Honest degradation**: with no `[rag]` embedder in corvid.toml, search falls back to term-scored lexical matching over the same index — identical program behavior, lower recall.
+5. **Honest degradation**: with no `[rag]` embedder in corvid.toml, search falls back to term-scored lexical matching over the same index — identical program behavior, lower recall. A declared embedder that cannot run (its key is not set, or its name is not a provider) refuses to start by name instead: retrieval never quietly gets weaker than the configuration asks for.
 
 Embedders (OpenAI / Ollama) configure in `corvid.toml` `[rag]`; ingestion chunks with overlap and embeds in one call.
 

@@ -1,4 +1,5 @@
-//! Encryption at rest K3 through a real `corvid serve`: a database's data
+//! Start-time refusals through a real `corvid serve`. Encryption at rest
+//! K3: a database's data
 //! key is required before the server binds, whether the database is
 //! declared in the served file or in a module it imports (B43 SH-1a moved
 //! the check onto the program's one requirements list; before, an imported
@@ -62,4 +63,22 @@ fn an_imported_databases_missing_data_key_refuses_to_start() {
     assert!(!status.success(), "{stderr}");
     assert!(stderr.contains("cannot start"), "{stderr}");
     assert!(stderr.contains("CORVID_TEST_IMPORTED_BILLING_KEY"), "{stderr}");
+}
+
+/// A declared `openai` embedder without its key refuses to start, instead
+/// of serving retrieval that quietly falls back to lexical search.
+#[test]
+fn a_declared_openai_embedder_without_its_key_refuses_to_start() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), "traces: none\n\nserver api:\n    route GET \"/health\" -> json String:\n        return \"ok\"\n").unwrap();
+    std::fs::write(dir.path().join("corvid.toml"), "[rag]\nembedder = \"openai\"\n").unwrap();
+    let out = Command::new(corvid_bin())
+        .args(["serve", "main.cor", "--listen", "127.0.0.1:0"])
+        .current_dir(dir.path())
+        .env_remove("OPENAI_API_KEY")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("cannot start") && stderr.contains("needs `OPENAI_API_KEY`"), "{stderr}");
 }

@@ -295,7 +295,13 @@ pub(crate) fn cmd_serve(
 
     let http_policy = corvid_driver::load_http_egress_policy(file);
     let io_policy = corvid_driver::load_io_tool_policy(file);
-    let rag_embedder = corvid_driver::load_rag_embedder(file);
+    let rag_embedder = match corvid_driver::load_rag_embedder(file) {
+        Ok(embedder) => embedder,
+        Err(problem) => {
+            eprintln!("error: {} cannot start: {problem}", file.display());
+            return Ok(1);
+        }
+    };
     let mut builder = Runtime::builder();
     if let Some(embedder) = rag_embedder.clone() {
         builder = builder.rag_embedder(embedder);

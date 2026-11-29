@@ -2,6 +2,19 @@
 
 ### Generating with a GGUF model (Native model inference, N3b)
 
+### A declared embedder that cannot run is refused, not searched lexically
+
+Filed while mapping deploy requirements. `[rag] embedder = "openai"` with
+no `OPENAI_API_KEY`, and any misspelled provider (`"opneai"`), quietly
+fell back to lexical search, so a retrieval program got weaker results
+with no notice. `load_rag_embedder` now returns the refusal by name:
+- `corvid run` and the interpreter runtime stop with it;
+- `corvid serve` refuses to start.
+
+Lexical search stays the behavior only when no `embedder` line is
+declared. Tested in `rag_embedder_config.rs` (none declared, misspelled,
+ollama) and `serve_encryption_keys.rs` (openai without its key).
+
 `GgufFile::generate(prompt, settings)` answers through candle-transformers' quantized Llama, Qwen2 and Qwen3 on the CPU:
 - **Order:** the prompt goes through once, then one token at a time.
 - **Stopping:** at an end token (left out of the answer), at a full context, or at `max_tokens`. The `Generated` result says which.
