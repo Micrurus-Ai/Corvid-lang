@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Malformed output cannot happen, in public (Generation constrained to declared types, G4)
+
+The invention ships with its proof: a README row, an invention catalog entry and a proof-matrix row in `docs/reference/inventions.md`, each naming the tests that back the claim, and `corvid tour --topic constrained-generation`. The tour compiles without a model file, as every tour topic does, so it declares the type and the prompt and says how to route it to a `.gguf` file. The local models entries no longer list typed answers as refused; typed streams are. The task is done; its open items are typed streams, the lowest `Int` values and the vendored llguidance.
+
 ### One JSON key order in every build
 
 **Found while checking G3 with local models built in:** ten driver and runtime tests failed only in that build, all over JSON key order. llguidance 1.9.1, added with generation constrained to declared types, turns on serde_json's `preserve_order` in its `Cargo.toml`. Cargo unifies features across a build, so in any `corvid` built with local models, as releases are, `serde_json::Map` became insertion-ordered for every crate. JSON keys then came out in insertion order, not the sorted order Corvid documents ([printed results](docs/proposals/printed-results.md), the typed-JSON C bridge). Where a map was filled from a `HashMap`, the order was random from run to run. No release had shipped with it.

@@ -1146,10 +1146,33 @@ agent board_controls(card: Int) -> String:
         spec: "docs/reference/local-models.md",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-driver/tests/model_imports.rs",
-        non_scope: "Models with several outputs, models imported by imported modules, native and WebAssembly calls, SentencePiece GGUF tokenizers and typed answers from a local language model are refused by name for now; GGUF runs on the CPU; no model is bundled or downloaded.",
+        non_scope: "Models with several outputs, models imported by imported modules, native and WebAssembly calls, SentencePiece GGUF tokenizers and typed streams from a local language model are refused by name for now; no model is bundled or downloaded.",
         source: r#"agent features() -> List<Int>:
     grid = Tensor.float32([0.5, 1.5, 2.5, 3.5], [2, 2])
     return grid.shape()
+"#,
+    },
+    TourTopic {
+        name: "constrained-generation",
+        title: "Malformed Output Cannot Happen",
+        category: "AI-native ergonomics",
+        pitch: "A prompt that returns a type, routed to a local model, can only answer a value of that type. Import a `.gguf` model (`import model \"models/chat.gguf\" as local_chat`) and add `route: _ -> local_chat` to the prompt below: at every step the model may only choose tokens that keep its answer a valid start of a `Review`'s JSON, and the answer ends when the value is complete. So it always parses and fits, with no repair attempt to pay for. The constraint is the reply schema hosted providers are sent, built once from the declared type; an `Int` is held to its 64 bits, a sum type to its variants, a `Decimal` to its pattern. A type the constraint cannot hold exactly is refused when the program is checked (`E0244`), never run unconstrained. Refinements such as `Int where it >= 1` are still checked when the answer is decoded, as for any model. This demo declares the type and the prompt; route it to your own `.gguf` file to run it.",
+        spec: "docs/reference/local-models.md#answering-prompts-with-a-local-language-model",
+        roadmap: "docs/backend-ai-roadmap.md",
+        test: "crates/corvid-driver/tests/language_model_imports.rs",
+        non_scope: "Local models only: hosted providers keep their own structured-output modes. Typed streams, numeric ranges and string lengths in refinements, and the 1,024 lowest `Int` values are not constrained; refinements are checked when decoded. No model is bundled or downloaded.",
+        source: r#"type Tone:
+    | Warm
+    | Neutral
+    | Harsh
+
+type Review:
+    summary: String
+    stars: Int
+    tone: Tone
+
+prompt judge(text: String) -> Review:
+    "Judge this review: {text}"
 "#,
     },
 ];
