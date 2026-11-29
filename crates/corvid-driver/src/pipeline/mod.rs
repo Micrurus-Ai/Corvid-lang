@@ -72,11 +72,21 @@ fn typecheck_with_sources(
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> DriverTypecheckOutcome {
-    let (models, model_diagnostics) = if model_imports::has_model_imports(file) {
+    let (models, mut model_diagnostics) = if model_imports::has_model_imports(file) {
         model_imports::load_model_imports(file, source_path)
     } else {
         (ModelTable::default(), Vec::new())
     };
+    // A `corvid.toml` that cannot be read is an error, never a project
+    // with no settings.
+    if config.is_none() {
+        if let Some((path, message)) = crate::config_loader::unreadable_config_for(source_path) {
+            model_diagnostics.push(Diagnostic::from(corvid_types::TypeError::new(
+                corvid_types::TypeErrorKind::ConfigUnreadable { path: path.display().to_string(), message },
+                Span::new(0, 0),
+            )));
+        }
+    }
     if has_corvid_imports(file) {
         let (modules, load_errors, digest) = resolve_module_graph(file, source_path, open_source);
         let mut diagnostics = model_diagnostics;
