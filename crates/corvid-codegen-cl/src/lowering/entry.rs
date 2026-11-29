@@ -58,6 +58,7 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
                         || expr_uses_runtime(&arm.body)
                 })
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body].into_iter().any(|part| expr_uses_runtime(part)),
         IrExprKind::Lambda { body, .. } => expr_uses_runtime(body),
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields.iter().any(|(_, v)| expr_uses_runtime(v))

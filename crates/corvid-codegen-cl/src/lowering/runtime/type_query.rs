@@ -414,6 +414,11 @@ fn visit_expr_types(
                 visit_expr_types(&arm.body, seen, order, visit);
             }
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            for part in [iterable, limit, body] {
+                visit_expr_types(part, seen, order, visit);
+            }
+        }
         IrExprKind::Lambda { body, .. } => {
             visit_expr_types(body, seen, order, visit);
         }

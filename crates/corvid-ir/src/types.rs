@@ -1181,6 +1181,17 @@ pub enum IrExprKind {
         body: Box<IrExpr>,
     },
 
+    /// Dynamic fan-out (B46): `body` evaluated for each item of
+    /// `iterable`, bound to `var_local`, at most `limit` at a time; the
+    /// value is a `List` of the results in the input's order.
+    ParallelFor {
+        var_local: LocalId,
+        var_name: String,
+        iterable: Box<IrExpr>,
+        limit: Box<IrExpr>,
+        body: Box<IrExpr>,
+    },
+
     /// Map literal (slice 45g): parallel key/value lowered exprs.
     MapLiteral {
         keys: Vec<IrExpr>,

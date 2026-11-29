@@ -729,6 +729,42 @@ impl<'a> CostAnalyzer<'a> {
                     bounded,
                 }
             }
+            // A fan-out runs its body once per item, as a `for` loop does, so
+            // it is costed as one: scaled by the list's static bound, and
+            // unbounded without one, so `@budget` stays sound. Running items
+            // at once changes when the cost is spent, not how much.
+            corvid_ast::Expr::ParallelFor { iterable, limit, body, span, .. } => {
+                let iter_est = self.analyze_expr(iterable, agent_name);
+                let limit_est = self.analyze_expr(limit, agent_name);
+                let body_est = self.analyze_expr(body, agent_name);
+                let mut warnings = iter_est.warnings;
+                warnings.extend(limit_est.warnings);
+                warnings.extend(body_est.warnings);
+                let (items, bounded) = match self.static_loop_bound(iterable) {
+                    Some(iterations) => (scale_tree(body_est.tree, iterations, *span), iter_est.bounded && body_est.bounded),
+                    None => {
+                        warnings.push(CostWarning {
+                            kind: CostWarningKind::UnboundedLoop {
+                                agent: agent_name.to_string(),
+                                message: format!(
+                                    "fan-out at {}..{}: the number of items is not known statically; \
+                                     run it over a list literal, `range(...)` with bounded ends, or a query ending in `.take(N)`",
+                                    span.start, span.end
+                                ),
+                            },
+                            span: *span,
+                        });
+                        (unbounded_loop_tree("parallel for", body_est.tree, *span), false)
+                    }
+                };
+                let tree = sequence_tree(
+                    "parallel for",
+                    CostNodeKind::Sequence,
+                    vec![wrap_if_needed("iter", iter_est.tree, iterable.span()), items],
+                    *span,
+                );
+                CostEstimate { dimensions: tree.costs.clone(), tree, warnings, bounded }
+            }
             corvid_ast::Expr::Lambda { body, span, .. } => {
                 // A lambda's body runs once per CALL, and the call
                 // count is statically unknown at the creation site.

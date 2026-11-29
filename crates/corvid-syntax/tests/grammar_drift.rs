@@ -683,6 +683,11 @@ agent parallel_demo(x: Int) -> Int:
         b = side_b(x)
     return a + b
 
+agent fan_out_demo(xs: List<Int>) -> List<Int>:
+    doubled = parallel for x in xs, at most 4:
+        side_b(x)
+    return doubled
+
 agent while_demo(limit: Int) -> Int:
     n = 0
     total = 0
@@ -910,6 +915,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("destructure_stmt", "statements"),
     ("fn_decl", "statements"),
     ("parallel_stmt", "statements"),
+    ("parallel_for", "statements"),
     ("role_clause", "prompts"),
     ("match_expr", "statements"),
     ("match_arm", "statements"),

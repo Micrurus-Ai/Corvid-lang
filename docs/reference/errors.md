@@ -97,6 +97,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0243` | `TypeErrorKind::ModelNotCallable` | An imported model that cannot be called as written (B51). |
 | `E0244` | `TypeErrorKind::LocalModelPrompt` | A prompt routed to an imported language model it cannot use (B51 N3). |
 | `E0245` | `TypeErrorKind::ConfigUnreadable` | The project's `corvid.toml` could not be read or parsed. Every setting in it would otherwise be dropped without a word. |
+| `E0246` | `TypeErrorKind::FanOutLimit` | A fan-out's `at most` limit is not an `Int` from 1 to 256 (B46). |
+| `E0247` | `TypeErrorKind::FanOutList` | A fan-out runs over something that is not a `List` (B46). |
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
 | `E0251` | `TypeErrorKind::BudgetUnbounded` | `@budget` on an agent whose worst case has no bound: a loop, a lambda, recursion or a callee nothing bounds. The budget promises the worst case is at most the limit, which cannot be shown. |
 

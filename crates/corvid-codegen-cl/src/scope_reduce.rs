@@ -219,6 +219,8 @@ fn expr_mentions_local(expr: &IrExpr, local_id: LocalId) -> bool {
             .any(|e| expr_mentions_local(e, local_id)),
         // A lambda's env snapshot keeps every visible local alive,
         // so it mentions all of them conservatively.
+        // Conservative, as for a lambda: the body reads locals per item.
+        IrExprKind::ParallelFor { .. } => true,
         IrExprKind::Lambda { .. } => true,
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields.iter().any(|(_, v)| expr_mentions_local(v, local_id))
@@ -332,6 +334,8 @@ fn expr_is_effect_free(expr: &IrExpr) -> bool {
         // Creating a closure is effect-free — the body runs at
         // CALL sites, and closure calls never reach this backend
         // (interpreter-only in 45j).
+        // A fan-out calls its body for every item, so it is never effect-free.
+        IrExprKind::ParallelFor { .. } => false,
         IrExprKind::Lambda { .. } => true,
         // Building a struct from pure parts is pure.
         IrExprKind::StructLiteral { fields, spread, .. } => {

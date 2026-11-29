@@ -1,4 +1,5 @@
-//! Running several arms at once: the arms of a `parallel:` block.
+//! Running several arms at once: the arms of a `parallel:` block, and the
+//! items of a fan-out (`parallel for`), at most a limit at a time.
 //!
 //! Each arm runs in its own sub-interpreter with a buffered trace. The
 //! buffers are flushed in arm order at the join, so a trace reads the same
@@ -25,12 +26,15 @@ pub(super) struct Arm<'e> {
 }
 
 impl<'ir> Interpreter<'ir> {
-    /// Runs `arms` at once and returns each one's outcome, in arm order.
+    /// Runs `arms`, at most `limit` at a time (`None`: all at once), and
+    /// returns each one's outcome, in arm order. After a real failure no
+    /// further arm starts; one that never started is cancelled.
     /// A cancelled arm's outcome is `InterpErrorKind::ParallelArmCancelled`;
     /// choosing the block's result from the outcomes is the caller's.
     pub(super) async fn run_arms<'e>(
         &mut self,
         arms: Vec<Arm<'e>>,
+        limit: Option<usize>,
         span: Span,
     ) -> Result<Vec<Result<ExprFlow, InterpError>>, InterpError> {
         // Effect-aware scheduling (slice 52d-1): compute each
@@ -124,7 +128,9 @@ impl<'ir> Interpreter<'ir> {
             // REAL error the scheduler sets it and the reversible
             // in-flight arms stop at their next dispatch.
             let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let mut tasks = futures::stream::FuturesUnordered::new();
+            // Each arm's future is built here and runs only once it is
+            // polled, so at most `limit` are started at a time.
+            let mut waiting = std::collections::VecDeque::new();
             for (i, (arm, arm_rt)) in arms.iter().zip(arm_runtimes.iter()).enumerate() {
                 let env = arm.env.clone();
                 let mocks = self.mock_tools.clone();
@@ -133,7 +139,7 @@ impl<'ir> Interpreter<'ir> {
                 let arm_crossed = crossed_flags[i].clone();
                 let arm_count = count_flags[i].clone();
                 let expr = arm.expr;
-                tasks.push(async move {
+                waiting.push_back(async move {
                     let mut sub = Interpreter::new(ir, arm_rt);
                     sub.env = env;
                     sub.mock_tools = mocks;
@@ -144,6 +150,14 @@ impl<'ir> Interpreter<'ir> {
                     let outcome = sub.eval_expr(expr).await;
                     (i, outcome, sub.cost_used)
                 });
+            }
+            let at_once = limit.unwrap_or(arms.len()).max(1);
+            let mut tasks = futures::stream::FuturesUnordered::new();
+            while tasks.len() < at_once {
+                match waiting.pop_front() {
+                    Some(task) => tasks.push(task),
+                    None => break,
+                }
             }
             let mut settled: Vec<Option<(Result<ExprFlow, InterpError>, f64)>> = (0..arms.len()).map(|_| None).collect();
             {
@@ -157,9 +171,19 @@ impl<'ir> Interpreter<'ir> {
                     if real_error {
                         cancel.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
+                    if !cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                        if let Some(task) = waiting.pop_front() {
+                            tasks.push(task);
+                        }
+                    }
                 }
             }
-            settled.into_iter().map(|s| s.expect("every arm settles")).collect()
+            // An arm that never started, because a failure came first, is
+            // cancelled and cost nothing.
+            settled
+                .into_iter()
+                .map(|s| s.unwrap_or_else(|| (Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span)), 0.0)))
+                .collect()
         };
 
         // 1. Flush arm trace buffers IN ARM ORDER (a cancelled

@@ -389,6 +389,7 @@ mod literals;
 mod live;
 mod prompt;
 mod match_expr;
+mod parallel_for;
 mod replay_expr;
 mod stmt;
 mod types;

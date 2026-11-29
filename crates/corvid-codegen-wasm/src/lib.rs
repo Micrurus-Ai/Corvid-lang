@@ -540,6 +540,11 @@ fn collect_expr_imports(
         IrExprKind::Lambda { body, .. } => {
             collect_expr_imports(body, tools, prompts, plan, agent_name)
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            collect_expr_imports(iterable, tools, prompts, plan, agent_name)?;
+            collect_expr_imports(limit, tools, prompts, plan, agent_name)?;
+            collect_expr_imports(body, tools, prompts, plan, agent_name)
+        }
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {
                 collect_expr_imports(v, tools, prompts, plan, agent_name)?;
@@ -1099,6 +1104,11 @@ fn emit_expr(
         IrExprKind::Lambda { .. } => {
             return Err(WasmCodegenError::unsupported(
                 "lambdas run on the interpreter only".to_string(),
+            ));
+        }
+        IrExprKind::ParallelFor { .. } => {
+            return Err(WasmCodegenError::unsupported(
+                "`parallel for` runs on the interpreter only, until native and WebAssembly fan-out are built".to_string(),
             ));
         }
         IrExprKind::StructLiteral { .. } => {

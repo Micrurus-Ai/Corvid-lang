@@ -174,6 +174,11 @@ fn collect_prompt_pins_in_expr(
                 collect_prompt_pins_in_expr(&arm.body, borrowed_reads, out);
             }
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            for part in [iterable, limit, body] {
+                collect_prompt_pins_in_expr(part, borrowed_reads, out);
+            }
+        }
         IrExprKind::Lambda { body, .. } => {
             collect_prompt_pins_in_expr(body, borrowed_reads, out);
         }

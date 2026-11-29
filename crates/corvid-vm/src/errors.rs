@@ -46,6 +46,8 @@ impl InterpErrorKind {
             | Self::RefinementViolated { .. }
             | Self::ArgumentOutOfRange { .. }
             | Self::BudgetExceeded { .. }
+            | Self::FanOutOverBudget { .. }
+            | Self::FanOutLimit { .. }
             | Self::ParallelArmCancelled
             | Self::ConfidenceFloorBreached { .. }
             | Self::TokenLimitExceeded { .. }
@@ -90,6 +92,14 @@ pub enum InterpErrorKind {
 
     /// A streaming computation crossed the active cost budget.
     BudgetExceeded { budget: f64, used: f64 },
+
+    /// A fan-out whose items, at their worst case, would cost more than is
+    /// left of the budget (B46). It is refused before any item starts, so
+    /// it never stops halfway for want of money.
+    FanOutOverBudget { items: usize, per_item: f64, remaining: f64 },
+
+    /// A fan-out's `at most` limit, read from a name, is outside 1 to 256.
+    FanOutLimit { limit: i64 },
 
     /// A `parallel` arm was cooperatively cancelled after a sibling
     /// arm failed fast (slice 52d-2). This is a scheduler sentinel, not
@@ -166,6 +176,14 @@ impl fmt::Display for InterpErrorKind {
             }
             Self::ParallelArmCancelled => {
                 write!(f, "parallel arm cancelled after a sibling failed (reversible boundary)")
+            }
+            Self::FanOutOverBudget { items, per_item, remaining } => write!(
+                f,
+                "this `parallel for` was not started: {items} item(s) at up to ${per_item:.4} each could cost ${:.4}, and ${remaining:.4} of the budget is left",
+                *items as f64 * per_item
+            ),
+            Self::FanOutLimit { limit } => {
+                write!(f, "the `at most` limit of a `parallel for` is {limit}, outside 1 to {}", corvid_types::FAN_OUT_MAX_LIMIT)
             }
             Self::ConfidenceFloorBreached { floor, actual } => {
                 write!(

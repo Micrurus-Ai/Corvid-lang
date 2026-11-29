@@ -1195,6 +1195,19 @@ impl Resolver {
                     self.resolve_expr(item);
                 }
             }
+            Expr::ParallelFor { var, iterable, limit, body, .. } => {
+                // The list and the limit are read where the statement is;
+                // the item name lives only in the body, as a lambda's
+                // parameter does.
+                self.resolve_expr(iterable);
+                self.resolve_expr(limit);
+                self.push_scope();
+                let id = self.fresh_local();
+                self.current_scope_mut().insert(&var.name, id);
+                self.bindings.insert(var.span, Binding::Local(id));
+                self.resolve_expr(body);
+                self.pop_scope();
+            }
             Expr::TryPropagate { inner, .. } => self.resolve_expr(inner),
             Expr::TryRetry { body, fallback, .. } => {
                 self.resolve_expr(body);

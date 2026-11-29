@@ -378,7 +378,7 @@ impl<'ir> Interpreter<'ir> {
                     .iter()
                     .map(|arm| super::parallel_arms::Arm { name: arm.name.clone(), expr: &arm.call, env: self.env.clone() })
                     .collect();
-                let results = self.run_arms(jobs, *span).await?;
+                let results = self.run_arms(jobs, None, *span).await?;
                 // 4. Outcome rule in ARM ORDER: the first arm (lowest
                 //    index) that errored or propagated wins; a cancelled
                 //    arm is the scheduler's own sentinel and is skipped

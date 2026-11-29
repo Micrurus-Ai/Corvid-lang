@@ -958,6 +958,7 @@ fn expr_mentions_local(expr: &IrExpr, target: LocalId) -> bool {
                         || expr_mentions_local(&arm.body, target)
                 })
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body].into_iter().any(|part| expr_mentions_local(part, target)),
         IrExprKind::Lambda { body, .. } => expr_mentions_local(body, target),
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields.iter().any(|(_, v)| expr_mentions_local(v, target))

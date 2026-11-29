@@ -544,6 +544,11 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 }
             }
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            for part in [iterable, limit, body] {
+                out.extend(collect_reads(part, false));
+            }
+        }
         IrExprKind::Lambda { body, .. } => {
             out.extend(collect_reads(body, false));
         }

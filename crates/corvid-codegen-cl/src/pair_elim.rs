@@ -233,6 +233,7 @@ fn count_local_mentions_expr(expr: &IrExpr, local_id: LocalId) -> usize {
             .chain(values)
             .map(|e| count_local_mentions_expr(e, local_id))
             .sum::<usize>(),
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body].into_iter().map(|part| count_local_mentions_expr(part, local_id)).sum(),
         IrExprKind::Lambda { body, .. } => count_local_mentions_expr(body, local_id),
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields
@@ -337,6 +338,8 @@ fn expr_observes_refcount(expr: &IrExpr, local_id: LocalId) -> bool {
             .any(|e| expr_observes_refcount(e, local_id)),
         // A lambda snapshots the visible environment (handle
         // clones), so treat it as observing every local's refcount.
+        // A fan-out runs calls and builds a list: it observes refcounts.
+        IrExprKind::ParallelFor { .. } => true,
         IrExprKind::Lambda { .. } => true,
         // A struct literal clones field handles into a new cell —
         // conservative: observes refcounts.

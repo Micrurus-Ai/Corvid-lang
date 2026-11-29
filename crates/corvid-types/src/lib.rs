@@ -29,6 +29,7 @@ pub mod type_receiver;
 pub mod types;
 
 pub use checker::{
+    FAN_OUT_MAX_LIMIT,
     approve_label_for, effect_registry_for, effect_registry_from, typecheck_with_models,
     typecheck, typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_modules,
     Checked, ImportedCallKind, ImportedCallTarget, LocalPrompt,

@@ -112,6 +112,11 @@ pub fn walk_expr(expr: &IrExpr, visit: &mut dyn FnMut(&IrExpr)) {
             }
         }
         IrExprKind::Lambda { body, .. } => walk_expr(body, visit),
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            walk_expr(iterable, visit);
+            walk_expr(limit, visit);
+            walk_expr(body, visit);
+        }
         IrExprKind::MapLiteral { keys, values } => {
             walk_exprs(keys, visit);
             walk_exprs(values, visit);

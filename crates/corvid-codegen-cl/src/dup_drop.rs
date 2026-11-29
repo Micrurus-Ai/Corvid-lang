@@ -433,6 +433,11 @@ fn scan_expr(expr: &IrExpr, max_id: &mut u32) {
                 scan_expr(&arm.body, max_id);
             }
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            for part in [iterable, limit, body] {
+                scan_expr(part, max_id);
+            }
+        }
         IrExprKind::Lambda { body, .. } => {
             scan_expr(body, max_id);
         }
@@ -554,6 +559,7 @@ fn expr_reads_local(expr: &IrExpr, target: LocalId) -> bool {
                         || expr_reads_local(&arm.body, target)
                 })
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body].into_iter().any(|part| expr_reads_local(part, target)),
         IrExprKind::Lambda { body, .. } => expr_reads_local(body, target),
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields.iter().any(|(_, v)| expr_reads_local(v, target))

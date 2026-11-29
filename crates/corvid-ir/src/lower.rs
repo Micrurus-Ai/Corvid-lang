@@ -1660,6 +1660,16 @@ impl<'a> Lowerer<'a> {
                     spread: spread.as_ref().map(|s| Box::new(self.lower_expr(s))),
                 }
             }
+            Expr::ParallelFor { var, iterable, limit, body, .. } => IrExprKind::ParallelFor {
+                var_local: match self.bindings.get(&var.span) {
+                    Some(Binding::Local(id)) => *id,
+                    _ => LocalId(u32::MAX),
+                },
+                var_name: var.name.clone(),
+                iterable: Box::new(self.lower_expr(iterable)),
+                limit: Box::new(self.lower_expr(limit)),
+                body: Box::new(self.lower_expr(body)),
+            },
             Expr::Lambda { params, body, .. } => IrExprKind::Lambda {
                 params: params
                     .iter()

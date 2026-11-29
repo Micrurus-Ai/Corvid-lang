@@ -166,6 +166,9 @@ impl<'a> Checker<'a> {
             Expr::Lambda { params, body, span } => {
                 self.check_lambda(params, body, *span, expected)
             }
+            Expr::ParallelFor { var, iterable, limit, body, .. } => {
+                self.check_parallel_for(var, iterable, limit, body, expected)
+            }
             Expr::StructLiteral {
                 name,
                 fields,

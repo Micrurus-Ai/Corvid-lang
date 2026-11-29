@@ -1132,6 +1132,7 @@ enum AtomicUnfit {
     Approve,
     Yield,
     Parallel,
+    FanOut,
     TryElse,
 }
 
@@ -1143,6 +1144,7 @@ impl AtomicUnfit {
             Self::Approve => "an `approve`",
             Self::Yield => "a `yield`",
             Self::Parallel => "a `parallel:` block",
+            Self::FanOut => "a `parallel for`",
             Self::TryElse => {
                 return format!(
                     "an `atomic:` block cannot hold a `try ... else`{via}: a failure leaves the transaction unusable, so the block must roll back; put the `try ... else` around the call to the agent that holds the block"
@@ -1171,6 +1173,7 @@ fn atomic_unfit_parts(body: &Block, inner_atomic: bool) -> Vec<(Span, AtomicUnfi
             _ => {}
         },
         &mut |expr| match expr {
+            Expr::ParallelFor { span, .. } => expressions.push((*span, AtomicUnfit::FanOut)),
             Expr::TryRetry { fallback: Some(_), span, .. } => expressions.push((*span, AtomicUnfit::TryElse)),
             _ => {}
         },

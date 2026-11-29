@@ -1,5 +1,41 @@
 # Corvid dev log
 
+### Fan out over any number of items, within a written limit (dynamic fan-out, FO-1 and FO-2)
+
+`parallel for x in list, at most N:` with an indented body is an expression. Its value is a `List` of the body's values in the input's order.
+- **The limit:** required and written in the source, an `Int` from 1 to 256 (E0246); a fan-out over something that is not a `List` is E0247.
+- **One-expression body:** a decision while building. `parallel:` allows only a call per arm, so that concurrent work cannot assign the same outer local; a fan-out body with statements would have that race. It is a subset of the agreed grammar.
+- **Atomic blocks** refuse it.
+- **Cost** is a `for` loop's: the most items times one item's, and unbounded over a list of unknown length. So `@budget` checks it when the program is checked, and refuses a budgeted fan-out over a list of unknown length rather than run on hope. A run-time check before any item starts remains as the second half.
+
+**The runner:** the interpreter runs the items through `parallel:`'s runner, moved unchanged into `interp/parallel_arms.rs` (its own commit) and given a limit: at most N futures polled at once, and no new item started after a real failure. So both forms share:
+- buffered traces flushed in input order;
+- costs charged in order;
+- cancellation that lets an item past an irreversible step finish;
+- sequential replay.
+
+**Native and WebAssembly builds** refuse it by name (`NotNativeReason::FanOut`). The new expression reaches every walker in the compiler: resolver, checker, effects, cost, approvals, replayability, ABI, IR, codegen and the differential verifier.
+
+**Found and fixed, in its own commit:** the "what an `atomic:` block cannot hold" rules had two copies, one for the program's agents and one for imported ones, and the imported copy had no `try ... else` rule. So an imported agent's `try ... else` was allowed inside a transaction. Both now read one list.
+
+**Filed:** a `List` parameter cannot state its most items, so a budgeted loop or fan-out over one is refused; the proposal's own example needs it.
+
+**Proof:**
+- `corvid-vm` `tests/fan_out.rs`:
+  - results in input order when items finish in reverse;
+  - never more than the limit at once, and more than one;
+  - the first failure fails it and starts nothing after it;
+  - a named limit of 0 is refused;
+  - a budgeted fan-out fits at five items, is refused at ten, and is refused over an unbounded list;
+  - a recorded fan-out replays without calling the tool.
+- `corvid-driver` `tests/fan_out.rs`: the value's type, the limit's range and that it is required, the list rule, the one-expression body, the `atomic:` refusal and the native refusal.
+- The grammar drift test has parse evidence, and the `dynamic-fan-out` tour topic compiles and plays.
+
+**Simpler alternatives:**
+- `docs.map_parallel(fn, 8)`, but builtin methods are pure.
+- A default limit, which would be a hidden cost choice.
+- Finishing order, which would make the next line do the bookkeeping.
+
 ### SentencePiece GGUF tokenizers
 
 A filed item, done: a GGUF file with `tokenizer.ggml.model = "llama"` (Llama 2, Mistral, Gemma) now opens. Its tokenizer is a `tokenizers` BPE built as Hugging Face builds the model's own `tokenizer.json`: merges derived from the vocabulary (each piece split into two pieces it holds, ordered by the halves' ids, then all by the whole piece's score, highest first), byte fallback, `▁` for spaces and before the text, and `<s>` added unless the file says otherwise, which is llama.cpp's default for SentencePiece. Token counts and the typed-answer constraint work on it unchanged, because it is a `tokenizers::Tokenizer` like the byte-level one.
