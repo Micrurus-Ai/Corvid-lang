@@ -669,6 +669,7 @@ pub fn emit_application_contract(
             }
             _ => None,
         })
+        .chain(builtin_segment(checked))
         .collect();
     let connector_wire = connector_wire(file, &names);
 
@@ -1138,6 +1139,31 @@ fn mandatory_auth_safeguards() -> Vec<String> {
 /// A public type's contract entry. A field that holds a `Secret` never
 /// leaves the server, so the contract, and every client and SDK
 /// generated from it, has no such field.
+/// The compiler-known `Segment`, when the program uses it, described as a
+/// record from the field list the checker types it by: a page, a route
+/// stream and an assistant see one shape, and `text` says it is
+/// `Tainted`, so a frontend shows it as a machine transcript. A program's
+/// own type named `Segment` resolves to that type instead, so it is not
+/// counted.
+fn builtin_segment(checked: &Checked) -> Option<ContractType> {
+    let used = checked.type_refs.values().any(|ty| ty.mentions(&|ty| matches!(ty, corvid_types::Type::Segment)));
+    used.then(|| ContractType {
+        name: "Segment".to_string(),
+        fields: corvid_types::segment_fields()
+            .into_iter()
+            .map(|(name, ty)| ContractField {
+                json_key: None,
+                name: name.to_string(),
+                type_name: ty.display_name(),
+                bounds: ContractBounds::default(),
+                ui: Default::default(),
+                upload: None,
+            })
+            .collect(),
+        variants: Vec::new(),
+    })
+}
+
 fn contract_type(t: &corvid_ast::TypeDecl, names: &ContractTypes<'_>) -> ContractType {
     ContractType {
         name: t.name.name.clone(),
@@ -1256,7 +1282,9 @@ pub fn default_mime_for_format(format: &str) -> Vec<String> {
         "Csv" => &["text/csv"],
         "Json" => &["application/json"],
         "Text" => &["text/plain"],
-        "Audio" => &["audio/mpeg", "audio/wav", "audio/ogg"],
+        // The formats a speech model's `transcribe` decodes: MP3, WAV,
+        // Ogg Vorbis and FLAC.
+        "Audio" => &["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"],
         "Video" => &["video/mp4", "video/webm"],
         _ => &["application/octet-stream"],
     };
@@ -1505,8 +1533,15 @@ impl<'a> ContractTypes<'a> {
         type_ref_head_is(&self.expand(ty), "Grounded")
     }
 
+    /// Whether the type carries untrusted text: a `Tainted` anywhere in
+    /// it, or a transcript's `Segment`, whose words are. The type the
+    /// checker resolved is read first, so a program's own record named
+    /// `Segment` is not mistaken for the built-in.
     fn is_tainted(&self, ty: &TypeRef) -> bool {
-        type_ref_is_tainted(&self.expand(ty))
+        match self.checked.type_refs.get(&ty.span()) {
+            Some(resolved) => resolved.mentions(&|ty| matches!(ty, corvid_types::Type::Tainted(_) | corvid_types::Type::Segment)),
+            None => type_ref_is_tainted(&self.expand(ty)),
+        }
     }
 
     fn pagination(&self, ty: &TypeRef) -> Option<Pagination> {
@@ -2596,6 +2631,16 @@ server admin_api:
             )),
             "expected a body-param rejection, got {errors:?}"
         );
+    }
+
+    /// An `Upload<Audio>` accepts every format `transcribe` decodes, so a
+    /// recording a speech model can hear is never refused at the upload.
+    #[test]
+    fn an_audio_upload_accepts_every_format_transcribe_decodes() {
+        let accepted = default_mime_for_format("Audio");
+        for format in ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"] {
+            assert!(accepted.iter().any(|mime| mime == format), "{format} is accepted: {accepted:?}");
+        }
     }
 
     #[test]

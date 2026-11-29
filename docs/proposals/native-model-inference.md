@@ -214,9 +214,9 @@ Not in N4: translation (`<|translate|>`), word-level timestamps, and live microp
 ## Slices
 
 - [x] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
-- [ ] N2. Tokenizers: `import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [n]>`, `tok.decode(...)` and `tok.count(text)`, so token counts are known before a call.
-- [ ] N3. GGUF language models through candle, as a model prompts route to, with the context length from the file. Metal on macOS.
-- [ ] N4. Whisper speech-to-text through candle, as a typed stream of segments, with transcripts untrusted (`Tainted`) by default.
+- [x] N2. Tokenizers: `import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [n]>`, `tok.decode(...)` and `tok.count(text)`, so token counts are known before a call.
+- [x] N3. GGUF language models through candle, as a model prompts route to, with the context length from the file. Metal on macOS.
+- [x] N4. Whisper speech-to-text through candle, as a typed stream of segments, with transcripts untrusted (`Tainted`) by default.
 - [ ] N5. Opt-in faster backends: `onnxruntime` and `llama-cpp` features, chosen per model in `corvid.toml`.
 
 ## Not in scope

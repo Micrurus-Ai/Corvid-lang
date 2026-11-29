@@ -155,3 +155,37 @@ fn a_transcript_takes_a_recording_and_its_words_are_untrusted() {
     let trusted = format!("{HEADER}agent first(audio: Bytes) -> String:\n    for segment in listen.transcribe(audio):\n        return trusted(segment.text)\n    return \"\"\n");
     assert_eq!(errors(&trusted, &path), Vec::<String>::new());
 }
+
+/// N4d-3: the contract describes `Segment` when a program uses it, from
+/// the field list the checker types it by, so every generated client and
+/// the OpenAPI document see one shape, and its `text` says it is
+/// `Tainted`, for a frontend to show as a machine transcript. A segment's
+/// public JSON carries `start` and `end` as their exact ISO duration text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_contract_and_public_json_describe_a_segment() {
+    let main = format!(
+        "{HEADER}public agent notes(audio: Bytes) -> List<Segment>:\n    said: List<Segment> = []\n    for segment in listen.transcribe(audio):\n        said.append(segment)\n    return said\n\n\
+         agent first_json(audio: Bytes) -> String:\n    for segment in listen.transcribe(audio):\n        return trusted(segment.to_json())\n    return \"\"\n"
+    );
+    let (_dir, path) = project(&main);
+    let contract = corvid_driver::compile_to_application_contract_with_config(&main, path.to_str().unwrap(), "test", None)
+        .unwrap_or_else(|d| panic!("{d:#?}"));
+    let segment = contract.types.iter().find(|ty| ty.name == "Segment").expect("the contract lists Segment");
+    let fields: Vec<(&str, &str)> = segment.fields.iter().map(|f| (f.name.as_str(), f.type_name.as_str())).collect();
+    assert_eq!(fields, [("start", "Duration"), ("end", "Duration"), ("text", "Tainted<String>")]);
+    assert!(contract.agents.iter().any(|agent| agent.name == "notes"), "the public agent");
+
+    let typescript: String = corvid_abi::ts_client::emit_ts_client(&contract).into_iter().map(|file| file.contents).collect();
+    assert!(typescript.contains("Segment"), "the client names Segment");
+    let openapi = corvid_abi::openapi::emit_openapi(&contract).to_string();
+    assert!(openapi.contains("\"Segment\""), "the OpenAPI document describes Segment");
+
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap();
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let json = run_ir_with_runtime(&ir, Some("first_json"), vec![bytes(&recording(3))], &runtime).await.expect("runs");
+    let Value::String(text) = &json else { panic!("expected the JSON text, got {json:?}") };
+    let json: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    let start = json["start"].as_str().unwrap_or_else(|| panic!("start is text: {json}"));
+    assert!(start.starts_with("PT") && start.ends_with('S'), "{json}");
+    assert!(json["end"].as_str().is_some() && json["text"].as_str().is_some(), "{json}");
+}

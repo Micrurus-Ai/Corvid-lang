@@ -67,6 +67,25 @@ pub fn json_error_decl() -> corvid_ir::IrType {
     }
 }
 
+/// The record declaration of the compiler-known `Segment` (Native model
+/// inference N4d): the reserved [`corvid_types::SEGMENT_TYPE_ID`] and the
+/// fields [`corvid_types::segment_fields`] lists, in that order, so a
+/// transcript crosses JSON as `{"end", "start", "text"}`, its times as
+/// their exact duration text.
+pub fn segment_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::SEGMENT_TYPE_ID,
+        name: "Segment".into(),
+        fields: corvid_types::segment_fields()
+            .into_iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
 /// The sum-type declaration of a `Conflict<Row>` (B09): the reserved
 /// [`corvid_types::CONFLICT_TYPE_ID`] and one variant per
 /// [`corvid_types::ConflictCase`], in order, whose one field, if it has

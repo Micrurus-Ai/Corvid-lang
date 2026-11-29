@@ -133,6 +133,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             }
             Type::Conflict(row, _) => self.sum(&crate::conflict_decl(row), value)?,
             Type::JsonError => self.record(&crate::json_error_decl(), value)?,
+            Type::Segment => self.record(&crate::segment_decl(), value)?,
             // The cursor-pagination envelope `{items, next_cursor, has_more}`.
             Type::Page(item) => {
                 let span = corvid_ast::Span::new(0, 0);

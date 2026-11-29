@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Transcripts that cannot give orders, in public (Native model inference, N4d-4)
+
+The speech-to-text invention ships with its proof: a README row, an invention catalog entry and a proof-matrix row naming the tests behind each claim, and `corvid tour --topic speech-to-text`. The tour compiles without a model folder, as every topic does, so it reads `List<Segment>` and shows the explicit `trusted(segment.text)`; its pitch says how to import a Whisper folder. Native model inference now has N1 to N4 done; N5, opt-in faster backends, remains.
+
+### A transcript's segment in the contract and public JSON (Native model inference, N4d-3)
+
+`Segment` reaches every tier from its one field list, `corvid_types::segment_fields`:
+- **The application contract** lists `Segment` among its types whenever the program uses the built-in (`builtin_segment`, read from the checker's resolved type references, so a program's own `Segment` record is left alone). Its fields are `start: Duration`, `end: Duration` and `text: Tainted<String>`, so the TypeScript, Python, Swift and Kotlin clients and the OpenAPI document describe it as they do any record. Frontend's agreed rendering, one "Machine transcript" label and escaped text, follows from the `Tainted` field.
+- **Taint in the contract** is now read from the resolved type, through `Type::mentions`, rather than from the written type alone, so a `Segment` counts as carrying untrusted text.
+- **Public JSON:** `segment_decl()` sits beside `json_error_decl()`, and the encoder writes a segment as a record, its times as ISO duration text. `segment.to_json()` is `Tainted<String>`. Decoding a `Segment` from JSON is refused: only `transcribe` makes one. The prompt schema is built from the same list.
+
+Simpler alternative considered: writing `Segment` inline in each generator, as `JsonError` is. That is five copies of one shape, and it loses the `Tainted` marking on `text`, which frontend needs. Listing it as a contract type gives one description that every generator already reads.
+
+**Found and fixed, in its own commit:** `Upload<Audio>` accepted MP3, WAV and Ogg, but `transcribe` also decodes FLAC, so a FLAC recording was refused at the upload. The contract's MIME list, which `corvid serve` enforces, now names all four, with a test.
+
+**Proof:** `the_contract_and_public_json_describe_a_segment` in `speech_model_imports.rs`: the contract's `Segment` fields, the TypeScript client and OpenAPI document naming it, and a transcribed segment's JSON with ISO duration times.
+
 ### Transcribing speech in a program (Native model inference, N4d-1 and N4d-2)
 
 `import model "models/whisper-base" as listen` now imports a Whisper folder as a speech model, and `listen.transcribe(audio)` streams its transcript.
