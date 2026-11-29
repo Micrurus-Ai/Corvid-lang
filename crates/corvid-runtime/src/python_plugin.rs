@@ -54,11 +54,28 @@ fn plugin_candidates() -> Vec<PathBuf> {
         if let Some(dir) = exe.parent() {
             found.push(dir.join("..").join("lib").join(plugin_file_name()));
             found.push(dir.join(plugin_file_name()));
-            // A test binary lives in `target/<profile>/deps/`.
-            found.push(dir.join("..").join(plugin_file_name()));
+        }
+        // A test binary of a cargo build: the plugin is in the profile
+        // directory, which a test binary sits below.
+        if let Some(profile) = cargo_profile_dir(&exe) {
+            found.push(profile.join(plugin_file_name()));
         }
     }
     found
+}
+
+/// The cargo profile directory (`target/debug`, `target/release`, or the
+/// profile under `CARGO_TARGET_DIR`) that `exe` was built into: its nearest
+/// ancestor holding both `deps/` and `build/`. A test binary sits in
+/// `deps/`, or, with cargo's newer build-directory layout, in
+/// `build/<package>/<hash>/out/`. An installed `corvid` has no such
+/// ancestor, so this never looks outside a build.
+fn cargo_profile_dir(exe: &std::path::Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .skip(1)
+        .take(6)
+        .find(|dir| dir.join("deps").is_dir() && dir.join("build").is_dir())
+        .map(std::path::Path::to_path_buf)
 }
 
 /// Python 3 shared libraries to try, in order (Linux and macOS).
@@ -280,3 +297,26 @@ pub fn python_status() -> Result<PathBuf, String> {
     Ok(plugin_candidates().into_iter().find(|path| path.is_file()).unwrap_or_default())
 }
 
+
+#[cfg(test)]
+mod cargo_profile_tests {
+    use super::cargo_profile_dir;
+
+    /// Both of cargo's layouts for a test binary find the profile
+    /// directory the plugin is built into, and a plain install finds none.
+    #[test]
+    fn a_test_binary_finds_its_profile_directory_in_either_layout() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("target").join("debug");
+        let old = profile.join("deps");
+        let new = profile.join("build").join("corvid-runtime").join("586e36134c8e862d").join("out");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        assert_eq!(cargo_profile_dir(&old.join("python_plugin-1")), Some(profile.clone()));
+        assert_eq!(cargo_profile_dir(&new.join("python_plugin-1")), Some(profile));
+
+        let install = root.path().join("usr").join("local").join("bin");
+        std::fs::create_dir_all(&install).unwrap();
+        assert_eq!(cargo_profile_dir(&install.join("corvid")), None);
+    }
+}
