@@ -209,7 +209,7 @@ impl Repl {
             let is_blank = line.trim().is_empty();
             source.push_str(&line);
 
-            if source.lines().next().is_some_and(|first| !first.trim_end().ends_with(':')) {
+            if is_single_line_turn(&source) {
                 return Ok(Some(source));
             }
 
@@ -234,11 +234,7 @@ impl Repl {
                     source.push_str(&line);
                     source.push('\n');
 
-                    if source
-                        .lines()
-                        .next()
-                        .is_some_and(|first| !first.trim_end().ends_with(':'))
-                    {
+                    if is_single_line_turn(&source) {
                         return Ok(ReadTurn::Source(source));
                     }
 
@@ -2109,6 +2105,18 @@ fn collect_turn_locals(
     }
 
     result
+}
+
+/// Whether a turn ends with its first line: true for a one-line turn, and
+/// false for a block whose head line ends with `:` (it runs to a blank
+/// line). Leading `@` annotation lines belong to the declaration below
+/// them, so the head is the first line that is not an annotation; until
+/// that line arrives the turn is still open.
+fn is_single_line_turn(source: &str) -> bool {
+    match source.lines().find(|line| !line.trim_start().starts_with('@')) {
+        Some(head) => !head.trim_end().ends_with(':'),
+        None => false,
+    }
 }
 
 fn history_path() -> io::Result<PathBuf> {

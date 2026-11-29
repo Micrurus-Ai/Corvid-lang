@@ -33,3 +33,12 @@ fn the_shared_actions_tour_plays_to_the_end() {
 fn the_compiler_questions_tour_plays_to_the_end() {
     assert_plays_cleanly("compiler-questions");
 }
+
+/// A topic whose agents carry `@` annotations: each annotation line joins
+/// the declaration below it instead of reaching the REPL alone.
+#[test]
+fn tours_with_annotated_agents_play_to_the_end() {
+    for topic in ["dimensional-effects", "provenance-propagation", "cost-budgets", "confidence-gates", "replay-receipts", "replay-quarantine", "adversarial-tests"] {
+        assert_plays_cleanly(topic);
+    }
+}
