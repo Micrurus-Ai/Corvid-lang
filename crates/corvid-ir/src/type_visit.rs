@@ -170,6 +170,11 @@ fn visit_expr(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut Type)) {
             }
         }
         IrExprKind::Lambda { body, .. } => visit_expr(body, visit),
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            visit_expr(iterable, visit);
+            visit_expr(limit, visit);
+            visit_expr(body, visit);
+        }
         IrExprKind::MapLiteral { keys, values } => {
             visit_exprs(keys, visit);
             visit_exprs(values, visit);

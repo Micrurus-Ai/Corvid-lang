@@ -1,6 +1,6 @@
 # Compiler questions for coding AIs (B22, launch track step 6)
 
-**Status:** proposal, 2026-11-28. It adds a CLI command and an MCP server, no shared grammar, so it is built in its turn on the launch track without waiting for frontend review.
+**Status:** built 2026-11-29 (CQ-1 to CQ-4). Proposed 2026-11-28. It adds a CLI command and an MCP server, no shared grammar, so it is built in its turn on the launch track without waiting for frontend review.
 **Owner:** backend and AI (Claude Code, Windows session).
 **Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 6.
 
@@ -56,12 +56,21 @@ It reads the editor service's resolved references (`corvid_lsp::navigation`), wh
 
 Why the editor index and not the agent graph: the graph lists steps an entry point takes (tool, prompt and agent calls), but not a form or button that names an action, and those are the cross-tier callers this question is for.
 
+## CQ-3 design: what a change does
+
+`impact_of_change()` compares the working tree with the last commit in three parts:
+- **What changed:** each declaration's written text, `@` annotations included (`corvid_driver::declaration_text`, shared with the REPL's source import), compared by kind and name in the entry file and every `.cor` file under the project that git lists as changed or new. Each declaration is `changed`, `added` or `removed`.
+- **Who is affected:** `callers_of` for each, in the working tree.
+- **What a client sees:** the contract diff (`corvid_abi::action_changes`) between the last commit's contract and the working tree's. The last commit's imported modules are read from the last commit too, through the module loader's source override.
+
+The contract diff alone, as first planned, was not enough. The change this question is for (an action's input changes, and its callers no longer fit) is the one that stops the working tree compiling, and a program that does not compile has no contract. Comparing declaration text needs only a parse, and `callers_of` resolves names without type-checking, so the first two parts still answer. The third says it was skipped and why. The comparison lives in the driver and reads the base through a function, so it knows nothing of git; the MCP tool supplies `git show HEAD:<path>`.
+
 ## Slices
 
 - [x] CQ-1. `corvid mcp serve` over stdio with `check`, `explain` and `actions`, tested with a recorded MCP session.
 - [x] CQ-2. (With it, the invention-catalog entry, README row and `corvid tour` demo: the cross-tier answer is the invention.) `callers_of` across tiers, from the editor service's index, with a test that finds a screen, a route, an agent and an assistant exposure for one action.
-- [ ] CQ-3. `impact_of_change` from the contract diff, with a test that changes an action's input and lists every affected caller.
-- [ ] CQ-4. `effects_of` with the worst-case cost.
+- [x] CQ-3. `impact_of_change`, built 2026-11-29. [Design below](#cq-3-design-what-a-change-does). Planned at first: from the contract diff, with a test that changes an action's input and lists every affected caller.
+- [x] CQ-4. `effects_of`, built 2026-11-29. It reads the graph `corvid graph` draws (`corvid_driver::agent_graph`), whose cost tree is the one `@budget` checks: the entry's effects and worst-case cost, each approval with the dangerous tool it guards and each dangerous call (walked through branches, loops and called agents), the action's route, permission and assistant offer, and the `@budget` as written. Planned at first: `effects_of` with the worst-case cost.
 
 ## Non-scope
 

@@ -189,6 +189,12 @@ mod gguf {
         // can go either way; `gguf_llama_cpp.rs` checks a short greedy
         // answer agrees exactly. Here the answer is the model's own text.
         assert!(matches!(&answer, corvid_vm::Value::String(text) if !text.is_empty()), "{answer:?}");
+        let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+        let engine = events.iter().find_map(|e| match e {
+            corvid_trace_schema::TraceEvent::LlmResult { engine, .. } => engine.clone(),
+            _ => None,
+        });
+        assert_eq!(engine.as_deref(), Some("llama-cpp"), "the trace names the engine");
         let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
         let replayed = run_ir_with_runtime(&ir, None, vec![], &replay).await.expect("replays");
         assert_eq!(replayed.to_string(), answer.to_string());

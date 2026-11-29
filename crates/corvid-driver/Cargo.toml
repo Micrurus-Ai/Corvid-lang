@@ -47,7 +47,7 @@ tempfile = { workspace = true }
 ureq = "2"
 url = "2"
 semver = "1"
-ed25519-dalek = { version = "2", features = ["std"] }
+ed25519-dalek = "3"
 
 [dev-dependencies]
 # Test fixtures that sign releases write keys as hex.

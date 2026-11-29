@@ -1315,6 +1315,9 @@ fn expr_reaches_approval(
         | Expr::TrustBoundary { inner: target, .. } => {
             expr_reaches_approval(target, bindings, agents, methods, types, visited_agents)
         }
+        Expr::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body]
+            .into_iter()
+            .any(|part| expr_reaches_approval(part, bindings, agents, methods, types, visited_agents)),
         Expr::TryRetry { body, fallback, .. } => {
             expr_reaches_approval(body, bindings, agents, methods, types, visited_agents)
                 || fallback.as_ref().is_some_and(|fallback| {
@@ -1666,6 +1669,11 @@ fn collect_ident_spans_by_name_in_expr(expr: &Expr, name: &str, spans: &mut Vec<
             collect_ident_spans_by_name_in_expr(target, name, spans);
         }
         Expr::Lambda { body, .. } => {
+            collect_ident_spans_by_name_in_expr(body, name, spans);
+        }
+        Expr::ParallelFor { iterable, limit, body, .. } => {
+            collect_ident_spans_by_name_in_expr(iterable, name, spans);
+            collect_ident_spans_by_name_in_expr(limit, name, spans);
             collect_ident_spans_by_name_in_expr(body, name, spans);
         }
         Expr::StructLiteral { fields, spread, .. } => {

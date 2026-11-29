@@ -306,7 +306,7 @@ Spec: [local models](./local-models.md)
 Tour: `corvid tour --topic local-models`
 Roadmap: Native model inference in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [driver tests](../../crates/corvid-driver/tests/model_imports.rs) + [tokenizer driver tests](../../crates/corvid-driver/tests/tokenizer_imports.rs) + [runtime tests](../../crates/corvid-runtime/tests/model_calls.rs) + [tokenizer runtime tests](../../crates/corvid-runtime/tests/tokenizer_calls.rs) + [language model driver tests](../../crates/corvid-driver/tests/language_model_imports.rs) + [GGUF tests](../../crates/corvid-models/tests/gguf_generation.rs) + [model tests](../../crates/corvid-models/tests/onnx_models.rs)
-Non-scope: models with several outputs, models imported by imported modules, native and WebAssembly calls, SentencePiece GGUF tokenizers and typed streams from a local language model are refused by name for now; no model is bundled or downloaded.
+Non-scope: GGUF language models imported by imported modules, native and WebAssembly calls, and model outputs whose names are not Corvid names are refused by name for now; no model is bundled or downloaded.
 
 #### Malformed Output Cannot Happen
 
@@ -359,6 +359,29 @@ Tour: `corvid tour --topic speech-to-text`
 Roadmap: Native model inference in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [speech imports](../../crates/corvid-driver/tests/speech_model_imports.rs) + [transcription](../../crates/corvid-models/tests/whisper_transcription.rs) + [audio decoding](../../crates/corvid-models/tests/whisper_audio.rs) + [Whisper folders](../../crates/corvid-models/tests/whisper_folders.rs)
 Non-scope: translation, word-level timestamps and live microphone input are later steps; decoding is greedy, without Whisper's temperature fallback; native and WebAssembly code refuse it.
+
+#### Fan Out Within a Written Limit
+
+An AI app usually runs one step over a list known only at run time: summarize every uploaded document, score every lead. `Promise.all` and `asyncio.gather` start every call at once, with no limit, no budget and no record of order, so 5,000 items become 5,000 simultaneous model calls. Corvid writes the limit where the work is:
+
+```corvid
+agent score_all(leads: List<String>) -> List<Int>:
+    return parallel for lead in leads, at most 8:
+        score(lead)
+```
+
+- **At most N, always written.** At most eight items run at once. `at most` is required, from 1 to 256, because how hard to hit a provider and how fast to spend is a choice.
+- **Input order.** The results come back as a `List` in the input's order, whatever order they finished in.
+- **One failure rule.** The first failure in input order is the fan-out's. No item starts after it, and running items stop at their next tool call unless they are past a step that cannot be undone.
+- **Budgets checked before running.** Under `@budget`, the worst case is the most items times one item's, checked when the program is checked. So a budgeted agent fans out over a list literal, a bounded `range` or a query ending in `.take(N)`, never over a list of unknown length.
+- **Exact replay.** Each item's calls are recorded in input order, and a replay serves item 3 its own answers.
+
+The body is one expression, so items running at once share no local they could assign; an item's steps go in an agent.
+
+Spec: [dynamic fan-out](../proposals/dynamic-fan-out.md), [grammar](./grammar.md)
+Tour: `corvid tour --topic dynamic-fan-out`
+
+Non-scope: native and WebAssembly builds refuse it by name until native fan-out lands; a fan-out span in the trace and progress events for the UI are the next slices.
 
 #### Replay And Receipts
 
@@ -920,7 +943,9 @@ A coding assistant learning a Python or TypeScript app searches text and guesses
 - `check`: diagnostics with codes and positions;
 - `explain`: what an error code means;
 - `actions`: every action, from the Application Contract;
-- `callers_of`: every use of an action, agent, prompt, tool or function, in every tier and module.
+- `callers_of`: every use of an action, agent, prompt, tool or function, in every tier and module;
+- `effects_of`: what an agent or action can do and cost: its effects, each approval and the dangerous tool it guards, each dangerous call, and its worst-case cost with its `@budget`;
+- `impact_of_change`: what the uncommitted changes do, against the last commit: each declaration changed, added or removed, every use of each, and each action change a client of the published contract would see, breaking ones first.
 
 ```console
 $ corvid mcp serve        # an assistant calls tools/call callers_of {"name": "move_card"}
@@ -930,7 +955,7 @@ call                agent sweep                src/report.cor:6
 assistant_exposure  action move_card           src/main.cor:19
 ```
 
-`callers_of` reads the resolver's bindings, the ones go-to-definition uses, for every module the module graph loads, so a caller in another file is found through its `use` or `alias.name` import. The server never writes a file, runs a program or calls a model.
+`callers_of` reads the resolver's bindings, the ones go-to-definition uses, for every module the module graph loads, so a caller in another file is found through its `use` or `alias.name` import. `impact_of_change` compares each declaration's written text with the last commit's and finds the uses with the same index, so it answers even when the change stops the program compiling. Then the contract diff is skipped, and the answer says why. The server never writes a file, runs a program or calls a model.
 
 Spec: [compiler questions for coding AIs](../proposals/compiler-questions-for-coding-ais.md)
 Tour: `corvid tour --topic compiler-questions`

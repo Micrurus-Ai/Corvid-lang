@@ -47,5 +47,5 @@ pub fn wipe_text(text: &mut String) {
 pub fn wipe_bytes(bytes: &mut Vec<u8>) {
     zeroize::Zeroize::zeroize(bytes);
 }
-pub use signature::{verify_ed25519, verify_ed25519_signature, ED25519_PUBLIC_KEY_BYTES, ED25519_SIGNATURE_BYTES};
+pub use signature::{new_ed25519_signing_key, verify_ed25519, verify_ed25519_signature, ED25519_PUBLIC_KEY_BYTES, ED25519_SIGNATURE_BYTES};
 pub use token::{random_token, MAX_TOKEN_BYTES, MIN_TOKEN_BYTES};

@@ -13,13 +13,16 @@ use corvid_runtime::{AudioInput, TokenizerInput, TokenizerOutput, TranscriptSegm
 use std::sync::Arc;
 
 impl<'ir> Interpreter<'ir> {
-    /// The file opened for the model import named `name`.
-    pub(super) fn opened_model(&self, name: &str, span: Span) -> Result<LoadedModel, InterpError> {
+    /// The file opened for the model import named `name` in the module
+    /// `declared_in` (`None` for the program's own file).
+    pub(super) fn opened_model(&self, name: &str, declared_in: Option<&std::path::Path>, span: Span) -> Result<LoadedModel, InterpError> {
         self.ir
             .imports
             .iter()
             .find_map(|import| match (&import.source, &import.alias) {
-                (corvid_ir::IrImportSource::Model, Some(alias)) if alias == name => import.model.clone(),
+                (corvid_ir::IrImportSource::Model, Some(alias)) if alias == name && import.declared_in.as_deref() == declared_in => {
+                    import.model.clone()
+                }
                 _ => None,
             })
             .ok_or_else(|| {
@@ -35,11 +38,12 @@ impl<'ir> Interpreter<'ir> {
         &self,
         name: &str,
         operation: TokenizerOperation,
+        declared_in: Option<&std::path::Path>,
         args: &[Value],
         span: Span,
     ) -> Result<ExprFlow, InterpError> {
         let dispatch = |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
-        let LoadedModel::Tokenizer(file) = self.opened_model(name, span)? else {
+        let LoadedModel::Tokenizer(file) = self.opened_model(name, declared_in, span)? else {
             return Err(dispatch(format!("`{name}` is a model, not a tokenizer")));
         };
         let input = match (operation, args) {
@@ -63,9 +67,9 @@ impl<'ir> Interpreter<'ir> {
 
     /// `listen.transcribe(audio)`: a stream of `Segment`s, each yielded as
     /// its window is decoded. The audio is an `Upload` or `Bytes`.
-    pub(super) async fn call_transcribe(&self, name: &str, args: &[Value], span: Span) -> Result<ExprFlow, InterpError> {
+    pub(super) async fn call_transcribe(&self, name: &str, declared_in: Option<&std::path::Path>, args: &[Value], span: Span) -> Result<ExprFlow, InterpError> {
         let dispatch = |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
-        let LoadedModel::Speech(file) = self.opened_model(name, span)? else {
+        let LoadedModel::Speech(file) = self.opened_model(name, declared_in, span)? else {
             return Err(dispatch(format!("`{name}` is not a speech model")));
         };
         let audio = match args {
@@ -95,6 +99,21 @@ impl<'ir> Interpreter<'ir> {
         });
         Ok(ExprFlow::Value(Value::Stream(stream)))
     }
+}
+
+/// What a model call returns, as the checker types it
+/// (`corvid_types::checker`'s `model_result_type`): its one output, or a
+/// `name.Outputs` record with a field per output, in the file's order.
+pub(super) fn model_result(name: &str, names: Vec<String>, outputs: Vec<corvid_models::TensorValue>) -> Result<Value, String> {
+    if names.len() != outputs.len() {
+        return Err(format!("the model `{name}` declares {} outputs but returned {}", names.len(), outputs.len()));
+    }
+    let mut outputs = outputs.into_iter().map(|output| Value::Tensor(Arc::new(output)));
+    if names.len() == 1 {
+        return outputs.next().ok_or_else(|| format!("the model `{name}` returned no output"));
+    }
+    let record = format!("{name}.{}", corvid_types::ModelOutputs::NAME);
+    Ok(Value::Struct(crate::value::StructValue::new(corvid_types::MODEL_OUTPUTS_TYPE_ID, record, names.into_iter().zip(outputs))))
 }
 
 /// A transcript segment as the compiler-known `Segment` record, its fields

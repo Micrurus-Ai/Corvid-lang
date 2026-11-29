@@ -205,6 +205,8 @@ mod tests {
                 model_version: None,
                 result: serde_json::json!("refund"),
             chunk_boundaries: None,
+            engine: None,
+            device: None,
             });
         }
         events.push(TraceEvent::RunCompleted {

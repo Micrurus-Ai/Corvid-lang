@@ -95,7 +95,7 @@ jobs:
         run: |
           ulimit -c unlimited
           set +e
-          cargo test --locked --workspace --lib --tests --no-fail-fast 2>&1
+          bash .github/scripts/annotate-test-failures.sh "cargo test --workspace" cargo test --locked --workspace --lib --tests --no-fail-fast
           EXIT=$?
           if [ $EXIT -ne 0 ]; then
             echo ""
@@ -146,7 +146,21 @@ jobs:
                   -ex "disassemble \$pc, +32" \
                   "${EXEC_PATH:-target/debug/corvid}" "$core" 2>&1 | head -400 || true
               echo ""
+              # A job log needs a signed-in account to read, while an
+              # annotation is public, so the crashing frames also go into
+              # one: whoever reads the run sees where it crashed.
+              FRAMES=$(gdb --batch -ex "set pagination off" -ex "bt 24" \
+                  "${EXEC_PATH:-target/debug/corvid}" "$core" 2>/dev/null \
+                | grep -E '^#' | cut -c1-180 | head -24)
+              printf '::error title=Crash: %s::%s\n' "$(basename "$core" | tr ':' '_')" \
+                "$(printf '%s\n' "$FRAMES" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')"
             done
+            # Whether the Python plugin the tests load is where they look.
+            printf '::notice title=Python plugin::%s\n' \
+              "$(ls -la target/debug/libcorvid_python.so target/debug/deps/libcorvid_python*.so 2>&1 | tr '\n' ' ')"
+            # Which Python the run loaded, for a crash inside it.
+            printf '::notice title=Python::%s\n' \
+              "$(python3 -c 'import sys,sysconfig as s;print(sys.executable, sys.version.split()[0], s.get_config_var("LIBDIR"), s.get_config_var("LDLIBRARY"))' 2>&1 | head -1)"
             if [ "$CORE_FOUND" -eq 0 ]; then
               echo "[no core files generated]"
               echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null)"
@@ -157,6 +171,19 @@ jobs:
             echo "================================================================================"
           fi
           exit $EXIT
+
+      # A core is named after the crashing thread (`%e`), and a test
+      # thread's name holds `::` (`runtime::python...`), which an artifact
+      # path refuses, so the upload failed and no core was kept.
+      - name: Name coredumps so they can be uploaded
+        if: failure()
+        run: |
+          for core in /tmp/cores/*; do
+            [ -e "$core" ] || continue
+            safe=$(dirname "$core")/$(basename "$core" | tr ':"<>|*?' '_______')
+            [ "$core" = "$safe" ] || sudo mv "$core" "$safe"
+          done
+          sudo chmod -R a+r /tmp/cores 2>/dev/null || true
 
       - name: Upload workspace-test coredumps on failure
         if: failure()
@@ -236,8 +263,13 @@ jobs:
       - name: cargo test -p corvid-driver --features local-models (model, tokenizer, language and speech model imports)
         run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports --test output_constraints --test speech_model_imports --test model_backends
 
+      # The Python tests load the `corvid_python` plugin beside the test
+      # binary, so it is built first.
+      - name: Build the Python plugin
+        run: cargo build --locked -p corvid-python
+
       - name: cargo test -p corvid-runtime --features python (Python on demand)
-        run: cargo test --locked -p corvid-runtime --features python --test python_plugin
+        run: bash .github/scripts/annotate-test-failures.sh "Python plugin tests" cargo test --locked -p corvid-runtime --features python --test python_plugin
 
       # The same crate without the backend refuses a model by name.
       - name: cargo test -p corvid-models (no backend)

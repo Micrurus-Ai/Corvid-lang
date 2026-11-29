@@ -29,6 +29,7 @@ pub mod type_receiver;
 pub mod types;
 
 pub use checker::{
+    FAN_OUT_MAX_LIMIT,
     approve_label_for, effect_registry_for, effect_registry_from, typecheck_with_models,
     typecheck, typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_modules,
     Checked, ImportedCallKind, ImportedCallTarget, LocalPrompt,
@@ -57,12 +58,12 @@ pub use repl::type_source;
 pub use builtin_methods::{
     builtin_method, builtin_type_method, builtin_type_receiver, decimal_rounding_mode, duration_reading_unit, is_hmac_key_type, json_error_fields, number_literal_text, refine_builtin_method_kind, regex_match_fields, segment_fields, type_method,
     BuiltinMethodKind, BuiltinMethodSig, JSON_ERROR_TYPE_ID, REGEX_MATCH_TYPE_ID, RESPONSE_FIELDS,
-    RESPONSE_RECORD_IDS, RESPONSE_TYPE_ID, SEGMENT_TYPE_ID,
+    RESPONSE_RECORD_IDS, RESPONSE_TYPE_ID, SEGMENT_TYPE_ID, MODEL_OUTPUTS_TYPE_ID,
 };
 pub use table_ops::{table_call_target, table_decl, table_method_target, TableOp};
 pub use type_receiver::{type_receiver, TypeReceiver};
 pub use builtin_methods::{CONFLICT_TYPE_ID, UNRESOLVED_DEF_ID};
-pub use types::{ConflictCase, ConflictCases, ImportedStructType, Type};
+pub use types::{ConflictCase, ConflictCases, ImportedStructType, ModelOutputs, Type};
 pub use duration_literal::duration_literal_value;
 
 #[cfg(test)]

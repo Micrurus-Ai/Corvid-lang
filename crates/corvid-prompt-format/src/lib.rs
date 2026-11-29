@@ -206,6 +206,19 @@ fn schema_for_inner(
                 })
                 .collect(),
         ),
+        // A model's outputs: an object with a field per output, each in a
+        // tensor's form.
+        Type::ModelOutputs(outputs) => schema::record(
+            outputs
+                .fields
+                .iter()
+                .map(|(name, ty)| schema::RecordField {
+                    name: name.clone(),
+                    schema: schema_for_inner(ty, types_by_id, visiting),
+                    optional: false,
+                })
+                .collect(),
+        ),
         // A model never produces or receives a secret: the checker
         // refuses a `Secret` in a prompt's parameters and return type.
         // Should one reach a schema anyway, nothing validates against it.

@@ -39,7 +39,7 @@ pub use loaded::LoadedModel;
 pub use model_file::{ExecutionProvider, ModelBackend, ModelFile};
 #[cfg(feature = "onnxruntime")]
 pub use onnx_runtime::load_onnx_runtime;
-pub use signature::{tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
+pub use signature::{tensor_fits, tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
 pub use tensor::{TensorData, TensorValue};
 pub use tokenizer::{TokenizerFile, TokenizerOperation};
 pub use whisper::{SpeechModelInfo, WhisperModel};

@@ -191,6 +191,10 @@ pub struct LlmResponse {
     /// the recorded boundaries back so the VM re-chunks
     /// identically.
     pub chunk_boundaries: Option<Vec<u64>>,
+    /// For a local model, the engine and device that generated the
+    /// answer, which the trace records.
+    pub engine: Option<String>,
+    pub device: Option<String>,
 }
 
 impl LlmResponse {
@@ -201,6 +205,8 @@ impl LlmResponse {
             confidence: None,
             calibration: None,
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         }
     }
 
@@ -215,6 +221,8 @@ impl LlmResponse {
             confidence: Some(confidence.clamp(0.0, 1.0)),
             calibration: None,
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         }
     }
 
@@ -229,6 +237,8 @@ impl LlmResponse {
             confidence: None,
             calibration: Some(CalibrationObservation { actual_correct }),
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         }
     }
 }

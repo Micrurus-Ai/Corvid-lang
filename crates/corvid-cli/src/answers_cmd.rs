@@ -112,6 +112,8 @@ mod tests {
             model_version: None,
             result: value,
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         }
     }
 

@@ -147,6 +147,14 @@ pub enum TraceEvent {
         /// pre-46d traces.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chunk_boundaries: Option<Vec<u64>>,
+        /// For a local model, the engine that generated the answer
+        /// (`candle`, `llama-cpp`) and the device it ran on (`cpu`,
+        /// `metal`): two engines or devices can round differently, so a
+        /// reader comparing runs can tell that from a changed model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        engine: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
     },
     /// Metadata for a cacheable prompt call. A cache hit is still recorded
     /// as a normal `LlmCall` / `LlmResult` pair so replay consumes the same

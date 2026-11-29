@@ -122,7 +122,8 @@ impl ReplResolveSession {
     }
 }
 
-fn decl_kind_name(decl: &Decl) -> String {
+/// The keyword a declaration is written with: `agent`, `type`, `tool`.
+pub fn decl_kind_name(decl: &Decl) -> String {
     match decl {
         Decl::Import(_) => "import".into(),
         Decl::Type(_) => "type".into(),

@@ -70,6 +70,18 @@ impl<'a> Metadata<'a> {
             .collect()
     }
 
+    pub(super) fn floats(&self, key: &str) -> Result<Vec<f32>, String> {
+        let items = self.get(key)?.to_vec().map_err(|_| format!("its `{key}` is not a list"))?;
+        items
+            .iter()
+            .map(|item| match item {
+                Value::F32(n) => Ok(*n),
+                Value::F64(n) => Ok(*n as f32),
+                _ => Err(format!("its `{key}` holds an item that is not a number")),
+            })
+            .collect()
+    }
+
     pub(super) fn optional_counts(&self, key: &str) -> Result<Option<Vec<u64>>, String> {
         let Some(value) = self.values.get(key) else { return Ok(None) };
         let items = value.to_vec().map_err(|_| format!("its `{key}` is not a list"))?;

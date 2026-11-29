@@ -190,6 +190,12 @@ pub enum TypeErrorKind {
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
 
+    /// A fan-out's `at most` limit is not an `Int` from 1 to 256 (B46).
+    FanOutLimit { problem: String },
+
+    /// A fan-out runs over something that is not a `List` (B46).
+    FanOutList { got: String },
+
     /// `Weak::new(value)` only accepts heap-backed strong values.
     InvalidWeakNewTarget { got: String },
 
@@ -782,6 +788,8 @@ impl TypeErrorKind {
             Self::ModelNotCallable { .. } => "E0243",
             Self::LocalModelPrompt { .. } => "E0244",
             Self::ConfigUnreadable { .. } => "E0245",
+            Self::FanOutLimit { .. } => "E0246",
+            Self::FanOutList { .. } => "E0247",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
@@ -1038,6 +1046,12 @@ impl TypeErrorKind {
             }
             Self::ConfigUnreadable { path, message } => {
                 format!("the project's `{path}` cannot be read, so none of its settings would apply: {message}")
+            }
+            Self::FanOutLimit { problem } => {
+                format!("the `at most` limit of a `parallel for` {problem}")
+            }
+            Self::FanOutList { got } => {
+                format!("`parallel for` runs over a `List`, and this is a `{got}`")
             }
             Self::TensorElementUnknown { got } => {
                 format!("`{got}` is not a tensor element type; a tensor holds `Float32`, `Float64`, `Int64`, `Int32` or `Bool`")
@@ -1625,6 +1639,12 @@ impl TypeErrorKind {
             Self::ModelNotCallable { .. } => None,
             Self::LocalModelPrompt { .. } => Some(
                 "route the prompt to a model that fits it, or change the prompt; `corvid check` shows the model's context length".into(),
+            ),
+            Self::FanOutLimit { .. } => Some(
+                "write how many items may run at once, from 1 to 256, such as `at most 8`; it is a cost and load choice, so there is no default".into(),
+            ),
+            Self::FanOutList { .. } => Some(
+                "give the fan-out a `List`, one item for each run of its body".into(),
             ),
             Self::ConfigUnreadable { .. } => Some(
                 "fix the line the message names; `corvid.toml` is TOML, and an unknown key in a table Corvid reads is refused".into(),

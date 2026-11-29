@@ -137,6 +137,11 @@ impl<'a> Checker<'a> {
             Expr::Lambda { body, .. } => {
                 self.walk_grounded_pure_expr(agent, body);
             }
+            Expr::ParallelFor { iterable, limit, body, .. } => {
+                self.walk_grounded_pure_expr(agent, iterable);
+                self.walk_grounded_pure_expr(agent, limit);
+                self.walk_grounded_pure_expr(agent, body);
+            }
             Expr::StructLiteral { fields, spread, .. } => {
                 for f in fields {
                     if let Some(v) = &f.value {

@@ -418,13 +418,23 @@ pub fn run_openapi(file: Option<&Path>, out: Option<&str>) -> Result<u8> {
     Ok(0)
 }
 
+/// A contract no SDK can be written for yet: say which types, write
+/// nothing, and fail.
+fn refused(refusal: &corvid_abi::sdk_gen::SdkRefusal) -> u8 {
+    eprintln!("error: {refusal}");
+    1
+}
+
 /// Slice 51l — generate the TypeScript client (`types.ts` + `api.ts`)
 /// into `out_dir`. The generated code delegates to `@corvid/client`.
 pub fn run_ts_client(file: Option<&Path>, out_dir: &Path) -> Result<u8> {
     let Some(contract) = build_contract(file)? else {
         return Ok(1);
     };
-    let files = corvid_abi::ts_client::emit_ts_client(&contract);
+    let files = match corvid_abi::ts_client::emit_ts_client(&contract) {
+        Ok(files) => files,
+        Err(refusal) => return Ok(refused(&refusal)),
+    };
     std::fs::create_dir_all(out_dir)
         .with_context(|| format!("creating output directory `{}`", out_dir.display()))?;
     for gf in &files {
@@ -458,7 +468,10 @@ pub fn run_generate_sdk(
     let Some(contract) = build_contract(file)? else {
         return Ok(1);
     };
-    let mut files = corvid_abi::sdk_gen::emit_sdk(&contract, lang);
+    let mut files = match corvid_abi::sdk_gen::emit_sdk(&contract, lang) {
+        Ok(files) => files,
+        Err(refusal) => return Ok(refused(&refusal)),
+    };
 
     if lang == SdkLanguage::TypeScript && framework == Some("react") {
         files.push(corvid_abi::ts_client::GeneratedFile {
@@ -523,7 +536,10 @@ pub fn run_generate_frontend(file: Option<&Path>, framework: &str, out_dir: &Pat
     let Some(contract) = build_contract(file)? else {
         return Ok(1);
     };
-    let files = corvid_abi::frontend_gen::emit_react_frontend(&contract);
+    let files = match corvid_abi::frontend_gen::emit_react_frontend(&contract) {
+        Ok(files) => files,
+        Err(refusal) => return Ok(refused(&refusal)),
+    };
     for gf in &files {
         let path = out_dir.join(&gf.filename);
         if let Some(parent) = path.parent() {

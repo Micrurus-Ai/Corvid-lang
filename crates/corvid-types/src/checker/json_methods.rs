@@ -241,6 +241,14 @@ impl<'a> Checker<'a> {
                     "decode the fields into a record you declare",
                 )),
             },
+            // A model's outputs cross JSON as an object with a field per
+            // output, each in a tensor's form.
+            Type::ModelOutputs(outputs) => {
+                for (_, field) in &outputs.fields {
+                    self.json_form(field, direction, seen)?;
+                }
+                Ok(false)
+            }
             Type::RegexMatch => Err(NoForm::new(
                 "a `RegexMatch` describes a position in one text and has no JSON form",
                 "copy the fields you need into a record you declare",

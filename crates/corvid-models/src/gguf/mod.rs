@@ -89,6 +89,16 @@ pub enum GgufEngine {
     LlamaCpp,
 }
 
+impl GgufEngine {
+    /// The name `corvid.toml` and a trace use for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            GgufEngine::Candle => "candle",
+            GgufEngine::LlamaCpp => "llama-cpp",
+        }
+    }
+}
+
 impl GgufFile {
     /// The model, its forward pass run by llama.cpp. A corvid built
     /// without the `llama-cpp` feature refuses it by name, and never runs

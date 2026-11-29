@@ -61,7 +61,7 @@ fn models(language: SdkLanguage) -> String {
         &registry,
         &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
     );
-    emit_sdk(&contract, language).remove(0).contents
+    emit_sdk(&contract, language).unwrap().remove(0).contents
 }
 
 /// A tool from its environment variable, else `name` if it runs.

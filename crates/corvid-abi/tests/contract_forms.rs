@@ -56,15 +56,15 @@ fn openapi_publishes_the_shared_schema_for_each_type() {
 #[test]
 fn the_typescript_client_and_sdks_hold_the_exact_text_as_strings() {
     let contract = contract();
-    let ts: String = emit_ts_client(&contract).into_iter().map(|f| f.contents).collect();
+    let ts: String = emit_ts_client(&contract).unwrap().into_iter().map(|f| f.contents).collect();
     assert!(ts.contains("total: string"), "{ts}");
     assert!(ts.contains("due: string"), "{ts}");
     assert!(ts.contains("digest: string"), "{ts}");
-    let swift = emit_sdk(&contract, SdkLanguage::Swift).remove(0).contents;
+    let swift = emit_sdk(&contract, SdkLanguage::Swift).unwrap().remove(0).contents;
     assert!(swift.contains("total: String"), "{swift}");
-    let kotlin = emit_sdk(&contract, SdkLanguage::Kotlin).remove(0).contents;
+    let kotlin = emit_sdk(&contract, SdkLanguage::Kotlin).unwrap().remove(0).contents;
     assert!(kotlin.contains("total: String"), "{kotlin}");
-    let python = emit_sdk(&contract, SdkLanguage::Python).remove(0).contents;
+    let python = emit_sdk(&contract, SdkLanguage::Python).unwrap().remove(0).contents;
     assert!(python.contains("total: str"), "{python}");
     assert!(python.contains("digest: str"), "{python}");
 }
@@ -79,7 +79,7 @@ fn the_python_sdk_round_trips_the_exact_text() {
         return;
     };
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("models.py"), emit_sdk(&contract(), SdkLanguage::Python).remove(0).contents).unwrap();
+    std::fs::write(dir.path().join("models.py"), emit_sdk(&contract(), SdkLanguage::Python).unwrap().remove(0).contents).unwrap();
     std::fs::write(
         dir.path().join("check.py"),
         r#"

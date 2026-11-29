@@ -232,6 +232,11 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Lambda { body, .. } => self.walk_fn_purity_expr(fn_name, body),
+            Expr::ParallelFor { iterable, limit, body, .. } => {
+                self.walk_fn_purity_expr(fn_name, iterable);
+                self.walk_fn_purity_expr(fn_name, limit);
+                self.walk_fn_purity_expr(fn_name, body);
+            }
             Expr::TryPropagate { inner, .. } => self.walk_fn_purity_expr(fn_name, inner),
             Expr::TrustBoundary { inner: body, .. } => self.walk_fn_purity_expr(fn_name, body),
             Expr::TryRetry { body, fallback, .. } => {

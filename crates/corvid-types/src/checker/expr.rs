@@ -166,6 +166,9 @@ impl<'a> Checker<'a> {
             Expr::Lambda { params, body, span } => {
                 self.check_lambda(params, body, *span, expected)
             }
+            Expr::ParallelFor { var, iterable, limit, body, .. } => {
+                self.check_parallel_for(var, iterable, limit, body, expected)
+            }
             Expr::StructLiteral {
                 name,
                 fields,
@@ -587,6 +590,16 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            Type::ModelOutputs(outputs) => match outputs.fields.iter().find(|(name, _)| name == &field.name) {
+                Some((_, ty)) => ty.clone(),
+                None => {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::UnknownField { struct_name: outputs.type_name(), field: field.name.clone() },
+                        span,
+                    ));
+                    Type::Unknown
+                }
+            },
             Type::RouteParams(fields) => {
                 if let Some((_, ty)) = fields.iter().find(|(name, _)| name == &field.name) {
                     ty.clone()

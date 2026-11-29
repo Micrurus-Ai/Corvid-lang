@@ -850,6 +850,11 @@ pub fn segment_fields() -> [(&'static str, Type); 3] {
 /// [`JSON_ERROR_TYPE_ID`], just below the `Response` record band.
 pub const SEGMENT_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 4);
 
+/// The type id runtime `model.Outputs` records carry (Native model
+/// inference N6), one for every model's: the checker keeps each model's
+/// outputs a type of its own, and the record's name says whose it is.
+pub const MODEL_OUTPUTS_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5);
+
 /// The type id runtime `RegexMatch` records carry, reserved like
 /// [`JSON_ERROR_TYPE_ID`].
 pub const REGEX_MATCH_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 1);
@@ -898,19 +903,20 @@ pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::
 /// compiler-known record takes the next free id below these and joins
 /// this list; the test beside it fails if two share an id, which would
 /// make the interpreter mistake one record for the other.
-pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 5] = [
+pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 6] = [
     ("JsonError", JSON_ERROR_TYPE_ID),
     ("RegexMatch", REGEX_MATCH_TYPE_ID),
     ("Response", RESPONSE_TYPE_ID),
     ("Conflict", CONFLICT_TYPE_ID),
     ("Segment", SEGMENT_TYPE_ID),
+    ("model.Outputs", MODEL_OUTPUTS_TYPE_ID),
 ];
 
 /// The ids native code gives the record it holds a `Response<Body>`
 /// as, one per distinct body type (native dispatch N4). The band sits
 /// below the reserved ids above and far above any id the resolver
 /// assigns, which counts up from zero.
-pub const RESPONSE_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 4 - 65_536)..(u32::MAX - 4);
+pub const RESPONSE_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 5 - 65_536)..(u32::MAX - 5);
 
 #[cfg(test)]
 mod reserved_type_id_tests {

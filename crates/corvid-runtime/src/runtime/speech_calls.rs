@@ -14,6 +14,7 @@
 //! diverges.
 
 use super::Runtime;
+use crate::replay::ReplayedModelCall;
 use crate::errors::RuntimeError;
 use crate::tracing::{now_ms, Tracer};
 use corvid_models::WhisperModel;
@@ -75,8 +76,16 @@ impl Runtime {
             });
         }
         if let Some(replay) = self.replay_source()? {
-            let recorded = replay.replay_model_stream(&label, &identity.sha256, &inputs)?;
-            return replayed(&label, recorded);
+            match replay.replay_model_stream(&label, &identity.sha256, &inputs)? {
+                ReplayedModelCall::Served(recorded) => return replayed(&label, recorded),
+                // Differential replay transcribes again; when the stream
+                // ends its segments are compared with the recording's.
+                ReplayedModelCall::CompareLive { step, recorded } => {
+                    let mut recording = Recording::new(self.tracer.clone(), label.clone());
+                    recording.compare = Some((self.clone(), step, recorded));
+                    return Ok(live(label, file, audio, recording));
+                }
+            }
         }
         let recording = Recording::new(self.tracer.clone(), label.clone());
         Ok(live(label, file, audio, recording))
@@ -178,6 +187,9 @@ fn transcribe_on_this_thread(
 /// the program drops it, as `cancelled`.
 struct Recording {
     tracer: Tracer,
+    /// In differential replay: the runtime, the step and the recorded
+    /// result to compare the live one with when the stream ends.
+    compare: Option<(Runtime, usize, Vec<serde_json::Value>)>,
     label: String,
     segments: Vec<serde_json::Value>,
     started: std::time::Instant,
@@ -186,7 +198,7 @@ struct Recording {
 
 impl Recording {
     fn new(tracer: Tracer, label: String) -> Self {
-        Self { tracer, label, segments: Vec::new(), started: std::time::Instant::now(), finished: false }
+        Self { tracer, compare: None, label, segments: Vec::new(), started: std::time::Instant::now(), finished: false }
     }
 
     fn finish(&mut self, end: &str, error: Option<String>) {
@@ -194,12 +206,17 @@ impl Recording {
             return;
         }
         self.finished = true;
-        if !self.tracer.is_enabled() {
-            return;
-        }
         let mut result = serde_json::json!({ "segments": std::mem::take(&mut self.segments), "end": end });
         if let Some(error) = error {
             result["error"] = serde_json::json!(error);
+        }
+        if let Some((runtime, step, recorded)) = self.compare.take() {
+            if let Ok(Some(replay)) = runtime.replay_source() {
+                replay.compare_model_outputs(step, &self.label, recorded, vec![result.clone()]);
+            }
+        }
+        if !self.tracer.is_enabled() {
+            return;
         }
         self.tracer.emit(TraceEvent::ModelResult {
             ts_ms: now_ms(),

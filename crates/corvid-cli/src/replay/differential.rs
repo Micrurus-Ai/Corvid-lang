@@ -63,6 +63,7 @@ fn render_differential_report(outcome: &ReplayOutcome, model_id: &str) -> Result
 
     let llm_count = report.llm_divergences.len();
     let sub_count = report.substitution_divergences.len();
+    let model_count = report.model_divergences.len();
     let completion_diverged = report.run_completion_divergence.is_some();
 
     eprintln!(
@@ -70,6 +71,7 @@ fn render_differential_report(outcome: &ReplayOutcome, model_id: &str) -> Result
         outcome.agent_name
     );
     eprintln!("  LLM divergences (live `{model_id}` vs. recorded): {llm_count}");
+    eprintln!("  local model divergences (run again vs. recorded): {model_count}");
     eprintln!("  substitution divergences (shape mismatches): {sub_count}");
     eprintln!(
         "  completion divergence (final result / error): {}",
@@ -81,6 +83,19 @@ fn render_differential_report(outcome: &ReplayOutcome, model_id: &str) -> Result
         eprintln!("LLM divergences:");
         for div in &report.llm_divergences {
             render_llm_divergence(div);
+        }
+        eprintln!();
+    }
+    if model_count > 0 {
+        eprintln!("Local model divergences:");
+        for div in &report.model_divergences {
+            eprintln!(
+                "  step {} — model `{}`: recorded `{}` vs. live `{}`",
+                div.step,
+                div.model,
+                truncate_json(&serde_json::Value::Array(div.recorded.clone()), 60),
+                truncate_json(&serde_json::Value::Array(div.live.clone()), 60),
+            );
         }
         eprintln!();
     }
@@ -102,7 +117,7 @@ fn render_differential_report(outcome: &ReplayOutcome, model_id: &str) -> Result
         eprintln!("      divergences above (if any) were observed before the error surfaced.");
     }
 
-    if llm_count == 0 && sub_count == 0 && !completion_diverged {
+    if llm_count == 0 && sub_count == 0 && model_count == 0 && !completion_diverged {
         eprintln!(
             "no divergences — `{model_id}` reproduced every recorded LLM result, every \
              substituted call, and the final completion."

@@ -85,6 +85,11 @@ pub fn walk_expr<'a>(expr: &'a Expr, on_expr: &mut dyn FnMut(&'a Expr)) {
                 walk_expr(item, on_expr);
             }
         }
+        Expr::ParallelFor { iterable, limit, body, .. } => {
+            walk_expr(iterable, on_expr);
+            walk_expr(limit, on_expr);
+            walk_expr(body, on_expr);
+        }
         Expr::Match { scrutinee, arms, .. } => {
             walk_expr(scrutinee, on_expr);
             for arm in arms {

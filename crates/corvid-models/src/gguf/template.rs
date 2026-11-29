@@ -9,6 +9,7 @@ use minijinja::{context, Environment, Error, ErrorKind};
 pub(super) struct ChatTemplate {
     environment: Environment<'static>,
     bos_token: String,
+    eos_token: String,
 }
 
 const NAME: &str = "chat_template";
@@ -27,7 +28,11 @@ impl ChatTemplate {
         environment
             .add_template_owned(NAME, source.to_string())
             .map_err(|error| format!("its chat template cannot be read: {error}"))?;
-        let template = ChatTemplate { environment, bos_token: vocab.bos_text().unwrap_or_default().to_string() };
+        let template = ChatTemplate {
+            environment,
+            bos_token: vocab.named_bos_text().unwrap_or_default().to_string(),
+            eos_token: vocab.named_eos_text().unwrap_or_default().to_string(),
+        };
         template.render_user("ping").map_err(|error| format!("its chat template cannot be used: {error}"))?;
         Ok(template)
     }
@@ -46,6 +51,7 @@ impl ChatTemplate {
                 messages => messages,
                 add_generation_prompt => true,
                 bos_token => self.bos_token.as_str(),
+                eos_token => self.eos_token.as_str(),
             })
             .map_err(|error| error.to_string())
     }

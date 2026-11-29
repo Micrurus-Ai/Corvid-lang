@@ -23,6 +23,8 @@ mod prompt;
 mod replay;
 #[path = "interp/run_validate.rs"]
 mod run_validate;
+#[path = "interp/parallel_arms.rs"]
+mod parallel_arms;
 #[path = "interp/stmt.rs"]
 mod stmt;
 #[path = "interp/stream_ops.rs"]
@@ -1230,6 +1232,78 @@ impl<'ir> Interpreter<'ir> {
                     entries,
                 ))))
             },
+            // Dynamic fan-out (B46): the body for every item, at most
+            // `limit` at a time, through the runner `parallel:` uses; the
+            // results in the input's order.
+            IrExprKind::ParallelFor { var_local, var_name, iterable, limit, body } => {
+                let items = match self.eval_expr(iterable).await?.into_value() {
+                    Ok(Value::List(list)) => list.iter_cloned(),
+                    Ok(other) => {
+                        return Err(InterpError::new(
+                            InterpErrorKind::TypeMismatch { expected: "List".into(), got: other.type_name() },
+                            iterable.span,
+                        ))
+                    }
+                    Err(v) => return Ok(ExprFlow::Propagate(v)),
+                };
+                let at_most = match self.eval_expr(limit).await?.into_value() {
+                    Ok(Value::Int(n)) if (1..=corvid_types::FAN_OUT_MAX_LIMIT).contains(&n) => n as usize,
+                    Ok(Value::Int(n)) => return Err(InterpError::new(InterpErrorKind::FanOutLimit { limit: n }, limit.span)),
+                    Ok(other) => {
+                        return Err(InterpError::new(
+                            InterpErrorKind::TypeMismatch { expected: "Int".into(), got: other.type_name() },
+                            limit.span,
+                        ))
+                    }
+                    Err(v) => return Ok(ExprFlow::Propagate(v)),
+                };
+                // Under a budget, the whole fan-out's worst case must fit
+                // what is left before any item starts. The checker already
+                // holds a budgeted agent to its fan-out's most items; this is
+                // the run-time half, as `charge_cost` is for spending, so no
+                // item starts that the money left could not finish.
+                if let Some(budget) = self.cost_budget {
+                    let per_item = crate::parallel_profile::arm_effect_profile(self.ir, body).cost;
+                    let remaining = budget - self.cost_used;
+                    if per_item * items.len() as f64 > remaining + 1e-12 {
+                        return Err(InterpError::new(
+                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item, remaining },
+                            expr.span,
+                        ));
+                    }
+                }
+                let arms = items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let mut env = self.env.clone();
+                        env.bind(*var_local, item);
+                        parallel_arms::Arm { name: format!("{var_name}[{i}]"), expr: body, env }
+                    })
+                    .collect();
+                let outcomes = self.run_arms(arms, Some(at_most), expr.span).await?;
+                // The first real failure, in input order, is the fan-out's; a
+                // cancelled item is the scheduler's sentinel, never the result.
+                let mut values = Vec::with_capacity(outcomes.len());
+                let mut failure = None;
+                for outcome in outcomes {
+                    match outcome {
+                        Ok(flow) => match flow.into_value() {
+                            Ok(v) => values.push(v),
+                            Err(v) => return Ok(ExprFlow::Propagate(v)),
+                        },
+                        Err(e) if matches!(e.kind, InterpErrorKind::ParallelArmCancelled) => {}
+                        Err(e) => {
+                            failure.get_or_insert(e);
+                        }
+                    }
+                }
+                if let Some(e) = failure {
+                    return Err(e);
+                }
+                Ok(ExprFlow::Value(Value::List(ListValue::new(values))))
+            },
+
             IrExprKind::List { items } => {
                 let mut out = Vec::with_capacity(items.len());
                 for it in items {
@@ -2220,8 +2294,8 @@ impl<'ir> Interpreter<'ir> {
             // A local model file (B51): its inputs are tensors, it runs and
             // is traced through the runtime, and a replay is served its
             // recorded outputs without the model.
-            IrCallKind::Model { name } => {
-                let corvid_models::LoadedModel::Tensors(file) = self.opened_model(name, span)? else {
+            IrCallKind::Model { name, declared_in } => {
+                let corvid_models::LoadedModel::Tensors(file) = self.opened_model(name, declared_in.as_deref(), span)? else {
                     return Err(InterpError::new(
                         InterpErrorKind::DispatchFailed(format!("`{name}` is a tokenizer, not a model")),
                         span,
@@ -2242,23 +2316,20 @@ impl<'ir> Interpreter<'ir> {
                         }
                     }
                 }
+                let names: Vec<String> = file.signature().outputs.iter().map(|output| output.name.clone()).collect();
                 let outputs = self
                     .runtime
                     .call_model(name, file, inputs)
                     .await
                     .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-                let output = outputs.into_iter().next().ok_or_else(|| {
-                    InterpError::new(
-                        InterpErrorKind::DispatchFailed(format!("the model `{name}` returned no output")),
-                        span,
-                    )
-                })?;
-                Ok(ExprFlow::Value(Value::Tensor(std::sync::Arc::new(output))))
+                Ok(ExprFlow::Value(model_files::model_result(name, names, outputs).map_err(|message| {
+                    InterpError::new(InterpErrorKind::DispatchFailed(message), span)
+                })?))
             }
-            IrCallKind::Tokenizer { name, operation } => {
-                self.call_tokenizer(name, *operation, &arg_values, span).await
+            IrCallKind::Tokenizer { name, operation, declared_in } => {
+                self.call_tokenizer(name, *operation, declared_in.as_deref(), &arg_values, span).await
             }
-            IrCallKind::Transcribe { name } => self.call_transcribe(name, &arg_values, span).await,
+            IrCallKind::Transcribe { name, declared_in } => self.call_transcribe(name, declared_in.as_deref(), &arg_values, span).await,
             IrCallKind::Agent { def_id } => {
                 let agent = self.agents_by_id.get(def_id).copied().ok_or_else(|| {
                     InterpError::new(

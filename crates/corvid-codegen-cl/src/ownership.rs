@@ -318,6 +318,7 @@ fn expr_consumes_target(
         // A lambda CAPTURES the visible environment by value at
         // creation, so a body mention counts as a consume of the
         // captured handle.
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body].into_iter().any(|part| expr_consumes_target(part, target, sigs)),
         IrExprKind::Lambda { body, .. } => expr_consumes_target(body, target, sigs),
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields
@@ -425,6 +426,7 @@ fn expr_references(expr: &IrExpr, target: LocalId) -> bool {
             .iter()
             .chain(values)
             .any(|e| expr_references(e, target)),
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body].into_iter().any(|part| expr_references(part, target)),
         IrExprKind::Lambda { body, .. } => expr_references(body, target),
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields.iter().any(|(_, v)| expr_references(v, target))

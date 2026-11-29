@@ -83,8 +83,10 @@ fn a_prompt_is_one_user_message_in_the_files_chat_template() {
 fn what_corvid_does_not_know_exactly_is_refused_by_name() {
     let reason = refusal(TinyGguf { architecture: "falcon".into(), ..TinyGguf::default() });
     assert!(reason.contains("`falcon`") && reason.contains("`llama`, `qwen2`, `qwen3`"), "{reason}");
-    let reason = refusal(TinyGguf { tokenizer_model: "llama".into(), ..TinyGguf::default() });
-    assert!(reason.contains("its tokenizer is `llama`") && reason.contains("`gpt2`"), "{reason}");
+    let reason = refusal(TinyGguf { tokenizer_model: "bert".into(), ..TinyGguf::default() });
+    assert!(reason.contains("its tokenizer is `bert`") && reason.contains("`gpt2`") && reason.contains("`llama`"), "{reason}");
+    let reason = refusal(TinyGguf { tokenizer_model: "llama".into(), equal_scores: true, chat_template: None, ..TinyGguf::default() });
+    assert!(reason.contains("same score"), "a SentencePiece file with no merge order is refused: {reason}");
     let reason = refusal(TinyGguf { pre: "deepseek-llm".into(), ..TinyGguf::default() });
     assert!(reason.contains("`deepseek-llm`") && reason.contains("`qwen2` and `llama-bpe`"), "{reason}");
     let reason = refusal(TinyGguf { chat_template: Some("{% for %}".into()), ..TinyGguf::default() });
@@ -99,4 +101,22 @@ fn a_file_that_is_not_gguf_is_refused() {
     let path = dir.path().join("model.gguf");
     std::fs::write(&path, b"not a model").unwrap();
     assert!(matches!(GgufFile::open(&path, "models/model.gguf"), Err(ModelError::Invalid { .. })));
+}
+
+/// A SentencePiece tokenizer (Llama 2, Mistral, Gemma): a space before the
+/// text, pieces merged in score order, and any character the vocabulary
+/// lacks as its UTF-8 bytes, decoded back to the same text.
+#[test]
+fn a_sentencepiece_tokenizer_splits_and_falls_back_to_bytes() {
+    let tiny = TinyGguf { tokenizer_model: "llama".into(), architecture: "llama".into(), chat_template: None, ..TinyGguf::default() };
+    let (_dir, opened) = open(&tiny);
+    let model = opened.unwrap_or_else(|e| panic!("{e}"));
+    let id = TinyGguf::sentencepiece_id;
+    assert_eq!(model.encode("hello").unwrap(), vec![id("▁hello")]);
+    assert_eq!(model.encode("hé").unwrap(), vec![id("▁"), id("h"), id("<0xC3>"), id("<0xA9>")], "é is its two UTF-8 bytes");
+    assert_eq!(model.decode(&model.encode("hé hello").unwrap()).unwrap(), "hé hello");
+
+    // A SentencePiece file adds `<s>` unless it says otherwise, as llama.cpp does.
+    let (_dir, with_bos) = open(&TinyGguf { add_bos: true, ..tiny });
+    assert_eq!(with_bos.unwrap().encode("hello").unwrap(), vec![id("<s>"), id("▁hello")]);
 }

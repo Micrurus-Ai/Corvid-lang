@@ -122,3 +122,48 @@ async fn an_int64_beyond_2_pow_53_survives_both_trace_events_and_replay() {
     let replayed = replay.call_model("ids", fresh, vec![ids]).await.expect("replays");
     assert_eq!(replayed[0].data, TensorData::Int64(vec![big, -big]));
 }
+
+/// Differential replay runs the model again: the same model gives the
+/// recorded outputs and no divergence; a recording whose outputs differ
+/// from what the model says now is reported, and the live outputs answer.
+#[tokio::test]
+async fn differential_replay_runs_the_model_and_reports_a_difference() {
+    let (outputs, path, _dir) = record([1.0, 1.0]).await;
+    let replay = Runtime::builder().differential_replay_from(&path, "mock-1").build();
+    let live = replay.call_model("linear", model(), vec![input([1.0, 1.0])]).await.expect("runs live");
+    assert_eq!(live, outputs);
+    assert!(replay.replay_differential_report().unwrap().model_divergences.is_empty());
+
+    // A recording that no longer matches what the model says.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let edited: String = text
+        .lines()
+        .map(|line| if line.contains("\"model_result\"") { line.replace("14.0", "15.0") } else { line.to_string() })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&path, edited + "\n").unwrap();
+    let replay = Runtime::builder().differential_replay_from(&path, "mock-1").build();
+    let live = replay.call_model("linear", model(), vec![input([1.0, 1.0])]).await.expect("runs live");
+    assert_eq!(live, outputs, "the live outputs answer");
+    let report = replay.replay_differential_report().unwrap();
+    assert_eq!(report.model_divergences.len(), 1, "{report:?}");
+    assert_eq!(report.model_divergences[0].model, "linear");
+}
+
+/// Mutation replay serves edited outputs at the chosen step, checked
+/// against the recorded result's shape, and never runs the model.
+#[tokio::test]
+async fn mutation_replay_serves_edited_outputs() {
+    let (outputs, path, _dir) = record([1.0, 1.0]).await;
+    let mut edited = outputs[0].to_json();
+    edited["data"] = serde_json::json!([1.0, 2.0]);
+    let replay = Runtime::builder().mutation_replay_from(&path, 1, serde_json::json!([edited])).build();
+    let file = model();
+    let served = replay.call_model("linear", file.clone(), vec![input([1.0, 1.0])]).await.expect("serves the edit");
+    assert_eq!(served[0].data, TensorData::Float32(vec![1.0, 2.0]));
+    assert!(!file.backend_built(), "mutation replay never runs the model");
+
+    // A replacement that is not a list of outputs is refused.
+    let refused = Runtime::builder().mutation_replay_from(&path, 1, serde_json::json!("not outputs")).build();
+    assert!(refused.call_model("linear", model(), vec![input([1.0, 1.0])]).await.is_err());
+}

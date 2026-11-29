@@ -669,6 +669,8 @@ fn render_expr(expr: &Expr) -> String {
             // passes; the placeholder keeps the renderer total.
             "<fn>".to_string()
         }
+        // Same treatment as match: rewrite passes never synthesize a fan-out.
+        Expr::ParallelFor { .. } => "<parallel for>".to_string(),
         Expr::StructLiteral { .. } => "<struct_literal>".to_string(),
         Expr::MapLiteral { entries, .. } => format!(
             "{{{}}}",

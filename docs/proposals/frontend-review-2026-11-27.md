@@ -337,3 +337,32 @@ Questions:
 3. Is a string value in `model_field` fine for the shared parser?
 
 Building waits for an answer or one working day (from 2026-11-30), because E1 needs the string value.
+
+## 14. AI breadth: every kind of model, one shape
+
+[Proposal](ai-breadth.md), 2026-11-29, Mac session. No new grammar productions: model fields (`transcribes: true`, `speaks: true`, `draws: true`, `reranks: true`) and method calls already parse; it uses item 13's string value for `name:`. Two new prompt modifiers, `with provider_cache` and `with batch`, use the existing `with` form.
+
+What the frontend would see:
+- `scribe.transcribe(upload)` returns the same `Stream<Segment>` as a local Whisper model, so the transcript view is shared.
+- `speak` and `draw` return `Bytes`; a route serving them declares the media type, so a page plays or shows them directly.
+
+Questions:
+1. Is `Bytes` with a declared media type enough for audio and images on the page, or do you want a typed `Audio`/`Image` result?
+2. Any concern with `with batch` answers arriving hours later through a durable agent, for progress display?
+
+Building waits for an answer or one working day (from 2026-11-30).
+
+## 15. Tensors in the generated clients
+
+[Proposal](sdk-tensors.md), 2026-11-29, Mac session, taken at Desktop's request. No Corvid grammar changes; it changes what `types.ts` declares.
+
+What the frontend would see:
+- `Tensor<Float32, [batch, 8]>` becomes `{ element: "Float32"; shape: [number, 8]; data: number[] }`. `Int64` data is `string[]`, exact text.
+- A model's outputs record keeps its Corvid name through a namespace: `export namespace detector { export interface Outputs { ... } }`, written `detector.Outputs`.
+- Until this ships, `corvid contract ts-client` refuses a contract with a tensor by name (on main since 3c5073cf).
+
+Questions:
+1. Is the tuple `shape` (`[number, 8]`) useful to you, or would you rather have `number[]`?
+2. Is a TypeScript `namespace` acceptable in `types.ts` for `detector.Outputs`, or does your build forbid namespaces (for example with `isolatedModules`)?
+
+Building the TypeScript form waits for an answer or one working day (from 2026-11-30).

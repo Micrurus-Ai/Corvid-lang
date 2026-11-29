@@ -6,11 +6,15 @@ pub struct ReplayDifferentialReport {
     pub llm_divergences: Vec<LlmDivergence>,
     pub substitution_divergences: Vec<SubstitutionDivergence>,
     pub run_completion_divergence: Option<RunCompletionDivergence>,
+    /// Local model calls whose outputs now differ from the recording's.
+    #[serde(default)]
+    pub model_divergences: Vec<ModelDivergence>,
 }
 
 impl ReplayDifferentialReport {
     pub fn is_empty(&self) -> bool {
-        self.llm_divergences.is_empty()
+        self.model_divergences.is_empty()
+            && self.llm_divergences.is_empty()
             && self.substitution_divergences.is_empty()
             && self.run_completion_divergence.is_none()
     }
@@ -22,6 +26,16 @@ pub struct LlmDivergence {
     pub prompt: String,
     pub recorded: serde_json::Value,
     pub live: serde_json::Value,
+}
+
+/// A local model call (a tensor model or a tokenizer operation) whose
+/// outputs differ, live, from the recorded ones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelDivergence {
+    pub step: usize,
+    pub model: String,
+    pub recorded: Vec<serde_json::Value>,
+    pub live: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

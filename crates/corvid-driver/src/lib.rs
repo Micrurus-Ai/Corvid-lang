@@ -40,6 +40,8 @@ mod render;
 pub mod spec_check;
 pub mod spec_site;
 pub mod callers;
+pub mod change_impact;
+pub mod declaration_text;
 pub mod program_requirements;
 mod table_schema;
 pub use table_schema::{declared_databases, table_schemas, DeclaredDatabase};

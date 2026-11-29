@@ -20,7 +20,7 @@ pub use modules::{
     ExportSemanticSummary, ImportedUseTarget, ModuleImports, ModuleLookup, ModuleResolution,
     ModuleSemanticSummary, ResolvedModule,
 };
-pub use repl::{RedefinitionResult, ReplResolveSession, ResolvedTurn};
+pub use repl::{decl_kind_name, RedefinitionResult, ReplResolveSession, ResolvedTurn};
 pub use resolver::{resolve, ReplayPatternBinding, Resolved, RouteLocals};
 pub use scope::{Binding, BuiltIn, DeclEntry, DeclKind, DefId, LocalId, LocalScope, SymbolTable};
 

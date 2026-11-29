@@ -1,5 +1,186 @@
 # Corvid dev log
 
+### Advisory: curve25519-dalek (RUSTSEC-2026-0620)
+
+`cargo audit` failed on RUSTSEC-2026-0620, published 2026-11-29: a scalar multiplication bug in `curve25519-dalek`'s AVX-512 backend, fixed in 5.1.0. Corvid had it twice: 5.0.0 through `jsonwebtoken`, bumped to 5.1.0, and 4.1.3 through `ed25519-dalek` 2, which has no patched release. corvid-abi, corvid-cli, corvid-crypto, corvid-driver and corvid-runtime moved to `ed25519-dalek` 3 together, since they pass keys and signatures to each other. Coordinated with Desktop, who owns deploy signing.
+
+**Strengthened:** version 3 drops `SigningKey::generate(&mut OsRng)`, which seven places called, each tied to one `rand_core` version. Every key is now made by `corvid_crypto::new_ed25519_signing_key`, seeded from the one OS entropy source (`fill_random`), with its seed wiped once the key holds it.
+
+**Proof:** `cargo audit` clean; corvid-crypto, corvid-abi, the driver's library, JWT, `ops show`, `ship_image`, `deploy_manifests` and `build_server` tests pass.
+
+### SDK generators refuse tensors by name
+
+The first step of "Tensors in the SDKs", taken at Desktop's request. Every SDK generator now refuses a contract that holds a tensor or a model's outputs record, before writing anything: `emit_ts_client`, `emit_react_frontend` and `emit_sdk` return `Result`, and `sdk_gen::refuse_unwritable` lists each place (a type's field, a route's response, an agent's input, a live view's rows) with its type. The CLI prints the list and writes nothing. Before this, a route or public agent with a tensor generated client code that did not compile in any of the four languages.
+
+The check enumerates the contract's typed positions instead of walking its JSON, so a media type such as `application/vnd.api+json` is never mistaken for a dotted name.
+
+**Found and fixed (its own commit):** the contract wrote a tensor's type as the parser's debug form (`Tensor { element: Ident { ... } }`), because its type-name writer fell back to `{:?}` for any type it did not list. It now writes tensors and function types through `TypeRef::source_text`, the one writer of a written type, and its match lists every kind of type, so a new one cannot fall through again. It also names a model's outputs record in full (`detector.Outputs`) where a field or result uses it, instead of the bare `Outputs` it wrote for every qualified name.
+
+**Then the parser:** the contract's type-name parser reads a tensor's shape as one argument, so `Tensor<Float32, [batch, 8]>` is no longer split at the comma inside it (`a_tensor_shape_is_one_argument`). The tensor forms themselves follow, the TypeScript one after frontend review (item 15).
+
+**Proof in CI:** `sdk_refusals.rs` (every generator gives one refusal naming each place; a contract without tensors is written as before), `the_contract_declares_the_record_and_the_sdks_refuse_it_by_name`, and `a_tensor_is_named_as_source_writes_it`.
+
+### Releases include ONNX Runtime (owner decision, 2026-11-29)
+
+The owner chose option B. Every release builds with `corvid-cli/onnxruntime` beside `local-models` (and `metal` on macOS). It costs nothing in size or build time: `ort` is built with no default features and `load-dynamic`, so it downloads and links nothing, and it opens only the library a project names under `[models.onnxruntime] library`.
+
+llama.cpp stays out of releases until it is built and tested on all six release targets. That is filed at the front of the backends section, with what stronger looks like. Until then a release refuses `llama-cpp` by name (`ModelError::BackendNotBuilt`) and never runs another engine in its place, and `candle` gives the same answers. `docs/reference/local-models.md` says both.
+
+### Every Python call runs on one thread (Python on demand, CI red since 4b52b2e5)
+
+CI on main failed in every run since Python on demand landed. The Python tests crashed with SIGSEGV on the Linux runner, and passed everywhere else.
+
+**Finding the cause:** the job log, where the post-mortem wrote the gdb backtrace, needs a signed-in account. So CI now also writes each core's top frames, and which Python the run loaded, as annotations, which anyone can read. They showed two things:
+- The runner image had moved to Python 3.14.4.
+- The crash is in `__nptl_deallocate_tsd`, from `start_thread`: a thread-exit destructor. Python keeps state for each thread that calls into it, and 3.14 tears it down when that thread exits. A short-lived caller thread, which is what `cargo test` gives each test, crashed on exit.
+
+Locally, with 3.12, it never happened.
+
+**The fix:** every Python call now runs on one thread, `corvid-python`, started on the first call and never exiting. Callers send their request and wait for the reply, and a call Python makes back into Corvid runs directly on that thread. This does not depend on the Python version, and it is how an embedded interpreter is meant to be used: one thread owns it.
+
+**Proof:**
+- `calls_from_short_lived_threads_all_run_on_one_python_thread` calls `threading.get_ident()` from eight short-lived threads and requires one answer.
+- The 3.14 crash itself is confirmed by the next CI run, since running 3.14 here would mean downloading a third-party build.
+
+**Also fixed:** CI's core-file upload, which failed on the `::` in a test thread's name.
+### Models with several outputs (Native model inference N6)
+
+A filed item, done. A call of an ONNX model with several outputs returns `detector.Outputs`, a record with a field per output, named and typed as the file declares them; the model runs once. [Design](docs/proposals/native-model-inference.md#n6-in-detail-models-with-several-outputs), written before the code.
+- **The type** is `Type::ModelOutputs` (the model's name, its file's SHA-256 and the fields), written in source with the qualified type names imported modules already use, so there is no new grammar. It belongs to its model: another model's outputs are another type. One function (`model_result_type`) types both the call and `detector.Outputs`, so the two cannot disagree.
+- **Running:** the runtime already returned and traced every output; the interpreter now keeps all of them in a record with a reserved type id. Replay and differential replay are unchanged.
+- **JSON and the contract:** an object with a field per output; the contract declares the record.
+- **Names:** an output name must be a plain Corvid name, checked by `corvid_syntax::is_plain_name`, which the lexer's own rules back; any other is refused by name, never renamed.
+
+**Simpler alternatives considered:** a map from output name to tensor (no new type, but every read is an untyped `Option`), and a method per output (`detector.boxes(image)`, which runs the model again for each output). The record is what a first-time reader expects, and the shortest form stays the one-output call.
+
+**Found and fixed:** a `Tensor` had no public JSON form although the checker said it had: `t.to_json()` and a route returning one type-checked and failed when they ran. Tensors now cross public JSON in their one form, the trace's, held to the declared type when decoded; a `Float32` past its range is refused instead of becoming infinite (its own commit). The new reserved type id first fell inside the native `Response` record band, which the guard test caught; the band now ends below it.
+
+**Found and filed:** the SDK generators cannot write a tensor (the type-name parser splits a shape at its comma, and no emitter has a tensor form), so a route returning one generates code that does not compile; filed with the frontend told. An output name that is not a Corvid name is filed to widen with a naming clause.
+
+**Proof in CI:** `model_outputs.rs` (five tests) and `tensor_json.rs` (two).
+
+### Typed streams from local language models
+
+A filed item, done. A prompt returning `Stream<Review>` routed to a GGUF model was refused (`E0244`). It is now answered as a hosted model answers it: one `Review`, generated held to the item type's reply schema, as the stream's one value; the driver builds that schema (`local_prompts.rs`) and counts its shape line against the context, as for a whole typed answer.
+
+**Found:** the roadmap item said a hosted typed stream yields each value as the answer completes it. It does not: 46d streams text only, and structured outputs arrive whole as one chunk. So matching hosted behavior is the step that was missing; yielding each item as it completes, hosted and local alike, is filed as its own item, with a design note first because it changes the schema hosted providers are sent. Also removed `Vocab::bos_text`, left unused when the chat template moved to the token the file names.
+
+**Proof in CI:** `a_typed_stream_answers_values_of_its_type_and_replays` (the streamed value equals the whole prompt's answer, and replays without the weights) and `a_typed_stream_whose_shape_fills_the_context_is_a_compile_error`.
+### Fan out over any number of items, within a written limit (dynamic fan-out, FO-1 and FO-2)
+
+`parallel for x in list, at most N:` with an indented body is an expression. Its value is a `List` of the body's values in the input's order.
+- **The limit:** required and written in the source, an `Int` from 1 to 256 (E0246); a fan-out over something that is not a `List` is E0247.
+- **One-expression body:** a decision while building. `parallel:` allows only a call per arm, so that concurrent work cannot assign the same outer local; a fan-out body with statements would have that race. It is a subset of the agreed grammar.
+- **Atomic blocks** refuse it.
+- **Cost** is a `for` loop's: the most items times one item's, and unbounded over a list of unknown length. So `@budget` checks it when the program is checked, and refuses a budgeted fan-out over a list of unknown length rather than run on hope. A run-time check before any item starts remains as the second half.
+
+**The runner:** the interpreter runs the items through `parallel:`'s runner, moved unchanged into `interp/parallel_arms.rs` (its own commit) and given a limit: at most N futures polled at once, and no new item started after a real failure. So both forms share:
+- buffered traces flushed in input order;
+- costs charged in order;
+- cancellation that lets an item past an irreversible step finish;
+- sequential replay.
+
+**Native and WebAssembly builds** refuse it by name (`NotNativeReason::FanOut`). The new expression reaches every walker in the compiler: resolver, checker, effects, cost, approvals, replayability, ABI, IR, codegen and the differential verifier.
+
+**Found and fixed, in its own commit:** the "what an `atomic:` block cannot hold" rules had two copies, one for the program's agents and one for imported ones, and the imported copy had no `try ... else` rule. So an imported agent's `try ... else` was allowed inside a transaction. Both now read one list.
+
+**Filed:** a `List` parameter cannot state its most items, so a budgeted loop or fan-out over one is refused; the proposal's own example needs it.
+
+**Proof:**
+- `corvid-vm` `tests/fan_out.rs`:
+  - results in input order when items finish in reverse;
+  - never more than the limit at once, and more than one;
+  - the first failure fails it and starts nothing after it;
+  - a named limit of 0 is refused;
+  - a budgeted fan-out fits at five items, is refused at ten, and is refused over an unbounded list;
+  - a recorded fan-out replays without calling the tool.
+- `corvid-driver` `tests/fan_out.rs`: the value's type, the limit's range and that it is required, the list rule, the one-expression body, the `atomic:` refusal and the native refusal.
+- The grammar drift test has parse evidence, and the `dynamic-fan-out` tour topic compiles and plays.
+
+**Simpler alternatives:**
+- `docs.map_parallel(fn, 8)`, but builtin methods are pure.
+- A default limit, which would be a hidden cost choice.
+- Finishing order, which would make the next line do the bookkeeping.
+
+### SentencePiece GGUF tokenizers
+
+A filed item, done: a GGUF file with `tokenizer.ggml.model = "llama"` (Llama 2, Mistral, Gemma) now opens. Its tokenizer is a `tokenizers` BPE built as Hugging Face builds the model's own `tokenizer.json`: merges derived from the vocabulary (each piece split into two pieces it holds, ordered by the halves' ids, then all by the whole piece's score, highest first), byte fallback, `▁` for spaces and before the text, and `<s>` added unless the file says otherwise, which is llama.cpp's default for SentencePiece. Token counts and the typed-answer constraint work on it unchanged, because it is a `tokenizers::Tokenizer` like the byte-level one.
+
+**Verified on real files:** for Llama 2 (TheBloke's GGUF header, NousResearch's `tokenizer.json`), the derived merges equal the reference's, all 61,249 in the same order, and the reference test's twelve texts give the same ids and the same decoded text.
+
+**Found:** TheBloke's TinyLlama conversion gives every piece the score 0, so the file carries no merge order; no ordering derived from it reproduces TinyLlama's own tokenizer. Such a file is refused by name, never tokenized by a guess. Its chat template also used `eos_token`, which Corvid's template context lacked; it now has both `bos_token` and `eos_token`, the file's named tokens.
+
+**Proof in CI:** `a_sentencepiece_tokenizer_splits_and_falls_back_to_bytes` with a tiny SentencePiece vocabulary written in the test, and the equal-scores refusal.
+
+### Models imported by imported modules
+
+A filed item, done. An imported `.cor` module may now import its own model files.
+- **Checking:** the driver opens each module's model imports with the module, relative to its file, and types the module against them (`typecheck_with_models`, which the program's own file already used). A module's open models are kept by its path.
+- **Running:** the IR's `IrImport` and its `Model`, `Tokenizer` and `Transcribe` calls carry `declared_in`, the module that declares them; lowering carries a module's model imports into the program's IR; the interpreter finds a model by alias and module, so two modules may each import one as `scorer`.
+- **Traces name the alias alone,** never the module's path, so a trace is portable and replays on another machine.
+
+**Narrowed, and filed:** a GGUF language model in an imported module stays refused by name, because prompts route to a language model by a name that is global to the program.
+### What an agent can do and cost, for coding AIs (compiler questions, CQ-4)
+
+`corvid mcp serve` answers `effects_of(name)`, which reads the graph `corvid graph` draws (`corvid_driver::agent_graph` and its document), so its numbers are the cost tree `@budget` checks. It returns:
+- the entry's kind, location and effects;
+- each approval, with the dangerous tool it guards;
+- each dangerous tool or connector call, walked through branches, loops and called agents;
+- the worst-case cost by dimension, with `unbounded` when a loop has no bound;
+- for an action, its route, permission and assistant offer;
+- its `@budget` as written, taken from its declaration's text.
+
+No cost or effect logic is written twice. This completes the compiler-questions plan.
+
+**Proof:** `compiler_mcp.rs` asks it about a refund agent: a prompt and a dangerous tool at $0.05 each, an approval, and `@budget($0.50)`. The answer names the approval, the tool it guards, the dangerous call, a worst case of $0.10 and the budget. An unknown name is refused.
+
+### Transcripts in differential and mutation replay
+
+The narrowing filed with model-call replay, closed the same day. `replay_model_stream` now returns the same served-or-compare decision as `replay_model_call`. In differential replay the transcript runs again, and its end-of-stream record, the one the trace writes, is compared with the recording's, so a difference is a `model_divergence`. In mutation replay a transcript is a substitutable step whose replacement is the result list, `[{"segments": [...], "end": "complete"}]`, served without reading the weights. Test: `a_transcript_replays_differentially_and_with_edits`.
+
+### Model calls in differential and mutation replay
+
+A filed item, done. Both modes refused a local model's call; now:
+- **Differential** replay runs a tensor model or tokenizer again and answers with what it says now. A difference from the recording is a `ModelDivergence` in the report, which `corvid replay --differential` and trace tests show beside prompt divergences. This is what catches a changed engine, device or library giving other numbers for the same file.
+- **Mutation** replay counts a model call as a substitutable step and serves edited outputs at the chosen one: a list with one output per recorded output, each of the same JSON kind, checked when the replay starts. The model is never run.
+- `replay_model_call` returns `ReplayedModelCall` (served, or compare live), so both callers share one decision.
+
+**Narrowed, and filed:** a streamed `transcribe` still refuses both modes by name.
+### What a change does, for coding AIs (compiler questions, CQ-3)
+
+`corvid mcp serve` answers `impact_of_change()` against the last commit:
+- **Changed declarations:** each one changed, added or removed, by kind and name (`action move_card`, `type MoveCard`).
+- **Uses:** every use of each in every tier.
+- **Contract changes:** each action change a client of the published contract would see, breaking ones first.
+
+`corvid_driver::change_impact` does the comparison, reading the base through a function, and the MCP tool supplies the last commit with `git show HEAD:<path>`. The changed files it compares are the entry and every changed or new `.cor` file under the project.
+
+**Why not the contract diff alone,** as first planned: the change this is for, an action input that its callers no longer fit, stops the working tree compiling, and then there is no contract. Declaration text needs only a parse, and `callers_of` resolves without type-checking, so those two parts still answer. The contract part says why it was skipped.
+
+**Reuse:**
+- The last commit's contract reads its imported modules from the last commit, through `compile_to_application_contract_with_sources`, the module loader's existing source override. The public contract compile now calls it.
+- Declaration text, annotations and all, moved into `corvid_driver::declaration_text`. The REPL's source import now reads it, and cuts each file once instead of once per declaration.
+- `corvid_resolve::decl_kind_name` is public, for the labels.
+
+**Found and fixed:** a declaration's text ran on through the blank lines after it, so adding a blank line would have looked like a change.
+
+**Proof:**
+- `change_impact.rs` (driver):
+  - a changed action input lists the action with its form and assistant exposure;
+  - a narrower input range is a breaking contract change;
+  - a change that stops compiling still lists callers and says why the contract was skipped;
+  - added and removed declarations are named;
+  - a changed module is compared from its own base.
+- `compiler_mcp.rs`: a real temporary git repository, committed with a fixed identity and no global configuration, then changed and asked.
+
+### `with max_tokens` bounds any prompt
+
+A filed item, done. `with max_tokens N` was one of the stream-only modifiers, so a `String` prompt routed to a local model, which has no `model` declaration to carry `max_tokens:`, could only be bounded by the file's whole context. The sampling settings already carried a prompt's `max_tokens` to every adapter, the local one included; only the checker refused it. It now bounds any prompt's answer, and a stream is still also checked as it arrives. `min_confidence`, `backpressure` and `escalate_to` stay stream-only. Proof: a `String` prompt with `with max_tokens 3` on the tiny local model answers exactly what the file gives with that limit.
+
+### A local answer's engine and device in the trace
+
+A filed item, done: `llm_result` gains optional `engine` and `device`, which the local adapter fills from what generated the answer (`Generated.device`, `GgufFile::engine`), through two new fields on `LlmResponse`. Hosted models, cache hits and older traces leave them out, so every trace still reads. llama.cpp's device is the one its build puts it on (`metal` builds only), not candle's probe. A reader comparing two runs can now tell a rounding difference between engines or devices from a changed model. Codex's trace reader sees two new optional fields.
+
 ### A run that returns a stream ends with it
 
 The second filed replay item: an entry agent that returns a `Stream` recorded `run_completed` as soon as it returned, before anything read the stream, so the calls made while the stream was read came after the run's end in the trace, and a replay stopped at `run_completed` with the trace not used up.

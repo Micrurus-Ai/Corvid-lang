@@ -348,6 +348,11 @@ fn collect_expr_deps(expr: &Expr, resolved: &Resolved, deps: &mut HashSet<DefId>
         Expr::Lambda { body, .. } => {
             collect_expr_deps(body, resolved, deps);
         }
+        Expr::ParallelFor { iterable, limit, body, .. } => {
+            collect_expr_deps(iterable, resolved, deps);
+            collect_expr_deps(limit, resolved, deps);
+            collect_expr_deps(body, resolved, deps);
+        }
         Expr::StructLiteral {
             name,
             fields,

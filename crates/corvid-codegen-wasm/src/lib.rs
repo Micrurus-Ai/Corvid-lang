@@ -540,6 +540,11 @@ fn collect_expr_imports(
         IrExprKind::Lambda { body, .. } => {
             collect_expr_imports(body, tools, prompts, plan, agent_name)
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            collect_expr_imports(iterable, tools, prompts, plan, agent_name)?;
+            collect_expr_imports(limit, tools, prompts, plan, agent_name)?;
+            collect_expr_imports(body, tools, prompts, plan, agent_name)
+        }
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {
                 collect_expr_imports(v, tools, prompts, plan, agent_name)?;
@@ -573,7 +578,7 @@ fn collect_expr_imports(
                 collect_expr_imports(arg, tools, prompts, plan, agent_name)?;
             }
             match kind {
-                IrCallKind::Model { name } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name } => Err(WasmCodegenError::unsupported(format!(
+                IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } => Err(WasmCodegenError::unsupported(format!(
                     "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
                 ))),
                 IrCallKind::EnumConstructor { .. } => Err(WasmCodegenError::unsupported(
@@ -1101,6 +1106,11 @@ fn emit_expr(
                 "lambdas run on the interpreter only".to_string(),
             ));
         }
+        IrExprKind::ParallelFor { .. } => {
+            return Err(WasmCodegenError::unsupported(
+                "`parallel for` runs on the interpreter only, until native and WebAssembly fan-out are built".to_string(),
+            ));
+        }
         IrExprKind::StructLiteral { .. } => {
             return Err(WasmCodegenError::unsupported(
                 "named struct literals run on the interpreter only".to_string(),
@@ -1185,7 +1195,7 @@ fn emit_expr(
             args,
             callee_name,
         } => match kind {
-            IrCallKind::Model { name } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name } => {
+            IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } => {
                 return Err(WasmCodegenError::unsupported(format!(
                     "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
                 )));

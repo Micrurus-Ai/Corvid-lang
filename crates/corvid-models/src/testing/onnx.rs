@@ -123,3 +123,16 @@ pub fn int64_identity_model() -> Vec<u8> {
         ..Default::default()
     })
 }
+
+/// Two outputs from one input `x: [batch, 2]`: `first = x + x` and
+/// `second = -x`, named by the caller, so a test can give one a name that
+/// is not a Corvid name, as exporters sometimes do (`onnx::Gemm_12`).
+pub fn two_output_model(first: &str, second: &str) -> Vec<u8> {
+    model_of(pb::GraphProto {
+        name: "two_outputs".to_string(),
+        node: vec![node("Add", &["x", "x"], first), node("Neg", &["x"], second)],
+        input: vec![value_info("x", &[None, Some(2)])],
+        output: vec![value_info(first, &[None, Some(2)]), value_info(second, &[None, Some(2)])],
+        ..Default::default()
+    })
+}

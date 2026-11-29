@@ -658,6 +658,11 @@ fn collect_called_agents_from_expr(expr: &IrExpr, stack: &mut Vec<corvid_resolve
         IrExprKind::Lambda { body, .. } => {
             collect_called_agents_from_expr(body, stack);
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            collect_called_agents_from_expr(iterable, stack);
+            collect_called_agents_from_expr(limit, stack);
+            collect_called_agents_from_expr(body, stack);
+        }
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {
                 collect_called_agents_from_expr(v, stack);
@@ -830,6 +835,11 @@ fn walk_ir_expr_for_prompt(
             }
         }
         IrExprKind::Lambda { body, .. } => {
+            walk_ir_expr_for_prompt(body, prompt_map, found);
+        }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            walk_ir_expr_for_prompt(iterable, prompt_map, found);
+            walk_ir_expr_for_prompt(limit, prompt_map, found);
             walk_ir_expr_for_prompt(body, prompt_map, found);
         }
         IrExprKind::StructLiteral { fields, spread, .. } => {

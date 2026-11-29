@@ -362,6 +362,8 @@ mod tests {
                 model_version: None,
                 result: json!("ok"),
             chunk_boundaries: None,
+            engine: None,
+            device: None,
             });
         }
         if let Some(a) = &shape.approval {

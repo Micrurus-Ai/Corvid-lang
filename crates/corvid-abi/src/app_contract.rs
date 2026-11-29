@@ -670,6 +670,7 @@ pub fn emit_application_contract(
             _ => None,
         })
         .chain(builtin_segment(checked))
+        .chain(model_outputs(checked))
         .collect();
     let connector_wire = connector_wire(file, &names);
 
@@ -1164,6 +1165,41 @@ fn builtin_segment(checked: &Checked) -> Option<ContractType> {
     })
 }
 
+/// Each `model.Outputs` the program writes (Native model inference N6),
+/// described as a record with a field per output, each a tensor, in the
+/// file's order, so a page reads the shape a route returns.
+fn model_outputs(checked: &Checked) -> Vec<ContractType> {
+    let found = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    for ty in checked.type_refs.values() {
+        ty.mentions(&|ty| {
+            if let corvid_types::Type::ModelOutputs(outputs) = ty {
+                found.borrow_mut().entry(outputs.type_name()).or_insert_with(|| outputs.clone());
+            }
+            false
+        });
+    }
+    found
+        .into_inner()
+        .into_iter()
+        .map(|(name, outputs)| ContractType {
+            name,
+            fields: outputs
+                .fields
+                .iter()
+                .map(|(name, ty)| ContractField {
+                    json_key: None,
+                    name: name.clone(),
+                    type_name: ty.display_name(),
+                    bounds: ContractBounds::default(),
+                    ui: Default::default(),
+                    upload: None,
+                })
+                .collect(),
+            variants: Vec::new(),
+        })
+        .collect()
+}
+
 fn contract_type(t: &corvid_ast::TypeDecl, names: &ContractTypes<'_>) -> ContractType {
     ContractType {
         name: t.name.name.clone(),
@@ -1444,16 +1480,29 @@ fn contract_callable(
 /// A type reference named as written. [`ContractTypes::name`] expands
 /// aliases first.
 fn type_ref_name(ty: &TypeRef) -> String {
+    type_ref_name_in(ty, None)
+}
+
+/// [`type_ref_name`], with the checker's resolved types when there are
+/// any: a qualified name is an imported module's type, named as the
+/// module declares it, unless it is a model's outputs record, which is
+/// named `detector.Outputs` (Native model inference N6).
+fn type_ref_name_in(ty: &TypeRef, checked: Option<&Checked>) -> String {
     match ty {
         TypeRef::Named { name, .. } => name.name.clone(),
         TypeRef::Generic { name, args, .. } => {
-            let inner = args.iter().map(type_ref_name).collect::<Vec<_>>().join(", ");
+            let inner = args.iter().map(|arg| type_ref_name_in(arg, checked)).collect::<Vec<_>>().join(", ");
             format!("{}<{}>", name.name, inner)
         }
-        TypeRef::Qualified { name, .. } => name.name.clone(),
-        TypeRef::Weak { inner, .. } => format!("Weak<{}>", type_ref_name(inner)),
+        TypeRef::Qualified { name, span, .. } => match checked.and_then(|checked| checked.type_refs.get(span)) {
+            Some(corvid_types::Type::ModelOutputs(outputs)) => outputs.type_name(),
+            _ => name.name.clone(),
+        },
+        TypeRef::Weak { inner, .. } => format!("Weak<{}>", type_ref_name_in(inner, checked)),
+        // `Tensor<Float32, [batch, 8]>`, by the one writer of a written type.
+        TypeRef::Tensor { .. } => ty.source_text(),
         // Function types don't appear on the public exchange surface.
-        other => format!("{other:?}"),
+        TypeRef::Function { .. } => ty.source_text(),
     }
 }
 
@@ -1522,7 +1571,7 @@ impl<'a> ContractTypes<'a> {
 
     /// The frontend-facing name of a type reference.
     fn name(&self, ty: &TypeRef) -> String {
-        type_ref_name(&self.expand(ty))
+        type_ref_name_in(&self.expand(ty), Some(self.checked))
     }
 
     fn is_stream(&self, ty: &TypeRef) -> bool {
@@ -1607,6 +1656,18 @@ mod tests {
                 generated_at: "now",
             },
         )
+    }
+
+    /// A tensor is named as source writes it, never as the parser's
+    /// debug form, which the contract wrote before 2026-11-29.
+    #[test]
+    fn a_tensor_is_named_as_source_writes_it() {
+        let contract = contract_for(
+            "public type Reading:\n    values: Tensor<Float32, [batch, 8]>\n\npublic agent ids(n: Int) -> List<Tensor<Int64, [n]>>:\n    return []\n",
+        );
+        let reading = contract.types.iter().find(|ty| ty.name == "Reading").unwrap();
+        assert_eq!(reading.fields[0].type_name, "Tensor<Float32, [batch, 8]>");
+        assert_eq!(contract.agents[0].output_type, "List<Tensor<Int64, [n]>>");
     }
 
     #[test]

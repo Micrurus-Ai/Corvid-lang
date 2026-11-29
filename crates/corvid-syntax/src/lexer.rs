@@ -566,6 +566,17 @@ impl<'a> Lexer<'a> {
     }
 }
 
+/// Whether `text` lexes as one plain name, never a keyword: what a field
+/// read as `value.name` must be. Names that come from outside the source,
+/// such as a model file's output names, are held to this before they
+/// become fields.
+pub fn is_plain_name(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    matches!(bytes.first(), Some(c) if is_ident_start(*c))
+        && bytes.iter().all(|c| is_ident_continue(*c))
+        && TokKind::keyword_from(text).is_none()
+}
+
 fn is_ident_start(c: u8) -> bool {
     c == b'_' || c.is_ascii_alphabetic()
 }

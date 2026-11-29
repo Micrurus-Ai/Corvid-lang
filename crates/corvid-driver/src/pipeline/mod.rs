@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use corvid_ast::{Decl, File, ImportSource, Span};
 use corvid_resolve::{ModuleResolution, Resolved};
 use corvid_types::{
-    typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_models, Checked, CorvidConfig, ModelTable,
+    typecheck_with_models, Checked, CorvidConfig, ModelTable,
 };
 
 use corvid_ir::{lower, lower_with_modules, IrFile};
@@ -32,6 +32,7 @@ mod local_prompts;
 mod model_imports;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_with_config};
+pub(crate) use abi::compile_to_application_contract_with_sources;
 pub use compile::{
     analyze_with_config_at_path, analyze_with_open_sources, compile, compile_with_config,
     CompileResult,
@@ -49,6 +50,8 @@ pub(crate) struct DriverTypecheck {
     pub(crate) module_checked: HashMap<PathBuf, Checked>,
     /// The model files the program imports, opened (B51).
     pub(crate) models: ModelTable,
+    /// The model files each imported module imports, by the module's path.
+    pub(crate) module_models: HashMap<PathBuf, ModelTable>,
 }
 
 pub(crate) struct DriverTypecheckOutcome {
@@ -65,7 +68,7 @@ pub(crate) fn typecheck_driver_file(
     typecheck_with_sources(file, resolved, source_path, config, &|_| None)
 }
 
-fn typecheck_with_sources(
+pub(crate) fn typecheck_with_sources(
     file: &File,
     resolved: &Resolved,
     source_path: &Path,
@@ -92,7 +95,7 @@ fn typecheck_with_sources(
         let mut diagnostics = model_diagnostics;
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
         let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
-        let (module_checked, schema_imports, module_diagnostics) =
+        let (module_checked, schema_imports, module_models, module_diagnostics) =
             typecheck_imported_modules(&modules, config, open_source);
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
@@ -103,6 +106,7 @@ fn typecheck_with_sources(
                 module_checked,
                 schema_imports,
                 models,
+                module_models,
             },
             diagnostics,
         }
@@ -115,6 +119,7 @@ fn typecheck_with_sources(
                 import_fingerprint: None,
                 module_checked: HashMap::new(),
                 models,
+                module_models: HashMap::new(),
             },
             diagnostics: model_diagnostics,
         }
@@ -141,7 +146,11 @@ pub(crate) fn lower_driver_file(
     // run uses the same model or tokenizer the program was checked against.
     for import in &mut ir.imports {
         if let (corvid_ir::IrImportSource::Model, Some(alias)) = (&import.source, &import.alias) {
-            import.model = typechecked.models.get(alias).cloned();
+            let models = match &import.declared_in {
+                None => Some(&typechecked.models),
+                Some(module) => typechecked.module_models.get(module),
+            };
+            import.model = models.and_then(|models| models.get(alias)).cloned();
         }
     }
     let diagnostics = local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models);
@@ -156,9 +165,10 @@ fn typecheck_imported_modules(
     modules: &ModuleResolution,
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
-) -> (HashMap<PathBuf, Checked>, HashMap<PathBuf, contract_types::Imports>, Vec<Diagnostic>) {
+) -> (HashMap<PathBuf, Checked>, HashMap<PathBuf, contract_types::Imports>, HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
     let mut schema_imports = HashMap::new();
     let mut checked_by_path = HashMap::new();
+    let mut models_by_path = HashMap::new();
     let mut diagnostics = Vec::new();
     let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
     loaded.sort_by(|a, b| a.path.cmp(&b.path));
@@ -168,20 +178,32 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..Diagnostic::from(err)
         }));
-        // Narrowed by refusing: a model imported by an imported module is
-        // not opened yet, so its calls could not be typed; it is refused
-        // by name rather than checked as unknown.
+        // Each module's model imports open with the module, relative to its
+        // file, so its calls are typed against its own model files.
+        let (module_models, model_diagnostics) = if model_imports::has_model_imports(&module.file) {
+            model_imports::load_model_imports(&module.file, &module.path, config)
+        } else {
+            (ModelTable::default(), Vec::new())
+        };
+        diagnostics.extend(model_diagnostics.into_iter().map(|diagnostic| Diagnostic {
+            origin: Some((module.path.clone(), module.source.clone())),
+            ..diagnostic
+        }));
+        // Narrowed by refusing: a language model is routed to by name across
+        // the whole program, so one imported by a module is refused until
+        // routes name their module too.
         for decl in &module.file.decls {
             if let Decl::Import(import) = decl {
-                if import.source == ImportSource::Model {
+                let alias = import.alias.as_ref().map(|a| a.name.as_str()).unwrap_or_default();
+                if matches!(module_models.get(alias), Some(corvid_types::LoadedModel::Language(_))) {
                     diagnostics.push(Diagnostic {
                         origin: Some((module.path.clone(), module.source.clone())),
                         span: import.span,
                         message: format!(
-                            "the model `{}` is imported by an imported module; for now a model is imported by the program's own file",
+                            "the language model `{}` is imported by an imported module; prompts route to a language model by name across the program, so for now it is imported by the program's own file",
                             import.module
                         ),
-                        hint: Some("import the model in the file you check or run, and pass it what the module needs".to_string()),
+                        hint: Some("import the language model in the file you check or run; tensor models, tokenizers and speech models may be imported by any module".to_string()),
                         code: "E0339",
                     });
                 }
@@ -196,14 +218,9 @@ fn typecheck_imported_modules(
         );
         let checked = if has_corvid_imports(&module.file) {
             schema_imports.insert(module.path.clone(), contract_types::Imports::from(&module_resolution));
-            typecheck_with_config_and_modules(
-                &module.file,
-                &module.resolved,
-                config,
-                &module_resolution,
-            )
+            typecheck_with_models(&module.file, &module.resolved, config, Some(&module_resolution), &module_models)
         } else {
-            typecheck_with_config(&module.file, &module.resolved, config)
+            typecheck_with_models(&module.file, &module.resolved, config, None, &module_models)
         };
         diagnostics.extend(checked.errors.iter().cloned().map(|err| {
             let mut diagnostic = Diagnostic::from(err);
@@ -211,9 +228,12 @@ fn typecheck_imported_modules(
             diagnostic
         }));
         checked_by_path.insert(module.path.clone(), checked);
+        if !module_models.models.is_empty() {
+            models_by_path.insert(module.path.clone(), module_models);
+        }
     }
 
-    (checked_by_path, schema_imports, diagnostics)
+    (checked_by_path, schema_imports, models_by_path, diagnostics)
 }
 
 fn has_corvid_imports(file: &File) -> bool {

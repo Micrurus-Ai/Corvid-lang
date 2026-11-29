@@ -314,6 +314,11 @@ pub struct IrImport {
     /// checked the program, which the interpreter runs. `None` until the
     /// driver fills it in, and for every other import.
     pub model: Option<corvid_models::LoadedModel>,
+    /// The imported module that declares this import, by its path; `None`
+    /// for the program's own file. A model import is found by its alias
+    /// and this module, so two modules may each import a model as
+    /// `scorer`. Never written to a trace, which names the alias alone.
+    pub declared_in: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -1176,6 +1181,17 @@ pub enum IrExprKind {
         body: Box<IrExpr>,
     },
 
+    /// Dynamic fan-out (B46): `body` evaluated for each item of
+    /// `iterable`, bound to `var_local`, at most `limit` at a time; the
+    /// value is a `List` of the results in the input's order.
+    ParallelFor {
+        var_local: LocalId,
+        var_name: String,
+        iterable: Box<IrExpr>,
+        limit: Box<IrExpr>,
+        body: Box<IrExpr>,
+    },
+
     /// Map literal (slice 45g): parallel key/value lowered exprs.
     MapLiteral {
         keys: Vec<IrExpr>,
@@ -1590,18 +1606,22 @@ pub enum IrCallKind {
     /// refuses a program with one.
     Model {
         name: String,
+        /// The module whose import it is, as on [`IrImport::declared_in`].
+        declared_in: Option<std::path::PathBuf>,
     },
     /// An operation on an imported tokenizer (B51 N2), `tok.encode(text)`:
     /// `name` is the import's alias. Traced and replayed as a model call.
     Tokenizer {
         name: String,
         operation: corvid_models::TokenizerOperation,
+        declared_in: Option<std::path::PathBuf>,
     },
     /// `listen.transcribe(audio)` on an imported speech model (Native
     /// model inference N4d): `name` is the import's alias. It answers a
     /// `Stream<Segment>`, traced and replayed as a streamed model call.
     Transcribe {
         name: String,
+        declared_in: Option<std::path::PathBuf>,
     },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,

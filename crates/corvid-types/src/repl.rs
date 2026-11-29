@@ -70,6 +70,11 @@ fn type_ref(
         Type::JsonError => named_type("JsonError", span),
         Type::RegexMatch => named_type("RegexMatch", span),
         Type::Segment => named_type("Segment", span),
+        Type::ModelOutputs(outputs) => TypeRef::Qualified {
+            alias: Ident::new(outputs.model.clone(), span),
+            name: Ident::new(crate::ModelOutputs::NAME, span),
+            span,
+        },
         Type::RouteParams(_) if Type::actor() == *ty => named_type("Caller", span),
         Type::Tensor { element, shape } => TypeRef::Tensor {
             element: Ident::new(element.name(), span),

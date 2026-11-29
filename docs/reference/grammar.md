@@ -725,6 +725,7 @@ primary_expr      ::= literal
                     | map_literal
                     | struct_literal
                     | match_expr
+                    | parallel_for
                     | lambda_expr
                     | bounded_ask
                     | retry_expr
@@ -776,6 +777,18 @@ destructure_stmt  ::= struct_literal '=' expr NEWLINE
 # error rule is arm-ordered. `parallel` is contextual, not
 # reserved.
 parallel_stmt     ::= 'parallel' ':' INDENT (IDENT '=' expr NEWLINE)+ DEDENT
+
+# `parallel for` (B46) — the body, one expression, for every item of a
+# `List`, at most the limit at a time; the value is a `List` of the
+# results in the input's order. The limit is required, an `Int` from 1
+# to 256. The body is one expression so that items running at once share
+# no local they could assign; an item's steps go in an agent, as a
+# `parallel:` arm's do. The first failure in input order is the
+# fan-out's, and no item starts after it. Under `@budget` its worst case
+# is its most items times one item's. `parallel`, `at` and `most` are
+# contextual, not reserved.
+parallel_for      ::= 'parallel' 'for' IDENT 'in' expr ',' 'at' 'most' expr ':'
+                      INDENT expr NEWLINE DEDENT
 
 # `atomic:` (B09 P7a) — the block's table writes commit together when it
 # reaches its end, or are all undone when it is left through an error.

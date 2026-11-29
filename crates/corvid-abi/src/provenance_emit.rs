@@ -85,6 +85,11 @@ fn collect_expr_dependencies(expr: &Expr, out: &mut Vec<String>) {
         }
         Expr::FieldAccess { target, .. } => collect_expr_dependencies(target, out),
         Expr::Lambda { body, .. } => collect_expr_dependencies(body, out),
+        Expr::ParallelFor { iterable, limit, body, .. } => {
+            collect_expr_dependencies(iterable, out);
+            collect_expr_dependencies(limit, out);
+            collect_expr_dependencies(body, out);
+        }
         Expr::StructLiteral { fields, spread, .. } => {
             for f in fields {
                 if let Some(v) = &f.value {

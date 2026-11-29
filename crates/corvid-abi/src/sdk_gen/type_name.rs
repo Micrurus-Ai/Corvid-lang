@@ -40,7 +40,14 @@ impl std::fmt::Display for TypeName {
 }
 
 /// Parse one type name from the start of `text`; return it and the rest.
+/// A tensor's shape, `[batch, 8]`, is one argument whose head is the
+/// whole bracketed text, so the comma inside it does not split the type.
 fn parse_at(text: &str) -> (TypeName, &str) {
+    let text = text.trim_start();
+    if text.starts_with('[') {
+        let end = text.find(']').map_or(text.len(), |close| close + 1);
+        return (TypeName { head: text[..end].to_string(), args: Vec::new() }, &text[end..]);
+    }
     let end = text.find(['<', ',', '>']).unwrap_or(text.len());
     let head = text[..end].trim().to_string();
     let mut rest = &text[end..];
@@ -87,5 +94,21 @@ mod tests {
             }
         );
         assert_eq!(TypeName::parse("Answer"), named("Answer"));
+    }
+
+    /// A tensor's shape is one argument, and the name prints back as the
+    /// contract wrote it.
+    #[test]
+    fn a_tensor_shape_is_one_argument() {
+        let parsed = TypeName::parse("List<Tensor<Float32, [batch, 8]>>");
+        assert_eq!(
+            parsed,
+            TypeName {
+                head: "List".into(),
+                args: vec![TypeName { head: "Tensor".into(), args: vec![named("Float32"), named("[batch, 8]")] }],
+            }
+        );
+        assert_eq!(parsed.to_string(), "List<Tensor<Float32, [batch, 8]>>");
+        assert_eq!(TypeName::parse("Map<String, Tensor<Int64, [n]>>").arg(1).arg(1), &named("[n]"));
     }
 }

@@ -1061,6 +1061,8 @@ mod struct_literal_check;
 mod match_check;
 mod match_coverage;
 mod expr;
+mod fan_out;
+pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
 mod json_methods;
 mod regex_methods;

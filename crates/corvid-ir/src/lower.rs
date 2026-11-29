@@ -64,6 +64,9 @@ pub fn lower_with_modules(
         ir.tools.extend(module_ir.tools);
         ir.prompts.extend(module_ir.prompts);
         ir.agents.extend(module_ir.agents);
+        // A module's model imports travel with its agents, each marked with
+        // the module that declares it, so its calls find their own file.
+        ir.imports.extend(module_ir.imports.into_iter().filter(|import| import.source == IrImportSource::Model));
     }
 
     ir
@@ -829,6 +832,7 @@ impl<'a> Lowerer<'a> {
             alias: alias_name,
             span: i.span,
             model: None,
+            declared_in: self.current_module.map(|module| module.path.clone()),
         }
     }
 
@@ -1656,6 +1660,16 @@ impl<'a> Lowerer<'a> {
                     spread: spread.as_ref().map(|s| Box::new(self.lower_expr(s))),
                 }
             }
+            Expr::ParallelFor { var, iterable, limit, body, .. } => IrExprKind::ParallelFor {
+                var_local: match self.bindings.get(&var.span) {
+                    Some(Binding::Local(id)) => *id,
+                    _ => LocalId(u32::MAX),
+                },
+                var_name: var.name.clone(),
+                iterable: Box::new(self.lower_expr(iterable)),
+                limit: Box::new(self.lower_expr(limit)),
+                body: Box::new(self.lower_expr(body)),
+            },
             Expr::Lambda { params, body, .. } => IrExprKind::Lambda {
                 params: params
                     .iter()
@@ -2062,14 +2076,14 @@ impl<'a> Lowerer<'a> {
         // The checker allowed `transcribe` only on a speech model.
         if field.name == "transcribe" {
             return Some(IrExprKind::Call {
-                kind: IrCallKind::Transcribe { name: name.name.clone() },
+                kind: IrCallKind::Transcribe { name: name.name.clone(), declared_in: self.current_module.map(|module| module.path.clone()) },
                 callee_name: format!("{}.transcribe", name.name),
                 args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
             });
         }
         let operation = corvid_models::TokenizerOperation::named(&field.name)?;
         Some(IrExprKind::Call {
-            kind: IrCallKind::Tokenizer { name: name.name.clone(), operation },
+            kind: IrCallKind::Tokenizer { name: name.name.clone(), operation, declared_in: self.current_module.map(|module| module.path.clone()) },
             callee_name: format!("{}.{}", name.name, field.name),
             args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
         })
@@ -2412,7 +2426,7 @@ impl<'a> Lowerer<'a> {
                             }
                         }
                         DeclKind::Import if self.is_model_import(entry.span) => {
-                            IrCallKind::Model { name: name.name.clone() }
+                            IrCallKind::Model { name: name.name.clone(), declared_in: self.current_module.map(|module| module.path.clone()) }
                         }
                         _ => IrCallKind::Unknown,
                     };

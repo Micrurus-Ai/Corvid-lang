@@ -160,6 +160,8 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             model_version: None,
             result: result.clone(),
             chunk_boundaries: None,
+            engine: None,
+            device: None,
         },
         TraceEvent::ApprovalRequest { label, args, .. } => TraceEvent::ApprovalRequest {
             ts_ms: 0,

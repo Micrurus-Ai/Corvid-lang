@@ -1099,6 +1099,30 @@ agent refund_bot(id: String, items: Int where between(1, 50)) -> String:
 "#,
     },
     TourTopic {
+        name: "dynamic-fan-out",
+        title: "Fan Out Over Any Number of Items, Within a Written Limit",
+        category: "Agents",
+        pitch: "`parallel for lead in leads, at most 8:` runs its body for every item, at most eight at a time, and gives the results as a `List` in the input's order, whatever order they finished in. The limit is written in the source: how hard to hit a provider and how fast to spend is a choice, so there is no default. The first failure, in input order, is the fan-out's, and no item starts after it. Under `@budget` the worst case is the most items times one item's, checked before the program runs, so a fan-out over a list of unknown length is refused in a budgeted agent. A replay serves each item its own recorded answers. Where `Promise.all` or `asyncio.gather` would start 5,000 model calls at once, this starts eight.",
+        spec: "docs/proposals/dynamic-fan-out.md",
+        roadmap: "docs/backend-ai-roadmap.md",
+        test: "crates/corvid-vm/src/tests/fan_out.rs + crates/corvid-driver/tests/fan_out.rs",
+        non_scope: "Runs on the interpreter; a native build refuses it by name until native fan-out lands. The body is one expression, so an item's steps go in an agent. A fan-out span in the trace and progress events for the UI are next.",
+        source: r#"effect scoring:
+    cost: $0.01
+
+tool score(lead: String) -> Int uses scoring
+
+agent score_all(leads: List<String>) -> List<Int>:
+    return parallel for lead in leads, at most 8:
+        score(lead)
+
+@budget($0.10)
+agent score_some(count: Int where between(1, 10)) -> List<Int>:
+    return parallel for n in range(0, count), at most 4:
+        score("lead " + n.to_string())
+"#,
+    },
+    TourTopic {
         name: "compiler-questions",
         title: "Ask the Compiler, Not the Text",
         category: "Verification",
@@ -1106,7 +1130,7 @@ agent refund_bot(id: String, items: Int where between(1, 50)) -> String:
         spec: "docs/proposals/compiler-questions-for-coding-ais.md",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-driver/tests/callers.rs",
-        non_scope: "What a change to the working tree breaks (`impact_of_change`) and an effect and cost summary (`effects_of`) are the next slices; the server never writes code.",
+        non_scope: "The server answers about source; it never writes a file, runs the program or calls a model.",
         source: r#"identity users:
     provider google
     provisioning:
@@ -1146,7 +1170,7 @@ agent board_controls(card: Int) -> String:
         spec: "docs/reference/local-models.md",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-driver/tests/model_imports.rs",
-        non_scope: "Models with several outputs, models imported by imported modules, native and WebAssembly calls, SentencePiece GGUF tokenizers and typed streams from a local language model are refused by name for now; no model is bundled or downloaded.",
+        non_scope: "GGUF language models imported by imported modules, native and WebAssembly calls, and model outputs whose names are not Corvid names are refused by name for now; no model is bundled or downloaded.",
         source: r#"agent features() -> List<Int>:
     grid = Tensor.float32([0.5, 1.5, 2.5, 3.5], [2, 2])
     return grid.shape()

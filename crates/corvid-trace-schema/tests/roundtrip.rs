@@ -80,6 +80,8 @@ fn sample_trace() -> Vec<TraceEvent> {
             model_version: Some("2024-10-22".into()),
             result: json!("refund"),
             chunk_boundaries: None,
+            engine: Some("llama-cpp".into()),
+            device: Some("metal".into()),
         },
         TraceEvent::ApprovalRequest {
             ts_ms: 8,

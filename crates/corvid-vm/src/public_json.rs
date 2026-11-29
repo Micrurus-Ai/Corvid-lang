@@ -184,6 +184,9 @@ impl corvid_public_json::ValueBuilder for InterpreterValues {
     fn text_scalar(&mut self, value: TextScalar) -> Value {
         value_of_text_scalar(value)
     }
+    fn tensor(&mut self, tensor: corvid_models::TensorValue) -> Option<Value> {
+        Some(Value::Tensor(Arc::new(tensor)))
+    }
 }
 
 /// B06 — the interpreter value of a parsed text scalar. Tool and prompt
@@ -245,6 +248,13 @@ fn mismatch(expected: &str, value: &Value) -> String {
 
 impl corvid_public_json::ValueReader for InterpreterValues {
     type Value = Value;
+
+    fn tensor(&mut self, value: &Value) -> Result<corvid_models::TensorValue, String> {
+        match value {
+            Value::Tensor(tensor) => Ok((**tensor).clone()),
+            other => Err(mismatch("Tensor", other)),
+        }
+    }
 
     fn secret(&mut self, value: &Value) -> Result<J, String> {
         let Value::Secret(secret) = value else { return Err(mismatch("Secret", value)) };

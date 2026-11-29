@@ -517,6 +517,9 @@ impl<'a> Parser<'a> {
             }
             TokKind::KwReplay => self.parse_replay_expr(),
             TokKind::KwMatch => self.parse_match_expr(),
+            TokKind::Ident(w) if w == "parallel" && matches!(self.peek_ahead(1), TokKind::KwFor) => {
+                self.parse_parallel_for()
+            }
             TokKind::KwFn => self.parse_lambda_expr(),
             TokKind::Ident(name) => {
                 self.bump();

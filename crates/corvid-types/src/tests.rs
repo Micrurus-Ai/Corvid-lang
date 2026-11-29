@@ -4435,10 +4435,21 @@ agent idle() -> Stream<String>:
 }
 
 #[test]
-fn prompt_stream_modifiers_require_stream_return() {
+fn prompt_max_tokens_bounds_any_prompt() {
     let src = "\
 prompt generate(ctx: String) -> String:
     with max_tokens 10
+    \"Generate {ctx}\"
+";
+    let c = check(src);
+    assert!(c.errors.is_empty(), "a String prompt takes `with max_tokens`: {:?}", c.errors);
+}
+
+#[test]
+fn prompt_stream_modifiers_require_stream_return() {
+    let src = "\
+prompt generate(ctx: String) -> String:
+    with min_confidence 0.5
     \"Generate {ctx}\"
 ";
     let c = check(src);

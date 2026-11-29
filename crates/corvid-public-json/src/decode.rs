@@ -49,6 +49,12 @@ pub trait ValueBuilder {
         let _ = text;
         None
     }
+    /// A `Tensor`, already checked against its type, or `None` to refuse
+    /// it: only the interpreter holds tensors.
+    fn tensor(&mut self, tensor: corvid_models::TensorValue) -> Option<Self::Value> {
+        let _ = tensor;
+        None
+    }
     /// Release a value built for a decode that then failed.
     fn discard(&mut self, value: Self::Value) {
         drop(value);
@@ -169,6 +175,21 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 }
             }
             Type::Conflict(row, _) => self.decode_variant(json, &crate::conflict_decl(row), path),
+            Type::ModelOutputs(outputs) => self.decode_record(json, &crate::model_outputs_decl(outputs), path),
+            // `{"element", "shape", "data"}`, held to the declared element
+            // type and every fixed size.
+            Type::Tensor { element, shape } => {
+                let wanted = || corvid_models::tensor_type_text(*element, shape);
+                let tensor = corvid_models::TensorValue::from_json(json)
+                    .map_err(|problem| JsonDecodeError::new(path, wanted(), problem))?;
+                if !corvid_models::tensor_fits(*element, shape, tensor.element(), &tensor.shape) {
+                    let found: Vec<corvid_models::Dim> = tensor.shape.iter().map(|d| corvid_models::Dim::Fixed(*d)).collect();
+                    return Err(JsonDecodeError::new(path, wanted(), corvid_models::tensor_type_text(tensor.element(), &found)));
+                }
+                self.builder
+                    .tensor(tensor)
+                    .ok_or_else(|| JsonDecodeError::new(path, "a type with a JSON form here", "a tensor, which only the interpreter holds"))
+            }
             Type::JsonValue => Ok(self.builder.json(json)),
             // A builder that accepts secrets gets the text; every other
             // decode is refused as before. The message never quotes the

@@ -453,6 +453,11 @@ fn collect_expr_effects(
         corvid_ast::Expr::TrustBoundary { inner, .. } | corvid_ast::Expr::Lambda { body: inner, .. } => {
             collect_expr_effects(inner, file, resolved, effects);
         }
+        corvid_ast::Expr::ParallelFor { iterable, limit, body, .. } => {
+            collect_expr_effects(iterable, file, resolved, effects);
+            collect_expr_effects(limit, file, resolved, effects);
+            collect_expr_effects(body, file, resolved, effects);
+        }
         corvid_ast::Expr::Replay { trace, arms, else_body, .. } => {
             collect_expr_effects(trace, file, resolved, effects);
             for arm in arms {

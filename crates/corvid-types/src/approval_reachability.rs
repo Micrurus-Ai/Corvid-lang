@@ -260,6 +260,11 @@ impl<'a> ReachabilityPass<'a> {
             Expr::Lambda { body, .. } => {
                 self.check_expr(entrypoint, body, approvals, visiting);
             }
+            Expr::ParallelFor { iterable, limit, body, .. } => {
+                self.check_expr(entrypoint, iterable, approvals, visiting);
+                self.check_expr(entrypoint, limit, approvals, visiting);
+                self.check_expr(entrypoint, body, approvals, visiting);
+            }
             Expr::StructLiteral { fields, spread, .. } => {
                 for f in fields {
                     if let Some(v) = &f.value {

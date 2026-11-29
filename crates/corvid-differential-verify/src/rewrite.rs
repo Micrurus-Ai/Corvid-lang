@@ -387,6 +387,11 @@ fn rename_local_in_expr(expr: &mut Expr, resolved: &Resolved, target: LocalId, f
             }
         }
         Expr::Lambda { body, .. } => rename_local_in_expr(body, resolved, target, fresh),
+        Expr::ParallelFor { iterable, limit, body, .. } => {
+            rename_local_in_expr(iterable, resolved, target, fresh);
+            rename_local_in_expr(limit, resolved, target, fresh);
+            rename_local_in_expr(body, resolved, target, fresh);
+        }
         Expr::StructLiteral { fields, spread, .. } => {
             for f in fields {
                 if let Some(v) = &mut f.value {
@@ -818,6 +823,9 @@ fn expr_mentions_local(expr: &Expr, resolved: &Resolved, local: LocalId) -> bool
                 })
         }
         Expr::Lambda { body, .. } => expr_mentions_local(body, resolved, local),
+        Expr::ParallelFor { iterable, limit, body, .. } => {
+            [iterable, limit, body].into_iter().any(|part| expr_mentions_local(part, resolved, local))
+        }
         Expr::StructLiteral { fields, spread, .. } => {
             fields.iter().any(|f| {
                 f.value
@@ -1053,6 +1061,8 @@ fn fold_constants_in_expr(expr: &mut Expr) -> bool {
             false
         }
         Expr::Lambda { .. } => false,
+        // A fan-out is left as written, as a lambda is.
+        Expr::ParallelFor { .. } => false,
         Expr::StructLiteral { .. } => false,
         Expr::Match {
             scrutinee, arms, ..
@@ -1186,6 +1196,8 @@ fn is_pure_expr(expr: &Expr) -> bool {
         // Conservative: lambdas capture the environment; keep them
         // out of pure-expression substitution.
         Expr::Lambda { .. } => false,
+        // A fan-out calls its body for every item: never pure.
+        Expr::ParallelFor { .. } => false,
         // Conservative: named literals allocate cells; keep them out
         // of pure-expression substitution.
         Expr::StructLiteral { .. } => false,

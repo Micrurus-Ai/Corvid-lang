@@ -52,6 +52,19 @@ pub enum Expr {
     /// List literal: `[1, 2, 3]`.
     List { items: Vec<Expr>, span: Span },
 
+    /// Dynamic fan-out (B46): `parallel for doc in docs, at most 8:` and an
+    /// indented `body`, one expression evaluated for every item of
+    /// `iterable`, at most `limit` at a time. Its value is a `List` of
+    /// the bodies' values in the input's order. The body is one
+    /// expression so that items running at once share nothing to assign.
+    ParallelFor {
+        var: Ident,
+        iterable: Box<Expr>,
+        limit: Box<Expr>,
+        body: Box<Expr>,
+        span: Span,
+    },
+
     /// `match` expression (slice 45i): scrutinee + one or more
     /// pattern arms. Exhaustiveness is checked by the typechecker
     /// over sum-type variants, Option, Result, and Bool; other
@@ -170,6 +183,7 @@ impl Expr {
             | Expr::BinOp { span, .. }
             | Expr::UnOp { span, .. }
             | Expr::List { span, .. }
+            | Expr::ParallelFor { span, .. }
             | Expr::Match { span, .. }
             | Expr::Lambda { span, .. }
             | Expr::StructLiteral { span, .. }

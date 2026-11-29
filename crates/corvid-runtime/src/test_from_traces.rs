@@ -56,6 +56,7 @@ pub enum Verdict {
 pub enum Divergence {
     Replay(ReplayDivergence),
     DifferentialLlm(LlmDivergence),
+    DifferentialModel(crate::replay::ModelDivergence),
     DifferentialSubstitution(SubstitutionDivergence),
     DifferentialRunCompletion(RunCompletionDivergence),
 }
@@ -480,6 +481,7 @@ fn differential_divergences(report: &ReplayDifferentialReport) -> Vec<Divergence
             .cloned()
             .map(Divergence::DifferentialLlm),
     );
+    out.extend(report.model_divergences.iter().cloned().map(Divergence::DifferentialModel));
     out.extend(
         report
             .substitution_divergences
@@ -529,6 +531,9 @@ fn print_divergence_summary(path: &Path, divergences: &[Divergence]) {
             }
             Divergence::DifferentialSubstitution(div) => {
                 eprintln!("  step {} substitution {}", div.step, div.got_description);
+            }
+            Divergence::DifferentialModel(div) => {
+                eprintln!("  step {} local model `{}` {:?} -> {:?}", div.step, div.model, div.recorded, div.live);
             }
             Divergence::DifferentialRunCompletion(div) => {
                 eprintln!("  run completion at step {} changed", div.step);

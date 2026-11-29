@@ -9,25 +9,31 @@ use super::ReplayDivergence;
 use crate::errors::RuntimeError;
 use corvid_trace_schema::TraceEvent;
 
+/// What a replay does with a local model's call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReplayedModelCall {
+    /// Answer with these outputs: the recording's, or in mutation replay
+    /// the edited ones at the chosen step.
+    Served(Vec<serde_json::Value>),
+    /// Differential replay: run the model and compare its outputs with the
+    /// recording's through [`ReplaySource::compare_model_outputs`].
+    CompareLive { step: usize, recorded: Vec<serde_json::Value> },
+}
+
 impl ReplaySource {
     pub fn replay_model_call(
         &self,
         model: &str,
         sha256: &str,
         inputs: &[serde_json::Value],
-    ) -> Result<Vec<serde_json::Value>, RuntimeError> {
-        if !matches!(self.mode, ReplayMode::Substitute) {
-            // Narrowed by refusing: differential and mutation replay do
-            // not yet compare or substitute a model's outputs, so they
-            // refuse the call rather than run the model.
-            return Err(RuntimeError::LocalModelFailed {
-                model: model.to_string(),
-                message: "differential and mutation replay do not handle local model calls yet; replay this trace in substitute mode".to_string(),
-            });
-        }
+    ) -> Result<ReplayedModelCall, RuntimeError> {
         let described = format!("model={model} sha256={sha256} inputs={}", serde_json::Value::Array(inputs.to_vec()));
+        let mutation_step = match &self.mode {
+            ReplayMode::Mutation(mutation) => Some(mutation.next_step()),
+            _ => None,
+        };
         let mut cursor = self.cursor.lock().unwrap();
-        cursor
+        let recorded_call = cursor
             .expect_next(
                 &self.events,
                 |event| {
@@ -42,14 +48,46 @@ impl ReplaySource {
             )
             .map_err(RuntimeError::ReplayDivergence)?;
         let step = display_step(cursor.next_event_step(&self.events));
-        match cursor.next_event(&self.events) {
-            TraceEvent::ModelResult { model: m, outputs, .. } if m == model => Ok(outputs),
-            other => Err(RuntimeError::ReplayDivergence(ReplayDivergence {
+        let recorded_result = cursor.next_event(&self.events);
+        let TraceEvent::ModelResult { model: m, outputs, .. } = &recorded_result else {
+            return Err(RuntimeError::ReplayDivergence(ReplayDivergence {
                 step: step.saturating_sub(1),
-                expected: other,
+                expected: recorded_result,
                 got_kind: "model_result",
                 got_description: described,
-            })),
+            }));
+        };
+        if m != model {
+            return Err(RuntimeError::ReplayDivergence(ReplayDivergence {
+                step: step.saturating_sub(1),
+                expected: recorded_result.clone(),
+                got_kind: "model_result",
+                got_description: described,
+            }));
+        }
+        match &self.mode {
+            ReplayMode::Substitute => Ok(ReplayedModelCall::Served(outputs.clone())),
+            ReplayMode::Differential { .. } => Ok(ReplayedModelCall::CompareLive { step, recorded: outputs.clone() }),
+            ReplayMode::Mutation(mutation) if mutation_step == Some(mutation.step_1based) => {
+                super::mutation_validate::mutated_model_outputs(mutation, &recorded_call, &recorded_result)
+                    .map(ReplayedModelCall::Served)
+            }
+            ReplayMode::Mutation(_) => Ok(ReplayedModelCall::Served(outputs.clone())),
+        }
+    }
+
+    /// Differential replay: keep a divergence when the model's outputs now
+    /// differ from the recording's, as a prompt's answer does.
+    pub fn compare_model_outputs(&self, step: usize, model: &str, recorded: Vec<serde_json::Value>, live: Vec<serde_json::Value>) {
+        if recorded != live {
+            if let ReplayMode::Differential { report, .. } = &self.mode {
+                report.lock().unwrap().model_divergences.push(super::differential::ModelDivergence {
+                    step,
+                    model: model.to_string(),
+                    recorded,
+                    live,
+                });
+            }
         }
     }
 
@@ -62,16 +100,15 @@ impl ReplaySource {
         model: &str,
         sha256: &str,
         inputs: &[serde_json::Value],
-    ) -> Result<Vec<serde_json::Value>, RuntimeError> {
-        if !matches!(self.mode, ReplayMode::Substitute) {
-            return Err(RuntimeError::LocalModelFailed {
-                model: model.to_string(),
-                message: "differential and mutation replay do not handle local model calls yet; replay this trace in substitute mode".to_string(),
-            });
-        }
+    ) -> Result<ReplayedModelCall, RuntimeError> {
         let described = format!("model={model} sha256={sha256} inputs={}", serde_json::Value::Array(inputs.to_vec()));
+        let mutation_step = match &self.mode {
+            ReplayMode::Mutation(mutation) => Some(mutation.next_step()),
+            _ => None,
+        };
         let mut cursor = self.cursor.lock().unwrap();
-        cursor
+        let step = display_step(cursor.next_event_step(&self.events));
+        let recorded_call = cursor
             .expect_next(
                 &self.events,
                 |event| {
@@ -85,12 +122,24 @@ impl ReplaySource {
                 described.clone(),
             )
             .map_err(RuntimeError::ReplayDivergence)?;
-        match cursor.take_ahead(&self.events, |event| matches!(event, TraceEvent::ModelResult { model: m, .. } if m == model)) {
-            Some(TraceEvent::ModelResult { outputs, .. }) => Ok(outputs),
-            _ => Err(RuntimeError::LocalModelFailed {
-                model: model.to_string(),
-                message: "the trace holds the call but not its result".to_string(),
-            }),
+        let recorded_result = match cursor.take_ahead(&self.events, |event| matches!(event, TraceEvent::ModelResult { model: m, .. } if m == model)) {
+            Some(result) => result,
+            None => {
+                return Err(RuntimeError::LocalModelFailed {
+                    model: model.to_string(),
+                    message: "the trace holds the call but not its result".to_string(),
+                })
+            }
+        };
+        let TraceEvent::ModelResult { outputs, .. } = &recorded_result else { unreachable!("matched above") };
+        match &self.mode {
+            ReplayMode::Substitute => Ok(ReplayedModelCall::Served(outputs.clone())),
+            ReplayMode::Differential { .. } => Ok(ReplayedModelCall::CompareLive { step, recorded: outputs.clone() }),
+            ReplayMode::Mutation(mutation) if mutation_step == Some(mutation.step_1based) => {
+                super::mutation_validate::mutated_model_outputs(mutation, &recorded_call, &recorded_result)
+                    .map(ReplayedModelCall::Served)
+            }
+            ReplayMode::Mutation(_) => Ok(ReplayedModelCall::Served(outputs.clone())),
         }
     }
 }

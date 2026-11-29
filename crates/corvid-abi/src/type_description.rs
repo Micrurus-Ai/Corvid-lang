@@ -156,6 +156,11 @@ pub fn emit_type_description(
         Type::Segment => TypeDescription::Struct {
             name: "Segment".to_string(),
         },
+        // A model's outputs, by the name a program writes, `detector.Outputs`;
+        // the contract declares its fields.
+        Type::ModelOutputs(outputs) => TypeDescription::Struct {
+            name: outputs.type_name(),
+        },
         // B06 — `Decimal` has no C ABI form: native code holds it as
         // its exact text internally, and extern-c boundaries refuse it.
         // Named opaque, like `RegexMatch`, so signed manifests stay

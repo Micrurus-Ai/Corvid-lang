@@ -29,10 +29,11 @@ pub(crate) fn local_prompt_diagnostics(ir: &IrFile, local_prompts: &[LocalPrompt
             ))
         };
         let mut words = local.fixed_words.clone();
-        // A stream is sent text by text with no schema, as the VM's
-        // streaming dispatch sends it; the checker allows only `Stream<String>`.
+        // A stream of text is sent text by text with no schema, as the VM's
+        // streaming dispatch sends it. A stream of another type is answered
+        // as a hosted one is, one value held to the item type's schema.
         let schema = match &prompt.return_ty {
-            Type::Stream(_) => None,
+            Type::Stream(inner) if matches!(**inner, Type::String) => None,
             answers => corvid_prompt_format::reply_schema(answers, &types),
         };
         if let Some(schema) = schema {

@@ -18,6 +18,9 @@ pub struct TinyGguf {
     pub add_bos: bool,
     /// Seeds the random weights, so a different seed is a different model.
     pub weights_seed: u64,
+    /// With `tokenizer_model: "llama"`, give every SentencePiece piece the
+    /// same score, as some conversions write them.
+    pub equal_scores: bool,
 }
 
 /// A template in Qwen's shape: each message between `<|im_start|>` and
@@ -41,6 +44,7 @@ impl Default for TinyGguf {
             chat_template: Some(TINY_CHAT_TEMPLATE.to_string()),
             add_bos: false,
             weights_seed: 1,
+            equal_scores: false,
         }
     }
 }
@@ -65,7 +69,25 @@ fn byte_tokens() -> Vec<String> {
         .collect()
 }
 
+/// A SentencePiece vocabulary: `<unk>`, `<s>`, `</s>`, the 256 byte
+/// pieces `<0x00>` to `<0xFF>`, then pieces that build `▁hello`, each
+/// scored by how early it merges.
+pub const SENTENCEPIECE_PIECES: [&str; 10] = ["▁", "h", "e", "l", "o", "he", "hel", "hell", "hello", "▁hello"];
+
 impl TinyGguf {
+    /// Every SentencePiece token, in id order.
+    pub fn sentencepiece_tokens() -> Vec<String> {
+        let mut tokens: Vec<String> = ["<unk>", "<s>", "</s>"].iter().map(|t| t.to_string()).collect();
+        tokens.extend((0..=255u8).map(|byte| format!("<0x{}>", corvid_hex::encode(&[byte]).to_uppercase())));
+        tokens.extend(SENTENCEPIECE_PIECES.iter().map(|t| t.to_string()));
+        tokens
+    }
+
+    /// The id of SentencePiece `token`.
+    pub fn sentencepiece_id(token: &str) -> u32 {
+        Self::sentencepiece_tokens().iter().position(|t| t == token).expect("a token of the tiny vocabulary") as u32
+    }
+
     /// Every token, in id order: the bytes, the merged tokens, the control
     /// tokens.
     pub fn tokens() -> Vec<String> {
@@ -83,6 +105,9 @@ impl TinyGguf {
     }
 
     pub fn write(&self) -> Vec<u8> {
+        if self.tokenizer_model == "llama" {
+            return self.write_sentencepiece();
+        }
         let tokens = Self::tokens();
         let control = tokens.len() - CONTROL_TOKENS.len();
         let token_type: Vec<Value> =
@@ -103,6 +128,38 @@ impl TinyGguf {
         if let Some(template) = &self.chat_template {
             metadata.push(("tokenizer.chat_template".into(), Value::String(template.clone())));
         }
+        let tensors = self.weights(tokens.len(), &mut metadata);
+        let entries: Vec<(&str, &Value)> = metadata.iter().map(|(key, value)| (key.as_str(), value)).collect();
+        let tensor_entries: Vec<(&str, &QTensor)> = tensors.iter().map(|(name, tensor)| (name.as_str(), tensor)).collect();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        gguf_file::write(&mut bytes, &entries, &tensor_entries).expect("the tiny GGUF file is written");
+        bytes.into_inner()
+    }
+
+    /// The file with a SentencePiece tokenizer (`tokenizer.ggml.model =
+    /// "llama"`), as Llama 2, Mistral and Gemma files have.
+    fn write_sentencepiece(&self) -> Vec<u8> {
+        let tokens = Self::sentencepiece_tokens();
+        // unknown 2, control 3, byte 6, normal 1, as GGUF numbers them.
+        let token_type: Vec<Value> = (0..tokens.len())
+            .map(|id| Value::I32(match id { 0 => 2, 1 | 2 => 3, 3..=258 => 6, _ => 1 }))
+            .collect();
+        let scores: Vec<Value> = (0..tokens.len())
+            .map(|id| Value::F32(if self.equal_scores || id < 259 { 0.0 } else { -(id as f32 - 258.0) }))
+            .collect();
+        let arch = &self.architecture;
+        let mut metadata: Vec<(String, Value)> = vec![
+            ("general.architecture".into(), Value::String(arch.clone())),
+            (format!("{arch}.context_length"), Value::U32(self.context_length)),
+            ("tokenizer.ggml.model".into(), Value::String("llama".into())),
+            ("tokenizer.ggml.tokens".into(), Value::Array(tokens.iter().cloned().map(Value::String).collect())),
+            ("tokenizer.ggml.token_type".into(), Value::Array(token_type)),
+            ("tokenizer.ggml.scores".into(), Value::Array(scores)),
+            ("tokenizer.ggml.unknown_token_id".into(), Value::U32(0)),
+            ("tokenizer.ggml.bos_token_id".into(), Value::U32(1)),
+            ("tokenizer.ggml.eos_token_id".into(), Value::U32(2)),
+            ("tokenizer.ggml.add_bos_token".into(), Value::Bool(self.add_bos)),
+        ];
         let tensors = self.weights(tokens.len(), &mut metadata);
         let entries: Vec<(&str, &Value)> = metadata.iter().map(|(key, value)| (key.as_str(), value)).collect();
         let tensor_entries: Vec<(&str, &QTensor)> = tensors.iter().map(|(name, tensor)| (name.as_str(), tensor)).collect();

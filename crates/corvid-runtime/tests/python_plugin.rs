@@ -46,3 +46,18 @@ fn sandbox_allows_declared_filesystem_modules() {
         .expect("policy allows call");
     assert!(value.as_str().is_some());
 }
+
+/// Every Python call runs on one long-lived thread, whatever thread makes
+/// it. Python 3.14 tears a caller thread's Python state down in a
+/// thread-exit destructor, which crashed short-lived callers on exit, as a
+/// `cargo test` thread is. Python's own thread id shows where each call ran.
+#[test]
+fn calls_from_short_lived_threads_all_run_on_one_python_thread() {
+    let ids: Vec<serde_json::Value> = (0..8)
+        .map(|_| std::thread::spawn(|| PythonRuntime::new().call_function("threading", "get_ident", &[]).expect("python call")))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|thread| thread.join().expect("the caller thread ended cleanly"))
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[0] == pair[1]), "Python calls ran on more than one thread: {ids:?}");
+}

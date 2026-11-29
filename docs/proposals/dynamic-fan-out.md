@@ -1,6 +1,6 @@
 # Dynamic fan-out (B46, launch track step 8)
 
-**Status:** proposal, 2026-11-28. It adds statement grammar shared with the frontend, so it is posted for frontend review (item 11 of [the review brief](frontend-review-2026-11-27.md)) and built after one working day without objection.
+**Status:** FO-1 and FO-2 built 2026-11-29; FO-3 and FO-4 next. Proposed 2026-11-28. It adds statement grammar shared with the frontend, so it is posted for frontend review (item 11 of [the review brief](frontend-review-2026-11-27.md)) and built after one working day without objection.
 **Owner:** backend and AI (Claude Code, Windows session).
 **Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 8.
 
@@ -20,7 +20,7 @@ agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.0
 - **`parallel for x in list, at most N:`** runs the body for every item, at most `N` at a time, and gives the results as a `List` in the input's order, whatever order they finished in. The body's last expression is each item's result.
 - **The limit is written.** How many calls may run at once is a cost and load choice, so `at most N` is required, with `N` from 1 to 256. There is no default. `N` may be a name, not only a literal.
 - **Failure.** Each item that fails fails the whole statement, reported as the first failure in input order, as `parallel:` does today. The other running items are cancelled cooperatively, and their effects follow `parallel:`'s existing rules: a committed write completes. To keep going past a failure, the body uses `try ... else`, so each item's fallback is written next to it.
-- **Budgets.** The statement's worst-case cost is the body's worst case times the number of items, which is known only at run time. `@budget` therefore checks before starting: if the list's length times the body's worst case exceeds what is left of the budget, the statement refuses to start, with an error naming both numbers. It never starts work it may not be able to pay for, and it never stops halfway because the money ran out. A list whose length is refined (`docs: List<Document> where docs.length() <= 100`) gets a static check instead.
+- **Budgets.** (As built: under `@budget` the worst case is the most items times one item's, checked when the program is checked, as for a `for` loop, so a budgeted fan-out runs over a list literal, a bounded `range` or a query ending in `.take(N)`. A list of unknown length is refused in a budgeted agent, and the run-time check below remains as the second half.) The statement's worst-case cost is the body's worst case times the number of items, which is known only at run time. `@budget` therefore checks before starting: if the list's length times the body's worst case exceeds what is left of the budget, the statement refuses to start, with an error naming both numbers. It never starts work it may not be able to pay for, and it never stops halfway because the money ran out. A list whose length is refined (`docs: List<Document> where docs.length() <= 100`) gets a static check instead.
 - **Replay.** Each item's calls are recorded under its index, so a replay serves item 3's answers to item 3 whatever order the items finish in, and reproduces the result exactly.
 - **The trace and lineage** show one `fan-out` span with a child per item, in input order, with each item's cost and time. That is the record `corvid graph` (B47) draws.
 
@@ -44,10 +44,22 @@ agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.0
 
 1. `parallel for <name> in <expr>, at most <expr>:` begins a statement whose block's last expression is each item's value. Does your side parse statements inside agent and action bodies, and is this form safe for it?
 
+## Decided while building (2026-11-29)
+
+- **The body is one expression.** `parallel:` already allows only a call in each arm, so that concurrent work cannot assign the same outer local. A fan-out body with statements would have the same race. With one expression per item there is nothing shared to assign. An item that needs several steps puts them in an agent, as a `parallel:` arm does, and `try ... else` still fits on the line. This is a subset of the reviewed grammar, so the frontend's parser needs no change.
+
+  ```corvid
+  summaries = parallel for doc in docs, at most 8:
+      try summarize(doc) else Summary.unavailable(doc.id)
+  ```
+
+- **The interpreter reuses `parallel:`'s runner.** Each item runs as an arm, with its own buffered trace flushed in input order, sequential replay, and cancellation that lets an item past a non-reversible step finish. So a fan-out and a `parallel:` block behave the same way on failure and in replay.
+- **Order.** Built ahead of launch steps 4 and 7 (the flagship demo and visible agent activity), which wait on their paired frontend work. Frontend development agreed this grammar on 2026-11-28.
+
 ## Slices
 
-- [ ] FO-1. Grammar and checking: the statement, the required limit (1 to 256), the result list's type, refusal inside `atomic:`, and the budget rule.
-- [ ] FO-2. The interpreter: bounded concurrency, input-ordered results, cooperative cancellation, the before-start budget check, per-item recording and replay.
+- [x] FO-1. Built 2026-11-29. Grammar and checking: the statement, the required limit (1 to 256), the result list's type, refusal inside `atomic:`, and the budget rule.
+- [x] FO-2. Built 2026-11-29, through `parallel:`'s runner (`interp/parallel_arms.rs`), with the limit added. The interpreter: bounded concurrency, input-ordered results, cooperative cancellation, the before-start budget check, per-item recording and replay.
 - [ ] FO-3. The trace and lineage span, and the tour demo.
 - [ ] FO-4. Native code, refused by name until then.
 

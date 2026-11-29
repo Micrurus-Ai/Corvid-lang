@@ -55,7 +55,21 @@ In JSON, in traces and in the application contract, a tensor is `{"element", "sh
 
 ## Calling a model
 
-A call takes one tensor per input the file declares, in the file's order, and returns its output tensor. Checking happens in two places.
+A call takes one tensor per input the file declares, in the file's order, and returns its output tensor. Checking happens in two places, below.
+
+**A model with several outputs** returns one record, `scorer.Outputs`, with a field per output, named and typed as the file declares them. The model runs once:
+
+```corvid
+import model "models/detector.onnx" as detector effects: local_inference
+
+agent boxes(image: Tensor<Float32, [1, 3, 640, 640]>) -> Tensor<Float32, [n, 4]>:
+    found = detector(image)
+    return found.boxes
+```
+
+- `detector.Outputs` is a type a function can take or return. It belongs to its model: another model's outputs are another type, even with the same fields.
+- `to_json()` writes it as an object with a field per output, each in a tensor's JSON form.
+- An output whose name is not a plain Corvid name, such as `onnx::Gemm_12`, `output.1` or a keyword, is refused when the program is checked (`E0243`), naming it. Give the outputs plain names when the model is exported.
 
 **When the program is checked** (`E0242`), where the sizes are known:
 - the element type, the rank and every fixed size must match;
@@ -106,14 +120,14 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
 - **Everything comes from the file the hash pins:**
   - *Architectures:* Llama (2, 3 and the others llama.cpp writes as `llama`), Qwen2 and Qwen3. Any other is refused at the import (`E0339`).
   - *The context length.*
-  - *The tokenizer:* byte-level BPE files with the `qwen2` or `llama-bpe` pre-tokenizer, as Qwen2, Qwen2.5, Qwen3 and Llama 3 ship. It gives the same tokens as the model's own `tokenizer.json`. A SentencePiece file (Llama 2, Mistral, Gemma) or another pre-tokenizer is refused at the import, never tokenized by a guess.
+  - *The tokenizer:* byte-level BPE files with the `qwen2` or `llama-bpe` pre-tokenizer, as Qwen2, Qwen2.5, Qwen3 and Llama 3 ship, and SentencePiece files (`tokenizer.ggml.model = "llama"`), as Llama 2, Mistral and Gemma ship, built the way Hugging Face builds the model's own `tokenizer.json`: pieces merged in the order of their scores, a space written as `▁`, and any character the vocabulary lacks as its UTF-8 bytes. Each gives the same tokens as the model's own `tokenizer.json`. A SentencePiece file whose pieces all have the same score carries no merge order and is refused, as are other tokenizers and pre-tokenizers, never tokenized by a guess.
   - *The chat template:* the prompt is one user message inside the file's template, after any conversation history.
-- **The answer** stops at the model's end token, when the context is full, or at the prompt's `with max_tokens N` on a streaming prompt. With no `temperature`, the most likely token is always chosen, so the same prompt gets the same answer.
+- **The answer** stops at the model's end token, when the context is full, or at the prompt's `with max_tokens N`. With no `temperature`, the most likely token is always chosen, so the same prompt gets the same answer.
 - **A typed answer cannot be malformed.** A prompt that returns a type, such as `-> Review`, is answered with JSON generated held to the type's reply schema, the one hosted providers are sent. At each step the model may only choose tokens that keep the answer a valid start of a `Review`, and it stops when the value is complete. So it parses and fits the type every time, with no repair attempt; refinements (`Int where it >= 1`) are still checked when it is decoded, as for any model. The prompt is followed by one line, "Answer with JSON of this shape:" and the schema, so the model's own choices agree with the constraint.
   - A schema the constraint cannot hold exactly is refused when the program is checked (`E0244`), never sent unconstrained.
   - An `Int` is held to its 64 bits, every value from the lowest to the highest, and a stated range is kept exactly, also past 2^53.
   - An answer that cannot finish its value within the context or `max_tokens` fails (`LocalModelFailed`), never a value cut short.
-- **A stream is text for now.** `Stream<String>` streams; a stream of another type is refused (`E0244`).
+- **A stream of text streams; a stream of a type answers whole.** `Stream<String>` yields text as it is generated. `Stream<Review>` is answered as a hosted model answers it: one `Review`, generated held to its shape, as the stream's one value. A stream that yields each value as it is completed is planned, for hosted and local models alike.
 - **A prompt that cannot fit is refused before it runs.** If a prompt's own words, inside the chat template, with the shape line a typed answer adds, already fill the context, that is `E0244` when the program is checked. A prompt that overflows only with its arguments fails when it runs, before anything is generated.
 - **Same as any model:**
   - `@budget` charges each call the import's `effects:`;
@@ -121,6 +135,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
   - a replay answers without reading the weights;
   - recorded answers, when `[models] answers = "recorded"` chooses them, answer before the local model, as they do before any model.
 - **The weights** are read on the first answer and kept. One answer is generated at a time.
+- **The trace says what answered:** each answer's `llm_result` records `engine` (`candle` or `llama-cpp`) and `device` (`cpu` or `metal`).
 - **GPU and CPU can answer differently.** Their arithmetic rounds differently, so even a greedy answer can change between them. A Mac whose GPU Metal cannot open, such as a virtual machine without one, answers on the CPU. A replay always gives back the recorded answer.
 - **Calling it is refused:** a language model is routed to, never called (`E0243`).
 
@@ -145,7 +160,7 @@ A Whisper model is a Hugging Face model folder: `config.json` (with `"model_type
 - **Audio:** WAV, MP3, FLAC and Ogg Vorbis, mixed to mono and resampled to 16 kHz. Anything else, a damaged frame, or a recording shorter than it declares, fails the call by name, never heard in part.
 - **`Segment`** is a compiler-known record: `start: Duration` and `end: Duration`, where the words lie in the recording, and `text: Tainted<String>`. A transcript is what someone said, which may be an instruction meant for an assistant, so its words reach a prompt, a tool or an action as plain text only through an explicit `trusted(segment.text)`.
 - **Decoding** is greedy, under Whisper's timestamp rules, so the same audio gets the same transcript on the same device. A multilingual model detects the language; an English-only (`.en`) model is English. A window heard as silence gives no segment.
-- **Same as any model:** `@budget` charges each call the import's `effects:`. The call is traced as a `model_call` named `listen.transcribe`, with the model's SHA-256 and the audio's SHA-256 and length, never the audio. Its segments are traced when the stream ends, or the segments read so far when the loop stops. A replay serves the recorded segments without reading the weights, also when the loop makes model calls of its own; other audio, or a changed model, diverges.
+- **Same as any model:** `@budget` charges each call the import's `effects:`. The call is traced as a `model_call` named `listen.transcribe`, with the model's SHA-256 and the audio's SHA-256 and length, never the audio. Its segments are traced when the stream ends, or the segments read so far when the loop stops. A replay serves the recorded segments without reading the weights, also when the loop makes model calls of its own; other audio, or a changed model, diverges. Differential replay transcribes again and reports segments that differ; mutation replay serves edited ones.
 - **One shape everywhere:** a program that uses `Segment` lists it in its application contract as a record whose `text` is `Tainted<String>`, so the TypeScript, Python, Swift and Kotlin clients and the OpenAPI document all describe it, and a page shows its words as a machine transcript. Its public JSON is `{"end": "PT2.54S", "start": "PT1S", "text": "…"}`, the times as their exact ISO duration text. `segment.to_json()` is `Tainted<String>`, like the words in it. An `Upload<Audio>` accepts every format `transcribe` decodes.
 - **Any other use is refused:** calling the model, or any name but `transcribe` on it, is `E0243`.
 
@@ -161,12 +176,12 @@ scorer = "onnxruntime"
 library = "/opt/onnxruntime/lib/libonnxruntime.so"
 ```
 
-- **ONNX Runtime** runs ONNX models, with the full operator set. It needs a `corvid` built with `--features onnxruntime` (releases leave it off for now) and the library, version 1.17 or newer, which you install: Microsoft's release or the `onnxruntime` Python wheel both hold it. `library` is absolute or relative to `corvid.toml`. Corvid loads exactly that file, searches nowhere else and downloads nothing.
+- **ONNX Runtime** runs ONNX models, with the full operator set. Every release of `corvid` includes it (a source build needs `--features onnxruntime`), and it needs the library, version 1.17 or newer, which you install: Microsoft's release or the `onnxruntime` Python wheel both hold it. `library` is absolute or relative to `corvid.toml`. Corvid loads exactly that file, searches nowhere else and downloads nothing.
 - **Chosen, never guessed.** A model with no entry runs on `tract`. An entry naming a model the program does not import, a backend Corvid does not know, a backend for a model that is not ONNX, a missing `library`, or a file that does not exist is an error when the program is checked (`E0339`). A misspelled table, such as `[models.backend]`, makes `corvid.toml` unreadable (`E0245`), never ignored. A `corvid` built without the backend refuses it by name.
 - **Loaded before the program starts.** A library that cannot be loaded stops the run before anything happens. One program loads one library.
 - **The same program.** The signature is still read from the file when the program is checked, and the hash pin, effects, budgets and replay are unchanged. Each `model_call` in the trace records `backend: "onnxruntime"`, because two engines can round differently; a replay serves the recorded answer without loading the library.
 - **Execution providers:** `[models.onnxruntime] providers = ["coreml", "cpu"]` runs on Apple's Neural Engine and GPU, `["cuda", "cpu"]` on an NVIDIA GPU, in priority order; left out, the CPU. ONNX Runtime runs each part of a model on the first provider that supports it, so the CPU runs what an accelerator cannot. An unknown or repeated name, or an empty list, is `E0339` when the program is checked; a provider the library was built without stops the program before it starts (CUDA needs Microsoft's GPU build), never skipped. The trace names the providers: `backend: "onnxruntime[coreml,cpu]"`. An accelerator can round differently from the CPU.
-- **llama.cpp** runs GGUF language models: `[models.backends] local_chat = "llama-cpp"`, in a `corvid` built with `--features llama-cpp` (it compiles llama.cpp with CMake, so it needs a C++ toolchain; releases leave it off for now). Only the forward pass is llama.cpp's: Corvid still tokenizes the prompt, applies the chat template, samples each token and holds a typed answer to its type, so token counts, seeds and constraints are the same as on `candle`. The model runs on the GPU only in a `corvid` built with `metal`. A file whose vocabulary llama.cpp reads differently is refused. A short greedy answer is token for token candle's; over a long one the two can part where two tokens are nearly tied.
+- **llama.cpp** runs GGUF language models: `[models.backends] local_chat = "llama-cpp"`, in a `corvid` built with `--features llama-cpp` (it compiles llama.cpp with CMake, so it needs a C++ toolchain). Releases do not include it yet: it is to be built and tested on every release target first, and until then a project that names `llama-cpp` is refused by name in a release build, while `candle` gives the same answers. Only the forward pass is llama.cpp's: Corvid still tokenizes the prompt, applies the chat template, samples each token and holds a typed answer to its type, so token counts, seeds and constraints are the same as on `candle`. The model runs on the GPU only in a `corvid` built with `metal`. A file whose vocabulary llama.cpp reads differently is refused. A short greedy answer is token for token candle's; over a long one the two can part where two tokens are nearly tied.
 
 ## Building Corvid with local models
 
@@ -179,10 +194,8 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 
 ## Not yet, refused by name
 
-- A model with several outputs (`E0243`). This is planned: a record with a field per output.
-- A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
+- A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
+- A GGUF language model imported by an imported module (`E0339`): prompts route to it by name across the program, so import it in the file that is checked or run. Tensor models, tokenizers and speech models may be imported by any module, each relative to its own file.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
-- Differential and mutation replay of a model call. Substitute replay serves it.
-- SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed streams from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).

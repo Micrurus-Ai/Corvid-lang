@@ -25,6 +25,9 @@ pub enum NotNativeReason {
     },
     /// An `atomic:` block (B09 P7a), which groups table writes.
     AtomicBlock,
+    /// A dynamic fan-out (B46), which runs on the interpreter until native
+    /// fan-out is built (FO-4).
+    FanOut,
     PythonImport {
         module: String,
     },
@@ -169,6 +172,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::TableOperation { table } => write!(
                 f,
                 "program reads or writes table `{table}` - table operations run on the interpreter until native tables land (B09 P6)"
+            ),
+            Self::FanOut => write!(
+                f,
+                "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
             ),
             Self::AtomicBlock => write!(
                 f,
@@ -459,6 +466,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::Lambda { body, .. } if corvid_codegen_cl::native_callback_type(&expr.ty)
             && corvid_codegen_cl::native_lambda_locals(body).is_some() => Ok(()),
         IrExprKind::Lambda { .. } => Err(NotNativeReason::CallbackNotNative),
+        IrExprKind::ParallelFor { .. } => Err(NotNativeReason::FanOut),
         // Named struct literals are interpreter-only in 45n.
         IrExprKind::StructLiteral { .. } => Err(NotNativeReason::PlaceAssignmentNotNative),
         // `Page<Item>` responses are interpreter-only in 52c-2.
@@ -535,7 +543,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             args,
         } => {
             match kind {
-                IrCallKind::Model { name } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name } => {
+                IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } => {
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
                 }
                 IrCallKind::EnumConstructor { .. } => {}

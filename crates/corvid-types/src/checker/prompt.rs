@@ -28,8 +28,9 @@ impl<'a> Checker<'a> {
                 context: format!("return type of function-calling prompt `{}`", p.name.name),
             }, p.return_ty.span()));
         }
+        // `with max_tokens N` bounds any prompt's answer; on a stream it is
+        // also checked as the answer arrives.
         let has_stream_modifiers = p.stream.min_confidence.is_some()
-            || p.stream.max_tokens.is_some()
             || p.stream.backpressure.is_some()
             || p.stream.escalate_to.is_some();
 
@@ -537,29 +538,11 @@ impl<'a> Checker<'a> {
 
     /// A prompt routed to an imported GGUF model (Native model inference
     /// N3). It answers text, a typed value through generation constrained
-    /// to the declared type, or a stream of text. Whether the type's schema
+    /// to the declared type, or a stream of either. Whether the type's schema
     /// can be enforced, and whether the template's own words and the schema
     /// fit the model's context, are checked by the driver after lowering,
     /// where the schema is built (`LocalPrompt`).
     fn check_local_language_prompt(&mut self, prompt: &PromptDecl, model: &Ident) {
-        let answers = self.type_ref_to_type(&prompt.return_ty);
-        if let Type::Stream(inner) = &answers {
-            if !matches!(**inner, Type::String) {
-                // Narrowed by refusing; widened on the roadmap.
-                self.errors.push(TypeError::new(
-                    TypeErrorKind::LocalModelPrompt {
-                        prompt: prompt.name.name.clone(),
-                        model: model.name.clone(),
-                        problem: format!(
-                            "it streams `{}`, and a local language model streams `String` for now; a typed answer is generated whole",
-                            inner.display_name_with(&|id| self.types_by_id.get(&id).map(|decl| decl.name.name.clone()))
-                        ),
-                    },
-                    model.span,
-                ));
-                return;
-            }
-        }
         let fixed_words: String = if prompt.messages.is_empty() {
             without_placeholders(&prompt.template)
         } else {

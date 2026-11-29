@@ -136,6 +136,11 @@ impl<'a> Checker<'a> {
             Expr::Lambda { body, .. } => {
                 self.walk_deterministic_expr(agent, body);
             }
+            Expr::ParallelFor { iterable, limit, body, .. } => {
+                self.walk_deterministic_expr(agent, iterable);
+                self.walk_deterministic_expr(agent, limit);
+                self.walk_deterministic_expr(agent, body);
+            }
             Expr::StructLiteral { fields, spread, .. } => {
                 for f in fields {
                     if let Some(v) = &f.value {
@@ -427,6 +432,11 @@ fn collect_replayability_violations_in_expr(expr: &Expr, out: &mut Vec<Replayabi
             collect_replayability_violations_in_expr(target, out);
         }
         Expr::Lambda { body, .. } => {
+            collect_replayability_violations_in_expr(body, out);
+        }
+        Expr::ParallelFor { iterable, limit, body, .. } => {
+            collect_replayability_violations_in_expr(iterable, out);
+            collect_replayability_violations_in_expr(limit, out);
             collect_replayability_violations_in_expr(body, out);
         }
         Expr::StructLiteral { fields, spread, .. } => {

@@ -3,6 +3,7 @@ mod cursor;
 mod differential;
 mod event_classify;
 mod model_calls;
+pub use model_calls::ReplayedModelCall;
 mod mutation;
 mod mutation_session;
 mod mutation_validate;
@@ -32,7 +33,7 @@ use corvid_trace_schema::{
 };
 use cursor::TraceCursor;
 pub use differential::{
-    LlmDivergence, ReplayDifferentialReport, RunCompletionDivergence, SubstitutionDivergence,
+    LlmDivergence, ModelDivergence, ReplayDifferentialReport, RunCompletionDivergence, SubstitutionDivergence,
 };
 // `ReplayDivergence` moved to `corvid-runtime-core` in slice
 // 33J7b-3d so the wasm-clean errors module can reference it

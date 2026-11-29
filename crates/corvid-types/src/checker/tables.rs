@@ -230,37 +230,19 @@ impl<'a> Checker<'a> {
         visited: &mut Vec<String>,
         refusals: &mut Vec<(Span, String)>,
     ) {
-        let mut stmts = Vec::new();
         let mut calls = Vec::new();
-        let mut caught = Vec::new();
-        corvid_ast::visit::walk_block(body, &mut |stmt| stmts.push(stmt), &mut |expr| {
+        corvid_ast::visit::walk_block(body, &mut |_| {}, &mut |expr| {
             if let Expr::Call { callee, args, span } = expr {
                 calls.push((callee.as_ref(), args.as_slice(), *span));
             }
-            if let Expr::TryRetry { fallback: Some(_), span, .. } = expr {
-                caught.push(*span);
-            }
         });
-        for span in caught {
-            let via = through.map(|agent| format!(" (in agent `{agent}`, called inside the block)")).unwrap_or_default();
-            refusals.push((
-                span,
-                format!("an `atomic:` block cannot hold a `try ... else`{via}: a failure leaves the transaction unusable, so the block must roll back; put the `try ... else` around the call to the agent that holds the block"),
-            ));
+        let via = through.map(|agent| format!(" (in agent `{agent}`, called inside the block)")).unwrap_or_default();
+        // The block itself is the outermost `atomic:`; one inside an agent it
+        // calls is another.
+        for (span, part) in atomic_unfit_parts(body, through.is_some()) {
+            refusals.push((span, part.refusal(&via)));
         }
-        let at = |span: Span, what: &str| {
-            let via = through.map(|agent| format!(" (in agent `{agent}`, called inside the block)")).unwrap_or_default();
-            (span, format!("an `atomic:` block cannot hold {what}{via}, because the database cannot undo it"))
-        };
-        for stmt in stmts {
-            match stmt {
-                Stmt::Atomic { span, .. } if through.is_some() => refusals.push(at(*span, "another `atomic:` block")),
-                Stmt::Approve { span, .. } => refusals.push(at(*span, "an `approve`")),
-                Stmt::Yield { span, .. } => refusals.push(at(*span, "a `yield`")),
-                Stmt::Parallel { span, .. } => refusals.push(at(*span, "a `parallel:` block")),
-                _ => {}
-            }
-        }
+        let at = |span: Span, what: &str| (span, format!("an `atomic:` block cannot hold {what}{via}, because the database cannot undo it"));
         for (callee, args, span) in calls {
             let table_operation = crate::table_ops::table_call_target(callee, self.file, self.symbols, self.bindings).is_some()
                 || crate::table_ops::table_query_call(callee, args, self.file, self.symbols, self.bindings).is_some();
@@ -780,25 +762,21 @@ fn imported_atomic_refusals<'m>(
         return;
     }
     visited.push(key);
-    let mut stmts = Vec::new();
     let mut calls = Vec::new();
-    corvid_ast::visit::walk_block(body, &mut |stmt| stmts.push(stmt), &mut |expr| {
+    corvid_ast::visit::walk_block(body, &mut |_| {}, &mut |expr| {
         if let Expr::Call { callee, args, .. } = expr {
             calls.push((callee.as_ref(), args.as_slice()));
         }
     });
-    let refuse = |what: &str| {
-        (call, format!("an `atomic:` block cannot hold {what} (in imported agent `{agent}`, called inside the block), because the database cannot undo it"))
-    };
-    for stmt in stmts {
-        match stmt {
-            Stmt::Atomic { .. } => refusals.push(refuse("another `atomic:` block")),
-            Stmt::Approve { .. } => refusals.push(refuse("an `approve`")),
-            Stmt::Yield { .. } => refusals.push(refuse("a `yield`")),
-            Stmt::Parallel { .. } => refusals.push(refuse("a `parallel:` block")),
-            _ => {}
-        }
+    let via = format!(" (in imported agent `{agent}`, called inside the block)");
+    for (_, part) in atomic_unfit_parts(body, true) {
+        // The imported module's spans are its own, so the refusal points at
+        // the call that brings the agent into the block.
+        refusals.push((call, part.refusal(&via)));
     }
+    let refuse = |what: &str| {
+        (call, format!("an `atomic:` block cannot hold {what}{via}, because the database cannot undo it"))
+    };
     for (callee, args) in calls {
         let table_operation = crate::table_ops::table_call_target(callee, view.file, view.symbols, view.bindings).is_some()
             || crate::table_ops::table_query_call(callee, args, view.file, view.symbols, view.bindings).is_some();
@@ -1145,4 +1123,63 @@ agent every() -> List<Shelf>:
         let deterministic = messages(&format!("{LIBRARY}\n@deterministic\nagent peek() -> List<Shelf>:\n    return Shelf.all()\n"));
         assert!(deterministic.iter().any(|m| m.contains("database operation")), "{deterministic:#?}");
     }
+}
+
+/// Something an `atomic:` block cannot hold other than a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtomicUnfit {
+    Atomic,
+    Approve,
+    Yield,
+    Parallel,
+    FanOut,
+    TryElse,
+}
+
+impl AtomicUnfit {
+    /// The refusal, with `via` saying which agent holds it, if not the block.
+    fn refusal(self, via: &str) -> String {
+        let what = match self {
+            Self::Atomic => "another `atomic:` block",
+            Self::Approve => "an `approve`",
+            Self::Yield => "a `yield`",
+            Self::Parallel => "a `parallel:` block",
+            Self::FanOut => "a `parallel for`",
+            Self::TryElse => {
+                return format!(
+                    "an `atomic:` block cannot hold a `try ... else`{via}: a failure leaves the transaction unusable, so the block must roll back; put the `try ... else` around the call to the agent that holds the block"
+                )
+            }
+        };
+        format!("an `atomic:` block cannot hold {what}{via}, because the database cannot undo it")
+    }
+}
+
+/// Every statement or expression in `body` an `atomic:` block cannot
+/// hold, besides its calls, with where it is. The program's own agents and
+/// imported ones are both held to this one list. `inner_atomic` refuses
+/// an `atomic:` inside it, which the outermost block's own body may not
+/// count.
+fn atomic_unfit_parts(body: &Block, inner_atomic: bool) -> Vec<(Span, AtomicUnfit)> {
+    let mut statements = Vec::new();
+    let mut expressions = Vec::new();
+    corvid_ast::visit::walk_block(
+        body,
+        &mut |stmt| match stmt {
+            Stmt::Atomic { span, .. } if inner_atomic => statements.push((*span, AtomicUnfit::Atomic)),
+            Stmt::Approve { span, .. } => statements.push((*span, AtomicUnfit::Approve)),
+            Stmt::Yield { span, .. } => statements.push((*span, AtomicUnfit::Yield)),
+            Stmt::Parallel { span, .. } => statements.push((*span, AtomicUnfit::Parallel)),
+            _ => {}
+        },
+        &mut |expr| match expr {
+            Expr::ParallelFor { span, .. } => expressions.push((*span, AtomicUnfit::FanOut)),
+            Expr::TryRetry { fallback: Some(_), span, .. } => expressions.push((*span, AtomicUnfit::TryElse)),
+            _ => {}
+        },
+    );
+    let mut parts = statements;
+    parts.extend(expressions);
+    parts.sort_by_key(|(span, _)| span.start);
+    parts
 }

@@ -58,6 +58,7 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
                         || expr_uses_runtime(&arm.body)
                 })
         }
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body].into_iter().any(|part| expr_uses_runtime(part)),
         IrExprKind::Lambda { body, .. } => expr_uses_runtime(body),
         IrExprKind::StructLiteral { fields, spread, .. } => {
             fields.iter().any(|(_, v)| expr_uses_runtime(v))
@@ -464,7 +465,7 @@ fn prints_as_json(ty: &Type) -> bool {
 
 fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
     match ty {
-        Type::Tensor { .. } | Type::Segment => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
+        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
             if native_public_json_type(ty, types) {
                 Ok(())

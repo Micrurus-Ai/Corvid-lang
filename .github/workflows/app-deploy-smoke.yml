@@ -54,6 +54,12 @@ jobs:
       # asserts the manifest envelope. Also runs the manifest-shape guard
       # and the L47 deploy-package gate
       # (`every_reference_app_produces_a_complete_deploy_package`).
+      # Python tools load through the `corvid_python` plugin beside
+      # `corvid` (Python on demand), so the serve tests that autoload a
+      # `tools.py` need it built first, as `ci.yml` does.
+      - name: Build the Python plugin
+        run: cargo build -p corvid-python
+
       - name: serve smoke + manifest shape + L47 deploy package gate
         run: cargo test -p corvid-cli --test serve_smoke --test deploy_manifests -- --nocapture
 
