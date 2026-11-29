@@ -22,6 +22,21 @@ pub(super) struct OciLabels<'a> {
     source_sha256: String,
 }
 
+/// The key a deploy package's statements are signed with, from
+/// `CORVID_DEPLOY_SIGNING_KEY`. The package attestation and `corvid ship
+/// --image-only`'s image statement both read it here.
+pub(crate) fn deploy_signing_key() -> Result<corvid_abi::SigningKey> {
+    let raw = std::env::var("CORVID_DEPLOY_SIGNING_KEY").map_err(|_| {
+        anyhow::anyhow!(
+            "CORVID_DEPLOY_SIGNING_KEY is required for the deploy package's signed \
+             attestation envelope. Set it to a 32-byte ed25519 seed encoded as 64 \
+             hex characters (e.g. `openssl rand -hex 32` output). See \
+             `corvid deploy package --help` for the env-var contract."
+        )
+    })?;
+    load_signing_key(&KeySource::Env(raw)).map_err(|err| anyhow::anyhow!("load CORVID_DEPLOY_SIGNING_KEY: {err}"))
+}
+
 pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
     let app_name = app
         .file_name()
@@ -48,16 +63,7 @@ pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>, connector_mode
     // key is threaded through to `render_attestation` so the
     // attestation step doesn't re-read the env (single source of
     // truth + an atomic precondition).
-    let signing_key_raw = std::env::var("CORVID_DEPLOY_SIGNING_KEY").map_err(|_| {
-        anyhow::anyhow!(
-            "CORVID_DEPLOY_SIGNING_KEY is required for the deploy package's signed \
-             attestation envelope. Set it to a 32-byte ed25519 seed encoded as 64 \
-             hex characters (e.g. `openssl rand -hex 32` output). See \
-             `corvid deploy package --help` for the env-var contract."
-        )
-    })?;
-    let signing_key = load_signing_key(&KeySource::Env(signing_key_raw))
-        .map_err(|err| anyhow::anyhow!("load CORVID_DEPLOY_SIGNING_KEY: {err}"))?;
+    let signing_key = deploy_signing_key()?;
 
     // 43O: chain anchor for the deploy attestation. When `--cdylib`
     // is provided, the SHA-256 of the cdylib's bytes goes into the

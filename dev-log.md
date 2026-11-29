@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### A signed image for any host (one-command deployment, SH-1e)
+
+`corvid ship --image-only [--tag <ref>]` is for a host Corvid has no adapter for. It reads the plan (every refusal stops it) and the deploy key, before anything is written. Then it writes the deploy package to `target/ship/package` and builds its Dockerfile with the container tool. That is `docker` by default; `CORVID_CONTAINER` names another, such as `podman`. The build uses `--iidfile`, so the image ID comes from the tool, not from parsing its output. Last, it signs `image-attestation.dsse.json`, payload type `application/vnd.corvid.ship.image.v1+json`, with the same key as the package attestation. The statement holds the app, tag, image ID and the SHA-256 of the package's attestation, so an image can be checked against the package it was built from. Nothing is pushed, so nothing is published and no confirmation is asked.
+
+The key loading moved into one function, `deploy_signing_key`, which the package attestation and the image statement both call.
+
+**Proof:** `ship_image.rs`, against a stand-in container tool:
+- the build runs from the package's Dockerfile with `--iidfile` and never pushes;
+- the statement verifies against the deploy key and names the image ID and the package attestation's digest;
+- the default tag is the app and its source's digest;
+- without a key nothing is built or written;
+- `--image-only` with `--to`, and `--tag` without `--image-only`, are refused.
+
+**Simpler alternatives:**
+- Printing the digest alone, as first planned, leaves nothing to tie the image to the package.
+- Pushing to a registry is a publish, and belongs to an adapter that asks first.
+
 ### Apps with databases deploy to Fly (one-command deployment, SH-2b)
 
 `corvid ship --to fly` refused any program with a database. Now:

@@ -874,6 +874,16 @@ pub enum Command {
         /// Redeploy the previous release (not built yet).
         #[arg(long)]
         rollback: bool,
+        /// Build the signed image the deploy package describes, for a host
+        /// Corvid has no adapter for, and publish nothing. Uses `docker`,
+        /// or the tool `CORVID_CONTAINER` names. Needs
+        /// `CORVID_DEPLOY_SIGNING_KEY`.
+        #[arg(long)]
+        image_only: bool,
+        /// The image's tag with `--image-only`. Defaults to the app's name
+        /// and the start of its source's SHA-256.
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
     },
     /// Generate deployment artifacts for a Corvid backend app.
     Deploy {

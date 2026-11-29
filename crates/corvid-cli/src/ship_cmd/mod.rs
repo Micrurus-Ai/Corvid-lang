@@ -1,8 +1,10 @@
 //! `corvid ship`: deploy an app from what the program itself needs
 //! (B43). The plan (`plan.rs`) is what `--plan` prints and what every
-//! deploy checks first; each host is an adapter (`fly.rs`).
+//! deploy checks first; each host is an adapter (`fly.rs`), and
+//! `--image-only` builds the signed image for any other host (`image.rs`).
 
 mod fly;
+mod image;
 mod plan;
 pub(crate) use plan::*;
 
@@ -22,6 +24,8 @@ pub(crate) struct ShipArgs<'a> {
     pub volume_size: Option<&'a str>,
     pub yes: bool,
     pub rollback: bool,
+    pub image_only: bool,
+    pub tag: Option<&'a str>,
 }
 
 pub(crate) fn cmd_ship(app: &Path, args: &ShipArgs<'_>) -> Result<u8> {
@@ -39,8 +43,22 @@ pub(crate) fn cmd_ship(app: &Path, args: &ShipArgs<'_>) -> Result<u8> {
              `fly releases` and `fly deploy --image <ref>` meanwhile."
         );
     }
+    if args.image_only {
+        if let Some(to) = args.to {
+            bail!("`--image-only` builds an image and publishes nothing, so it takes no host; remove `--to {to}`.");
+        }
+        print!("{}", plan.render(&env));
+        let app = app.canonicalize()?;
+        return image::build_image(&app, &plan, args.tag);
+    }
+    if args.tag.is_some() {
+        bail!("`--tag` names the image `--image-only` builds; pass `--image-only` with it.");
+    }
     let Some(to) = args.to else {
-        bail!("name the host to deploy to: `--to fly`. To see what the deploy needs first, run `corvid ship --plan`.");
+        bail!(
+            "name the host to deploy to: `--to fly`, or build the signed image for another host with \
+             `--image-only`. To see what the deploy needs first, run `corvid ship --plan`."
+        );
     };
     match to {
         "fly" => {
