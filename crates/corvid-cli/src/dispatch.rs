@@ -505,13 +505,15 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
         },
         Some(Command::Repl) => cmd_repl(),
         Some(Command::Doctor) => cmd_doctor(),
-        Some(Command::Ship { app, plan, connector_mode, to, name, access, yes, rollback }) => {
+        Some(Command::Ship { app, plan, connector_mode, to, name, access, region, volume_size, yes, rollback }) => {
             crate::ship_cmd::cmd_ship(&app, &crate::ship_cmd::ShipArgs {
                 plan,
                 connector_mode: connector_mode.as_deref(),
                 to: to.as_deref(),
                 name: name.as_deref(),
                 access: access.as_deref(),
+                region: region.as_deref(),
+                volume_size: volume_size.as_deref(),
                 yes,
                 rollback,
             })

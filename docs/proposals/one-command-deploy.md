@@ -115,8 +115,37 @@ Deployed: https://notes-7f3a.fly.dev
 - **The files are the deploy package's.** The Dockerfile and `fly.toml` come from the same renderers `corvid deploy paas` uses, written to `target/ship/`.
 - **`flyctl` is found on `PATH`, or at `CORVID_FLYCTL`.** Tests point that variable at a stand-in that records each call and its stdin, so no test touches a real account.
 
+### SH-2b in detail: where the data lives
+
+```text
+$ LIBRARY_DATABASE=/data/library.sqlite corvid ship --to fly --name shelf-7f3a --access public --region ams --volume-size 1
+  ...
+This publishes `shelf` to Fly.io as `shelf-7f3a` in `ams`, reachable by anyone with the URL,
+with a 1 GB volume `data` at /data for the database `library`. Continue? [y/N] y
+  create app shelf-7f3a        fly apps create shelf-7f3a
+  create volume data (1 GB)    fly volumes create data --region ams --size 1
+  set 1 secret(s)              fly secrets import --stage   (values from this shell, sent on stdin)
+  deploy (one machine)         fly deploy --remote-only --ha=false
+```
+
+- **Every file the program keeps lives on the volume.** A SQLite database and a `traces:` folder are files. In the container the working directory is the image's `/app`, which every deploy replaces, so a file kept there is lost. Each file location must point under `/data`, where the volume is mounted. A relative path, or a variable whose value is outside `/data`, is refused before any `fly` command runs, naming the fix (`location: env("LIBRARY_DATABASE")`, then `LIBRARY_DATABASE=/data/library.sqlite`).
+- **The region is the developer's.** Where the app and its data run is a privacy choice, so `--region` is required on the first deploy and recorded, never `iad` by default. This also corrects SH-2a, which wrote `primary_region = "iad"` into every `fly.toml`.
+- **The volume's size is the developer's.** A volume is billed by size, so `--volume-size <GB>` is required when the program keeps files and no volume is recorded. An app that already exists with its own volume says so with `--volume-size existing`. A program that keeps no files gets no volume and no `[[mounts]]`. SH-2a mounted one for every app, and `flyctl` creates a missing mounted volume on deploy, so an app without databases was given a billed volume it never asked for.
+- **One machine.** A volume belongs to one machine, and two machines would each hold a different copy of the database, so a deploy with a volume runs `fly deploy --ha=false`. The plan says so.
+- **Postgres is the developer's database.** Its location is always `env("NAME")` (the checker requires it, since a connection string holds a password), so its URL is one of the variables the deploy already requires. `corvid ship` does not create a database: Fly's Postgres offerings are billed products with different guarantees, and which one to use is the developer's choice. The plan names the variable and says the database is theirs.
+- **The volume is named `data`.** Fly volume names allow only lowercase letters, digits and underscores, so SH-2a's `{app}_data` was invalid for any app name with a hyphen. Volume names are per app, so `data` never collides.
+
+Alternatives considered for SH-2b:
+
+| Alternative | Why not |
+| --- | --- |
+| Rewrite a relative location to `/data/...` in the container | The deployed program would keep its data somewhere its source does not say, and the local and deployed programs would differ silently. |
+| A default region and volume size | Both are consequential (where data lives, what is billed), so each is stated. |
+| Create a Fly Postgres for a Postgres database | A billed product chosen for the developer. A later slice can add it as an explicit, confirmed step once the choice between Fly's offerings is made. |
+| Let `fly deploy` create the mounted volume | It would pick the size and region itself, without the confirmation. |
+
 **Narrowed, each refused by name:**
-- A program with databases is refused until SH-2b. SQLite needs a Fly volume, or a redeploy loses the data, and Postgres creates a billed database; each needs its own confirmed step.
+- (SH-2b, built.) A program with databases was refused until SH-2b. SQLite needs a Fly volume, or a redeploy loses the data, and Postgres creates a billed database; each needs its own confirmed step.
 - `--rollback` is refused until SH-2c. Fly's docs do not document the JSON shape of `fly releases`, so rollback is built after one real call confirms it.
 
 ## Slices
@@ -138,7 +167,8 @@ Deployed: https://notes-7f3a.fly.dev
 - [x] SH-1. `corvid ship --plan`: the deployment the program needs (its variables, each set or not in this shell, with values never printed; databases, traces, sign-in, connector mode, model answers, evaluation baseline, health) and every refusal before publishing: a variable not set, recorded answers, a computed secret name, an unstated connector mode. `corvid ship` without `--plan` is refused by name until SH-2. Planned at first: derive the deployment from the program (secrets, databases, traces, health, identity), print it, ask who may reach the app, refuse a missing secret, and build the signed image. `--image-only` and a dry run (`--plan`).
 - [ ] SH-1e. `corvid ship --image-only`: build the signed image the deploy package describes, and print its digest, for a host Corvid has no adapter for. The question "who may reach the app" moves to SH-2, where it is asked before publishing.
 - [x] SH-2a. The Fly.io adapter for programs without databases: create the app, stage secrets on stdin, deploy with the stated access, record the name and access, print the URL.
-- [ ] SH-2b. (Then the invention-catalog entry, README row and `corvid tour` demo for `corvid ship`, once a typical app deploys end to end.) Databases on Fly: a volume for SQLite, mounted where the program's location points, and Fly Postgres for a Postgres database, each listed in the plan and confirmed before it is created.
+- [x] SH-2b. Built 2026-11-29 as [designed above](#sh-2b-in-detail-where-the-data-lives): a stated region and volume size, file locations under `/data`, one machine with a volume, Postgres as the developer's own. Planned at first as: Databases on Fly: a volume for SQLite, mounted where the program's location points, and Fly Postgres for a Postgres database, each listed in the plan and confirmed before it is created.
+- [ ] SH-ship-proof. The invention-catalog entry, README row and `corvid tour` demo for `corvid ship`, once a typical app deploys end to end on a real Fly account (the owner's).
 - [ ] SH-2c. `corvid ship --rollback`: redeploy the previous release's image, after one real `fly releases --json` call confirms its fields. Planned at first as one slice: The Fly.io adapter through `flyctl`: create or update the app, set secrets in Fly's store, create the Postgres a program declares, deploy the image, and print the URL. Record each deploy, and support `--rollback`.
 - [ ] SH-3. Render and Cloud Run adapters.
 

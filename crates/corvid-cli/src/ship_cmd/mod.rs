@@ -18,6 +18,8 @@ pub(crate) struct ShipArgs<'a> {
     pub to: Option<&'a str>,
     pub name: Option<&'a str>,
     pub access: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub volume_size: Option<&'a str>,
     pub yes: bool,
     pub rollback: bool,
 }
@@ -46,10 +48,12 @@ pub(crate) fn cmd_ship(app: &Path, args: &ShipArgs<'_>) -> Result<u8> {
             let options = fly::FlyOptions {
                 name: args.name,
                 access: args.access.map(fly::Access::parse).transpose()?,
+                region: args.region,
+                volume: args.volume_size.map(fly::VolumeChoice::parse).transpose()?,
                 yes: args.yes,
             };
             let app = app.canonicalize()?;
-            fly::ship_to_fly(&app, &plan, &options, &mut ask)
+            fly::ship_to_fly(&app, &plan, &options, &env, &mut ask)
         }
         other => bail!("`--to {other}` is not a host Corvid deploys to yet; valid: `fly`"),
     }

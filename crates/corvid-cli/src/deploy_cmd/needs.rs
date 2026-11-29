@@ -21,10 +21,22 @@ pub(crate) struct NeededDatabase {
     pub location: DatabaseLocation,
 }
 
+/// A file the running app keeps between requests: a SQLite database or
+/// the folder its traces are written to. A host must keep it on storage
+/// that outlives a deploy.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeptFile {
+    /// What it is, as a person reads it: "the database `notes`".
+    pub what: String,
+    pub location: DatabaseLocation,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DeployNeeds {
     pub variables: Vec<NeededVariable>,
     pub databases: Vec<NeededDatabase>,
+    /// The files the app keeps, which must outlive a deploy.
+    pub kept_files: Vec<KeptFile>,
     /// `--mode` for `corvid serve`: present exactly when the program
     /// declares connectors, as the developer stated it.
     pub connector_mode: Option<ConnectorMode>,
@@ -94,7 +106,13 @@ impl DeployNeeds {
             .iter()
             .map(|db| NeededDatabase { name: db.name.clone(), location: db.location.clone() })
             .collect();
-        Ok(Self { variables, databases, connector_mode })
+        Ok(Self { variables, databases, kept_files: kept_files(requirements), connector_mode })
+    }
+
+    /// Whether the app keeps any file, and so needs storage that outlives
+    /// a deploy.
+    pub fn keeps_files(&self) -> bool {
+        !self.kept_files.is_empty()
     }
 
     /// An env-file example: each variable the app reads, empty, under a
@@ -139,4 +157,21 @@ impl DeployNeeds {
             DatabaseLocation::Env(name) => format!("\"${name}\""),
         }
     }
+}
+
+/// The files a program keeps: each SQLite database (a Postgres database
+/// lives on its own server) and its `traces:` folder, when it has one.
+fn kept_files(requirements: &ProgramRequirements) -> Vec<KeptFile> {
+    let mut files: Vec<KeptFile> = requirements
+        .databases
+        .iter()
+        .filter(|db| matches!(db.engine, corvid_runtime::tables::TableEngine::Sqlite))
+        .map(|db| KeptFile { what: format!("the database `{}`", db.name), location: db.location.clone() })
+        .collect();
+    if let Some(Some(recording)) = &requirements.traces {
+        if let Some(location) = &recording.location {
+            files.push(KeptFile { what: "the traces folder".into(), location: location.clone() });
+        }
+    }
+    files
 }

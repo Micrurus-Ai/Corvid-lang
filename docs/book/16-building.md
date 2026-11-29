@@ -121,16 +121,17 @@ Before deploying, `corvid ship --plan` prints what the deploy needs:
 
 It ends with "Ready: nothing would stop this deploy" or a list of refusals, and deploys nothing. A project that answers model calls from recorded answers is refused, because a deployed app would serve canned answers.
 
-`corvid ship --to fly --name <app> --access public|private` deploys to Fly.io through Fly's CLI (`fly`, signed in with `fly auth login`), in your own Fly account. Before anything runs, it prints the plan and asks you to confirm; `--yes` answers for scripts.
+`corvid ship --to fly --name <app> --access public|private --region <code>` deploys to Fly.io through Fly's CLI (`fly`, signed in with `fly auth login`), in your own Fly account. Before anything runs, it prints the plan and asks you to confirm; `--yes` answers for scripts.
 - **Who may reach it:** `public` gives the app Fly's public addresses. `private` gives it none, so only your Fly organization's private network reaches it. There is no default.
+- **Where it runs:** `--region` is a Fly region code (`ams`, `iad`, `syd`; `fly platform regions` lists them). Where the app and its data live is your choice, so there is no default.
+- **Files it keeps:** a SQLite database and a `traces:` folder are files, and a deploy replaces everything in the image. So they live on a Fly volume mounted at `/data`, and each location must point there. Read the location from a variable, `location: env("LIBRARY_DATABASE")`, and deploy with `LIBRARY_DATABASE=/data/library.sqlite`. A relative path, or a value outside `/data`, is refused before anything is created.
+- **The volume:** a volume is billed by size, so the first deploy of an app that keeps files states it: `--volume-size 1` creates a 1 GB volume, and `--volume-size existing` uses the one the app already has. An app with a volume runs on one machine, because a volume belongs to one machine. An app that keeps no files gets no volume.
+- **Postgres:** a Postgres database is yours. Its URL comes from the variable in its `location:`, like any other secret; `corvid ship` creates no database.
 - **Secrets:** they go to Fly's secret store on standard input, never as command arguments, so no process list or log shows them.
-- **Later deploys:** the name and access are remembered in `target/ship/fly.json`, so later deploys need only `corvid ship --to fly`.
+- **Later deploys:** the name, access, region and volume are remembered in `target/ship/fly.json`, so later deploys need only `corvid ship --to fly`.
 
 **Not yet:**
-- A program with a `database` is refused, because a Fly deploy needs a volume or a Postgres database created for it. Use `corvid deploy paas` and set the storage up yourself.
-- `--rollback` is refused.
-
-Both are planned.
+- `--rollback` is refused. It is planned.
 
 A program that declares connectors must say how they run once deployed: `--connector-mode mock|replay|real`. Leaving it out is refused, because whether a deployed app reaches real providers is your decision, not a template's. A program that reads a secret whose name is computed at run time is refused too, since no deploy can set a secret nobody can name.
 
