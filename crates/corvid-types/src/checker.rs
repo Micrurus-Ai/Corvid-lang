@@ -61,6 +61,23 @@ pub struct Checked {
     /// positions out, so no client, SDK or frontend is offered a field
     /// a secret would fill.
     pub secret_type_refs: HashSet<Span>,
+    /// Each prompt routed to an imported GGUF model, with the template's
+    /// own words. Its typed answer's schema is built from the lowered
+    /// types, so the driver checks, after lowering, that generation can
+    /// be held to it and that its words and the schema fit the context.
+    pub local_prompts: Vec<LocalPrompt>,
+}
+
+/// A prompt routed to an imported GGUF language model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPrompt {
+    pub prompt: String,
+    /// The name the program imports the model as.
+    pub model: String,
+    /// The model's name in the prompt's route.
+    pub span: Span,
+    /// The template's words without its placeholders.
+    pub fixed_words: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,6 +405,7 @@ fn typecheck_with_everything(
         grounded_coercion_sites: c.grounded_coercion_sites,
         type_refs: c.type_refs,
         secret_type_refs: c.secret_type_refs,
+        local_prompts: c.local_prompts,
     }
 }
 
@@ -416,6 +434,8 @@ struct Checker<'a> {
     type_refs: HashMap<Span, Type>,
     /// [`Checked::secret_type_refs`], filled by `check_secret_boundaries`.
     secret_type_refs: HashSet<Span>,
+    /// [`Checked::local_prompts`].
+    local_prompts: Vec<LocalPrompt>,
 
     /// Indexed declarations for O(1) lookup by DefId. Methods from
     /// `extend` blocks get inserted here too — a method `extend Order: agent
@@ -786,6 +806,7 @@ impl<'a> Checker<'a> {
             rounded_division: None,
             type_refs: HashMap::new(),
             secret_type_refs: HashSet::new(),
+            local_prompts: Vec::new(),
             tools_by_id: tools,
             file,
             operations_by_id: operations,

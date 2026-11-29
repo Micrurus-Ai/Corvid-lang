@@ -51,6 +51,14 @@ impl OutputConstraint {
     }
 }
 
+/// The line that follows a typed prompt's own words for a local model, so
+/// the model's probabilities agree with the constraint and its answer is
+/// better, not only valid. The driver counts it against the model's
+/// context, and the runtime sends it; both call this.
+pub fn shape_instruction(schema: &Value) -> String {
+    format!("\n\nAnswer with JSON of this shape: {schema}")
+}
+
 impl OutputConstraint {
     /// Whether `text`, whole, is a value the constraint allows: fed a byte
     /// at a time, each allowed, ending where a value is complete.
@@ -235,7 +243,8 @@ mod tests {
     }
 
     /// The shapes `corvid_public_json` writes, each with values it allows
-    /// and near misses it does not.
+    /// and near misses it does not. Keys come in sorted order, as Corvid's
+    /// JSON always writes them (vendor/llguidance/CORVID.md).
     #[test]
     fn each_shape_allows_its_values_and_nothing_else() {
         let record = constraint(json!({
@@ -244,12 +253,12 @@ mod tests {
             "required": ["summary", "stars", "note"],
             "additionalProperties": false
         }));
-        assert!(record.accepts(r#"{"summary":"Good","stars":4,"note":null}"#));
-        assert!(record.accepts(r#"{"summary":"Good","stars":-4,"note":"fine"}"#));
-        assert!(!record.accepts(r#"{"summary":"Good","stars":4.5,"note":null}"#), "an Int has no fraction");
-        assert!(!record.accepts(r#"{"summary":"Good","stars":4}"#), "a field is missing");
-        assert!(!record.accepts(r#"{"summary":"Good","stars":4,"note":null,"extra":1}"#), "no other field");
-        assert!(!record.accepts(r#"{"summary":"Good","stars":"4","note":null}"#));
+        assert!(record.accepts(r#"{"note":null,"stars":4,"summary":"Good"}"#));
+        assert!(record.accepts(r#"{"note":"fine","stars":-4,"summary":"Good"}"#));
+        assert!(!record.accepts(r#"{"note":null,"stars":4.5,"summary":"Good"}"#), "an Int has no fraction");
+        assert!(!record.accepts(r#"{"stars":4,"summary":"Good"}"#), "a field is missing");
+        assert!(!record.accepts(r#"{"extra":1,"note":null,"stars":4,"summary":"Good"}"#), "no other field");
+        assert!(!record.accepts(r#"{"note":null,"stars":"4","summary":"Good"}"#));
 
         let list = constraint(json!({"type": "array", "items": {"type": "boolean"}}));
         assert!(list.accepts("[]") && list.accepts("[true,false]"));
@@ -277,9 +286,9 @@ mod tests {
             {"type": "object", "properties": {"tag": {"const": "ok"}, "ok": {"type": "integer"}}, "required": ["tag", "ok"], "additionalProperties": false},
             {"type": "object", "properties": {"tag": {"const": "err"}, "err": {"type": "string"}}, "required": ["tag", "err"], "additionalProperties": false}
         ]}));
-        assert!(result.accepts(r#"{"tag":"ok","ok":3}"#) && result.accepts(r#"{"tag":"err","err":"no"}"#));
-        assert!(!result.accepts(r#"{"tag":"ok","ok":"no"}"#), "each branch keeps its own shape");
-        assert!(!result.accepts(r#"{"tag":"maybe","ok":3}"#));
+        assert!(result.accepts(r#"{"ok":3,"tag":"ok"}"#) && result.accepts(r#"{"err":"no","tag":"err"}"#));
+        assert!(!result.accepts(r#"{"ok":"no","tag":"ok"}"#), "each branch keeps its own shape");
+        assert!(!result.accepts(r#"{"ok":3,"tag":"maybe"}"#));
     }
 
     #[test]

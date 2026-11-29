@@ -1,6 +1,7 @@
-//! A GGUF language model the program imports (B51 N3), as a model prompts
-//! route to: `route: _ -> local_chat`, or `CORVID_MODEL=local_chat`. It
-//! answers by the name the program imports it as, after the test stand-in
+//! A GGUF language model the program imports (Native model inference N3),
+//! as a model prompts route to: `route: _ -> local_chat`, or
+//! `CORVID_MODEL=local_chat`. A typed prompt's answer is generated held to
+//! its reply schema (Generation constrained to declared types). It answers by the name the program imports it as, after the test stand-in
 //! and recorded answers and before every provider, so traces, replay,
 //! recorded answers and evaluations treat it as any other model.
 
@@ -33,30 +34,24 @@ impl LlmAdapter for LocalLanguageModel {
     fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
             let failed = |message: String| RuntimeError::LocalModelFailed { model: self.name.clone(), message };
-            // Narrowed by refusing, as the checker does: a typed answer
-            // needs generation constrained to the declared type.
-            if req.output_schema.is_some() {
-                return Err(failed(
-                    "a local language model answers `String` prompts for now; typed answers come with generation constrained to declared types".to_string(),
-                ));
-            }
             if req.messages.iter().any(|message| !message.images.is_empty()) {
                 return Err(failed("a local language model reads text only, and the conversation holds an image".to_string()));
             }
             let file = self.file.clone();
             let mut conversation: Vec<(String, String)> =
                 req.messages.iter().map(|message| (message.role.clone(), message.content.clone())).collect();
-            conversation.push(("user".to_string(), req.rendered.to_string()));
+            let schema = req.output_schema.cloned();
+            conversation.push(("user".to_string(), asked(req.rendered, schema.as_ref())));
             let settings = settings(req);
             let generated = tokio::task::spawn_blocking(move || {
                 let messages: Vec<(&str, &str)> =
                     conversation.iter().map(|(role, content)| (role.as_str(), content.as_str())).collect();
-                generate(&file, &messages, settings)
+                generate(&file, &messages, settings, schema.as_ref())
             })
             .await
             .map_err(|error| failed(format!("the model's run was interrupted: {error}")))?
             .map_err(failed)?;
-            Ok(LlmResponse::new(serde_json::Value::String(generated.0), generated.1))
+            Ok(LlmResponse::new(generated.0, generated.1))
         })
     }
 }
@@ -72,21 +67,47 @@ fn settings(req: &LlmRequestRef<'_>) -> corvid_models::GenerationSettings {
     }
 }
 
+/// The prompt as the model is asked it: a typed answer's prompt is
+/// followed by the shape line, the same text the driver counted against
+/// the model's context.
+#[cfg(feature = "local-models")]
+fn asked(rendered: &str, schema: Option<&serde_json::Value>) -> String {
+    match schema {
+        Some(schema) => format!("{rendered}{}", corvid_models::shape_instruction(schema)),
+        None => rendered.to_string(),
+    }
+}
+
+/// The model's answer: text, or for a typed prompt a value generated held
+/// to its reply schema (Generation constrained to declared types), which
+/// the prompt then decodes and checks as any model's structured answer.
 #[cfg(feature = "local-models")]
 fn generate(
     file: &GgufFile,
     messages: &[(&str, &str)],
     settings: corvid_models::GenerationSettings,
-) -> Result<(String, TokenUsage), String> {
+    schema: Option<&serde_json::Value>,
+) -> Result<(serde_json::Value, TokenUsage), String> {
     let text = file.conversation_text(messages).map_err(|error| error.to_string())?;
-    let generated = file.generate(&text, settings).map_err(|error| error.to_string())?;
+    let generated = match schema {
+        Some(schema) => {
+            let constraint = corvid_models::OutputConstraint::new(schema)?;
+            file.generate_value(&text, settings, &constraint).map_err(|error| error.to_string())?
+        }
+        None => file.generate(&text, settings).map_err(|error| error.to_string())?,
+    };
+    let answer = match schema {
+        Some(_) => serde_json::from_str(&generated.text)
+            .map_err(|error| format!("the constrained answer is not JSON, which the constraint should make impossible: {error}"))?,
+        None => serde_json::Value::String(generated.text.clone()),
+    };
     let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
     let usage = TokenUsage {
         prompt_tokens: count(generated.prompt_tokens),
         completion_tokens: count(generated.answer_tokens),
         total_tokens: count(generated.prompt_tokens.saturating_add(generated.answer_tokens)),
     };
-    Ok((generated.text, usage))
+    Ok((answer, usage))
 }
 
 // A corvid without local models cannot open a GGUF file, so it never
@@ -95,6 +116,16 @@ fn generate(
 fn settings(_req: &LlmRequestRef<'_>) {}
 
 #[cfg(not(feature = "local-models"))]
-fn generate(_file: &GgufFile, _messages: &[(&str, &str)], _settings: ()) -> Result<(String, TokenUsage), String> {
+fn asked(rendered: &str, _schema: Option<&serde_json::Value>) -> String {
+    rendered.to_string()
+}
+
+#[cfg(not(feature = "local-models"))]
+fn generate(
+    _file: &GgufFile,
+    _messages: &[(&str, &str)],
+    _settings: (),
+    _schema: Option<&serde_json::Value>,
+) -> Result<(serde_json::Value, TokenUsage), String> {
     Err("this corvid was built without local models; install a release, or build with `--features local-models`".to_string())
 }

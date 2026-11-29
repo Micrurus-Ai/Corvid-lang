@@ -13,7 +13,6 @@
 //! per-payload edge walkers the collector calls through
 //! `ObjectRef::children`.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use super::cells::{BoxedInner, ClosureInner, EnumInner, ListInner, MapInner, StructInner};
@@ -257,7 +256,7 @@ impl WeakObjectRef {
     }
 }
 
-fn children_from_map(fields: &HashMap<String, Value>) -> Vec<ObjectRef> {
+fn children_from_map(fields: &indexmap::IndexMap<String, Value>) -> Vec<ObjectRef> {
     let mut out = Vec::new();
     for value in fields.values() {
         if let Some(child) = value.as_object_ref() {

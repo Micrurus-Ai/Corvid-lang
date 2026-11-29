@@ -398,7 +398,7 @@ pub fn json_to_value(
                     fields,
                 )));
             }
-            let mut fields = HashMap::new();
+            let mut fields = Vec::with_capacity(ir_type.fields.len());
             for field in &ir_type.fields {
                 let raw = map
                     .get(&field.name)
@@ -409,7 +409,7 @@ pub fn json_to_value(
                     })?;
                 let v = json_to_value(raw, &field.ty, types_by_id)?;
                 check_field_refinement(&ir_type.name, field, &v)?;
-                fields.insert(field.name.clone(), v);
+                fields.push((field.name.clone(), v));
             }
             Ok(Value::Struct(StructValue::new(
                 ir_type.id,

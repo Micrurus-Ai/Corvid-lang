@@ -58,7 +58,7 @@ pub fn compile_to_ir_with_config_at_path(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    Ok(lower_driver_file(&file, &resolved, &typechecked.result))
+    lower_driver_file(&file, &resolved, &typechecked.result)
 }
 
 /// IR-lowering variant that consumes an explicit `corvid.toml`

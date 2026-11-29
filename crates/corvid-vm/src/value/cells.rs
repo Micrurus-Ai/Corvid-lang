@@ -10,7 +10,7 @@
 //! immediate free-zero-path and adding the cell to the candidate
 //! buffer for trial deletion.
 
-use std::collections::HashMap;
+use indexmap::IndexMap;
 use std::sync::{Arc, Mutex};
 
 use corvid_ir::IrExpr;
@@ -46,7 +46,9 @@ pub(crate) struct StructInner {
     pub(super) meta: HeapMeta,
     pub(super) type_id: DefId,
     pub(super) type_name: String,
-    pub(super) fields: Mutex<Option<HashMap<String, Value>>>,
+    /// In declared order, as every constructor builds them, so a record
+    /// prints, encodes and compares field by field the same every run.
+    pub(super) fields: Mutex<Option<IndexMap<String, Value>>>,
 }
 
 #[derive(Debug)]
@@ -199,7 +201,7 @@ impl StructValue {
             .and_then(|fields| fields.get(field).cloned())
     }
 
-    pub fn with_fields<R>(&self, f: impl FnOnce(&HashMap<String, Value>) -> R) -> R {
+    pub fn with_fields<R>(&self, f: impl FnOnce(&IndexMap<String, Value>) -> R) -> R {
         let _access = cycle_collector::heap_access();
         let guard = self.0.fields.lock().expect("struct fields lock poisoned");
         let fields = guard.as_ref().expect("struct payload already freed");

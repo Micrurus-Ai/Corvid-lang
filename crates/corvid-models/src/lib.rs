@@ -25,7 +25,7 @@ mod tokenizer;
 pub mod whisper;
 
 #[cfg(feature = "gguf")]
-pub use constraint::OutputConstraint;
+pub use constraint::{shape_instruction, OutputConstraint};
 pub use error::ModelError;
 pub use gguf::{Architecture, GgufFile, LanguageModelInfo};
 #[cfg(feature = "gguf")]

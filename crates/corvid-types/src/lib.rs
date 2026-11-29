@@ -31,7 +31,7 @@ pub mod types;
 pub use checker::{
     approve_label_for, effect_registry_for, effect_registry_from, typecheck_with_models,
     typecheck, typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_modules,
-    Checked, ImportedCallKind, ImportedCallTarget,
+    Checked, ImportedCallKind, ImportedCallTarget, LocalPrompt,
 };
 pub use config::{
     CorvidConfig, CustomDimensionConfig, CustomDimensionMeta, DimensionConfigError,

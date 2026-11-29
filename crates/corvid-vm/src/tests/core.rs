@@ -430,3 +430,34 @@ agent main() -> List<Int>:
     let value = run_agent(&ir, "main", vec![], &empty_runtime()).await.unwrap();
     assert_eq!(value_to_json(&value), json!([4, 5, 9, 6]));
 }
+
+/// A record keeps its fields in declared order, however it was made, so
+/// it prints the same every run, and a replayed run prints what the
+/// recorded one did.
+#[tokio::test]
+async fn a_record_prints_its_fields_in_declared_order() {
+    let src = "\
+type Wide:
+    zeta: Int
+    alpha: Int
+    mid: Int
+    beta: Int
+    omega: Int
+    gamma: Int
+    delta: Int
+    kappa: Int
+
+agent make() -> Wide:
+    return Wide(1, 2, 3, 4, 5, 6, 7, 8)
+";
+    let ir = ir_of(src);
+    let declared = "Wide(zeta: 1, alpha: 2, mid: 3, beta: 4, omega: 5, gamma: 6, delta: 7, kappa: 8)";
+    let made = run_agent(&ir, "make", vec![], &empty_runtime()).await.expect("run");
+    assert_eq!(made.to_string(), declared, "made by its constructor");
+
+    let wide = ir.types.iter().find(|ty| ty.name == "Wide").unwrap();
+    let types: std::collections::HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let json = json!({"kappa": 8, "delta": 7, "gamma": 6, "omega": 5, "beta": 4, "mid": 3, "alpha": 2, "zeta": 1});
+    let decoded = crate::conv::json_to_value(json, &corvid_types::Type::Struct(wide.id), &types).unwrap();
+    assert_eq!(decoded.to_string(), declared, "decoded from JSON in another order");
+}

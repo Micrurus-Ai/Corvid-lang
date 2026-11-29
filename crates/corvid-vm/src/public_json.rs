@@ -170,7 +170,7 @@ impl corvid_public_json::ValueBuilder for InterpreterValues {
         Value::ResultErr(BoxedValue::new(value))
     }
     fn record(&mut self, record: &IrType, fields: Vec<Value>) -> Value {
-        let named: HashMap<String, Value> =
+        let named: Vec<(String, Value)> =
             record.fields.iter().map(|field| field.name.clone()).zip(fields).collect();
         Value::Struct(StructValue::new(record.id, record.name.clone(), named))
     }
