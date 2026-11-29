@@ -78,7 +78,7 @@ impl TinyGguf {
     /// Every SentencePiece token, in id order.
     pub fn sentencepiece_tokens() -> Vec<String> {
         let mut tokens: Vec<String> = ["<unk>", "<s>", "</s>"].iter().map(|t| t.to_string()).collect();
-        tokens.extend((0..=255u8).map(|byte| format!("<0x{byte:02X}>")));
+        tokens.extend((0..=255u8).map(|byte| format!("<0x{}>", corvid_hex::encode(&[byte]).to_uppercase())));
         tokens.extend(SENTENCEPIECE_PIECES.iter().map(|t| t.to_string()));
         tokens
     }
