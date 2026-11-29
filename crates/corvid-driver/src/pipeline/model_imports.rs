@@ -44,7 +44,19 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
             Some(ModelFormat::Tokenizer) => {
                 TokenizerFile::open(&path, &import.module).map(|tokenizer| LoadedModel::Tokenizer(Arc::new(tokenizer)))
             }
-            Some(ModelFormat::Gguf) => GgufFile::open(&path, &import.module).map(|model| LoadedModel::Language(Arc::new(model))),
+            Some(ModelFormat::Gguf) => GgufFile::open(&path, &import.module).and_then(|model| {
+                match backends.and_then(|backends| backends.get(&alias.name)).map(String::as_str) {
+                    None | Some("candle") => Ok(LoadedModel::Language(Arc::new(model))),
+                    Some("llama-cpp") => model.on_llama_cpp().map(|model| LoadedModel::Language(Arc::new(model))),
+                    Some(other) => Err(ModelError::WrongKind {
+                        path: import.module.clone(),
+                        reason: format!(
+                            "`[models.backends] {} = \"{other}\"` names no backend for a GGUF model; it runs on `candle` (the default) or `llama-cpp`",
+                            alias.name
+                        ),
+                    }),
+                }
+            }),
             Some(ModelFormat::Whisper) => {
                 WhisperModel::open(&path, &import.module).map(|model| LoadedModel::Speech(Arc::new(model)))
             }
@@ -78,12 +90,12 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
                 continue;
             }
         }
-        if !matches!(loaded, LoadedModel::Tensors(_)) {
+        if !matches!(loaded, LoadedModel::Tensors(_) | LoadedModel::Language(_)) {
             if let Some(chosen) = backends.and_then(|backends| backends.get(&alias.name)) {
                 diagnostics.push(refuse(ModelError::WrongKind {
                     path: import.module.clone(),
                     reason: format!(
-                        "`[models.backends] {} = \"{chosen}\"` chooses an engine for an ONNX model; this model runs on its own backend, and llama.cpp for GGUF models is planned",
+                        "`[models.backends] {} = \"{chosen}\"` chooses an engine for an ONNX or GGUF model; this model runs on its own backend",
                         alias.name
                     ),
                 }));
@@ -159,7 +171,7 @@ fn on_backend(model: ModelFile, name: &str, chosen: &str, config: Option<&Corvid
             model.on_onnx_runtime(&library, &providers)
         }
         None => Err(wrong(format!(
-            "`[models.backends] {name} = \"{chosen}\"` names no backend; an ONNX model runs on `tract` (the default) or `onnxruntime`"
+            "`[models.backends] {name} = \"{chosen}\"` names no backend for an ONNX model; it runs on `tract` (the default) or `onnxruntime`"
         ))),
     }
 }

@@ -67,6 +67,10 @@ pub(super) enum Weights {
     Llama(quantized_llama::ModelWeights),
     Qwen2(quantized_qwen2::ModelWeights),
     Qwen3(quantized_qwen3::ModelWeights),
+    /// Read by llama.cpp, for a model `corvid.toml` runs on it. Its
+    /// attention cache is one answer's, made for each answer.
+    #[cfg(feature = "llama-cpp")]
+    LlamaCpp(super::llama_cpp::LlamaCppModel),
 }
 
 impl std::fmt::Debug for Weights {
@@ -75,12 +79,27 @@ impl std::fmt::Debug for Weights {
             Weights::Llama(_) => "Weights::Llama",
             Weights::Qwen2(_) => "Weights::Qwen2",
             Weights::Qwen3(_) => "Weights::Qwen3",
+            #[cfg(feature = "llama-cpp")]
+            Weights::LlamaCpp(_) => "Weights::LlamaCpp",
         })
     }
 }
 
 impl Weights {
     pub(super) fn read(file: &GgufFile, device: &Device) -> Result<Self, String> {
+        #[cfg(feature = "llama-cpp")]
+        if file.engine() == super::GgufEngine::LlamaCpp {
+            let model = super::llama_cpp::LlamaCppModel::read(file.path())?;
+            // Corvid tokenizes; llama.cpp must read the same vocabulary.
+            if model.vocabulary_size() != file.vocabulary_size() {
+                return Err(format!(
+                    "llama.cpp reads {} tokens in its vocabulary and Corvid {}; the file's tokenizer is not one both read the same way",
+                    model.vocabulary_size(),
+                    file.vocabulary_size()
+                ));
+            }
+            return Ok(Weights::LlamaCpp(model));
+        }
         let mut reader = std::fs::File::open(file.path()).map_err(|error| format!("cannot read its weights: {error}"))?;
         let content = gguf_file::Content::read(&mut reader).map_err(|error| error.to_string())?;
         let weights = match file.info().architecture {
@@ -98,6 +117,8 @@ impl Weights {
             Weights::Llama(model) => model.forward(&input, position),
             Weights::Qwen2(model) => model.forward(&input, position),
             Weights::Qwen3(model) => model.forward(&input, position),
+            #[cfg(feature = "llama-cpp")]
+            Weights::LlamaCpp(_) => unreachable!("llama.cpp answers through its own attention cache"),
         };
         logits
             .and_then(|logits| logits.squeeze(0))
@@ -112,6 +133,25 @@ impl Weights {
             // Qwen2's cache starts over at position 0, where every answer starts.
             Weights::Qwen2(_) => {}
             Weights::Qwen3(model) => model.clear_kv_cache(),
+            #[cfg(feature = "llama-cpp")]
+            Weights::LlamaCpp(_) => {}
+        }
+    }
+}
+
+/// The forward pass of one answer.
+enum Forward<'w> {
+    Candle(&'w mut Weights),
+    #[cfg(feature = "llama-cpp")]
+    LlamaCpp(super::llama_cpp::LlamaAnswer<'w>),
+}
+
+impl Forward<'_> {
+    fn next_logits(&mut self, tokens: &[u32], position: usize, device: &Device) -> Result<Vec<f32>, String> {
+        match self {
+            Forward::Candle(weights) => weights.next_logits(tokens, position, device),
+            #[cfg(feature = "llama-cpp")]
+            Forward::LlamaCpp(answer) => answer.next_logits(tokens, position),
         }
     }
 }
@@ -168,8 +208,15 @@ impl GgufFile {
         weights.start_over();
         let end_tokens = self.info().end_tokens.clone();
         let mut sampler = LogitsProcessor::from_sampling(settings.seed, sampling(&settings));
+        // The forward pass: candle's, through the weights' own cache, or
+        // llama.cpp's, through one answer's cache made here.
+        let mut forward = match weights {
+            #[cfg(feature = "llama-cpp")]
+            Weights::LlamaCpp(model) => Forward::LlamaCpp(model.answer(context).map_err(&failed)?),
+            candle => Forward::Candle(candle),
+        };
         let answer = answer_tokens(&prompt_ids, context, &end_tokens, settings.max_tokens, |tokens, position| {
-            let mut logits = weights.next_logits(tokens, position, &device)?;
+            let mut logits = forward.next_logits(tokens, position, &device)?;
             if let Some(matcher) = matcher.as_mut() {
                 // The token the model just chose, unless it was the first call.
                 if position > 0 {

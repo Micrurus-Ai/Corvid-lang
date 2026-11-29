@@ -1,5 +1,14 @@
 # Corvid dev log
 
+### llama.cpp as an opt-in GGUF backend (Native model inference, N5c)
+
+`[models.backends] local_chat = "llama-cpp"` runs a GGUF model's forward pass on llama.cpp, through `llama-cpp-2` 0.1.161 (pinned, default features off, its CMake build about two minutes on an M3). Native model inference is now done, N1 to N5.
+- **Only the forward pass changes.** `Weights` gains `LlamaCpp`; generation picks the pass once per answer (`Forward`). Corvid still tokenizes, applies the template, samples with the same seeded `LogitsProcessor` and masks tokens for the constraint, so the typed-answer guarantee, token counts and seeds hold on both engines. llama.cpp's own sampler and tokenizer are not used.
+- **Refused, never guessed:** a vocabulary llama.cpp reads at another size, a GGUF backend name other than `candle` or `llama-cpp` (`E0339`), and a corvid built without the feature, by name.
+- **The device is the one reported:** without `metal`, llama.cpp is told to put no layers on the GPU, so a CPU build never quietly uses Metal. llama.cpp's and ggml's logging is off, Metal's start-up messages included.
+- **Filed onto the existing item:** the `llm_call` event should carry the engine with the device, because two engines round differently.
+
+**Proof:** `gguf_llama_cpp.rs`: llama.cpp answers the tiny random-weight model with Corvid's token counts, greedy answers repeat, a 12-token greedy answer is token for token candle's, and constrained answers are values of the type. `model_backends.rs`: a prompt routed to the model on llama.cpp answers and replays; the refusals above. A CI job builds it on Linux.
 ### A signed image for any host (one-command deployment, SH-1e)
 
 `corvid ship --image-only [--tag <ref>]` is for a host Corvid has no adapter for. It reads the plan (every refusal stops it) and the deploy key, before anything is written. Then it writes the deploy package to `target/ship/package` and builds its Dockerfile with the container tool. That is `docker` by default; `CORVID_CONTAINER` names another, such as `podman`. The build uses `--iidfile`, so the image ID comes from the tool, not from parsing its output. Last, it signs `image-attestation.dsse.json`, payload type `application/vnd.corvid.ship.image.v1+json`, with the same key as the package attestation. The statement holds the app, tag, image ID and the SHA-256 of the package's attestation, so an image can be checked against the package it was built from. Nothing is pushed, so nothing is published and no confirmation is asked.

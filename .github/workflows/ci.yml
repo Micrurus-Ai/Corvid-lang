@@ -173,6 +173,23 @@ jobs:
       - name: trace replay compatibility (EnsembleVote + adversarial pipeline events)
         run: cargo test -p corvid-repl replay_accepts_routing_trace_events --test replay
 
+  llama-cpp:
+    # llama.cpp as an opt-in GGUF backend (Native model inference N5c). It
+    # compiles llama.cpp with CMake, which the runner has.
+    name: llama.cpp backend (--features llama-cpp)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo test -p corvid-models --features llama-cpp (llama.cpp agrees with candle)
+        run: cargo test --locked -p corvid-models --features llama-cpp --test gguf_llama_cpp
+
+      - name: cargo test -p corvid-driver --features llama-cpp (a prompt on llama.cpp, trace and replay)
+        run: cargo test --locked -p corvid-driver --features llama-cpp --test model_backends
+
   onnxruntime:
     # ONNX Runtime as an opt-in backend (Native model inference N5a). The
     # library is installed here from the official onnxruntime wheel on

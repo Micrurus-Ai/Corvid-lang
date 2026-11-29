@@ -132,6 +132,12 @@ impl Vocab {
         Ok(Vocab { tokenizer, tokens, bos })
     }
 
+    /// How many tokens the vocabulary holds, added tokens included.
+    #[cfg(feature = "llama-cpp")]
+    pub(super) fn size(&self) -> usize {
+        self.tokenizer().get_vocab_size(true)
+    }
+
     pub(super) fn tokenizer(&self) -> &Tokenizer {
         &self.tokenizer
     }

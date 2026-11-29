@@ -244,7 +244,7 @@ Simpler alternatives considered:
 Steps:
 - N5a (built 2026-11-29): `[models.backends]` and its check, ONNX Runtime through `ort` with `load-dynamic` on the CPU, the backend in the trace, and the refusals. A CI job installs ONNX Runtime from its official release and runs the ONNX tests on both backends, which must agree within each output's tolerance.
 - N5b: ONNX Runtime execution providers (CoreML, CUDA), named in `[models.onnxruntime] providers`, in priority order. Built 2026-11-29.
-- N5c: llama.cpp for GGUF language models, with Corvid's tokenizer, chat template and constraint.
+- N5c: llama.cpp for GGUF language models, with Corvid's tokenizer, chat template and constraint. Built 2026-11-29.
 
 ## Slices
 
@@ -252,7 +252,7 @@ Steps:
 - [x] N2. Tokenizers: `import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [n]>`, `tok.decode(...)` and `tok.count(text)`, so token counts are known before a call.
 - [x] N3. GGUF language models through candle, as a model prompts route to, with the context length from the file. Metal on macOS.
 - [x] N4. Whisper speech-to-text through candle, as a typed stream of segments, with transcripts untrusted (`Tainted`) by default.
-- [ ] N5. Opt-in faster backends: `onnxruntime` and `llama-cpp` features, chosen per model in `corvid.toml`. [Design](#n5-in-detail-opt-in-faster-backends)
+- [x] N5. Opt-in faster backends: `onnxruntime` and `llama-cpp` features, chosen per model in `corvid.toml`. [Design](#n5-in-detail-opt-in-faster-backends)
 
 ## Not in scope
 

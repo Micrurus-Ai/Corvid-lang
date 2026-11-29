@@ -82,3 +82,6 @@ metal = ["local-models", "corvid-driver/metal"]
 # ONNX Runtime for the models `corvid.toml` names under `[models.backends]`,
 # loaded from `[models.onnxruntime] library`. Off in releases for now.
 onnxruntime = ["local-models", "corvid-driver/onnxruntime"]
+# llama.cpp for the GGUF models `corvid.toml` names under `[models.backends]`.
+# Compiles llama.cpp with CMake; off in releases for now.
+llama-cpp = ["local-models", "corvid-driver/llama-cpp"]
