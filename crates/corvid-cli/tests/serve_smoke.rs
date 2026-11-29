@@ -1878,10 +1878,6 @@ fn a_route_stream_sends_typed_items_and_a_sanitized_failure() {
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .env("CORVID_HTTP_ALLOW", "api.example.com")
-        // The fixture declares a Google identity block, and serve refuses
-        // to start a login surface without its client.
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .current_dir(repo_root())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())

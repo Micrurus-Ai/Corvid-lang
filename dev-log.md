@@ -4,8 +4,6 @@
 
 An `Int` is a checked 64-bit integer, but its published schema said only `type: integer`, so a reader could send a number Corvid refuses. Prompt reply schemas and OpenAPI also built that schema in two places. Both now call `corvid_public_json::schema::int()`, which says `format: int64`, the OpenAPI name for that range. This matters for generation constrained to declared types: the constraint now has a stated range to enforce.
 
-**Found and fixed, in its own commit:** `a_route_stream_sends_typed_items_and_a_sanitized_failure` serves a fixture with a Google `identity` block without the OAuth client environment that serve requires. So the server refused to start, and the test waited 30 seconds and reported only "server did not become ready". The test now sets the client like its neighbors.
-
 ### The constraint for generating a declared type (Generation constrained to declared types, G1)
 
 ### The shared-actions and compiler-questions tours play to the end
