@@ -256,7 +256,7 @@ agent notice_for(failure: Failure) -> String:
 1. Is `else <name> ->` unambiguous for your parser after `try ...`? Today the token after `else` begins an expression, and `name ->` cannot begin one.
 2. Are `Failure` and `FailureKind` free as built-in type names in your code and examples?
 
-**Answer:**
+**Answer:** OK. The shared parser can distinguish `else name ->` by lookahead while preserving the existing fallback expression. No tracked Corvid source declares a type named `Failure` or `FailureKind` in this review.
 
 ---
 
@@ -279,7 +279,7 @@ agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.0
 **Question:**
 1. Does your side parse statements inside agent and action bodies, and is `parallel for <name> in <expr>, at most <expr>:` safe for it? `parallel` is already contextual (`parallel:`); this form begins `parallel for`.
 
-**Answer:**
+**Answer:** OK. Views, actions and agents use the shared parser. Dispatch contextual `parallel for` separately from `parallel:` and parse the comma-delimited bound at the outer expression level. Use backend progress events for the future UI and preserve input order in the result.
 
 ## 12. Native model inference: `import model` and `Tensor` (B51)
 

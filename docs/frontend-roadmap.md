@@ -2,6 +2,39 @@
 
 **Design target, November 2026.** A developer can build and ship a browser application in Corvid, from a static storefront to an offline editor or a live AI workspace. Standard features should work with the Corvid toolchain alone. Developers can bring an existing web package or use a new browser API before the standard library gains a convenience function for it. Browser permissions, device capabilities and engine support still govern what an application can do.
 
+## Release queue
+
+The [shared release plan](../ROADMAP.md#releases) sets scope and dates. The two interface tasks below gate the v0.2.0 launch. The completed browser implementation queue and the detailed engineering notes below remain the record of what has been built and tested.
+
+### v0.2.0 - Launch
+
+1. **Task-board interface.** Build on the existing [project board](../examples/project_board/README.md). Let a person drag a card or move it using only the keyboard, with a visible destination and an announced outcome. Both paths and a confirmed assistant call use the app's declared action, permissions and expected revision. Test keyboard focus, a stale move, a denied move and a live update in a second session in the board produced by `corvid new board`.
+2. **Visible agent activity.** On the same board, show which agent is acting, what it requested, and whether the request is pending, completed or refused. Use the backend's actual activity, approval and reversal records. A person can approve or decline a pending request and undo a reversible change when authorized. Test refusal, expired authority, and a concurrent edit before undo. Reload the page and verify its history against the server. A confirmed action and a separately required approval must stay distinct.
+
+The dev console's agent graph uses the compiler's `corvid.agent_graph.v1` document. Verify the demo against that document when the example changes. Detailed component, action and performance checks are below.
+
+### v0.3.0 - Foundations
+
+- **Declared screen state.** Give an authorized assistant the state the author exposed and test omission of private fields.
+- **Timeline inspector.** Connect a screen interaction to its backend action and agent steps through the declared trace. Support local model calls and results, lossless tensor values and redaction. Use the published graph and trace contracts.
+
+### v0.4.0 - Agents at scale
+
+- **Generated approval and proposal editing.** Build the general review interface from declared inputs and permissions. Exercise edited proposals, refusal and stale data.
+- **Prediction correction.** Let a person trace a prediction to its source and correct it without losing their edit on refresh.
+
+### v0.5.0 - Ecosystems
+
+- **Browser playground and interoperability.** Run the curated examples without installation. Verify typed browser library imports, component packaging and cleanup through the public tooling.
+
+### v0.6.0 - Machine learning and performance
+
+- **Desktop and mobile interfaces.** Verify shared interface code on each supported target, documenting its input, accessibility and platform limits.
+
+### 1.0 - Stability
+
+- **Interface compatibility.** Apply the language compatibility policy to existing components, browser bindings and generated clients. Exercise older applications against the stable toolchain.
+
 ## Frontend implementation queue
 
 The table below is the execution order for the browser frontend. The detailed designs and trial history follow it. The target is any application a supported browser permits, including accessible documents, commerce, data tools, creative editors, games and collaborative AI workspaces. Native operating-system interfaces beyond the browser need their own targets.
