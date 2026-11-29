@@ -530,8 +530,8 @@ fn span_attributes(event: &LineageEvent) -> Vec<Value> {
 fn base_metric_attributes(event: &LineageEvent) -> Vec<Value> {
     let mut attrs = vec![
         string_attr("corvid.trace_id", &event.trace_id),
-        string_attr("corvid.kind", &kind_name(event.kind)),
-        string_attr("corvid.status", &status_name(event.status)),
+        string_attr("corvid.kind", event.kind.as_str()),
+        string_attr("corvid.status", event.status.as_str()),
         string_attr("corvid.name", &event.name),
     ];
     for (key, value) in [
@@ -558,27 +558,13 @@ fn span_kind(kind: LineageKind) -> &'static str {
 fn span_status(status: LineageStatus) -> Value {
     match status {
         LineageStatus::Failed | LineageStatus::Denied => {
-            json!({ "code": "STATUS_CODE_ERROR", "message": status_name(status) })
+            json!({ "code": "STATUS_CODE_ERROR", "message": status.as_str() })
         }
         LineageStatus::Ok | LineageStatus::Replayed | LineageStatus::Redacted => {
             json!({ "code": "STATUS_CODE_OK" })
         }
         LineageStatus::PendingReview => json!({ "code": "STATUS_CODE_UNSET" }),
     }
-}
-
-fn kind_name(kind: LineageKind) -> String {
-    serde_json::to_value(kind)
-        .ok()
-        .and_then(|value| value.as_str().map(ToOwned::to_owned))
-        .unwrap_or_else(|| format!("{kind:?}").to_lowercase())
-}
-
-fn status_name(status: LineageStatus) -> String {
-    serde_json::to_value(status)
-        .ok()
-        .and_then(|value| value.as_str().map(ToOwned::to_owned))
-        .unwrap_or_else(|| format!("{status:?}").to_lowercase())
 }
 
 fn string_attr(key: &str, value: &str) -> Value {

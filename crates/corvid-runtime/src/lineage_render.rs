@@ -41,11 +41,11 @@ fn render_node(
 ) {
     out.push_str(&"  ".repeat(depth));
     out.push_str("- ");
-    out.push_str(kind_label(event));
+    out.push_str(event.kind.as_str());
     out.push(' ');
     out.push_str(&event.name);
     out.push_str(" [");
-    out.push_str(status_label(event));
+    out.push_str(event.status.as_str());
     out.push(']');
     if event.latency_ms > 0 {
         out.push_str(&format!(" latency={}ms", event.latency_ms));
@@ -87,33 +87,6 @@ fn render_node(
         for child in sorted {
             render_node(child, by_parent, depth + 1, out);
         }
-    }
-}
-
-fn kind_label(event: &LineageEvent) -> &'static str {
-    match event.kind {
-        crate::lineage::LineageKind::Route => "route",
-        crate::lineage::LineageKind::Job => "job",
-        crate::lineage::LineageKind::Agent => "agent",
-        crate::lineage::LineageKind::Prompt => "prompt",
-        crate::lineage::LineageKind::Tool => "tool",
-        crate::lineage::LineageKind::Approval => "approval",
-        crate::lineage::LineageKind::Db => "db",
-        crate::lineage::LineageKind::Retry => "retry",
-        crate::lineage::LineageKind::Error => "error",
-        crate::lineage::LineageKind::Eval => "eval",
-        crate::lineage::LineageKind::Review => "review",
-    }
-}
-
-fn status_label(event: &LineageEvent) -> &'static str {
-    match event.status {
-        crate::lineage::LineageStatus::Ok => "ok",
-        crate::lineage::LineageStatus::Failed => "failed",
-        crate::lineage::LineageStatus::Denied => "denied",
-        crate::lineage::LineageStatus::PendingReview => "pending_review",
-        crate::lineage::LineageStatus::Replayed => "replayed",
-        crate::lineage::LineageStatus::Redacted => "redacted",
     }
 }
 

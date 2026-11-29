@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use corvid_runtime::{compute_lineage_drift_report, LineageIncidentGroup, LineageKind, LineageStatus};
+use corvid_runtime::{compute_lineage_drift_report, LineageIncidentGroup};
 use std::path::{Path, PathBuf};
 
 mod drift;
@@ -104,19 +104,6 @@ pub(super) use crate::lineage_input::{
     is_trace_jsonl, read_lineage_events, read_lineage_input, resolve_lineage_path,
 };
 
-pub(super) fn kind_name(kind: LineageKind) -> String {
-    serde_json::to_value(kind)
-        .ok()
-        .and_then(|value| value.as_str().map(ToOwned::to_owned))
-        .unwrap_or_else(|| format!("{kind:?}").to_lowercase())
-}
-
-pub(super) fn status_name(status: LineageStatus) -> String {
-    serde_json::to_value(status)
-        .ok()
-        .and_then(|value| value.as_str().map(ToOwned::to_owned))
-        .unwrap_or_else(|| format!("{status:?}").to_lowercase())
-}
 
 pub(super) fn finite_cost(value: f64) -> f64 {
     if value.is_finite() && value > 0.0 {
@@ -138,7 +125,7 @@ pub(super) fn display_optional(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use corvid_runtime::LineageEvent;
+    use corvid_runtime::{LineageEvent, LineageKind, LineageStatus};
     use std::fs;
 
     fn write_lineage(path: &Path, events: &[LineageEvent]) {

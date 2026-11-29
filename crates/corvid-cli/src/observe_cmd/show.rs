@@ -23,8 +23,8 @@ use corvid_runtime::{
 
 use super::list::summarize_run;
 use super::{
-    display_optional, finite_cost, kind_name, read_lineage_events, resolve_lineage_path,
-    status_name, ObserveShowReport, ObservedEvent, ObservedGroup,
+    display_optional, finite_cost, read_lineage_events, resolve_lineage_path,
+    ObserveShowReport, ObservedEvent, ObservedGroup,
 };
 
 pub fn build_observe_show(id_or_path: &str, trace_dir: Option<&Path>) -> Result<ObserveShowReport> {
@@ -116,9 +116,9 @@ fn render_incident_groups(out: &mut String, groups: &[LineageIncidentGroup]) {
 
 fn observed_event(event: &LineageEvent) -> ObservedEvent {
     ObservedEvent {
-        kind: kind_name(event.kind),
+        kind: event.kind.as_str().to_string(),
         name: event.name.clone(),
-        status: status_name(event.status),
+        status: event.status.as_str().to_string(),
         latency_ms: event.latency_ms,
         cost_usd: format!("{:.6}", finite_cost(event.cost_usd)),
         guarantee_id: event.guarantee_id.clone(),

@@ -40,6 +40,26 @@ pub enum LineageKind {
     Review,
 }
 
+impl LineageKind {
+    /// The kind's name, as lineage JSON writes it: the one spelling every
+    /// renderer and exporter uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineageKind::Route => "route",
+            LineageKind::Job => "job",
+            LineageKind::Agent => "agent",
+            LineageKind::Prompt => "prompt",
+            LineageKind::Tool => "tool",
+            LineageKind::Approval => "approval",
+            LineageKind::Db => "db",
+            LineageKind::Retry => "retry",
+            LineageKind::Error => "error",
+            LineageKind::Eval => "eval",
+            LineageKind::Review => "review",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineageStatus {
@@ -49,6 +69,20 @@ pub enum LineageStatus {
     PendingReview,
     Replayed,
     Redacted,
+}
+
+impl LineageStatus {
+    /// The status's name, as lineage JSON writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineageStatus::Ok => "ok",
+            LineageStatus::Failed => "failed",
+            LineageStatus::Denied => "denied",
+            LineageStatus::PendingReview => "pending_review",
+            LineageStatus::Replayed => "replayed",
+            LineageStatus::Redacted => "redacted",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -272,6 +306,39 @@ fn hex_prefix(bytes: &[u8], nibbles: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The names renderers and exporters print are the names lineage JSON
+    /// writes, for every kind and status.
+    #[test]
+    fn kind_and_status_names_match_their_json() {
+        let kinds = [
+            LineageKind::Route,
+            LineageKind::Job,
+            LineageKind::Agent,
+            LineageKind::Prompt,
+            LineageKind::Tool,
+            LineageKind::Approval,
+            LineageKind::Db,
+            LineageKind::Retry,
+            LineageKind::Error,
+            LineageKind::Eval,
+            LineageKind::Review,
+        ];
+        for kind in kinds {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+        }
+        let statuses = [
+            LineageStatus::Ok,
+            LineageStatus::Failed,
+            LineageStatus::Denied,
+            LineageStatus::PendingReview,
+            LineageStatus::Replayed,
+            LineageStatus::Redacted,
+        ];
+        for status in statuses {
+            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
+        }
+    }
 
     #[test]
     fn lineage_ids_are_stable_and_parented_across_backend_kinds() {

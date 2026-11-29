@@ -43,7 +43,7 @@
 /// confirm the enforcement site is wired to the registry row.
 pub const GUARANTEE_ID_OTEL_CONFORMANCE: &str = "observability.otel_conformance";
 
-use crate::lineage::{LineageEvent, LineageKind, LineageStatus};
+use crate::lineage::{LineageEvent, LineageKind};
 use opentelemetry::trace::{
     SpanContext, SpanId, SpanKind, TraceContextExt, TraceFlags, TraceId, TraceState, Tracer,
     TracerProvider,
@@ -222,20 +222,7 @@ fn emit_span_for_event(tracer: &impl Tracer, event: &LineageEvent) {
 }
 
 fn span_name_for_event(event: &LineageEvent) -> String {
-    let kind = match event.kind {
-        LineageKind::Route => "route",
-        LineageKind::Job => "job",
-        LineageKind::Agent => "agent",
-        LineageKind::Prompt => "prompt",
-        LineageKind::Tool => "tool",
-        LineageKind::Approval => "approval",
-        LineageKind::Db => "db",
-        LineageKind::Retry => "retry",
-        LineageKind::Error => "error",
-        LineageKind::Eval => "eval",
-        LineageKind::Review => "review",
-    };
-    format!("corvid.{kind}.{}", event.name)
+    format!("corvid.{}.{}", event.kind.as_str(), event.name)
 }
 
 fn span_kind_for_event(event: &LineageEvent) -> SpanKind {
@@ -263,22 +250,9 @@ fn span_kind_for_event(event: &LineageEvent) -> SpanKind {
 /// answer.
 pub fn corvid_span_attributes(event: &LineageEvent) -> Vec<KeyValue> {
     let mut attrs = Vec::new();
-    attrs.push(KeyValue::new(
-        "corvid.kind",
-        format!("{:?}", event.kind).to_lowercase(),
-    ));
+    attrs.push(KeyValue::new("corvid.kind", event.kind.as_str()));
     attrs.push(KeyValue::new("corvid.name", event.name.clone()));
-    attrs.push(KeyValue::new(
-        "corvid.status",
-        match event.status {
-            LineageStatus::Ok => "ok",
-            LineageStatus::Failed => "failed",
-            LineageStatus::Denied => "denied",
-            LineageStatus::PendingReview => "pending_review",
-            LineageStatus::Replayed => "replayed",
-            LineageStatus::Redacted => "redacted",
-        },
-    ));
+    attrs.push(KeyValue::new("corvid.status", event.status.as_str()));
     attrs.push(KeyValue::new("corvid.trace_id", event.trace_id.clone()));
     attrs.push(KeyValue::new("corvid.span_id", event.span_id.clone()));
     if !event.parent_span_id.is_empty() {
