@@ -1,9 +1,9 @@
 //! B51 N3c: a prompt routed to an imported GGUF model. The import is a
 //! model prompts route to, by the name it is imported as; its answer is
 //! traced like any model's, and a replay answers without reading its
-//! weights. A typed answer is generated held to its type. A prompt whose
-//! own words fill the context, a typed stream, and calling the model
-//! directly are compile errors. The model is written in
+//! weights. A typed answer is generated held to its type. A typed stream is
+//! answered as a hosted one is. A prompt whose own words fill the context
+//! and calling the model directly are compile errors. The model is written in
 //! the test.
 #![cfg(feature = "local-models")]
 
@@ -166,14 +166,47 @@ fn a_typed_answer_whose_shape_fills_the_context_is_a_compile_error() {
     assert!(found.iter().any(|e| e.starts_with("[E0244]") && e.contains("context holds 40")), "{found:#?}");
 }
 
-#[test]
-fn a_local_model_streams_text_only_for_now() {
+/// A typed stream from a local model is answered as a hosted one is: one
+/// value, generated held to the item type's schema, so it is the value the
+/// same words answer as a whole `Review`; replayed without the weights.
+#[tokio::test]
+async fn a_typed_stream_answers_values_of_its_type_and_replays() {
     let main = format!(
-        "{HEADER}{REVIEW}prompt judge_all(text: String) -> Stream<Review>:\n    route:\n        _ -> local_chat\n    \"Judge {{text}}\"\n\nagent main() -> Int:\n    return 1\n"
+        "{HEADER}{REVIEW}prompt judge_all(text: String) -> Stream<Review>:\n    route:\n        _ -> local_chat\n    \"Judge {{text}}\"\n\n\
+         agent main() -> Int:\n    whole = judge(\"hello\")\n    seen = 0\n    same = true\n    \
+         for review in judge_all(\"hello\"):\n        seen = seen + 1\n        \
+         same = same and review.stars == whole.stars and review.liked == whole.liked and review.tags == whole.tags\n    \
+         if same:\n        return seen\n    return 0\n"
     );
-    let (_dir, path) = project(&main, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
-    let found = errors(&main, &path);
-    assert!(found.iter().any(|e| e.starts_with("[E0244]") && e.contains("streams `Review`")), "{found:#?}");
+    let (dir, path) = project(&main, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let traces = dir.path().join("traces");
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&traces).build();
+    let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+    assert_eq!(answer.to_string(), "1", "one value, the one the whole prompt answers");
+
+    let replay_ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap();
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    let replayed = run_ir_with_runtime(&replay_ir, None, vec![], &replay).await.expect("replays");
+    assert_eq!(replayed.to_string(), "1");
+    assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
+}
+
+/// A typed stream's shape line counts against the model's context, as a
+/// whole typed answer's does.
+#[test]
+fn a_typed_stream_whose_shape_fills_the_context_is_a_compile_error() {
+    let main = format!(
+        "{HEADER}{REVIEW}agent main() -> Review:\n    return judge(\"hello\")\n"
+    );
+    let (_dir, path) = project(&main, &TinyGguf { context_length: 40, ..TinyGguf::default() });
+    let stream = main.replace("prompt judge(text: String) -> Review:", "prompt judge(text: String) -> Stream<Review>:")
+        .replace("agent main() -> Review:\n    return judge(\"hello\")\n", "agent main() -> Int:\n    return 1\n");
+    std::fs::write(&path, &stream).unwrap();
+    let found = errors(&stream, &path);
+    assert!(found.iter().any(|e| e.starts_with("[E0244]") && e.contains("context holds 40")), "{found:#?}");
 }
 
 #[test]

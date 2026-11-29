@@ -113,7 +113,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
   - A schema the constraint cannot hold exactly is refused when the program is checked (`E0244`), never sent unconstrained.
   - An `Int` is held to its 64 bits, every value from the lowest to the highest, and a stated range is kept exactly, also past 2^53.
   - An answer that cannot finish its value within the context or `max_tokens` fails (`LocalModelFailed`), never a value cut short.
-- **A stream is text for now.** `Stream<String>` streams; a stream of another type is refused (`E0244`).
+- **A stream of text streams; a stream of a type answers whole.** `Stream<String>` yields text as it is generated. `Stream<Review>` is answered as a hosted model answers it: one `Review`, generated held to its shape, as the stream's one value. A stream that yields each value as it is completed is planned, for hosted and local models alike.
 - **A prompt that cannot fit is refused before it runs.** If a prompt's own words, inside the chat template, with the shape line a typed answer adds, already fill the context, that is `E0244` when the program is checked. A prompt that overflows only with its arguments fails when it runs, before anything is generated.
 - **Same as any model:**
   - `@budget` charges each call the import's `effects:`;
@@ -183,6 +183,5 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 - A model with several outputs (`E0243`). This is planned: a record with a field per output.
 - A GGUF language model imported by an imported module (`E0339`): prompts route to it by name across the program, so import it in the file that is checked or run. Tensor models, tokenizers and speech models may be imported by any module, each relative to its own file.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
-- Typed streams from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).

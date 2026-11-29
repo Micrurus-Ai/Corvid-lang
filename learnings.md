@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A prompt routed to a local model may now return a typed stream, `-> Stream<Review>`. It is answered as a hosted model answers one: a single `Review`, held to its shape while it is written. See [local language models](docs/reference/local-models.md#answering-prompts-with-a-local-language-model).
+
 Llama 2, Mistral and Gemma GGUF files now open: their SentencePiece tokenizer is read from the file and gives the same tokens as the model's own `tokenizer.json`. A conversion that dropped the tokenizer's scores is refused with that reason.
 
 `with max_tokens N` now works on any prompt, not only one that returns a `Stream`: it bounds the answer's length, which matters most for a prompt routed to a local model.

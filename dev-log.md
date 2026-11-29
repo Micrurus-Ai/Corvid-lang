@@ -1,5 +1,12 @@
 # Corvid dev log
 
+### Typed streams from local language models
+
+A filed item, done. A prompt returning `Stream<Review>` routed to a GGUF model was refused (`E0244`). It is now answered as a hosted model answers it: one `Review`, generated held to the item type's reply schema, as the stream's one value; the driver builds that schema (`local_prompts.rs`) and counts its shape line against the context, as for a whole typed answer.
+
+**Found:** the roadmap item said a hosted typed stream yields each value as the answer completes it. It does not: 46d streams text only, and structured outputs arrive whole as one chunk. So matching hosted behavior is the step that was missing; yielding each item as it completes, hosted and local alike, is filed as its own item, with a design note first because it changes the schema hosted providers are sent. Also removed `Vocab::bos_text`, left unused when the chat template moved to the token the file names.
+
+**Proof in CI:** `a_typed_stream_answers_values_of_its_type_and_replays` (the streamed value equals the whole prompt's answer, and replays without the weights) and `a_typed_stream_whose_shape_fills_the_context_is_a_compile_error`.
 ### Fan out over any number of items, within a written limit (dynamic fan-out, FO-1 and FO-2)
 
 `parallel for x in list, at most N:` with an indented body is an expression. Its value is a `List` of the body's values in the input's order.
