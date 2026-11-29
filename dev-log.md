@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Transcripts in differential and mutation replay
+
+The narrowing filed with model-call replay, closed the same day. `replay_model_stream` now returns the same served-or-compare decision as `replay_model_call`. In differential replay the transcript runs again, and its end-of-stream record, the one the trace writes, is compared with the recording's, so a difference is a `model_divergence`. In mutation replay a transcript is a substitutable step whose replacement is the result list, `[{"segments": [...], "end": "complete"}]`, served without reading the weights. Test: `a_transcript_replays_differentially_and_with_edits`.
+
 ### Model calls in differential and mutation replay
 
 A filed item, done. Both modes refused a local model's call; now:

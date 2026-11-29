@@ -146,7 +146,7 @@ A Whisper model is a Hugging Face model folder: `config.json` (with `"model_type
 - **Audio:** WAV, MP3, FLAC and Ogg Vorbis, mixed to mono and resampled to 16 kHz. Anything else, a damaged frame, or a recording shorter than it declares, fails the call by name, never heard in part.
 - **`Segment`** is a compiler-known record: `start: Duration` and `end: Duration`, where the words lie in the recording, and `text: Tainted<String>`. A transcript is what someone said, which may be an instruction meant for an assistant, so its words reach a prompt, a tool or an action as plain text only through an explicit `trusted(segment.text)`.
 - **Decoding** is greedy, under Whisper's timestamp rules, so the same audio gets the same transcript on the same device. A multilingual model detects the language; an English-only (`.en`) model is English. A window heard as silence gives no segment.
-- **Same as any model:** `@budget` charges each call the import's `effects:`. The call is traced as a `model_call` named `listen.transcribe`, with the model's SHA-256 and the audio's SHA-256 and length, never the audio. Its segments are traced when the stream ends, or the segments read so far when the loop stops. A replay serves the recorded segments without reading the weights, also when the loop makes model calls of its own; other audio, or a changed model, diverges.
+- **Same as any model:** `@budget` charges each call the import's `effects:`. The call is traced as a `model_call` named `listen.transcribe`, with the model's SHA-256 and the audio's SHA-256 and length, never the audio. Its segments are traced when the stream ends, or the segments read so far when the loop stops. A replay serves the recorded segments without reading the weights, also when the loop makes model calls of its own; other audio, or a changed model, diverges. Differential replay transcribes again and reports segments that differ; mutation replay serves edited ones.
 - **One shape everywhere:** a program that uses `Segment` lists it in its application contract as a record whose `text` is `Tainted<String>`, so the TypeScript, Python, Swift and Kotlin clients and the OpenAPI document all describe it, and a page shows its words as a machine transcript. Its public JSON is `{"end": "PT2.54S", "start": "PT1S", "text": "…"}`, the times as their exact ISO duration text. `segment.to_json()` is `Tainted<String>`, like the words in it. An `Upload<Audio>` accepts every format `transcribe` decodes.
 - **Any other use is refused:** calling the model, or any name but `transcribe` on it, is `E0243`.
 
@@ -183,7 +183,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 - A model with several outputs (`E0243`). This is planned: a record with a field per output.
 - A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
-- Differential and mutation replay of a streamed `transcribe`. Substitute replay serves it; model and tokenizer calls replay in every mode.
 - SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed streams from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).

@@ -189,3 +189,34 @@ async fn the_contract_and_public_json_describe_a_segment() {
     assert!(start.starts_with("PT") && start.ends_with('S'), "{json}");
     assert!(json["end"].as_str().is_some() && json["text"].as_str().is_some(), "{json}");
 }
+
+/// Differential replay transcribes again and compares the segments with
+/// the recording's; mutation replay serves edited segments without the
+/// model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transcript_replays_differentially_and_with_edits() {
+    let main = format!(
+        "{HEADER}agent notes(audio: Bytes) -> List<Segment>:\n    said: List<Segment> = []\n    for segment in listen.transcribe(audio):\n        said.append(segment)\n    return said\n"
+    );
+    let (dir, path) = project(&main);
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap();
+    let audio = recording(3);
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+    let live = collect(run_ir_with_runtime(&ir, Some("notes"), vec![bytes(&audio)], &runtime).await.expect("runs")).await;
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+
+    let differential = corvid_runtime::Runtime::builder().differential_replay_from(&trace, "mock-1").build();
+    let again = collect(run_ir_with_runtime(&ir, Some("notes"), vec![bytes(&audio)], &differential).await.expect("transcribes again")).await;
+    assert_eq!(again.iter().map(ToString::to_string).collect::<Vec<_>>(), live.iter().map(ToString::to_string).collect::<Vec<_>>());
+    let report = differential.replay_differential_report().unwrap();
+    assert!(report.model_divergences.is_empty(), "the same model says the same: {report:?}");
+
+    let edited = serde_json::json!([{ "segments": [{ "start_ms": 0, "end_ms": 500, "text": "edited" }], "end": "complete" }]);
+    let mutation_ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap();
+    let mutation = corvid_runtime::Runtime::builder().mutation_replay_from(&trace, 1, edited).build();
+    let served = collect(run_ir_with_runtime(&mutation_ir, Some("notes"), vec![bytes(&audio)], &mutation).await.expect("serves the edit")).await;
+    assert_eq!(served.len(), 1);
+    assert!(served[0].to_string().contains("\"edited\""), "{}", served[0]);
+    assert!(!speech_model(&mutation_ir).weights_read(), "mutation replay never runs the model");
+}
