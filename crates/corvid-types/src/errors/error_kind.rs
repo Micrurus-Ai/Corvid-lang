@@ -1907,7 +1907,7 @@ impl TypeErrorKind {
                 "move request data for GET into a `query Type` clause, or change the method to POST/PUT/PATCH".into(),
             ),
             Self::TracesPolicyInvalid { .. } => Some(
-                "a served program declares `traces: none` at the top level; recording each request, kept on disk for a declared time, is on the roadmap (lineage L3b)".into(),
+                "at the top level, record each request with a `traces:` block naming where and for how long (`traces:` then, indented, `location: env(\"TRACE_DIR\")` and `keep: 720 hours`), or record nothing with `traces: none`".into(),
             ),
             Self::WebhookVerificationInvalid { .. } => Some(
                 "a verified route is a provider's signed call: `route POST \"/webhooks/stripe\" body Event verified stripe(secret: \"STRIPE_WEBHOOK_SECRET\", within: 5 minutes) -> json Nothing:`. Schemes that sign no time (`github`, `linear`) write `replays: accepted` instead of `within:`".into(),

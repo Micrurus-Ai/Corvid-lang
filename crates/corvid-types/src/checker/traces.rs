@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
         if let (Some(server), true) = (server, declared.is_empty()) {
             invalid(
                 format!(
-                    "server `{}` serves people, but the program does not say whether their requests are recorded; declare `traces: none` to record nothing",
+                    "server `{}` serves people, but the program does not say whether their requests are recorded; declare a `traces:` block to record them, or `traces: none` to record nothing",
                     server.name.name
                 ),
                 server.span,
