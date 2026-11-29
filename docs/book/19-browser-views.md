@@ -1238,3 +1238,7 @@ page still calls the ordinary action endpoint. A stream keeps its stream
 endpoint. A lost reply is an unknown outcome: refresh the live state before
 deciding to submit again. The generated client rejects that call with
 `ActionOutcomeUnknown`.
+
+## Move a project card
+
+Create the example with `corvid new board` and follow its README to start the server. As an editor, Tab to **Move to Done** and press Enter, or drag the card to **Done**. Both submit the same `button_for(move_card, MoveCard(...), label)` form with the revision from the displayed card. The page announces the outcome. If another editor moved first, the form receives a conflict and the board refreshes from the server. The assistant can read the current revision through `list_cards` and propose the same move for confirmation.

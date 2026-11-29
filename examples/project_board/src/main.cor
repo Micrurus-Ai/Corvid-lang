@@ -51,7 +51,8 @@ fn card_panel(card: Card, can_edit: Bool) -> View:
     if can_edit:
         for destination in [Planned, InProgress, Done]:
             if destination != card.column:
-                controls.append(move_button(card, destination, card.position, "Move to " + column_label(destination)))
+                button = move_button(card, destination, card.position, "Move to " + column_label(destination))
+                controls.append(ui.data_value(column_label(destination), [button]))
         if card.position > 0:
             controls.append(move_button(card, card.column, card.position - 1, "Move earlier"))
         if card.position < 500:
@@ -63,10 +64,26 @@ action list_cards(by: Caller) -> List<Card> requires permission("board.view"):
     return Card.all().order_by(fn (row) -> row.position)
 
 agent board_page(by: Caller) -> String:
-    cards: List<View> = []
-    for card in list_cards(by):
-        cards.append(card_panel(card, by.permissions.contains("board.edit")))
-    return ui.page("Project board", cards)
+    rows = list_cards(by)
+    columns: List<View> = []
+    for column in [Planned, InProgress, Done]:
+        label = column_label(column)
+        cards: List<View> = []
+        for card in rows:
+            if card.column == column:
+                cards.append(card_panel(card, by.permissions.contains("board.edit")))
+        columns.append(ui.section("column-" + label.replace(" ", "-"), label, cards))
+    board = View("<div id=\"board-columns\">" + ui.fragment(columns).html + "</div>")
+    status = View("<p id=\"move-outcome\" role=\"status\"></p>")
+    behavior = View("<script type=\"module\" src=\"/target/wasm/project-board.js\"></script>")
+    layout = View("""<style>
+#board-columns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(16rem,100%),1fr)); gap: 1rem; font: 1rem system-ui }
+#board-columns > section { border: 1px solid; padding: 1rem; min-height: 7rem }
+#board-columns section section { padding: .75rem; border: 1px solid; margin-block: .5rem }
+#board-columns [draggable=true] { cursor: grab }
+#board-columns [data-destination], #board-columns :focus-visible { outline: 3px solid Highlight; outline-offset: 2px }
+</style>""")
+    return ui.page_in_language("en", "Project board", [layout, ui.text("Drag a card to a column or use its move buttons."), board, status, behavior])
 
 traces: none
 

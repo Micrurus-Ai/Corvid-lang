@@ -30,14 +30,26 @@ pub(crate) fn cmd_new(name: &str, with_python_tools: bool, web: bool) -> Result<
     } else {
         scaffold_new(name).context("failed to scaffold project")?
     };
-    if web {
+    let board = name == "board" && !web && !with_python_tools;
+    if board {
+        const SOURCE: &str = include_str!("../../../../examples/project_board/src/main.cor");
+        const MIGRATION: &str = include_str!("../../../../examples/project_board/migrations/001_create_card.sql");
+        std::fs::write(root.join("src/main.cor"), SOURCE)?;
+        std::fs::create_dir(root.join("migrations"))?;
+        std::fs::write(root.join("migrations/001_create_card.sql"), MIGRATION)?;
+        std::fs::write(root.join("README.md"), include_str!("../../../../examples/project_board/README.md"))?;
+    } else if web {
         std::fs::write(root.join("src/main.cor"), include_str!("web_starter.cor"))?;
     }
     println!("created new Corvid project at `{}`", root.display());
     println!("\nNext steps:");
     println!("  cd {name}");
     println!("  corvid check");
-    if web {
+    if board {
+        println!("  corvid migrate up --database board.sqlite");
+        println!("  corvid run src/main.cor --target interp");
+        println!("  corvid serve src/main.cor");
+    } else if web {
         println!("  corvid test src/main.cor");
         println!("  corvid serve src/main.cor --listen 127.0.0.1:8080");
     } else {

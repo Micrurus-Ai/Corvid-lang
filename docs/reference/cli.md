@@ -6,6 +6,10 @@
 canonical help output lives in `corvid --help`; this page is the
 overview.
 
+## Project board starter
+
+`corvid new board` creates the project board in a new `board` directory with its source and SQLite migration. From that directory run `corvid migrate up --database board.sqlite`, then `corvid run src/main.cor --target interp` to seed the cards. Configure the invited-user identity provider and run `corvid serve src/main.cor`. The editor role enables the move controls. See the [project board example](../../examples/project_board/README.md).
+
 ## Live client transport
 
 `corvid contract app` publishes each live declaration's `server`, `name`,

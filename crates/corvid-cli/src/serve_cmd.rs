@@ -435,6 +435,12 @@ pub(crate) fn cmd_serve(
             include_str!("serve_cmd/action-forms.js")));
         page_scripts.action_forms = Some(browser_asset::PageScripts::tag("action-forms.js", &forms));
         compiled_assets.push(("action-forms.js", mime, forms));
+        if !ir.servers.iter().flat_map(http_routes).any(|route|
+            route.method == HttpMethod::Get && route.path == "/target/wasm/project-board.js") {
+            compiled_assets.push(("project-board.js", mime, Bytes::from_static(include_bytes!(
+                "serve_cmd/project-board.js"
+            ))));
+        }
         compiled_assets.push(("live-actions.js", mime, Bytes::from_static(include_bytes!(
             "../../../sdk/typescript/client/browser/live-actions.js"
         ))));

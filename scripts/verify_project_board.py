@@ -1,4 +1,4 @@
-"""Drive an authored action via its real keyboard form and discovered MCP tool."""
+"""Exercise drag, keyboard and confirmed assistant moves on a freshly scaffolded board."""
 import argparse
 from contextlib import closing
 from http.cookies import SimpleCookie
@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
@@ -32,7 +31,11 @@ def request(url, headers, payload=None):
 
 
 def trial(cli, browser, root, renamed):
-    shutil.copytree(EXAMPLE, root)
+    root.mkdir()
+    subprocess.run([cli, "new", "board"], cwd=root, check=True)
+    root = root / "board"
+    assert (root / "src/main.cor").read_text() == (EXAMPLE / "src/main.cor").read_text()
+    subprocess.run([cli, "check"], cwd=root, check=True)
     name = "move_card"
     permission = "board.edit"
     if renamed:
@@ -114,38 +117,85 @@ def trial(cli, browser, root, renamed):
         pending = propose(content["result"][0]["revision"])
         assert row() == (title, "Planned", 0, original_revision)
         assert request(url + pending, viewer, {})[0] == 403
-        context = browser.new_context()
-        try:
-            for key, cookie in SimpleCookie(editor["Cookie"]).items():
+
+        def session(credentials):
+            context = browser.new_context()
+            for key, cookie in SimpleCookie(credentials["Cookie"]).items():
                 context.add_cookies([{"url": url, "name": key, "value": cookie.value,
                                       "httpOnly": key == "corvid_session"}])
+            return context
+
+        with session(editor) as context, session(viewer) as observer:
             page = context.new_page()
+            page.goto(url)
+            remote = observer.new_page()
+            remote.goto(url)
+            card = page.get_by_role("region", name=title, exact=True)
+            remote_card = remote.get_by_role("region", name=title, exact=True)
+            outcome = page.get_by_role("status")
+            expect(remote_card.get_by_role("button")).to_have_count(0)
+
+            # Keep a real rendered revision while another tab saves a move.
             stale = context.new_page()
-            for screen in (page, stale):
-                screen.goto(url)
-            def button(screen):
-                return screen.get_by_role("region", name=title).get_by_role("button", name="Move to In progress")
+            stale.goto(url)
+            stale.route(url + "/", lambda route: route.abort())
+            stale_button = stale.get_by_role("region", name=title, exact=True).get_by_role(
+                "button", name="Move to In progress")
+
+            page.keyboard.press("Tab")
+            expect(card.get_by_role("button", name="Move to In progress")).to_be_focused()
             with page.expect_response(lambda r: r.url == url + path) as answer:
-                button(page).press("Enter")
-            assert answer.value.status == 303
-            expect(page.get_by_role("region", name=title)).to_contain_text("In progress, position 0")
+                page.keyboard.press("Enter")
+            assert answer.value.ok
+            expect(outcome).to_contain_text("Move to In progress completed")
+            expect(card.get_by_role("heading")).to_be_focused()
+            expect(remote_card).to_contain_text("In progress, position 0")
             assert row() == (title, "InProgress", 0, original_revision + 1)
+
             with stale.expect_response(lambda r: r.url == url + path) as conflict:
-                button(stale).press("Enter")
-            assert conflict.value.status == 200
-            expect(stale.get_by_role("heading")).to_contain_text("returned an error")
-            expect(stale.locator("body")).to_contain_text("Changed")
+                stale_button.press("Enter")
+            assert conflict.value.ok and conflict.value.json()["tag"] == "err"
+            expect(stale.get_by_role("status")).to_contain_text("Move refused")
             assert row()[3] == original_revision + 1
-        finally:
-            context.close()
-        status, result = request(url + pending, editor, {})
-        assert status == 200 and result["tag"] == "err" and "Changed" in json.dumps(result), result
-        assert request(url + pending, editor, {})[0] == 404
-        pending = propose(row()[3])
-        status, result = request(url + pending, editor, {})
-        assert status == 200 and result["tag"] == "ok", result
-        saved = row()
-        assert saved == (title, "Done", 4, original_revision + 2)
+            stale.close()
+
+            target = page.get_by_role("region", name="Done", exact=True)
+            expect(target.get_by_role("heading", name="Done")).to_be_visible()
+            page.evaluate("""document.addEventListener('dragover', () => {
+                const highlighted = document.querySelector('[data-destination]');
+                if (highlighted && getComputedStyle(highlighted).outlineStyle === 'solid')
+                    window.highlightedColumn = highlighted.firstElementChild.textContent;
+            })""")
+            with page.expect_response(lambda r: r.url == url + path) as dragged:
+                card.get_by_role("heading").drag_to(target.get_by_role("heading", name="Done"))
+            assert page.evaluate("window.highlightedColumn") == "Done"
+            assert dragged.value.ok
+            expect(outcome).to_contain_text("Move to Done completed")
+            expect(remote_card).to_contain_text("Done, position 0")
+            assert row() == (title, "Done", 0, original_revision + 2)
+
+            status, result = request(url + pending, editor, {})
+            assert status == 200 and result["tag"] == "err" and "Changed" in json.dumps(result), result
+            assert request(url + pending, editor, {})[0] == 404
+            pending = propose(row()[3])
+            status, result = request(url + pending, editor, {})
+            assert status == 200 and result["tag"] == "ok", result
+            saved = row()
+            assert saved == (title, "Done", 4, original_revision + 3)
+            expect(remote_card).to_contain_text("Done, position 4")
+            expect(card).to_contain_text("Done, position 4")
+
+            # Revoke edit while keeping view permission and the displayed form.
+            page.route(url + "/", lambda route: route.abort())
+            set_role(auth, "editor-1", "viewer", True)
+            set_role(auth, "editor-1", "editor", False)
+            with page.expect_response(lambda r: r.url == url + path) as denied:
+                card.get_by_role("button", name="Move earlier").press("Enter")
+            assert denied.value.status == 403
+            expect(outcome).to_contain_text("Permission denied")
+            assert row() == saved
+            set_role(auth, "editor-1", "viewer", False)
+            set_role(auth, "editor-1", "editor", True)
         revoked = propose(saved[3])
         set_role(auth, "editor-1", "editor", False)
         assert tools(editor) == []
@@ -159,11 +209,15 @@ def trial(cli, browser, root, renamed):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=Path)
+    parser.add_argument("binary", nargs="?", type=Path, help="legacy positional CLI path")
+    parser.add_argument("--cli", type=Path)
     parser.add_argument("--channel", default="msedge")
     args = parser.parse_args()
+    cli = args.cli or args.binary
+    if cli is None:
+        parser.error("supply --cli PATH_TO_CORVID")
     with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=args.channel)
         for renamed in (False, True):
-            trial(args.cli.resolve(), browser, Path(tmp) / ("renamed" if renamed else "board"), renamed)
+            trial(cli.resolve(), browser, Path(tmp) / ("renamed" if renamed else "board"), renamed)
         browser.close()
