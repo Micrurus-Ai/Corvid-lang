@@ -1256,7 +1256,9 @@ pub fn default_mime_for_format(format: &str) -> Vec<String> {
         "Csv" => &["text/csv"],
         "Json" => &["application/json"],
         "Text" => &["text/plain"],
-        "Audio" => &["audio/mpeg", "audio/wav", "audio/ogg"],
+        // The formats a speech model's `transcribe` decodes: MP3, WAV,
+        // Ogg Vorbis and FLAC.
+        "Audio" => &["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"],
         "Video" => &["video/mp4", "video/webm"],
         _ => &["application/octet-stream"],
     };
@@ -2596,6 +2598,16 @@ server admin_api:
             )),
             "expected a body-param rejection, got {errors:?}"
         );
+    }
+
+    /// An `Upload<Audio>` accepts every format `transcribe` decodes, so a
+    /// recording a speech model can hear is never refused at the upload.
+    #[test]
+    fn an_audio_upload_accepts_every_format_transcribe_decodes() {
+        let accepted = default_mime_for_format("Audio");
+        for format in ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac"] {
+            assert!(accepted.iter().any(|mime| mime == format), "{format} is accepted: {accepted:?}");
+        }
     }
 
     #[test]
