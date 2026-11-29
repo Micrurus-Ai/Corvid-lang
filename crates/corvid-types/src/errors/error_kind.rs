@@ -186,6 +186,10 @@ pub enum TypeErrorKind {
     /// A prompt routed to an imported language model it cannot use (B51 N3).
     LocalModelPrompt { prompt: String, model: String, problem: String },
 
+    /// The project's `corvid.toml` could not be read or parsed. Every
+    /// setting in it would otherwise be dropped without a word.
+    ConfigUnreadable { path: String, message: String },
+
     /// `Weak::new(value)` only accepts heap-backed strong values.
     InvalidWeakNewTarget { got: String },
 
@@ -777,6 +781,7 @@ impl TypeErrorKind {
             Self::ModelCallMismatch { .. } => "E0242",
             Self::ModelNotCallable { .. } => "E0243",
             Self::LocalModelPrompt { .. } => "E0244",
+            Self::ConfigUnreadable { .. } => "E0245",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
@@ -1030,6 +1035,9 @@ impl TypeErrorKind {
             Self::ModelNotCallable { model, reason } => format!("the model `{model}` cannot be called: {reason}"),
             Self::LocalModelPrompt { prompt, model, problem } => {
                 format!("the prompt `{prompt}` cannot use the local model `{model}`: {problem}")
+            }
+            Self::ConfigUnreadable { path, message } => {
+                format!("the project's `{path}` cannot be read, so none of its settings would apply: {message}")
             }
             Self::TensorElementUnknown { got } => {
                 format!("`{got}` is not a tensor element type; a tensor holds `Float32`, `Float64`, `Int64`, `Int32` or `Bool`")
@@ -1617,6 +1625,9 @@ impl TypeErrorKind {
             Self::ModelNotCallable { .. } => None,
             Self::LocalModelPrompt { .. } => Some(
                 "route the prompt to a model that fits it, or change the prompt; `corvid check` shows the model's context length".into(),
+            ),
+            Self::ConfigUnreadable { .. } => Some(
+                "fix the line the message names; `corvid.toml` is TOML, and an unknown key in a table Corvid reads is refused".into(),
             ),
             Self::TensorElementUnknown { .. } => Some(
                 "write the element a model file declares, such as `Tensor<Float32, [1, 8]>`".into(),

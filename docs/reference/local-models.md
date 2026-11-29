@@ -149,6 +149,25 @@ A Whisper model is a Hugging Face model folder: `config.json` (with `"model_type
 - **One shape everywhere:** a program that uses `Segment` lists it in its application contract as a record whose `text` is `Tainted<String>`, so the TypeScript, Python, Swift and Kotlin clients and the OpenAPI document all describe it, and a page shows its words as a machine transcript. Its public JSON is `{"end": "PT2.54S", "start": "PT1S", "text": "…"}`, the times as their exact ISO duration text. `segment.to_json()` is `Tainted<String>`, like the words in it. An `Upload<Audio>` accepts every format `transcribe` decodes.
 - **Any other use is refused:** calling the model, or any name but `transcribe` on it, is `E0243`.
 
+## Choosing a faster backend
+
+Every model runs on a pure-Rust backend unless `corvid.toml` names another for it, by the name the program imports it as:
+
+```toml
+[models.backends]
+scorer = "onnxruntime"
+
+[models.onnxruntime]
+library = "/opt/onnxruntime/lib/libonnxruntime.so"
+```
+
+- **ONNX Runtime** runs ONNX models, with the full operator set. It needs a `corvid` built with `--features onnxruntime` (releases leave it off for now) and the library, version 1.17 or newer, which you install: Microsoft's release or the `onnxruntime` Python wheel both hold it. `library` is absolute or relative to `corvid.toml`. Corvid loads exactly that file, searches nowhere else and downloads nothing.
+- **Chosen, never guessed.** A model with no entry runs on `tract`. An entry naming a model the program does not import, a backend Corvid does not know, a backend for a model that is not ONNX, a missing `library`, or a file that does not exist is an error when the program is checked (`E0339`). A misspelled table, such as `[models.backend]`, makes `corvid.toml` unreadable (`E0245`), never ignored. A `corvid` built without the backend refuses it by name.
+- **Loaded before the program starts.** A library that cannot be loaded stops the run before anything happens. One program loads one library.
+- **The same program.** The signature is still read from the file when the program is checked, and the hash pin, effects, budgets and replay are unchanged. Each `model_call` in the trace records `backend: "onnxruntime"`, because two engines can round differently; a replay serves the recorded answer without loading the library.
+- **Execution providers:** `[models.onnxruntime] providers = ["coreml", "cpu"]` runs on Apple's Neural Engine and GPU, `["cuda", "cpu"]` on an NVIDIA GPU, in priority order; left out, the CPU. ONNX Runtime runs each part of a model on the first provider that supports it, so the CPU runs what an accelerator cannot. An unknown or repeated name, or an empty list, is `E0339` when the program is checked; a provider the library was built without stops the program before it starts (CUDA needs Microsoft's GPU build), never skipped. The trace names the providers: `backend: "onnxruntime[coreml,cpu]"`. An accelerator can round differently from the CPU.
+- **Not yet:** llama.cpp for GGUF models, planned and named in `corvid.toml` the same way.
+
 ## Building Corvid with local models
 
 The model backends are pure Rust, with no C++ and no download at build time:

@@ -101,6 +101,9 @@ python = []
 local-models = ["corvid-models/onnx", "corvid-models/tokenizer", "corvid-models/gguf", "corvid-models/whisper"]
 # Local language models on the GPU through Metal; macOS only.
 metal = ["local-models", "corvid-models/metal"]
+# ONNX models run by ONNX Runtime, for a model `corvid.toml` names under
+# `[models.backends]`; loaded from the library path it names (N5a).
+onnxruntime = ["local-models", "corvid-models/onnxruntime"]
 
 [dev-dependencies]
 # Only to prove that API keys hashed by the earlier `Argon2::default()`

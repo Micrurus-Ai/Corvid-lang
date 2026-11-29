@@ -827,7 +827,7 @@ pub fn load_recorded_answers(
 ) -> Result<Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>, String> {
     let found = load_corvid_config_with_path_for(source_path);
     let declared = match std::env::var("CORVID_ANSWERS") {
-        Ok(value) => corvid_types::config::ModelsConfig { answers: Some(value) },
+        Ok(value) => corvid_types::config::ModelsConfig { answers: Some(value), ..Default::default() },
         Err(_) => found.as_ref().map(|(_, config)| config.models.clone()).unwrap_or_default(),
     };
     if declared.source()? != corvid_types::config::AnswerSource::Recorded {

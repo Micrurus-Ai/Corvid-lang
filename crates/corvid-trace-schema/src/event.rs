@@ -98,6 +98,11 @@ pub enum TraceEvent {
         format: String,
         sha256: String,
         inputs: Vec<serde_json::Value>,
+        /// The engine that ran it, when it is not the format's built-in
+        /// one (Native model inference N5): two engines can round
+        /// differently. Replay serves the recorded answer either way.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
     },
     /// What a local model returned, and how long it took.
     ModelResult {

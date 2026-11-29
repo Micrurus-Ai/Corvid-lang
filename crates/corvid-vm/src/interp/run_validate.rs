@@ -70,6 +70,7 @@ async fn run_configured(
     runtime
         .prepare_run(agent_name, &json_args)
         .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), Span::new(0, 0)))?;
+    prepare_model_backends(ir, runtime)?;
 
     runtime.tracer().emit(TraceEvent::RunStarted {
         ts_ms: corvid_runtime::now_ms(),
@@ -135,6 +136,7 @@ pub async fn run_agent_stepping(
     runtime
         .prepare_run(agent_name, &json_args)
         .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), Span::new(0, 0)))?;
+    prepare_model_backends(ir, runtime)?;
 
     runtime.tracer().emit(TraceEvent::RunStarted {
         ts_ms: corvid_runtime::now_ms(),
@@ -256,4 +258,29 @@ fn recorded_run_args(ir: &IrFile, agent: &corvid_ir::IrAgent, args: &[Value]) ->
 fn recorded_run_result(ir: &IrFile, agent: &corvid_ir::IrAgent, value: &Value) -> Result<serde_json::Value, InterpError> {
     let types: std::collections::HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     Ok(super::tool_json::recorded_value_json(value, &agent.return_ty, &types))
+}
+
+/// Load the engine each imported model runs on before the program starts
+/// (Native model inference N5a), so an ONNX Runtime library that cannot be
+/// loaded stops the run before anything happens, never at a prediction
+/// part way through. A replay takes every prediction from its trace, so it
+/// loads none.
+fn prepare_model_backends(ir: &IrFile, runtime: &Runtime) -> Result<(), InterpError> {
+    if runtime.is_replay_mode() {
+        return Ok(());
+    }
+    for import in &ir.imports {
+        if let Some(corvid_models::LoadedModel::Tensors(file)) = &import.model {
+            file.prepare_backend().map_err(|error| {
+                InterpError::new(
+                    InterpErrorKind::Runtime(corvid_runtime::RuntimeError::LocalModelFailed {
+                        model: import.alias.clone().unwrap_or_default(),
+                        message: error.to_string(),
+                    }),
+                    Span::new(0, 0),
+                )
+            })?;
+        }
+    }
+    Ok(())
 }
