@@ -37,7 +37,7 @@ The frontend owns the dev console's graph view. Render the compiler's `corvid.ag
 
 ## Frontend implementation queue
 
-The table below is the execution order for the browser frontend. The detailed designs and trial history follow it. The target is any application a supported browser permits, including accessible documents, commerce, data tools, creative editors, games and collaborative AI workspaces. Native operating-system interfaces beyond the browser need their own targets.
+The table below records the original browser implementation sequence, completed through application acceptance. Its identifiers remain for older links and verification scripts. Use the named release queue above for new work. The detailed designs and trial history follow it. The target is any application a supported browser permits, including accessible documents, commerce, data tools, creative editors, games and collaborative AI workspaces. Native operating-system interfaces beyond the browser need their own targets.
 
 ### Audit of the current implementation
 
@@ -177,7 +177,7 @@ Bring a minimal edit, rebuild, debug and package workflow into the first applica
 
 ## Design and implementation order
 
-The numbered sections group related engineering work. Use the delivery order above to choose the tasks needed for each working application.
+These sections preserve the detailed engineering notes from the original browser queue. The versioned release queue above sets delivery order.
 
 ### One action for the user and the assistant
 
