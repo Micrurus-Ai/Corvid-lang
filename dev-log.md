@@ -1,5 +1,19 @@
 # Corvid dev log
 
+### Typed prompts on a local model (Generation constrained to declared types, G3)
+
+A prompt routed to an imported GGUF model may now return any type whose reply schema the constraint can hold exactly. `E0244` for a typed answer is lifted.
+- **One schema.** The reply schema is built from the lowered types by `corvid_prompt_format::reply_schema`, the builder hosted providers' requests use, and the checker cannot reach lowered types. So the checker records each prompt routed to a GGUF model (`Checked::local_prompts`, with its template's fixed words), and the driver checks them after lowering (`pipeline/local_prompts.rs`). It refuses by name a schema `OutputConstraint` cannot hold, and a prompt whose fixed words and shape line fill the context. `lower_driver_file` now returns these diagnostics, so `check`, `run`, `build` and the IR entry points all report them.
+- **The shape line** ("Answer with JSON of this shape:" and the compact schema) is written by one function, `corvid_models::shape_instruction`, which the driver counts and the runtime sends.
+- **The adapter** generates under the constraint and returns the parsed JSON, as hosted structured answers do. The VM decodes it and checks refinements, and `with repair` still covers a refinement failure.
+- **Narrowed by refusing:** `Stream<T>` other than `String` stays `E0244`; filed at the front of the task's section.
+
+Simpler alternatives considered: checking the schema in the checker would need a second schema builder over checker types, which single source of truth refuses; checking only when the model runs would let a program that cannot work pass `corvid check`.
+
+**Found and fixed, in its own commit:** a record kept its fields in a `HashMap`, so `print(review)` listed them in a different order from run to run, and the replay of a run could print a record differently from the run itself. The store is now an `IndexMap` in declared order, which every constructor already builds, and the JSON decoder no longer collects through a `HashMap` first. `a_record_prints_its_fields_in_declared_order` pins it for the constructor and for JSON in another order.
+
+**Proof:** `language_model_imports.rs` runs `judge(text) -> Review` on a random-weight model. The answer is a `Review` whose fields equal what the same file generates for the same words and shape line under the same constraint; it is traced under the import's name and replayed without reading the weights. A context too small for the shape line, and a `Stream<Review>`, are `E0244`.
+
 ### GGUF generation held to a declared type (Generation constrained to declared types, G2)
 
 `GgufFile::generate_value(prompt, settings, &constraint)` generates as `generate` does, but at each step every token the constraint does not allow next gets minus infinity before greedy choice or sampling:

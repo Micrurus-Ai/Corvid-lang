@@ -182,12 +182,14 @@ fn compile_front_at_path(
         );
     }
 
-    let ir = lower_driver_file(&file, &resolved, &typechecked.result);
-    (
-        CompileResult {
-            diagnostics: Vec::new(),
-            warnings,
-        },
-        Some(ir),
-    )
+    match lower_driver_file(&file, &resolved, &typechecked.result) {
+        Ok(ir) => (
+            CompileResult {
+                diagnostics: Vec::new(),
+                warnings,
+            },
+            Some(ir),
+        ),
+        Err(diagnostics) => (CompileResult { diagnostics, warnings }, None),
+    }
 }

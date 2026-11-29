@@ -514,8 +514,8 @@ impl<'a> Checker<'a> {
         model_def_id: corvid_resolve::DefId,
         model_ident: &Ident,
     ) {
-        if let Some(crate::LoadedModel::Language(file)) = self.models.and_then(|models| models.get(&model_ident.name)) {
-            self.check_local_language_prompt(prompt, model_ident, &file.clone());
+        if let Some(crate::LoadedModel::Language(_)) = self.models.and_then(|models| models.get(&model_ident.name)) {
+            self.check_local_language_prompt(prompt, model_ident);
         }
         let Some(required) = prompt.output_format_required.as_ref() else {
             return;
@@ -535,44 +535,42 @@ impl<'a> Checker<'a> {
     }
 
 
-    /// A prompt routed to an imported GGUF model (B51 N3): it answers
-    /// text, and the template's own words, once the file's chat template
-    /// holds them, must leave room in its context for an answer.
-    fn check_local_language_prompt(&mut self, prompt: &PromptDecl, model: &Ident, file: &corvid_models::GgufFile) {
-        let refuse = |checker: &mut Self, problem: String| {
-            checker.errors.push(TypeError::new(
-                TypeErrorKind::LocalModelPrompt { prompt: prompt.name.name.clone(), model: model.name.clone(), problem },
-                model.span,
-            ));
-        };
+    /// A prompt routed to an imported GGUF model (Native model inference
+    /// N3). It answers text, a typed value through generation constrained
+    /// to the declared type, or a stream of text. Whether the type's schema
+    /// can be enforced, and whether the template's own words and the schema
+    /// fit the model's context, are checked by the driver after lowering,
+    /// where the schema is built (`LocalPrompt`).
+    fn check_local_language_prompt(&mut self, prompt: &PromptDecl, model: &Ident) {
         let answers = self.type_ref_to_type(&prompt.return_ty);
-        let text = |ty: &Type| matches!(ty, Type::String);
-        if !(text(&answers) || matches!(&answers, Type::Stream(inner) if text(inner))) {
-            // Narrowed by refusing; widened by generation constrained to
-            // declared types.
-            refuse(
-                self,
-                format!(
-                    "it answers `{}`, and a local language model answers `String` for now; typed answers come with generation constrained to declared types",
-                    answers.display_name()
-                ),
-            );
-            return;
+        if let Type::Stream(inner) = &answers {
+            if !matches!(**inner, Type::String) {
+                // Narrowed by refusing; widened on the roadmap.
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::LocalModelPrompt {
+                        prompt: prompt.name.name.clone(),
+                        model: model.name.clone(),
+                        problem: format!(
+                            "it streams `{}`, and a local language model streams `String` for now; a typed answer is generated whole",
+                            inner.display_name_with(&|id| self.types_by_id.get(&id).map(|decl| decl.name.name.clone()))
+                        ),
+                    },
+                    model.span,
+                ));
+                return;
+            }
         }
         let fixed_words: String = if prompt.messages.is_empty() {
             without_placeholders(&prompt.template)
         } else {
             prompt.messages.iter().map(|message| without_placeholders(&message.template)).collect::<Vec<_>>().join("\n")
         };
-        let context = file.info().context_length;
-        match file.prompt_token_count(&fixed_words) {
-            Ok(count) if count >= context => refuse(
-                self,
-                format!("its fixed text alone is {count} tokens, and the model's context holds {context}"),
-            ),
-            Ok(_) => {}
-            Err(error) => refuse(self, error.to_string()),
-        }
+        self.local_prompts.push(crate::LocalPrompt {
+            prompt: prompt.name.name.clone(),
+            model: model.name.clone(),
+            span: model.span,
+            fixed_words,
+        });
     }
 
     /// A model reference is valid when it names a LOCAL `model`

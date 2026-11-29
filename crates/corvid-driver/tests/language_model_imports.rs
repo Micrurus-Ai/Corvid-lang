@@ -1,8 +1,9 @@
 //! B51 N3c: a prompt routed to an imported GGUF model. The import is a
 //! model prompts route to, by the name it is imported as; its answer is
 //! traced like any model's, and a replay answers without reading its
-//! weights. A typed answer, a prompt whose own words fill the context, and
-//! calling the model directly are compile errors. The model is written in
+//! weights. A typed answer is generated held to its type. A prompt whose
+//! own words fill the context, a typed stream, and calling the model
+//! directly are compile errors. The model is written in
 //! the test.
 #![cfg(feature = "local-models")]
 
@@ -88,17 +89,80 @@ async fn a_routed_prompt_is_answered_by_the_local_model_traced_and_replayed_with
     assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
 }
 
+const REVIEW: &str = "type Review:\n    stars: Int\n    liked: Bool\n    tags: List<String>\n\n\
+                      prompt judge(text: String) -> Review:\n    route:\n        _ -> local_chat\n    \"Judge {text}\"\n\n";
+
+/// Generation constrained to declared types, G3: a typed prompt routed to
+/// a local model answers a value of its type, generated held to the reply
+/// schema hosted providers are sent; it is traced, and replayed without the
+/// weights. The model's weights are random, so only the constraint makes
+/// the answer a `Review`.
+#[tokio::test]
+async fn a_typed_prompt_answers_a_value_of_its_type_traced_and_replayed() {
+    let main = format!("{HEADER}{REVIEW}agent main() -> Review:\n    return judge(\"hello\")\n");
+    let (dir, path) = project(&main, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let traces = dir.path().join("traces");
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&traces).build();
+    let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+
+    // The same file, asked the same words and the shape line under the
+    // same constraint, answers the same value.
+    let types: std::collections::HashMap<_, _> = ir.types.iter().map(|t| (t.id, t)).collect();
+    let judge = ir.prompts.iter().find(|p| p.name == "judge").unwrap();
+    let schema = corvid_prompt_format::reply_schema(&judge.return_ty, &types).unwrap();
+    let events = read_events_from_path(&trace).unwrap();
+    let rendered = events
+        .iter()
+        .find_map(|e| match e {
+            TraceEvent::LlmCall { model: Some(model), rendered: Some(rendered), .. } if model == "local_chat" => {
+                Some(rendered.clone())
+            }
+            _ => None,
+        })
+        .expect("the call is traced under the name the model is imported as");
+    let file = opened(&ir);
+    let asked = format!("{rendered}{}", corvid_models::shape_instruction(&schema));
+    let expected = file
+        .generate_value(
+            &file.prompt_text(&asked).unwrap(),
+            GenerationSettings { temperature: None, top_p: None, max_tokens: None, seed: 0 },
+            &corvid_models::OutputConstraint::new(&schema).unwrap(),
+        )
+        .unwrap()
+        .text;
+    let expected: serde_json::Value = serde_json::from_str(&expected).unwrap();
+    assert!(matches!(answer, corvid_vm::Value::Struct(_)), "expected a Review, got {answer:?}");
+    let fields = format!("{answer}");
+    assert!(expected["stars"].is_i64() && expected["liked"].is_boolean() && expected["tags"].is_array(), "{expected}");
+    assert!(fields.contains(&format!("stars: {}", expected["stars"])), "{fields} vs {expected}");
+    assert!(fields.contains(&format!("liked: {}", expected["liked"])), "{fields} vs {expected}");
+
+    let replay_ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap();
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    let replayed = run_ir_with_runtime(&replay_ir, None, vec![], &replay).await.expect("replays");
+    assert_eq!(replayed.to_string(), answer.to_string());
+    assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
+}
+
 #[test]
-fn a_local_model_answers_text_for_now() {
-    let main = format!(
-        "{HEADER}prompt stars(text: String) -> Int:\n    route:\n        _ -> local_chat\n    \"Stars for {{text}}\"\n\nagent main() -> Int:\n    return stars(\"hello\")\n"
-    );
-    let (_dir, path) = project(&main, &TinyGguf::default());
+fn a_typed_answer_whose_shape_fills_the_context_is_a_compile_error() {
+    let main = format!("{HEADER}{REVIEW}agent main() -> Review:\n    return judge(\"hello\")\n");
+    let (_dir, path) = project(&main, &TinyGguf { context_length: 40, ..TinyGguf::default() });
     let found = errors(&main, &path);
-    assert!(
-        found.iter().any(|e| e.starts_with("[E0244]") && e.contains("answers `Int`") && e.contains("constrained to declared types")),
-        "{found:#?}"
+    assert!(found.iter().any(|e| e.starts_with("[E0244]") && e.contains("context holds 40")), "{found:#?}");
+}
+
+#[test]
+fn a_local_model_streams_text_only_for_now() {
+    let main = format!(
+        "{HEADER}{REVIEW}prompt judge_all(text: String) -> Stream<Review>:\n    route:\n        _ -> local_chat\n    \"Judge {{text}}\"\n\nagent main() -> Int:\n    return 1\n"
     );
+    let (_dir, path) = project(&main, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
+    let found = errors(&main, &path);
+    assert!(found.iter().any(|e| e.starts_with("[E0244]") && e.contains("streams `Review`")), "{found:#?}");
 }
 
 #[test]

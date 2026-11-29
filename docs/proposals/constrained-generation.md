@@ -1,6 +1,6 @@
 # Generation constrained to declared types
 
-**Status:** proposed 2026-11-29; G1 and G2 built. No grammar.
+**Status:** proposed 2026-11-29; G1 to G3 built. No grammar.
 **Owner:** AI (Mac session), launch track C, step 11.
 **Roadmap:** "Generation constrained to declared types" in [backend-ai-roadmap](../backend-ai-roadmap.md); [generation](../ml-ecosystem.md#generation-and-prompt-programs). Builds on [native model inference](native-model-inference.md).
 
@@ -63,7 +63,7 @@ A local model can only produce a value of the declared type. At every step of ge
 
 - [x] G1 (2026-11-29). The constraint: compile a prompt's output schema with llguidance, and refuse what cannot be enforced, by name. Tests use the schemas of every kind of Corvid type, accepting their valid JSON and rejecting near misses.
 - [x] G2 (2026-11-29). Constrained generation on GGUF models: `GgufFile::generate` takes a constraint. The token trie is built from the file's tokenizer, and allowed tokens are masked at each step. A tiny random-weight model produces only valid values of a record, a sum type and a list, every time.
-- [ ] G3. The local adapter: a typed prompt routed to a local model is constrained, `E0244` for a typed answer is lifted, and the schema line is added to the prompt. Driver tests, trace and replay.
+- [x] G3 (2026-11-29). The local adapter: a typed prompt routed to a local model is constrained, `E0244` for a typed answer is lifted, and the schema line is added to the prompt. Driver tests, trace and replay.
 - [ ] G4. Docs, tour, invention entry ("Malformed output cannot happen"), and the reference.
 
 ## Not in scope

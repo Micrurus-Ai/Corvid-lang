@@ -109,8 +109,12 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
   - *The tokenizer:* byte-level BPE files with the `qwen2` or `llama-bpe` pre-tokenizer, as Qwen2, Qwen2.5, Qwen3 and Llama 3 ship. It gives the same tokens as the model's own `tokenizer.json`. A SentencePiece file (Llama 2, Mistral, Gemma) or another pre-tokenizer is refused at the import, never tokenized by a guess.
   - *The chat template:* the prompt is one user message inside the file's template, after any conversation history.
 - **The answer** stops at the model's end token, when the context is full, or at the prompt's `with max_tokens N` on a streaming prompt. With no `temperature`, the most likely token is always chosen, so the same prompt gets the same answer.
-- **The answer is text for now.** A prompt routed to a local model returns `String` or `Stream<String>`; any other return type is refused (`E0244`). Typed answers come with generation constrained to declared types.
-- **A prompt that cannot fit is refused before it runs.** If a prompt's own words, inside the chat template, already fill the context, that is `E0244` when the program is checked. A prompt that overflows only with its arguments fails when it runs, before anything is generated.
+- **A typed answer cannot be malformed.** A prompt that returns a type, such as `-> Review`, is answered with JSON generated held to the type's reply schema, the one hosted providers are sent. At each step the model may only choose tokens that keep the answer a valid start of a `Review`, and it stops when the value is complete. So it parses and fits the type every time, with no repair attempt; refinements (`Int where it >= 1`) are still checked when it is decoded, as for any model. The prompt is followed by one line, "Answer with JSON of this shape:" and the schema, so the model's own choices agree with the constraint.
+  - A schema the constraint cannot hold exactly is refused when the program is checked (`E0244`), never sent unconstrained.
+  - An `Int` is held to its 64 bits. The 1,024 lowest values (below -2^63 + 1024) cannot be written by a local model for now, because the constraint library reads integer bounds as `f64`.
+  - An answer that cannot finish its value within the context or `max_tokens` fails (`LocalModelFailed`), never a value cut short.
+- **A stream is text for now.** `Stream<String>` streams; a stream of another type is refused (`E0244`).
+- **A prompt that cannot fit is refused before it runs.** If a prompt's own words, inside the chat template, with the shape line a typed answer adds, already fill the context, that is `E0244` when the program is checked. A prompt that overflows only with its arguments fails when it runs, before anything is generated.
 - **Same as any model:**
   - `@budget` charges each call the import's `effects:`;
   - every call is traced as an `llm_call` under the import's name;
@@ -135,6 +139,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 - A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
 - Differential and mutation replay of a model call. Substitute replay serves it.
-- SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed answers from a local language model.
+- SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed streams from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).

@@ -28,6 +28,7 @@ mod abi;
 mod contract_types;
 mod compile;
 mod ir;
+mod local_prompts;
 mod model_imports;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_with_config};
@@ -111,7 +112,7 @@ pub(crate) fn lower_driver_file(
     file: &File,
     resolved: &Resolved,
     typechecked: &DriverTypecheck,
-) -> IrFile {
+) -> Result<IrFile, Vec<Diagnostic>> {
     let mut ir = match &typechecked.modules {
         Some(modules) => lower_with_modules(
             file,
@@ -130,7 +131,12 @@ pub(crate) fn lower_driver_file(
             import.model = typechecked.models.get(alias).cloned();
         }
     }
-    ir
+    let diagnostics = local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models);
+    if diagnostics.is_empty() {
+        Ok(ir)
+    } else {
+        Err(diagnostics)
+    }
 }
 
 fn typecheck_imported_modules(

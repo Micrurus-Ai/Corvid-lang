@@ -51,6 +51,14 @@ impl OutputConstraint {
     }
 }
 
+/// The line that follows a typed prompt's own words for a local model, so
+/// the model's probabilities agree with the constraint and its answer is
+/// better, not only valid. The driver counts it against the model's
+/// context, and the runtime sends it; both call this.
+pub fn shape_instruction(schema: &Value) -> String {
+    format!("\n\nAnswer with JSON of this shape: {schema}")
+}
+
 impl OutputConstraint {
     /// Whether `text`, whole, is a value the constraint allows: fed a byte
     /// at a time, each allowed, ending where a value is complete.
