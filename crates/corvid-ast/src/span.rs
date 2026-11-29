@@ -44,6 +44,20 @@ impl Span {
     }
 }
 
+/// The 1-based line and column (in characters) of byte `offset` in
+/// `source`: where a person finds it in an editor. An offset past the end
+/// is the end; one inside a character is that character.
+pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
+    let mut offset = offset.min(source.len());
+    while !source.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let before = &source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    (line, column)
+}
+
 /// An identifier — a name the user wrote in source, plus its location.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ident {

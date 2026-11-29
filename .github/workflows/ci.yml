@@ -659,6 +659,10 @@ jobs:
       # exercise scalar/list/dict round-trip, exception marshaling
       # with traceback preservation, python.call/result/error events,
       # and sandbox-profile-denied imports.
+      # The tests load the `corvid_python` plugin beside the test binary.
+      - name: Build the Python plugin
+        run: cargo build -p corvid-python
+
       - name: cargo test -p corvid-runtime --features python
         run: cargo test -p corvid-runtime --features python --tests -- --nocapture
 

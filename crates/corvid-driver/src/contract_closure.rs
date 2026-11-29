@@ -300,6 +300,7 @@ mod tests {
 
     fn ir_with(route: IrRoute, agents: Vec<IrAgent>) -> IrFile {
         IrFile {
+            agent_sources: Default::default(),
             import_fingerprint: None,
             imports: vec![],
             types: vec![],

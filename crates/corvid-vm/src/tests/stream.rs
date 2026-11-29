@@ -472,6 +472,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
         span: sp,
     };
     let ir = IrFile {
+        agent_sources: Default::default(),
         import_fingerprint: None,
         imports: vec![],
         types: vec![],

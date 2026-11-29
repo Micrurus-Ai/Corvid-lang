@@ -63,6 +63,11 @@ pub fn lower_with_modules(
         ir.types.extend(module_ir.types);
         ir.tools.extend(module_ir.tools);
         ir.prompts.extend(module_ir.prompts);
+        // A module's agents keep spans in the module's own file, so a run
+        // error inside one is shown there (first-hour audit, stumble 16).
+        for agent in &module_ir.agents {
+            ir.agent_sources.insert(agent.name.clone(), module.path.clone());
+        }
         ir.agents.extend(module_ir.agents);
         // A module's model imports travel with its agents, each marked with
         // the module that declares it, so its calls find their own file.
@@ -524,6 +529,7 @@ impl<'a> Lowerer<'a> {
         }
 
         IrFile {
+            agent_sources: Default::default(),
             import_fingerprint: None,
             imports,
             types,

@@ -219,6 +219,7 @@ async fn if_non_bool_condition_is_defensive_runtime_error() {
         borrow_sig: None,
     };
     let ir = IrFile {
+        agent_sources: Default::default(),
         import_fingerprint: None,
         imports: vec![],
         types: vec![],

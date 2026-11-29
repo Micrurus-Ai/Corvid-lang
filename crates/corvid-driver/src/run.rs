@@ -524,6 +524,10 @@ fn run_entry_with_runtime(path: &Path, ir: &IrFile, args: &[String], rt: Runtime
             eprint!("{}", render_all_pretty(&diags, path, &source));
             Ok(1)
         }
+        Err(RunError::Interp(error)) => {
+            eprint!("{}", crate::run_error::render_run_error(&error, path, ir));
+            Ok(1)
+        }
         Err(other) => {
             eprintln!("error: {other}");
             Ok(1)

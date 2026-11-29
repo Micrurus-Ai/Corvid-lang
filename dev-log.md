@@ -1,5 +1,23 @@
 # Corvid dev log
 
+### A run error shows its file, line and column (first-hour audit, stumble 16)
+
+`corvid run` printed a run error as `error: [392..448] prompt ...`: byte offsets a newcomer cannot use. A span does not say which file it is in, and an agent from an imported module has that module's spans, so simply mapping offsets into the root file would point at the wrong line.
+
+**The change:**
+- `InterpError` now records the agent whose body raised it, set at the first agent boundary the error crosses.
+- `IrFile::agent_sources` maps each imported module's agents to their file.
+- `corvid_driver::run_error::render_run_error` shows `file:line:column`, the line, and a marker under the span, in the module for an error there. An error with no place in the source keeps its message alone.
+
+**Shared:** `corvid_ast::line_column` is now the canonical offset-to-line function, used here and by `corvid mcp serve`. The MCP server's copy could slice inside a multi-byte character. Four more copies are filed.
+
+**Proof:** `run_error`'s tests:
+- an error in the root file, at line 2, column 15, with its line and marker;
+- an error in an imported agent, shown in the module;
+- an error with no place.
+
+The starter project's missing-answer error now reads `--> src/main.cor:17:15`.
+
 ### Run ids never repeat
 
 `serve_request_traces` failed on main: two requests to `corvid serve` got the same run id. A run's id was `run-<milliseconds>`, and each run's trace is written to a file named by it, so two runs that started in the same millisecond, two requests or two programs writing one traces folder, shared one trace file. An id is now the start time (so ids still sort), this process's count of runs and a random tag; with `CORVID_DETERMINISTIC_SEED` the tag is left out, so deterministic ids stay the same. `runs_started_together_get_different_ids` makes 8,000 ids from four threads and finds no repeat; bundle, replay and trace tests pass unchanged.
