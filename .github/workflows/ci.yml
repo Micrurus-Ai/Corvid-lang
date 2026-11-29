@@ -188,16 +188,16 @@ jobs:
       - name: cargo test -p corvid-models --features onnx,tokenizer
         run: cargo test --locked -p corvid-models --features onnx,tokenizer
 
-      - name: cargo test -p corvid-runtime --features local-models (model calls)
-        run: cargo test --locked -p corvid-runtime --features local-models --test model_calls
+      - name: cargo test -p corvid-runtime --features local-models (model and tokenizer calls)
+        run: cargo test --locked -p corvid-runtime --features local-models --test model_calls --test tokenizer_calls
 
-      - name: cargo test -p corvid-driver --features local-models (model imports)
-        run: cargo test --locked -p corvid-driver --features local-models --test model_imports
+      - name: cargo test -p corvid-driver --features local-models (model and tokenizer imports)
+        run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports
 
-      # The same crate without the backend refuses a model by name.
       - name: cargo test -p corvid-runtime --features python (Python on demand)
         run: cargo test --locked -p corvid-runtime --features python --test python_plugin
 
+      # The same crate without the backend refuses a model by name.
       - name: cargo test -p corvid-models (no backend)
         run: cargo test --locked -p corvid-models
 

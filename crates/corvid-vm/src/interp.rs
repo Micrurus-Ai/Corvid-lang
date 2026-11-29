@@ -41,6 +41,8 @@ mod currency;
 #[path = "interp/crypto.rs"]
 mod crypto;
 mod tensor;
+#[path = "interp/model_files.rs"]
+mod model_files;
 #[path = "interp/secret_tools.rs"]
 mod secret_tools;
 pub(crate) mod tool_json;
@@ -2212,15 +2214,12 @@ impl<'ir> Interpreter<'ir> {
             // is traced through the runtime, and a replay is served its
             // recorded outputs without the model.
             IrCallKind::Model { name } => {
-                let file = self.ir.imports.iter().find_map(|import| match (&import.source, &import.alias) {
-                    (corvid_ir::IrImportSource::Model, Some(alias)) if alias == name => import.model.clone(),
-                    _ => None,
-                }).ok_or_else(|| {
-                    InterpError::new(
-                        InterpErrorKind::DispatchFailed(format!("the model `{name}` was not opened for this run")),
+                let corvid_models::LoadedModel::Tensors(file) = self.opened_model(name, span)? else {
+                    return Err(InterpError::new(
+                        InterpErrorKind::DispatchFailed(format!("`{name}` is a tokenizer, not a model")),
                         span,
-                    )
-                })?;
+                    ));
+                };
                 let mut inputs = Vec::with_capacity(arg_values.len());
                 for value in &arg_values {
                     match value {
@@ -2248,6 +2247,9 @@ impl<'ir> Interpreter<'ir> {
                     )
                 })?;
                 Ok(ExprFlow::Value(Value::Tensor(std::sync::Arc::new(output))))
+            }
+            IrCallKind::Tokenizer { name, operation } => {
+                self.call_tokenizer(name, *operation, &arg_values, span).await
             }
             IrCallKind::Agent { def_id } => {
                 let agent = self.agents_by_id.get(def_id).copied().ok_or_else(|| {

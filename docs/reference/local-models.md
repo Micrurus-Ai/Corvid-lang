@@ -20,7 +20,7 @@ agent score(values: List<Float>) -> List<Float>:
 | File | What it is |
 | --- | --- |
 | `*.onnx` | An ONNX model, called with tensors. |
-| `tokenizer.json`, `*.tokenizer.json` | A Hugging Face tokenizer. Its `encode`, `decode` and `count` come with the next slice (N2); calling one directly is refused (`E0243`). |
+| `tokenizer.json`, `*.tokenizer.json` | A Hugging Face tokenizer, used through `encode`, `decode` and `count` ([below](#using-a-tokenizer)). |
 
 - **`as <name>`** is required: it is the name the program calls the model by. A `use` list is refused, since a model has no declarations to lift.
 - **`hash:sha256:"<64 hex digits>"`** pins the file. A file whose SHA-256 differs is refused (`E0340`), so a changed model is never used by accident.
@@ -65,6 +65,26 @@ A call takes one tensor per input the file declares, in the file's order, and re
 - an input that does not fit is refused by name.
 
 Each call is traced as `model_call` (the model's name, format and SHA-256, and its inputs) and `model_result` (its outputs and the measured latency). Replaying the trace serves the recorded outputs without building the model. A changed input, or a changed file that would answer the same, diverges instead of being served the old answer.
+
+## Using a tokenizer
+
+```corvid
+import model "models/tokenizer.json" as tok
+
+agent fits(question: String) -> Bool:
+    return tok.count(question) <= 512
+```
+
+| Call | Gives |
+| --- | --- |
+| `tok.encode(text)` | `Tensor<Int64, [tokens]>`, the ids with the tokenizer's special tokens, as a model takes them |
+| `tok.decode(ids)` | `String`, special tokens left out; `ids` is one sequence, a `Tensor<Int64, [n]>` or `Tensor<Int32, [n]>` |
+| `tok.count(text)` | `Int`, the number of tokens, special tokens included |
+
+- **`decode` takes one sequence.** A tensor of any other rank is refused (`E0242`); decode a batch a row at a time.
+- **Nothing else is called on a tokenizer.** Calling the tokenizer itself, or another name on it, is refused (`E0243`) naming the three. A model has none of them: it is called with its inputs.
+- **Traced and replayed like a model call.** Each operation is a `model_call` and `model_result` named `tok.encode`, `tok.decode` or `tok.count`, with the file's SHA-256. A replay serves the recorded answer, so a run that branches on a count takes the same branch. A changed input or a changed file diverges.
+- **`@budget`** charges each operation the import's `effects:`.
 
 ## Building Corvid with local models
 

@@ -10,6 +10,7 @@
 
 mod error;
 mod identity;
+mod loaded;
 mod model_file;
 #[cfg(feature = "onnx")]
 mod onnx;
@@ -19,17 +20,17 @@ mod tokenizer;
 
 pub use error::ModelError;
 pub use identity::{sha256_hex, ModelIdentity};
+pub use loaded::LoadedModel;
 pub use model_file::ModelFile;
 pub use signature::{tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
 pub use tensor::{TensorData, TensorValue};
-pub use tokenizer::TokenizerFile;
+pub use tokenizer::{TokenizerFile, TokenizerOperation};
 
 /// The ONNX protobuf types, for building a model in a test without a file
 /// (the backend's own, so the two cannot disagree).
 #[cfg(feature = "onnx")]
 pub use tract_onnx::pb as onnx_proto;
 
-/// Tiny models built in code, for tests here and in the runtime.
-#[cfg(feature = "onnx")]
+/// Tiny models built in code, for tests here and in other crates.
 #[doc(hidden)]
 pub mod testing;

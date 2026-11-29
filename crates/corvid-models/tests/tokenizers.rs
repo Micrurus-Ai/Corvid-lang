@@ -6,16 +6,8 @@
 use corvid_models::{ModelError, ModelFormat, TokenizerFile};
 use std::path::Path;
 
-/// A word-level tokenizer: words split on whitespace, three known words.
-const TOKENIZER: &str = r#"{
-  "version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
-  "normalizer": null, "pre_tokenizer": {"type": "Whitespace"}, "post_processor": null,
-  "decoder": null,
-  "model": {"type": "WordLevel", "vocab": {"[UNK]": 0, "hello": 1, "world": 2, "corvid": 3}, "unk_token": "[UNK]"}
-}"#;
-
 fn open() -> TokenizerFile {
-    TokenizerFile::from_bytes("models/tokenizer.json", TOKENIZER.as_bytes()).expect("the tokenizer opens")
+    TokenizerFile::from_bytes("models/tokenizer.json", corvid_models::testing::WORD_TOKENIZER.as_bytes()).expect("the tokenizer opens")
 }
 
 #[test]
@@ -38,7 +30,7 @@ fn an_id_that_is_not_a_token_is_refused_not_wrapped() {
 fn the_identity_is_the_files_sha256_and_the_format_is_known_by_its_name() {
     let tokenizer = open();
     assert_eq!(tokenizer.identity().format, ModelFormat::Tokenizer);
-    assert_eq!(tokenizer.identity().sha256, corvid_models::sha256_hex(TOKENIZER.as_bytes()));
+    assert_eq!(tokenizer.identity().sha256, corvid_models::sha256_hex(corvid_models::testing::WORD_TOKENIZER.as_bytes()));
     assert_eq!(ModelFormat::of(Path::new("models/tokenizer.json")), Some(ModelFormat::Tokenizer));
     assert_eq!(ModelFormat::of(Path::new("models/qwen.tokenizer.json")), Some(ModelFormat::Tokenizer));
     assert_eq!(ModelFormat::of(Path::new("models/config.json")), None);

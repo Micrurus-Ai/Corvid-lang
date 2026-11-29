@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### Tokenizers in programs (B51 N2)
+
+`import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [tokens]>`, `tok.decode(ids) -> String` and `tok.count(text) -> Int`. They are written as calls on the import, so no grammar changed.
+
+- **One trace shape:** each operation is a `model_call` and `model_result` named `tok.encode`, `tok.decode` or `tok.count`, with the file's SHA-256. The model calls' replay path serves them, and a changed input or file diverges. Builtin methods with no trace were refused, because a replay with a changed file would silently answer differently.
+- **`decode` takes one sequence**, a rank-1 `Int64` or `Int32` tensor. A batch is refused at compile time rather than joined silently. `List<Int>` was refused as a second spelling of what `encode` returns.
+- **Shared definitions:** `TokenizerOperation` and `LoadedModel` now live in `corvid-models`, which the checker, IR, VM and runtime share. The test tokenizer is `corvid_models::testing::WORD_TOKENIZER`, so the runtime and driver tests use one file.
+- **Strengthened in N1:** tensor types were assignable only when equal, so a `[1, 8]` tensor could not go where `[batch, 8]` was declared. A tensor now fits a type whose sizes it meets. A named size never fits a fixed one, since its size is not known.
+- **CI:** the local-models job runs the new tests. The Python-on-demand step had been placed under the "same crate without the backend" comment, and is moved above it.
+
 ### First-hour audit, macOS run 2: install (FH-3, first part)
 
 The Mac session ran the README install against `nightly-2026-11-29-9b36df3` in a simulated clean environment (`env -i`, empty `HOME`, system `PATH`). It stopped at step 1: the macOS binary linked python.org's Python 3.15 framework, so it could not start on a Mac with only 3.12 and 3.13, and the installer ended with "staged corvid failed its version check". Recorded as stumble 6 in [the results](docs/proposals/first-hour-audit-results.md). Python on demand (`4b52b2e5`) removes the link, and the Windows session added an installer message naming the framework. Steps 2 to 8 repeat against the next nightly.

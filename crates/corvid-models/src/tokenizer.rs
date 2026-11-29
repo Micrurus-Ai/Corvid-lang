@@ -8,6 +8,34 @@ use crate::identity::ModelIdentity;
 use crate::signature::ModelFormat;
 use std::path::Path;
 
+/// What a program can do with an imported tokenizer, by the name it is
+/// called with (`tok.encode(text)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TokenizerOperation {
+    /// Text to the ids a model takes, special tokens included.
+    Encode,
+    /// One sequence of ids back to text, special tokens left out.
+    Decode,
+    /// How many tokens a text is.
+    Count,
+}
+
+impl TokenizerOperation {
+    pub const ALL: [TokenizerOperation; 3] = [Self::Encode, Self::Decode, Self::Count];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Encode => "encode",
+            Self::Decode => "decode",
+            Self::Count => "count",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|operation| operation.name() == name)
+    }
+}
+
 #[derive(Debug)]
 pub struct TokenizerFile {
     identity: ModelIdentity,

@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Count a prompt's tokens before you send it: `import model "models/tokenizer.json" as tok`, then `tok.count(text)`, `tok.encode(text)` (a `Tensor<Int64, [tokens]>` of ids a model takes) and `tok.decode(ids)`. Each is traced and replayed like a model call, and `@budget` charges it. A tensor now also fits a tensor type whose sizes it meets, so `Tensor<Float32, [1, 8]>` goes where `Tensor<Float32, [batch, 8]>` is declared. See [using a tokenizer](docs/reference/local-models.md#using-a-tokenizer).
+
 `corvid` now starts with no Python installed, so it installs on stock Ubuntu 22.04 and 24.04. Python loads only for tools written in Python (`tools.py`), from whichever Python 3.8 or newer the machine has. A Python-tools program on a machine without Python is refused at its first Python call, naming the package to install.
 
 `corvid ship --to fly --name <app> --access public|private` deploys your app to Fly.io in your own account. It checks the plan first, asks before publishing, and sends your secrets to Fly's secret store without ever putting them on a command line. Later deploys remember the name and who may reach the app. Apps with databases are not supported yet.

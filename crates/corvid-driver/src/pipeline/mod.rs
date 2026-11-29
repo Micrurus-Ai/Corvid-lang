@@ -124,12 +124,10 @@ pub(crate) fn lower_driver_file(
     };
     ir.import_fingerprint = typechecked.import_fingerprint;
     // Each model import carries the file the driver opened (B51), so the
-    // run uses the same weights the program was checked against.
+    // run uses the same model or tokenizer the program was checked against.
     for import in &mut ir.imports {
         if let (corvid_ir::IrImportSource::Model, Some(alias)) = (&import.source, &import.alias) {
-            if let Some(corvid_types::LoadedModel::Tensors(model)) = typechecked.models.get(alias) {
-                import.model = Some(model.clone());
-            }
+            import.model = typechecked.models.get(alias).cloned();
         }
     }
     ir

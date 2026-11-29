@@ -22,7 +22,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ModelNotCallable {
                         model: model.to_string(),
-                        reason: "a tokenizer is not called with tensors; its `encode`, `decode` and `count` are planned (B51 N2)".to_string(),
+                        reason: format!("a tokenizer is used through `{model}.encode(text)`, `{model}.decode(ids)` or `{model}.count(text)`"),
                     },
                     span,
                 ));
@@ -114,6 +114,81 @@ impl<'a> Checker<'a> {
         Type::Tensor { element: output.element, shape: output.shape.clone() }
     }
 
+    /// `tok.encode(text)`, `tok.decode(ids)` or `tok.count(text)` on an
+    /// imported tokenizer (B51 N2); any other name on a model is refused.
+    pub(super) fn check_model_member_call(
+        &mut self,
+        model: &str,
+        loaded: LoadedModel,
+        member: &corvid_ast::Ident,
+        args: &[Expr],
+        span: Span,
+    ) -> Type {
+        let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
+        let refuse = |checker: &mut Self, reason: String| {
+            checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
+            Type::Unknown
+        };
+        if let LoadedModel::Tensors(_) = loaded {
+            return refuse(self, format!("a model has no `{}`; it is called with its inputs, as `{model}(...)`", member.name));
+        }
+        let Some(operation) = corvid_models::TokenizerOperation::named(&member.name) else {
+            return refuse(
+                self,
+                format!(
+                    "a tokenizer has no `{}`; it has `encode(text)`, `decode(ids)` and `count(text)`",
+                    member.name
+                ),
+            );
+        };
+        let callee = format!("{model}.{}", operation.name());
+        if arg_types.len() != 1 {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ArityMismatch { callee, expected: 1, got: arg_types.len() },
+                span,
+            ));
+            return tokenizer_result(operation);
+        }
+        let (given, arg_span) = &arg_types[0];
+        match operation {
+            corvid_models::TokenizerOperation::Encode | corvid_models::TokenizerOperation::Count => {
+                if !given.is_assignable_to(&Type::String) {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::TypeMismatch {
+                            expected: "String".to_string(),
+                            got: given.display_name(),
+                            context: format!("argument to `{callee}`"),
+                        },
+                        *arg_span,
+                    ));
+                }
+            }
+            corvid_models::TokenizerOperation::Decode => {
+                let fits = match given {
+                    Type::Unknown => true,
+                    Type::Tensor { element, shape } => {
+                        matches!(element, corvid_models::ElementType::Int64 | corvid_models::ElementType::Int32)
+                            && shape.len() == 1
+                    }
+                    _ => false,
+                };
+                if !fits {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::ModelCallMismatch {
+                            model: model.to_string(),
+                            problem: format!(
+                                "`decode` takes one sequence of token ids, a `Tensor<Int64, [n]>` or `Tensor<Int32, [n]>`, but was given `{}`; decode a batch a row at a time",
+                                given.display_name()
+                            ),
+                        },
+                        *arg_span,
+                    ));
+                }
+            }
+        }
+        tokenizer_result(operation)
+    }
+
     /// `Tensor.float32(values, [1, 8])`: the values are a list of the
     /// element's Corvid type, and the shape a list whose integer literals
     /// are fixed sizes; any other size is open, checked when the call runs.
@@ -156,5 +231,18 @@ impl<'a> Checker<'a> {
             })
             .collect();
         Type::Tensor { element, shape }
+    }
+}
+
+/// What a tokenizer operation returns: ids as a one-dimensional tensor
+/// whose length is known when it runs, text, or a count.
+fn tokenizer_result(operation: corvid_models::TokenizerOperation) -> Type {
+    match operation {
+        corvid_models::TokenizerOperation::Encode => Type::Tensor {
+            element: corvid_models::ElementType::Int64,
+            shape: vec![Dim::Named("tokens".to_string())],
+        },
+        corvid_models::TokenizerOperation::Decode => Type::String,
+        corvid_models::TokenizerOperation::Count => Type::Int,
     }
 }

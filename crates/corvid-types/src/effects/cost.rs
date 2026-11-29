@@ -1031,11 +1031,20 @@ impl<'a> CostAnalyzer<'a> {
         }
     }
 
-    /// A call to an imported model file (B51): it costs what its import's
+    /// A call to an imported model file (B51), or an operation on an
+    /// imported tokenizer: it costs what its import's
     /// `effects:` declare, as a Python import's call does, so `@budget`
     /// covers local inference.
     fn model_call(&self, callee: &corvid_ast::Expr, span: corvid_ast::Span) -> Option<CostTreeNode> {
-        let corvid_ast::Expr::Ident { name, .. } = callee else { return None };
+        // `scorer(...)`, or a tokenizer's `tok.count(...)`.
+        let name = match callee {
+            corvid_ast::Expr::Ident { name, .. } => name,
+            corvid_ast::Expr::FieldAccess { target, .. } => match target.as_ref() {
+                corvid_ast::Expr::Ident { name, .. } => name,
+                _ => return None,
+            },
+            _ => return None,
+        };
         let Some(corvid_resolve::Binding::Decl(id)) = self.resolved.bindings.get(&name.span) else { return None };
         let entry = self.resolved.symbols.get(*id);
         if entry.kind != corvid_resolve::DeclKind::Import {

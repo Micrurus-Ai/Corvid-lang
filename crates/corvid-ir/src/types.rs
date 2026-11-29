@@ -313,7 +313,7 @@ pub struct IrImport {
     /// For a model import (B51), the model file the driver opened when it
     /// checked the program, which the interpreter runs. `None` until the
     /// driver fills it in, and for every other import.
-    pub model: Option<std::sync::Arc<corvid_models::ModelFile>>,
+    pub model: Option<corvid_models::LoadedModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -1590,6 +1590,12 @@ pub enum IrCallKind {
     /// refuses a program with one.
     Model {
         name: String,
+    },
+    /// An operation on an imported tokenizer (B51 N2), `tok.encode(text)`:
+    /// `name` is the import's alias. Traced and replayed as a model call.
+    Tokenizer {
+        name: String,
+        operation: corvid_models::TokenizerOperation,
     },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,

@@ -364,6 +364,10 @@ impl<'a> Checker<'a> {
             return None;
         }
 
+        if let Some(loaded) = self.models.and_then(|models| models.get(&alias.name)).cloned() {
+            let model = alias.name.clone();
+            return Some(self.check_model_member_call(&model, loaded, field, args, call_span));
+        }
         let import_span = self.symbols.get(*alias_def).span;
         if let Some(import) = self.file.decls.iter().find_map(|decl| match decl {
             Decl::Import(import)

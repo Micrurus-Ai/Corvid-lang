@@ -3,7 +3,7 @@
 //! signature it declares, the interpreter runs it, and `@budget` charges
 //! what its import declares. The model is built in the test.
 
-use corvid_driver::{compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use corvid_driver::compile_to_ir_with_config_at_path;
 use std::path::{Path, PathBuf};
 
 fn project(main: &str, model: Option<&[u8]>) -> (tempfile::TempDir, PathBuf) {
@@ -30,6 +30,7 @@ const HEADER: &str = "import model \"models/linear.onnx\" as scorer effects: loc
 #[cfg(feature = "local-models")]
 mod with_local_models {
     use super::*;
+    use corvid_driver::run_ir_with_runtime;
     use corvid_models::testing::linear_model;
 
     #[tokio::test]

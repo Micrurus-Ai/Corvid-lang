@@ -38,6 +38,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 pub use builder::RuntimeBuilder;
+pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
 pub use llm_dispatch::{is_native_runtime_tool, is_stdlib_secret_value_tool};
 
 mod builder;
@@ -54,6 +55,7 @@ mod jobs;
 mod llm_dispatch;
 mod model_calls;
 mod model_catalog;
+mod tokenizer_calls;
 mod replay_reports;
 mod store_dispatch;
 mod table_replay;

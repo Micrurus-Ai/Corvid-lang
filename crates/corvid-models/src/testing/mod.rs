@@ -3,6 +3,8 @@
 
 #[cfg(feature = "onnx")]
 mod onnx;
+mod tokenizer;
 
 #[cfg(feature = "onnx")]
 pub use onnx::*;
+pub use tokenizer::WORD_TOKENIZER;

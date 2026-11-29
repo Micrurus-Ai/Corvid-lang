@@ -96,9 +96,40 @@ No test downloads a model. An ONNX test model is built in the test from `tract-o
 - **AI:** local language models answer prompts through the same routing, recorded answers, replay and evaluations as hosted ones. An assistant's action can call a local model with the same approval and budget rules.
 - **Frontend:** nothing in this proposal. Running a model in the browser is B37's declared placement.
 
+## N2 in detail: tokenizers
+
+```corvid
+import model "models/tokenizer.json" as tok
+
+agent fits(question: String) -> Bool:
+    return tok.count(question) <= 512
+
+agent ids(question: String) -> Tensor<Int64, [tokens]>:
+    return tok.encode(question)
+```
+
+- **Three operations, written as calls on the import:**
+  - `tok.encode(text: String) -> Tensor<Int64, [tokens]>`, the ids with the tokenizer's special tokens, as a model takes them;
+  - `tok.decode(ids: Tensor<Int64, [n]>) -> String`, special tokens left out (an `Int32` tensor is taken too);
+  - `tok.count(text: String) -> Int`.
+  Calling the tokenizer itself, or any other name on it, is refused (`E0243`), naming the three.
+- **`decode` takes one sequence.** A tensor of rank other than 1 is refused at compile time. A batch is decoded a row at a time, which says what happens, where joining the rows silently would not.
+- **Traced and replayed like a model call.** Each operation is a `model_call` and `model_result`, named `tok.encode`, `tok.decode` or `tok.count`, with the file's SHA-256. A replay serves the recorded answer, so a run that branches on `count` replays the same branch. A changed file diverges instead of being served an answer it might not give. There is one trace shape and one replay path for every model file.
+- **Effects:** an operation charges the import's declared `effects:`, as a model call does, so `@budget` covers it.
+- **No new grammar:** `alias.name(args)` is the existing call form on an import.
+
+Simpler alternatives considered:
+- **Builtin methods with no trace.** They are smaller, but a replay with a changed file would silently answer differently, so they were refused.
+- **`decode` taking `List<Int>`.** That would be a second spelling for what `encode` returns. `.to_list()` already goes the other way.
+
+**Across the tiers:**
+- **Backend:** a server knows a prompt's token count before it calls a model, and can refuse or split it within a budget.
+- **Frontend:** nothing yet. A form's "too long" message from the same count is a later step through a declared action.
+- **AI:** an assistant sees counts and ids only through declared actions; an import exposes nothing.
+
 ## Slices
 
-- [ ] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
+- [x] N1. `Tensor<Element, [dims]>`, `import model` for ONNX through `tract`, signature from the file, shape errors at compile time, a hash pin, trace events, replay without the model, effects and budgets, and the `local-models` feature with its refusal.
 - [ ] N2. Tokenizers: `import model "tokenizer.json" as tok` gives `tok.encode(text) -> Tensor<Int64, [n]>`, `tok.decode(...)` and `tok.count(text)`, so token counts are known before a call.
 - [ ] N3. GGUF language models through candle, as a model prompts route to, with the context length from the file. Metal on macOS.
 - [ ] N4. Whisper speech-to-text through candle, as a typed stream of segments, with transcripts untrusted (`Tainted`) by default.

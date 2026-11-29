@@ -4,16 +4,7 @@
 //! program.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-
-/// An imported model file, opened.
-#[derive(Debug, Clone)]
-pub enum LoadedModel {
-    /// A model called with tensors (ONNX).
-    Tensors(Arc<corvid_models::ModelFile>),
-    /// A tokenizer, used through `encode`, `decode` and `count`.
-    Tokenizer(Arc<corvid_models::TokenizerFile>),
-}
+pub use corvid_models::LoadedModel;
 
 #[derive(Debug, Clone, Default)]
 pub struct ModelTable {

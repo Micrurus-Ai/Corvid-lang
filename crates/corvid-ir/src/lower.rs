@@ -2043,6 +2043,29 @@ impl<'a> Lowerer<'a> {
         self.python_members.get(&(*id, field.name.clone()))
     }
 
+    /// Whether the import declared at `span` imports a model file (B51).
+    fn is_model_import(&self, span: Span) -> bool {
+        self.file.decls.iter().any(|decl| {
+            matches!(decl, corvid_ast::Decl::Import(import) if import.span == span && import.source == ImportSource::Model)
+        })
+    }
+
+    /// `tok.encode(text)`: an operation on an imported tokenizer (B51 N2).
+    fn tokenizer_call(&self, target: &Expr, field: &Ident, args: &[Expr]) -> Option<IrExprKind> {
+        let Expr::Ident { name, .. } = target else { return None };
+        let Binding::Decl(id) = self.bindings.get(&name.span)? else { return None };
+        let entry = self.symbols.get(*id);
+        if entry.kind != DeclKind::Import || !self.is_model_import(entry.span) {
+            return None;
+        }
+        let operation = corvid_models::TokenizerOperation::named(&field.name)?;
+        Some(IrExprKind::Call {
+            kind: IrCallKind::Tokenizer { name: name.name.clone(), operation },
+            callee_name: format!("{}.{}", name.name, field.name),
+            args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+        })
+    }
+
     fn lower_call(&self, callee: &Expr, args: &[Expr]) -> IrExprKind {
         // `target.method(args)` rewrites to a regular call
         // with the receiver prepended. Method DefId comes from the
@@ -2060,6 +2083,9 @@ impl<'a> Lowerer<'a> {
                     callee_name: callee_name.clone(),
                     args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
                 };
+            }
+            if let Some(rewrite) = self.tokenizer_call(target, field, args) {
+                return rewrite;
             }
             if let Some(rewrite) = self.try_table_query(callee, args) {
                 return rewrite;
@@ -2376,11 +2402,7 @@ impl<'a> Lowerer<'a> {
                                 variant_index: idx,
                             }
                         }
-                        DeclKind::Import
-                            if self.file.decls.iter().any(|decl| matches!(decl,
-                                corvid_ast::Decl::Import(import)
-                                    if import.span == entry.span && import.source == ImportSource::Model)) =>
-                        {
+                        DeclKind::Import if self.is_model_import(entry.span) => {
                             IrCallKind::Model { name: name.name.clone() }
                         }
                         _ => IrCallKind::Unknown,
