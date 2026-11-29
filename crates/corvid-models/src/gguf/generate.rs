@@ -5,6 +5,7 @@
 //! token is always chosen, so a local model gives the same answer twice.
 
 use super::{Architecture, GgufFile};
+use crate::device::{compute_device, ComputeDevice};
 use crate::error::ModelError;
 use candle_core::quantized::gguf_file;
 use candle_core::{Device, Tensor};
@@ -44,34 +45,6 @@ pub struct Generated {
     /// Where the answer was computed. Arithmetic on a GPU can round
     /// differently from the CPU, so this says which one answered.
     pub device: ComputeDevice,
-}
-
-/// What generates a model's answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ComputeDevice {
-    Cpu,
-    /// The GPU, through Metal on macOS, in a corvid built with `metal`.
-    Metal,
-}
-
-impl ComputeDevice {
-    pub fn name(self) -> &'static str {
-        match self {
-            ComputeDevice::Cpu => "cpu",
-            ComputeDevice::Metal => "metal",
-        }
-    }
-}
-
-/// The GPU through Metal in a corvid built with it, otherwise the CPU. A
-/// Mac whose GPU Metal cannot open (a virtual machine without one) answers
-/// on the CPU, and each answer says which device it came from.
-fn compute_device() -> (Device, ComputeDevice) {
-    #[cfg(all(feature = "metal", target_os = "macos"))]
-    if let Ok(device) = Device::new_metal(0) {
-        return (device, ComputeDevice::Metal);
-    }
-    (Device::Cpu, ComputeDevice::Cpu)
 }
 
 /// The weights and the device they were read onto.
@@ -266,17 +239,6 @@ mod tests {
         let (answer, given) = run(&[5, 6, 7], &[1, 2, 3], 5, None);
         assert_eq!((answer.tokens, answer.stop), (vec![5, 6], StopReason::ContextFull));
         assert_eq!(given.last(), Some(&(vec![5], 3)), "the model never sees more than its context");
-    }
-
-    /// The GPU answers when the build has Metal and the Mac can open it;
-    /// otherwise the CPU does, and the answer says so.
-    #[test]
-    fn answers_come_from_metal_when_it_is_built_and_present() {
-        let (_, kind) = compute_device();
-        #[cfg(all(feature = "metal", target_os = "macos"))]
-        assert_eq!(kind == ComputeDevice::Metal, Device::new_metal(0).is_ok());
-        #[cfg(not(all(feature = "metal", target_os = "macos")))]
-        assert_eq!(kind, ComputeDevice::Cpu);
     }
 
     #[test]

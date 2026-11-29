@@ -8,6 +8,8 @@
 //! it. A model whose backend was not built is refused by name
 //! ([`ModelError::BackendNotBuilt`]), never run another way.
 
+#[cfg(any(feature = "gguf", feature = "whisper"))]
+mod device;
 mod error;
 mod gguf;
 mod identity;
@@ -23,7 +25,9 @@ pub mod whisper;
 pub use error::ModelError;
 pub use gguf::{Architecture, GgufFile, LanguageModelInfo};
 #[cfg(feature = "gguf")]
-pub use gguf::{ComputeDevice, GenerationSettings, Generated, StopReason};
+pub use gguf::{GenerationSettings, Generated, StopReason};
+#[cfg(any(feature = "gguf", feature = "whisper"))]
+pub use device::ComputeDevice;
 pub use identity::{sha256_hex, sha256_of_file, ModelIdentity};
 pub use loaded::LoadedModel;
 pub use model_file::ModelFile;
