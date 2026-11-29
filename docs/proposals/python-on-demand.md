@@ -28,6 +28,35 @@ That is the first thing a newcomer on the most common Linux sees.
 - **Frontend:** nothing changes.
 - **AI:** an assistant's tool calls through Python tools keep every guarantee (effects, approval, replay), because the call path above the boundary is the same.
 
+## The mechanism
+
+**The plugin crate, `corvid-python` (cdylib).** It holds everything that touches `pyo3`:
+- the JSON-to-Python conversion and back (`json_to_py`, `py_to_json`, `typed_python_result`);
+- the traceback formatting;
+- the `tools.py` import and registry read;
+- the tool dispatch through `corvid_runtime.registry.invoke_tool`.
+
+It exports three C functions:
+- `corvid_python_abi()` returns the ABI version, so a stale plugin is refused by name.
+- `corvid_python_request(json)` takes one JSON request and returns one JSON reply.
+- `corvid_python_free(reply)` frees a reply.
+
+The requests are:
+- `{"op":"call","module","function","args","typed"}`, for an `import python` module call;
+- `{"op":"load_tools","project_root","runtime_py"}`, which imports `tools.py` and replies with its tool names;
+- `{"op":"invoke_tool","name","args"}`, which runs one tool.
+
+A reply is `{"ok": value}`, or `{"error": {"module","function","traceback"}}`, which the host turns into the same `PythonFailed` and `ToolFailed` errors it raises today. The plugin keeps the loaded tool callables, so the host holds only names.
+
+**The host loader, in `corvid-runtime` (no `pyo3`).** On the first Python call:
+1. On Linux and macOS, it opens Python's shared library with global symbol visibility (`RTLD_GLOBAL`). It looks in this order: `CORVID_PYTHON_LIBRARY`, then the library `python3` itself reports (`sysconfig`'s `LIBDIR` and `LDLIBRARY`), then the usual `libpython3.N` names. It then opens the plugin, whose `Py*` symbols resolve against that library. The plugin uses only the stable ABI (`abi3-py38`), so any Python 3.8 or newer serves it.
+2. On Windows, the plugin links `python3.dll`, the stable-ABI library every Python 3 installs, which the loader finds on `PATH`.
+3. It finds the plugin through `CORVID_PYTHON_PLUGIN`, then beside the binary's `lib/` directory (the archive layout), then beside the binary itself (the cargo target directory).
+
+Policy stays on the host. `PythonSandboxProfile`'s effect check runs before any request is sent, so a refused call never reaches Python.
+
+**Packaging.** The release builds and stages `corvid_python` in the archive's `lib/`, beside the runtime static library. The macOS dependency check, which today reads the `corvid` binary, reads the plugin instead. `ci.yml` and the gate build the plugin before the tests that run Python tools.
+
 ## Alternatives considered
 
 | Alternative | Why not |
