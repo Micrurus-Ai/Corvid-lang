@@ -313,7 +313,7 @@ pub use rag::{
 pub use record::Recorder;
 pub use redact::RedactionSet;
 pub use replay::{
-    LlmDivergence, MutationDivergence, RecordedParallelArm, RecordedParallelOutcomes,
+    LlmDivergence, ModelDivergence, MutationDivergence, RecordedParallelArm, RecordedParallelOutcomes,
     ReplayDifferentialReport, ReplayDivergence, ReplayMutationReport, ReplaySource,
     RunCompletionDivergence, SubstitutionDivergence,
 };

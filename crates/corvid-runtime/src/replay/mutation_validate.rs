@@ -47,6 +47,7 @@ pub(super) fn validate_mutation(
         match &events[index] {
             TraceEvent::ToolCall { .. }
             | TraceEvent::LlmCall { .. }
+            | TraceEvent::ModelCall { .. }
             | TraceEvent::ApprovalRequest { .. } => {
                 substitutable_step += 1;
                 if substitutable_step == step_1based {
@@ -105,6 +106,19 @@ fn validate_mutation_replacement(
                 })
             }
         }
+        // A model's outputs are replaced as a whole list, one per output,
+        // each of the recorded output's JSON kind.
+        TraceEvent::ModelResult { outputs, .. } => match replacement.as_array() {
+            Some(replaced) if replaced.len() == outputs.len() && replaced.iter().zip(outputs).all(|(a, b)| same_json_kind(a, b)) => Ok(()),
+            _ => Err(RuntimeError::InvalidReplayMutation {
+                step,
+                message: format!(
+                    "replacement for a model_result must be a list of {} outputs, each like the recorded one, got {}",
+                    outputs.len(),
+                    json_kind(replacement)
+                ),
+            }),
+        },
         other => Err(RuntimeError::InvalidReplayMutation {
             step,
             message: format!(
@@ -136,6 +150,19 @@ pub(super) fn mutated_json_result(
 ) -> Result<serde_json::Value, RuntimeError> {
     validate_mutation_result_pair(recorded_call, &recorded_result, mutation.step_1based)?;
     Ok(mutation.replacement.clone())
+}
+
+/// The edited outputs for the mutated model call, checked as a pair.
+pub(super) fn mutated_model_outputs(
+    mutation: &ReplayMutation,
+    recorded_call: &TraceEvent,
+    recorded_result: &TraceEvent,
+) -> Result<Vec<serde_json::Value>, RuntimeError> {
+    validate_mutation_result_pair(recorded_call, recorded_result, mutation.step_1based)?;
+    mutation.replacement.as_array().cloned().ok_or_else(|| RuntimeError::InvalidReplayMutation {
+        step: mutation.step_1based,
+        message: "replacement for a model_result must be a list of outputs".to_string(),
+    })
 }
 
 pub(super) fn mutated_llm_result(
@@ -181,6 +208,7 @@ fn validate_mutation_result_pair(
         (recorded_call, recorded_result),
         (TraceEvent::ToolCall { .. }, TraceEvent::ToolResult { .. })
             | (TraceEvent::LlmCall { .. }, TraceEvent::LlmResult { .. })
+            | (TraceEvent::ModelCall { .. }, TraceEvent::ModelResult { .. })
             | (
                 TraceEvent::ApprovalRequest { .. },
                 TraceEvent::ApprovalResponse { .. }

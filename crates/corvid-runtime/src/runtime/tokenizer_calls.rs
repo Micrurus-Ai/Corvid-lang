@@ -5,6 +5,7 @@
 //! branch even if the file has changed since.
 
 use super::Runtime;
+use crate::replay::ReplayedModelCall;
 use crate::errors::RuntimeError;
 use crate::tracing::now_ms;
 use corvid_models::{TensorData, TensorValue, TokenizerFile, TokenizerOperation};
@@ -89,14 +90,23 @@ impl Runtime {
             });
         }
         let started = std::time::Instant::now();
-        let output = if let Some(replay) = self.replay_source()? {
-            let recorded = replay.replay_model_call(&label, &identity.sha256, &recorded_input)?;
-            let [answer] = recorded.as_slice() else {
-                return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
-            };
-            TokenizerOutput::from_json(operation, answer).map_err(failed)?
-        } else {
-            run(&file, operation, input).map_err(failed)?
+        let output = match self.replay_source()? {
+            None => run(&file, operation, input).map_err(failed)?,
+            Some(replay) => match replay.replay_model_call(&label, &identity.sha256, &recorded_input)? {
+                ReplayedModelCall::Served(recorded) => {
+                    let [answer] = recorded.as_slice() else {
+                        return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
+                    };
+                    TokenizerOutput::from_json(operation, answer).map_err(failed)?
+                }
+                // Differential replay asks the tokenizer again and keeps its
+                // answer, noting where it differs from the recording.
+                ReplayedModelCall::CompareLive { step, recorded } => {
+                    let live = run(&file, operation, input).map_err(failed)?;
+                    replay.compare_model_outputs(step, &label, recorded, vec![live.to_json()]);
+                    live
+                }
+            },
         };
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if self.tracer.is_enabled() {

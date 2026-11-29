@@ -4,6 +4,7 @@
 //! recorded outputs without building the model.
 
 use super::Runtime;
+use crate::replay::ReplayedModelCall;
 use crate::tracing::now_ms;
 use corvid_models::{ModelFile, TensorValue};
 use crate::errors::RuntimeError;
@@ -34,17 +35,29 @@ impl Runtime {
             });
         }
         let started = std::time::Instant::now();
-        let outputs: Vec<serde_json::Value> = if let Some(replay) = self.replay_source()? {
-            replay.replay_model_call(model, &identity.sha256, &recorded_inputs)?
-        } else {
-            // A model runs on the CPU for as long as it takes, so it runs
-            // off the async thread.
+        // A model runs on the CPU for as long as it takes, so it runs off
+        // the async thread.
+        let run_live = || async {
             let running = file.clone();
+            let inputs = inputs.clone();
             let produced = tokio::task::spawn_blocking(move || running.run(&inputs))
                 .await
                 .map_err(|error| failed(format!("the model's run was interrupted: {error}")))?
                 .map_err(|error| failed(error.to_string()))?;
-            produced.iter().map(TensorValue::to_json).collect()
+            Ok::<Vec<serde_json::Value>, RuntimeError>(produced.iter().map(TensorValue::to_json).collect())
+        };
+        let outputs: Vec<serde_json::Value> = match self.replay_source()? {
+            None => run_live().await?,
+            Some(replay) => match replay.replay_model_call(model, &identity.sha256, &recorded_inputs)? {
+                ReplayedModelCall::Served(outputs) => outputs,
+                // Differential replay runs the model again and keeps what it
+                // says now, noting where it differs from the recording.
+                ReplayedModelCall::CompareLive { step, recorded } => {
+                    let live = run_live().await?;
+                    replay.compare_model_outputs(step, model, recorded, live.clone());
+                    live
+                }
+            },
         };
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if self.tracer.is_enabled() {

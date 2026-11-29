@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### Model calls in differential and mutation replay
+
+A filed item, done. Both modes refused a local model's call; now:
+- **Differential** replay runs a tensor model or tokenizer again and answers with what it says now. A difference from the recording is a `ModelDivergence` in the report, which `corvid replay --differential` and trace tests show beside prompt divergences. This is what catches a changed engine, device or library giving other numbers for the same file.
+- **Mutation** replay counts a model call as a substitutable step and serves edited outputs at the chosen one: a list with one output per recorded output, each of the same JSON kind, checked when the replay starts. The model is never run.
+- `replay_model_call` returns `ReplayedModelCall` (served, or compare live), so both callers share one decision.
+
+**Narrowed, and filed:** a streamed `transcribe` still refuses both modes by name.
 ### What a change does, for coding AIs (compiler questions, CQ-3)
 
 `corvid mcp serve` answers `impact_of_change()` against the last commit:

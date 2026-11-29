@@ -183,7 +183,7 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 - A model with several outputs (`E0243`). This is planned: a record with a field per output.
 - A model imported by an imported module (`E0339`). Import it in the file that is checked or run.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
-- Differential and mutation replay of a model call. Substitute replay serves it.
+- Differential and mutation replay of a streamed `transcribe`. Substitute replay serves it; model and tokenizer calls replay in every mode.
 - SentencePiece GGUF tokenizers (Llama 2, Mistral, Gemma), and typed streams from a local language model.
 
 [Proposal](../proposals/native-model-inference.md).
