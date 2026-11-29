@@ -109,7 +109,11 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
       - [ ] Whisper's temperature fallback for hard audio: the reference retries a window with sampling when its compression ratio or average log probability fails, and Corvid decodes greedily once. Stronger: the same fallback, with each attempt traced and replay unchanged.
       - [ ] N4d. `listen.transcribe(audio) -> Stream<Segment>`, `Segment { start, end, text: Tainted<String> }` in the contract, trace by the audio's hash and replay, docs, tour and invention entry.
     - [ ] N5. Opt-in faster backends: ONNX Runtime and llama.cpp, chosen per model.
-11. **Generation constrained to declared types.** A local model can only produce a value of the declared type.
+11. **Generation constrained to declared types.** A local model can only produce a value of the declared type. [Proposal](proposals/constrained-generation.md)
+    - [ ] G1. The constraint: a prompt's output schema compiled with llguidance; what cannot be enforced is refused by name.
+    - [ ] G2. Constrained generation on GGUF models: allowed tokens masked at each step from the file's own tokenizer.
+    - [ ] G3. The local adapter: typed prompts routed to a local model are constrained, and `E0244` for a typed answer is lifted.
+    - [ ] G4. Docs, tour and invention entry: malformed output cannot happen.
 12. **Embedding types with model identity, with AI breadth's vector search.** Searching with another model's embeddings is a compile error; pgvector and hybrid search come with it.
 
 **D. Launch.** **Decided by the owner 2026-11-28:** no beta releases. When the AI part (C) is finished, Corvid launches as `v0.2.0` and building continues in public. `0.x` says the language may still change; 1.0 waits for a stability promise. Before the `v0.2.0` tag: the release pipeline green on all six platforms, CI green on main, and a first-hour audit with no stumbles on Windows, macOS and Linux. These are 33J4 (benchmark page), 33J5 (blog and launch post), 33L (launch GIF and announcement drafts) and 33M (friends-and-family round). Each publishes outside the repository, so the owner approves each before it goes out.
