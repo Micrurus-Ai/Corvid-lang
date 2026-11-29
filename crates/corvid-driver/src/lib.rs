@@ -135,7 +135,7 @@ pub use pipeline::{
     compile, compile_to_abi_with_config, compile_to_application_contract_with_config,
     compile_to_ir, compile_to_ir_with_config,
     analyze_with_config_at_path, analyze_with_open_sources, compile_to_ir_with_config_at_path, compile_with_config,
-    CompileResult,
+    compile_program_at_path, CompileResult, CompiledProgram,
 };
 pub(crate) use pipeline::{lower_driver_file, typecheck_driver_file};
 pub use replay::{

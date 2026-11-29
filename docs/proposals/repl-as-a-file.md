@@ -1,6 +1,6 @@
 # The REPL compiles its session as a file
 
-**Status:** proposal, 2026-11-28. No grammar.
+**Status:** RF-1 and RF-2 built 2026-11-29; RF-3 next. No grammar.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** [first-hour audit](first-hour-audit-results.md) stumble 8. The tour is the first hour's step 6, and 11 of its topics stop at the REPL.
 
@@ -39,9 +39,18 @@ The REPL keeps its session as **source text**: the accepted declarations in orde
 
 ## Slices
 
-- [ ] RF-1. Keep the session as source text and compile declaration turns through the file pipeline, with imports. Redefinition replaces text. Every tour topic plays to the end, guarded by `tour_plays.rs` playing all of them.
-- [ ] RF-2. Expression and statement turns through the same compiled session, with locals carried between turns as today.
+- [x] RF-1. Keep the session as source text and compile declaration turns through the file pipeline, with imports. Redefinition replaces text. Every tour topic plays to the end, guarded by `tour_plays.rs` playing all of them.
+- [x] RF-2. Expression and statement turns through the same compiled session, with locals carried between turns as today.
 - [ ] RF-3. Diagnostics shown with the turn's own lines, and a test for an error in a later turn.
+
+## What building it found
+
+- **A demo is a file.** The tour fed its demo to the REPL a turn at a time, so a declaration that uses one declared below it (the tables topic's `rename` calls `store`) failed. The tour now loads the demo as one file, as `:import` loads a source file, and then hands over the prompt.
+- **The topics imported `./std/...`,** a path that exists only at the repository root. An installed `corvid` has no `./std` folder, and the tour's compile test used the single-file pipeline, which never opens imports, so it could not see this. The topics now import `std:`, and the test compiles each topic from a folder of its own through the module-aware pipeline.
+- **A tainted local came back grounded.** Writing a carried local's type, `Tainted<T>` was written `Grounded<T>`, so a value from an untrusted source was trusted on the next turn. It is now written `Tainted<T>`. A function-typed or unresolved local was written `Nothing`; it is now not kept, and the REPL says so (filed on the roadmap).
+- **`:type` could print the wrong type.** It read whichever local the checker's hash map listed first, which with earlier locals in scope was a parameter. It now reads the turn value's own binding.
+- **Trace import** built its mocks as declarations with no text. It now writes them as source, so they join the session like a typed declaration.
+- **Source import** cuts each declaration's text from the end of the one before it, since a declaration's span starts at its keyword and would drop its `@` annotations. A relative import in a file outside the working directory is refused by name, because the session would resolve it from the wrong folder.
 
 ## Non-scope
 

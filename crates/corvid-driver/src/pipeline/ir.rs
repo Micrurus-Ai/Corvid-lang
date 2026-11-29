@@ -9,10 +9,11 @@
 
 use std::path::Path;
 
+use corvid_ast::File;
 use corvid_ir::{lower, IrFile};
-use corvid_resolve::resolve;
+use corvid_resolve::{resolve, ModuleResolution, Resolved};
 use corvid_syntax::{lex, parse_file};
-use corvid_types::{typecheck_with_config, CorvidConfig};
+use corvid_types::{typecheck_with_config, Checked, CorvidConfig};
 
 use crate::diagnostic::Diagnostic;
 
@@ -32,6 +33,27 @@ pub fn compile_to_ir_with_config_at_path(
     source_path: &Path,
     config: Option<&CorvidConfig>,
 ) -> Result<IrFile, Vec<Diagnostic>> {
+    compile_program_at_path(source, source_path, config).map(|program| program.ir)
+}
+
+/// A file compiled through the module-aware pipeline, with what the
+/// compiler knew about it on the way to IR. The REPL reads the checked
+/// types of its turn's locals and the module graph its imports built.
+pub struct CompiledProgram {
+    pub file: File,
+    pub resolved: Resolved,
+    pub checked: Checked,
+    pub modules: Option<ModuleResolution>,
+    pub ir: IrFile,
+}
+
+/// [`compile_to_ir_with_config_at_path`], keeping the parsed, resolved
+/// and checked program beside its IR.
+pub fn compile_program_at_path(
+    source: &str,
+    source_path: &Path,
+    config: Option<&CorvidConfig>,
+) -> Result<CompiledProgram, Vec<Diagnostic>> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let tokens = match lex(source) {
         Ok(t) => t,
@@ -58,7 +80,15 @@ pub fn compile_to_ir_with_config_at_path(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    lower_driver_file(&file, &resolved, &typechecked.result)
+    let ir = lower_driver_file(&file, &resolved, &typechecked.result)?;
+    let typechecked = typechecked.result;
+    Ok(CompiledProgram {
+        file,
+        resolved,
+        checked: typechecked.checked,
+        modules: typechecked.modules,
+        ir,
+    })
 }
 
 /// IR-lowering variant that consumes an explicit `corvid.toml`

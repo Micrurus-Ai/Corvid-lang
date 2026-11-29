@@ -61,16 +61,19 @@ mod tests {
         }
     }
 
+    /// Each topic compiles as a file in a folder of its own, imports and
+    /// all, as it does when a person runs `corvid tour` after installing:
+    /// no `./std` beside it, so the standard library comes from `std:`.
     #[test]
     fn all_tour_sources_compile() {
+        let dir = tempfile::tempdir().unwrap();
         for topic in TOPICS {
-            let compiled = corvid_driver::compile(topic.source);
-            assert!(
-                compiled.ok(),
-                "tour topic `{}` failed to compile: {:?}",
-                topic.name,
-                compiled.diagnostics
-            );
+            let path = dir.path().join(format!("{}.cor", topic.name));
+            if let Err(diagnostics) =
+                corvid_driver::compile_to_ir_with_config_at_path(topic.source, &path, None)
+            {
+                panic!("tour topic `{}` failed to compile: {:?}", topic.name, diagnostics);
+            }
         }
     }
 }

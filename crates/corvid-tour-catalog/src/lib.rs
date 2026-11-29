@@ -460,7 +460,7 @@ agent safe_refund(id: String) -> String:
         roadmap: "Phase 33S1 executing file-I/O surface",
         test: "crates/corvid-runtime/tests/executing_io_tools.rs + crates/corvid-runtime/src/io.rs IoToolPolicy tests + crates/corvid-runtime/tests/replay_quarantine_corpus.rs replay_blocks_executing_io_* fixtures",
         non_scope: "Confines paths to the declared [io] root; does not police what user code does with the read contents.",
-        source: r#"import "./std/io" use io_read_text, io_write_text, FileReadEnvelope, FileWriteEnvelope
+        source: r#"import "std:io" use io_read_text, io_write_text, FileReadEnvelope, FileWriteEnvelope
 
 agent persist_summary(date: String, body: String) -> Result<String, String>:
     written: FileWriteEnvelope = io_write_text(date + ".txt", body)?
@@ -511,7 +511,7 @@ agent assistant(url: String) -> Result<String, String>:
         roadmap: "Slice 48a executing-secrets-and-cache",
         test: "crates/corvid-driver/tests/executing_secrets_cache_through_driver.rs + crates/corvid-runtime/tests/replay_quarantine_corpus.rs::replay_rereads_secret_from_live_environment",
         non_scope: "Env-backed reads only. The text comes back as a String, so the program is responsible for where it goes; use `secret(name)` and the `Secret` type when it must never reach a trace, a prompt or a log.",
-        source: r#"import "./std/secrets" use secret_read, SecretReadEnvelope
+        source: r#"import "std:secrets" use secret_read, SecretReadEnvelope
 
 agent api_key() -> Result<String, String>:
     key: SecretReadEnvelope = secret_read("ANTHROPIC_API_KEY")?
@@ -529,8 +529,8 @@ agent api_key() -> Result<String, String>:
         roadmap: "B04 cryptography, slices 2 to 4",
         test: "crates/corvid-types/src/tests/secrets.rs + crates/corvid-vm/src/tests/secrets.rs + crates/corvid-vm/src/tests/hmac.rs + crates/corvid-driver/tests/secret_values.rs + crates/corvid-driver/tests/webhook_verification.rs + crates/corvid-vm/src/tests/passwords.rs + crates/corvid-driver/tests/tokens_and_passwords.rs + crates/corvid-runtime/src/secret_arguments.rs tests",
         non_scope: "Native code does everything with a secret except pass it to a tool of the program's own, which runs on the interpreter because native tool calls record their arguments without redaction. Environment-backed secrets only (no vault). A tool's own logging of the text it receives is outside the program's control. A route response cannot show a freshly issued key yet (deliver it through a tool); an encrypted table column is tracked in B09.",
-        source: r#"import "./std/secrets" use secret
-import "./std/crypto" use random_token, hash_password, owasp_2023
+        source: r#"import "std:secrets" use secret
+import "std:crypto" use random_token, hash_password, owasp_2023
 
 type Delivery:
     body: String
@@ -568,7 +568,7 @@ agent key_matches(presented: Secret, stored_hash: String) -> Bool:
         roadmap: "Slice 48a executing-secrets-and-cache",
         test: "crates/corvid-driver/tests/executing_secrets_cache_through_driver.rs",
         non_scope: "In-memory, per-run scope; durable cross-process caching is a different feature. String values in v1 (JSON-encode richer shapes via std/json).",
-        source: r#"import "./std/cache" use cache_put, cache_get, CacheLookupEnvelope
+        source: r#"import "std:cache" use cache_put, cache_get, CacheLookupEnvelope
 
 agent cached_summary(doc_id: String, body: String) -> Result<String, String>:
     found: CacheLookupEnvelope = cache_get("summaries", doc_id)?
@@ -588,7 +588,7 @@ agent cached_summary(doc_id: String, body: String) -> Result<String, String>:
         roadmap: "Slice 46g rag-stdlib-dispatch",
         test: "crates/corvid-driver/tests/executing_rag_through_driver.rs",
         non_scope: "No PDF/HTML loaders on the tool surface (runtime loaders exist for embedders); no reranking; effect-level Grounded<T> wrapping waits for cross-module provenance composition (post-v1.0) — provenance travels explicitly in the envelope values.",
-        source: r#"import "./std/rag" use rag_ingest, rag_search, RagChunkEnvelope
+        source: r#"import "std:rag" use rag_ingest, rag_search, RagChunkEnvelope
 
 agent remember(note: String) -> Result<Int, String>:
     return rag_ingest("index.sqlite", "note-1", "notes", note, 200)
@@ -610,7 +610,7 @@ agent recall(question: String) -> String:
         roadmap: "Slice 46f mcp-client",
         test: "crates/corvid-runtime/tests/mcp_integration.rs",
         non_scope: "Client only — serving Corvid tools over MCP is post-v1.0. No compile-time tool introspection (per-tool typed imports); pair mcp_call with std/json typed accessors to decode structured output. SSE server transport streaming not in v1.",
-        source: r#"import "./std/mcp" use mcp_call
+        source: r#"import "std:mcp" use mcp_call
 
 agent list_notes() -> String:
     found: Result<String, String> = mcp_call("notes", "list", "{}")
@@ -648,8 +648,8 @@ agent brief(city: String) -> String:
         roadmap: "Slice 45m datetime-and-math-builtins",
         test: "crates/corvid-driver/tests/executing_time_through_driver.rs + crates/corvid-runtime/tests/replay_quarantine_corpus.rs::replay_substitutes_recorded_time_and_random",
         non_scope: "UTC only — no timezone database or calendar arithmetic surface; no seeded PRNG (reproducibility comes from replay, not seed management).",
-        source: r#"import "./std/time" use time_now_utc, time_format_iso
-import "./std/random" use random_int
+        source: r#"import "std:time" use time_now_utc, time_format_iso
+import "std:random" use random_int
 
 agent schedule_followup(days: Int) -> String:
     now = time_now_utc()
@@ -672,7 +672,7 @@ agent roll() -> Int:
     id: Int
     email: String
 
-import "./std/json" use json_parse, json_get_int
+import "std:json" use json_parse, json_get_int
 
 agent opaque_path(text: String) -> Result<Int, String>:
     parsed = json_parse(text)?
@@ -725,7 +725,7 @@ agent store(renamed: Shelf) -> String:
         roadmap: "Phase 33S3 executing SQLite surface",
         test: "crates/corvid-driver/tests/executing_sqlite_through_driver.rs + crates/corvid-runtime/src/db.rs DbHandleRegistry tests + crates/corvid-runtime/tests/replay_quarantine_corpus.rs replay_blocks_executing_db_* fixtures",
         non_scope: "SQLite only; the Postgres path remains envelope-only (declare a Postgres tool in user code). Path confinement reuses [io] root; no separate [db] allowlist.",
-        source: r#"import "./std/db" use db_open, db_execute, db_query, db_param_int, db_param_text
+        source: r#"import "std:db" use db_open, db_execute, db_query, db_param_int, db_param_text
 
 agent record_user(email: String) -> Result<Int, String>:
     handle = db_open(":memory:")?

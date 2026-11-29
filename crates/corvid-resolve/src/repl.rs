@@ -1,10 +1,12 @@
-//! REPL session wrapper around name resolution, with support for
-//! declaration redefinition and dependency-tracked invalidation.
+//! The declarations of a REPL session, as last compiled, for the
+//! commands that read them: what a redefinition affects, `:inspect`,
+//! `:cost`. The REPL compiles each turn through the file pipeline and
+//! rebuilds this from the result.
 
 use crate::depgraph::{build_dep_graph, decl_name, DepGraph};
 use crate::resolver::{resolve, Resolved};
 use crate::scope::DefId;
-use corvid_ast::{AgentDecl, Decl, File, Span};
+use corvid_ast::{Decl, File, Span};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Default)]
@@ -36,6 +38,11 @@ impl ReplResolveSession {
         Self::default()
     }
 
+    /// The session holding `decls`, as the REPL last compiled them.
+    pub fn from_decls(decls: Vec<Decl>) -> Self {
+        Self { decls }
+    }
+
     pub fn decls(&self) -> &[Decl] {
         &self.decls
     }
@@ -47,32 +54,6 @@ impl ReplResolveSession {
         };
         let resolved = resolve(&file);
         ResolvedTurn { file, resolved }
-    }
-
-    pub fn resolve_decl_turn(&self, decl: Decl) -> ResolvedTurn {
-        let mut decls = self.decls.clone();
-        decls.push(decl);
-        let file = File {
-            decls,
-            span: Span::new(0, 0),
-        };
-        let resolved = resolve(&file);
-        ResolvedTurn { file, resolved }
-    }
-
-    pub fn resolve_agent_turn(&self, agent: AgentDecl) -> ResolvedTurn {
-        let mut decls = self.decls.clone();
-        decls.push(Decl::Agent(agent));
-        let file = File {
-            decls,
-            span: Span::new(0, 0),
-        };
-        let resolved = resolve(&file);
-        ResolvedTurn { file, resolved }
-    }
-
-    pub fn commit_decl(&mut self, decl: Decl) {
-        self.decls.push(decl);
     }
 
     /// Check whether a declaration with the given name already exists

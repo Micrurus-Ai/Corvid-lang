@@ -36,7 +36,10 @@ pub use compile::{
     analyze_with_config_at_path, analyze_with_open_sources, compile, compile_with_config,
     CompileResult,
 };
-pub use ir::{compile_to_ir, compile_to_ir_with_config, compile_to_ir_with_config_at_path};
+pub use ir::{
+    compile_program_at_path, compile_to_ir, compile_to_ir_with_config,
+    compile_to_ir_with_config_at_path, CompiledProgram,
+};
 
 pub(crate) struct DriverTypecheck {
     pub(crate) checked: Checked,
