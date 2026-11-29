@@ -287,23 +287,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_repl_item(&mut self) -> Result<ReplItem, ParseError> {
-        if matches!(
-            self.peek(),
-            TokKind::KwImport
-                | TokKind::KwType
-                | TokKind::KwSession
-                | TokKind::KwMemory
-                | TokKind::KwTool
-                | TokKind::KwPrompt
-                | TokKind::KwEval
-                | TokKind::KwTest
-                | TokKind::KwServer
-                | TokKind::KwAgent
-                | TokKind::KwExtend
-                | TokKind::KwEffect
-                | TokKind::KwModel
-                | TokKind::At
-        ) {
+        // The same rule a file's declarations follow, so every declaration
+        // a program may hold can be typed at the REPL or played by a tour.
+        if self.at_decl_start() {
             return self.parse_decl().map(ReplItem::Decl);
         }
 

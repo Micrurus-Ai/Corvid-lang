@@ -35,6 +35,49 @@ mod type_field;
 mod local_type;
 
 impl<'a> Parser<'a> {
+    /// Whether the next tokens begin a declaration: exactly the cases
+    /// [`Self::parse_decl`] dispatches on, contextual words included
+    /// (`action name(`, `table`, `database`, `traces:`). The REPL asks
+    /// this, so a declaration a file accepts is accepted there too; a
+    /// separate keyword list had fallen behind (no `identity` or `action`).
+    pub(super) fn at_decl_start(&self) -> bool {
+        match self.peek() {
+            TokKind::KwPublic
+            | TokKind::KwImport
+            | TokKind::KwType
+            | TokKind::KwSession
+            | TokKind::KwMemory
+            | TokKind::KwTool
+            | TokKind::KwPrompt
+            | TokKind::KwServer
+            | TokKind::KwIdentity
+            | TokKind::KwConnector
+            | TokKind::KwSchedule
+            | TokKind::KwEval
+            | TokKind::KwTest
+            | TokKind::KwFixture
+            | TokKind::KwMock
+            | TokKind::KwAgent
+            | TokKind::KwFn
+            | TokKind::KwPub
+            | TokKind::KwExtend
+            | TokKind::KwEffect
+            | TokKind::KwModel
+            | TokKind::At => true,
+            TokKind::Ident(word) if word == "browser" => {
+                matches!(self.peek_ahead(1), TokKind::Ident(next) if matches!(next.as_str(), "callback" | "lifecycle"))
+            }
+            TokKind::Ident(word) if word == "component" || word == "local" || word == "choice" => true,
+            TokKind::Ident(word) if word == "action" => {
+                matches!(self.peek_ahead(1), TokKind::Ident(_)) && matches!(self.peek_ahead(2), TokKind::LParen)
+            }
+            TokKind::Ident(_) => {
+                self.at_contextual_block_decl("table") || self.at_contextual_block_decl("database") || self.at_traces_decl()
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn parse_decl(&mut self) -> Result<Decl, ParseError> {
         // Optional `public` / `public(package)` visibility prefix on
         // top-level type / tool / prompt / agent declarations. The
