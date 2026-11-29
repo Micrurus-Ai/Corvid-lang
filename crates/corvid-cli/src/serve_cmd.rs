@@ -746,6 +746,10 @@ pub(crate) fn cmd_serve(
             .await
             .with_context(|| format!("bind {addr}"))?;
         println!("corvid serve: listening on http://{addr}");
+        // The program is compiled once, at start; a reload does not pick up
+        // an edit (first-hour audit, macOS stumble 13). Reloading on a source
+        // change comes with `corvid dev` (52n).
+        println!("  restart `corvid serve` to pick up edits to the source");
         // A served app giving canned answers is never silent about it.
         if let Some(dir) = &answers_dir {
             println!("  model calls answered from recorded answers ({})", dir.display());
