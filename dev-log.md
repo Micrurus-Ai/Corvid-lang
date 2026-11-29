@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### First-hour audit, macOS run 2: install (FH-3, first part)
+
+The Mac session ran the README install against `nightly-2026-11-29-9b36df3` in a simulated clean environment (`env -i`, empty `HOME`, system `PATH`). It stopped at step 1: the macOS binary linked python.org's Python 3.15 framework, so it could not start on a Mac with only 3.12 and 3.13, and the installer ended with "staged corvid failed its version check". Recorded as stumble 6 in [the results](docs/proposals/first-hour-audit-results.md). Python on demand (`4b52b2e5`) removes the link, and the Windows session added an installer message naming the framework. Steps 2 to 8 repeat against the next nightly.
+
 ### Shared actions on the live connection
 
 A page with a negotiated live connection can submit a checked form or call a generated action through its existing socket. Both paths use the HTTP action handler for current authority, body decoding, approval, execution, tracing and public reply formatting. A lost reply leaves an unknown outcome and cannot trigger a second write. Native and live forms also use the same public error text when an action returns a typed error. Two signed-in Edge sessions checked form and SDK calls, approval, CSRF, authorization and reconnect.

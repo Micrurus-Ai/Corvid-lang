@@ -30,3 +30,22 @@ The release workflow had failed on every platform since 2026-11-25: Linux built 
 | 5 | **The install fails on stock Ubuntu.** The installer stops with `error while loading shared libraries: libpython3.11.so.1.0` and "On Debian 12, run 'apt-get install libpython3.11'". The `corvid` binary links Python 3.11's shared library, so it cannot start without it. Ubuntu 24.04 ships Python 3.12 and 22.04 ships 3.10, so neither can install it, and the Debian advice does not work there. The release check missed this because its Bookworm container installs `libpython3.11` explicitly. | Fixed by [Python on demand](python-on-demand.md): `corvid` links no Python, so it starts on stock Ubuntu, and loads Python only for `tools.py`. `corvid` starts with no Python, and Python loads only for a program with Python tools. A release check on stock Ubuntu 22.04 and 24.04 with no Python installed keeps it fixed. |
 
 Steps 2 to 8 are blocked by stumble 5 on Ubuntu. They are repeated once Python on demand lands.
+
+## Run 2: macOS, simulated clean environment, 2026-11-29
+
+The Mac session ran this on an Apple Silicon Mac (macOS 26.5.2). A fresh account was simulated with `env -i`:
+- an empty `HOME`;
+- `PATH=/usr/bin:/bin:/usr/sbin:/sbin`;
+- no keys and no Rust, Node or Corvid on the path.
+
+The Mac has python.org's Python 3.12 and 3.13 frameworks, as many developers' Macs do.
+
+The install command was the README's, with `CORVID_VERSION=nightly`.
+
+### Step 1, install, against `nightly-2026-11-29-9b36df3` (5 s)
+
+| # | What a newcomer saw | Fix |
+| --- | --- | --- |
+| 6 | **The install fails on a Mac unless it has python.org's Python 3.15 exactly.** The installer stages the binary, then prints `dyld: Library not loaded: /Library/Frameworks/Python.framework/Versions/3.15/Python` and stops with `error: staged corvid failed its version check`. The macOS `corvid` linked the framework the build machine had, so it cannot start without that exact version; this Mac's 3.12 and 3.13 do not help. The installer's last line says nothing about what to do. | Fixed by [Python on demand](python-on-demand.md) (`4b52b2e5`): no macOS binary links Python, and the release check refuses one that does. The installer now names the framework an older release needs and points to the latest release. |
+
+Steps 2 to 8 are repeated against the first nightly that carries Python on demand.
