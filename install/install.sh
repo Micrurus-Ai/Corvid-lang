@@ -313,6 +313,10 @@ else
     if [ "$os_kernel" = linux ] && grep -Fq 'libpython3.11.so.1.0: cannot open shared object file' "$tmp/version.err"; then
         die "This Corvid release needs Python 3.11's shared library (on Debian 12: 'apt-get install libpython3.11'). Releases from v0.2.0 start without Python: install the latest instead."
     fi
+    if [ "$os_kernel" = darwin ] && grep -q 'Library not loaded: .*Python.framework' "$tmp/version.err"; then
+        framework=$(grep -o '/Library/Frameworks/Python.framework/Versions/[0-9.]*' "$tmp/version.err" | head -n 1)
+        die "This Corvid release needs python.org's Python framework (${framework:-Python.framework}). Releases from v0.2.0 start without Python: install the latest instead."
+    fi
     die "staged corvid failed its version check"
 fi
 if [ ! -f "$ROOT/bin/corvid" ]; then
