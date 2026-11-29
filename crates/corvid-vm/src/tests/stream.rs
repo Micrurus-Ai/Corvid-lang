@@ -1028,3 +1028,47 @@ agent loud(ctx: String) -> List<String>:
     let replayed = run_agent(&ir, "loud", vec![Value::String(Arc::from("ctx"))], &replay).await.expect("replays");
     assert_eq!(replayed.to_string(), live.to_string());
 }
+
+/// An entry agent that returns a stream completes its run when the stream
+/// ends, so the calls made while it is read come before `run_completed` in
+/// the trace, and the run replays.
+#[tokio::test]
+async fn a_run_that_returns_a_stream_ends_with_it_and_replays() {
+    let src = "\
+prompt generate(ctx: String) -> Stream<String>:
+    with backpressure bounded(1)
+    \"Generate {ctx}\"
+
+prompt shout(word: String) -> String:
+    \"Shout {word}\"
+
+agent relay(ctx: String) -> Stream<String>:
+    for chunk in generate(ctx):
+        yield shout(chunk)
+";
+    let ir = ir_of(src);
+    let dir = tempfile::tempdir().unwrap();
+    let rt = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .llm(Arc::new(Chunked))
+        .default_model("chunked")
+        .trace_to(dir.path())
+        .build();
+    let live = collect_stream(run_agent(&ir, "relay", vec![Value::String(Arc::from("ctx"))], &rt).await.expect("run"))
+        .await
+        .expect("collect");
+    assert_eq!(live.len(), 3);
+    let trace = rt.tracer().path().to_path_buf();
+    drop(rt);
+    let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+    assert!(matches!(events.last(), Some(TraceEvent::RunCompleted { ok: true, .. })), "the run ends last: {:?}", events.last());
+    let replay = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .default_model("chunked")
+        .replay_from(&trace)
+        .build();
+    let replayed = collect_stream(run_agent(&ir, "relay", vec![Value::String(Arc::from("ctx"))], &replay).await.expect("replays"))
+        .await
+        .expect("the replayed stream reaches its end");
+    assert_eq!(replayed, live);
+}

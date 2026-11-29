@@ -30,8 +30,16 @@ impl Drop for StreamInner {
         if let Some(task) = self.producer.get() {
             task.abort();
         }
+        // A stream dropped before its end still ends what waited on it.
+        if let Some(end) = self.on_end.get_mut().ok().and_then(Option::take) {
+            let _ = end(None);
+        }
     }
 }
+
+/// What runs once when a stream ends: given the error it ended with, if
+/// any, and able to end it with one more error of its own.
+pub(crate) type StreamEnd = Box<dyn FnOnce(Option<String>) -> Result<(), InterpError> + Send>;
 
 struct StreamInner {
     producer: std::sync::OnceLock<tokio::task::AbortHandle>,
@@ -40,6 +48,9 @@ struct StreamInner {
     provenance: Mutex<ProvenanceChain>,
     resume: Mutex<Option<ResumeHistory>>,
     pending: Arc<AtomicUsize>,
+    /// Runs once, when the stream ends, fails or is dropped: a run whose
+    /// entry agent returns a stream completes then, not when it returns.
+    on_end: Mutex<Option<StreamEnd>>,
 }
 
 struct ResumeHistory {
@@ -96,6 +107,7 @@ impl StreamValue {
             provenance: Mutex::new(ProvenanceChain::new()),
             resume: Mutex::new(None),
             pending: pending.clone(),
+            on_end: Mutex::new(None),
         }));
         let sender = StreamSender {
             kind,
@@ -103,6 +115,11 @@ impl StreamValue {
             warned_unbounded: AtomicBool::new(false),
         };
         (sender, stream)
+    }
+
+    /// Run `end` once when the stream ends, fails or is dropped.
+    pub(crate) fn on_end(&self, end: StreamEnd) {
+        *self.0.on_end.lock().expect("stream end poisoned") = Some(end);
     }
 
     pub(crate) fn spawn_producer(&self, future: impl std::future::Future<Output = ()> + Send + 'static) {
@@ -124,6 +141,21 @@ impl StreamValue {
         };
         if item.is_some() {
             self.0.pending.fetch_sub(1, Ordering::AcqRel);
+        }
+        let ended = match &item {
+            None => Some(None),
+            Some(Err(error)) => Some(Some(error.to_string())),
+            Some(Ok(_)) => None,
+        };
+        if let Some(error) = ended {
+            let end = self.0.on_end.lock().expect("stream end poisoned").take();
+            if let Some(end) = end {
+                if let Err(failed) = end(error) {
+                    // The end's own failure, such as a replay divergence,
+                    // is the stream's last item.
+                    return Some(Err(failed));
+                }
+            }
         }
         if let Some(Ok(chunk)) = &item {
             if let Some(resume) = self
