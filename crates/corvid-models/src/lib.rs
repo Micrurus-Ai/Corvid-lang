@@ -29,7 +29,7 @@ pub mod whisper;
 #[cfg(feature = "gguf")]
 pub use constraint::{shape_instruction, OutputConstraint};
 pub use error::ModelError;
-pub use gguf::{Architecture, GgufFile, LanguageModelInfo};
+pub use gguf::{Architecture, GgufEngine, GgufFile, LanguageModelInfo};
 #[cfg(feature = "gguf")]
 pub use gguf::{GenerationSettings, Generated, StopReason};
 #[cfg(any(feature = "gguf", feature = "whisper"))]

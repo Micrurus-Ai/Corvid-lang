@@ -11,6 +11,7 @@ python = ["corvid-runtime/python"]
 local-models = ["corvid-runtime/local-models"]
 metal = ["local-models", "corvid-runtime/metal"]
 onnxruntime = ["local-models", "corvid-runtime/onnxruntime"]
+llama-cpp = ["local-models", "corvid-runtime/llama-cpp"]
 
 [dependencies]
 corvid-models = { workspace = true }

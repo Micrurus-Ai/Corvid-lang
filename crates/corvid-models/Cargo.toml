@@ -22,7 +22,11 @@ whisper = ["tokenizer", "dep:candle-core", "dep:candle-transformers", "dep:candl
 onnxruntime = ["onnx", "dep:ort"]
 # GGUF and Whisper models on the GPU through Metal. macOS only, so the macOS
 # release turns it on and no other build does.
-metal = ["gguf", "whisper", "candle-core/metal", "candle-transformers/metal", "candle-nn/metal"]
+metal = ["gguf", "whisper", "candle-core/metal", "candle-transformers/metal", "candle-nn/metal", "llama-cpp-2?/metal"]
+# GGUF language models run by llama.cpp, for a model `corvid.toml` names
+# under `[models.backends]`, with Corvid's own tokenizer, template, sampling
+# and constraint.
+llama-cpp = ["gguf", "dep:llama-cpp-2"]
 
 [dependencies]
 corvid-hex = { workspace = true }
@@ -49,6 +53,10 @@ toktrie_hf_tokenizers = { version = "1.9.1", optional = true }
 # from the library path the deployer names, so nothing is downloaded or
 # built from C++. A release candidate, pinned exactly.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17", "coreml", "cuda"], optional = true }
+# llama.cpp for GGUF language models, opt in (Native model inference N5c).
+# It compiles llama.cpp with CMake, so it needs a C++ toolchain; releases
+# leave it off until the owner decides.
+llama-cpp-2 = { version = "=0.1.161", default-features = false, optional = true }
 # Python string methods (`.strip()`, `.startswith()`), which chat templates use.
 minijinja-contrib = { version = "3.1", features = ["pycompat"], optional = true }
 

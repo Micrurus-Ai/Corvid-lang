@@ -6,6 +6,8 @@
 
 #[cfg(feature = "gguf")]
 mod generate;
+#[cfg(feature = "llama-cpp")]
+mod llama_cpp;
 #[cfg(feature = "gguf")]
 mod metadata;
 #[cfg(feature = "gguf")]
@@ -72,6 +74,42 @@ pub struct GgufFile {
     /// The tokenizer as a token trie, built for the first constrained answer.
     #[cfg(feature = "gguf")]
     token_env: TokenTrie,
+    /// The engine that runs the forward pass, `corvid.toml`'s choice.
+    engine: GgufEngine,
+}
+
+/// The engine that runs a GGUF model's forward pass (Native model
+/// inference N5). Tokenizing, the chat template, sampling and the
+/// constraint are Corvid's on both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GgufEngine {
+    /// candle, pure Rust, which every corvid with local models has.
+    Candle,
+    /// llama.cpp, in a corvid built with `--features llama-cpp`.
+    LlamaCpp,
+}
+
+impl GgufFile {
+    /// The model, its forward pass run by llama.cpp. A corvid built
+    /// without the `llama-cpp` feature refuses it by name, and never runs
+    /// the model another way.
+    pub fn on_llama_cpp(mut self) -> Result<Self, ModelError> {
+        if !cfg!(feature = "llama-cpp") {
+            return Err(ModelError::BackendNotBuilt { path: self.identity.path.clone(), format: "llama.cpp", feature: "llama-cpp" });
+        }
+        self.engine = GgufEngine::LlamaCpp;
+        Ok(self)
+    }
+
+    /// The engine that runs the model.
+    pub fn engine(&self) -> GgufEngine {
+        self.engine
+    }
+
+    /// The engine as a trace names it, `None` for the built-in one.
+    pub fn backend_label(&self) -> Option<String> {
+        (self.engine == GgufEngine::LlamaCpp).then(|| "llama-cpp".to_string())
+    }
 }
 
 impl GgufFile {
@@ -104,7 +142,16 @@ impl GgufFile {
             .map(|source| template::ChatTemplate::new(source, &vocab))
             .transpose()
             .map_err(invalid)?;
-        Ok(GgufFile { identity, path: path.to_path_buf(), info, vocab, template, weights: std::sync::Mutex::new(None), token_env: TokenTrie::default() })
+        Ok(GgufFile {
+            identity,
+            path: path.to_path_buf(),
+            info,
+            vocab,
+            template,
+            weights: std::sync::Mutex::new(None),
+            token_env: TokenTrie::default(),
+            engine: GgufEngine::Candle,
+        })
     }
 
     // Refused by name: the backend was not built into this corvid.
@@ -126,6 +173,12 @@ impl GgufFile {
     }
 
     /// Where the file is, for reading its weights when it first generates.
+    /// How many tokens the file's vocabulary holds.
+    #[cfg(feature = "llama-cpp")]
+    pub(crate) fn vocabulary_size(&self) -> usize {
+        self.vocab.size()
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

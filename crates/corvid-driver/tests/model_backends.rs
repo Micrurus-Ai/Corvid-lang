@@ -53,7 +53,7 @@ fn a_choice_corvid_cannot_honor_is_refused_when_checked() {
     let tokenizer = "import model \"models/tokenizer.json\" as tok\n\nagent main() -> Int:\n    return tok.count(\"a b\")\n";
     let (_dir, path, config) = project(tokenizer, "[models.backends]\ntok = \"onnxruntime\"\n");
     let found = errors(tokenizer, &path, config.as_ref());
-    assert!(found.iter().any(|e| e.contains("chooses an engine for an ONNX model")), "{found:#?}");
+    assert!(found.iter().any(|e| e.contains("chooses an engine for an ONNX or GGUF model")), "{found:#?}");
 
     // No entry: the pure-Rust backend, with nothing to configure.
     let (_dir, path, config) = project(MAIN, "[models]\n");
@@ -140,4 +140,57 @@ async fn a_model_runs_on_onnx_runtime_records_its_backend_and_replays() {
     let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
     let replayed = run_ir_with_runtime(&ir, None, vec![], &replay).await.expect("replays");
     assert_eq!(replayed.to_string(), answer.to_string());
+}
+
+/// N5c: a GGUF import names `llama-cpp`, or is refused by name in a corvid
+/// built without it; an unknown GGUF backend is refused either way.
+mod gguf {
+    use super::*;
+    use corvid_models::testing::TinyGguf;
+
+    const CHAT: &str = "import model \"models/tiny.gguf\" as local_chat effects: local_inference\n\n\
+                        effect local_inference:\n    cost: $0.01\n\n\
+                        prompt greet(name: String) -> String:\n    route:\n        _ -> local_chat\n    \"Greet {name}\"\n\n\
+                        agent main() -> String:\n    return greet(\"ana\")\n";
+
+    fn chat_project(toml: &str) -> (tempfile::TempDir, PathBuf, Option<CorvidConfig>) {
+        let (dir, path, _) = project(CHAT, toml);
+        std::fs::write(dir.path().join("models").join("tiny.gguf"), TinyGguf { context_length: 512, ..TinyGguf::default() }.write()).unwrap();
+        let config = CorvidConfig::load_from_path(&dir.path().join("corvid.toml")).ok().flatten();
+        (dir, path, config)
+    }
+
+    #[test]
+    fn an_unknown_gguf_backend_is_refused() {
+        let (_dir, path, config) = chat_project("[models.backends]\nlocal_chat = \"onnxruntime\"\n");
+        let found = errors(CHAT, &path, config.as_ref());
+        assert!(found.iter().any(|e| e.starts_with("[E0339]") && e.contains("`candle` (the default) or `llama-cpp`")), "{found:#?}");
+    }
+
+    #[cfg(not(feature = "llama-cpp"))]
+    #[test]
+    fn a_corvid_without_llama_cpp_refuses_it_by_name() {
+        let (_dir, path, config) = chat_project("[models.backends]\nlocal_chat = \"llama-cpp\"\n");
+        let found = errors(CHAT, &path, config.as_ref());
+        assert!(found.iter().any(|e| e.starts_with("[E0339]") && e.contains("`llama-cpp`")), "{found:#?}");
+    }
+
+    #[cfg(feature = "llama-cpp")]
+    #[tokio::test]
+    async fn a_prompt_routed_to_a_model_on_llama_cpp_answers_and_replays() {
+        use corvid_driver::run_ir_with_runtime;
+        let (dir, path, config) = chat_project("[models.backends]\nlocal_chat = \"llama-cpp\"\n");
+        let ir = compile_to_ir_with_config_at_path(CHAT, &path, config.as_ref()).unwrap_or_else(|d| panic!("{d:#?}"));
+        let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+        let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("answers on llama.cpp");
+        let trace = runtime.tracer().path().to_path_buf();
+        drop(runtime);
+        // Two engines round differently, so over a long answer a near tie
+        // can go either way; `gguf_llama_cpp.rs` checks a short greedy
+        // answer agrees exactly. Here the answer is the model's own text.
+        assert!(matches!(&answer, corvid_vm::Value::String(text) if !text.is_empty()), "{answer:?}");
+        let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+        let replayed = run_ir_with_runtime(&ir, None, vec![], &replay).await.expect("replays");
+        assert_eq!(replayed.to_string(), answer.to_string());
+    }
 }

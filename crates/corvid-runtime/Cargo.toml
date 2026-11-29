@@ -104,6 +104,9 @@ metal = ["local-models", "corvid-models/metal"]
 # ONNX models run by ONNX Runtime, for a model `corvid.toml` names under
 # `[models.backends]`; loaded from the library path it names (N5a).
 onnxruntime = ["local-models", "corvid-models/onnxruntime"]
+# GGUF models run by llama.cpp, for a model `corvid.toml` names (N5c). It
+# compiles llama.cpp with CMake.
+llama-cpp = ["local-models", "corvid-models/llama-cpp"]
 
 [dev-dependencies]
 # Only to prove that API keys hashed by the earlier `Argon2::default()`
