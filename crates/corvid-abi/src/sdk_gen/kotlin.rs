@@ -25,6 +25,9 @@ pub(super) fn emit_kotlin(contract: &ApplicationContract) -> String {
         .map(|(name, ty)| (name.to_string(), name.to_string(), TypeName::parse(&ty.display_name())))
         .collect();
     out.push_str(&record("JsonError", &json_error));
+    if super::mentions_tensor(contract) {
+        out.push_str(TENSOR);
+    }
     for ty in &contract.types {
         if ty.variants.is_empty() {
             let fields: Vec<(String, String, TypeName)> = ty
@@ -32,7 +35,15 @@ pub(super) fn emit_kotlin(contract: &ApplicationContract) -> String {
                 .iter()
                 .map(|f| (f.name.clone(), f.key().to_string(), TypeName::parse(&f.type_name)))
                 .collect();
-            out.push_str(&record(&ty.name, &fields));
+            // A model's outputs record, `detector.Outputs`, is declared in
+            // an object named after its model, so code writes the same name.
+            match ty.name.split_once('.') {
+                Some((model, name)) => {
+                    let inner: String = record(name, &fields).lines().map(|line| format!("    {line}\n")).collect();
+                    out.push_str(&format!("object {model} {{\n{}}}\n\n", inner.replace("    \n", "\n")));
+                }
+                None => out.push_str(&record(&ty.name, &fields)),
+            }
         } else {
             out.push_str(&sum(ty));
         }
@@ -221,6 +232,7 @@ fn kotlin_type(ty: &TypeName) -> String {
         ("Ranked", 1) => format!("CorvidRanked<{}>", kotlin_type(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflict<{}>", kotlin_type(ty.arg(0))),
         ("Upload", 1) => "ByteArray".into(),
+        ("Tensor", 2) => format!("CorvidTensor<{}>", tensor_item_type(&ty.arg(0).head)),
         ("Map", 2) => format!("Map<{}, {}>", kotlin_type(ty.arg(0)), kotlin_type(ty.arg(1))),
         ("Result", 2) => format!("CorvidResult<{}, {}>", kotlin_type(ty.arg(0)), kotlin_type(ty.arg(1))),
         (name, _) => name.to_string(),
@@ -245,6 +257,16 @@ fn serializer(ty: &TypeName) -> String {
         ("Ranked", 1) => format!("CorvidRankedSerializer({})", serializer(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflictSerializer({})", serializer(ty.arg(0))),
         ("Upload", 1) => "CorvidUploadSerializer".into(),
+        ("Tensor", 2) => {
+            let dims = ty.arg(1).shape_dims().into_iter().map(|dim| dim.map_or_else(|| "null".to_string(), |size| format!("{size}L"))).collect::<Vec<_>>();
+            format!(
+                "CorvidTensorSerializer({:?}, listOf<Long?>({}), {:?}, CorvidTensorItems.{})",
+                ty.arg(0).head,
+                dims.join(", "),
+                ty.arg(1).head,
+                ty.arg(0).head
+            )
+        }
         ("Map", 2) if ty.arg(0).head == "String" => {
             format!("MapSerializer(String.serializer(), {})", serializer(ty.arg(1)))
         }
@@ -269,6 +291,86 @@ fn ident(name: &str) -> String {
 }
 
 /// The runtime support every generated file carries.
+/// The Kotlin type of a tensor's elements: an `Int64` is an exact `Long`.
+fn tensor_item_type(element: &str) -> &'static str {
+    match element {
+        "Int32" => "Int",
+        "Int64" => "Long",
+        "Bool" => "Boolean",
+        _ => "Double",
+    }
+}
+
+/// A tensor, `{"element", "shape", "data"}`: its decoder checks the
+/// element, the shape against the declared sizes, the count and each
+/// element, as the Python SDK's does; `Int64` data is exact decimal text on
+/// the wire and a `Long` in Kotlin. Written only when the contract holds one.
+const TENSOR: &str = r#"/** A Corvid tensor: its shape and its elements in order. An `Int64` element is an exact `Long`. */
+data class CorvidTensor<T>(val shape: List<Long>, val data: List<T>)
+
+/** How one element type reads and writes its items. */
+class CorvidTensorItems<T>(val expected: String, val read: (JsonElement) -> T?, val write: (T) -> JsonElement) {
+    companion object {
+        private fun number(item: JsonElement): JsonPrimitive? = (item as? JsonPrimitive)?.takeIf { !it.isString && it.booleanOrNull == null && item !is JsonNull }
+
+        private fun finite(value: Double): JsonElement =
+            if (value.isFinite()) JsonPrimitive(value) else throw SerializationException("a tensor element that is not finite has no JSON form")
+
+        val Float32: CorvidTensorItems<Double> = CorvidTensorItems("a number", { number(it)?.doubleOrNull }, ::finite)
+        val Float64: CorvidTensorItems<Double> = CorvidTensorItems("a number", { number(it)?.doubleOrNull }, ::finite)
+        val Int32: CorvidTensorItems<Int> = CorvidTensorItems(
+            "an Int32",
+            { number(it)?.content?.toIntOrNull() },
+            { value: Int -> JsonPrimitive(value) },
+        )
+        val Int64: CorvidTensorItems<Long> = CorvidTensorItems(
+            "an Int64 as decimal text, in range",
+            { item -> (item as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { Regex("-?[0-9]+").matches(it) }?.toLongOrNull() },
+            { value: Long -> JsonPrimitive(value.toString()) },
+        )
+        val Bool: CorvidTensorItems<Boolean> = CorvidTensorItems(
+            "a boolean",
+            { item -> (item as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull },
+            { value: Boolean -> JsonPrimitive(value) },
+        )
+    }
+}
+
+/** Reads and writes a tensor of one element type and declared shape; a `null` size is a named one, which any size meets. */
+class CorvidTensorSerializer<T>(
+    private val kind: String,
+    private val dims: List<Long?>,
+    private val shapeText: String,
+    private val items: CorvidTensorItems<T>,
+) : CorvidJsonSerializer<CorvidTensor<T>>("Tensor") {
+    override fun write(json: Json, value: CorvidTensor<T>): JsonElement = buildJsonObject {
+        put("element", kind)
+        put("shape", JsonArray(value.shape.map { JsonPrimitive(it) }))
+        put("data", JsonArray(value.data.map(items.write)))
+    }
+
+    override fun read(json: Json, element: JsonElement): CorvidTensor<T> {
+        val obj = element.corvidObject("a `$kind` tensor")
+        val found = obj["element"]
+        if (found !is JsonPrimitive || !found.isString || found.content != kind) {
+            throw SerializationException("at `element`: expected `$kind`, found ${found ?: "nothing"}")
+        }
+        val shape = (obj["shape"] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { size -> !size.isString }?.content?.toLongOrNull()?.takeIf { size -> size >= 0 } }
+        if (shape == null || shape.size != dims.size || shape.any { it == null } || dims.zip(shape).any { (want, have) -> want != null && want != have }) {
+            throw SerializationException("at `shape`: expected a shape $shapeText, found ${obj["shape"]}")
+        }
+        val sizes = shape.map { it!! }
+        val count = sizes.fold(1L) { total, size -> Math.multiplyExact(total, size) }
+        val data = obj["data"] as? JsonArray
+        if (data == null || data.size.toLong() != count) throw SerializationException("at `data`: expected $count elements")
+        return CorvidTensor(sizes, data.mapIndexed { index, item ->
+            items.read(item) ?: throw SerializationException("at `data[$index]`: expected ${items.expected}, found ${corvidKind(item)}")
+        })
+    }
+}
+
+"#;
+
 const PRELUDE: &str = r#"@file:Suppress("unused", "RedundantVisibilityModifier")
 
 import kotlinx.serialization.KSerializer

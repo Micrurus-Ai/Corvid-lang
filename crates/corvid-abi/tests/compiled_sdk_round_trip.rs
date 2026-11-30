@@ -358,3 +358,64 @@ fun main() {{
     );
     assert_eq!(stdout.trim(), "ok");
 }
+
+/// The Kotlin SDK reads and writes tensors, `Int64` data as an exact
+/// `Long`, refuses a wrong element, shape, count or `Int64` form, and
+/// declares a model's outputs record as `pair.Outputs`.
+#[test]
+fn kotlin_models_round_trip_tensors_and_an_outputs_record() {
+    let (Some(kotlinc), Some(classpath)) = (tool("CORVID_KOTLINC", "kotlinc"), std::env::var_os("CORVID_KOTLIN_CLASSPATH")) else {
+        eprintln!("skipping: set CORVID_KOTLINC and CORVID_KOTLIN_CLASSPATH to compile the Kotlin SDK");
+        return;
+    };
+    let classpath = classpath.to_string_lossy().into_owned();
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "Models.kt", &emit_sdk(&tensor_contract(), SdkLanguage::Kotlin).unwrap().remove(0).contents);
+    write(
+        dir.path(),
+        "Check.kt",
+        &format!(
+            r####"import kotlinx.serialization.json.Json
+
+fun refused(text: String, expected: String) {{
+    val failure = runCatching {{ Reading.fromJson(text) }}.exceptionOrNull()
+    check(failure != null && (failure.message ?: "").contains(expected)) {{ "expected a refusal naming `$expected`, got $failure" }}
+}}
+
+fun main() {{
+    val reading = Reading.fromJson("""{READING}""")
+    check(reading.values.shape == listOf(1L, 2L) && reading.values.data == listOf(1.5, -2.0)) {{ "values: ${{reading.values}}" }}
+    check(reading.ids.data == listOf(9007199254740993L) && reading.mask[0].data == listOf(true, false)) {{ "ids: ${{reading.ids}}" }}
+    check(Json.parseToJsonElement(reading.toJson()) == Json.parseToJsonElement("""{READING}""")) {{ "round trip: ${{reading.toJson()}}" }}
+    refused("""{WRONG_ELEMENT}""", "expected `Float32`")
+    refused("""{READING}""".replace("[1, 2], \"data\": [1.5, -2.0]", "[1, 3], \"data\": [1.5, -2.0, 3.0]"), "expected a shape [batch, 2]")
+    refused("""{READING}""".replace("[1.5, -2.0]", "[1.5]"), "expected 2 elements")
+    refused("""{READING}""".replace("[\"9007199254740993\"]", "[7]"), "an Int64 as decimal text")
+    refused("""{READING}""".replace("[\"9007199254740993\"]", "[\"9223372036854775808\"]"), "an Int64 as decimal text")
+    val outputs: pair.Outputs = pair.Outputs.fromJson("""{OUTPUTS}""")
+    check(outputs.doubled.data == listOf(2.0, 4.0)) {{ "outputs: $outputs" }}
+    println("ok")
+}}
+"####
+        ),
+    );
+    let jar = dir.path().join("check.jar");
+    run(
+        Command::new(&kotlinc)
+            .args(["-cp", &classpath, "-include-runtime", "-d"])
+            .arg(&jar)
+            .args(["Models.kt", "Check.kt"])
+            .current_dir(dir.path()),
+        "kotlinc",
+    );
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let stdout = run(
+        Command::new(std::env::var_os("CORVID_JAVA").unwrap_or_else(|| "java".into()))
+            .arg("-cp")
+            .arg(format!("{}{separator}{classpath}", jar.display()))
+            .arg("CheckKt")
+            .current_dir(dir.path()),
+        "java",
+    );
+    assert_eq!(stdout.trim(), "ok");
+}

@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+The Kotlin SDK now writes tensors and model outputs records: a `Tensor<Float32, [batch, 8]>` field is a `CorvidTensor<Double>`, an `Int64` tensor holds exact `Long`s, and `detector.Outputs` is `detector.Outputs` in Kotlin too. A tensor of the wrong element, shape or count fails to decode with the place named.
+
 A table can hold an embedding: `meaning: Embedding<text_small>`, filled with `text_small.embed(text)`. Each stored vector remembers the model that made it, so a row embedded by another model fails to read, naming the model, instead of giving wrong search results. Give the embedding its own column, on SQLite for now (PostgreSQL comes with pgvector). Searching it comes next, with `nearest`.
 
 Type errors now name your types: ``declared `List<Other>`, but the body returns `List<Note>` `` instead of `List<struct>`.

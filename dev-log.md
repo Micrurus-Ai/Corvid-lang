@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### The Kotlin SDK writes tensors and model outputs records
+
+Desktop's CI job compiles Kotlin now, so the Kotlin SDK no longer refuses a contract with a tensor. A `Tensor<Float32, [batch, 2]>` is a `CorvidTensor<Double>`, and an `Int64` tensor is a `CorvidTensor<Long>`, exact, carried as decimal text on the wire. Its decoder checks the element, the shape against the declared sizes (a named size meets any), the element count and each element, as the Python SDK's does. A model's outputs record is declared as `object pair { data class Outputs }`, so Kotlin code writes `pair.Outputs` as the program does. `refuse_unwritable` had no other user and is gone. The TypeScript client and Kotlin read a shape's sizes through one `TypeName::shape_dims`.
+
+**Found and filed:** Swift checks only a tensor's element, so a wrong shape, count or `Int64` text is accepted where Python and Kotlin refuse it. Filed on the roadmap.
+
+**Proof:** `kotlin_models_round_trip_tensors_and_an_outputs_record` compiles the generated Kotlin and runs it: it round-trips a reading, reads `pair.Outputs`, and refuses a wrong element, shape, count, a number for an `Int64` and an out-of-range `Int64`. `sdk_refusals.rs` and `model_outputs.rs` now expect Kotlin to write them. No Kotlin compiler on this Mac: Desktop ran it on their machine with Kotlin, and the Kotlin CI job runs it.
+
 ### An embedding table column on SQLite (embeddings E2b)
 
 `meaning: Embedding<text_small>` is now a table column. SQLite declares it `EMBEDDING BLOB(3)`, so the dimension is part of the stored schema. Each value is `CVE1`, the first 16 bytes of the model's identity, then the numbers as little-endian 32-bit floats. Reading checks the identity and the length, so a vector another model made is refused by name ("made by another model than `text_small` ... embed the text again"), never searched as if comparable. The identity is the one an `embed` call's trace records: `corvid_runtime::embedding_column::model_identity`, now shared by both. `Option<Embedding<m>>` is a nullable column, for a row not embedded yet.

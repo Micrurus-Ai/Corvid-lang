@@ -77,14 +77,11 @@ export type Tensor =
 /// `{ element: "Float32"; shape: [number, 8]; data: number[] }`. A fixed
 /// size is its literal, an open one `number`, so TypeScript knows the rank
 /// and every fixed width; `Int64` data is exact decimal text.
-fn tensor_ts(element: &str, shape: &str) -> String {
+fn tensor_ts(element: &str, shape: &TypeName) -> String {
     let dims: Vec<String> = shape
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .split(',')
-        .map(str::trim)
-        .filter(|dim| !dim.is_empty())
-        .map(|dim| if dim.parse::<u64>().is_ok() { dim.to_string() } else { "number".to_string() })
+        .shape_dims()
+        .into_iter()
+        .map(|dim| dim.map_or_else(|| "number".to_string(), |size| size.to_string()))
         .collect();
     let data = match element {
         "Int64" => "string[]",
@@ -549,7 +546,7 @@ fn ts_type_expression(name: &TypeName) -> String {
         _ => {}
     }
     if name.head == "Tensor" && name.args.len() == 2 {
-        return tensor_ts(&name.args[0].head, &name.args[1].head);
+        return tensor_ts(&name.args[0].head, &name.args[1]);
     }
     if let Some(inner) = name.args.first() {
         return match name.head.as_str() {

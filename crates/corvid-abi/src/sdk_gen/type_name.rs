@@ -18,6 +18,20 @@ impl TypeName {
         name
     }
 
+    /// A tensor shape's sizes, read from its text (`[batch, 8]`): a fixed
+    /// size, or `None` for a named one, which any size meets. Every SDK
+    /// reads a shape through this.
+    pub fn shape_dims(&self) -> Vec<Option<u64>> {
+        self.head
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .split(',')
+            .map(str::trim)
+            .filter(|dim| !dim.is_empty())
+            .map(|dim| dim.parse::<u64>().ok())
+            .collect()
+    }
+
     /// The first argument, for one-argument heads such as `List<T>`.
     pub fn arg(&self, index: usize) -> &TypeName {
         &self.args[index]

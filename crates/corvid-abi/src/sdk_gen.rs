@@ -17,7 +17,7 @@ use crate::ts_client::GeneratedFile;
 mod type_name;
 
 mod unwritable;
-pub use unwritable::{mentions_tensor, refuse_unwritable, SdkRefusal};
+pub use unwritable::{mentions_tensor, SdkRefusal};
 pub(crate) use type_name::TypeName;
 
 mod swift;
@@ -62,13 +62,8 @@ impl SdkLanguage {
 /// Generate the SDK files for a contract in the chosen language, or
 /// refuse, naming each type no SDK writes yet.
 pub fn emit_sdk(contract: &ApplicationContract, lang: SdkLanguage) -> Result<Vec<GeneratedFile>, SdkRefusal> {
-    // The TypeScript client writes tensors and outputs records; the others
-    // do not yet.
     if lang == SdkLanguage::TypeScript {
         return crate::ts_client::emit_ts_client(contract);
-    }
-    if lang == SdkLanguage::Kotlin {
-        refuse_unwritable(contract)?;
     }
     Ok(match lang {
         SdkLanguage::TypeScript => unreachable!("returned above"),
