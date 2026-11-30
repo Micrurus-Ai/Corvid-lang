@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### A source-built CLI deploys with the first nightly that contains it
+
+Nightlies are built once a day now, so the Dockerfile a source-built CLI wrote, pinned to `nightly-<date>-<its commit>`, almost always named a release that does not exist, and `docker build` failed. The pin is now `containing-<date>-<commit>`. When the image is built, the Dockerfile lists the published nightlies on or after that date, oldest first, and asks GitHub's compare API which commit contains the CLI's; the first that does is installed, the closest match. When none contains it yet (the commit is newer than the last nightly, or never reached main), the build stops and says the next nightly comes at 02:37 UTC or a tag can be passed, rather than quietly installing a different Corvid than the one that packaged the app. A hosted release still pins its own tag.
+
+**Found:** the packager's version rule had a second copy in its test, which could drift; both now call `default_corvid_version`.
+
+**Proof:** the Dockerfile test checks the default and that the resolver handles `containing-`; CI runs it (this slice is the first landed through a pull request and GitHub CI).
+
 ### OpenAI holds every variant to its fields
 
 The live-provider run caught OpenAI answering the sum type `Tone` with three fields for `Harsh`, which has one. A variant's fields travel as a tuple, which OpenAI's strict mode cannot say, so every reply type holding a sum type was sent without strict mode: the model was shown the shape, not held to it, and the first live run had passed by luck.
