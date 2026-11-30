@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### Typed prompts that answer a list, a number or a choice reach OpenAI and Anthropic
+
+Found while designing typed prompt streams. OpenAI's strict JSON schema and Anthropic's tool input both require an object at the top level, but Corvid sent a prompt's reply schema as it was, so a prompt answering `Int`, `List<T>`, an option or a sum type was refused by both providers; only records worked. The tests used mock providers, which accept any schema. These adapters, and the OpenAI-compatible one that shares OpenAI's request, now ask for `{"value": ...}` when the schema is not an object and take the answer back out before anything reads it, so traces, replay and decoding are unchanged. A record's schema is sent as it is. Gemini and Ollama accept any root and are unchanged; local models keep the raw schema, which their constraint holds directly.
+
+**Proof:** `a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out` in the OpenAI and Anthropic integration tests checks the schema sent and the list returned; `object_root` unit tests cover lists, numbers, options and choices at the root.
+
 ### Language models imported by imported modules
 
 A filed item, done. An imported module may now import its own GGUF model and route its prompts to it; this was refused (`E0339`).
