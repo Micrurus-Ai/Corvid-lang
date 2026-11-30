@@ -13,7 +13,15 @@
 //! `anyOf` (Corvid's variants never overlap), a `const` becomes a
 //! one-value `enum`, and keywords Corvid checks when it decodes the answer
 //! (a 64-bit range, a decimal's pattern, a list's length) are left out.
-//! Where it does not survive (a tuple's `prefixItems`, a map's value
+//!
+//! A tuple, which strict mode cannot say, is asked for as an object with a
+//! required `item_0`, `item_1`, ... per position, so strict mode holds its
+//! length and each position's type; [`answer_from_openai`] turns each back
+//! into an array before anything else reads the answer. A sum type's
+//! variant carries its fields as such a tuple, so this holds every variant
+//! to its fields (live check, 2026-12-01: a non-strict model gave `Harsh`,
+//! one field, three). A variant with no fields leaves its always-empty
+//! `fields` out. Where the meaning still does not survive (a map's value
 //! schema), the schema is sent as it is with `strict: false`: the model
 //! is shown the shape without being held to it. Either way Corvid decodes
 //! the answer against the declared type, so the guarantee a program reads
@@ -44,9 +52,35 @@ const CHECKED_ON_DECODE: &[&str] = &[
     "exclusiveMaximum", "multipleOf", "minItems", "maxItems",
 ];
 
+/// The key a tuple's position `index` is asked for under.
+fn position(index: usize) -> String {
+    format!("item_{index}")
+}
+
+/// Whether `schema` is an array that can only be empty, as a variant with
+/// no fields carries.
+fn always_empty(schema: &Value) -> bool {
+    schema.get("type") == Some(&json!("array"))
+        && schema.get("maxItems") == Some(&json!(0))
+        && schema.get("items").is_none()
+        && schema.get("prefixItems").is_none()
+}
+
 /// `schema` in strict mode's subset, or `None` when it cannot be said there.
 fn strict(schema: &Value) -> Option<Value> {
     let object = schema.as_object()?;
+    // A tuple: an object with a required key per position.
+    if let Some(items) = object.get("prefixItems").and_then(Value::as_array) {
+        if items.is_empty() {
+            return None;
+        }
+        let mut properties = Map::new();
+        for (index, item) in items.iter().enumerate() {
+            properties.insert(position(index), strict(item)?);
+        }
+        let required: Vec<Value> = properties.keys().cloned().map(Value::String).collect();
+        return Some(json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false }));
+    }
     let mut out = Map::new();
     for (key, value) in object {
         match key.as_str() {
@@ -75,6 +109,11 @@ fn strict(schema: &Value) -> Option<Value> {
                     .unwrap_or_default();
                 let mut properties = Map::new();
                 for (name, property) in value.as_object()? {
+                    // An optional array that can only be empty says nothing
+                    // a closed object without it does not.
+                    if always_empty(property) && !required.contains(&name.as_str()) {
+                        continue;
+                    }
                     let property = strict(property)?;
                     let property = if required.contains(&name.as_str()) { property } else { may_be_null(property) };
                     properties.insert(name.clone(), property);
@@ -102,6 +141,81 @@ fn strict(schema: &Value) -> Option<Value> {
         return None;
     }
     Some(Value::Object(out))
+}
+
+/// The answer to `schema`, a prompt's reply schema, within what OpenAI (or
+/// a provider speaking its API) answered: each tuple asked for as an
+/// object turned back into an array, then the root's wrapper taken off.
+/// Traces, replay and decoding read the same value any other provider
+/// answers.
+pub(crate) fn answer_from_openai(schema: &Value, answered: Value) -> Result<Value, String> {
+    let restored = restore_tuples(&super::object_root::object_rooted(schema), answered);
+    super::object_root::answer_within(schema, restored)
+}
+
+/// `answer` with each tuple position `schema` describes, if answered as an
+/// object of `item_N` keys, turned back into an array. Anything else is
+/// left as it is, so an answer to a schema sent without strict mode passes
+/// through unchanged.
+fn restore_tuples(schema: &Value, answer: Value) -> Value {
+    if let Some(items) = schema.get("prefixItems").and_then(Value::as_array) {
+        return match answer {
+            Value::Object(mut object) if (0..items.len()).all(|index| object.contains_key(&position(index))) && object.len() == items.len() => {
+                Value::Array(
+                    items.iter().enumerate().map(|(index, item)| restore_tuples(item, object.remove(&position(index)).unwrap_or(Value::Null))).collect(),
+                )
+            }
+            Value::Array(values) => Value::Array(values.into_iter().zip(items.iter().chain(std::iter::repeat(&Value::Null))).map(|(value, item)| restore_tuples(item, value)).collect()),
+            other => other,
+        };
+    }
+    if let Some(choices) = schema.get("anyOf").or_else(|| schema.get("oneOf")).and_then(Value::as_array) {
+        return match choices.iter().find(|choice| fits(choice, &answer)) {
+            Some(choice) => restore_tuples(choice, answer),
+            None => answer,
+        };
+    }
+    match answer {
+        Value::Object(object) => match schema.get("properties").and_then(Value::as_object) {
+            Some(properties) => Value::Object(
+                object.into_iter().map(|(key, value)| {
+                    let value = match properties.get(&key) {
+                        Some(property) => restore_tuples(property, value),
+                        None => value,
+                    };
+                    (key, value)
+                }).collect(),
+            ),
+            None => Value::Object(object),
+        },
+        Value::Array(values) => match schema.get("items") {
+            Some(item) => Value::Array(values.into_iter().map(|value| restore_tuples(item, value)).collect()),
+            None => Value::Array(values),
+        },
+        other => other,
+    }
+}
+
+/// Whether `answer` is the one of a choice's shapes that `choice` is: its
+/// kind of JSON value, and each fixed property (a variant's name) as
+/// answered.
+fn fits(choice: &Value, answer: &Value) -> bool {
+    let kind_fits = match choice.get("type").and_then(Value::as_str) {
+        Some("object") => answer.is_object(),
+        Some("array") => answer.is_array(),
+        Some("null") => answer.is_null(),
+        Some("string") => answer.is_string(),
+        Some("boolean") => answer.is_boolean(),
+        Some("integer") | Some("number") => answer.is_number(),
+        _ => true,
+    };
+    let fixed_fit = choice.get("properties").and_then(Value::as_object).is_none_or(|properties| {
+        properties.iter().all(|(name, property)| match (property.get("const"), answer.get(name)) {
+            (Some(fixed), Some(given)) if !given.is_null() => fixed == given,
+            _ => true,
+        })
+    });
+    kind_fits && fixed_fit
 }
 
 /// `schema`, or `null`.
@@ -181,9 +295,9 @@ mod tests {
         assert_eq!(ok["required"], json!(["ok", "tag"]));
     }
 
-    /// The schemas Corvid's own builders write: a record of every common
-    /// field kind and a `Result` are held strictly; a sum type with a
-    /// payload, whose fields are a tuple, is not.
+    /// The schemas Corvid's own builders write, a record of every common
+    /// field kind, a `Result` and a sum type with a payload, are held
+    /// strictly.
     #[test]
     fn the_schemas_corvid_writes_are_held_strictly_where_they_can_be() {
         use corvid_public_json::schema;
@@ -201,14 +315,50 @@ mod tests {
             schema::variant("Tone", "Warm", vec![]),
             schema::variant("Tone", "Harsh", vec![json!({"type": "string"})]),
         ]));
-        assert!(!for_openai(&sum).strict);
+        let sent = for_openai(&sum);
+        assert!(sent.strict, "a sum type is held strictly now: {}", sent.schema);
+    }
+
+    /// A variant's fields, a tuple, are asked for as an object strict mode
+    /// holds, and the answer is turned back into the array Corvid reads.
+    #[test]
+    fn a_variants_fields_are_held_strictly_and_read_back_as_an_array() {
+        use corvid_public_json::schema;
+        let sum = schema::sum(vec![
+            schema::variant("Tone", "Warm", vec![]),
+            schema::variant("Tone", "Harsh", vec![json!({"type": "string"})]),
+        ]);
+        let sent = for_openai(&super::super::object_root::object_rooted(&sum));
+        assert!(sent.strict, "{}", sent.schema);
+        let harsh = &sent.schema["properties"]["value"]["anyOf"][1];
+        assert_eq!(harsh["properties"]["fields"]["required"], json!(["item_0"]));
+        assert_eq!(harsh["properties"]["fields"]["additionalProperties"], json!(false));
+        let warm = &sent.schema["properties"]["value"]["anyOf"][0];
+        assert!(warm["properties"].get("fields").is_none(), "a variant with no fields asks for none: {warm}");
+
+        let answered = json!({"value": {"tag": "variant", "type": "Tone", "variant": "Harsh", "fields": {"item_0": "late"}}});
+        assert_eq!(answer_from_openai(&sum, answered).unwrap(), json!({"tag": "variant", "type": "Tone", "variant": "Harsh", "fields": ["late"]}));
+        let warm = json!({"value": {"tag": "variant", "type": "Tone", "variant": "Warm"}});
+        assert_eq!(answer_from_openai(&sum, warm).unwrap(), json!({"tag": "variant", "type": "Tone", "variant": "Warm"}));
+        // An answer to a schema sent without strict mode passes through.
+        let plain = json!({"value": {"tag": "variant", "type": "Tone", "variant": "Harsh", "fields": ["late"]}});
+        assert_eq!(answer_from_openai(&sum, plain).unwrap()["fields"], json!(["late"]));
+    }
+
+    /// A pair-map's `[key, value]` pairs are tuples too.
+    #[test]
+    fn a_pair_maps_pairs_are_held_strictly_and_read_back() {
+        let pairs = json!({"type": "array", "items": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "string"}], "minItems": 2, "maxItems": 2}});
+        let sent = for_openai(&super::super::object_root::object_rooted(&pairs));
+        assert!(sent.strict, "{}", sent.schema);
+        let answered = json!({"value": [{"item_0": 1, "item_1": "one"}, {"item_0": 2, "item_1": "two"}]});
+        assert_eq!(answer_from_openai(&pairs, answered).unwrap(), json!([[1, "one"], [2, "two"]]));
     }
 
     /// A shape strict mode cannot say is sent as it is, not strictly.
     #[test]
-    fn a_tuple_or_a_map_is_sent_without_strict_mode() {
+    fn a_map_is_sent_without_strict_mode() {
         for value in [
-            json!({"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer"}], "minItems": 2, "maxItems": 2}),
             json!({"type": "object", "additionalProperties": {"type": "integer"}}),
             json!({"not": {}}),
         ] {

@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### OpenAI holds every variant to its fields
+
+The live-provider run caught OpenAI answering the sum type `Tone` with three fields for `Harsh`, which has one. A variant's fields travel as a tuple, which OpenAI's strict mode cannot say, so every reply type holding a sum type was sent without strict mode: the model was shown the shape, not held to it, and the first live run had passed by luck.
+
+For OpenAI and providers speaking its API, a tuple is now asked for as an object with a required `item_0`, `item_1`, ... per position, which strict mode holds, length and types included; a variant with no fields leaves out its always-empty `fields`. `answer_from_openai` turns each back into an array, following the variant the answer names, before traces, replay or decoding read it, so nothing else changes. Pair-maps' `[key, value]` pairs are held the same way. Replies in the old array form still pass through.
+
+**Proof:** unit tests in `openai_strict.rs` (a sum type and a pair-map are sent strictly and read back), the CLI's fake-provider test now sees the strict schema, and the live run on main checks it against the real OpenAI.
+
 ### The media models are checked against the real OpenAI
 
 The embedding, transcription, speech and image models were tested only against a fake server, which proves Corvid matches what we believe the API is, not that the API agrees. `live_providers.rs` now also calls OpenAI's real media models through declared models on every live run: an embedding of the declared length, MP3 speech, a transcript of that same speech that keeps its words, and a PNG at `quality: low`, about two cents a run. OpenAI draws with `gpt-image-1` only for a verified organization, so an unverified account skips the image check with a notice saying why, rather than failing every run.

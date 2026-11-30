@@ -131,7 +131,7 @@ impl LlmAdapter for OpenAiAdapter {
             }
             let mut response = extract_response(&parsed, req.output_schema.is_some())?;
             if let Some(schema) = &req.output_schema {
-                response.value = super::object_root::answer_within(schema, response.value)
+                response.value = super::openai_strict::answer_from_openai(schema, response.value)
                     .map_err(|message| RuntimeError::AdapterFailed { adapter: "openai".into(), message })?;
             }
             Ok(response)
