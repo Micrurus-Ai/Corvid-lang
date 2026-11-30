@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`nearest` on SQLite now ranks inside SQLite and reads only the best `take` rows, so a large table no longer has to fit in memory.
+
 For a typed stream page, pass the row function by name in `ui.stream("GET /review/events", review_row)`. A record renderer can also render saved findings. A choice renderer uses ordinary `match` arms. The route declaration determines which function fits. [Browser views](docs/book/19-browser-views.md#displaying-typed-stream-rows)
 
 

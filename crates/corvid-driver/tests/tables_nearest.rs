@@ -238,3 +238,30 @@ fn approximate_search_needs_an_embedding_column_on_postgres() {
     let text = on("postgres", "    text: String searched approximately");
     assert!(text.iter().any(|e| e.starts_with("[E0257]") && e.contains("is for an embedding column")), "{text:#?}");
 }
+
+/// The database ranks on SQLite too, reading only the best rows, so the
+/// model check moves into the ranking: a search whose model is not the one
+/// the stored vectors came from is refused by name, on both engines, even
+/// though it reads no row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_search_with_another_model_is_refused_without_reading_a_row() {
+    for database in TestDatabase::every_engine().await {
+        let source = program(&database.settings());
+        database.create_tables(&source).await;
+        let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+        let server = embeddings_server().await;
+        run_ir_with_runtime(&ir, Some("remember"), vec![Value::String("north".into()), Value::String("maps".into()), Value::String("north".into())], &runtime_with(&server, None))
+            .await
+            .expect("stores");
+        // The same declared name, pointed at another provider model.
+        let other = corvid_runtime::Runtime::builder().build();
+        let embedder = corvid_runtime::rag::OpenAiEmbedder::new("sk-test", "text-embedding-3-large").with_base_url(server.uri());
+        other.set_embedder("text_small", "openai", "text-embedding-3-large", 2, Arc::new(embedder));
+        let error = run_ir_with_runtime(&ir, Some("closest"), vec![Value::String("north".into())], &other)
+            .await
+            .expect_err("another model's vectors are not comparable")
+            .to_string();
+        assert!(error.contains("another model"), "on {}: {error}", database.label());
+        database.finish().await;
+    }
+}

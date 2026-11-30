@@ -1,5 +1,19 @@
 # Corvid dev log
 
+### SQLite ranks `nearest` itself, so a search reads only the best rows
+
+On SQLite, `nearest` read every candidate row into the interpreter and ranked it there. Now `corvid_cosine`, a deterministic SQL function registered on every SQLite connection beside Corvid's collations, scores each stored vector. The query orders by it with the key, `take` as a `LIMIT`, and SQLite keeps only the best rows while it sorts. Both engines now read at most `take` rows.
+
+**Decided:**
+- **The model check moves into the ranking.** Reading every row used to check each vector's model. Now the query carries its model's identity in Corvid's stored form, and `corvid_cosine` refuses any stored vector whose identity differs, so a search is stopped by name even over rows it never returns.
+- **One formula.** The function calls `cosine_similarity`, the one the interpreter scores with, so SQLite orders rows exactly as the scores Corvid shows.
+- **`NearestOrder`** carries the column, the vector and the identity; PostgreSQL ignores the identity, its column holding the model.
+
+**Proof:**
+- `nearest_is_ranked_by_the_database_with_the_take_in_the_query` checks both engines' SQL and the identity-carrying parameter.
+- `a_search_with_another_model_is_refused_without_reading_a_row`, on both engines.
+- The ranking, tie, replay and chunk-table tests pass unchanged.
+
 ### Typed stream rows
 
 The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](docs/proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
