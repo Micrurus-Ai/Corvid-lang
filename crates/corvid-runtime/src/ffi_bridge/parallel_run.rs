@@ -217,4 +217,91 @@ mod tests {
         assert!(run.arms[1].is_none());
         assert!(!run.cancelled, "a failed group is not a cancelled one");
     }
+
+    /// How native code ends an arm: a held cancellation, then a failure,
+    /// then its value.
+    fn native_outcome(ended: &ArmEnded<i64>) -> ArmOutcome {
+        if ended.cancelled {
+            ArmOutcome::Cancelled
+        } else if ended.value < 0 || ended.outage.is_some() {
+            ArmOutcome::Errored
+        } else {
+            ArmOutcome::Completed
+        }
+    }
+
+    /// An arm that calls a tool, a millisecond at a time, as a compiled loop
+    /// over a tool call does: it asks the gate before each call, and when
+    /// told to stop it returns at once, as compiled code's early return
+    /// does. It records whether a `try` could have taken what it holds.
+    fn calls_tools(handle: &tokio::runtime::Handle, first_reversible: bool, try_saw: Rc<std::cell::Cell<Option<bool>>>) -> Box<dyn FnOnce() -> i64> {
+        let handle = handle.clone();
+        Box::new(move || {
+            for call in 0..1000 {
+                let reversible = call > 0 || first_reversible;
+                if !super::super::before_tool_call("tick", reversible) {
+                    try_saw.set(Some(super::super::outage::corvid_outage_pending_for(0) == 1));
+                    assert_eq!(super::super::outage::corvid_outage_pending(), 1, "the arm unwinds");
+                    return 0;
+                }
+                wait(&handle, async { tokio::time::sleep(Duration::from_millis(1)).await });
+            }
+            1
+        })
+    }
+
+    fn fails_after(handle: &tokio::runtime::Handle, ms: u64) -> Box<dyn FnOnce() -> i64> {
+        let handle = handle.clone();
+        Box::new(move || {
+            wait(&handle, async move { tokio::time::sleep(Duration::from_millis(ms)).await });
+            -1
+        })
+    }
+
+    /// A sibling's failure stops a reversible arm at its next tool call: it
+    /// unwinds holding a cancellation that no `try` takes, its outcome is
+    /// cancelled, and it never reached its thousandth call.
+    #[test]
+    fn a_failure_stops_a_reversible_arm_at_its_next_tool_call() {
+        let _serial = super::super::outage::tests_serial();
+        let rt = tokio();
+        let handle = rt.handle().clone();
+        let runtime = Arc::new(Runtime::builder().build());
+        let try_saw = Rc::new(std::cell::Cell::new(None));
+        let run = run_group(
+            &handle,
+            &runtime,
+            GroupForm::Block,
+            None,
+            &[plan("a"), plan("b")],
+            vec![fails_after(&handle, 20), calls_tools(&handle, true, try_saw.clone())],
+            native_outcome,
+        );
+        assert_eq!(run.outcomes, [ArmOutcome::Errored, ArmOutcome::Cancelled]);
+        assert_eq!(run.arms[1].as_ref().map(|arm| arm.value), Some(0), "the arm stopped before its last call");
+        assert_eq!(try_saw.get(), Some(false), "a `try` inside the arm does not take a cancellation");
+        assert_eq!(super::super::outage::corvid_outage_pending(), 0, "the cancellation stays with the arm");
+    }
+
+    /// An arm whose first call is non-reversible is past the boundary, so the
+    /// sibling's failure never stops it: it makes every call and completes.
+    #[test]
+    fn an_arm_past_a_non_reversible_call_runs_to_completion() {
+        let _serial = super::super::outage::tests_serial();
+        let rt = tokio();
+        let handle = rt.handle().clone();
+        let runtime = Arc::new(Runtime::builder().build());
+        let try_saw = Rc::new(std::cell::Cell::new(None));
+        let run = run_group(
+            &handle,
+            &runtime,
+            GroupForm::Block,
+            None,
+            &[plan("a"), plan("b")],
+            vec![fails_after(&handle, 20), calls_tools(&handle, false, try_saw.clone())],
+            native_outcome,
+        );
+        assert_eq!(run.outcomes, [ArmOutcome::Errored, ArmOutcome::Completed]);
+        assert_eq!(try_saw.get(), None, "it was never stopped");
+    }
 }

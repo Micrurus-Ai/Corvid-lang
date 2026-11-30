@@ -10,6 +10,17 @@
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub use super::arm_scheduler::wait;
 
+/// Whether a tool call may go ahead; see `arm_scheduler::before_tool_call`.
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
+pub use super::arm_scheduler::before_tool_call;
+
+/// Whether a tool call may go ahead. Where there is no arm scheduler there
+/// are no arms, so every call may.
+#[cfg(any(all(windows, target_arch = "aarch64"), target_family = "wasm"))]
+pub fn before_tool_call(_tool: &str, _reversible: bool) -> bool {
+    true
+}
+
 /// Waits for `future` by blocking on `handle`. Where the arm scheduler has
 /// no stack-switching backend (Windows on Arm, WebAssembly), native code is
 /// refused by name, so nothing here runs arms and blocking is the whole of

@@ -23,6 +23,10 @@ static PENDING: Mutex<Option<Held>> = Mutex::new(None);
 struct Held {
     message: String,
     deadline: Option<usize>,
+    /// A parallel arm stopped because its group was cancelled. It unwinds
+    /// like an outage, but no `try` takes it, since a cancellation is not
+    /// an outage on the interpreter either.
+    cancelled: bool,
 }
 
 fn pending() -> std::sync::MutexGuard<'static, Option<Held>> {
@@ -51,7 +55,7 @@ fn fail_held(message: String, outage: bool, deadline: Option<usize>) {
     if outage && CATCHING.load(Ordering::Relaxed) {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline });
+            *slot = Some(Held { message, deadline, cancelled: false });
         }
         return;
     }
@@ -79,9 +83,26 @@ impl ArmSlots {
     }
 
     /// The message of the outage the arm ended with, if it ended unwinding
-    /// one.
+    /// one. A cancellation is not one.
     pub(crate) fn outage(&self) -> Option<&str> {
-        self.held.as_ref().map(|held| held.message.as_str())
+        self.held.as_ref().filter(|held| !held.cancelled).map(|held| held.message.as_str())
+    }
+
+    /// Whether the arm ended unwinding a cancellation: its group stopped it.
+    pub(crate) fn cancelled(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.cancelled)
+    }
+}
+
+/// Stops the parallel arm running now: holds a cancellation in its slot, so
+/// compiled code unwinds to the arm's top by its ordinary early returns, as
+/// it does for an outage, releasing what each frame owns. Only an arm's
+/// gate calls this, and an arm always unwinds, so it holds whether or not
+/// the program can catch outages.
+pub(crate) fn hold_cancellation(message: String) {
+    let mut slot = pending();
+    if slot.is_none() {
+        *slot = Some(Held { message, deadline: None, cancelled: true });
     }
 }
 
@@ -111,7 +132,11 @@ pub extern "C" fn corvid_outage_pending() -> i64 {
 /// try's timeout cancels everything inside it, so no inner `try` sees it.
 #[no_mangle]
 pub extern "C" fn corvid_outage_pending_for(depth: i64) -> i64 {
-    i64::from(pending().as_ref().is_some_and(|held| held.deadline.is_none_or(|owner| owner as i64 >= depth)))
+    i64::from(
+        pending()
+            .as_ref()
+            .is_some_and(|held| !held.cancelled && held.deadline.is_none_or(|owner| owner as i64 >= depth)),
+    )
 }
 
 /// A `try` took the outage: forget it.

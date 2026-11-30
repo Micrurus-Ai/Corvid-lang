@@ -189,10 +189,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .map_err(|e| CodegenError::cranelift(format!("declare json_decode_typed: {e}"), Span::new(0, 0)))?;
     // corvid_runtime_call(name, args, arg_count, plan, plan_len, typeinfos, payload) -> tag
     // corvid_runtime_call(name, args, count, plan, plan_len, typeinfos,
-    // payload, revealed) -> tag; `revealed` is null unless the tool takes
-    // a secret (native dispatch N3c).
+    // payload, revealed, reversible) -> tag; `revealed` is null unless the
+    // tool takes a secret (native dispatch N3c); `reversible` is 1 when the
+    // tool's effects can all be undone, for a parallel arm's gate (NP-3b).
     let mut runtime_call_sig = module.make_signature();
-    for _ in 0..8 {
+    for _ in 0..9 {
         runtime_call_sig.params.push(AbiParam::new(I64));
     }
     runtime_call_sig.returns.push(AbiParam::new(I64));

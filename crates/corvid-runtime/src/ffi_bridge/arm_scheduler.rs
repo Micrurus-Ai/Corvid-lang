@@ -75,6 +75,21 @@ pub fn current_gate() -> Option<Arc<ArmGate>> {
     CURRENT_GATE.with(|gate| gate.borrow().clone())
 }
 
+/// Asked before every tool call native code makes, with whether the tool is
+/// reversible. Outside an arm it always says go on. On an arm it asks the
+/// arm's gate: an arm its group cancelled stops here, before the effect,
+/// unless it is past a non-reversible step. A stopped arm gets a
+/// cancellation held in its own slot, and the caller returns zero bits, so
+/// the arm unwinds to its top by ordinary early returns.
+pub fn before_tool_call(tool: &str, reversible: bool) -> bool {
+    let Some(gate) = current_gate() else { return true };
+    if gate.before_dispatch(reversible).is_ok() {
+        return true;
+    }
+    super::outage::hold_cancellation(format!("corvid: `{tool}` was not called: a parallel arm beside this one failed"));
+    false
+}
+
 /// Waits for `future`: on an arm, by suspending the arm until the scheduler
 /// has the answer, and anywhere else by blocking on `handle`. Every wait in
 /// native code goes through here, so that an arm that waits always lets the
@@ -139,6 +154,9 @@ pub struct ArmEnded<R> {
     /// Its model calls' tokens and cost, which its group charges to the
     /// code that started it, at the join.
     pub spend: Spend,
+    /// Whether the arm returned unwinding a cancellation: its gate stopped
+    /// it before a tool call because a sibling failed.
+    pub cancelled: bool,
 }
 
 /// What belongs to one arm while it runs, held here while it does not.
@@ -238,7 +256,8 @@ pub fn run_arms<R: 'static>(
                 let done = arms[index].take().expect("an ended arm exists");
                 let context = done.context.as_ref().expect("an ended arm holds its context");
                 let outage = context.slots.outage().map(str::to_string);
-                let result = ArmEnded { value, outage, spend: context.observations.spend() };
+                let result =
+                    ArmEnded { value, outage, spend: context.observations.spend(), cancelled: context.slots.cancelled() };
                 if !settle(index, &result) {
                     *may_start = false;
                 }

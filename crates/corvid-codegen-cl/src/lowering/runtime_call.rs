@@ -88,10 +88,14 @@ pub(super) fn lower_runtime_call(
     let payload_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
     let payload = builder.ins().stack_addr(I64, payload_slot, 0);
 
+    // Whether the tool's effects can all be undone: a parallel arm's gate
+    // stops a cancelled arm before a reversible call, never past a
+    // non-reversible one (native parallel arms NP-3b).
+    let reversible = builder.ins().iconst(I64, i64::from(tool.effect_reversible));
     let call_ref = module.declare_func_in_func(runtime.runtime_call, builder.func);
     builder
         .ins()
-        .call(call_ref, &[name, args_ptr, arg_count, plan, plan_len, table, payload, revealed_ptr]);
+        .call(call_ref, &[name, args_ptr, arg_count, plan, plan_len, table, payload, revealed_ptr, reversible]);
 
     for text in encoded.into_iter().chain(revealed) {
         emit_release(builder, module, runtime, text);

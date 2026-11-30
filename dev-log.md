@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Native parallel arms, NP-3b: every native tool call asks the arm's gate
+
+Every tool call native code makes goes through `corvid_runtime_call`, linked `#[tool]` implementations included. That call now takes one more argument, whether the tool's effects can all be undone, which the code generator passes from `IrTool::effect_reversible`. Before dispatching, it asks `before_tool_call`:
+- Outside an arm, the call goes ahead.
+- On an arm, the arm's gate decides, with the interpreter's rule: an arm whose group a failure cancelled stops before the effect, unless it is past a non-reversible step.
+
+**A stopped arm unwinds, it does not exit.** It holds a cancellation in its own slot and returns zero bits, so compiled code backs out by the same early returns TE-3 uses for an outage, releasing what each frame owns. A cancellation is not an outage:
+- `corvid_outage_pending` reports it, so callers keep unwinding;
+- `corvid_outage_pending_for` does not, so no `try` takes it, as `ParallelArmCancelled` is not an outage on the interpreter.
+
+The group reads it as `ArmEnded::cancelled`.
+
+**Proof:**
+- `a_failure_stops_a_reversible_arm_at_its_next_tool_call`: the arm stops before its last call, a `try` would not have taken it, and the slot is clean after the group.
+- `an_arm_past_a_non_reversible_call_runs_to_completion`.
+
+**Next:** NP-3c lowers `parallel:` arms as closures. It turns holding on in programs with arms, and gives the code arms reach the post-call test.
 ### `with provider_cache` (AI breadth B6b)
 
 A prompt declares that the provider may keep its fixed text in its prompt cache. The fixed text is the prompt's `system:` messages, or, for a prompt with one template, the text before its first placeholder: what is the same on every call. The VM computes that point once (`cache_point_for`) and sends it on the request (`CachePoint`); the Anthropic adapter, whose cache is opt-in, marks it with `cache_control`, splitting the user message there when it is a template prefix. OpenAI and Gemini 2.5 cache long prompts on their own, so their requests are unchanged; B6a already records what every provider read and wrote. A declaration with no fixed text, or on a prompt routed to a local model, is `E0248`, never a silent no-op.

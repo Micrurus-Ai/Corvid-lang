@@ -125,7 +125,9 @@ pub(crate) unsafe fn native_value_from_model_reply(
 /// strings; `plan`, `plan_len` and `typeinfos` as for
 /// [`corvid_json_decode_typed`]; `payload` a writable, aligned slot;
 /// `revealed` null, or `arg_count` live Corvid strings holding the
-/// revealed arguments of a tool that takes a secret.
+/// revealed arguments of a tool that takes a secret. `reversible` is 1 when
+/// every effect of the tool can be undone, which a parallel arm's gate
+/// needs (native parallel arms NP-3b).
 #[no_mangle]
 pub unsafe extern "C" fn corvid_runtime_call(
     name: CorvidString,
@@ -136,8 +138,15 @@ pub unsafe extern "C" fn corvid_runtime_call(
     typeinfos: *const *const c_void,
     payload: *mut i64,
     revealed: *const CorvidString,
+    reversible: i64,
 ) -> i64 {
     let name = unsafe { name.as_str() }.to_string();
+    // A parallel arm whose group was cancelled stops before this call's
+    // effect, as on the interpreter, and unwinds to its top.
+    if !crate::ffi_bridge::before_tool_call(&name, reversible != 0) {
+        unsafe { payload.write(0) };
+        return RESULT_TAG_OK;
+    }
     let parse = |texts: *const CorvidString| -> Vec<J> {
         (0..arg_count.max(0) as usize)
             .map(|index| {
