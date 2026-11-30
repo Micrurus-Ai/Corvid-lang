@@ -492,6 +492,7 @@ impl<'a> Lowerer<'a> {
                         voice: name_of("voice"),
                         draws: name_of("draws"),
                         size: name_of("size"),
+                        quality: name_of("quality"),
                         transcribes: m.fields.iter().any(|f| f.name.name == "transcribes" && matches!(f.value, corvid_ast::DimensionValue::Bool(true))),
                         price,
                         span: m.span,

@@ -478,6 +478,9 @@ pub struct IrModel {
     /// images in that format and size, through its provider.
     pub draws: Option<String>,
     pub size: Option<String>,
+    /// `quality: low`: the provider's quality setting, which sets what a
+    /// drawing costs, so it is declared, never the provider's default.
+    pub quality: Option<String>,
     /// The model's price, from `input_cost_per_million` and
     /// `output_cost_per_million` (model prices MP-1). The checker holds the
     /// two to both or neither.

@@ -1040,6 +1040,21 @@ impl<'a> Checker<'a> {
                             ));
                         }
                     }
+                    // A model that draws says at what quality: the provider's
+                    // setting decides what each drawing costs, so it is
+                    // declared, never left to the provider's default.
+                    if m.fields.iter().any(|f| f.name.name == "draws")
+                        && !m.fields.iter().any(|f| f.name.name == "quality" && matches!(f.value, corvid_ast::DimensionValue::Name(_)))
+                    {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::ModelFieldInvalid {
+                                model: m.name.name.clone(),
+                                field: "quality".into(),
+                                message: "a model that `draws:` names the provider's quality, such as `quality: low`: it sets what each drawing costs, so it is never left to the provider's default".into(),
+                            },
+                            m.span,
+                        ));
+                    }
                     // A model that speaks says in whose voice: the provider
                     // is never left to pick one.
                     if m.fields.iter().any(|f| f.name.name == "speaks") && !m.fields.iter().any(|f| f.name.name == "voice") {

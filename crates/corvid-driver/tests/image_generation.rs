@@ -14,7 +14,7 @@ use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const MODELS: &str = "effect image_call:\n    cost: $0.04\n\n\
-                      model painter:\n    provider: openai\n    name: \"gpt-image-1\"\n    draws: png\n    size: \"1024x1024\"\n    effects: image_call\n\n";
+                      model painter:\n    provider: openai\n    name: \"gpt-image-1\"\n    draws: png\n    size: \"1024x1024\"\n    quality: low\n    effects: image_call\n\n";
 
 const PROGRAM: &str = "agent picture(idea: String) -> Bytes:\n    return painter.draw(idea)\n";
 
@@ -29,7 +29,7 @@ async fn provider(image: &[u8]) -> MockServer {
     Mock::given(method("POST"))
         .and(path("/v1/images/generations"))
         .and(header("authorization", "Bearer sk-test"))
-        .and(body_partial_json(json!({ "model": "gpt-image-1", "size": "1024x1024", "n": 1, "output_format": "png" })))
+        .and(body_partial_json(json!({ "model": "gpt-image-1", "size": "1024x1024", "n": 1, "quality": "low", "output_format": "png" })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{ "b64_json": corvid_crypto::Bytes::new(image).to_base64() }] })))
         .mount(&server)
         .await;
@@ -43,7 +43,7 @@ fn runtime_for(server: &MockServer, traces: Option<&std::path::Path>) -> corvid_
     }
     let runtime = builder.build();
     let painter = corvid_runtime::OpenAiPainter::new("sk-test", "gpt-image-1").with_base_url(server.uri());
-    runtime.set_painter("painter", "openai", "gpt-image-1", "png", "1024x1024", Arc::new(painter));
+    runtime.set_painter("painter", "openai", "gpt-image-1", "png", "1024x1024", "low", Arc::new(painter));
     runtime
 }
 
@@ -111,6 +111,7 @@ fn an_image_model_names_its_format_and_size_and_a_prompt_is_trusted() {
         (MODELS.replace("draws: png", "draws: gif"), "it names the image format the model gives: png, jpeg, webp"),
         (MODELS.replace("    size: \"1024x1024\"\n", ""), "names its size as width by height"),
         (MODELS.replace("1024x1024", "large"), "names its size as width by height"),
+        (MODELS.replace("    quality: low\n", ""), "it sets what each drawing costs"),
         (format!("{MODELS}agent f(t: String) -> Int:\n    v = painter.embed(t)\n    return 1\n"), "it has `draw(prompt)`"),
         (
             format!("{}{PROGRAM}", MODELS.replace("    effects: image_call\n", "")),

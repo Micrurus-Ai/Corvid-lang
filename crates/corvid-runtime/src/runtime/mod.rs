@@ -679,6 +679,7 @@ mod tests {
             voice: None,
             draws: None,
             size: None,
+            quality: None,
             price: Some(crate::model_declarations::DeclaredPrice {
                 input_per_million: input,
                 output_per_million: output,
@@ -724,6 +725,7 @@ mod tests {
             voice: None,
             draws: None,
             size: None,
+            quality: None,
             price: None,
         };
         runtime.register_model_declaration(&declared);
@@ -738,6 +740,7 @@ mod tests {
             voice: None,
             draws: None,
             size: None,
+            quality: None,
             price: None,
         };
         runtime.register_model_declaration(&local);

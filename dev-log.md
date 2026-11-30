@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### An image model declares its quality
+
+Found while planning live checks for the media models: `draw` sent no quality, so OpenAI's default (`auto`) decided what each drawing cost, a hidden cost default the laws forbid. A model that `draws:` must now say `quality:`, which is sent to the provider and is part of the identity a replay matches. Leaving it out is an error naming why.
+
 ### Images from a prompt, the format and size declared (B3)
 
 A declared model that `draws: png` (or `jpeg`, `webp`) with a `size:` has `draw(prompt)`, which returns the provider's image as `Bytes`. Frontend agreed the design in review item 14.

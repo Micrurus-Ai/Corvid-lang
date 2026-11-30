@@ -33,6 +33,8 @@ pub struct ModelDeclaration {
     pub draws: Option<String>,
     #[serde(default)]
     pub size: Option<String>,
+    #[serde(default)]
+    pub quality: Option<String>,
     /// What a million tokens cost on it, in dollars.
     pub price: Option<DeclaredPrice>,
 }
@@ -84,6 +86,7 @@ impl ModelDeclaration {
             voice: model.voice.clone(),
             draws: model.draws.clone(),
             size: model.size.clone(),
+            quality: model.quality.clone(),
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
@@ -133,6 +136,7 @@ mod tests {
             voice: None,
             draws: None,
             size: None,
+            quality: None,
             price: Some(DeclaredPrice {
                 input_per_million: 0.15,
                 output_per_million: 0.6,

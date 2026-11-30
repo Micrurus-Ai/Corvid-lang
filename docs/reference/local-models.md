@@ -230,13 +230,14 @@ model painter:
     name: "gpt-image-1"
     draws: png
     size: "1024x1024"
+    quality: low
     effects: image_call
 
 agent picture(idea: String) -> Bytes:
     return painter.draw(idea)
 ```
 
-- **`draws:` names the format**, `png`, `jpeg` or `webp`, each one an `Upload<Image>` accepts. **`size:`** is required, as width by height; the provider never picks one.
+- **`draws:` names the format**, `png`, `jpeg` or `webp`, each one an `Upload<Image>` accepts. **`size:`** is required, as width by height, and so is **`quality:`**, the provider's quality setting (`low`, `medium` or `high` for `gpt-image-1`): it sets what each drawing costs, so the provider's default is never used silently.
 - **The answer is held to the format** before the program sees it: a provider answering JPEG for `draws: png`, or something that is not an image, fails the call by name. A provider that answers with a link instead of the image is refused too, so the program always holds the picture itself.
 - **A prompt instructs a model**, so text someone else wrote, such as a transcript's words, reaches `draw` only through `trusted(...)`, as it reaches any prompt.
 - **Same as every model call.** Traced as `painter.draw` with the prompt and the model's identity (its provider, id, size and format hashed), then the image with its media type and SHA-256; a replay gives back the recorded image without calling the provider; `@budget` charges each call the model's effects.
