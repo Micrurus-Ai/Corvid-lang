@@ -1,5 +1,17 @@
 # Corvid dev log
 
+### A prompt's result must be readable from JSON (`E0255`)
+
+A prompt returning `RegexMatch`, `TextChunk` or a `Segment` compiled, then failed when the model answered, because the decoder that reads an answer has no form for those types. The checker now refuses such a result by name, reading the JSON-form rule `T.from_json` follows (`json_wire_problem`), so the two never disagree. The checker reads the same parts as the interpreter: a stream's items, a partial record, and a result that is `Grounded` or `Tainted` as a whole.
+
+**Decided:** `Grounded` nested below the top, as in `List<Grounded<String>>`, is refused, matching what the interpreter can do; grounding values inside an answer is filed to widen. Considered: treating `Grounded` as its value at any depth, which would have let such a prompt compile and then fail at run time.
+
+**Found and filed:**
+- The interpreter cannot ground values inside an answer.
+- The provenance benchmark's chain programs do not compile, and its runner never compiles them.
+
+**Proof:** `prompt_results.rs` refuses five unreadable results, including nested `Grounded`, and allows nine readable ones, among them `Stream<Note>`, `Partial<Note>` and `Grounded<String>`. Every `.cor` file in the repository was checked for the new error; the only one it hits is the benchmark program, which already fails to parse.
+
 ### Cached prompt tokens at their own prices (AI breadth B6c)
 
 A cache write was priced as an ordinary prompt token. Anthropic charges 1.25 times the input price for one, so `@budget` under-counted a cached prompt's first call. A model's price now takes `cache_read_cost_per_million` and `cache_write_cost_per_million`, in a `model` block and in `corvid.toml`, beside MP-1's input and output prices. `Runtime::model_call_cost` now takes the call's `TokenUsage` and prices reads and writes at their own prices, through one formula, `CallPrices::cost`, that a declared price and a catalog price share.

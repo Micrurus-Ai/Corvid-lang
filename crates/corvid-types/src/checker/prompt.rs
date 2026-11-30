@@ -28,6 +28,7 @@ impl<'a> Checker<'a> {
                 context: format!("return type of function-calling prompt `{}`", p.name.name),
             }, p.return_ty.span()));
         }
+        self.check_prompt_answer_readable(p, &return_ty);
         // `with max_tokens N` bounds any prompt's answer; on a stream it is
         // also checked as the answer arrives.
         let has_stream_modifiers = p.stream.min_confidence.is_some()
@@ -540,6 +541,30 @@ impl<'a> Checker<'a> {
         }
     }
 
+
+    /// A model's answer is read as public JSON into the prompt's result, so
+    /// the result must be a type JSON can be read into: the same rule
+    /// `T.from_json` follows. A stream's items, a partial record, and a
+    /// result that is `Grounded` or `Tainted` as a whole are read as their
+    /// inner type, as the interpreter reads them. A `Grounded` nested deeper,
+    /// such as `List<Grounded<String>>`, is refused: the interpreter cannot
+    /// ground values inside an answer yet (filed on the roadmap). `Ranked`
+    /// is refused on its own by `E0252`.
+    fn check_prompt_answer_readable(&mut self, p: &PromptDecl, return_ty: &Type) {
+        let mut answer = return_ty;
+        while let Type::Stream(inner) | Type::Partial(inner) | Type::Grounded(inner) | Type::Tainted(inner) = answer {
+            answer = inner;
+        }
+        if answer.mentions(&|ty| matches!(ty, Type::Ranked(_))) {
+            return;
+        }
+        if let Some(reason) = self.json_wire_problem(answer, false) {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::PromptResultUnreadable { prompt: p.name.name.clone(), result: self.type_name(answer), reason },
+                p.return_ty.span(),
+            ));
+        }
+    }
 
     /// `with provider_cache` needs fixed text for the provider to cache:
     /// the prompt's system messages, or its template's text before the

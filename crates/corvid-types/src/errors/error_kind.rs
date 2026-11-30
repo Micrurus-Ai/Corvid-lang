@@ -206,6 +206,10 @@ pub enum TypeErrorKind {
     /// without `cache_write_cost_per_million` (AI breadth B6c).
     CacheWritePriceMissing { prompt: String, model: String },
 
+    /// A prompt whose result a model's answer cannot be read into: a type
+    /// with no JSON form to decode, such as `RegexMatch` or `TextChunk`.
+    PromptResultUnreadable { prompt: String, result: String, reason: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -814,6 +818,7 @@ impl TypeErrorKind {
             Self::RankedOutsideSearch { .. } => "E0252",
             Self::EmbeddingColumn { .. } => "E0253",
             Self::CacheWritePriceMissing { .. } => "E0254",
+            Self::PromptResultUnreadable { .. } => "E0255",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1071,6 +1076,9 @@ impl TypeErrorKind {
             }
             Self::EmbeddingModelInvalid { got, reason } => {
                 format!("`Embedding<{got}>` needs an embedding model: {reason}")
+            }
+            Self::PromptResultUnreadable { prompt, result, reason } => {
+                format!("the prompt `{prompt}` returns `{result}`, which a model's answer cannot be read into: {reason}")
             }
             Self::CacheWritePriceMissing { prompt, model } => format!(
                 "`with provider_cache` on the prompt `{prompt}` writes to `{model}`'s cache, and `{model}` is priced without `{}`: a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget",
@@ -1686,6 +1694,9 @@ impl TypeErrorKind {
             ),
             Self::EmbeddingModelInvalid { .. } => Some(
                 "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
+            ),
+            Self::PromptResultUnreadable { .. } => Some(
+                "return a record you declare with the fields the model should give, and build the value from it".into(),
             ),
             Self::CacheWritePriceMissing { model, .. } => Some(format!(
                 "add the provider's price for a million tokens written to its cache to the `{model}` model, as `{}: $0.30`",

@@ -106,6 +106,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0252` | `TypeErrorKind::RankedOutsideSearch` | `Ranked<T>` where a score would be claimed rather than measured: a prompt's result, a table column or a store field (embeddings E2). |
 | `E0253` | `TypeErrorKind::EmbeddingColumn` | An `Embedding<m>` where a table cannot store it: inside a JSON column, rather than as a column of its own (embeddings E2b). |
 | `E0254` | `TypeErrorKind::CacheWritePriceMissing` | `with provider_cache` on a prompt that can reach a model priced without `cache_write_cost_per_million` (AI breadth B6c). |
+| `E0255` | `TypeErrorKind::PromptResultUnreadable` | A prompt whose result a model's answer cannot be read into: a type with no JSON form to decode, such as `RegexMatch` or `TextChunk`. |
 
 ## E03xx: Names and imports
 

@@ -43,8 +43,7 @@ tool checkpoint_token(ticket_id: String) -> ResumeToken<Decision>
 agent weak_bot(ticket_id: String) -> Weak<Decision, {tool_call, llm}>:
     return cached(ticket_id)
 
-prompt cached(ticket_id: String) -> Weak<Decision, {tool_call, llm}>:
-    "cached {ticket_id}"
+tool cached(ticket_id: String) -> Weak<Decision, {tool_call, llm}>
 "#;
 
 fn find_prompt<'a>(abi: &'a corvid_abi::CorvidAbi, name: &str) -> &'a corvid_abi::AbiPrompt {
@@ -134,7 +133,7 @@ fn grounded_type_descriptor_has_inner_field() {
 #[test]
 fn weak_type_descriptor_has_effects_list() {
     let abi = emit_descriptor(NON_SCALAR_SRC);
-    let cached = find_prompt(&abi, "cached");
+    let cached = find_tool(&abi, "cached");
     match &cached.return_type {
         TypeDescription::Weak { weak } => {
             assert_eq!(
