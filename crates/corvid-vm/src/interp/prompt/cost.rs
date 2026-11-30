@@ -296,19 +296,13 @@ impl<'ir> Interpreter<'ir> {
 
         if let Some(param_idx) = prompt.cites_strictly_param {
             if let Some(ctx_value) = arg_values.get(param_idx) {
-                let ctx_ty = &prompt.params[param_idx].ty;
                 let response_text = self.citation_text(&value, result_ty, span)?;
-                // A cited collection of grounded values: the answer must
-                // reference at least one of them (provenance through
-                // collections P2).
-                let cited = if super::super::grounding::holds_grounded_below_top(ctx_ty) || !matches!(ctx_ty, Type::Grounded(_)) {
-                    let mut held = Vec::new();
-                    collect_grounded_texts(ctx_value, &mut held);
-                    held.iter().any(|text| corvid_runtime::citation::citation_verified(text, &response_text))
-                } else {
-                    let ctx_text = self.citation_text(ctx_value, ctx_ty, span)?;
-                    corvid_runtime::citation::citation_verified(&ctx_text, &response_text)
-                };
+                // One grounded value, or a collection of them (provenance
+                // through collections P2), is cited when the answer quotes
+                // text one of them holds.
+                let mut held = Vec::new();
+                collect_grounded_texts(ctx_value, &mut held);
+                let cited = held.iter().any(|text| corvid_runtime::citation::citation_verified(text, &response_text));
                 if !cited {
                     return Err(InterpError::new(
                         InterpErrorKind::Other(format!(
@@ -665,20 +659,79 @@ fn merge_held_provenance(value: &Value, chain: &mut crate::ProvenanceChain) -> b
     }
 }
 
-/// The text of every grounded value `value` holds, for checking a citation
-/// of a collection: a grounded string as itself, any other grounded value
-/// as its debug text.
+/// The texts an answer may quote to cite a grounded value `value` holds,
+/// alone or in a collection: each string a grounded value holds, at any
+/// depth, as a search result's row holds its passage and its source; a
+/// grounded value holding no string, such as a number, as its display
+/// text. Each is checked on its own, so an answer quoting a passage cites
+/// it, whatever the record's field names or punctuation.
 fn collect_grounded_texts(value: &Value, texts: &mut Vec<String>) {
     match value {
-        Value::Grounded(grounded) => match grounded.inner.get() {
-            Value::String(text) => texts.push(text.to_string()),
-            other => texts.push(format!("{other}")),
-        },
+        Value::Grounded(grounded) => {
+            let inner = grounded.inner.get();
+            let before = texts.len();
+            collect_strings(&inner, texts);
+            if texts.len() == before {
+                texts.push(format!("{inner}"));
+            }
+        }
         Value::List(list) => list.iter_cloned().iter().for_each(|item| collect_grounded_texts(item, texts)),
         Value::OptionSome(inner) | Value::ResultOk(inner) | Value::ResultErr(inner) => collect_grounded_texts(&inner.get(), texts),
         Value::Struct(record) => record.with_fields(|fields| fields.values().for_each(|field| collect_grounded_texts(field, texts))),
         Value::Enum(sum) => sum.fields_cloned().iter().for_each(|field| collect_grounded_texts(field, texts)),
         Value::Map(map) => map.values_cloned().iter().for_each(|item| collect_grounded_texts(item, texts)),
         _ => {}
+    }
+}
+
+/// Every string `value` holds, at any depth.
+fn collect_strings(value: &Value, texts: &mut Vec<String>) {
+    match value {
+        Value::String(text) => texts.push(text.to_string()),
+        Value::Grounded(grounded) => collect_strings(&grounded.inner.get(), texts),
+        Value::List(list) => list.iter_cloned().iter().for_each(|item| collect_strings(item, texts)),
+        Value::OptionSome(inner) | Value::ResultOk(inner) | Value::ResultErr(inner) => collect_strings(&inner.get(), texts),
+        Value::Struct(record) => record.with_fields(|fields| fields.values().for_each(|field| collect_strings(field, texts))),
+        Value::Enum(sum) => sum.fields_cloned().iter().for_each(|field| collect_strings(field, texts)),
+        Value::Map(map) => map.values_cloned().iter().for_each(|item| collect_strings(item, texts)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_grounded_texts;
+    use crate::value::{GroundedValue, ListValue, StructValue, Value};
+
+    fn grounded(value: Value) -> Value {
+        Value::Grounded(GroundedValue::new(value, crate::ProvenanceChain::with_retrieval("Chunk[\"a\"]", 1)))
+    }
+
+    /// A grounded record is cited by quoting the text it holds, so each of
+    /// its strings is a citable text of its own, not the record's debug or
+    /// JSON form, which no answer quotes.
+    #[test]
+    fn a_grounded_record_is_cited_by_the_text_it_holds() {
+        let row = Value::Struct(StructValue::new(
+            corvid_resolve::DefId(1),
+            "Chunk",
+            vec![("id".to_string(), Value::String("a".into())), ("text".to_string(), Value::String("the river runs north to the sea".into()))],
+        ));
+        let mut texts = Vec::new();
+        collect_grounded_texts(&Value::List(ListValue::new(vec![grounded(row.clone())])), &mut texts);
+        assert!(texts.contains(&"the river runs north to the sea".to_string()), "{texts:?}");
+        assert!(texts.iter().any(|text| corvid_runtime::citation::citation_verified(text, "It says the river runs north to the sea.")));
+
+        let mut alone = Vec::new();
+        collect_grounded_texts(&grounded(row), &mut alone);
+        assert_eq!(alone, texts, "one grounded value is cited as a collection's items are");
+
+        let mut number = Vec::new();
+        collect_grounded_texts(&grounded(Value::Int(42)), &mut number);
+        assert_eq!(number, vec!["42".to_string()], "a value holding no text is cited by its display");
+
+        let mut plain = Vec::new();
+        collect_grounded_texts(&Value::String("not retrieved".into()), &mut plain);
+        assert!(plain.is_empty(), "nothing ungrounded is citable");
     }
 }
