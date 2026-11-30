@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### Native parallel arms, NP-1: one set of rules for every tier
+
+The rules for arms that run at once lived inside the interpreter. Those are the check at each tool call, when a failure cancels the rest, and the records. Native code needs the same rules, and a second copy would drift. They are now `corvid_runtime::parallel_group`:
+- `ArmGate::before_dispatch` checks in order: replay stops a recorded-cancelled arm at its recorded call; live, a cancelled arm stops unless it is past a non-reversible step. It counts the call and marks a non-reversible one.
+- `ArmGroup` writes `parallel.scheduled`, each branch's start and end, and `parallel.outcomes`. It also turns cancellation on at the first real failure.
+
+The interpreter's four per-arm fields became one `arm_gate`. Nothing changed in behaviour. The proof is the existing parallel, fan-out and replay tests, plus the gate's own unit tests.
+
 ### A native build names the form it cannot compile; native parallel arms designed
 
 `corvid run` and `corvid build` explained five different forms as "program uses place assignment (`x.field = v` ...)":

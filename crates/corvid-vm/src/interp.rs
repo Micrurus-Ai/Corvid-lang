@@ -141,38 +141,13 @@ struct Interpreter<'ir> {
     cost_used: f64,
     stream_cost_budget: Option<f64>,
     stream_cost_used: f64,
-    /// Reversibility boundary tracking for `parallel` arms (slice
-    /// 52d-2). When this sub-interpreter is one arm of a `parallel:`
-    /// block, the flag is set the moment the arm dispatches an
-    /// irreversible tool (`effect_reversible == false`). The block's
-    /// scheduler reads it to enforce the cancellation×reversibility
-    /// rule: an arm that has crossed a non-reversible boundary is never
-    /// cancelled, even when a sibling fails fast. `None` outside a
-    /// `parallel` arm.
-    irreversible_crossed: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// The shared fail-fast cancellation flag of the enclosing
-    /// `parallel:` block (slice 52d-2). When a sibling arm errors, the
-    /// block's scheduler sets this; every OTHER arm checks it at each
-    /// tool dispatch and stops cooperatively — UNLESS it has already
-    /// crossed a non-reversible boundary (`irreversible_crossed`), in
-    /// which case it runs to completion (the rule). `None` outside a
-    /// `parallel` arm.
-    parallel_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// Per-arm tool-dispatch checkpoint counter (slice 52d-3). Shared
-    /// across the arm's sub-interpreters, it counts the tool dispatches
-    /// the arm actually PROCEEDS with. Live: the final value is the
-    /// arm's terminal dispatch count, recorded in `parallel.outcomes`.
-    /// Replay: compared against `replay_cancel_after` to reproduce a
-    /// recorded cancellation at exactly its recorded boundary. `None`
-    /// outside a `parallel` arm.
-    dispatch_count: Option<Arc<std::sync::atomic::AtomicUsize>>,
-    /// Deterministic replay cancellation boundary (slice 52d-3). When
-    /// this arm was RECORDED as cancelled after N dispatches, replay
-    /// sets `Some(N)`; the arm cancels at its (N+1)th tool dispatch,
-    /// reproducing the recorded cancellation instead of re-deriving it
-    /// from live timing. `None` for completed/errored arms and outside
-    /// replay.
-    replay_cancel_after: Option<usize>,
+    /// This arm's view of its `parallel:` block or fan-out, when this
+    /// interpreter runs one arm (slice 52d), shared with the sub-interpreters
+    /// of the agents the arm calls. Asked at every tool dispatch: it stops
+    /// an arm its group cancelled unless the arm is past a non-reversible
+    /// step, and on replay stops a recorded-cancelled arm at its recorded
+    /// call (`corvid_runtime::parallel_group`). `None` outside an arm.
+    arm_gate: Option<Arc<corvid_runtime::parallel_group::ArmGate>>,
     /// The open `atomic:` block's transaction (B09 P7a), shared with
     /// the agents it calls so their table operations join it. `None`
     /// outside an `atomic:` block.
@@ -224,10 +199,7 @@ impl<'ir> Interpreter<'ir> {
             cost_used: 0.0,
             stream_cost_budget: None,
             stream_cost_used: 0.0,
-            irreversible_crossed: None,
-            parallel_cancel: None,
-            dispatch_count: None,
-            replay_cancel_after: None,
+            arm_gate: None,
             table_transaction: None,
             written_keys: None,
         }
@@ -1281,7 +1253,7 @@ impl<'ir> Interpreter<'ir> {
                         parallel_arms::Arm { name: format!("{var_name}[{i}]"), expr: body, env }
                     })
                     .collect();
-                let outcomes = self.run_arms(parallel_arms::ArmGroup::FanOut { var: var_name }, arms, Some(at_most), expr.span).await?;
+                let outcomes = self.run_arms(corvid_runtime::parallel_group::GroupForm::FanOut { var: var_name }, arms, Some(at_most), expr.span).await?;
                 // The first real failure, in input order, is the fan-out's; a
                 // cancelled item is the scheduler's sentinel, never the result.
                 let mut values = Vec::with_capacity(outcomes.len());
@@ -1901,60 +1873,15 @@ impl<'ir> Interpreter<'ir> {
                 })?;
                 Self::check_refined_arguments(&tool.name, &tool.params, &arg_values, span)?;
 
-                // Replay reproduction of cancellation (slice 52d-3): a
-                // recorded-cancelled arm stops at exactly its recorded
-                // dispatch boundary, deterministically, instead of
-                // re-deriving cancellation from live timing. Checked
-                // BEFORE the live cooperative check so replay never
-                // depends on a concurrent sibling.
-                if let Some(limit) = self.replay_cancel_after {
-                    let n = self
-                        .dispatch_count
-                        .as_ref()
-                        .map_or(0, |c| c.load(std::sync::atomic::Ordering::SeqCst));
-                    if n >= limit {
-                        return Err(InterpError::new(
-                            InterpErrorKind::ParallelArmCancelled,
-                            span,
-                        ));
-                    }
-                }
-                // Cancellation×reversibility rule (slice 52d-2), checked
-                // at every tool-dispatch boundary. First: if this arm's
-                // `parallel` block asked to cancel (a sibling failed
-                // fast) AND this arm has NOT yet crossed a non-reversible
-                // boundary, stop cooperatively — BEFORE dispatching this
-                // next tool, so no further effect happens. An arm past a
-                // non-reversible boundary ignores cancellation and runs
-                // to completion.
-                let crossed = self
-                    .irreversible_crossed
-                    .as_ref()
-                    .is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst));
-                if !crossed {
-                    if let Some(cancel) = &self.parallel_cancel {
-                        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                            return Err(InterpError::new(
-                                InterpErrorKind::ParallelArmCancelled,
-                                span,
-                            ));
-                        }
-                    }
-                }
-                // This dispatch will proceed — count it (slice 52d-3).
-                // Live: the arm's terminal count is recorded. Replay:
-                // the running count is what the cap above compares to.
-                if let Some(counter) = &self.dispatch_count {
-                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                }
-                // Then: the moment this arm dispatches an irreversible
-                // tool it is past the boundary — mark it so the scheduler
-                // never cancels it. Set BEFORE dispatch (conservative):
-                // once the irreversible call is in flight, cancelling the
-                // arm cannot undo it.
-                if !tool.effect_reversible {
-                    if let Some(flag) = &self.irreversible_crossed {
-                        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                // An arm of a `parallel:` block or fan-out asks its gate
+                // before every tool call (slice 52d): replay stops a
+                // recorded-cancelled arm at its recorded call, and live, an
+                // arm its group cancelled stops before this next effect
+                // unless it is already past a non-reversible step, which
+                // then runs to completion.
+                if let Some(gate) = &self.arm_gate {
+                    if gate.before_dispatch(tool.effect_reversible).is_err() {
+                        return Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span));
                     }
                 }
 
@@ -2361,10 +2288,7 @@ impl<'ir> Interpreter<'ir> {
                 // that reaches an irreversible tool THROUGH an agent call
                 // is still marked as crossed, and a reversible arm still
                 // cancels cooperatively no matter how deep the call.
-                sub.irreversible_crossed = self.irreversible_crossed.clone();
-                sub.parallel_cancel = self.parallel_cancel.clone();
-                sub.dispatch_count = self.dispatch_count.clone();
-                sub.replay_cancel_after = self.replay_cancel_after;
+                sub.arm_gate = self.arm_gate.clone();
                 // An agent called inside an `atomic:` block writes inside it.
                 sub.table_transaction = self.table_transaction.clone();
                 // Propagate the step controller into sub-agent calls so
