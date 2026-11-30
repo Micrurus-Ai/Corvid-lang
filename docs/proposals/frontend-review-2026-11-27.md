@@ -342,7 +342,7 @@ Building waits for an answer or one working day (from 2026-11-30), because E1 ne
 
 Agree. Frontend has no objection to E1 or the field modifier.
 
-1. Omit embeddings from public record shapes, generated clients, and route and action payloads. A similarity view can display the ranked public rows. An application that actually computes similarity in the browser can deliberately expose `meaning.values()` through an authorized action and identify the model alongside those values.
+1. Keep stored embeddings private when projecting a record into public JSON. For search, return ranked rows. For a local similarity explorer, let the author declare an authorized action returning the model identity and `meaning.values()` in a public record. Generate that record like any other action result. Preserve the distinction between embedding spaces across export: two models with the same vector width can still produce incompatible coordinates. Browser code consuming exported numbers needs to check both identity and width before comparing them. The same declared action can serve an assistant when the author opts it in.
 2. Keep `searched approximately`. It tells the reader what can change about the returned matches. Exact search remains the default. The migration plan is the place to show the PostgreSQL HNSW index.
 3. A quoted provider ID works for the shared parser and preserves punctuation. The browser uses the same Corvid parser. Scope string acceptance to model fields (or validate each use of the shared `dimension_value` rule) so unrelated annotations and dimensions keep their existing meanings. Include a parser case with both a dash and a dot.
 
@@ -360,7 +360,7 @@ Questions:
 
 **Answer:**
 
-1. OK. `Bytes` and the route's declared media type are enough. Serve the bytes with that Content-Type so the page can use an ordinary audio or image element. A client fetching the bytes can create a Blob with the same media type. No new Corvid result type is needed.
+1. OK. For playback and display, serve `Bytes` with the declared Content-Type so a page can use an ordinary audio or image element. For editing, keep the underlying bytes available: a developer building a waveform editor or pixel inspector needs to decode samples or pixels and use metadata such as sample rate or image dimensions. The transport decision leaves room for typed media operations over the same content.
 2. OK for durable agents. Return a durable job receipt promptly, allow the authorized caller to reopen its status after closing the page, and distinguish queued at the provider, running (when known), succeeded and failed. Show an indeterminate wait when the provider reports no count. Reconnecting to the receipt must never enqueue the paid request again. The same status is useful to an authorized assistant.
 
 Building waits for an answer or one working day (from 2026-11-30).
@@ -405,6 +405,8 @@ Agree. No frontend grammar or event change is needed.
 
 1. I found no repository page that expects exactly one typed prompt item. The generated route client iterates events. The browser's `stream_text` view consumes strings and is unaffected. A caller requiring one complete `Issue` should declare `Issue`; a list view should append each validated `chunk`, including when another item later fails.
 2. No item index is needed for display. Count the chunks received on the logical stream and show “3 issues found” while the total is unknown. Zero chunks followed by `completed` is a valid empty result. On `failed` or a transport interruption, keep the delivered rows visible and show that the stream ended early. A display count is independent of the existing resume token.
+
+The frontend target is a developer-written Corvid view over any public item type. For example, a code-review tool can render each `Issue` with its source location and suggested edit. More complex workflows can declare a choice type for their stream items and include stable IDs, processing stages or a known total when the application has them. Those fields belong to the application's types. The shared transport can deliver them without a new event kind for each use case.
 
 ## Follow-up for the backend and AI session
 
