@@ -4,6 +4,16 @@
 
 ## Release queue
 
+### Active frontend work order
+
+The owner prioritized the following implementation order. A task waiting on an external dependency keeps its report while independent work proceeds. Run `python scripts/run_frontend_launch.py` to start or resume. Each entry has a separate branch and pull request.
+
+1. **Typed stream views.** Implement the checked Corvid renderer binding and browser lifecycle from [typed stream views](proposals/typed-stream-views.md). Verify a usable first row before completion, cancellation, retained rows after failure, and a diagnostic for an incompatible renderer.
+2. **Agent graph console.** Render the compiler's `corvid.agent_graph.v1` graph in the developer console, including nodes and their connections. Verify the graph from the flagship application through the console entry point.
+3. **Visible agent activity.** Implement the board activity acceptance criteria in the launch section below. Resume after protected activity history and revision-checked reversal are available. Verify authorized decisions, concurrent edits, and history after reload.
+4. **Live fan-out progress.** Implement the frontend side of [live fan-out progress](proposals/live-fan-out-progress.md), including reconnect and terminal outcomes. Verify live counts against a running authorized action. Record the backend dependency if the live protocol is unavailable.
+5. **Declared screen state.** Implement the first v0.3.0 foundation below. An authorized assistant can read the screen state explicitly exposed by the author. Test a custom screen, omission of private fields, refresh after a state change, and refusal after access is revoked.
+
 The [shared release plan](../ROADMAP.md#releases) sets scope and dates. The two interface tasks below gate the v0.2.0 launch. The completed browser implementation queue and the detailed engineering notes below remain the record of what has been built and tested.
 
 ### v0.2.0 - Launch

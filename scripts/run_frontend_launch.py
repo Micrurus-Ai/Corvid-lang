@@ -1,6 +1,7 @@
-﻿"""Run the v0.2.0 frontend release queue sequentially. Start with python scripts/run_frontend_launch.py."""
+﻿"""Run the active frontend work order. Start with python scripts/run_frontend_launch.py."""
 import argparse
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -8,19 +9,17 @@ import time
 import run_frontend as frontend
 
 
-TASKS = (
-    ("task-board-interaction", "Task-board interface"),
-    ("visible-agent-activity", "Visible agent activity"),
-)
-
-
-def acceptance(roadmap, title):
-    prefix = f"**{title}.** "
-    for line in roadmap.splitlines():
-        number, separator, entry = line.partition(". ")
-        if separator and number.isdigit() and entry.startswith(prefix):
-            return entry[len(prefix):]
-    raise ValueError(f"Missing release acceptance criteria for {title}")
+def work_order(roadmap):
+    section = roadmap.split("### Active frontend work order\n", 1)[1].split("\n#", 1)[0]
+    tasks = []
+    for title, criteria in re.findall(r"^\d+\. \*\*(.+?)\.\*\* (.+)$", section, re.M):
+        task = title.lower().replace(" ", "-")
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", task) or any(task == t[0] for t in tasks):
+            raise ValueError(f"Invalid or duplicate task name: {title}")
+        tasks.append((task, title, criteria))
+    if not tasks:
+        raise ValueError("The active frontend work order is empty.")
+    return tasks
 
 
 def merged(root, branch):
@@ -63,24 +62,30 @@ def supervise(root, state, retry_blocked=False):
         try:
             frontend.git(root, "fetch", "--quiet", "origin", "main")
             roadmap = frontend.git(root, "show", "origin/main:docs/frontend-roadmap.md")
-            for task, title in TASKS:
+            blocked = []
+            finished = []
+            for task, title, criteria in work_order(roadmap):
                 branch = "frontend/" + task
                 if merged(root, branch):
+                    finished.append(task)
                     continue
-                if not retry_blocked and pause_if_blocked(state, task):
-                    return
-                retry_blocked = False
+                if pause_if_blocked(state, task):
+                    if not retry_blocked:
+                        blocked.append(task)
+                        continue
+                    retry_blocked = False
                 tree = checkout(root, state, branch)
                 if frontend.git(tree, "status", "--porcelain"):
                     raise RuntimeError(f"Uncommitted work in {tree}. Preserved for recovery.")
                 frontend.BRANCHES[task] = branch
                 frontend.write(state / "current.json", {"status": "working", "task": task, "worktree": str(tree)})
-                frontend.run_task(tree, state, task, title, acceptance(roadmap, title),
-                    frontend.FRONTEND_SCOPE + " Follow the v0.2.0 release queue. Reuse app-declared actions and"
+                frontend.run_task(tree, state, task, title, criteria,
+                    frontend.FRONTEND_SCOPE + " Follow the active frontend work order. Reuse app-declared actions and"
                     " verified server state. Coordinate any shared interface in the roadmap. Do not publish a release.")
                 if not merged(root, branch):
                     if pause_if_blocked(state, task):
-                        return
+                        blocked.append(task)
+                        continue
                     report = frontend.load(state / (task + ".json"))
                     frontend.write(state / "current.json", {"task": task, "status": report.get("status", "waiting"),
                                    "reason": report.get("summary"), "retry_seconds": delay})
@@ -90,7 +95,8 @@ def supervise(root, state, retry_blocked=False):
                     delay = 30
                 break
             else:
-                frontend.write(state / "current.json", {"status": "complete", "merged": [t for t, _ in TASKS]})
+                frontend.write(state / "current.json", {"status": "blocked" if blocked else "complete",
+                               "blocked": blocked, "merged": finished})
                 return
         except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
             frontend.write(state / "current.json", {"status": "retrying", "task": task,
