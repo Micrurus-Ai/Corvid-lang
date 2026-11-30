@@ -370,10 +370,10 @@ fn lower_stmt(
             "destructuring runs on the interpreter only",
             *span,
         )),
-        IrStmt::Parallel { span, .. } => Err(CodegenError::not_supported(
-            "parallel blocks are interpreter-only in 46e",
-            *span,
-        )),
+        IrStmt::Parallel { arms, span } => {
+            super::parallel::lower_parallel(builder, arms, *span, env, scope_stack, func_ids_by_def, module, runtime)?;
+            Ok(BlockOutcome::Normal)
+        }
         IrStmt::Atomic { span, .. } => Err(CodegenError::not_supported(
             "atomic blocks run on the interpreter until native tables land (B09 P6); use `corvid run --tier interp`",
             *span,

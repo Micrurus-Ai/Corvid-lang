@@ -4,8 +4,9 @@
 
 `corvid run src/main.cor` selects an execution tier. It uses native compilation
 when the entry point and its calls fit the native CLI boundary. It can select the
-interpreter for programs that use executing standard-library tools, parallel
-work or other interpreter features. Force a tier when checking portability.
+interpreter for programs that use executing standard-library tools, a fan-out
+(`parallel for`) or other interpreter features. A `parallel:` block compiles
+natively. Force a tier when checking portability.
 
 ```sh
 corvid run src/main.cor --target interp

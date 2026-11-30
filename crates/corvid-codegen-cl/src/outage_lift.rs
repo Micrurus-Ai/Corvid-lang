@@ -19,6 +19,12 @@
 //! the test after the `match`. Only `match` expressions in positions the
 //! expansion pass hoists from are lifted; anything else is refused by the
 //! outage plan, as before.
+//!
+//! [`lift_parallel_arms`] lifts every arm of a `parallel:` block the same
+//! way, for native parallel arms (NP-3c): each arm becomes one call of an
+//! agent with the locals it reads, so native code runs every arm through
+//! one entry signature, and the arm's own arguments, failures and ownership
+//! are an ordinary agent's.
 
 use crate::outage_plan::OutagePlan;
 use corvid_ir::{IrAgent, IrBlock, IrCallKind, IrExpr, IrExprKind, IrFile, IrParam, IrPattern, IrStmt};
@@ -44,6 +50,27 @@ pub fn lift_failing_arms(ir: &IrFile) -> Option<IrFile> {
     out.agents = agents;
     out.agents.extend(lifted);
     Some(lift_failing_arms(&out).unwrap_or(out))
+}
+
+/// `ir` with every `parallel:` arm that is not already one call of an
+/// agent with plain locals lifted into an agent of its own, or `None` when
+/// there is nothing to lift.
+pub fn lift_parallel_arms(ir: &IrFile) -> Option<IrFile> {
+    let plan = OutagePlan::for_file(ir);
+    let mut lifted = Vec::new();
+    let mut agents = ir.agents.clone();
+    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted };
+    for agent in &mut agents {
+        let owner = Owner { name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic };
+        next.parallel_arms(&mut agent.body, &owner);
+    }
+    if lifted.is_empty() {
+        return None;
+    }
+    let mut out = ir.clone();
+    out.agents = agents;
+    out.agents.extend(lifted);
+    Some(out)
 }
 
 /// Every definition id the program uses, so a lifted agent's id is
@@ -109,6 +136,34 @@ impl Lifter<'_> {
                 IrStmt::While { cond, body, .. } => {
                     self.expr(cond, owner);
                     self.block(body, owner);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Lift each `parallel:` arm in `block`, at any depth, that is not
+    /// already one call of an agent with plain locals.
+    fn parallel_arms(&mut self, block: &mut IrBlock, owner: &Owner) {
+        for stmt in &mut block.stmts {
+            match stmt {
+                IrStmt::Parallel { arms, .. } => {
+                    for arm in arms {
+                        let lifted_shape = matches!(&arm.call.kind, IrExprKind::Call { kind: IrCallKind::Agent { .. }, args, .. }
+                            if args.iter().all(|a| matches!(a.kind, IrExprKind::Local { .. })));
+                        if !lifted_shape {
+                            self.lift(&mut arm.call, owner);
+                        }
+                    }
+                }
+                IrStmt::If { then_block, else_block, .. } => {
+                    self.parallel_arms(then_block, owner);
+                    if let Some(block) = else_block {
+                        self.parallel_arms(block, owner);
+                    }
+                }
+                IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => {
+                    self.parallel_arms(body, owner)
                 }
                 _ => {}
             }

@@ -51,6 +51,7 @@ use entry::*;
 pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
+mod parallel;
 pub use public_json::{native_public_json_type, native_runtime_call_types};
 use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
 
@@ -64,6 +65,11 @@ pub fn lower_file(
     // A `match` arm that can raise an outage becomes a call to an agent
     // of its own, so the outage unwinds by ordinary returns
     // (recoverable failures TE-3).
+    // A `parallel:` arm becomes one call of an agent with the locals it
+    // reads, so native code runs every arm through one entry signature
+    // (native parallel arms NP-3c).
+    let parallel_lifted = crate::outage_lift::lift_parallel_arms(ir);
+    let ir = parallel_lifted.as_ref().unwrap_or(ir);
     let lifted = crate::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let mut func_ids: HashMap<String, FuncId> = HashMap::new();
@@ -279,6 +285,8 @@ pub fn lower_file(
     // Which calls can raise an outage, for the expansion below and the
     // call lowerings (recoverable failures TE-3).
     runtime.outage_plan = crate::outage_plan::OutagePlan::for_file(ir);
+    // Each `parallel:` block's arms, worst cases and reversibility.
+    runtime.parallel_plans = parallel::group_plans(ir);
 
     // Pass 2: define each agent's body.
     for agent in &ir.agents {

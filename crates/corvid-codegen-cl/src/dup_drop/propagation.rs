@@ -83,6 +83,17 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
                 });
                 expand_operands(indices.chain(std::iter::once(value)), cx, next, &mut output)
             }
+            // A `parallel:` block's failure is the first failed arm's, which
+            // the runtime raises in this agent's own slot at the join (native
+            // parallel arms NP-3c), so the block is tested like a failing
+            // call. Nothing is hoisted out of its arms: each arm evaluates
+            // its own call.
+            IrStmt::Parallel { arms, span } if arms.iter().any(|arm| cx.outages.can_fail(&arm.call)) => {
+                let span = *span;
+                output.push(stmt);
+                output.push(super::outage::test_after(cx, span));
+                continue;
+            }
             _ => {}
         }
         output.push(stmt);

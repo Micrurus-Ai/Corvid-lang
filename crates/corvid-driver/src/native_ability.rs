@@ -28,9 +28,6 @@ pub enum NotNativeReason {
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
-    /// A `parallel:` block, which runs on the interpreter until native
-    /// parallel arms are built, with native fan-out (FO-4).
-    ParallelBlock,
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
     /// A struct built with named fields (`Decision { refund: true, amount }`);
@@ -186,10 +183,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::FanOut => write!(
                 f,
                 "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
-            ),
-            Self::ParallelBlock => write!(
-                f,
-                "program uses a `parallel:` block - parallel blocks run on the interpreter until native parallel arms land with native fan-out (B46 FO-4)"
             ),
             Self::Destructure => write!(
                 f,
@@ -429,7 +422,9 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
         // Destructuring is interpreter-only in 45n.
         IrStmt::Destructure { .. } => Err(NotNativeReason::Destructure),
         // Parallel blocks are interpreter-only in 46e.
-        IrStmt::Parallel { .. } => Err(NotNativeReason::ParallelBlock),
+        // A `parallel:` block runs natively when its arms' calls do (native
+        // parallel arms NP-3c): each arm is lifted into an agent of its own.
+        IrStmt::Parallel { arms, .. } => arms.iter().try_for_each(|arm| scan_expr(&arm.call, current_return_ty, context)),
         // `while` (45k) lowers natively like `for` — walk cond + body.
         // Native tables arrive with B09 P6; an atomic block groups table writes.
         IrStmt::Atomic { .. } => Err(NotNativeReason::AtomicBlock),
@@ -815,12 +810,9 @@ agent main() -> Int:
     fn each_interpreter_only_form_is_refused_by_its_own_name() {
         let reason = |src: &str| native_ability(&crate::compile_to_ir(src).expect("valid program")).unwrap_err();
         let pair = "type Pair:\n    left: Int\n    right: Int\n\n";
-        assert_eq!(
-            reason(
-                "agent one() -> Int:\n    return 1\n\nagent main() -> Int:\n    parallel:\n        a = one()\n        b = one()\n    return a + b\n"
-            ),
-            NotNativeReason::ParallelBlock
-        );
+        // A `parallel:` block is no longer one of them (NP-3c).
+        let parallel = "agent one() -> Int:\n    return 1\n\nagent main() -> Int:\n    parallel:\n        a = one()\n        b = one()\n    return a + b\n";
+        assert!(native_ability(&crate::compile_to_ir(parallel).expect("valid program")).is_ok());
         assert_eq!(
             reason(&format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n")),
             NotNativeReason::Destructure
@@ -829,7 +821,7 @@ agent main() -> Int:
             reason(&format!("{pair}agent main() -> Int:\n    p = Pair {{ left: 1, right: 2 }}\n    return p.left\n")),
             NotNativeReason::NamedStructLiteral
         );
-        for reason in [NotNativeReason::ParallelBlock, NotNativeReason::Destructure, NotNativeReason::NamedStructLiteral] {
+        for reason in [NotNativeReason::Destructure, NotNativeReason::NamedStructLiteral] {
             assert!(!reason.to_string().contains("place assignment"), "{reason}");
         }
     }

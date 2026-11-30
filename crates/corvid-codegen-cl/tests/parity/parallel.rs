@@ -1,0 +1,102 @@
+//! `parallel:` blocks in native code (native parallel arms NP-3c). Each
+//! program runs on the interpreter and as a compiled binary, under the leak
+//! detector: the arms borrow the locals they read, so every allocation is
+//! released once, whichever arm finishes first.
+
+use super::{assert_no_leaks, assert_parity, entry_name, ir_of, run_with_leak_detector, test_tools_lib_path};
+use corvid_codegen_cl::build_native_to_disk;
+use corvid_runtime::{ProgrammaticApprover, Runtime, RuntimeError};
+use std::sync::Arc;
+
+const TOOLS: &str = "tool echo_string(s: String) -> Int\ntool greet_string(name: String) -> String\n\n";
+
+/// The interpreter's answer, with `echo_string` failing as the test tools
+/// library's answer does natively (text where an `Int` is declared).
+fn interpret(ir: &corvid_ir::IrFile) -> Result<corvid_vm::Value, corvid_vm::InterpError> {
+    let runtime = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .tool("echo_string", |_args| async move {
+            Err(RuntimeError::ToolFailed { tool: "echo_string".into(), message: "the lookup service is down".into() })
+        })
+        .tool("greet_string", |args| async move {
+            Ok(serde_json::json!(format!("hi {}", args[0].as_str().unwrap_or_default())))
+        })
+        .build();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(ir, entry_name(ir), vec![], &runtime).await })
+}
+
+fn run_native(ir: &corvid_ir::IrFile) -> (String, String, std::process::ExitStatus) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = build_native_to_disk(ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    run_with_leak_detector(&bin)
+}
+
+#[test]
+fn arms_that_call_agents_bind_their_results() {
+    assert_parity(
+        "\
+agent double(n: Int) -> Int:
+    return n * 2
+
+agent add(a: Int, b: Int) -> Int:
+    return a + b
+
+agent main() -> Int:
+    x = 20
+    parallel:
+        left = double(x)
+        right = add(x, 1)
+    return left + right
+",
+        61,
+    );
+}
+
+/// Two arms read one captured `String` and call a linked tool with it.
+/// Each arm borrows the text; the parent releases it after the block, and
+/// the tools' answers are released after they are used.
+#[test]
+fn arms_that_call_tools_share_a_captured_string() {
+    let src = format!(
+        "{TOOLS}\
+agent main() -> String:
+    name = \"ada\" + \" lovelace\"
+    parallel:
+        first = greet_string(name)
+        second = greet_string(name + \"!\")
+    return first + \" / \" + second
+"
+    );
+    let ir = ir_of(&src);
+    let agent = ir.agents.iter().find(|agent| agent.name == entry_name(&ir)).expect("entry agent");
+    let interpreted = corvid_vm::printed_result(&ir, agent, &interpret(&ir).expect("interpreter run"));
+    let (stdout, stderr, status) = run_native(&ir);
+    assert!(status.success(), "compiled binary failed: {status:?} stderr={stderr}");
+    assert_eq!(stdout.trim_end_matches(['\r', '\n']), interpreted, "the tiers disagree; stderr={stderr}");
+    assert_no_leaks(&stderr, &src);
+}
+
+/// An arm whose tool fails fails the block, as on the interpreter: with no
+/// `try` around it the program stops, naming the failing call.
+#[test]
+fn a_failing_arm_stops_the_program_as_on_the_interpreter() {
+    let src = format!(
+        "{TOOLS}\
+agent main() -> Int:
+    parallel:
+        ok = echo_string(\"fine\")
+        broken = echo_string(\"down\")
+    return ok + broken
+"
+    );
+    let ir = ir_of(&src);
+    assert!(interpret(&ir).is_err(), "the interpreter fails the block");
+    let (stdout, stderr, status) = run_native(&ir);
+    assert!(!status.success(), "the compiled block should fail: stdout={stdout} stderr={stderr}");
+    assert!(stderr.contains("echo_string"), "the failure names the call: {stderr}");
+}

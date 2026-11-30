@@ -132,6 +132,12 @@ fn test(cx: &Cx, span: Span) -> IrStmt {
     if_(pending, leave, None, span)
 }
 
+/// The test after a statement that can fail as a whole, such as a
+/// `parallel:` block, sending an outage to `cx.unwind`.
+pub(super) fn test_after(cx: &Cx, span: Span) -> IrStmt {
+    test(cx, span)
+}
+
 /// End the innermost attempt's deadline.
 pub(super) fn end_deadline(span: Span) -> IrStmt {
     IrStmt::Expr { expr: outage(IrOutage::DeadlineEnd, Type::Nothing, span), span }

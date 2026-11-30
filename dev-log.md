@@ -1,5 +1,23 @@
 # Corvid dev log
 
+### Native parallel arms, NP-3c: `parallel:` blocks compile natively
+
+A `parallel:` block now runs in a native binary.
+
+**The shape:**
+- Each arm is lifted into an agent of its own, taking the locals it reads (`outage_lift::lift_parallel_arms`, beside the `match`-arm lifting it reuses). An arm's arguments, failures and ownership are therefore an ordinary agent's, and `a = f(g(x))` needs no narrowing.
+- Each arm gets an entry `fn(env, out)`: it loads the arm's locals, gives the agent its arguments as any agent call does, calls it, and writes the result's 64 bits.
+- The parent stores each arm's locals and calls `corvid_parallel_run` with a plan of names, worst cases and reversibility from `corvid_ir::parallel_profile`. It then binds each arm's name.
+- A program with arms holds outages (`OutagePlan::catches`). The expansion pass tests the slot after a block whose arms can fail, so the first failed arm's outage, which the runtime raises in the parent's slot, unwinds as after any failing call.
+
+**Found by the leak detector:** the first ownership rule (arms read without consuming) still read an agent's arguments as owned, because `collect_reads` treats agent arguments that way. Since every arm is now a lifted agent call, the shared `String` was copied for one arm and moved into the other, on top of each arm's own reference: 9 allocations, 8 releases. Every read in an arm is now a borrow, whatever call it sits in, and the dataflow test covers an arm that calls an agent.
+
+**Proof:** `tests/parity/parallel.rs`, on both tiers, with no leaks:
+- agent arms bind their results;
+- tool arms share a captured `String`;
+- a failing arm stops the program, naming the call.
+
+**Still to prove:** a native record and replay of a block, and a binary whose arms' waits measurably overlap. Both are filed under NP-3c in the proposal.
 ### `Embedding<model>` (embeddings E1c-1)
 
 `Embedding<text_small>` is a type whose argument names a declared model with `embeds: N`; an embedding from another model is another type even of the same length, so `Embedding<other>` where `Embedding<text_small>` is expected is a type mismatch. A model may name its effects with `effects:`, which `embed()` will be charged (E1c-2). `embeds:` must be a positive whole number and `effects:` a declared effect (`E0904`); a non-model argument, or a model without `embeds:`, is the new `E0249`. An embedding has no JSON form, so `to_json()` refuses one, and the contract leaves its fields and any signature holding one out, as it does a `Secret`'s.

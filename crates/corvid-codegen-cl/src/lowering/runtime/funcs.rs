@@ -163,6 +163,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub outage_stop_if_pending: FuncId,
     /// `corvid_outage_catching()`: the program has a `try` that catches.
     pub outage_catching: FuncId,
+    /// `corvid_parallel_run(plan, plan_len, count, arms, envs, results)`:
+    /// runs a `parallel:` block's arms (native parallel arms NP-3c).
+    pub parallel_run: FuncId,
+    /// Each `parallel:` block's plan text, keyed by the agent its first
+    /// arm calls (`lowering::parallel::group_plans`).
+    pub parallel_plans: HashMap<DefId, String>,
     /// `corvid_deadline_begin(ms)` and `corvid_deadline_end()`: a
     /// `try ... timeout` attempt's deadline (TE-3e).
     pub deadline_begin: FuncId,

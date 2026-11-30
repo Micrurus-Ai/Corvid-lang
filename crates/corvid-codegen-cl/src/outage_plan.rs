@@ -31,8 +31,10 @@ pub struct OutagePlan {
     /// for the refusal of a `try` that reaches them.
     blocked: HashMap<DefId, String>,
     names: HashMap<DefId, String>,
-    /// Whether some `try` in the program catches outages natively, so
-    /// the runtime must hold them instead of stopping at the call.
+    /// Whether outages must be held instead of stopping the program at the
+    /// call: some `try` in the program catches them natively, or the
+    /// program runs arms at once, whose failure is raised at the join and
+    /// whose cancellation unwinds an arm (native parallel arms NP-3c).
     pub catches: bool,
 }
 
@@ -60,7 +62,7 @@ impl OutagePlan {
                 }
             }
             if !changed {
-                let mut catches = false;
+                let mut catches = ir.agents.iter().any(|agent| block_runs_arms(&agent.body));
                 corvid_ir::for_each_expr(ir, &mut |_, e| catches |= plan.catches_natively(e));
                 plan.catches = catches;
                 return plan;
@@ -199,6 +201,18 @@ impl OutagePlan {
             _ => None,
         }
     }
+}
+
+/// Whether `block` holds a `parallel:` block, at any depth.
+fn block_runs_arms(block: &IrBlock) -> bool {
+    block.stmts.iter().any(|stmt| match stmt {
+        IrStmt::Parallel { .. } => true,
+        IrStmt::If { then_block, else_block, .. } => {
+            block_runs_arms(then_block) || else_block.as_ref().is_some_and(block_runs_arms)
+        }
+        IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => block_runs_arms(body),
+        _ => false,
+    })
 }
 
 /// The direct children of `expr` the expansion pass descends into, each

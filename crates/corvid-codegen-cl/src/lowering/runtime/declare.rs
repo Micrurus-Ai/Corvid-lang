@@ -755,6 +755,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let outage_clear_id = outage_fn(module, "corvid_outage_clear", false)?;
     let outage_stop_if_pending_id = outage_fn(module, "corvid_outage_stop_if_pending", false)?;
     let outage_catching_id = outage_fn(module, "corvid_outage_catching", false)?;
+    // corvid_parallel_run(plan, plan_len, count, arms, envs, results).
+    let mut parallel_run_sig = module.make_signature();
+    for _ in 0..6 {
+        parallel_run_sig.params.push(AbiParam::new(I64));
+    }
+    let parallel_run_id = module
+        .declare_function("corvid_parallel_run", Linkage::Import, &parallel_run_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare parallel_run: {e}"), Span::new(0, 0)))?;
     let deadline_end_id = outage_fn(module, "corvid_deadline_end", false)?;
     let deadline_depth_id = outage_fn(module, "corvid_deadline_depth", true)?;
     let mut pending_for_sig = module.make_signature();
@@ -865,6 +873,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_clear: outage_clear_id,
         outage_stop_if_pending: outage_stop_if_pending_id,
         outage_catching: outage_catching_id,
+        parallel_run: parallel_run_id,
+        parallel_plans: HashMap::new(),
         deadline_begin: deadline_begin_id,
         deadline_end: deadline_end_id,
         deadline_depth: deadline_depth_id,
