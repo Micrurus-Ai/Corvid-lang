@@ -96,7 +96,7 @@ async fn an_answer_in_another_format_is_refused_by_name() {
     let ir = compile_to_ir(&format!("{MODELS}{PROGRAM}")).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
     let server = provider(b"RIFF\0\0\0\0WAVEfmt ".to_vec()).await;
     let error = run_ir_with_runtime(&ir, Some("read_aloud"), vec![text("hello")], &runtime_for(&server, None)).await.expect_err("WAV, not MP3");
-    assert!(format!("{error}").contains("answered `audio/wav` audio, and the model declares `speaks: mp3`"), "{error}");
+    assert!(format!("{error}").contains("answered `audio/wav`, and the model declares `speaks: mp3`"), "{error}");
 
     let server = provider(b"{\"error\": \"not audio\"}".to_vec()).await;
     let error = run_ir_with_runtime(&ir, Some("read_aloud"), vec![text("hello")], &runtime_for(&server, None)).await.expect_err("not audio");

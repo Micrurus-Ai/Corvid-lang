@@ -40,7 +40,8 @@ use std::sync::Arc;
 pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
-pub use transcription_calls::{audio_media_type, OpenAiTranscriber, Transcriber, TranscriptionModel};
+pub use media_kind::{audio_media_type, image_media_type};
+pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
 pub use llm_dispatch::{is_native_runtime_tool, is_stdlib_secret_value_tool};
 
@@ -60,6 +61,8 @@ mod embedding_calls;
 mod model_calls;
 mod model_catalog;
 mod speech_calls;
+mod media_generation;
+mod media_kind;
 mod speech_synthesis;
 mod transcription_calls;
 mod tokenizer_calls;
