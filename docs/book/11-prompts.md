@@ -279,6 +279,48 @@ prompt brief(notes: String) -> String:
 A prompt's `cost` dimension flows into the enclosing agent's budget.
 A prompt that runs ten times in a loop counts ten times.
 
+That is the compile-time half: the worst case the checker adds up. At
+run time a `@budget` holds the actual spend, and a model call's actual
+spend comes from the model's price, written per million tokens as the
+provider publishes it:
+
+```corvid
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+
+prompt summarize(text: String) -> String:
+    route:
+        true -> fast
+    "Summarize {text}"
+
+@budget($0.05)
+agent brief(text: String) -> String:
+    return summarize(text)
+```
+
+- Every call to `fast` costs its prompt tokens times the input price,
+  plus its completion tokens times the output price. The interpreter
+  and a compiled binary price it the same way, so the budget, the
+  usage ledger and lineage agree.
+- Give both prices or neither. The old per-token `cost_per_token_in`
+  and `cost_per_token_out` no longer compile; the error gives the
+  amount to write.
+- A `corvid.toml` entry overrides the price for a deployment, with the
+  same two fields:
+
+  ```toml
+  [llm.models.fast]
+  input_cost_per_million = "$0.15"
+  output_cost_per_million = "$0.60"
+  ```
+
+  `corvid run` reads it from the program's directory. A compiled
+  binary carries its declared prices, and for now reads an override
+  from the directory it starts in.
+
 ## Replay
 
 Every prompt invocation is recorded with input, output, model,
