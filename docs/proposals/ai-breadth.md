@@ -61,7 +61,13 @@ agent briefing(call: Upload<Audio>) -> Bytes:
 
 ## Steps
 
-- [ ] B1. Hosted `transcribe` on a model that `transcribes: true` (OpenAI), the same `Stream<Segment>` as local Whisper; traced by the audio's hash; replayed.
+- [x] B1. Hosted `transcribe` on a model that `transcribes: true` (OpenAI), the same `Stream<Segment>` as local Whisper; traced by the audio's hash; replayed. Done 2026-11-30.
+  - A model has only the methods it declares. `embed` needs `embeds: N` and `transcribe` needs `transcribes: true`; anything else is `E0243` naming what the model does have.
+  - The transcript is recorded exactly as a local one is, `{"segments": [...], "end": ...}` under `scribe.transcribe` with the audio's SHA-256, so a replay serves either the same way. The identity is the provider and id hashed, as an embedding model's.
+  - Segment times are the provider's (`verbose_json`, segment granularity). An answer without them is refused by name: a `Segment` with invented times would mislead a page that seeks to them.
+  - The recording's format is read from its bytes and checked against the contract's `Upload<Audio>` list, `default_mime_for_format("Audio")`, called rather than copied. The provider is sent the matching file name.
+  - A failed call is recorded too (`"end": "error"`), so a replay fails the same way.
+  - Narrowed: OpenAI only; the whole answer arrives at once, because the endpoint with segment times does not stream; native builds refuse it by name. Filed to widen.
 - [ ] B2. `speak(text) -> Bytes` (OpenAI), the audio format declared on the model.
 - [ ] B3. `draw(prompt) -> Bytes` (OpenAI), the image format and size declared on the model.
 - [ ] B4. `rerank(query, documents)` (Cohere and a local cross-encoder through `import model`).

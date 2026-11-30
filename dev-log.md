@@ -4,6 +4,21 @@
 
 FP-1 through FP-3 now supply the signed-in action capability and both authorized reads. Enhanced forms ask for the contract preference when the author marks the form region for progress. The earlier reader displayed the whole status envelope and treated branch cancellation as a possible run outcome. The reader now uses the action's result status and body, accepts the two served terminal run states and handles denied and missing reads. The browser check uses a held and a quick model branch, as in `serve_action_runs`. Edge verification is pending.
 
+### Hosted transcription, the same transcript as a local model (B1)
+
+A declared model with `transcribes: true` has `transcribe(audio)`, which sends the recording to its provider (OpenAI) and returns the same `Stream<Segment>` a local Whisper folder streams. Switching between local and hosted changes the declaration, not the program. Frontend agreed the design in review item 14.
+
+Decisions:
+- **A model has only the methods it declares.** `embed` needs `embeds: N` and `transcribe` needs `transcribes: true`; the error names what the model does have. `transcribes:` other than `true` or `false` is refused.
+- **Recorded as a local transcript is.** Same label shape, same `{"segments", "end"}` record, the recording's SHA-256 and never its bytes, so replay, differential replay and the trace readers handle both alike. A failed call is recorded, so a replay fails the same way.
+- **Times are the provider's, or the call fails.** An answer without segment times is refused by name rather than given invented times.
+- **The recording is checked before it is sent,** its format read from its bytes against the contract's `Upload<Audio>` list, called rather than copied (single source of truth).
+- **Budgets charge the method called.** The cost analysis labelled every declared-model call `.embed`; it now names the method, so a budget error says `scribe.transcribe ($0.006)`.
+
+Narrowed, and filed to widen: OpenAI only, one whole answer rather than segments as they are heard, and native builds refuse it by name.
+
+**Proof:** `crates/corvid-driver/tests/hosted_transcription.rs` against a mock OpenAI server: segments stream with their times; the request is a WAV upload asking for segment times; the trace holds the audio's hash and the model's identity; a replay asks no provider; an answer without times and a non-audio upload are refused by name, and nothing is sent for the latter; the missing key is named; methods follow declarations; the words are `Tainted`; `@budget` charges `$0.006`. Unit tests cover reading segments and recognising audio.
+
 ### A table of retrieved knowledge grounds its search results (E4c-1)
 
 `table Chunk grounded:` declares that a table holds retrieved knowledge, and each result of a `nearest` search of it is `Grounded<Ranked<Chunk>>`, with its row as a `retrieval` source named `Chunk["doc-1@0"]`: the table, then the key as public JSON, the text the live feed and pages already use for a row. Frontend agreed the form in review item 17, including `table Chunk grounded in library:`, and asked that the `{ value, sources }` shape stay and that the table and key be the identity even when two rows share a label. Both are so.

@@ -184,13 +184,14 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
         - [x] E4c-1. `table Chunk grounded:` makes `nearest` return `Grounded<Ranked<Chunk>>`, the row's table and key its source. Frontend agreed (item 17). Done 2026-11-30.
           - [ ] Ground a `where` read of a grounded table too, so a keyword lookup of retrieved knowledge carries its sources as a search does. Today only `nearest` grounds, which is safe (a value without sources cannot be cited) but means hybrid search (B5) would lose the sources of the keyword half. Stronger: `where` and `all` on a grounded table return `List<Grounded<Chunk>>`, and `get` stays the program's own read for maintaining rows. Filed 2026-11-30 by E4c-1.
           - [x] A prompt citing a grounded record checked the answer against the record's debug or JSON text, which no real answer quotes, so citing a search result always failed. Found 2026-11-30 by E4c-1. Done the same day: a grounded value's citable texts are the strings it holds, each checked on its own.
-        - [ ] E4c-2. A warning on the old tools and the `[rag]` setting, naming the migration; the invention entry moves to typed tables.
+        - [ ] E4c-2. A warning on the old tools and the `[rag]` setting, naming the migration; the invention entry moves to typed tables. Designed 2026-11-30 as a general `@retired("…")` annotation ([proposal](proposals/retired-declarations.md), review item 20), so any library can retire a declaration, not only `std/rag`; building waits for frontend review or one working day.
         - [ ] E4c-3. Remove them one release later.
     - [ ] E5. Local sentence-embedding models through `import model`.
     - [x] E6. Docs, tour, invention entry. Done 2026-11-30: `corvid tour --topic embeddings`.
 
 13. **AI breadth.** Every kind of model on one declaration: hosted transcription (the same `Stream<Segment>` as local Whisper), speech, images, reranking, hybrid search, provider caching and batch requests, each typed, costed and replayable. [Proposal](proposals/ai-breadth.md), review-brief item 14.
-    - [ ] B1. Hosted `transcribe` (OpenAI), the same `Stream<Segment>` as local Whisper.
+    - [x] B1. Hosted `transcribe` (OpenAI), the same `Stream<Segment>` as local Whisper. Done 2026-11-30.
+      - [ ] Widen hosted transcription: segments as they are heard (OpenAI's streamed transcription, once it reports segment times), more providers (Deepgram, AssemblyAI, Gemini), and native builds. Today one OpenAI answer arrives whole, and native code refuses the call by name. Filed 2026-11-30 by B1.
     - [ ] B2. `speak(text) -> Bytes` (OpenAI).
     - [ ] B3. `draw(prompt) -> Bytes` (OpenAI).
     - [ ] B4. `rerank(query, documents)` (Cohere, and a local cross-encoder).

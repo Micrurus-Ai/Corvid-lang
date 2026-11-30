@@ -392,7 +392,7 @@ Non-scope: The interpreter only, for now: native builds refuse embedding tables,
 
 #### Transcripts That Cannot Give Orders
 
-Speech becomes text inside the program, with no Python, no network and no key. `listen.transcribe(audio)` streams each `Segment` as its window is decoded. A segment's words are `Tainted`: what someone said cannot steer a prompt, a tool or an action until the source writes `trusted(segment.text)`. Each transcript is traced by the audio's hash, never the audio, and replays without the model, and the contract lists `Segment`, so every client and an assistant see one shape.
+Speech becomes text inside the program, with no Python, no network and no key. A hosted model gives the same transcript: declare `model scribe:` with `transcribes: true`, and `scribe.transcribe(audio)` is the same `Stream<Segment>`, so switching changes the declaration, not the loop. `listen.transcribe(audio)` streams each `Segment` as its window is decoded. A segment's words are `Tainted`: what someone said cannot steer a prompt, a tool or an action until the source writes `trusted(segment.text)`. Each transcript is traced by the audio's hash, never the audio, and replays without the model, and the contract lists `Segment`, so every client and an assistant see one shape.
 
 ```corvid
 import model "models/whisper-base" as listen effects: local_inference

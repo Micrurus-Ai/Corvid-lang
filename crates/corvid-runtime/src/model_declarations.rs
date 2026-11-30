@@ -18,6 +18,9 @@ pub struct ModelDeclaration {
     pub model_id: Option<String>,
     /// `embeds: N`: it is an embedding model, its vectors this long.
     pub embeds: Option<u32>,
+    /// `transcribes: true`: it turns audio into a transcript (AI breadth B1).
+    #[serde(default)]
+    pub transcribes: bool,
     /// What a million tokens cost on it, in dollars.
     pub price: Option<DeclaredPrice>,
 }
@@ -64,6 +67,7 @@ impl ModelDeclaration {
             provider: model.provider.clone(),
             model_id: model.provider_model.clone(),
             embeds: model.embeds,
+            transcribes: model.transcribes,
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
@@ -108,6 +112,7 @@ mod tests {
             provider: Some("openai".into()),
             model_id: Some("gpt-4o-mini".into()),
             embeds: None,
+            transcribes: false,
             price: Some(DeclaredPrice {
                 input_per_million: 0.15,
                 output_per_million: 0.6,
