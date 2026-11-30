@@ -110,6 +110,32 @@ Alternatives considered:
 - **`List<String>`.** Simpler, but it loses where each piece came from, which a cited answer needs.
 - **Fixed windows with no overlap,** as Rust's `chunks` does. Easy to explain, but a sentence split across two windows is found in neither.
 
+## E4c: retiring the old index, without losing a guarantee
+
+`std/rag`'s `rag_ingest` and `rag_search` keep their own SQLite index, with the embedder chosen in `corvid.toml`. Typed tables with `nearest` now do the same job with the model in the type. But the old tools give a guarantee the table search does not have yet: every retrieved chunk carries a provenance key, which is what "Governed Retrieval" (README, invention catalog) advertises. Retiring the old tools first would lose it. So the order is:
+
+- **E4c-1. Provenance on a table search.** A table that holds retrieved knowledge says so, and a search of it returns grounded results:
+
+  ```corvid
+  table Chunk grounded:
+      key id: String
+      source: String
+      text: String
+      meaning: Embedding<text_small>
+
+  agent closest(question: String) -> List<Grounded<Ranked<Chunk>>>:
+      return Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(5)
+  ```
+
+  Each result is `Grounded`, with the row's key as its source, so a prompt that answers from it can be required to cite it (`@grounded`), exactly as with a `data: grounded` tool today. Declared, never inferred: a table is a grounded source only when its declaration says so. Shared grammar, so it goes to frontend review first.
+- **E4c-2. Mark the old tools retired.** Calling `rag_ingest`, `rag_search` or `rag_search_keywords`, or setting `[rag]`, gives a warning naming the typed-table pattern and the migration note. The invention entry moves to typed tables.
+- **E4c-3. Remove them** one release after E4c-2, with the migration note in the release notes.
+
+Alternatives considered:
+- **Remove the tools now.** Loses per-result provenance, which the invention promises.
+- **Keep both for good.** Two ways to retrieve, one of which keeps the model in a config file where no check can see it.
+- **Make every table search grounded.** A table of a program's own records is not retrieved knowledge; grounding is consequential, so it is declared.
+
 ## Not in scope
 
 - Hybrid search (keywords and meaning together) and rerankers: AI breadth, which builds on E2 and E3.

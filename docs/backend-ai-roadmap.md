@@ -161,7 +161,10 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
       - [x] E4b. `text.chunks(size) -> List<TextChunk>`, a pure built-in method cutting the same windows `rag_ingest` makes through the runtime's one chunker (`rag::chunk_text`), and the documented pattern of a typed table filled from chunks and searched with `nearest`. Done 2026-11-30.
       - [ ] Native code refuses `TextChunk` by name, so a program that cuts text runs on the interpreter. Stronger: the native runtime exports the chunker, as it does the regex methods, and `TextChunk` gets a native record like `RegexMatch`'s. Filed 2026-11-30 by E4b.
       - [ ] A prompt whose result type has no JSON form to read from (`RegexMatch`, `TextChunk`, a `Segment`) compiles, and its answer then fails to decode at run time. Stronger: the checker refuses such a prompt result by name, reading the same JSON-form rule `from_json` uses. Found 2026-11-30 by E4b.
-      - [ ] E4c. Retire `rag_ingest`, `rag_search` and the `[rag]` setting in favor of typed tables, with a migration note.
+      - [ ] E4c. Retire `rag_ingest`, `rag_search` and the `[rag]` setting in favor of typed tables, with a migration note. Planned 2026-11-30 in the [proposal](proposals/embedding-types.md#e4c-retiring-the-old-index-without-losing-a-guarantee): provenance first, because the old tools give each result a provenance key and a table search does not yet.
+        - [ ] E4c-1. `table Chunk grounded:` makes `nearest` return `Grounded<Ranked<Chunk>>`, the row's key its source. Shared grammar: frontend review first.
+        - [ ] E4c-2. A warning on the old tools and the `[rag]` setting, naming the migration; the invention entry moves to typed tables.
+        - [ ] E4c-3. Remove them one release later.
     - [ ] E5. Local sentence-embedding models through `import model`.
     - [ ] E6. Docs, tour, invention entry.
 
