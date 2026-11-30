@@ -460,6 +460,18 @@ impl<'a> Lowerer<'a> {
                             _ => None,
                         })
                     };
+                    let cost = |key: &str| {
+                        m.fields.iter().find_map(|f| match &f.value {
+                            corvid_ast::DimensionValue::Cost(amount) if f.name.name == key => Some(*amount),
+                            _ => None,
+                        })
+                    };
+                    let price = match (cost(corvid_ast::MODEL_INPUT_PRICE_FIELD), cost(corvid_ast::MODEL_OUTPUT_PRICE_FIELD)) {
+                        (Some(input_per_million), Some(output_per_million)) => {
+                            Some(crate::types::IrModelPrice { input_per_million, output_per_million })
+                        }
+                        _ => None,
+                    };
                     models.push(IrModel {
                         name: m.name.name.clone(),
                         temperature: get("temperature"),
@@ -469,6 +481,7 @@ impl<'a> Lowerer<'a> {
                         provider: name_of("provider"),
                         provider_model: name_of("name"),
                         embeds: get("embeds").map(|n| n as u32),
+                        price,
                         span: m.span,
                     });
                 }

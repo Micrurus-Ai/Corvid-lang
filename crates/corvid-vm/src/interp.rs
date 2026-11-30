@@ -181,14 +181,10 @@ impl<'ir> Interpreter<'ir> {
             }
         }
         // A model declared with its provider answers to its name, through
-        // that provider, with the provider's id for it (embeddings E1).
-        for model in &ir.models {
-            if let (Some(provider), Some(model_id)) = (&model.provider, &model.provider_model) {
-                runtime.register_declared_model(&model.name, provider, model_id);
-                if let Some(dimension) = model.embeds {
-                    runtime.register_embedding_model(&model.name, provider, model_id, dimension);
-                }
-            }
+        // that provider, with the provider's id for it (embeddings E1), and
+        // its declared price prices its calls (model prices MP-1).
+        for declaration in corvid_runtime::model_declarations::model_declarations(ir) {
+            runtime.register_model_declaration(&declaration);
         }
         let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
         let tools_by_id: HashMap<DefId, &IrTool> = ir.tools.iter().map(|t| (t.id, t)).collect();

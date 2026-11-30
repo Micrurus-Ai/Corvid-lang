@@ -204,6 +204,11 @@ pub(super) fn emit_entry_main(
             builder.ins().call(register_ref, &[text]);
         }
         if uses_runtime {
+            if let Some(declarations) = &runtime.model_declarations {
+                let text = super::prompt::emit_string_const(&mut builder, module, runtime, declarations, entry_agent.span)?;
+                let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
+                builder.ins().call(register_ref, &[text]);
+            }
             let rt_init_ref = module.declare_func_in_func(runtime.runtime_init, builder.func);
             builder.ins().call(rt_init_ref, &[]);
             if runtime.outage_plan.catches {

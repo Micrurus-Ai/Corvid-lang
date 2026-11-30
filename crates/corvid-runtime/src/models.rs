@@ -20,6 +20,9 @@ pub struct RegisteredModel {
     pub task_capabilities: Vec<String>,
     pub cost_per_token_in: f64,
     pub cost_per_token_out: f64,
+    /// Whether the entry gives a price, so a table that leaves the price out
+    /// is told apart from a free model (model prices MP-1).
+    pub priced: bool,
 }
 
 impl RegisteredModel {
@@ -41,6 +44,7 @@ impl RegisteredModel {
             task_capabilities: Vec::new(),
             cost_per_token_in: 0.0,
             cost_per_token_out: 0.0,
+            priced: false,
         }
     }
 
@@ -111,11 +115,13 @@ impl RegisteredModel {
 
     pub fn cost_per_token_in(mut self, cost: f64) -> Self {
         self.cost_per_token_in = cost;
+        self.priced = true;
         self
     }
 
     pub fn cost_per_token_out(mut self, cost: f64) -> Self {
         self.cost_per_token_out = cost;
+        self.priced = true;
         self
     }
 
@@ -413,8 +419,7 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             "task_capabilities",
             spec.get("task_capabilities"),
         )?;
-        let cost_per_token_in = parse_cost_field(path, name, spec.get("cost_per_token_in"))?;
-        let cost_per_token_out = parse_cost_field(path, name, spec.get("cost_per_token_out"))?;
+        let price = parse_price(path, name, spec)?;
         catalog.register(RegisteredModel {
             name: name.clone(),
             provider,
@@ -430,8 +435,9 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             embeddings,
             multimodal,
             task_capabilities,
-            cost_per_token_in,
-            cost_per_token_out,
+            cost_per_token_in: price.map_or(0.0, |(input, _)| input),
+            cost_per_token_out: price.map_or(0.0, |(_, output)| output),
+            priced: price.is_some(),
         });
     }
     Ok(catalog)
@@ -489,6 +495,37 @@ fn parse_string_list_field(
             })
         })
         .collect()
+}
+
+/// A table's price per token, from its price per million tokens, as a
+/// `model` declaration writes it: both fields or neither. The retired
+/// per-token names are refused, naming what to write, so a price written the
+/// old way never silently costs $0.
+fn parse_price(path: &Path, model_name: &str, spec: &toml::value::Table) -> Result<Option<(f64, f64)>, RuntimeError> {
+    let refuse = |message: String| RuntimeError::ModelCatalogParse { path: path.to_path_buf(), message };
+    for retired in ["cost_per_token_in", "cost_per_token_out"] {
+        if let Some(value) = spec.get(retired) {
+            let per_token = parse_cost_field(path, model_name, Some(value)).ok();
+            let hint = corvid_ast::retired_model_price_hint(retired, per_token).unwrap_or_default();
+            return Err(refuse(format!("model `{model_name}`: {hint}")));
+        }
+    }
+    let input = spec.get(corvid_ast::MODEL_INPUT_PRICE_FIELD).map(|value| parse_cost_field(path, model_name, Some(value))).transpose()?;
+    let output = spec.get(corvid_ast::MODEL_OUTPUT_PRICE_FIELD).map(|value| parse_cost_field(path, model_name, Some(value))).transpose()?;
+    match (input, output) {
+        (Some(input), Some(output)) => {
+            if !(input.is_finite() && input >= 0.0 && output.is_finite() && output >= 0.0) {
+                return Err(refuse(format!("model `{model_name}`: a price is a dollar amount of zero or more")));
+            }
+            Ok(Some((input / corvid_ast::TOKENS_PER_PRICE, output / corvid_ast::TOKENS_PER_PRICE)))
+        }
+        (None, None) => Ok(None),
+        (Some(_), None) | (None, Some(_)) => Err(refuse(format!(
+            "model `{model_name}` gives one price: a call is priced by both its prompt and its completion tokens, so give `{}` and `{}`",
+            corvid_ast::MODEL_INPUT_PRICE_FIELD,
+            corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+        ))),
+    }
 }
 
 fn parse_cost_field(
@@ -609,12 +646,13 @@ tool_calling = true
 embeddings = false
 multimodal = ["text", "image"]
 task_capabilities = ["classification", "extraction"]
-cost_per_token_in = "$0.00000025"
-cost_per_token_out = 0.00000125
+input_cost_per_million = "$0.25"
+output_cost_per_million = 1.25
 
 [llm.models.opus]
 capability = "expert"
-cost_per_token_in = 0.000015
+input_cost_per_million = 15
+output_cost_per_million = 75
 "#,
         )
         .unwrap();
@@ -756,6 +794,39 @@ cost_per_token_in = 0.000015
             }
             other => panic!("expected NoEligibleModel, got {other:?}"),
         }
+    }
+
+    fn catalog_error(body: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corvid.toml");
+        std::fs::write(&path, body).unwrap();
+        match ModelCatalog::load_from_path(&path) {
+            Err(RuntimeError::ModelCatalogParse { message, .. }) => message,
+            other => panic!("expected a catalog error, got {other:?}"),
+        }
+    }
+
+    /// The per-token names are refused with the per-million amount to write,
+    /// never read as $0 (model prices MP-1).
+    #[test]
+    fn a_retired_per_token_price_is_refused_with_the_amount_to_write() {
+        let message = catalog_error("[llm.models.haiku]\ncost_per_token_in = \"$0.00000025\"\n");
+        assert!(message.contains("input_cost_per_million") && message.contains("$0.25"), "{message}");
+    }
+
+    #[test]
+    fn a_catalog_price_needs_its_pair() {
+        let message = catalog_error("[llm.models.haiku]\ninput_cost_per_million = \"$0.25\"\n");
+        assert!(message.contains("output_cost_per_million"), "{message}");
+    }
+
+    #[test]
+    fn a_catalog_entry_without_a_price_is_unpriced_not_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corvid.toml");
+        std::fs::write(&path, "[llm.models.haiku]\ncapability = \"basic\"\n").unwrap();
+        let catalog = ModelCatalog::load_from_path(&path).unwrap().unwrap();
+        assert!(!catalog.get("haiku").unwrap().priced);
     }
 
     #[test]

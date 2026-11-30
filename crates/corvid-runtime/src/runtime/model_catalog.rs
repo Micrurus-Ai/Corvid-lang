@@ -16,6 +16,7 @@ use crate::capability_contract::{
 };
 use crate::errors::RuntimeError;
 use crate::llm::ProviderHealth;
+use crate::model_declarations::ModelDeclaration;
 use crate::models::{ModelCatalog, ModelSelection};
 
 use super::Runtime;
@@ -23,6 +24,37 @@ use super::Runtime;
 impl Runtime {
     pub fn model_catalog(&self) -> &ModelCatalog {
         &self.model_catalog
+    }
+
+    /// Make what the program declares about a model act on this runtime
+    /// (model prices MP-1): a model with a provider answers to its name
+    /// through that provider, an `embeds:` model embeds, and a declared
+    /// price prices its calls. Both tiers start declarations through this.
+    pub fn register_model_declaration(&self, declaration: &ModelDeclaration) {
+        if let (Some(provider), Some(model_id)) = (&declaration.provider, &declaration.model_id) {
+            self.register_declared_model(&declaration.name, provider, model_id);
+            if let Some(dimension) = declaration.embeds {
+                self.register_embedding_model(&declaration.name, provider, model_id, dimension);
+            }
+        }
+        if let Some(price) = declaration.price {
+            self.declared_prices.write().unwrap().insert(declaration.name.clone(), price);
+        }
+    }
+
+    /// What a call to `model` with this usage cost. A `corvid.toml`
+    /// price overrides the program's declared one, for a deployment; a model
+    /// priced by neither costs $0.
+    pub fn model_call_cost(&self, model: &str, prompt_tokens: u64, completion_tokens: u64) -> f64 {
+        if model.is_empty() {
+            return 0.0;
+        }
+        if let Some(configured) = self.model_catalog.get(model).filter(|entry| entry.priced) {
+            return configured.estimated_cost(prompt_tokens, completion_tokens);
+        }
+        self.declared_prices.read().unwrap().get(model).map_or(0.0, |price| {
+            price.per_token_in() * prompt_tokens as f64 + price.per_token_out() * completion_tokens as f64
+        })
     }
 
     pub fn provider_health(&self) -> Vec<ProviderHealth> {
@@ -79,9 +111,12 @@ impl Runtime {
         if let Some(err) = &self.model_catalog_error {
             return Err(err.clone());
         }
-        Ok(self
-            .model_catalog
-            .describe_named_model(model_name, prompt_tokens, completion_tokens))
+        let mut selection = self.model_catalog.describe_named_model(model_name, prompt_tokens, completion_tokens);
+        // What the call costs comes from the one place every reader asks,
+        // so the budget, the ledger and the routing reports agree (model
+        // prices MP-1): the catalog alone does not hold declared prices.
+        selection.cost_estimate = self.model_call_cost(model_name, prompt_tokens, completion_tokens);
+        Ok(selection)
     }
 
     pub fn model_version(&self, model_name: &str) -> Option<String> {

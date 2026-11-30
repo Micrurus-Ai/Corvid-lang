@@ -1,0 +1,103 @@
+//! The `model` declarations a program makes, as each tier starts them (model
+//! prices MP-1).
+//!
+//! The interpreter reads them from the IR; a native program carries them as
+//! JSON its `main`, or a library's first call, installs before the runtime is
+//! built. Both turn the same [`ModelDeclaration`] into the same registrations
+//! through [`crate::Runtime::register_model_declaration`], so a declared model
+//! reaches its provider, embeds, and is priced the same way on every tier.
+
+use serde::{Deserialize, Serialize};
+
+/// What a program declares about one model that the runtime acts on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelDeclaration {
+    pub name: String,
+    /// The provider that serves it and the provider's id for it.
+    pub provider: Option<String>,
+    pub model_id: Option<String>,
+    /// `embeds: N`: it is an embedding model, its vectors this long.
+    pub embeds: Option<u32>,
+    /// What a million tokens cost on it, in dollars.
+    pub price: Option<DeclaredPrice>,
+}
+
+/// A declared price per million tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DeclaredPrice {
+    pub input_per_million: f64,
+    pub output_per_million: f64,
+}
+
+impl DeclaredPrice {
+    pub fn per_token_in(&self) -> f64 {
+        self.input_per_million / corvid_ast::TOKENS_PER_PRICE
+    }
+
+    pub fn per_token_out(&self) -> f64 {
+        self.output_per_million / corvid_ast::TOKENS_PER_PRICE
+    }
+}
+
+impl ModelDeclaration {
+    pub fn from_ir(model: &corvid_ir::IrModel) -> Self {
+        ModelDeclaration {
+            name: model.name.clone(),
+            provider: model.provider.clone(),
+            model_id: model.provider_model.clone(),
+            embeds: model.embeds,
+            price: model.price.map(|price| DeclaredPrice {
+                input_per_million: price.input_per_million,
+                output_per_million: price.output_per_million,
+            }),
+        }
+    }
+
+    /// Whether the runtime has anything to register for it.
+    fn acts_on(&self) -> bool {
+        (self.provider.is_some() && self.model_id.is_some()) || self.price.is_some()
+    }
+}
+
+/// The program's model declarations the runtime acts on.
+pub fn model_declarations(ir: &corvid_ir::IrFile) -> Vec<ModelDeclaration> {
+    ir.models.iter().map(ModelDeclaration::from_ir).filter(ModelDeclaration::acts_on).collect()
+}
+
+/// The declarations a native program embeds, or `None` when it has none.
+pub fn model_declarations_json(ir: &corvid_ir::IrFile) -> Option<String> {
+    let declarations = model_declarations(ir);
+    if declarations.is_empty() {
+        return None;
+    }
+    Some(serde_json::to_string(&declarations).expect("model declarations serialize"))
+}
+
+pub fn model_declarations_from_json(text: &str) -> Result<Vec<ModelDeclaration>, String> {
+    serde_json::from_str(text).map_err(|error| format!("the embedded model declarations are not readable: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declaration_survives_the_trip_a_native_program_makes() {
+        let declarations = vec![ModelDeclaration {
+            name: "fast".into(),
+            provider: Some("openai".into()),
+            model_id: Some("gpt-4o-mini".into()),
+            embeds: None,
+            price: Some(DeclaredPrice { input_per_million: 0.15, output_per_million: 0.6 }),
+        }];
+        let text = serde_json::to_string(&declarations).unwrap();
+        assert_eq!(model_declarations_from_json(&text).unwrap(), declarations);
+    }
+
+    #[test]
+    fn a_price_per_million_is_a_price_per_token() {
+        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0 };
+        assert!((price.per_token_in() - 0.000003).abs() < 1e-15);
+        assert!((price.per_token_out() - 0.000015).abs() < 1e-15);
+    }
+}

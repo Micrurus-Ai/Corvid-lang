@@ -126,6 +126,7 @@ pub fn lower_file(
     // table so call-site lowering can consult it without threading
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
+    runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
     for agent in &ir.agents {
         if let Some(budget) = agent.cost_budget {
             runtime.agent_budgets.insert(agent.id, budget);

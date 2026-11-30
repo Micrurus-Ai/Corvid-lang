@@ -361,6 +361,11 @@ pub fn interpreter_runtime(
     let mut builder = Runtime::builder()
         .approver(std::sync::Arc::new(StdinApprover::new()))
         .tracer(tracer);
+    // The model catalog (`[llm.models.*]`, which overrides declared prices)
+    // is the program's project's, wherever `corvid run` is started from.
+    if let Some(dir) = std::fs::canonicalize(path).ok().and_then(|source| source.parent().map(Path::to_path_buf)) {
+        builder = builder.model_catalog_root(dir);
+    }
     #[cfg(feature = "python")]
     if !ir.tools.is_empty() {
         let tools = corvid_runtime::python_tools::install_python_tools(path)?;

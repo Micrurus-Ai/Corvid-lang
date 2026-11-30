@@ -1,5 +1,6 @@
 # Corvid — learnings
 
+Give a model its price, per million tokens as the provider publishes it: `input_cost_per_million: $0.15` and `output_cost_per_million: $0.60` on the `model` declaration, both or neither. Every call to it is then priced, so a `@budget` stops at the real spend, on the interpreter and in a compiled binary. A `corvid.toml` `[llm.models.<name>]` entry with the same two fields overrides the price for a deployment. The old per-token `cost_per_token_in` and `cost_per_token_out` no longer compile; the error gives the amount to write.
 Embedding columns and `nearest` now work on PostgreSQL too, exactly as on SQLite. pgvector's own index for very large tables comes next.
 
 A PostgreSQL `database` declared `tls: required` now refuses a server that does not offer TLS. Before, it connected unencrypted in that case. If a connection now fails with the `tls: required` hint, turn TLS on for the server, or declare `tls: disabled` for a local database.

@@ -998,6 +998,7 @@ impl<'a> Checker<'a> {
                 // `temperature: 20` fails compile, not dispatch.
                 Decl::Model(m) => {
                     self.check_model_provider(m);
+                    self.check_model_prices(m);
                     for f in &m.fields {
                         let corvid_ast::DimensionValue::Number(n) = &f.value else {
                             continue;
@@ -1106,6 +1107,7 @@ mod actions;
 mod call;
 mod model_call;
 mod model_decl_call;
+mod model_prices;
 mod case;
 mod decl;
 mod decl_eval;

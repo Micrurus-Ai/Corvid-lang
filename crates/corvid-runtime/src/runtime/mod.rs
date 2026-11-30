@@ -93,6 +93,11 @@ pub struct Runtime {
     default_model: String,
     model_catalog: ModelCatalog,
     model_catalog_error: Option<RuntimeError>,
+    /// The prices the program declares on its models, by model name (model
+    /// prices MP-1). Kept apart from `model_catalog`, which routing and
+    /// failover read, so declaring a price changes what a call costs and
+    /// never which model a call reaches.
+    declared_prices: Arc<std::sync::RwLock<std::collections::HashMap<String, crate::model_declarations::DeclaredPrice>>>,
     rollout_state: Arc<AtomicU64>,
     calibration: CalibrationStore,
     prompt_cache: PromptCache,
@@ -628,6 +633,36 @@ mod tests {
         assert_eq!(selected.capability_picked.as_deref(), Some("expert"));
     }
 
+    fn priced_declaration(name: &str, input: f64, output: f64) -> crate::model_declarations::ModelDeclaration {
+        crate::model_declarations::ModelDeclaration {
+            name: name.into(),
+            provider: None,
+            model_id: None,
+            embeds: None,
+            price: Some(crate::model_declarations::DeclaredPrice { input_per_million: input, output_per_million: output }),
+        }
+    }
+
+    /// A declared price prices a call (model prices MP-1); a model priced by
+    /// nothing costs $0; and a `corvid.toml` price overrides the declared
+    /// one, while an entry that gives no price leaves it.
+    #[test]
+    fn a_call_is_priced_by_its_declaration_unless_the_catalog_prices_it() {
+        let runtime = Runtime::builder()
+            .model(RegisteredModel::new("configured").cost_per_token_in(0.000001).cost_per_token_out(0.000002))
+            .model(RegisteredModel::new("described").capability("basic"))
+            .build();
+        runtime.register_model_declaration(&priced_declaration("fast", 0.15, 0.60));
+        runtime.register_model_declaration(&priced_declaration("configured", 100.0, 100.0));
+        runtime.register_model_declaration(&priced_declaration("described", 3.0, 15.0));
+
+        let cost = |model: &str| runtime.model_call_cost(model, 1_000_000, 1_000_000);
+        assert!((cost("fast") - 0.75).abs() < 1e-9, "{}", cost("fast"));
+        assert!((cost("configured") - 3.0).abs() < 1e-9, "{}", cost("configured"));
+        assert!((cost("described") - 18.0).abs() < 1e-9, "{}", cost("described"));
+        assert_eq!(cost("unknown"), 0.0);
+    }
+
     #[test]
     fn builder_can_load_model_catalog_from_project_root() {
         let dir = tempfile::tempdir().unwrap();
@@ -636,12 +671,13 @@ mod tests {
             r#"
 [llm.models.haiku]
 capability = "basic"
-cost_per_token_in = 0.00000025
-cost_per_token_out = 0.00000125
+input_cost_per_million = 0.25
+output_cost_per_million = 1.25
 
 [llm.models.opus]
 capability = "expert"
-cost_per_token_in = 0.000015
+input_cost_per_million = 15
+output_cost_per_million = 75
 "#,
         )
         .unwrap();

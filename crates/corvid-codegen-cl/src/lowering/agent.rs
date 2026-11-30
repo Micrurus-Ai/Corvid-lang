@@ -86,6 +86,13 @@ pub(super) fn define_extern_c_wrapper(
         builder.switch_to_block(entry);
         builder.seal_block(entry);
 
+        // A library's runtime starts at its first call, so each exported
+        // agent installs the model declarations first; only the first counts.
+        if let Some(declarations) = &runtime.model_declarations {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, declarations, agent.span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
         let embed_init_ref = module.declare_func_in_func(runtime.runtime_embed_init, builder.func);
         builder.ins().call(embed_init_ref, &[]);
         let begin_observation_ref =

@@ -3,14 +3,15 @@
 //! interpreter's own message, and a budget covers everything its call tree
 //! spends, arms included.
 //!
-//! The binary's model is the test mock, priced through the test-only
-//! `CORVID_TEST_MOCK_LLM_PRICE` and `CORVID_TEST_MOCK_LLM_TOKENS`: every
-//! call reports one token in and one out at $0.15 each, $0.30 a call.
+//! The binary's model is the test mock, priced by the program's own `model`
+//! declaration (model prices MP-1): every call reports a thousand tokens in
+//! and a thousand out, at $150 a million each way, so $0.30 a call.
 
 use super::{ir_of, native_command, test_tools_lib_path};
 use corvid_codegen_cl::build_native_to_disk;
 
-const PROMPT: &str = "prompt answer(q: String) -> String:\n    \"Answer {q}.\"\n\n";
+const PROMPT: &str = "model priced:\n    input_cost_per_million: $150\n    output_cost_per_million: $150\n\n\
+                      prompt answer(q: String) -> String:\n    \"Answer {q}.\"\n\n";
 
 fn run_priced(src: &str) -> std::process::Output {
     let ir = ir_of(src);
@@ -21,8 +22,7 @@ fn run_priced(src: &str) -> std::process::Output {
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_RESPONSE", "an answer")
         .env("CORVID_MODEL", "priced")
-        .env("CORVID_TEST_MOCK_LLM_PRICE", "0.15,0.15")
-        .env("CORVID_TEST_MOCK_LLM_TOKENS", "1,1")
+        .env("CORVID_TEST_MOCK_LLM_TOKENS", "1000,1000")
         .output()
         .expect("run compiled binary")
 }
@@ -69,4 +69,33 @@ fn a_compiled_call_tree_within_its_budget_runs() {
     let output = run_priced(&src);
     assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "an answer");
+}
+
+/// A `corvid.toml` price overrides the declared one for a deployment: at
+/// $50 a million each way a call costs $0.10, so the same two calls stay
+/// within the $0.50 budget the declared price passes.
+#[test]
+fn a_configured_price_overrides_the_declared_one() {
+    let src = format!(
+        "{PROMPT}agent helper() -> String:\n    first = answer(\"one\")\n    return answer(\"two\")\n\n\
+         @budget($0.50)\nagent main() -> String:\n    return helper()\n"
+    );
+    let ir = ir_of(&src);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    std::fs::write(
+        tmp.path().join("corvid.toml"),
+        "[llm.models.priced]\ninput_cost_per_million = \"$50\"\noutput_cost_per_million = \"$50\"\n",
+    )
+    .unwrap();
+    let output = native_command(&bin)
+        .current_dir(tmp.path())
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_RESPONSE", "an answer")
+        .env("CORVID_MODEL", "priced")
+        .env("CORVID_TEST_MOCK_LLM_TOKENS", "1000,1000")
+        .output()
+        .expect("run compiled binary");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
 }

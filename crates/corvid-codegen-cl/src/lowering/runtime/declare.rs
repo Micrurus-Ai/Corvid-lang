@@ -442,6 +442,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let register_connectors_id = module
         .declare_function("corvid_register_connectors", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_connectors: {e}"), Span::new(0, 0)))?;
+    let register_models_id = module
+        .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
 
     // `int.to_string()`, `float.to_string()`, `bool.to_string()`, in the
     // interpreter's text.
@@ -856,6 +859,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         bench_finish_trial: bench_finish_trial_id,
         runtime_init: runtime_init_id,
         register_connectors: register_connectors_id,
+        register_models: register_models_id,
+        model_declarations: None,
         secret_eq,
         int_to_string,
         float_to_string,

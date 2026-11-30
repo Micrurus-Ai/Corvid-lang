@@ -467,7 +467,18 @@ pub struct IrModel {
     pub provider_model: Option<String>,
     /// `embeds: N`: the model is an embedding model, its vectors this long.
     pub embeds: Option<u32>,
+    /// The model's price, from `input_cost_per_million` and
+    /// `output_cost_per_million` (model prices MP-1). The checker holds the
+    /// two to both or neither.
+    pub price: Option<IrModelPrice>,
     pub span: Span,
+}
+
+/// What a million tokens cost on a model, in dollars, as providers publish it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IrModelPrice {
+    pub input_per_million: f64,
+    pub output_per_million: f64,
 }
 
 #[derive(Debug, Clone)]

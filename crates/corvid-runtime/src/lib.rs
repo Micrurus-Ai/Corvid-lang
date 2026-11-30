@@ -85,6 +85,7 @@ pub mod caller_tokens;
 pub mod data_keys;
 pub mod held_upload;
 pub mod llm;
+pub mod model_declarations;
 pub mod models;
 pub mod native_layout;
 mod native_trace;

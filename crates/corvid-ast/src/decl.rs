@@ -2365,8 +2365,8 @@ pub enum EvalAssert {
 ///
 /// ```text
 /// model haiku:
-///     cost_per_token_in: $0.00000025
-///     cost_per_token_out: $0.00000125
+///     input_cost_per_million: $0.25
+///     output_cost_per_million: $1.25
 ///     capability: basic
 ///     latency: fast
 ///     max_context: 200000

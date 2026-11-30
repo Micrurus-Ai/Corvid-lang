@@ -473,7 +473,7 @@ extend Line:
         let src = "\
 model haiku:
     capability: basic
-    cost_per_token_in: $0.00000025
+    input_cost_per_million: $0.25
 ";
         let r = resolve_src(src);
         assert!(r.errors.is_empty(), "errors: {:?}", r.errors);

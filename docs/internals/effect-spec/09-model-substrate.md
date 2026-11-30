@@ -15,8 +15,8 @@ A project declares its available models. Each model carries a dimensional profil
 ```corvid
 # expect: skip
 model haiku:
-    cost_per_token_in: $0.00000025
-    cost_per_token_out: $0.00000125
+    input_cost_per_million: $0.25
+    output_cost_per_million: $1.25
     capability: basic
     latency: fast
     max_context: 200000
@@ -24,7 +24,8 @@ model haiku:
     privacy_tier: standard
 
 model opus:
-    cost_per_token_in: $0.000015
+    input_cost_per_million: $15
+    output_cost_per_million: $75
     capability: expert
 
 model deepseek_math:

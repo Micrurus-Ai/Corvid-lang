@@ -113,6 +113,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_register_connectors(specs)`: install the embedded
     /// connector specs before `corvid_runtime_init`.
     pub register_connectors: FuncId,
+    /// `corvid_register_models(declarations)`: install the program's model
+    /// declarations before the runtime is built (model prices MP-1), with
+    /// the JSON to install, or `None` when it declares none the runtime
+    /// acts on.
+    pub register_models: FuncId,
+    pub model_declarations: Option<String>,
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,

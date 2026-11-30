@@ -1848,14 +1848,14 @@ agent good(x: String) -> String:
     #[test]
     fn parses_minimal_model_decl() {
         let file = parse_file_src(
-            "model haiku:\n    cost_per_token_in: $0.00000025\n    capability: basic\n",
+            "model haiku:\n    input_cost_per_million: $0.25\n    capability: basic\n",
         );
         assert_eq!(file.decls.len(), 1);
         match &file.decls[0] {
             Decl::Model(m) => {
                 assert_eq!(m.name.name, "haiku");
                 assert_eq!(m.fields.len(), 2);
-                assert_eq!(m.fields[0].name.name, "cost_per_token_in");
+                assert_eq!(m.fields[0].name.name, "input_cost_per_million");
                 assert!(matches!(
                     m.fields[0].value,
                     corvid_ast::DimensionValue::Cost(_)
@@ -1884,7 +1884,7 @@ agent good(x: String) -> String:
     #[test]
     fn parses_model_with_mixed_value_types() {
         let file = parse_file_src(
-            "model opus:\n    cost_per_token_in: $0.000015\n    capability: expert\n    max_context: 200000\n    streaming: true\n",
+            "model opus:\n    input_cost_per_million: $15\n    capability: expert\n    max_context: 200000\n    streaming: true\n",
         );
         let m = match &file.decls[0] {
             Decl::Model(m) => m,

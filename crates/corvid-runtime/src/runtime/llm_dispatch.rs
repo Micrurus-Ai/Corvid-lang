@@ -1088,13 +1088,7 @@ impl Runtime {
         adapter: Option<String>,
         usage: crate::llm::TokenUsage,
     ) -> f64 {
-        let cost_usd = if actual_model.is_empty() {
-            0.0
-        } else {
-            self.model_catalog
-                .describe_named_model(actual_model, usage.prompt_tokens as u64, usage.completion_tokens as u64)
-                .cost_estimate
-        };
+        let cost_usd = self.model_call_cost(actual_model, usage.prompt_tokens as u64, usage.completion_tokens as u64);
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());

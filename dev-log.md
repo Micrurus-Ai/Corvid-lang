@@ -1,5 +1,41 @@
 # Corvid dev log
 
+### Model prices, MP-1: a declared price prices every call, on both tiers
+
+A `model` declaration now says what it costs, per million tokens as providers publish it, and every call to it is priced from that on the interpreter and in native code:
+
+```corvid
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+```
+
+**What changed:**
+- **One spelling.** The checker and the `corvid.toml` catalog read these two names, from one set in `corvid_ast::model_price`, both or neither. The per-token `cost_per_token_in` and `cost_per_token_out` are refused in both places, with the amount to write (`$0.00000025` becomes `$0.25`).
+- **Every tier.** Both tiers start declarations through `Runtime::register_model_declaration`. A native binary embeds them and installs them before its runtime is built, in `main` or at a library's first call. That also closes the filed gap that a native program's declared model reached no provider.
+- **The override.** A `corvid.toml` price overrides a declared one for a deployment. `corvid run` now reads that file from the program's directory, not the working directory.
+- **The hook is gone.** The native budget tests price their model in source, so the test-only `CORVID_TEST_MOCK_LLM_PRICE` is removed.
+
+**Why prices are not in the routing catalog.** The first plan registered each declared model in the runtime's model catalog. Reading it showed that a catalog model with no constraints fails over to any model of another provider, so adding declared models would have opened failover paths no source chose. Declared prices are kept apart and read only when a call is priced. A price changes what a call costs, never which model it reaches.
+
+**Found and fixed:** the interpreter charged a budget from its own cost path, which read only the routing catalog, while dispatch recorded the call in the ledger from another. A declared price would have reached the ledger and not the budget. `Runtime::describe_named_model` now prices through `model_call_cost`, the one answer every reader gets, including the `model_selected` estimates routing reports add up. The interpreter test that proves a declared price stops a budget failed before this.
+
+**Found and filed:**
+- declared models take no part in run-time capability routing;
+- unconstrained failover reaches any provider;
+- money is `f64` in the run-time cost path;
+- a native binary reads its override from its working directory.
+
+The first draft of the proposal was corrected first: it said nothing priced a model outside tests, but the undocumented `corvid.toml` table already did.
+
+**Proof:**
+- checker tests (`corvid-types` `tests/model_prices.rs`): the pair rule, dollar amounts, the retired names;
+- catalog tests: the retired name, the pair, unpriced is not free;
+- the price order: a declared price, a catalog override, a catalog entry with no price;
+- the interpreter's budget stopped by a declared price;
+- native binaries whose budget stops are priced from source, and a `corvid.toml` override that keeps the same calls within budget.
 ### Embedding columns and `nearest` on PostgreSQL (embeddings E3a)
 
 An `Embedding<m>` column now works on PostgreSQL. It is a domain per dimension, `corvid_embedding_3`, over `bytea`, holding the same stored form as SQLite: the tag, the model's identity, then the numbers. The domain's check makes the database itself refuse bytes that are not Corvid's tag or not the column's length. Each value still carries its model's identity, so a vector from another model is refused by name when read, and `nearest` ranks exactly in the interpreter, as on SQLite. `E0253` no longer refuses the column on PostgreSQL.

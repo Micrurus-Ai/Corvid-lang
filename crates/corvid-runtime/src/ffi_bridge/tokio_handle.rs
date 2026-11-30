@@ -96,17 +96,6 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     // API calls in CI even when keys leak into the env.
     if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
         b = b.llm(Arc::new(EnvVarMockAdapter::from_env()));
-        // Test-only: `CORVID_TEST_MOCK_LLM_PRICE=in,out` prices the model
-        // `CORVID_MODEL` names per token, so a test can give a model call a
-        // cost. No production path prices a model yet (filed on the
-        // roadmap: model prices).
-        if let (Ok(model), Ok(price)) = (std::env::var("CORVID_MODEL"), std::env::var("CORVID_TEST_MOCK_LLM_PRICE")) {
-            if let Some((input, output)) = price.split_once(',') {
-                if let (Ok(input), Ok(output)) = (input.trim().parse::<f64>(), output.trim().parse::<f64>()) {
-                    b = b.model(crate::models::RegisteredModel::new(&model).cost_per_token_in(input).cost_per_token_out(output));
-                }
-            }
-        }
     }
     // Every provider, from the one table both tiers wire from.
     b = crate::llm::providers::with_providers_from_env(b);
@@ -145,7 +134,7 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     }
 
     b = install_connectors(b);
-    b.build()
+    with_model_declarations(b.build())
 }
 
 /// The connector specs the compiled program embeds, installed by its
@@ -163,6 +152,40 @@ static REGISTERED_CONNECTORS: std::sync::OnceLock<String> = std::sync::OnceLock:
 pub unsafe extern "C" fn corvid_register_connectors(specs: crate::abi::CorvidString) {
     let text = unsafe { specs.as_str() }.to_string();
     let _ = REGISTERED_CONNECTORS.set(text);
+}
+
+/// The model declarations the compiled program embeds (model prices MP-1),
+/// installed by its `main`, or a library's first call, through
+/// [`corvid_register_models`] before the runtime is built.
+static REGISTERED_MODELS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Install the model declarations a native program embeds, so a declared
+/// model reaches its provider and its declared price prices its calls, as on
+/// the interpreter. The first call wins: a library makes it before each
+/// call's runtime start, and only the first one counts.
+///
+/// # Safety
+/// `declarations` must be a live Corvid string holding the JSON the compiler
+/// wrote with `model_declarations::model_declarations_json`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_register_models(declarations: crate::abi::CorvidString) {
+    if REGISTERED_MODELS.get().is_some() {
+        return;
+    }
+    let text = unsafe { declarations.as_str() }.to_string();
+    let _ = REGISTERED_MODELS.set(text);
+}
+
+/// Start the embedded model declarations on a runtime just built.
+fn with_model_declarations(runtime: Runtime) -> Runtime {
+    if let Some(text) = REGISTERED_MODELS.get() {
+        let declarations = crate::model_declarations::model_declarations_from_json(text)
+            .unwrap_or_else(|reason| panic!("internal compiler error: {reason}"));
+        for declaration in &declarations {
+            runtime.register_model_declaration(declaration);
+        }
+    }
+    runtime
 }
 
 /// Install the embedded connectors on `b`, with the mode and HTTP policy
@@ -269,7 +292,7 @@ pub(super) fn build_embedded_corvid_runtime() -> Runtime {
     }
 
     b = install_connectors(b);
-    b.build()
+    with_model_declarations(b.build())
 }
 
 pub(super) fn build_tracer_from_env_or_default() -> Tracer {

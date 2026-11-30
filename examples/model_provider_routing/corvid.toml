@@ -14,8 +14,8 @@ privacy_tier = "hosted"
 latency_tier = "low"
 context_window = 128000
 structured_output = true
-cost_per_token_in = "$0.0000004"
-cost_per_token_out = "$0.0000016"
+input_cost_per_million = "$0.40"
+output_cost_per_million = "$1.60"
 
 [llm.models.anthropic_deep]
 provider = "anthropic"
@@ -25,8 +25,8 @@ privacy_tier = "hosted"
 latency_tier = "normal"
 context_window = 200000
 structured_output = true
-cost_per_token_in = "$0.000003"
-cost_per_token_out = "$0.000015"
+input_cost_per_million = "$3"
+output_cost_per_million = "$15"
 
 [llm.models.ollama_local]
 provider = "ollama"
@@ -36,5 +36,5 @@ privacy_tier = "local"
 latency_tier = "local"
 context_window = 8192
 structured_output = true
-cost_per_token_in = "$0"
-cost_per_token_out = "$0"
+input_cost_per_million = "$0"
+output_cost_per_million = "$0"

@@ -86,3 +86,37 @@ fn a_call_tree_within_its_budget_runs() {
         .block_on(async { run_agent(&ir, "main", vec![], &rt).await });
     assert!(out.is_ok(), "{out:?}");
 }
+
+/// The program's own `model` declaration prices its calls (model prices
+/// MP-1): with no price given to the runtime, the declared $150,000 a
+/// million each way makes each one-token-each-way call cost $0.30, and the
+/// budget stops the run at the same point.
+#[test]
+fn a_declared_price_prices_the_call_a_budget_is_held_to() {
+    let src = format!(
+        "model priced:\n    input_cost_per_million: $150000\n    output_cost_per_million: $150000\n\n\
+         {PROMPT}agent helper() -> String:\n    first = answer(\"one\")\n    return answer(\"two\")\n\n\
+         @budget($0.50)\nagent main() -> String:\n    return helper()\n"
+    );
+    let ir = ir_of(&src);
+    let rt = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("priced").reply_with_usage(
+            "answer",
+            json!("an answer"),
+            TokenUsage { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cache_read_tokens: 0, cache_write_tokens: 0 },
+        )))
+        .default_model("priced")
+        .build();
+    let err = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { run_agent(&ir, "main", vec![], &rt).await })
+        .expect_err("the declared price makes the budget stop the run");
+    match err.kind {
+        InterpErrorKind::BudgetExceeded { budget, used } => {
+            assert!((budget - 0.50).abs() < 1e-9 && (used - 0.60).abs() < 1e-9, "budget {budget}, used {used}");
+        }
+        other => panic!("expected BudgetExceeded, got {other:?}"),
+    }
+}

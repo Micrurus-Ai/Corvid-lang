@@ -13,18 +13,21 @@ A project declares its available models as top-level `model` blocks. Each field 
 ```corvid
 # expect: compile
 model haiku:
-    cost_per_token_in: $0.00000025
-    cost_per_token_out: $0.00000125
+    input_cost_per_million: $0.25
+    output_cost_per_million: $1.25
     capability: basic
     latency: fast
 
 model opus:
-    cost_per_token_in: $0.000015
+    input_cost_per_million: $15
+    output_cost_per_million: $75
     capability: expert
     latency: normal
 ```
 
 The parser's `parse_model_decl` (see [crates/corvid-syntax/src/parser.rs](../../crates/corvid-syntax/src/parser.rs)) produces `ModelDecl { name, fields, span }`. The resolver registers the model name under `DeclKind::Model` — duplicate models, or name collisions with tools / prompts / agents / effects, fail to resolve with `DuplicateDecl`.
+
+**Prices.** `input_cost_per_million` and `output_cost_per_million` are a model's price, both or neither, in dollars per million tokens as providers publish them. Every tier prices a call to the model from them, so the run-time `@budget` stop, the usage ledger and lineage see its real cost; a `corvid.toml` `[llm.models.<name>]` entry with the same two fields overrides them for a deployment. The per-token `cost_per_token_in` and `cost_per_token_out` they replace are refused, naming the amount to write. See [model prices](../../proposals/model-prices.md).
 
 **Inventive angle.** Field names are not hardcoded. A user who declares a custom dimension `fairness` via `corvid.toml` can freely write `fairness: 0.92` inside a model block. The catalog is user-extensible in the same way the effect algebra is.
 

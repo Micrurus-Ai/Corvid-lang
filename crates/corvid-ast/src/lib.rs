@@ -9,6 +9,7 @@
 pub mod decl;
 pub mod effect;
 pub mod expr;
+pub mod model_price;
 pub mod replay_expr;
 pub mod span;
 pub mod stmt;
@@ -18,6 +19,7 @@ pub mod visit;
 pub use decl::*;
 pub use effect::*;
 pub use expr::*;
+pub use model_price::*;
 pub use replay_expr::*;
 pub use span::*;
 pub use stmt::*;
