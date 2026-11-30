@@ -195,12 +195,13 @@ struct Listening {
 async fn listen(url: &str, tls: bool) -> Result<Listening, RuntimeError> {
     let failed = |e: tokio_postgres::Error| RuntimeError::Other(format!("cannot listen for shared table commits: {e}"));
     let (sender, notifications) = tokio::sync::mpsc::unbounded_channel();
+    let config = super::connection_config(url, tls)?;
     let client = if tls {
-        let (client, connection) = tokio_postgres::connect(url, super::VerifiedTls::new()?).await.map_err(failed)?;
+        let (client, connection) = config.connect(super::VerifiedTls::new()?).await.map_err(failed)?;
         tokio::spawn(forward(connection, sender));
         client
     } else {
-        let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls).await.map_err(failed)?;
+        let (client, connection) = config.connect(tokio_postgres::NoTls).await.map_err(failed)?;
         tokio::spawn(forward(connection, sender));
         client
     };

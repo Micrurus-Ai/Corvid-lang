@@ -8,8 +8,9 @@
 //!
 //! `tls: required` encrypts the connection and verifies the server's
 //! certificate against the standard web roots; a server whose
-//! certificate does not verify is refused. `tls: disabled` connects
-//! without encryption, as the source declared.
+//! certificate does not verify, or that does not offer TLS at all, is
+//! refused, whatever the connection string's `sslmode` says. `tls:
+//! disabled` connects without encryption, as the source declared.
 
 use crate::db::{db_value_to_postgres_param, postgres_cell_value, DbValue};
 use crate::errors::RuntimeError;
@@ -28,16 +29,13 @@ pub struct PostgresTables {
 
 impl PostgresTables {
     pub async fn connect(url: &str, tls: bool) -> Result<Self, RuntimeError> {
+        let config = connection_config(url, tls)?;
         let client = if tls {
-            let (client, connection) = tokio_postgres::connect(url, VerifiedTls::new()?)
-                .await
-                .map_err(|e| connect_error(e, tls))?;
+            let (client, connection) = config.connect(VerifiedTls::new()?).await.map_err(|e| connect_error(e, tls))?;
             tokio::spawn(connection);
             client
         } else {
-            let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls)
-                .await
-                .map_err(|e| connect_error(e, tls))?;
+            let (client, connection) = config.connect(tokio_postgres::NoTls).await.map_err(|e| connect_error(e, tls))?;
             tokio::spawn(connection);
             client
         };
@@ -63,6 +61,23 @@ impl PostgresTables {
         let rows = self.client.query(sql, &refs).await.map_err(statement_error)?;
         Ok(rows.iter().map(|row| columns.iter().map(|c| postgres_cell_value(row, c)).collect()).collect())
     }
+}
+
+/// The connection settings for `url` under the declared TLS policy. Under
+/// `tls: required` the connection must be encrypted: the driver's default,
+/// `sslmode=prefer`, would quietly connect without encryption to a server
+/// that does not offer TLS, so it is set to `require`, over anything the
+/// connection string says. Every Postgres connection Corvid opens (tables,
+/// the shared commit feed, `corvid migrate`) is configured here. The URL is
+/// never quoted in an error, because it can hold a password.
+pub fn connection_config(url: &str, tls: bool) -> Result<tokio_postgres::Config, RuntimeError> {
+    let mut config: tokio_postgres::Config = url
+        .parse()
+        .map_err(|e: tokio_postgres::Error| RuntimeError::Other(format!("the Postgres connection string is not valid: {e}")))?;
+    if tls {
+        config.ssl_mode(tokio_postgres::config::SslMode::Require);
+    }
+    Ok(config)
 }
 
 fn connect_error(error: tokio_postgres::Error, tls: bool) -> RuntimeError {
@@ -167,5 +182,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for VerifiedStream<S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> TlsStream for VerifiedStream<S> {
     fn channel_binding(&self) -> ChannelBinding {
         ChannelBinding::none()
+    }
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::connection_config;
+    use tokio_postgres::config::SslMode;
+
+    /// `tls: required` always requires encryption, even when the
+    /// connection string asks for less; `tls: disabled` leaves it as written.
+    #[test]
+    fn required_tls_overrides_the_connection_strings_sslmode() {
+        for url in ["postgres://u@db.example/app", "postgres://u@db.example/app?sslmode=disable", "postgres://u@db.example/app?sslmode=prefer"] {
+            assert_eq!(connection_config(url, true).unwrap().get_ssl_mode(), SslMode::Require, "{url}");
+        }
+        assert_eq!(connection_config("postgres://u@db.example/app?sslmode=disable", false).unwrap().get_ssl_mode(), SslMode::Disable);
+        let error = connection_config("postgres://u:hunter2@db.example:notaport/app", true).unwrap_err().to_string();
+        assert!(!error.contains("hunter2"), "a password is never quoted: {error}");
     }
 }

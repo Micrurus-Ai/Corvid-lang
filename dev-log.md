@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### `tls: required` now refuses a server that offers no TLS (security fix)
+
+Found while setting up a local PostgreSQL for E3. A `database` declared `tls: required` connected to a server with TLS turned off and ran every query in plain text. The Postgres driver's default `sslmode` is `prefer`: given a TLS connector, it still falls back to an unencrypted connection when the server declines TLS. So `tls: required` verified a certificate when the server offered one, but did not insist on encryption. A server misconfigured, or a network attacker answering "no TLS", got the queries and the password in the clear. The existing test only ran against a server with a self-signed certificate, so it never saw the gap.
+
+**Fixed:** `tables::connection_config(url, tls)` is now the one place every Postgres connection is configured: tables, the shared commit feed and `corvid migrate`. Under `tls: required` it sets `sslmode=require`, overriding anything the connection string says. It never quotes the URL in an error, because it can hold a password.
+
+**Proof:** `required_tls_overrides_the_connection_strings_sslmode` (unit, including a connection string asking for `sslmode=disable`). `a_required_tls_connection_refuses_an_unverified_server` now passes against a server with no TLS. Every table test and the CLI tests ran against a local PostgreSQL 14.
+
 ### Native parallel arms, NP-4a: a native binary stops at an `@budget` at run time
 
 Native code only flagged an overspend in an exported agent's observation, which a library host could read; a binary kept calling models. Now a binary stops the moment a spend passes a budget, with the interpreter's message (`corvid: budget exceeded: used $0.6000 over budget $0.5000`).
