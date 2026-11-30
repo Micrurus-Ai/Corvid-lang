@@ -39,6 +39,7 @@ use std::sync::Arc;
 
 pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
+pub use image_generation::{ImageModel, OpenAiPainter, Painter};
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
@@ -61,6 +62,7 @@ mod embedding_calls;
 mod model_calls;
 mod model_catalog;
 mod speech_calls;
+mod image_generation;
 mod media_generation;
 mod media_kind;
 mod speech_synthesis;
@@ -93,6 +95,8 @@ pub struct Runtime {
     transcription_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<transcription_calls::TranscriptionModel>>>>,
     /// The program's declared speech models, by name (AI breadth B2).
     speech_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<speech_synthesis::SpeechModel>>>>,
+    /// The program's declared image models, by name (AI breadth B3).
+    image_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<image_generation::ImageModel>>>>,
     /// The `(database, table)` pairs whose embedding columns' recorded
     /// models this run has checked (embeddings E3b), so each is read once.
     pub(crate) checked_embedding_tables: Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
@@ -673,6 +677,8 @@ mod tests {
             transcribes: false,
             speaks: None,
             voice: None,
+            draws: None,
+            size: None,
             price: Some(crate::model_declarations::DeclaredPrice {
                 input_per_million: input,
                 output_per_million: output,
@@ -716,6 +722,8 @@ mod tests {
             transcribes: false,
             speaks: None,
             voice: None,
+            draws: None,
+            size: None,
             price: None,
         };
         runtime.register_model_declaration(&declared);
@@ -728,6 +736,8 @@ mod tests {
             transcribes: false,
             speaks: None,
             voice: None,
+            draws: None,
+            size: None,
             price: None,
         };
         runtime.register_model_declaration(&local);

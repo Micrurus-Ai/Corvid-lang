@@ -463,6 +463,7 @@ impl RuntimeBuilder {
             embedding_models: Default::default(),
             transcription_models: Default::default(),
             speech_models: Default::default(),
+            image_models: Default::default(),
             checked_embedding_tables: Default::default(),
             tools: self.tools,
             llms,

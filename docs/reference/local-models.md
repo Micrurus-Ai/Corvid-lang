@@ -219,6 +219,30 @@ agent read_aloud(text: String) -> Bytes:
 
 Narrowed for now: OpenAI is the one provider; native builds refuse `speak` by name; and a route returns the audio as `Bytes`, which a page receives as base64 text, not yet as an audio file it can play directly.
 
+### Drawing with a hosted model
+
+```corvid
+effect image_call:
+    cost: $0.04
+
+model painter:
+    provider: openai
+    name: "gpt-image-1"
+    draws: png
+    size: "1024x1024"
+    effects: image_call
+
+agent picture(idea: String) -> Bytes:
+    return painter.draw(idea)
+```
+
+- **`draws:` names the format**, `png`, `jpeg` or `webp`, each one an `Upload<Image>` accepts. **`size:`** is required, as width by height; the provider never picks one.
+- **The answer is held to the format** before the program sees it: a provider answering JPEG for `draws: png`, or something that is not an image, fails the call by name. A provider that answers with a link instead of the image is refused too, so the program always holds the picture itself.
+- **A prompt instructs a model**, so text someone else wrote, such as a transcript's words, reaches `draw` only through `trusted(...)`, as it reaches any prompt.
+- **Same as every model call.** Traced as `painter.draw` with the prompt and the model's identity (its provider, id, size and format hashed), then the image with its media type and SHA-256; a replay gives back the recorded image without calling the provider; `@budget` charges each call the model's effects.
+
+Narrowed for now: OpenAI is the one provider, one image per call, native builds refuse `draw` by name, and a page receives the image as base64 text inside JSON.
+
 ## Choosing a faster backend
 
 Every model runs on a pure-Rust backend unless `corvid.toml` names another for it, by the name the program imports it as:

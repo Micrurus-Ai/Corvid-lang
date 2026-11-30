@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
         // What the model declares it does decides its methods (AI breadth
         // B1), so a wrong call says what the method needs and what the
         // model does have.
-        let capabilities: Vec<&str> = [(has("embeds"), "`embed(text)`"), (transcribes, "`transcribe(audio)`"), (has("speaks"), "`speak(text)`")]
+        let capabilities: Vec<&str> = [(has("embeds"), "`embed(text)`"), (transcribes, "`transcribe(audio)`"), (has("speaks"), "`speak(text)`"), (has("draws"), "`draw(prompt)`")]
             .into_iter()
             .filter_map(|(declared, method)| declared.then_some(method))
             .collect();
@@ -44,7 +44,8 @@ impl<'a> Checker<'a> {
                 Some(format!("it is not a transcription model: `transcribe(audio)` needs `transcribes: true`; {what_it_has}"))
             }
             "speak" if !has("speaks") => Some(format!("it is not a speech model: `speak(text)` needs `speaks:` and a format; {what_it_has}")),
-            "embed" | "transcribe" | "speak" => None,
+            "draw" if !has("draws") => Some(format!("it is not an image model: `draw(prompt)` needs `draws:` and a format; {what_it_has}")),
+            "embed" | "transcribe" | "speak" | "draw" => None,
             other => Some(format!("a model has no `{other}`; {what_it_has}")),
         };
         if let Some(reason) = refusal {
@@ -66,6 +67,9 @@ impl<'a> Checker<'a> {
         }
         if field.name == "speak" {
             return Some(self.check_speak(&model.name, &arg_types, span));
+        }
+        if field.name == "draw" {
+            return Some(self.check_draw(&model.name, &arg_types, span));
         }
         let embedding = self.embedding_type(model);
         let [(given, arg_span)] = arg_types.as_slice() else {
@@ -106,6 +110,29 @@ impl<'a> Checker<'a> {
                 *arg_span,
             ));
         }
+        Type::Bytes
+    }
+
+    /// `painter.draw(prompt)` (AI breadth B3): one prompt, which instructs a
+    /// model as a prompt does, so text someone else wrote reaches it only
+    /// through `trusted(...)`. The image comes back as `Bytes`.
+    fn check_draw(&mut self, model: &str, arg_types: &[(Type, Span)], span: Span) -> Type {
+        let [(given, arg_span)] = arg_types else {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ArityMismatch { callee: format!("{model}.draw"), expected: 1, got: arg_types.len() },
+                span,
+            ));
+            return Type::Bytes;
+        };
+        if matches!(given, Type::Unknown) || given.is_assignable_to(&Type::String) {
+            return Type::Bytes;
+        }
+        let context = if given.untainted().is_assignable_to(&Type::String) {
+            format!("the prompt `{model}.draw` draws, which instructs a model: text someone else wrote reaches it only through `trusted(...)`")
+        } else {
+            format!("the prompt `{model}.draw` draws")
+        };
+        self.errors.push(TypeError::new(TypeErrorKind::TypeMismatch { expected: "String".into(), got: self.type_name(given), context }, *arg_span));
         Type::Bytes
     }
 }

@@ -42,6 +42,9 @@ impl Runtime {
             if let (Some(format), Some(voice)) = (&declaration.speaks, &declaration.voice) {
                 self.register_speech_model(&declaration.name, provider, model_id, format, voice);
             }
+            if let (Some(format), Some(size)) = (&declaration.draws, &declaration.size) {
+                self.register_image_model(&declaration.name, provider, model_id, format, size);
+            }
         }
         if let Some(price) = declaration.price {
             self.declared_prices.write().unwrap().insert(declaration.name.clone(), price);

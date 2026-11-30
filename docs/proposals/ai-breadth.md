@@ -75,7 +75,11 @@ agent briefing(call: Upload<Audio>) -> Bytes:
   - The trace records the text and the audio, since a replay must give the same audio back; the identity hashes the voice and format with the model, since each changes what is heard.
   - A transcript's words may be spoken without `trusted`: speaking is not acting.
   - [ ] B2b. Serve audio to a page as audio, not base64 text: a route that returns speech answers with the declared media type, so a page plays it in an ordinary `<audio>` element (frontend's answer to review item 14). It changes what the contract and clients describe, so it needs a proposal and frontend review.
-- [ ] B3. `draw(prompt) -> Bytes` (OpenAI), the image format and size declared on the model.
+- [x] B3. `draw(prompt) -> Bytes` (OpenAI), the image format and size declared on the model. Done 2026-11-30.
+  - `draws: png | jpeg | webp` and a required `size: "WxH"`, from the same `MediaFormat` list as speech, each format one an `Upload<Image>` accepts.
+  - Speech and images share one path (`generate_media`): the trace, replay and the check that the answer is in the declared format, read from its bytes. Built first, as its own commit, so the second kind of media did not copy the first.
+  - Unlike `speak`, `draw` refuses `Tainted` text without `trusted(...)`: a drawing prompt instructs a model.
+  - A provider answering with a link instead of the image is refused: the program holds the image itself, and a replay can give it back.
 - [ ] B4. `rerank(query, documents)` (Cohere and a local cross-encoder through `import model`).
 - [ ] B5. Hybrid search on embedding columns (after E2 and E3).
 - [ ] B6. `with provider_cache` (Anthropic, OpenAI).

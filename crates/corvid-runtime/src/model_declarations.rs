@@ -27,6 +27,12 @@ pub struct ModelDeclaration {
     pub speaks: Option<String>,
     #[serde(default)]
     pub voice: Option<String>,
+    /// `draws:` and `size:`: it draws images in that format and size (AI
+    /// breadth B3).
+    #[serde(default)]
+    pub draws: Option<String>,
+    #[serde(default)]
+    pub size: Option<String>,
     /// What a million tokens cost on it, in dollars.
     pub price: Option<DeclaredPrice>,
 }
@@ -76,6 +82,8 @@ impl ModelDeclaration {
             transcribes: model.transcribes,
             speaks: model.speaks.clone(),
             voice: model.voice.clone(),
+            draws: model.draws.clone(),
+            size: model.size.clone(),
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
@@ -123,6 +131,8 @@ mod tests {
             transcribes: false,
             speaks: None,
             voice: None,
+            draws: None,
+            size: None,
             price: Some(DeclaredPrice {
                 input_per_million: 0.15,
                 output_per_million: 0.6,

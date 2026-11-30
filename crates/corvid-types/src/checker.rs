@@ -1019,6 +1019,27 @@ impl<'a> Checker<'a> {
                 // `temperature: 20` fails compile, not dispatch.
                 Decl::Model(m) => {
                     self.check_model_provider(m);
+                    // A model that draws says at what size, as width by
+                    // height: the provider is never left to pick one.
+                    if m.fields.iter().any(|f| f.name.name == "draws") {
+                        let size = m.fields.iter().find(|f| f.name.name == "size");
+                        let well_formed = size.is_some_and(|f| match &f.value {
+                            corvid_ast::DimensionValue::Name(size) => size
+                                .split_once('x')
+                                .is_some_and(|(w, h)| [w, h].iter().all(|n| n.parse::<u32>().is_ok_and(|n| n > 0))),
+                            _ => false,
+                        });
+                        if !well_formed {
+                            self.errors.push(TypeError::new(
+                                TypeErrorKind::ModelFieldInvalid {
+                                    model: m.name.name.clone(),
+                                    field: "size".into(),
+                                    message: "a model that `draws:` names its size as width by height, such as `size: \"1024x1024\"`; the provider never picks one".into(),
+                                },
+                                size.map_or(m.span, |f| f.span),
+                            ));
+                        }
+                    }
                     // A model that speaks says in whose voice: the provider
                     // is never left to pick one.
                     if m.fields.iter().any(|f| f.name.name == "speaks") && !m.fields.iter().any(|f| f.name.name == "voice") {
@@ -1047,20 +1068,26 @@ impl<'a> Checker<'a> {
                             ));
                             continue;
                         }
-                        // `speaks:` names the audio format the model gives
-                        // (AI breadth B2), one an `Upload<Audio>` accepts.
-                        if f.name.name == "speaks" {
+                        // `speaks:` and `draws:` name the format the model
+                        // gives (AI breadth B2, B3), one the contract accepts
+                        // as an upload of its kind.
+                        if f.name.name == "speaks" || f.name.name == "draws" {
+                            let (lookup, all): (fn(&str) -> Option<corvid_ast::MediaFormat>, &[corvid_ast::MediaFormat]) = if f.name.name == "speaks" {
+                                (corvid_ast::speech_format, &corvid_ast::SPEECH_FORMATS)
+                            } else {
+                                (corvid_ast::image_format, &corvid_ast::IMAGE_FORMATS)
+                            };
                             let named = match &f.value {
-                                corvid_ast::DimensionValue::Name(format) => corvid_ast::speech_format(format).is_some(),
+                                corvid_ast::DimensionValue::Name(format) => lookup(format).is_some(),
                                 _ => false,
                             };
                             if !named {
-                                let formats: Vec<&str> = corvid_ast::SPEECH_FORMATS.iter().map(|format| format.name).collect();
+                                let formats: Vec<&str> = all.iter().map(|format| format.name).collect();
                                 self.errors.push(TypeError::new(
                                     TypeErrorKind::ModelFieldInvalid {
                                         model: m.name.name.clone(),
                                         field: f.name.name.clone(),
-                                        message: format!("it names the audio format the model gives: {}", formats.join(", ")),
+                                        message: format!("it names the {} format the model gives: {}", if f.name.name == "speaks" { "audio" } else { "image" }, formats.join(", ")),
                                     },
                                     f.span,
                                 ));

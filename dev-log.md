@@ -1,5 +1,18 @@
 # Corvid dev log
 
+### Images from a prompt, the format and size declared (B3)
+
+A declared model that `draws: png` (or `jpeg`, `webp`) with a `size:` has `draw(prompt)`, which returns the provider's image as `Bytes`. Frontend agreed the design in review item 14.
+
+First, in its own commit, speech and images got one path: `generate_media` traces the call, replays the recorded media and holds the answer to the declared format; `media_kind` reads audio and image files from their bytes against the contract's upload lists; and `MediaFormat` is one list of speech and image formats in `corvid-ast`. Without it, images would have copied speech's code.
+
+Decisions:
+- **`size:` is required,** as width by height: the provider never picks one.
+- **A drawing prompt is a prompt.** Unlike `speak`, `draw` refuses `Tainted` text without `trusted(...)`, since it instructs a model.
+- **The program holds the image.** An answer that is a link instead of the image is refused, so the trace has the image and a replay gives it back.
+
+**Proof:** `crates/corvid-driver/tests/image_generation.rs` against a mock OpenAI server, and unit tests for reading the answer and recognising image files.
+
 ### Speech from text, the format and voice declared (B2a)
 
 A declared model that `speaks: mp3` (or `wav`, `flac`) and names its `voice:` has `speak(text)`, which returns the provider's speech as `Bytes`. Frontend agreed the design in review item 14.

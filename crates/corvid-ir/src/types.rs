@@ -474,6 +474,10 @@ pub struct IrModel {
     /// text into speech in that format and voice, through its provider.
     pub speaks: Option<String>,
     pub voice: Option<String>,
+    /// `draws: png` and `size: "1024x1024"` (AI breadth B3): the model draws
+    /// images in that format and size, through its provider.
+    pub draws: Option<String>,
+    pub size: Option<String>,
     /// The model's price, from `input_cost_per_million` and
     /// `output_cost_per_million` (model prices MP-1). The checker holds the
     /// two to both or neither.
@@ -1698,6 +1702,10 @@ pub enum IrCallKind {
     /// (AI breadth B2): the text goes to the model's provider. It answers
     /// `Bytes` in the declared format.
     Speak { model: String },
+    /// `painter.draw(prompt)` on a declared model that `draws:` a format (AI
+    /// breadth B3): the prompt goes to the model's provider. It answers
+    /// `Bytes` in the declared format.
+    Draw { model: String },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,
 }

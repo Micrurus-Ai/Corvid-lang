@@ -2292,6 +2292,14 @@ impl<'ir> Interpreter<'ir> {
             }
             IrCallKind::Transcribe { name, declared_in } => self.call_transcribe(name, declared_in.as_deref(), &arg_values, span).await,
             IrCallKind::TranscribeHosted { model } => self.call_transcribe_hosted(model, &arg_values, span).await,
+            IrCallKind::Draw { model } => {
+                let prompt = match arg_values.as_slice() {
+                    [Value::String(prompt)] => prompt.to_string(),
+                    _ => return Err(InterpError::new(InterpErrorKind::DispatchFailed(format!("`{model}.draw` takes one prompt")), span)),
+                };
+                let image = self.runtime.draw(model, &prompt).await.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+                Ok(ExprFlow::Value(Value::Bytes(corvid_crypto::Bytes::new(&image))))
+            }
             IrCallKind::Speak { model } => {
                 let text = match arg_values.as_slice() {
                     [Value::String(text)] => text.to_string(),

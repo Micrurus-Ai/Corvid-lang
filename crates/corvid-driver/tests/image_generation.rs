@@ -1,0 +1,133 @@
+//! AI breadth B3: a declared model that `draws:` a format at a declared
+//! `size:` turns a prompt into an image as `Bytes`, through its provider.
+//! The answer is checked against the declared format; the call is traced
+//! with the prompt and the model's identity, and a replay gives back the
+//! recorded image without calling the provider. A prompt instructs a model,
+//! so text someone else wrote reaches it only through `trusted(...)`.
+
+use corvid_driver::{compile_to_ir, run_ir_with_runtime};
+use corvid_trace_schema::{read_events_from_path, TraceEvent};
+use corvid_vm::Value;
+use serde_json::json;
+use std::sync::Arc;
+use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const MODELS: &str = "effect image_call:\n    cost: $0.04\n\n\
+                      model painter:\n    provider: openai\n    name: \"gpt-image-1\"\n    draws: png\n    size: \"1024x1024\"\n    effects: image_call\n\n";
+
+const PROGRAM: &str = "agent picture(idea: String) -> Bytes:\n    return painter.draw(idea)\n";
+
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend_from_slice(b"\0\0\0\rIHDR rest of a picture");
+    bytes
+}
+
+async fn provider(image: &[u8]) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/images/generations"))
+        .and(header("authorization", "Bearer sk-test"))
+        .and(body_partial_json(json!({ "model": "gpt-image-1", "size": "1024x1024", "n": 1, "output_format": "png" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{ "b64_json": corvid_crypto::Bytes::new(image).to_base64() }] })))
+        .mount(&server)
+        .await;
+    server
+}
+
+fn runtime_for(server: &MockServer, traces: Option<&std::path::Path>) -> corvid_runtime::Runtime {
+    let mut builder = corvid_runtime::Runtime::builder();
+    if let Some(dir) = traces {
+        builder = builder.trace_to(dir);
+    }
+    let runtime = builder.build();
+    let painter = corvid_runtime::OpenAiPainter::new("sk-test", "gpt-image-1").with_base_url(server.uri());
+    runtime.set_painter("painter", "openai", "gpt-image-1", "png", "1024x1024", Arc::new(painter));
+    runtime
+}
+
+fn prompt(text: &str) -> Value {
+    Value::String(text.into())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_image_comes_back_in_the_declared_format_traced_and_replayed_without_the_provider() {
+    let ir = compile_to_ir(&format!("{MODELS}{PROGRAM}")).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+    let server = provider(&png()).await;
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = runtime_for(&server, Some(traces.path()));
+    let image = run_ir_with_runtime(&ir, Some("picture"), vec![prompt("a river running north")], &runtime).await.expect("draws");
+    assert_eq!(image, Value::Bytes(corvid_crypto::Bytes::new(&png())));
+
+    let requests = server.received_requests().await.unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(sent["prompt"], "a river running north");
+
+    let trace = runtime.tracer().path().to_path_buf();
+    let events = read_events_from_path(&trace).unwrap();
+    let call = events.iter().find_map(|event| match event {
+        TraceEvent::ModelCall { model, inputs, format, .. } if model == "painter.draw" => Some((inputs.clone(), format.clone())),
+        _ => None,
+    });
+    let (inputs, format) = call.expect("the call is traced as `painter.draw`");
+    assert_eq!(inputs, vec![json!({ "prompt": "a river running north" })]);
+    assert_eq!(format, "image");
+    let result = events.iter().find_map(|event| match event {
+        TraceEvent::ModelResult { model, outputs, .. } if model == "painter.draw" => Some(outputs[0].clone()),
+        _ => None,
+    });
+    assert_eq!(result.expect("the image is recorded")["media_type"], "image/png");
+    drop(runtime);
+
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    let replayed = run_ir_with_runtime(&ir, Some("picture"), vec![prompt("a river running north")], &replay).await.expect("replays");
+    assert_eq!(replayed, image, "the replay gives back the recorded image");
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "the replay asked no provider");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_image_in_another_format_is_refused_by_name() {
+    let ir = compile_to_ir(&format!("{MODELS}{PROGRAM}")).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+    let server = provider(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0]).await;
+    let error = run_ir_with_runtime(&ir, Some("picture"), vec![prompt("a river")], &runtime_for(&server, None)).await.expect_err("JPEG, not PNG");
+    assert!(format!("{error}").contains("answered `image/jpeg`, and the model declares `draws: png`"), "{error}");
+
+    let server = provider(b"not a picture").await;
+    let error = run_ir_with_runtime(&ir, Some("picture"), vec![prompt("a river")], &runtime_for(&server, None)).await.expect_err("not an image");
+    assert!(format!("{error}").contains("something that is not an image"), "{error}");
+}
+
+fn errors(source: &str) -> Vec<String> {
+    match compile_to_ir(source) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => diagnostics.into_iter().map(|d| format!("[{}] {}", d.code, d.message)).collect(),
+    }
+}
+
+#[test]
+fn an_image_model_names_its_format_and_size_and_a_prompt_is_trusted() {
+    for (source, expected) in [
+        (MODELS.replace("draws: png", "draws: gif"), "it names the image format the model gives: png, jpeg, webp"),
+        (MODELS.replace("    size: \"1024x1024\"\n", ""), "names its size as width by height"),
+        (MODELS.replace("1024x1024", "large"), "names its size as width by height"),
+        (format!("{MODELS}agent f(t: String) -> Int:\n    v = painter.embed(t)\n    return 1\n"), "it has `draw(prompt)`"),
+        (
+            format!("{}{PROGRAM}", MODELS.replace("    effects: image_call\n", "")),
+            "what a `draw` call costs is unknown",
+        ),
+    ] {
+        let found = errors(&source);
+        assert!(found.iter().any(|e| e.contains(expected)), "{source}\n{found:#?}");
+    }
+
+    // A transcript's words instruct the image model only through `trusted`.
+    let scribe = "effect transcription_call:\n    cost: $0.006\n\nmodel scribe:\n    provider: openai\n    name: \"whisper-1\"\n    transcribes: true\n    effects: transcription_call\n\n";
+    let untrusted = format!("{MODELS}{scribe}agent sketch(call: Bytes) -> Bytes:\n    for segment in scribe.transcribe(call):\n        return painter.draw(segment.text)\n    return painter.draw(\"nothing\")\n");
+    assert!(errors(&untrusted).iter().any(|e| e.contains("only through `trusted(...)`")), "{:#?}", errors(&untrusted));
+    let trusted = untrusted.replace("painter.draw(segment.text)", "painter.draw(trusted(segment.text))");
+    assert_eq!(errors(&trusted), Vec::<String>::new());
+
+    let over = format!("{MODELS}@budget($0.01)\n{PROGRAM}");
+    assert!(errors(&over).iter().any(|e| e.contains("painter.draw ($0.040)")), "{:#?}", errors(&over));
+}

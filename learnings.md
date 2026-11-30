@@ -1,5 +1,6 @@
 # Corvid — learnings
 
+Draw an image by declaring a model that `draws: png` (or `jpeg`, `webp`) with a `size: "1024x1024"`: `painter.draw(idea)` returns the image as `Bytes`, checked to be in that format, traced and replayed like any model call. A transcript's words reach it only through `trusted(...)`, as they reach any prompt.
 Turn text into speech by declaring a model that `speaks: mp3` (or `wav`, `flac`) with a `voice:`: `narrator.speak(text)` returns the audio as `Bytes`, checked to be in that format, traced and replayed like any model call.
 See what was done in your name. `GET /__activity` lists your own action calls, newest first, and `GET /__activity/<id>` reads one. Each entry says who asked (you, or an assistant under a named grant), your confirmation, any reviewer's approval, and what happened when it ran, each separately. So "you confirmed it, and it failed because the card changed" reads as exactly that. The history survives a restart of `corvid serve`.
 
