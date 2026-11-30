@@ -239,16 +239,32 @@ impl<'ir> Interpreter<'ir> {
         let ranked = corvid_runtime::tables::rank_nearest(query, candidates, take)
             .map_err(|reason| fail(format!("`{}.nearest` by `{column}`: {reason}", record.name)))?;
         let fields: Vec<String> = corvid_types::Type::ranked_fields(&Type::Unknown).iter().map(|(name, _)| name.to_string()).collect();
+        let retrieved_at = corvid_runtime::now_ms();
         let items = ranked
             .into_iter()
             .map(|(item, score)| {
-                Value::Struct(StructValue::new(
+                // A `grounded` table holds retrieved knowledge (embeddings
+                // E4c-1): each result's source is its row, named by the
+                // table and the key as pages and the live feed name it.
+                let source = if table.grounded {
+                    Some(format!("{}{}", table.name, self.live_key(record, table, &item).map_err(fail)?))
+                } else {
+                    None
+                };
+                let result = Value::Struct(StructValue::new(
                     corvid_types::RANKED_TYPE_ID,
                     "Ranked",
                     fields.iter().cloned().zip([item, Value::Float(score)]).collect::<Vec<_>>(),
-                ))
+                ));
+                Ok(match source {
+                    Some(source) => Value::Grounded(crate::value::GroundedValue::new(
+                        result,
+                        crate::ProvenanceChain::with_retrieval(&source, retrieved_at),
+                    )),
+                    None => result,
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, InterpError>>()?;
         Ok(Value::List(crate::value::ListValue::new(items)))
     }
 

@@ -1021,6 +1021,20 @@ impl<'a> Checker<'a> {
                     self.check_model_provider(m);
                     self.check_model_prices(m);
                     for f in &m.fields {
+                        // `transcribes:` says whether the model turns audio
+                        // into a transcript (AI breadth B1), so only `true`
+                        // or `false` says it.
+                        if f.name.name == "transcribes" && !matches!(f.value, corvid_ast::DimensionValue::Bool(_)) {
+                            self.errors.push(TypeError::new(
+                                TypeErrorKind::ModelFieldInvalid {
+                                    model: m.name.name.clone(),
+                                    field: f.name.name.clone(),
+                                    message: "it is `true` or `false`".to_string(),
+                                },
+                                f.span,
+                            ));
+                            continue;
+                        }
                         let corvid_ast::DimensionValue::Number(n) = &f.value else {
                             continue;
                         };

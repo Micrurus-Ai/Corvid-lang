@@ -234,6 +234,12 @@ fn expr_is_grounded(
 ) -> bool {
     match expr {
         corvid_ast::Expr::Call { callee, args, .. } => {
+            // A `nearest` search of a `grounded` table (embeddings E4c-1).
+            if crate::table_ops::table_query_call(callee, args, file, &resolved.symbols, &resolved.bindings)
+                .is_some_and(|query| query.yields_grounded())
+            {
+                return true;
+            }
             // Check if callee is a tool/prompt/agent with grounded effects.
             if let corvid_ast::Expr::Ident { span, .. } = &**callee {
                 if let Some(corvid_resolve::Binding::Decl(def_id)) = resolved.bindings.get(span) {
@@ -277,6 +283,14 @@ fn expr_is_grounded(
                                                 arg, file, resolved, registry, grounded,
                                             )
                                     });
+                                }
+                                // An agent returning grounded values inside a
+                                // collection, as `List<Grounded<T>>`: each
+                                // was made by a source, since nothing else
+                                // makes a `Grounded` value (provenance
+                                // through collections, as for parameters).
+                                if holds_grounded_type_ref(&agent.return_ty) {
+                                    return true;
                                 }
                                 // Also check if the agent has grounded effects.
                                 for eff in &agent.effect_row.effects {

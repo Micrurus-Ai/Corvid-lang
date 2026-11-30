@@ -214,6 +214,11 @@ pub enum TypeErrorKind {
     /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
     ApproximateSearchUnavailable { table: String, column: String, reason: String },
 
+    /// `table T grounded:` with no embedding column: only a `nearest`
+    /// search grounds its results, so the word would change nothing
+    /// (embeddings E4c-1).
+    GroundedTableNotSearchable { table: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -836,6 +841,7 @@ impl TypeErrorKind {
             Self::CacheWritePriceMissing { .. } => "E0254",
             Self::PromptResultUnreadable { .. } => "E0255",
             Self::ApproximateSearchUnavailable { .. } => "E0257",
+            Self::GroundedTableNotSearchable { .. } => "E0258",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1099,6 +1105,9 @@ impl TypeErrorKind {
             Self::ApproximateSearchUnavailable { table, column, reason } => {
                 format!("column `{column}` of table `{table}` cannot be searched approximately: {reason}")
             }
+            Self::GroundedTableNotSearchable { table } => format!(
+                "table `{table}` is declared `grounded`, but it has no embedding column, and only a `nearest` search of one makes its results grounded"
+            ),
             Self::PromptResultUnreadable { prompt, result, reason } => {
                 format!("the prompt `{prompt}` returns `{result}`, which a model's answer cannot be read into: {reason}")
             }
@@ -1723,6 +1732,9 @@ impl TypeErrorKind {
             ),
             Self::ApproximateSearchUnavailable { .. } => Some(
                 "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
+            ),
+            Self::GroundedTableNotSearchable { .. } => Some(
+                "add an `Embedding<model>` column for the table to be searched by, or remove `grounded`".into(),
             ),
             Self::PromptResultUnreadable { .. } => Some(
                 "return a record you declare with the fields the model should give, and build the value from it".into(),

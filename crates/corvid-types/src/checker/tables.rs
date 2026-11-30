@@ -512,7 +512,11 @@ impl<'a> Checker<'a> {
                     "`nearest` ranks rows to return them, so a count or a sum after it changes nothing; aggregate a `where` without `nearest`",
                 );
             }
-            return Some(Type::List(Box::new(Type::Ranked(Box::new(row)))));
+            // A `grounded` table holds retrieved knowledge, so each result
+            // carries its row as a source (embeddings E4c-1).
+            let ranked = Type::Ranked(Box::new(row));
+            let result = if query.yields_grounded() { Type::Grounded(Box::new(ranked)) } else { ranked };
+            return Some(Type::List(Box::new(result)));
         }
         match query.aggregate {
             None => Some(Type::List(Box::new(row))),
