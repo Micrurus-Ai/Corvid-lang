@@ -1004,11 +1004,22 @@ fn http_egress_policy_from(env_allow: Option<&str>, source_path: &Path) -> HttpE
 mod io_policy_loader_tests {
     use super::*;
 
+    /// `CORVID_IO_ROOT` is one variable for the whole test process, and
+    /// these tests set and clear it; each holds this lock while it does, so
+    /// one never reads another's value. Without it, one test's override was
+    /// seen by another as the configured root, failing CI now and then.
+    static IO_ROOT_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn io_root_env() -> std::sync::MutexGuard<'static, ()> {
+        IO_ROOT_ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Slice 33S1b — corvid.toml with `[io] root = "."` produces
     /// a configured policy with the corvid.toml's parent dir as
     /// the resolved root.
     #[test]
     fn corvid_toml_with_relative_root_dot_anchors_against_toml_dir() {
+        let _env = io_root_env();
         let tmp = tempfile::tempdir().expect("tmp");
         let project = tmp.path();
         std::fs::write(
@@ -1021,9 +1032,7 @@ mod io_policy_loader_tests {
         std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
 
         let prior_env = std::env::var("CORVID_IO_ROOT").ok();
-        // SAFETY: tests serialize on env via dedicated locks; for
-        // a single-test path we accept the rare race against
-        // unrelated tests.
+        // SAFETY: the tests that change this variable hold `io_root_env()`.
         unsafe { std::env::remove_var("CORVID_IO_ROOT") };
 
         let policy = load_io_tool_policy(&source);
@@ -1051,6 +1060,7 @@ mod io_policy_loader_tests {
     /// executing file-I/O call then fails closed.
     #[test]
     fn corvid_toml_without_io_section_produces_unconfigured_policy() {
+        let _env = io_root_env();
         let tmp = tempfile::tempdir().expect("tmp");
         let project = tmp.path();
         std::fs::write(
@@ -1082,6 +1092,7 @@ mod io_policy_loader_tests {
     /// env-override pattern for CORVID_MODEL.
     #[test]
     fn env_var_overrides_corvid_toml_io_root() {
+        let _env = io_root_env();
         let tmp = tempfile::tempdir().expect("tmp");
         let project = tmp.path();
         let env_root = tmp.path().join("override_root");
