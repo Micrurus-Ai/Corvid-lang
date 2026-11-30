@@ -139,6 +139,7 @@ pub fn table_schemas(source: &str, source_path: &Path) -> Result<Vec<TableSchema
                 database: database.name.name.clone(),
                 unique: table.unique.iter().map(|rule| rule.iter().map(|c| c.name.clone()).collect()).collect(),
                 indexes: Vec::new(),
+                embedding_models: embedding_models(&ir, record),
             })
         })
         .collect();
@@ -152,6 +153,28 @@ pub fn table_schemas(source: &str, source_path: &Path) -> Result<Vec<TableSchema
         }
     }
     if problems.is_empty() { Ok(schemas) } else { Err(problems) }
+}
+
+/// Each embedding column of `record` and the identity of its model, the
+/// same identity an `embed` call's trace records (embeddings E3b).
+fn embedding_models(ir: &corvid_ir::IrFile, record: &corvid_ir::IrType) -> Vec<(String, String)> {
+    record
+        .fields
+        .iter()
+        .filter_map(|field| {
+            let of = match corvid_runtime::tables::untainted(&field.ty) {
+                corvid_types::Type::Embedding(of) => of,
+                corvid_types::Type::Option(inner) => match corvid_runtime::tables::untainted(inner) {
+                    corvid_types::Type::Embedding(of) => of,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            let model = ir.models.iter().find(|model| model.name == of.model)?;
+            let identity = corvid_runtime::embedding_column::model_identity(model.provider.as_deref()?, model.provider_model.as_deref()?);
+            Some((field.name.clone(), identity))
+        })
+        .collect()
 }
 
 /// What each query in the program asks of its table: the columns its

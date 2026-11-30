@@ -169,7 +169,16 @@ pub(crate) fn run_migration_sql(tx: &mut Transaction<'_>, sql: &str) -> Result<(
 /// does not exist.
 pub(crate) fn stored_columns(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<StoredColumn>> {
     let rows = tx.query(
-        "SELECT c.column_name::text, coalesce(c.domain_name, c.data_type)::text, c.is_nullable = 'NO',
+        // A pgvector column reports `USER-DEFINED`; its type with the
+        // dimension, `vector(3)`, is what the planner reads (embeddings E3b).
+        "SELECT c.column_name::text,
+                CASE WHEN c.udt_name = 'vector' THEN (
+                    SELECT format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_attribute a
+                    JOIN pg_catalog.pg_class cl ON cl.oid = a.attrelid
+                    JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace
+                    WHERE ns.nspname = c.table_schema AND cl.relname = c.table_name AND a.attname = c.column_name
+                ) ELSE coalesce(c.domain_name, c.data_type) END::text,
+                c.is_nullable = 'NO',
                 EXISTS (
                     SELECT 1 FROM information_schema.table_constraints tc
                     JOIN information_schema.key_column_usage k

@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### pgvector columns on PostgreSQL (embeddings E3b-1)
+
+On PostgreSQL an `Embedding<m>` column is now pgvector's `vector(N)`, replacing E3a's `bytea` domain of a few hours ago, which was never released. Its migration begins with `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector says so when the migration runs.
+
+A `vector` value has no room for its model, so the model moved to the column. `CREATE TABLE` and an added column write `COMMENT ON COLUMN ... IS 'corvid embedding <identity>'`. The interpreter checks it once a run, before the program first uses the table (`Runtime::check_embedding_models`), and refuses a column that records another model, or none. A replay reads no database, so it checks nothing. Values cross as pgvector's text form: `TableEngine::bind` turns the stored form into `[0.5,-0.25,1]`, written in Rust's shortest form that reads back as the same `f32`. `corvid migrate` reads a `vector` column's type, which PostgreSQL reports as `USER-DEFINED`, as `vector(3)`.
+
+**Decided:** the model in the column's comment, not a Corvid metadata table, so it travels with the column through dumps and renames. On SQLite each value still carries its model.
+
+**Found and fixed:** the table tests' PostgreSQL harness set `search_path` to the test schema alone, so an extension's types, which live in `public`, were invisible. `public` now follows.
+
+**Proof:** `tables_embedding_columns.rs` now checks the following against PostgreSQL with pgvector:
+- the `vector(3)` type, the model comment and the stored text `[0.5,-0.25,1]`;
+- another model's column refused before any row is read;
+- a vector of another length refused by the column itself.
+
+`tables_nearest.rs` and `text_chunks.rs` run on it unchanged. There are unit tests for binding, the text form both ways, the type read back (and `vector(03)` refused) and the migration adding an embedding column with its extension and comment.
+
 ### The live provider check runs on every push to main
 
 The owner added `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` as repository secrets; Gemini is left out for now and skipped. The first run passed: all seven kinds of typed answer came back correctly from both providers, the first proof against the real APIs of today's structured-output fixes. At the owner's choice, the check now runs on every push to main as well as weekly and by hand. A newer push cancels a check still running, so only the latest code is checked.

@@ -46,14 +46,15 @@ impl TestDatabase {
         tokio::spawn(connection);
         let schema = format!("corvid_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
         // The program reaches the schema through `search_path`, so the
-        // tables this connection creates must land there too.
+        // tables this connection creates must land there too. `public`
+        // follows it, where extensions such as pgvector live.
         client
-            .batch_execute(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema}"))
+            .batch_execute(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema}, public"))
             .await
             .expect("create the test schema");
         let separator = if url.contains('?') { '&' } else { '?' };
         let env = format!("CORVID_TEST_DATABASE_{}", schema.to_uppercase());
-        std::env::set_var(&env, format!("{url}{separator}options=-csearch_path%3D{schema}"));
+        std::env::set_var(&env, format!("{url}{separator}options=-csearch_path%3D{schema}%2Cpublic"));
         TestDatabase::Postgres { client, schema, env }
     }
 

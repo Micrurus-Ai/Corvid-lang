@@ -71,40 +71,39 @@ fn runtime_with(server: &MockServer, model_id: &str) -> corvid_runtime::Runtime 
     runtime
 }
 
-/// The `meaning` column's declared type and its stored bytes for row `a`.
-async fn stored_column(database: &TestDatabase) -> (String, Vec<u8>) {
+/// How the `meaning` column of row `a` is stored on each engine.
+async fn check_stored_column(database: &TestDatabase) {
+    let identity = corvid_runtime::embedding_column::model_identity("openai", "text-embedding-3-small");
     match database {
+        // The declared type carries the dimension; each value carries the
+        // model's identity, then three little-endian floats.
         TestDatabase::Sqlite { path, .. } => {
             let connection = rusqlite::Connection::open(path).unwrap();
-            let declared = connection
-                .query_row(
-                    "SELECT type FROM pragma_table_info('Passage') WHERE name = 'meaning'",
-                    [],
-                    |row| row.get(0),
-                )
+            let declared: String = connection
+                .query_row("SELECT type FROM pragma_table_info('Passage') WHERE name = 'meaning'", [], |row| row.get(0))
                 .unwrap();
-            let bytes = connection
-                .query_row("SELECT meaning FROM Passage WHERE id = 'a'", [], |row| {
-                    row.get(0)
-                })
-                .unwrap();
-            (declared, bytes)
+            assert_eq!(declared, "EMBEDDING BLOB(3)");
+            let bytes: Vec<u8> = connection.query_row("SELECT meaning FROM Passage WHERE id = 'a'", [], |row| row.get(0)).unwrap();
+            assert_eq!(bytes.len(), 4 + 16 + 3 * 4);
+            assert_eq!(&bytes[..4], b"CVE1");
+            assert_eq!(&bytes[20..24], &0.5f32.to_le_bytes());
         }
+        // pgvector's `vector(3)`, the model in the column's comment.
         TestDatabase::Postgres { client, .. } => {
-            let declared: String = client
+            let row = client
                 .query_one(
-                    "SELECT domain_name FROM information_schema.columns WHERE table_name = 'Passage' AND column_name = 'meaning' AND table_schema = current_schema()",
+                    "SELECT format_type(a.atttypid, a.atttypmod), col_description(c.oid, a.attnum)::text FROM pg_class c \
+                     JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid \
+                     WHERE n.nspname = current_schema() AND c.relname = 'Passage' AND a.attname = 'meaning'",
                     &[],
                 )
                 .await
-                .unwrap()
-                .get(0);
-            let bytes: Vec<u8> = client
-                .query_one("SELECT meaning::bytea FROM \"Passage\" WHERE id = 'a'", &[])
-                .await
-                .unwrap()
-                .get(0);
-            (declared, bytes)
+                .unwrap();
+            let (declared, comment): (String, Option<String>) = (row.get(0), row.get(1));
+            assert_eq!(declared, "vector(3)");
+            assert_eq!(comment.as_deref(), Some(format!("corvid embedding {identity}").as_str()));
+            let text: String = client.query_one("SELECT meaning::text FROM \"Passage\" WHERE id = 'a'", &[]).await.unwrap().get(0);
+            assert_eq!(text, "[0.5,-0.25,1]");
         }
     }
 }
@@ -145,24 +144,14 @@ async fn an_embedding_is_stored_with_its_model_and_read_back_exactly() {
             "an optional embedding not made yet is NULL"
         );
 
-        // The column declares its dimension; the stored value carries the
-        // model's identity and then three little-endian floats.
-        let (declared, bytes) = stored_column(&database).await;
-        let expected = if matches!(database, TestDatabase::Sqlite { .. }) {
-            "EMBEDDING BLOB(3)"
-        } else {
-            "corvid_embedding_3"
-        };
-        assert_eq!(declared, expected, "on {}", database.label());
-        assert_eq!(bytes.len(), 4 + 16 + 3 * 4);
-        assert_eq!(&bytes[..4], b"CVE1");
-        assert_eq!(&bytes[20..24], &0.5f32.to_le_bytes());
+        check_stored_column(&database).await;
         database.finish().await;
     }
 }
 
 /// The same declared name pointed at another provider model reads the
-/// stored vectors as another model's, and refuses them by name.
+/// stored vectors as another model's, and refuses them by name: each value
+/// on SQLite, the column on PostgreSQL, before any row is read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_vector_another_model_made_is_refused_by_name() {
     for database in TestDatabase::every_engine().await {
@@ -189,19 +178,19 @@ async fn a_vector_another_model_made_is_refused_by_name() {
         .await
         .expect_err("another model's vector is not comparable")
         .to_string();
-        assert!(
-            error.contains("column `meaning` of table `Passage`")
-                && error.contains("made by another model than `text_small`"),
-            "{error}"
-        );
+        let refused = if matches!(database, TestDatabase::Sqlite { .. }) {
+            "made by another model than `text_small`"
+        } else {
+            "records another model, so its vectors are not comparable with `text_small`'s"
+        };
+        assert!(error.contains("column `meaning` of table `Passage`") && error.contains(refused), "on {}: {error}", database.label());
         database.finish().await;
     }
 }
 
-/// On PostgreSQL the database itself refuses bytes that are not a vector
-/// Corvid wrote, of the column's length.
+/// On PostgreSQL the column itself refuses a vector of another length.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn postgres_refuses_bytes_that_are_not_a_vector_of_the_columns_length() {
+async fn postgres_refuses_a_vector_of_another_length() {
     for database in TestDatabase::every_engine().await {
         let TestDatabase::Postgres { client, .. } = &database else {
             database.finish().await;
@@ -209,12 +198,16 @@ async fn postgres_refuses_bytes_that_are_not_a_vector_of_the_columns_length() {
         };
         let source = program(&database.settings());
         database.create_tables(&source).await;
-        for bytes in [b"CVE1short".to_vec(), vec![0u8; 32]] {
+        for vector in ["[1,2]", "[1,2,3,4]"] {
             let refused = client
-                .execute("INSERT INTO \"Passage\" (id, text, meaning, revision) VALUES ('x', 't', $1::bytea::corvid_embedding_3, 1)", &[&bytes])
+                .execute("INSERT INTO \"Passage\" (id, text, meaning, revision) VALUES ('x', 't', $1::text::vector, 1)", &[&vector])
                 .await;
-            assert!(refused.is_err(), "{bytes:?} must be refused");
+            assert!(refused.is_err(), "{vector} must be refused");
         }
+        let accepted = client
+            .execute("INSERT INTO \"Passage\" (id, text, meaning, revision) VALUES ('x', 't', $1::text::vector, 1)", &[&"[1,2,3]"])
+            .await;
+        assert!(accepted.is_ok(), "{accepted:?}");
         database.finish().await;
     }
 }

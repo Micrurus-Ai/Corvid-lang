@@ -50,6 +50,7 @@ impl<'ir> Interpreter<'ir> {
             .ok_or_else(|| fail(format!("table `{}` has no record type", table.name)))?;
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        self.check_embedding_models(record, &target).await.map_err(fail)?;
         let runtime_error = |e| InterpError::new(InterpErrorKind::Runtime(e), span);
         Ok(match op {
             TableOp::Get => {
@@ -146,6 +147,7 @@ impl<'ir> Interpreter<'ir> {
         let query = TableQuery { filter, order: order.map(str::to_string), descending, take };
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        self.check_embedding_models(record, &target).await.map_err(fail)?;
         let rows = self
             .runtime
             .table_query(&target, &query)
@@ -179,6 +181,7 @@ impl<'ir> Interpreter<'ir> {
         };
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        self.check_embedding_models(record, &target).await.map_err(fail)?;
         let rows = self
             .runtime
             .table_query(&target, &TableQuery { filter, order: None, descending: false, take: None })
@@ -252,6 +255,7 @@ impl<'ir> Interpreter<'ir> {
         };
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        self.check_embedding_models(record, &target).await.map_err(fail)?;
         let name = aggregate.op.name();
         let column = || aggregate.column.clone().ok_or_else(|| fail(format!("`{name}` names no column")));
         let column_ty = aggregate.column_ty.clone().unwrap_or(Type::Unknown);
@@ -688,6 +692,24 @@ impl<'ir> Interpreter<'ir> {
         Ok((field.name.clone(), value))
     }
 
+    /// On Postgres, check once a run that each embedding column of the table
+    /// records the model the program reads it with (embeddings E3b).
+    async fn check_embedding_models(&self, record: &IrType, target: &TableRef<'_>) -> Result<(), String> {
+        let mut models = Vec::new();
+        for field in &record.fields {
+            let of = match untainted(&field.ty) {
+                Type::Embedding(of) => of,
+                Type::Option(inner) => match untainted(inner) {
+                    Type::Embedding(of) => of,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            models.push((field.name.clone(), of.model.clone(), self.embedding_identity(&of.model)?));
+        }
+        self.runtime.check_embedding_models(target, &models).await.map_err(|e| e.to_string())
+    }
+
     /// The identity of the declared embedding model `model`, which each of
     /// its stored vectors carries.
     fn embedding_identity(&self, model: &str) -> Result<String, String> {
@@ -762,6 +784,16 @@ impl<'ir> Interpreter<'ir> {
             (ColumnKind::Boolean, DbValue::Integer(n)) => Value::Bool(n != 0),
             (kind, DbValue::Text(text)) if kind.is_exact_text() => exact_value(kind, &text)?,
             (ColumnKind::Bytes, DbValue::Bytes(bytes)) => Value::Bytes(corvid_crypto::Bytes::from(bytes)),
+            // On Postgres, pgvector's text form; the column's model was
+            // checked when the table was first used (embeddings E3b).
+            (ColumnKind::Embedding { dimension }, DbValue::Text(text)) => {
+                let Type::Embedding(of) = ty else {
+                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                };
+                let values = corvid_runtime::embedding_column::parse_vector_text(&text, &of.model, dimension)?;
+                let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
+                Value::Tensor(Arc::new(tensor))
+            }
             (ColumnKind::Embedding { dimension }, DbValue::Bytes(bytes)) => {
                 let Type::Embedding(of) = ty else {
                     return Err(format!("an embedding where the declaration says {}", ty.display_name()));

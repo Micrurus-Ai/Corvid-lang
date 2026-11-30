@@ -176,6 +176,45 @@ impl Runtime {
 
     /// Run a read; its rows in [`TableRef::columns`] order. Its wait for a
     /// connection and its running time go to the operation's timing.
+    /// Check, once a run, that each embedding column of a Postgres table
+    /// records the model the program reads it with (embeddings E3b): a
+    /// pgvector value has no room for its model, so the column's comment
+    /// holds it. `models` is each column, its model's name and its identity.
+    /// A replay reads no database, so it checks nothing; SQLite values carry
+    /// their own model.
+    pub async fn check_embedding_models(&self, table: &TableRef<'_>, models: &[(String, String, String)]) -> Result<(), RuntimeError> {
+        if !table.engine.is_postgres() || models.is_empty() || self.replay_source()?.is_some() {
+            return Ok(());
+        }
+        let key = (table.database.to_string(), table.name.to_string());
+        if self.checked_embedding_tables.lock().unwrap().contains(&key) {
+            return Ok(());
+        }
+        let columns = vec!["comment".to_string()];
+        let kinds = [ColumnKind::Text];
+        let comment_of = TableRef { columns: &columns, kinds: &kinds, ..*table };
+        let sql = "SELECT col_description(c.oid, a.attnum)::text AS comment FROM pg_catalog.pg_class c \
+                   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                   JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
+                   WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2";
+        for (column, model, identity) in models {
+            let rows = self.table_select(&comment_of, sql, &[DbValue::Text(table.name.to_string()), DbValue::Text(column.clone())]).await?;
+            let recorded = match rows.first().and_then(|row| row.first()) {
+                Some(DbValue::Text(comment)) => crate::embedding_column::comment_identity(comment).map(str::to_string),
+                _ => None,
+            };
+            if recorded.as_deref() != Some(identity.as_str()) {
+                let what = if recorded.is_some() { "records another model" } else { "records no model" };
+                return Err(RuntimeError::Other(format!(
+                    "column `{column}` of table `{}` {what}, so its vectors are not comparable with `{model}`'s; plan a migration with `corvid migrate plan`, or embed the text again into a column made for `{model}`",
+                    table.name
+                )));
+            }
+        }
+        self.checked_embedding_tables.lock().unwrap().insert(key);
+        Ok(())
+    }
+
     async fn table_select(&self, table: &TableRef<'_>, sql: &str, params: &[DbValue]) -> Result<Vec<Row>, RuntimeError> {
         let asked = Instant::now();
         let (rows, waited) = match self.table_connection(table).await.map_err(|e| named(table, e))? {
@@ -209,7 +248,8 @@ impl Runtime {
     /// `Shelf.insert(row)`: `Ok` with the stored row (revision 1), or
     /// `Taken` with the row that holds its key or a `unique` value.
     async fn table_insert_live(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
-        let (columns, mut values) = split_revision(table, row)?;
+        let (columns, values) = split_revision(table, row)?;
+        let mut values = bound_values(table, values)?;
         let names = columns.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
         let marks = values
             .iter()
@@ -243,7 +283,8 @@ impl Runtime {
     /// `Taken` with the row that holds one of its `unique` values.
     async fn table_save_live(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
         let revision = revision_of(table, &row)?;
-        let (columns, mut values) = split_revision(table, row)?;
+        let (columns, values) = split_revision(table, row)?;
+        let mut values = bound_values(table, values)?;
         let key = key_values(table, &values)?;
         let mark = |i: usize| table.engine.mark(i + 1, table.kinds[i], &values[i]);
         let assignments = columns
@@ -441,6 +482,12 @@ fn key_condition(table: &TableRef<'_>, key: &[DbValue], first: usize) -> Result<
         .map(|(n, (i, value))| format!("{} = {}", quote(&table.columns[*i]), table.engine.mark(first + n, table.kinds[*i], value)))
         .collect::<Vec<_>>()
         .join(" AND "))
+}
+
+/// A row's values as each is bound to its column on the table's engine
+/// (`TableEngine::bind`).
+fn bound_values(table: &TableRef<'_>, values: Vec<DbValue>) -> Result<Vec<DbValue>, RuntimeError> {
+    values.into_iter().zip(table.kinds).map(|(value, kind)| table.engine.bind(*kind, value)).collect()
 }
 
 /// A failure of a database's connection or transaction, with the

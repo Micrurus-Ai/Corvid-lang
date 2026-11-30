@@ -10,6 +10,7 @@
 
 use super::{quote, ColumnKind, TableRef};
 use crate::db::DbValue;
+use crate::errors::RuntimeError;
 
 /// The engine a table's database runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,9 +59,10 @@ impl TableEngine {
             Self::Postgres { .. } if kind == ColumnKind::Json || kind.is_exact_text() || kind == ColumnKind::Sealed => {
                 format!("(${n}::text)::{}", postgres_type(kind))
             }
-            // An embedding travels as its bytes and is cast to its domain.
+            // An embedding travels as pgvector's text form (see `bind`) and
+            // is cast to the column's `vector(N)`.
             Self::Postgres { .. } if matches!(kind, ColumnKind::Embedding { .. }) => {
-                format!("(${n}::bytea)::{}", postgres_type(kind))
+                format!("(${n}::text)::{}", postgres_type(kind))
             }
             Self::Postgres { .. } => {
                 let kind = match (kind, value) {
@@ -139,7 +141,7 @@ impl TableEngine {
                 (true, kind) if *kind == ColumnKind::Json || kind.is_exact_text() || *kind == ColumnKind::Sealed => {
                     format!("{}::text AS {}", quote(column), quote(column))
                 }
-                (true, ColumnKind::Embedding { .. }) => format!("{}::bytea AS {}", quote(column), quote(column)),
+                (true, ColumnKind::Embedding { .. }) => format!("{}::text AS {}", quote(column), quote(column)),
                 _ => quote(column),
             })
             .collect::<Vec<_>>()
@@ -165,30 +167,62 @@ impl TableEngine {
             Self::Postgres { .. } => {
                 let sql_type = sql_type.trim();
                 ColumnKind::ALL.into_iter().find(|kind| postgres_type(*kind).eq_ignore_ascii_case(sql_type)).or_else(|| {
-                    // Only the digits Corvid writes, so `corvid_embedding_03`
-                    // is not read as 3.
-                    let dimension = sql_type.to_ascii_lowercase().strip_prefix("corvid_embedding_")?.to_string();
+                    // `vector(3)`, with only the digits Corvid writes, so
+                    // `vector(03)` is not read as 3.
+                    let lower = sql_type.to_ascii_lowercase();
+                    let dimension = lower.strip_prefix("vector(")?.strip_suffix(')')?;
                     let kind = ColumnKind::Embedding { dimension: dimension.parse().ok()? };
-                    (postgres_type(kind) == sql_type.to_ascii_lowercase()).then_some(kind)
+                    (postgres_type(kind) == lower).then_some(kind)
                 })
             }
         }
     }
 
-    /// The statement that creates the Postgres domain a column of `kind`
-    /// is declared with (B09 P8b), or `None` on SQLite and for kinds
-    /// Postgres stores in one of its own types. It does nothing when the
-    /// domain already exists, so every table and migration that needs one
-    /// can begin with it.
+    /// The statement a column of `kind` needs before it is declared on
+    /// Postgres: the domain it is declared with (B09 P8b), or for an
+    /// embedding the pgvector extension (embeddings E3b), so a database
+    /// without pgvector is told by name when the migration runs. `None` on
+    /// SQLite and for kinds Postgres stores in one of its own types. It does
+    /// nothing when what it creates already exists, so every table and
+    /// migration that needs one can begin with it.
     pub fn domain_definition(self, kind: ColumnKind) -> Option<String> {
         if !self.is_postgres() {
             return None;
+        }
+        if matches!(kind, ColumnKind::Embedding { .. }) {
+            return Some("CREATE EXTENSION IF NOT EXISTS vector;".to_string());
         }
         let base = postgres_domain_base(kind)?;
         Some(format!(
             "DO $$ BEGIN CREATE DOMAIN {} AS {base}; EXCEPTION WHEN duplicate_object THEN NULL; END $$;",
             postgres_type(kind)
         ))
+    }
+
+    /// A value as it is bound to a column of `kind` (embeddings E3b): on
+    /// Postgres an embedding's stored form becomes pgvector's text form,
+    /// `[0.5,-0.25,1]`, its model being the column's (recorded in its
+    /// comment), not each value's.
+    pub fn bind(self, kind: ColumnKind, value: DbValue) -> Result<DbValue, RuntimeError> {
+        match (self, kind, value) {
+            (Self::Postgres { .. }, ColumnKind::Embedding { .. }, DbValue::Bytes(bytes)) => {
+                Ok(DbValue::Text(crate::embedding_column::vector_text(&crate::embedding_column::numbers(&bytes).map_err(RuntimeError::Other)?)))
+            }
+            (_, _, value) => Ok(value),
+        }
+    }
+
+    /// The statement recording an embedding column's model on Postgres, or
+    /// `None` on SQLite, where each stored value carries it.
+    pub fn embedding_model_comment(self, table: &str, column: &str, identity: &str) -> Option<String> {
+        self.is_postgres().then(|| {
+            format!(
+                "COMMENT ON COLUMN {}.{} IS '{}';",
+                quote(table),
+                quote(column),
+                crate::embedding_column::model_comment(identity)
+            )
+        })
     }
 
     /// Whether a column's type or nullability changes by rebuilding the
@@ -218,10 +252,9 @@ fn postgres_type(kind: ColumnKind) -> std::borrow::Cow<'static, str> {
         // Encryption at rest (K2): sealed text, so the schema says the
         // column holds a secret and a value that is not sealed is refused.
         ColumnKind::Sealed => "corvid_sealed",
-        // Embeddings E3a: a domain per dimension, so the stored schema says
-        // the column holds vectors of that length; see
-        // `postgres_domain_base`.
-        ColumnKind::Embedding { dimension } => return std::borrow::Cow::Owned(format!("corvid_embedding_{dimension}")),
+        // Embeddings E3b: pgvector's `vector(N)`, its model recorded in the
+        // column's comment (`embedding_model_comment`).
+        ColumnKind::Embedding { dimension } => return std::borrow::Cow::Owned(format!("vector({dimension})")),
     })
 }
 
@@ -231,16 +264,6 @@ fn postgres_type(kind: ColumnKind) -> std::borrow::Cow<'static, str> {
 /// byte order (`COLLATE "C"`), so a locale's rules never reorder an
 /// instant's fixed-width text, and an instant must have that form.
 fn postgres_domain_base(kind: ColumnKind) -> Option<std::borrow::Cow<'static, str>> {
-    // An embedding is the bytes `embedding_column` writes: its tag, its
-    // model's identity, then its numbers, so a value of another length or
-    // not written by Corvid is refused by the database itself.
-    if let ColumnKind::Embedding { dimension } = kind {
-        return Some(std::borrow::Cow::Owned(format!(
-            "bytea CHECK (octet_length(VALUE) = {} AND substring(VALUE from 1 for 4) = '\\x{}'::bytea)",
-            crate::embedding_column::stored_len(dimension),
-            crate::embedding_column::tag_hex()
-        )));
-    }
     Some(std::borrow::Cow::Borrowed(match kind {
         ColumnKind::Decimal => "numeric",
         ColumnKind::Duration => "numeric(39, 0)",
@@ -256,23 +279,41 @@ fn postgres_domain_base(kind: ColumnKind) -> Option<std::borrow::Cow<'static, st
 #[cfg(test)]
 mod embedding_column_tests {
     use super::{ColumnKind, TableEngine};
+    use crate::db::DbValue;
 
-    /// An embedding column is a domain per dimension on Postgres, read back
-    /// from its name for the migration planner, and its values are checked
-    /// by the database against the stored form's length and tag.
+    /// An embedding column is pgvector's `vector(N)` on Postgres (embeddings
+    /// E3b), read back from its type for the migration planner; the
+    /// migration begins with the extension; a value is bound as pgvector's
+    /// text form; the model is recorded in the column's comment.
     #[test]
-    fn a_postgres_embedding_column_names_its_dimension() {
+    fn a_postgres_embedding_column_is_a_pgvector_vector() {
         let postgres = TableEngine::Postgres { tls: false, connections: 1 };
         let kind = ColumnKind::Embedding { dimension: 3 };
-        assert_eq!(postgres.column_type(kind), "corvid_embedding_3");
-        assert_eq!(postgres.kind_of("corvid_embedding_3"), Some(kind));
-        for name in ["corvid_embedding_03", "corvid_embedding_", "corvid_embedding_x"] {
+        assert_eq!(postgres.column_type(kind), "vector(3)");
+        assert_eq!(postgres.kind_of("vector(3)"), Some(kind));
+        for name in ["vector(03)", "vector()", "vector", "corvid_embedding_3"] {
             assert_eq!(postgres.kind_of(name), None, "{name}");
         }
-        let domain = postgres.domain_definition(kind).expect("a domain");
-        assert!(domain.contains("CREATE DOMAIN corvid_embedding_3 AS bytea"), "{domain}");
-        assert!(domain.contains(&format!("octet_length(VALUE) = {}", crate::embedding_column::stored_len(3))), "{domain}");
-        assert!(domain.contains(&format!("'\\x{}'::bytea", crate::embedding_column::tag_hex())), "{domain}");
+        assert_eq!(postgres.domain_definition(kind).as_deref(), Some("CREATE EXTENSION IF NOT EXISTS vector;"));
         assert_eq!(TableEngine::Sqlite.domain_definition(kind), None);
+
+        let identity = crate::embedding_column::model_identity("openai", "text-embedding-3-small");
+        let stored = crate::embedding_column::encode(&identity, &[0.5, -0.25, 1.0]).unwrap();
+        assert_eq!(postgres.bind(kind, DbValue::Bytes(stored.clone())).unwrap(), DbValue::Text("[0.5,-0.25,1]".into()));
+        assert_eq!(TableEngine::Sqlite.bind(kind, DbValue::Bytes(stored.clone())).unwrap(), DbValue::Bytes(stored));
+        assert!(postgres.mark(1, kind, &DbValue::Text(String::new())).contains("::vector(3)"));
+        let comment = postgres.embedding_model_comment("Chunk", "meaning", &identity).unwrap();
+        assert!(comment.contains(&format!("corvid embedding {identity}")), "{comment}");
+        assert_eq!(TableEngine::Sqlite.embedding_model_comment("Chunk", "meaning", &identity), None);
+    }
+
+    /// pgvector's text form reads back exactly, held to the dimension.
+    #[test]
+    fn a_vector_in_text_form_reads_back_exactly() {
+        let values = [0.1f32, -2.5e-8, 1.0];
+        let text = crate::embedding_column::vector_text(&values);
+        assert_eq!(crate::embedding_column::parse_vector_text(&text, "m", 3).unwrap(), values);
+        assert!(crate::embedding_column::parse_vector_text(&text, "m", 4).unwrap_err().contains("`embeds: 4`"));
+        assert!(crate::embedding_column::parse_vector_text("nope", "m", 3).is_err());
     }
 }
