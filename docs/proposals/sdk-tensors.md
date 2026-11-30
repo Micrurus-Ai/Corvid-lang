@@ -62,9 +62,9 @@ The same in Swift (`enum detector { struct Outputs: Codable { ... } }`), Kotlin 
 
 - [x] Every generator refuses a tensor or outputs record by name (2026-11-29).
 - [x] The type-name parser reads a shape (2026-11-29).
-- [ ] TypeScript: the tensor form and the namespace, after frontend review.
+- [x] TypeScript: the tensor form and the namespace (2026-11-30, after frontend review item 15). The shared `Tensor` is a union of one shape per element, so narrowing `element` to `"Int64"` narrows `data` to `string[]`, as frontend asked. Compiled by TypeScript 5.9 under strict NodeNext and `isolatedModules`, which refused a wrong fixed width and `Int64` data read as numbers.
 - [ ] Swift, Kotlin and Python: the same forms, each round-tripped by the existing SDK round-trip tests.
-- [ ] The refusal is removed once all four write both.
+- [ ] The refusal is removed once all four write both. Since 2026-11-30 only Swift, Kotlin and Python refuse.
 
 ## Not in scope
 

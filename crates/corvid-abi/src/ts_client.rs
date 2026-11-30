@@ -31,7 +31,6 @@ pub struct GeneratedFile {
 /// Generate the `types.ts` + `api.ts` pair for a contract, or refuse,
 /// naming each type no SDK writes yet.
 pub fn emit_ts_client(contract: &ApplicationContract) -> Result<Vec<GeneratedFile>, crate::sdk_gen::SdkRefusal> {
-    crate::sdk_gen::refuse_unwritable(contract)?;
     Ok(vec![
         GeneratedFile {
             filename: "types.ts".to_string(),
@@ -50,12 +49,49 @@ fn emit_types(contract: &ApplicationContract) -> String {
     let mut out = String::new();
     out.push_str(GENERATED_HEADER);
     out.push('\n');
+    if crate::sdk_gen::mentions_tensor(contract) && !contract.types.iter().any(|ty| ty.name == "Tensor") {
+        out.push_str(TENSOR_UNION);
+        out.push('\n');
+    }
     for ty in &contract.types {
         out.push_str(&type_declaration(ty));
         out.push('\n');
     }
     out.push_str(&emit_protocol_types(contract));
     out
+}
+
+/// Any tensor, for code that handles every element type: discriminated on
+/// `element`, so narrowing `element` to `"Int64"` narrows `data` to
+/// `string[]`. A field of a known tensor type has its own exact type.
+const TENSOR_UNION: &str = "/** Any tensor, discriminated on `element`: narrowing `element` narrows `data`. */
+export type Tensor =
+  | { element: \"Float32\"; shape: number[]; data: number[] }
+  | { element: \"Float64\"; shape: number[]; data: number[] }
+  | { element: \"Int32\"; shape: number[]; data: number[] }
+  | { element: \"Int64\"; shape: number[]; data: string[] }
+  | { element: \"Bool\"; shape: number[]; data: boolean[] };
+";
+
+/// `Tensor<Float32, [batch, 8]>` as its public JSON form:
+/// `{ element: "Float32"; shape: [number, 8]; data: number[] }`. A fixed
+/// size is its literal, an open one `number`, so TypeScript knows the rank
+/// and every fixed width; `Int64` data is exact decimal text.
+fn tensor_ts(element: &str, shape: &str) -> String {
+    let dims: Vec<String> = shape
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .map(str::trim)
+        .filter(|dim| !dim.is_empty())
+        .map(|dim| if dim.parse::<u64>().is_ok() { dim.to_string() } else { "number".to_string() })
+        .collect();
+    let data = match element {
+        "Int64" => "string[]",
+        "Bool" => "boolean[]",
+        _ => "number[]",
+    };
+    format!("{{ element: \"{element}\"; shape: [{}]; data: {data} }}", dims.join(", "))
 }
 
 /// Project every declared provider protocol into TypeScript.
@@ -189,6 +225,14 @@ fn upper_camel(name: &str) -> String {
 fn type_declaration(ty: &ContractType) -> String {
     if !ty.variants.is_empty() {
         return sum_type_declaration(ty);
+    }
+    // A model's outputs record, `detector.Outputs`, is declared in a
+    // type-only namespace named after its model, so code writes the same
+    // name it has in Corvid.
+    if let Some((model, name)) = ty.name.split_once('.') {
+        let inner = type_declaration(&ContractType { name: name.to_string(), ..ty.clone() });
+        let indented: String = inner.lines().map(|line| format!("  {line}\n")).collect();
+        return format!("export namespace {model} {{\n{indented}}}\n");
     }
     let mut out = format!("export interface {} {{\n", ty.name);
     for f in &ty.fields {
@@ -503,6 +547,9 @@ fn ts_type_expression(name: &TypeName) -> String {
             return format!("{{ {} }}", fields.join("; "));
         }
         _ => {}
+    }
+    if name.head == "Tensor" && name.args.len() == 2 {
+        return tensor_ts(&name.args[0].head, &name.args[1].head);
     }
     if let Some(inner) = name.args.first() {
         return match name.head.as_str() {

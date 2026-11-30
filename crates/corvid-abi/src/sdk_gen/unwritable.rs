@@ -1,5 +1,6 @@
-//! Types an SDK generator cannot write yet, refused by name before any
-//! code is generated, so no generated client fails to compile.
+//! Types the Swift, Kotlin and Python SDK generators cannot write yet,
+//! refused by name before any code is generated, so no generated client
+//! fails to compile. The TypeScript client writes them (review item 15).
 //!
 //! A `Tensor<Element, [dims]>` has a JSON form (`{element, shape, data}`),
 //! but no SDK emitter has a tensor type, and the type-name parser does not
@@ -18,82 +19,90 @@ pub struct SdkRefusal {
 
 impl std::fmt::Display for SdkRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(f, "this contract holds types no generated SDK can write yet, so no SDK was generated:")?;
+        writeln!(f, "this contract holds types the Swift, Kotlin and Python SDKs cannot write yet, so none was generated:")?;
         for place in &self.places {
             writeln!(f, "  - {place}")?;
         }
         write!(
             f,
-            "tensors and a model's outputs record reach the SDKs in a later step; return the values a client needs, such as `tensor.to_list()`, instead"
+            "the TypeScript client (`corvid contract ts-client`) writes them; these SDKs gain them in a later step. Meanwhile return the values a client needs, such as `tensor.to_list()`"
         )
     }
 }
 
 impl std::error::Error for SdkRefusal {}
 
-/// Refuse `contract` if any place in it holds a type no SDK writes yet.
-pub fn refuse_unwritable(contract: &ApplicationContract) -> Result<(), SdkRefusal> {
+/// Every place in `contract` that holds a type, with the type's name: a
+/// type and its fields, a route's inputs and response, a live view's
+/// rows, and each action, agent and prompt.
+fn typed_places(contract: &ApplicationContract) -> Vec<(String, String)> {
     let mut places = Vec::new();
-    let mut check = |place: String, type_name: &str| {
-        if let Some(problem) = unwritable(type_name) {
-            places.push(format!("{place}: `{type_name}` {problem}"));
-        }
-    };
-    let fields = |check: &mut dyn FnMut(String, &str), owner: &str, fields: &[ContractField]| {
+    let mut add = |place: String, type_name: &str| places.push((place, type_name.to_string()));
+    let fields = |add: &mut dyn FnMut(String, &str), owner: &str, fields: &[ContractField]| {
         for field in fields {
-            check(format!("field `{}` of `{owner}`", field.name), &field.type_name);
+            add(format!("field `{}` of `{owner}`", field.name), &field.type_name);
         }
     };
-    let params = |check: &mut dyn FnMut(String, &str), owner: &str, params: &[ContractParam]| {
+    let params = |add: &mut dyn FnMut(String, &str), owner: &str, params: &[ContractParam]| {
         for param in params {
-            check(format!("input `{}` of {owner}", param.name), &param.type_name);
+            add(format!("input `{}` of {owner}", param.name), &param.type_name);
         }
     };
-    let callable = |check: &mut dyn FnMut(String, &str), kind: &str, callable: &ContractCallable| {
+    let callable = |add: &mut dyn FnMut(String, &str), kind: &str, callable: &ContractCallable| {
         let owner = format!("{kind} `{}`", callable.name);
-        params(check, &owner, &callable.inputs);
-        check(format!("the result of {owner}"), &callable.output_type);
+        params(add, &owner, &callable.inputs);
+        add(format!("the result of {owner}"), &callable.output_type);
         if let Some(page) = &callable.capabilities.pagination {
-            check(format!("the items of {owner}"), &page.item_type);
+            add(format!("the items of {owner}"), &page.item_type);
         }
     };
     for ty in &contract.types {
-        check(format!("the type `{}`", ty.name), &ty.name);
-        fields(&mut check, &ty.name, &ty.fields);
+        add(format!("the type `{}`", ty.name), &ty.name);
+        fields(&mut add, &ty.name, &ty.fields);
         for variant in &ty.variants {
-            fields(&mut check, &format!("{}.{}", ty.name, variant.name), &variant.fields);
+            fields(&mut add, &format!("{}.{}", ty.name, variant.name), &variant.fields);
         }
     }
     for route in &contract.routes {
         let owner = format!("route `{} {}`", route.method, route.path);
-        params(&mut check, &owner, &route.path_params);
+        params(&mut add, &owner, &route.path_params);
         for (part, ty) in [("query", &route.query_type), ("body", &route.body_type)] {
             if let Some(ty) = ty {
-                check(format!("the {part} of {owner}"), ty);
+                add(format!("the {part} of {owner}"), ty);
             }
         }
-        check(format!("the response of {owner}"), &route.response_type);
+        add(format!("the response of {owner}"), &route.response_type);
         if let Some(page) = &route.pagination {
-            check(format!("the items of {owner}"), &page.item_type);
+            add(format!("the items of {owner}"), &page.item_type);
         }
     }
     for live in &contract.live {
         let owner = format!("live `{}`", live.name);
-        params(&mut check, &owner, &live.path_params);
-        check(format!("the rows of {owner}"), &live.row_type);
+        params(&mut add, &owner, &live.path_params);
+        add(format!("the rows of {owner}"), &live.row_type);
     }
     for action in &contract.actions {
-        callable(&mut check, "action", &action.callable);
+        callable(&mut add, "action", &action.callable);
         if let Some(input) = &action.input_type {
-            check(format!("the input of action `{}`", action.callable.name), input);
+            add(format!("the input of action `{}`", action.callable.name), input);
         }
     }
     for agent in &contract.agents {
-        callable(&mut check, "agent", agent);
+        callable(&mut add, "agent", agent);
     }
     for prompt in &contract.prompts {
-        callable(&mut check, "prompt", prompt);
+        callable(&mut add, "prompt", prompt);
     }
+    places
+}
+
+/// Refuse `contract` for a Swift, Kotlin or Python SDK if any place in it
+/// holds a type those do not write yet. The TypeScript client writes them.
+pub fn refuse_unwritable(contract: &ApplicationContract) -> Result<(), SdkRefusal> {
+    let places: Vec<String> = typed_places(contract)
+        .into_iter()
+        .filter_map(|(place, type_name)| unwritable(&type_name).map(|problem| format!("{place}: `{type_name}` {problem}")))
+        .collect();
     if places.is_empty() {
         Ok(())
     } else {
@@ -101,11 +110,21 @@ pub fn refuse_unwritable(contract: &ApplicationContract) -> Result<(), SdkRefusa
     }
 }
 
+/// Whether any place in `contract` holds a tensor.
+pub fn mentions_tensor(contract: &ApplicationContract) -> bool {
+    typed_places(contract).iter().any(|(_, type_name)| names(type_name).any(|name| name == "Tensor"))
+}
+
+/// The names in a type's text: `List<Tensor<Int64, [n]>>` holds `List`,
+/// `Tensor`, `Int64` and `n`.
+fn names(type_name: &str) -> impl Iterator<Item = &str> {
+    type_name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).filter(|name| !name.is_empty())
+}
+
 /// Why no SDK writes `type_name` yet, or `None` when every SDK does.
 fn unwritable(type_name: &str) -> Option<&'static str> {
-    let names = type_name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).filter(|name| !name.is_empty());
     let mut dotted = false;
-    for name in names {
+    for name in names(type_name) {
         if name == "Tensor" {
             return Some("holds a tensor, which no SDK has a type for yet");
         }

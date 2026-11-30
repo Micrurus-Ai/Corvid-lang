@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### Tensors in the TypeScript client (review item 15)
+
+Frontend agreed the form on 2026-11-30, asking for one change: the shared `Tensor` is a union of one shape per element, so narrowing `element` to `"Int64"` narrows `data` to `string[]`. The TypeScript client now writes each tensor as its public JSON form, `{ element: "Float32"; shape: [number, 8]; data: number[] }`: the element is a literal, every fixed width is in a tuple, and `Int64` data is exact text. A model's outputs record is declared as `export namespace detector { export interface Outputs { ... } }`, so code writes `detector.Outputs` as in Corvid. The union is written only for a contract with tensors and no type of its own named `Tensor`. Swift, Kotlin and Python still refuse such a contract by name; the refusal now says the TypeScript client writes it. The refusal and the union read one list of the contract's typed places.
+
+**Proof:** `sdk_refusals.rs` (the TypeScript forms, the union, no union without tensors, the other SDKs' refusal) and `the_contract_declares_the_record_and_typescript_writes_it_in_a_namespace`. Compiled once by TypeScript 5.9 under strict NodeNext with `isolatedModules`: a wrong fixed width, `Int64` data read as numbers and a non-`Int64` element's data read as text were each refused.
+
 ### Gemini is sent JSON Schema as JSON Schema
 
 The Gemini adapter sent the reply schema as `responseSchema`, which takes Gemini's own OpenAPI-style subset. That subset has no `additionalProperties`, type lists (`["string", "null"]`) or `const`, and every record Corvid writes uses `additionalProperties`, so typed prompts to Gemini were most likely refused. It now sends `responseJsonSchema`, the field that takes JSON Schema. The adapter had no integration test; `gemini_integration.rs` now checks the request and the answer read back. Not yet checked against the live API, which needs a billed key; the roadmap's live check of every provider covers it.

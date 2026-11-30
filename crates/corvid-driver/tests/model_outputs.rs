@@ -116,10 +116,10 @@ fn a_model_names_only_its_outputs_type_and_only_with_several() {
 }
 
 /// The contract declares `pair.Outputs` with its tensor fields, and names
-/// it in full where an agent returns it; every SDK generator refuses it by
-/// name, since none can declare a dotted name or a tensor yet.
+/// it in full where an agent returns it; the TypeScript client declares it
+/// in a namespace, and the SDKs without tensors refuse it by name.
 #[test]
-fn the_contract_declares_the_record_and_the_sdks_refuse_it_by_name() {
+fn the_contract_declares_the_record_and_typescript_writes_it_in_a_namespace() {
     let main = format!("{HEADER}public agent detect(x: Tensor<Float32, [1, 2]>) -> pair.Outputs:\n    return pair(x)\n");
     let (_dir, path) = project(&main, &two_output_model("doubled", "negated"));
     let contract = corvid_driver::compile_to_application_contract_with_config(&main, path.to_str().unwrap(), "test", None)
@@ -131,7 +131,18 @@ fn the_contract_declares_the_record_and_the_sdks_refuse_it_by_name() {
     assert_eq!(detect.output_type, "pair.Outputs");
     assert_eq!(detect.inputs[0].type_name, "Tensor<Float32, [1, 2]>");
 
-    let refusal = corvid_abi::ts_client::emit_ts_client(&contract).unwrap_err().to_string();
+    // The TypeScript client declares it in a type-only namespace named
+    // after its model, so code writes `pair.Outputs` there too (review
+    // item 15); the SDKs without tensors refuse it by name.
+    let types: String = corvid_abi::ts_client::emit_ts_client(&contract)
+        .expect("the TypeScript client writes it")
+        .into_iter()
+        .find(|file| file.filename == "types.ts")
+        .unwrap()
+        .contents;
+    assert!(types.contains("export namespace pair {\n  export interface Outputs {\n"), "{types}");
+    assert!(types.contains(r#"    doubled: { element: "Float32"; shape: [number, 2]; data: number[] };"#), "{types}");
+    let refusal = corvid_abi::sdk_gen::emit_sdk(&contract, corvid_abi::sdk_gen::SdkLanguage::Python).unwrap_err().to_string();
     assert!(refusal.contains("the result of agent `detect`: `pair.Outputs` names a model's outputs record"), "{refusal}");
     assert!(refusal.contains("input `x` of agent `detect`: `Tensor<Float32, [1, 2]>` holds a tensor"), "{refusal}");
 }
