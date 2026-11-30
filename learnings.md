@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A table can hold an embedding: `meaning: Embedding<text_small>`, filled with `text_small.embed(text)`. Each stored vector remembers the model that made it, so a row embedded by another model fails to read, naming the model, instead of giving wrong search results. Give the embedding its own column, on SQLite for now (PostgreSQL comes with pgvector). Searching it comes next, with `nearest`.
+
 Type errors now name your types: ``declared `List<Other>`, but the body returns `List<Note>` `` instead of `List<struct>`.
 
 A search result is a `Ranked<Note>`: read `r.item` and `r.score`, keep strong matches with `r.score >= 0.8`, and pass results to a prompt to answer from. Pages and SDKs receive `{"item": ..., "score": 0.93}`: in TypeScript `{ item: Note; score: number }`, in Python `Ranked[Note]`, and in Swift and Kotlin `CorvidRanked<Note>`. Only a search or a reranker makes one, so a prompt cannot return one and a table or store cannot hold one (`E0252`); to keep a result, store its item and score in a record you declare.

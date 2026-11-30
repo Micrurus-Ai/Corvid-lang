@@ -198,6 +198,10 @@ pub enum TypeErrorKind {
     /// prompt's result, a table column or a store field (embeddings E2).
     RankedOutsideSearch { place: String },
 
+    /// An `Embedding<m>` where a table cannot store it: inside a JSON
+    /// column, or on an engine without vector storage yet (embeddings E2b).
+    EmbeddingColumn { table: String, column: String, reason: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -804,6 +808,7 @@ impl TypeErrorKind {
             Self::FanOutList { .. } => "E0247",
             Self::ProviderCacheUnusable { .. } => "E0248",
             Self::RankedOutsideSearch { .. } => "E0252",
+            Self::EmbeddingColumn { .. } => "E0253",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1061,6 +1066,9 @@ impl TypeErrorKind {
             }
             Self::EmbeddingModelInvalid { got, reason } => {
                 format!("`Embedding<{got}>` needs an embedding model: {reason}")
+            }
+            Self::EmbeddingColumn { table, column, reason } => {
+                format!("column `{column}` of table `{table}` cannot store its embedding: {reason}")
             }
             Self::RankedOutsideSearch { place } => {
                 format!("`Ranked` cannot be {place}: a score is measured by a search or a reranker, never claimed or read back")
@@ -1669,6 +1677,9 @@ impl TypeErrorKind {
             ),
             Self::EmbeddingModelInvalid { .. } => Some(
                 "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
+            ),
+            Self::EmbeddingColumn { .. } => Some(
+                "declare the embedding as a column of its own, `meaning: Embedding<text_small>`, in a table on SQLite".into(),
             ),
             Self::RankedOutsideSearch { .. } => Some(
                 "rank with `Table.nearest(...)` or a reranker where the results are needed; to keep a result, store its item and its score as fields of a record you declare".into(),

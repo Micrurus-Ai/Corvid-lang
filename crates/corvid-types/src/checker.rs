@@ -396,6 +396,7 @@ fn typecheck_with_everything(
     c.check_action_reserved_names(file);
     c.check_response_boundaries(file);
     c.check_ranked_boundaries(file);
+    c.check_embedding_columns(file);
 
     Checked {
         types: c.types,
@@ -1114,6 +1115,7 @@ mod decimal;
 mod bytes;
 mod crypto_arguments;
 mod secrets;
+mod embedding_columns;
 mod ranked_boundaries;
 mod response_boundaries;
 mod currency;

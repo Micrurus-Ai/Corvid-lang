@@ -1,0 +1,90 @@
+//! How an `Embedding<m>` is stored in a table column (embeddings E2b).
+//!
+//! A vector means something only beside vectors from the model that made
+//! it, so each stored value carries that model's identity: the bytes are
+//! `CVE1`, the first 16 bytes of the model's identity hash, then the
+//! numbers as little-endian 32-bit floats. Reading a value made by another
+//! model, or of another length, fails by name instead of searching it as
+//! if it were comparable. The identity is the one a trace records for the
+//! model's calls ([`model_identity`]).
+
+/// What every stored embedding starts with: the format and its version.
+const TAG: &[u8; 4] = b"CVE1";
+/// How many bytes of the model's identity hash a stored value carries.
+const IDENTITY_BYTES: usize = 16;
+
+/// A declared embedding model's identity: its provider and the provider's
+/// id for it, hashed. A trace records it for each `embed` call, and each
+/// stored vector carries it, so a changed model diverges on replay and is
+/// refused on read.
+pub fn model_identity(provider: &str, model_id: &str) -> String {
+    corvid_models::sha256_hex(format!("{provider}:{model_id}").as_bytes())
+}
+
+/// The bytes a column stores for `values`, made by the model whose
+/// identity is `identity` (a hex SHA-256).
+pub fn encode(identity: &str, values: &[f32]) -> Result<Vec<u8>, String> {
+    let prefix = identity_prefix(identity)?;
+    let mut bytes = Vec::with_capacity(TAG.len() + IDENTITY_BYTES + values.len() * 4);
+    bytes.extend_from_slice(TAG);
+    bytes.extend_from_slice(&prefix);
+    for value in values {
+        if !value.is_finite() {
+            return Err("an embedding holds a number that is not finite".to_string());
+        }
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+/// The numbers a column stored, checked to have been made by the model
+/// `model` names (identity `identity`) and to hold `dimension` of them.
+pub fn decode(bytes: &[u8], model: &str, identity: &str, dimension: u32) -> Result<Vec<f32>, String> {
+    let header = TAG.len() + IDENTITY_BYTES;
+    if bytes.len() < header || &bytes[..TAG.len()] != TAG {
+        return Err(format!("the stored value is not an embedding Corvid wrote for `{model}`"));
+    }
+    if bytes[TAG.len()..header] != identity_prefix(identity)? {
+        return Err(format!(
+            "the stored vector was made by another model than `{model}`, so it is not comparable with `{model}`'s; embed the text again with `{model}`"
+        ));
+    }
+    let numbers = &bytes[header..];
+    let expected = dimension as usize * 4;
+    if numbers.len() != expected {
+        return Err(format!(
+            "the stored vector holds {} numbers, and `{model}` declares `embeds: {dimension}`",
+            numbers.len() / 4
+        ));
+    }
+    Ok(numbers.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect())
+}
+
+fn identity_prefix(identity: &str) -> Result<[u8; IDENTITY_BYTES], String> {
+    let hex = identity.get(..IDENTITY_BYTES * 2).ok_or_else(|| format!("`{identity}` is not a model identity"))?;
+    let mut prefix = [0u8; IDENTITY_BYTES];
+    for (index, byte) in prefix.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).map_err(|_| format!("`{identity}` is not a model identity"))?;
+    }
+    Ok(prefix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vector_reads_back_only_for_its_model_and_dimension() {
+        let small = model_identity("openai", "text-embedding-3-small");
+        let large = model_identity("openai", "text-embedding-3-large");
+        let bytes = encode(&small, &[0.5, -0.25, 1.0]).unwrap();
+        assert_eq!(bytes.len(), 4 + 16 + 12);
+        assert_eq!(decode(&bytes, "text_small", &small, 3).unwrap(), vec![0.5, -0.25, 1.0]);
+        let other = decode(&bytes, "text_large", &large, 3).unwrap_err();
+        assert!(other.contains("made by another model than `text_large`"), "{other}");
+        let short = decode(&bytes, "text_small", &small, 4).unwrap_err();
+        assert!(short.contains("holds 3 numbers") && short.contains("`embeds: 4`"), "{short}");
+        assert!(decode(b"not one", "text_small", &small, 3).unwrap_err().contains("not an embedding Corvid wrote"));
+        assert!(encode(&small, &[f32::NAN]).is_err());
+    }
+}

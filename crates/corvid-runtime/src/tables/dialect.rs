@@ -206,6 +206,11 @@ fn postgres_type(kind: ColumnKind) -> &'static str {
         // Encryption at rest (K2): sealed text, so the schema says the
         // column holds a secret and a value that is not sealed is refused.
         ColumnKind::Sealed => "corvid_sealed",
+        // The checker refuses an embedding column on Postgres until
+        // pgvector (embeddings E3). Named so no default decides its
+        // storage: a domain that is never created, so a table that
+        // reached here would fail loudly rather than store bytes.
+        ColumnKind::Embedding { .. } => "corvid_embedding_needs_pgvector",
     }
 }
 

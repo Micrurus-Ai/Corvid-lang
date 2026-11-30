@@ -130,7 +130,17 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                 };
                 let kind_changes = stored_kind != kind;
                 let null_changes = column.not_null == nullable;
-                if kind_changes && !(stored_kind == ColumnKind::Integer && kind == ColumnKind::Real) {
+                if kind_changes && matches!((stored_kind, kind), (ColumnKind::Embedding { .. }, _) | (_, ColumnKind::Embedding { .. })) {
+                    // Vectors of another length come from another model, so
+                    // no stored value converts; the text must be embedded
+                    // again.
+                    refusals.push(format!(
+                        "table `{}`: column `{name}` changes from {} to {}, and no stored vector converts to another model's; add a new column, embed the text into it, then retire this one",
+                        table.name,
+                        kind_label(stored_kind),
+                        kind_label(kind)
+                    ));
+                } else if kind_changes && !(stored_kind == ColumnKind::Integer && kind == ColumnKind::Real) {
                     refusals.push(format!(
                         "table `{}`: column `{name}` changes from {} to {}, which does not convert every stored value exactly; add a new column, fill it from this one, then retire this one",
                         table.name,
@@ -242,6 +252,7 @@ fn rebuild_statements(table: &TableSchema, columns: &[(&str, &corvid_types::Type
 fn kind_label(kind: ColumnKind) -> String {
     match kind {
         ColumnKind::Json => kind.type_name().to_string(),
+        ColumnKind::Embedding { dimension } => format!("an embedding of {dimension} numbers"),
         kind => format!("`{}`", kind.type_name()),
     }
 }
@@ -351,6 +362,22 @@ mod tests {
         );
         let refusals = plan_table_change(&lossy, &stored()).unwrap_err();
         assert!(refusals.iter().any(|r| r.contains("`name` changes from `String` to `Int`")), "{refusals:#?}");
+    }
+
+    /// A vector of another length is another model's, so changing an
+    /// embedding's dimension is refused with the way to re-embed.
+    #[test]
+    fn changing_an_embeddings_dimension_is_refused() {
+        let embedding = |dimension| Type::Embedding(corvid_types::EmbeddingOf { model: "m".into(), dimension });
+        let stored = vec![column("id", "INTEGER", true, true), column("meaning", "EMBEDDING BLOB(3)", true, false), column("revision", "INTEGER", true, false)];
+        let same = table(vec![("id", Type::Int), ("meaning", embedding(3)), ("revision", Type::Int)], &[], &[]);
+        assert!(plan_table_change(&same, &stored).unwrap().is_none(), "the same dimension needs no change");
+        let wider = table(vec![("id", Type::Int), ("meaning", embedding(4)), ("revision", Type::Int)], &[], &[]);
+        let refusals = plan_table_change(&wider, &stored).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.contains("from an embedding of 3 numbers to an embedding of 4 numbers") && r.contains("embed the text into it")),
+            "{refusals:#?}"
+        );
     }
 
     #[test]

@@ -1,5 +1,21 @@
 # Corvid dev log
 
+### An embedding table column on SQLite (embeddings E2b)
+
+`meaning: Embedding<text_small>` is now a table column. SQLite declares it `EMBEDDING BLOB(3)`, so the dimension is part of the stored schema. Each value is `CVE1`, the first 16 bytes of the model's identity, then the numbers as little-endian 32-bit floats. Reading checks the identity and the length, so a vector another model made is refused by name ("made by another model than `text_small` ... embed the text again"), never searched as if comparable. The identity is the one an `embed` call's trace records: `corvid_runtime::embedding_column::model_identity`, now shared by both. `Option<Embedding<m>>` is a nullable column, for a row not embedded yet.
+
+**Decided:**
+- **The model rides with each value, not only in the schema.** SQLite's declared type can carry a number but not a model name. A per-value identity also catches rows written by another program or a hand-run SQL statement. Considered: the model id in the declared type (SQLite's type grammar has no place for it), and a separate table of column models (catches a change only at migration time, not a row written outside the program). The migration-history check is filed as the stronger addition.
+- **A dimension change is refused by the planner** with the way out: a new column, the text embedded into it, the old one retired. No stored vector converts.
+- **Only as a column of its own** (`E0253`): inside a record or a list it would be JSON, which an embedding has none of. It is never compared or ordered; `nearest` (E2c) searches it.
+- **Narrowed:** SQLite only. On PostgreSQL `E0253` refuses the column by name until pgvector (E3); the Postgres type is named so a table that reached it would fail loudly rather than store bytes.
+
+**Found and fixed:** the column kinds' SQL type was a fixed string, so no kind could carry a parameter. `ColumnKind::sql_type` now returns its text, and `from_sql_type` reads a dimension back, accepting only the digits Corvid writes.
+
+**Filed:** a model changed under one declared name is caught when a row is read, not by `corvid migrate plan`. Recording each column's model in the migration history would catch it before.
+
+**Proof:** `tables_embedding_columns.rs` runs against a real SQLite file. It stores and reads back a vector, checks the declared type and the stored bytes, checks that an optional embedding not made yet is `NULL`, refuses a vector read as another model's, and checks the three `E0253` refusals and that `where` refuses comparing one. Also tested: the column kind in `table_columns.rs`, the stored form in `embedding_column.rs`, and the dimension change in `tables::migration`.
+
 ### Checker messages name declared types
 
 A checker message printed every declared type as `struct`: ``declared `List<struct>`, but the body returns `List<struct>` ``. Found while testing E2a. All 174 places a checker message renders a type now go through one method, `Checker::type_name`, which names each record and sum as declared (`List<Note>`, `Ranked<Other>`). Helpers that borrow the checker's errors use `type_name_in` with the declarations. The JSON messages had their own partial copy (`json_type_name`, records inside `List` and `Option` only); it is gone. Imported types already carried their names.

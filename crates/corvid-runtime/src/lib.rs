@@ -50,6 +50,7 @@ pub mod db;
 pub mod protocol;
 pub mod protocol_simulate;
 pub mod effect_filter;
+pub mod embedding_column;
 pub mod ensemble;
 pub mod env;
 /// Re-export shim. `RuntimeError` and the `errors` module moved to

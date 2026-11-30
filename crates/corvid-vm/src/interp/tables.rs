@@ -605,6 +605,14 @@ impl<'ir> Interpreter<'ir> {
         Ok((field.name.clone(), value))
     }
 
+    /// The identity of the declared embedding model `model`, which each of
+    /// its stored vectors carries.
+    fn embedding_identity(&self, model: &str) -> Result<String, String> {
+        self.runtime
+            .embedding_identity(model)
+            .ok_or_else(|| format!("the model `{model}` was not registered as an embedding model"))
+    }
+
     /// A field value as its column value, stored as `column_kind` says.
     fn to_column(&self, value: &Value, ty: &Type) -> Result<DbValue, String> {
         let ty = untainted(ty);
@@ -634,6 +642,16 @@ impl<'ir> Interpreter<'ir> {
             (ColumnKind::Locale, Value::Locale(l)) => DbValue::Text(l.to_string()),
             // B09 P8c — the bytes themselves.
             (ColumnKind::Bytes, Value::Bytes(b)) => DbValue::Bytes(b.as_slice().to_vec()),
+            // Embeddings E2b — the vector, with its model's identity.
+            (ColumnKind::Embedding { .. }, Value::Tensor(tensor)) => {
+                let Type::Embedding(of) = ty else {
+                    return Err(format!("an embedding where the column holds {}", ty.display_name()));
+                };
+                let corvid_models::TensorData::Float32(values) = &tensor.data else {
+                    return Err(format!("a `{}` embedding holds numbers that are not 32-bit floats", of.model));
+                };
+                DbValue::Bytes(corvid_runtime::embedding_column::encode(&self.embedding_identity(&of.model)?, values)?)
+            }
             (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), ty.display_name())),
         })
     }
@@ -661,6 +679,14 @@ impl<'ir> Interpreter<'ir> {
             (ColumnKind::Boolean, DbValue::Integer(n)) => Value::Bool(n != 0),
             (kind, DbValue::Text(text)) if kind.is_exact_text() => exact_value(kind, &text)?,
             (ColumnKind::Bytes, DbValue::Bytes(bytes)) => Value::Bytes(corvid_crypto::Bytes::from(bytes)),
+            (ColumnKind::Embedding { dimension }, DbValue::Bytes(bytes)) => {
+                let Type::Embedding(of) = ty else {
+                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                };
+                let values = corvid_runtime::embedding_column::decode(&bytes, &of.model, &self.embedding_identity(&of.model)?, dimension)?;
+                let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
+                Value::Tensor(Arc::new(tensor))
+            }
             (_, column) => {
                 return Err(format!("the database holds {column:?} where the declaration says {}", ty.display_name()))
             }

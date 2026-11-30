@@ -104,6 +104,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
 | `E0251` | `TypeErrorKind::BudgetUnbounded` | `@budget` on an agent whose worst case has no bound: a loop, a lambda, recursion or a callee nothing bounds. The budget promises the worst case is at most the limit, which cannot be shown. |
 | `E0252` | `TypeErrorKind::RankedOutsideSearch` | `Ranked<T>` where a score would be claimed rather than measured: a prompt's result, a table column or a store field (embeddings E2). |
+| `E0253` | `TypeErrorKind::EmbeddingColumn` | An `Embedding<m>` where a table cannot store it: inside a JSON column, or on an engine without vector storage yet (embeddings E2b). |
 
 ## E03xx: Names and imports
 

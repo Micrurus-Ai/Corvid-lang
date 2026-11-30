@@ -30,8 +30,8 @@ pub struct EmbeddingModel {
 impl EmbeddingModel {
     /// The model's identity in a trace: the provider and its id, hashed as a
     /// model file's contents are, so a changed model diverges on replay.
-    fn identity(&self) -> String {
-        corvid_models::sha256_hex(format!("{}:{}", self.provider, self.model_id).as_bytes())
+    pub fn identity(&self) -> String {
+        crate::embedding_column::model_identity(&self.provider, &self.model_id)
     }
 }
 
@@ -62,6 +62,13 @@ impl Runtime {
             name.to_string(),
             Arc::new(EmbeddingModel { provider: provider.to_string(), model_id: model_id.to_string(), dimension, embedder: Some(embedder) }),
         );
+    }
+
+    /// The identity of the declared embedding model `name`, which each of
+    /// its stored vectors carries, or `None` when no such model is
+    /// registered.
+    pub fn embedding_identity(&self, name: &str) -> Option<String> {
+        self.embedding_models.read().unwrap().get(name).map(|model| model.identity())
     }
 
     /// Embed `text` with the declared model `name`.

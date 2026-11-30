@@ -44,6 +44,14 @@ pub enum ColumnKind {
     /// row. The database holds only ciphertext under a fresh nonce, so the
     /// column is neither compared nor ordered.
     Sealed,
+    /// Embeddings E2b: an `Embedding<m>`, as a `BLOB` holding the identity
+    /// of the model that made it and then its numbers as little-endian
+    /// 32-bit floats (see `corvid_runtime::embedding_column`). The declared
+    /// type carries the dimension, `EMBEDDING BLOB(1536)`, so a change of
+    /// dimension is a type change the migration planner refuses. A
+    /// vector is searched by closeness with `nearest`, never compared or
+    /// ordered.
+    Embedding { dimension: u32 },
 }
 
 impl ColumnKind {
@@ -55,8 +63,8 @@ impl ColumnKind {
     /// numeric affinity, which keeps 0 and 1 as integers. Every name
     /// ending in `TEXT` has text affinity (none contains `INT`), so text
     /// such as `5` is never turned into a number.
-    pub fn sql_type(self) -> &'static str {
-        match self {
+    pub fn sql_type(self) -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed(match self {
             Self::Integer => "INTEGER",
             Self::Real => "REAL",
             Self::Text => "TEXT",
@@ -71,10 +79,13 @@ impl ColumnKind {
             Self::Locale => "LOCALE TEXT",
             Self::Bytes => "BLOB",
             Self::Sealed => "SEALED TEXT",
-        }
+            Self::Embedding { dimension } => return std::borrow::Cow::Owned(format!("EMBEDDING BLOB({dimension})")),
+        })
     }
 
-    /// Every kind, for reading a stored column's declared type back.
+    /// Every kind without a parameter, for reading a stored column's
+    /// declared type back; [`Self::from_sql_type`] reads an embedding's
+    /// dimension from its type.
     pub const ALL: [ColumnKind; 14] = [
         Self::Integer,
         Self::Real,
@@ -96,7 +107,17 @@ impl ColumnKind {
     /// created it.
     pub fn from_sql_type(sql_type: &str) -> Option<Self> {
         let sql_type = sql_type.trim();
-        Self::ALL.into_iter().find(|kind| kind.sql_type().eq_ignore_ascii_case(sql_type))
+        if let Some(kind) = Self::ALL.into_iter().find(|kind| kind.sql_type().eq_ignore_ascii_case(sql_type)) {
+            return Some(kind);
+        }
+        let upper = sql_type.to_ascii_uppercase();
+        let dimension = upper.strip_prefix("EMBEDDING BLOB(")?.strip_suffix(')')?;
+        // Only the digits Corvid writes, so `EMBEDDING(+3)` is not read as 3.
+        if dimension.is_empty() || !dimension.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let kind = Self::Embedding { dimension: dimension.parse().ok()? };
+        (kind.sql_type() == upper).then_some(kind)
     }
 
     /// The SQLite collation a column of this kind compares with, where
@@ -124,7 +145,10 @@ impl ColumnKind {
     /// different zones can be the same instant, and `Bytes` only by
     /// equality, as in Corvid.
     pub fn is_ordered(self) -> bool {
-        !matches!(self, Self::ZonedTime | Self::TimeZone | Self::Currency | Self::Locale | Self::Bytes | Self::Json | Self::Sealed)
+        !matches!(
+            self,
+            Self::ZonedTime | Self::TimeZone | Self::Currency | Self::Locale | Self::Bytes | Self::Json | Self::Sealed | Self::Embedding { .. }
+        )
     }
 
     /// Why the database cannot compare values of this kind, or `None`
@@ -136,6 +160,7 @@ impl ColumnKind {
         match self {
             Self::Json => Some("is stored as JSON"),
             Self::Sealed => Some("is a `Secret`, stored sealed as ciphertext"),
+            Self::Embedding { .. } => Some("is an embedding, which is searched by closeness with `nearest`, not compared"),
             _ => None,
         }
     }
@@ -157,6 +182,7 @@ impl ColumnKind {
             Self::Locale => "Locale",
             Self::Bytes => "Bytes",
             Self::Sealed => "Secret",
+            Self::Embedding { .. } => "Embedding",
         }
     }
 }
@@ -193,6 +219,9 @@ pub fn column_kind(ty: &Type) -> (ColumnKind, bool) {
         // A `Secret` is stored sealed (K2); the checker allows the column
         // only in a database that declares a data key.
         Type::Secret => (ColumnKind::Sealed, false),
+        // An embedding is stored as its vector (E2b); the checker allows
+        // it only as a column of its own, on SQLite.
+        Type::Embedding(of) => (ColumnKind::Embedding { dimension: of.dimension }, false),
         _ => (ColumnKind::Json, false),
     }
 }
@@ -222,10 +251,27 @@ mod tests {
 
     #[test]
     fn every_kind_reads_back_from_its_declared_type() {
-        for kind in ColumnKind::ALL {
-            assert_eq!(ColumnKind::from_sql_type(kind.sql_type()), Some(kind), "{kind:?}");
+        for kind in ColumnKind::ALL.into_iter().chain([ColumnKind::Embedding { dimension: 1536 }]) {
+            assert_eq!(ColumnKind::from_sql_type(&kind.sql_type()), Some(kind), "{kind:?}");
             assert_eq!(ColumnKind::from_sql_type(&kind.sql_type().to_ascii_lowercase()), Some(kind), "{kind:?}");
         }
+    }
+
+    /// An embedding's dimension is part of its declared type, and SQLite
+    /// gives it blob affinity: the name holds no `INT`, `CHAR`, `CLOB`,
+    /// `TEXT`, `REAL`, `FLOA` or `DOUB`.
+    #[test]
+    fn an_embedding_column_declares_its_dimension() {
+        let kind = column_kind(&Type::Embedding(crate::types::EmbeddingOf { model: "m".into(), dimension: 3 })).0;
+        assert_eq!(kind.sql_type(), "EMBEDDING BLOB(3)");
+        assert_ne!(ColumnKind::from_sql_type("EMBEDDING BLOB(4)"), Some(kind), "another dimension is another type");
+        for text in ["EMBEDDING BLOB()", "EMBEDDING BLOB(+3)", "EMBEDDING(3)", "EMBEDDING BLOB(03)"] {
+            assert_eq!(ColumnKind::from_sql_type(text), None, "{text}");
+        }
+        for affinity in ["INT", "CHAR", "CLOB", "TEXT", "REAL", "FLOA", "DOUB"] {
+            assert!(!kind.sql_type().contains(affinity), "{affinity}");
+        }
+        assert!(!kind.is_ordered() && kind.not_comparable().is_some());
     }
 
     #[test]
