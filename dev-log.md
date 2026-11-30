@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### The media models are checked against the real OpenAI
+
+The embedding, transcription, speech and image models were tested only against a fake server, which proves Corvid matches what we believe the API is, not that the API agrees. `live_providers.rs` now also calls OpenAI's real media models through declared models on every live run: an embedding of the declared length, MP3 speech, a transcript of that same speech that keeps its words, and a PNG at `quality: low`, about two cents a run. OpenAI draws with `gpt-image-1` only for a verified organization, so an unverified account skips the image check with a notice saying why, rather than failing every run.
+
 ### An image model declares its quality
 
 Found while planning live checks for the media models: `draw` sent no quality, so OpenAI's default (`auto`) decided what each drawing cost, a hidden cost default the laws forbid. A model that `draws:` must now say `quality:`, which is sent to the provider and is part of the identity a replay matches. Leaving it out is an error naming why.

@@ -74,7 +74,7 @@ jobs:
           key: ${{ runner.os }}-cargo-live-providers-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-live-providers-
 
-      - name: Typed prompts against each provider with a key
+      - name: Typed prompts against each provider, and OpenAI's media models, with a key
         if: steps.keys.outputs.any == 'true'
         env:
           CORVID_LIVE_PROVIDERS: "1"
