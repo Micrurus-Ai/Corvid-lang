@@ -1,6 +1,6 @@
 # Native parallel arms: `parallel:` and `parallel for` in compiled code
 
-**Status:** proposed 2026-11-29; NP-1 and NP-2a built 2026-11-29. This is dynamic fan-out's FO-4, widened: a native fan-out needs native parallel arms, and a `parallel:` block needs the same thing, so both are built on one runner. No grammar changes, so frontend review is not needed.
+**Status:** proposed 2026-11-29; NP-1, NP-2a and NP-2b built 2026-11-29. This is dynamic fan-out's FO-4, widened: a native fan-out needs native parallel arms, and a `parallel:` block needs the same thing, so both are built on one runner. No grammar changes, so frontend review is not needed.
 
 ## The problem
 
@@ -69,7 +69,7 @@ The VM keeps its futures, and native code uses coroutines. Each calls the same r
 
 - [x] NP-1. Built 2026-11-29: `corvid_runtime::parallel_group`. `ArmGate::before_dispatch` is the check at every tool call. `ArmGroup` schedules, settles, records and finishes. The VM's `run_arms` drives both, its four per-arm fields replaced by one `arm_gate`, with no change in behaviour, proven by the existing parallel, fan-out and replay tests.
 - [x] NP-2a. Built 2026-11-29: `ffi_bridge::arm_scheduler`. `run_arms` runs arms as coroutines, at most a limit at once, and stops starting arms once told to. `wait` suspends an arm, or blocks outside one. A nested group waits through `wait` too, so the arms outside keep running. Each arm has its own deadlines and outage. Tests from Rust cover overlapped waits ending in arm order, the limit, stopping, a nested group, and per-arm deadlines and outages.
-- [ ] NP-2b. Every wait in native code goes through `wait`: `within_deadline` (model calls, typed JSON tools), the approval gate, the no-argument tool call, and the `block_on` in the `#[tool]` wrappers that `corvid-macros` generates. A test fails if a `block_on` appears in the bridge outside `wait`.
+- [x] NP-2b. Built 2026-11-29. Every wait in native code goes through `ffi_bridge::wait`: `within_deadline` (model calls, typed JSON tools), the approval gate, the no-argument tool call, and the `block_on` in the `#[tool]` wrappers that `corvid-macros` generates. A test fails if a `block_on` appears in the bridge or the macro outside `wait`. `wait` accepts a future that borrows from the arm's frames, as a model call's does. That is sound because the arm stays suspended until its future is answered, and the scheduler drops pending futures before arms.
 - [ ] NP-3. Native `parallel:` blocks: each arm lowered as a closure, `corvid_parallel_run`, outcomes and bindings. Parity tests against the interpreter, plus record and replay through `replay_native`.
 - [ ] NP-4. Native `parallel for`: the body as a closure over the item, the limit and its 1-to-256 check, the before-start budget check, and input-ordered results. Parity, record and replay. `NotNativeReason::FanOut` is removed.
 - [ ] NP-5. Native `try` around a call inside a `parallel` arm, with the outages the arms gather. Today this runs on the interpreter, refused by name; see the recoverable-failures item in the backend roadmap.

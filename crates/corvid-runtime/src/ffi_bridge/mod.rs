@@ -50,6 +50,8 @@ pub(crate) mod outage;
 // Where corosensei has a backend; see the dependency in Cargo.toml.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod arm_scheduler;
+mod waiting;
+pub use waiting::wait;
 mod secret_object;
 mod response_exports;
 mod approval_exports;
@@ -144,12 +146,9 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
     let runtime = state.corvid_runtime();
     let name_owned = name.to_string();
 
-    // block_on dispatches the async call on the multi-thread tokio
-    // runtime. The worker pool handles the future; the caller thread
-    // (this one) blocks until it resolves.
-    let result = state
-        .tokio_handle()
-        .block_on(async move { runtime.call_tool(&name_owned, Vec::new()).await });
+    // The call runs on the multi-thread tokio runtime; this thread waits
+    // for it, and on a parallel arm lets the other arms run meanwhile.
+    let result = wait(&state.tokio_handle(), async move { runtime.call_tool(&name_owned, Vec::new()).await });
 
     match result {
         Ok(value) => match value.as_i64() {

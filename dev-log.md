@@ -1,5 +1,21 @@
 # Corvid dev log
 
+### Native parallel arms, NP-2b: every native wait can let other arms run
+
+Every place native code waited on the async runtime now goes through `ffi_bridge::wait`:
+- `within_deadline`, which covers model calls and typed tools;
+- the approval gate;
+- the no-argument tool call;
+- the `block_on` in both wrappers `#[tool]` generates.
+
+On an arm, a wait suspends the arm; anywhere else, it blocks as before. Where corosensei has no backend, `wait` is plain blocking, so the name exists on every target.
+
+**Decided:** a model call's future borrows its prompt and arguments, so `wait` takes a future that is not `'static`. That is sound: the arm stays suspended, its frames alive, until the scheduler answers the future and resumes it. The scheduler declares its pending set after its arms, so a pending future is dropped first, on unwinding too.
+
+**Proof:**
+- `every_native_wait_goes_through_wait` reads the bridge's sources and the macro, and fails on any other `block_on`.
+- `calls_through_the_bridge_overlap_on_arms` runs two arms whose waits go through `within_deadline`, and they overlap.
+
 ### Native parallel arms, NP-2a: arms of compiled code as coroutines
 
 `ffi_bridge::arm_scheduler` runs the arms of compiled code on stacks of their own, on the one native thread.
