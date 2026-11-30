@@ -564,7 +564,10 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             args,
         } => {
             match kind {
-                IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } => {
+                IrCallKind::Model { name, .. }
+                | IrCallKind::Tokenizer { name, .. }
+                | IrCallKind::Transcribe { name, .. }
+                | IrCallKind::Embed { model: name } => {
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
                 }
                 IrCallKind::EnumConstructor { .. } => {}

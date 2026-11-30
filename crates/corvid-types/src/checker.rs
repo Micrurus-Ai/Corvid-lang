@@ -1090,6 +1090,7 @@ impl<'a> Checker<'a> {
 mod actions;
 mod call;
 mod model_call;
+mod model_decl_call;
 mod case;
 mod decl;
 mod decl_eval;

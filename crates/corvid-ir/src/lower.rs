@@ -467,6 +467,7 @@ impl<'a> Lowerer<'a> {
                         context_window: get("context_window").map(|n| n as u64),
                         provider: name_of("provider"),
                         provider_model: name_of("name"),
+                        embeds: get("embeds").map(|n| n as u32),
                         span: m.span,
                     });
                 }
@@ -2080,6 +2081,21 @@ impl<'a> Lowerer<'a> {
         })
     }
 
+    /// `text_small.embed(text)` on a declared model (embeddings E1); the
+    /// checker allowed it only on an embedding model.
+    fn embed_call(&self, target: &Expr, field: &Ident, args: &[Expr]) -> Option<IrExprKind> {
+        let Expr::Ident { name, .. } = target else { return None };
+        let Binding::Decl(id) = self.bindings.get(&name.span)? else { return None };
+        if self.symbols.get(*id).kind != DeclKind::Model || field.name != "embed" {
+            return None;
+        }
+        Some(IrExprKind::Call {
+            kind: IrCallKind::Embed { model: name.name.clone() },
+            callee_name: format!("{}.embed", name.name),
+            args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+        })
+    }
+
     /// `tok.encode(text)`: an operation on an imported tokenizer (Native
     /// model inference N2), or `listen.transcribe(audio)` on a speech model.
     fn tokenizer_call(&self, target: &Expr, field: &Ident, args: &[Expr]) -> Option<IrExprKind> {
@@ -2122,6 +2138,9 @@ impl<'a> Lowerer<'a> {
                     callee_name: callee_name.clone(),
                     args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
                 };
+            }
+            if let Some(rewrite) = self.embed_call(target, field, args) {
+                return rewrite;
             }
             if let Some(rewrite) = self.tokenizer_call(target, field, args) {
                 return rewrite;

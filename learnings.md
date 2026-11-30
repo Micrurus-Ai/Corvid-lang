@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Embed text with a declared model: give it `provider:`, `name:`, `embeds: 1536` and `effects:`, then `meaning = text_small.embed(question)` is an `Embedding<text_small>`. An embedding from another model is a different type, even of the same length, so two models' vectors never mix. Each call is traced and replays without the provider, and `@budget` charges it the model's effects. Embeddings never leave the server as JSON; `meaning.values()` gives the numbers when you export one on purpose.
+
 A `parallel:` block now runs in a native binary as well as on the interpreter. `corvid build` and `corvid run --target native` accept it, and its arms wait at once: two model calls take as long as the slower one, not both together. Results, the first failure in arm order, and the rule that an arm past a step that cannot be undone is never cancelled are the same on both tiers. A fan-out (`parallel for`) still runs on the interpreter until native fan-out lands. [Native parallel arms](docs/proposals/native-parallel-arms.md)
 A declared model now reaches its provider: write `provider: openai` and `name: "gpt-4o-mini"` in the `model` block, and `route: _ -> fast` calls OpenAI as `gpt-4o-mini`. Without the provider's key, the error names the key to set.
 

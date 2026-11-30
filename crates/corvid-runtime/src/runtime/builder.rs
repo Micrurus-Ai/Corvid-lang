@@ -460,6 +460,7 @@ impl RuntimeBuilder {
         }
         Runtime {
             protocol_invocations: Default::default(),
+            embedding_models: Default::default(),
             tools: self.tools,
             llms,
             approver: self

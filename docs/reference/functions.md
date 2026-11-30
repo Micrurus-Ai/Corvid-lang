@@ -230,6 +230,10 @@ Use `None` for an absent option. Pass a type name as the second argument to `ask
 - `tensor.shape() -> List<Int>`
 - `tensor.to_list() -> List<Float | Int | Bool>`
 
+## embedding
+
+- `embedding.values() -> List<Float>`
+
 ## Secret
 
 - `Secret.decode_base64_after(prefix: String) -> Result<Secret, String>`

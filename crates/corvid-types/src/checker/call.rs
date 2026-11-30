@@ -35,6 +35,9 @@ impl<'a> Checker<'a> {
             span: callee_span,
         } = callee
         {
+            if let Some(ty) = self.check_declared_model_call(target, field, args, span) {
+                return ty;
+            }
             if let Some(ty) = self.check_imported_call(target, field, args, *callee_span, span) {
                 return ty;
             }

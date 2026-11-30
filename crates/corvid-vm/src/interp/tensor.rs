@@ -22,7 +22,7 @@ pub(super) fn eval_tensor_method(
         (TensorShape, Value::Tensor(t)) => Ok(Value::List(ListValue::new(
             t.shape.iter().map(|d| i64::try_from(*d).map(Value::Int).map_err(|_| failed("a tensor dimension exceeds the Int range".into()))).collect::<Result<Vec<_>, _>>()?,
         ))),
-        (TensorToList, Value::Tensor(t)) => Ok(Value::List(ListValue::new(match &t.data {
+        (TensorToList | EmbeddingValues, Value::Tensor(t)) => Ok(Value::List(ListValue::new(match &t.data {
             TensorData::Float32(v) => v.iter().map(|x| Value::Float(f64::from(*x))).collect::<Vec<_>>(),
             TensorData::Float64(v) => v.iter().map(|x| Value::Float(*x)).collect(),
             TensorData::Int64(v) => v.iter().map(|x| Value::Int(*x)).collect(),

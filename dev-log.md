@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### `model.embed(text)` (embeddings E1c-2 and E1c-3)
+
+`text_small.embed(text)` gives `Embedding<text_small>` from the model's provider: OpenAI or Ollama, through the runtime's existing embedders, the key read from the provider table. The checker allows it only on a model with `embeds: N`, `provider:`, `name:` and `effects:` (`E0243` names the missing one), with one `String` argument; `@budget` charges each call the model's effects, which cost analysis reads from the declaration. The call is traced as a model call named `text_small.embed` (format `embedding`) whose identity is the provider's model hashed, so a replay serves the recorded vector without the provider and a changed model diverges; differential and mutation replay work as for any model call. A vector of another length than `embeds: N` fails by name. `meaning.values()` gives the numbers, for a program that exports a vector on purpose.
+
+**Decided:** `embed` on a model with no `effects:` is refused always, not only under `@budget`, because a call's cost is a consequential choice.
+
+**Narrowed:** interpreter only; a native or WebAssembly build runs such a program on the interpreter (`NotNativeReason::ModelImport`).
+
+**Proof:** `embedding_calls.rs` (made through a fake OpenAI server, traced, replayed with no request; a wrong length refused; a missing key named; four checker refusals; a budget charged per call).
+
 ### A weekly check of typed prompts against the real providers
 
 The owner chose a scheduled CI check. Every structured-output test ran against fake servers, which accept any schema, so nothing proved the real APIs accept what Corvid sends after tonight's fixes (an object at the top level, OpenAI's strict subset, Gemini's `responseJsonSchema`). `live_providers.rs` compiles a real program with a declared model per provider (so E1b is checked too) and one prompt of each kind of type, runs each against Anthropic (`claude-haiku-4-5`), OpenAI (`gpt-4o-mini`) and Gemini (`gemini-2.5-flash`), and reports every kind that a provider refuses or that does not decode. It runs only with `CORVID_LIVE_PROVIDERS=1` and a provider's key; `live-providers.yml` runs it on Mondays and on demand, reading keys from repository secrets, and passes with a notice when none is set. A second test compiles the program without calling anyone, so a broken check is caught in ordinary CI.

@@ -1,0 +1,164 @@
+//! `text_small.embed(text)` (embeddings E1): a declared embedding model,
+//! called through its provider's embedder. The call is traced as a model
+//! call named `text_small.embed`, with the provider's model as its identity,
+//! so a replay serves the recorded vector without calling the provider and a
+//! changed model diverges instead of answering with the old one. The
+//! provider's answer is held to the model's `embeds: N`.
+
+use std::sync::Arc;
+
+use corvid_models::{TensorData, TensorValue};
+use corvid_trace_schema::TraceEvent;
+
+use super::Runtime;
+use crate::errors::RuntimeError;
+use crate::rag::{OllamaEmbedder, OpenAiEmbedder, RagEmbedder};
+use crate::replay::ReplayedModelCall;
+use crate::tracing::now_ms;
+
+/// A declared embedding model: its provider, the provider's id for it, its
+/// dimension, and the embedder that calls it.
+pub struct EmbeddingModel {
+    pub provider: String,
+    pub model_id: String,
+    pub dimension: u32,
+    /// `None` when the provider's key is unset, or Corvid has no embedder
+    /// for that provider; a call then fails by name.
+    pub embedder: Option<Arc<dyn RagEmbedder>>,
+}
+
+impl EmbeddingModel {
+    /// The model's identity in a trace: the provider and its id, hashed as a
+    /// model file's contents are, so a changed model diverges on replay.
+    fn identity(&self) -> String {
+        corvid_models::sha256_hex(format!("{}:{}", self.provider, self.model_id).as_bytes())
+    }
+}
+
+impl Runtime {
+    /// Make the model the program declares as `name` an embedding model its
+    /// `embed` calls reach (embeddings E1). An embedder already set for the
+    /// name, as a test sets one, is kept.
+    pub fn register_embedding_model(&self, name: &str, provider: &str, model_id: &str, dimension: u32) {
+        let mut models = self.embedding_models.write().unwrap();
+        if models.get(name).is_some_and(|model| model.embedder.is_some()) {
+            return;
+        }
+        models.insert(
+            name.to_string(),
+            Arc::new(EmbeddingModel {
+                provider: provider.to_string(),
+                model_id: model_id.to_string(),
+                dimension,
+                embedder: embedder_for(provider, model_id),
+            }),
+        );
+    }
+
+    /// Answer the embedding model `name` with `embedder`, as a test does
+    /// against a fake server.
+    pub fn set_embedder(&self, name: &str, provider: &str, model_id: &str, dimension: u32, embedder: Arc<dyn RagEmbedder>) {
+        self.embedding_models.write().unwrap().insert(
+            name.to_string(),
+            Arc::new(EmbeddingModel { provider: provider.to_string(), model_id: model_id.to_string(), dimension, embedder: Some(embedder) }),
+        );
+    }
+
+    /// Embed `text` with the declared model `name`.
+    pub async fn embed(&self, name: &str, text: &str) -> Result<TensorValue, RuntimeError> {
+        let label = format!("{name}.embed");
+        let failed = |message: String| RuntimeError::AdapterFailed { adapter: label.clone(), message };
+        let model = self
+            .embedding_models
+            .read()
+            .unwrap()
+            .get(name)
+            .cloned()
+            .ok_or_else(|| failed(format!("the model `{name}` was not registered as an embedding model")))?;
+        let identity = model.identity();
+        let recorded_input = vec![serde_json::Value::String(text.to_string())];
+        if self.tracer.is_enabled() {
+            self.tracer.emit(TraceEvent::ModelCall {
+                ts_ms: now_ms(),
+                run_id: self.tracer.run_id().to_string(),
+                model: label.clone(),
+                format: "embedding".to_string(),
+                sha256: identity.clone(),
+                inputs: recorded_input.clone(),
+                backend: Some(format!("{}:{}", model.provider, model.model_id)),
+            });
+        }
+        let started = std::time::Instant::now();
+        let live = || async {
+            let embedder = model.embedder.as_ref().ok_or_else(|| missing_embedder(name, &model))?;
+            let vectors = embedder.embed(&[text.to_string()]).await?;
+            let [vector] = vectors.as_slice() else {
+                return Err(failed(format!("the provider answered {} vectors for one text", vectors.len())));
+            };
+            let length = u32::try_from(vector.values.len()).unwrap_or(u32::MAX);
+            if length != model.dimension {
+                return Err(failed(format!(
+                    "the provider answered a vector of {length} numbers, and the model declares `embeds: {}`",
+                    model.dimension
+                )));
+            }
+            TensorValue::new(vec![u64::from(length)], TensorData::Float32(vector.values.clone())).map_err(failed)
+        };
+        let vector = match self.replay_source()? {
+            None => live().await?,
+            Some(replay) => match replay.replay_model_call(&label, &identity, &recorded_input)? {
+                ReplayedModelCall::Served(recorded) => {
+                    let [answer] = recorded.as_slice() else {
+                        return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
+                    };
+                    TensorValue::from_json(answer).map_err(failed)?
+                }
+                ReplayedModelCall::CompareLive { step, recorded } => {
+                    let fresh = live().await?;
+                    replay.compare_model_outputs(step, &label, recorded, vec![fresh.to_json()]);
+                    fresh
+                }
+            },
+        };
+        let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if self.tracer.is_enabled() {
+            self.tracer.emit(TraceEvent::ModelResult {
+                ts_ms: now_ms(),
+                run_id: self.tracer.run_id().to_string(),
+                model: label,
+                outputs: vec![vector.to_json()],
+                latency_ms,
+            });
+        }
+        Ok(vector)
+    }
+}
+
+/// The embedder for a provider Corvid embeds with, its key read from the
+/// environment as the provider table names it.
+fn embedder_for(provider: &str, model_id: &str) -> Option<Arc<dyn RagEmbedder>> {
+    match provider {
+        "openai" => {
+            let key = crate::llm::providers::provider_named("openai")?.key_from_env()?;
+            Some(Arc::new(OpenAiEmbedder::new(key, model_id)))
+        }
+        "ollama" => Some(Arc::new(OllamaEmbedder::new(model_id))),
+        _ => None,
+    }
+}
+
+/// Why an embedding model cannot be called: its provider's key is unset, or
+/// Corvid does not yet embed with that provider.
+fn missing_embedder(name: &str, model: &EmbeddingModel) -> RuntimeError {
+    match crate::llm::providers::provider_named(&model.provider) {
+        Some(provider) if matches!(model.provider.as_str(), "openai") => RuntimeError::ModelKeyMissing {
+            model: name.to_string(),
+            provider: provider.name.to_string(),
+            key_vars: provider.key_vars.iter().map(|var| var.to_string()).collect(),
+        },
+        _ => RuntimeError::AdapterFailed {
+            adapter: format!("{name}.embed"),
+            message: format!("Corvid embeds with OpenAI and Ollama models for now, not `{}`", model.provider),
+        },
+    }
+}

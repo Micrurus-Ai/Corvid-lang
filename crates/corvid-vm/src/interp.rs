@@ -172,6 +172,9 @@ impl<'ir> Interpreter<'ir> {
         for model in &ir.models {
             if let (Some(provider), Some(model_id)) = (&model.provider, &model.provider_model) {
                 runtime.register_declared_model(&model.name, provider, model_id);
+                if let Some(dimension) = model.embeds {
+                    runtime.register_embedding_model(&model.name, provider, model_id, dimension);
+                }
             }
         }
         let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
@@ -2264,6 +2267,19 @@ impl<'ir> Interpreter<'ir> {
                 self.call_tokenizer(name, *operation, declared_in.as_deref(), &arg_values, span).await
             }
             IrCallKind::Transcribe { name, declared_in } => self.call_transcribe(name, declared_in.as_deref(), &arg_values, span).await,
+            IrCallKind::Embed { model } => {
+                let text = match arg_values.as_slice() {
+                    [Value::String(text)] => text.to_string(),
+                    _ => {
+                        return Err(InterpError::new(
+                            InterpErrorKind::DispatchFailed(format!("`{model}.embed` takes one text")),
+                            span,
+                        ))
+                    }
+                };
+                let vector = self.runtime.embed(model, &text).await.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+                Ok(ExprFlow::Value(Value::Tensor(std::sync::Arc::new(vector))))
+            }
             IrCallKind::Agent { def_id } => {
                 let agent = self.agents_by_id.get(def_id).copied().ok_or_else(|| {
                     InterpError::new(

@@ -1084,6 +1084,27 @@ impl<'a> CostAnalyzer<'a> {
         };
         let Some(corvid_resolve::Binding::Decl(id)) = self.resolved.bindings.get(&name.span) else { return None };
         let entry = self.resolved.symbols.get(*id);
+        // `text_small.embed(text)` (embeddings E1): charged the effects the
+        // model names, which the checker requires of a model called so.
+        if entry.kind == corvid_resolve::DeclKind::Model && matches!(callee, corvid_ast::Expr::FieldAccess { .. }) {
+            let model = self.file.decls.iter().find_map(|decl| match decl {
+                corvid_ast::Decl::Model(model) if model.span == entry.span => Some(model),
+                _ => None,
+            })?;
+            let effects: Vec<corvid_ast::EffectRef> = model
+                .fields
+                .iter()
+                .filter(|field| field.name.name == "effects")
+                .filter_map(|field| match &field.value {
+                    corvid_ast::DimensionValue::Name(effect) => {
+                        Some(corvid_ast::EffectRef { name: corvid_ast::Ident::new(effect.clone(), field.span), span: field.span })
+                    }
+                    _ => None,
+                })
+                .collect();
+            let row = corvid_ast::EffectRow { effects, span };
+            return Some(effect_node_for_decl(&format!("{}.embed", name.name), CostNodeKind::Tool, &row, Effect::Safe, self.registry, span));
+        }
         if entry.kind != corvid_resolve::DeclKind::Import {
             return None;
         }

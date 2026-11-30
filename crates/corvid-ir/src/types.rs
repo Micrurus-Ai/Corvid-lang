@@ -465,6 +465,8 @@ pub struct IrModel {
     /// call to the model goes to that provider with that id.
     pub provider: Option<String>,
     pub provider_model: Option<String>,
+    /// `embeds: N`: the model is an embedding model, its vectors this long.
+    pub embeds: Option<u32>,
     pub span: Span,
 }
 
@@ -1640,6 +1642,10 @@ pub enum IrCallKind {
         name: String,
         declared_in: Option<std::path::PathBuf>,
     },
+    /// `text_small.embed(text)` on a declared embedding model (embeddings
+    /// E1): `model` is the declaration's name, which the runtime knows with
+    /// its provider, id and dimension. It answers the model's `Embedding`.
+    Embed { model: String },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,
 }

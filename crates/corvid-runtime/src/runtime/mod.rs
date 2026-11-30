@@ -54,6 +54,7 @@ mod protocol_dispatch;
 mod uuid;
 mod jobs;
 mod llm_dispatch;
+mod embedding_calls;
 mod model_calls;
 mod model_catalog;
 mod speech_calls;
@@ -78,6 +79,9 @@ pub struct Runtime {
     protocol_invocations: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     tools: ToolRegistry,
     llms: LlmRegistry,
+    /// The program's declared embedding models, by name (embeddings E1),
+    /// registered when the program starts and shared by every clone.
+    embedding_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<embedding_calls::EmbeddingModel>>>>,
     approver: Arc<dyn Approver>,
     human: Arc<dyn HumanInteractor>,
     tracer: Tracer,

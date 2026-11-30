@@ -538,6 +538,11 @@ pub enum BuiltinMethodKind {
     /// `tensor.to_list() -> List<Float | Int | Bool>`: the elements in
     /// order, as the element type's Corvid type.
     TensorToList,
+    /// `embedding.values() -> List<Float>`: an embedding's numbers, for a
+    /// program that exports a vector on purpose (embeddings E1). An
+    /// embedding is held as a `Float32` tensor, so this reads it as
+    /// `tensor.to_list()` does.
+    EmbeddingValues,
     /// `Bytes.sha256() -> Bytes` — the 32-byte digest.
     BytesSha256,
     /// `Bytes.sha384() -> Bytes` — the 48-byte digest.
@@ -658,6 +663,7 @@ impl BuiltinMethodKind {
         matches!(
             self,
             TensorFromFloat32 | TensorFromFloat64 | TensorFromInt64 | TensorFromInt32 | TensorFromBool | TensorShape | TensorToList
+                | EmbeddingValues
         )
     }
 
@@ -1148,6 +1154,7 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
     };
     match (receiver, name) {
         (Type::Tensor { .. }, "shape") => sig(TensorShape, vec![], Type::List(Box::new(Type::Int))),
+        (Type::Embedding(_), "values") => sig(EmbeddingValues, vec![], Type::List(Box::new(Type::Float))),
         (Type::Tensor { element, .. }, "to_list") => {
             let item = match element {
                 corvid_models::ElementType::Float32 | corvid_models::ElementType::Float64 => Type::Float,
