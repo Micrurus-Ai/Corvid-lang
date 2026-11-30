@@ -13,16 +13,8 @@
 //! the IR (from the effect registry at lower time), so this walk needs
 //! no registry access at runtime — it just sums and ANDs.
 
-use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrFile, IrStmt};
+use crate::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrFile, IrStmt};
 use std::collections::HashSet;
-
-/// The guarantee-registry id anchored at the `parallel` scheduler
-/// (RuntimeChecked): a `parallel` arm past a non-reversible effect
-/// boundary is never cancelled when a sibling fails fast (52d-2), and a
-/// recorded cancellation replays to its exact boundary while a shielded
-/// arm reaches its recorded terminal (52d-3). Emitted on every
-/// `parallel.outcomes` event and rendered in `core-semantics.md`.
-pub use corvid_runtime::parallel_group::GUARANTEE_ID_PARALLEL_CANCELLATION_REVERSIBILITY;
 
 /// The composed effect profile of one `parallel` arm (or a whole
 /// block): the summed worst-case cost of the tools/prompts it can reach

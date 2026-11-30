@@ -8,6 +8,7 @@
 mod imports;
 pub use imports::imported_source_modules;
 pub mod lower;
+pub mod parallel_profile;
 mod expr_visit;
 mod secret_types;
 pub use secret_types::{holds, holds_secret};

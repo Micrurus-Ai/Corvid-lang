@@ -19,7 +19,12 @@
 
 pub mod conv;
 pub mod cycle_collector;
-pub mod parallel_profile;
+/// Effect-aware `parallel` profiles. The walk is `corvid_ir::parallel_profile`,
+/// shared with native code; the guarantee id is the runtime's.
+pub mod parallel_profile {
+    pub use corvid_ir::parallel_profile::*;
+    pub use corvid_runtime::parallel_group::GUARANTEE_ID_PARALLEL_CANCELLATION_REVERSIBILITY;
+}
 pub mod public_json;
 pub mod printed_result;
 pub mod env;
