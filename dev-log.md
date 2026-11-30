@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### The table tests' pgvector setup survives a crowd
+
+Desktop's first loaded gate after the search-path change failed three table tests at the one-time move of pgvector into `corvid_extensions`: another process used the type, or a test's own `CREATE EXTENSION` ran, at that moment, and the setup panicked without the database's words. It now skips the lock and the move once pgvector is in place, which is every run but the first, and retries a failed attempt after rolling it back, showing the database's message and code if every try fails.
+
+**Proof:** eight concurrent runs of six table test files, starting from pgvector in `public`, all pass.
+
 ### `trace-diff --stack` walks the range that was typed, even in CI
 
 The first pull request through GitHub CI failed seven `stacked_driver` tests. When `GITHUB_BASE_REF` and `GITHUB_HEAD_REF` were set, as on every pull-request job, `corvid trace-diff --stack` replaced the commits the caller typed with the job's branch names, and the test's own repository has no such branches. That was a hidden default, not only a test problem: a developer passing explicit commits in CI was silently given another range.
