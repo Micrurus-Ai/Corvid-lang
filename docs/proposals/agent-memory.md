@@ -1,6 +1,6 @@
 # Agent memory: typed, scoped, provable and forgettable
 
-**Status:** draft 2026-11-30, backend and AI session. It is roadmap item B44 (long-term memory), brought forward in design at the owner's request. Building waits on [agent activity](agent-activity.md) AA-1 and AA-2, because a memory write is an action and its undo is that undo. The syntax is grammar shared with frontend development, so it goes to frontend review before it is built.
+**Status:** draft 2026-11-30, backend and AI session. It is roadmap item B44 (long-term memory), brought forward in design at the owner's request. Building waits on [agent activity](agent-activity.md) AA-1 and AA-2, because a memory write is an action and its undo is that undo. The syntax is grammar shared with frontend development; it is posted for frontend review as item 19 of [the review brief](frontend-review-2026-11-27.md).
 
 ## Why memory is weak elsewhere, and what Corvid can do instead
 
