@@ -1,7 +1,7 @@
 //! A contract holding a tensor or a model's outputs record is written by
-//! the TypeScript client (review item 15) and refused by the Swift, Kotlin
-//! and Python generators before any code is written, naming each place,
-//! so no generated client fails to compile.
+//! the TypeScript client and the Swift and Python SDKs (review item 15),
+//! and refused by the Kotlin generator before any code is written, naming
+//! each place, so no generated client fails to compile.
 
 use corvid_abi::app_contract::{effect_decls_of, emit_application_contract, ApplicationContract, ContractOptions};
 use corvid_abi::frontend_gen::emit_react_frontend;
@@ -42,19 +42,16 @@ public agent ids(n: Int) -> List<Tensor<Int64, [n]>>:
 "#;
 
 #[test]
-fn the_sdks_without_tensors_refuse_one_by_name() {
+fn kotlin_refuses_a_tensor_by_name_and_the_others_write_it() {
     let contract = contract(TENSORS);
-    let refusals: Vec<_> = [SdkLanguage::Swift, SdkLanguage::Kotlin, SdkLanguage::Python]
-        .into_iter()
-        .map(|language| emit_sdk(&contract, language).unwrap_err())
-        .collect();
-    let expected = &refusals[0];
-    assert!(refusals.iter().all(|refusal| refusal == expected), "one refusal for every such SDK: {refusals:#?}");
-    let text = expected.to_string();
+    let text = emit_sdk(&contract, SdkLanguage::Kotlin).unwrap_err().to_string();
     assert!(text.contains("field `values` of `Reading`: `Tensor<Float32, [batch, 8]>` holds a tensor"), "{text}");
     assert!(text.contains("the result of agent `ids`: `List<Tensor<Int64, [n]>>`"), "{text}");
-    assert!(text.contains("TypeScript client"), "it says where tensors are written: {text}");
+    assert!(text.contains("Swift and Python SDKs write them"), "it says where tensors are written: {text}");
     assert!(!text.contains("label"), "a field every SDK writes is not named: {text}");
+    for language in [SdkLanguage::Swift, SdkLanguage::Python] {
+        assert!(emit_sdk(&contract, language).is_ok(), "{language:?}");
+    }
 }
 
 /// The TypeScript client writes each tensor as its public JSON form, with

@@ -122,3 +122,104 @@ fn python_models_round_trip_the_public_json_mapping() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success() && stdout.trim() == "ok", "stdout={stdout}\nstderr={stderr}");
 }
+
+const TENSORS: &str = r#"
+public type Reading:
+    label: String
+    values: Tensor<Float32, [batch, 2]>
+    ids: Tensor<Int64, [n]>
+    mask: List<Tensor<Bool, [2]>>
+
+public agent echo(reading: Reading) -> Reading:
+    return reading
+"#;
+
+fn tensor_models() -> String {
+    let tokens = corvid_syntax::lex(TENSORS).expect("lex");
+    let (file, errors) = corvid_syntax::parse_file(&tokens);
+    assert!(errors.is_empty(), "parse: {errors:?}");
+    let resolved = corvid_resolve::resolve(&file);
+    let checked = corvid_types::typecheck(&file, &resolved);
+    assert!(checked.errors.is_empty(), "check: {:?}", checked.errors);
+    let registry = EffectRegistry::from_decls(&effect_decls_of(&file));
+    let mut contract = emit_application_contract(
+        &file,
+        &resolved,
+        &checked,
+        &registry,
+        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
+    );
+    // A model's outputs record, as the contract declares one.
+    contract.types.push(corvid_abi::app_contract::ContractType {
+        name: "pair.Outputs".into(),
+        fields: vec![corvid_abi::app_contract::ContractField {
+            json_key: None,
+            name: "doubled".into(),
+            type_name: "Tensor<Float32, [batch, 2]>".into(),
+            bounds: Default::default(),
+            ui: Default::default(),
+            upload: None,
+        }],
+        variants: Vec::new(),
+    });
+    emit_sdk(&contract, SdkLanguage::Python).unwrap().remove(0).contents
+}
+
+const TENSOR_SCRIPT: &str = r#"
+import models
+
+READING = {
+    "label": "a",
+    "values": {"element": "Float32", "shape": [1, 2], "data": [1.5, -2.0]},
+    "ids": {"element": "Int64", "shape": [1], "data": ["9007199254740993"]},
+    "mask": [{"element": "Bool", "shape": [2], "data": [True, False]}],
+}
+reading = models.Reading.from_json(READING)
+assert reading.values.shape == [1, 2] and reading.values.data == [1.5, -2.0], reading.values
+assert reading.ids.data == [9007199254740993] and isinstance(reading.ids.data[0], int), reading.ids
+assert reading.to_json() == READING, reading.to_json()
+
+def refused(data, expected):
+    try:
+        models.Reading.from_json({**READING, **data})
+    except models.WireError as failure:
+        assert expected in str(failure), str(failure)
+    else:
+        raise AssertionError(f"{data} must be refused")
+
+refused({"values": {"element": "Float64", "shape": [1, 2], "data": [1.0, 2.0]}}, "expected `Float32`")
+refused({"values": {"element": "Float32", "shape": [1, 3], "data": [1.0, 2.0, 3.0]}}, "expected a shape [batch, 2]")
+refused({"values": {"element": "Float32", "shape": [1, 2], "data": [1.0]}}, "expected 2 elements")
+refused({"ids": {"element": "Int64", "shape": [1], "data": [7]}}, "an Int64 as decimal text")
+refused({"ids": {"element": "Int64", "shape": [1], "data": ["--7"]}}, "an Int64 as decimal text")
+refused({"ids": {"element": "Int64", "shape": [1], "data": ["9223372036854775808"]}}, "out of range for Int64")
+
+outputs = models.pair.Outputs.from_json({"doubled": {"element": "Float32", "shape": [3, 2], "data": [1, 2, 3, 4, 5, 6]}})
+assert outputs.doubled.shape == [3, 2], outputs
+direct = models.from_json({"element": "Int64", "shape": [2], "data": ["1", "-2"]}, "Tensor<Int64, [n]>")
+assert direct.data == [1, -2], direct
+print("ok")
+"#;
+
+/// The Python SDK reads and writes tensors, `Int64` elements as exact
+/// `int`s, refuses a wrong element, shape, count or `Int64` form, and
+/// declares a model's outputs record as `pair.Outputs`.
+#[test]
+fn python_models_round_trip_tensors_and_an_outputs_record() {
+    let Some(python) = python() else {
+        eprintln!("skipping: no Python interpreter on PATH");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("models.py"), tensor_models()).expect("write models");
+    std::fs::write(dir.path().join("check.py"), TENSOR_SCRIPT).expect("write script");
+    let output = Command::new(&python[0])
+        .args(&python[1..])
+        .arg("check.py")
+        .current_dir(dir.path())
+        .output()
+        .expect("run python");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && stdout.trim() == "ok", "stdout={stdout}\nstderr={stderr}");
+}

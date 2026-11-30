@@ -24,6 +24,9 @@ pub(super) fn emit_swift(contract: &ApplicationContract) -> String {
         .map(|(name, ty)| (name.to_string(), name.to_string(), TypeName::parse(&ty.display_name())))
         .collect();
     out.push_str(&record("JsonError", &json_error));
+    if super::mentions_tensor(contract) {
+        out.push_str(TENSOR);
+    }
     for ty in &contract.types {
         if ty.variants.is_empty() {
             let fields: Vec<(String, String, TypeName)> = ty
@@ -31,7 +34,15 @@ pub(super) fn emit_swift(contract: &ApplicationContract) -> String {
                 .iter()
                 .map(|f| (f.name.clone(), f.key().to_string(), TypeName::parse(&f.type_name)))
                 .collect();
-            out.push_str(&record(&ty.name, &fields));
+            // A model's outputs record, `detector.Outputs`, is declared in
+            // an enum named after its model, so code writes the same name.
+            match ty.name.split_once('.') {
+                Some((model, name)) => {
+                    let inner: String = record(name, &fields).lines().map(|line| format!("    {line}\n")).collect();
+                    out.push_str(&format!("public enum {model} {{\n{}}}\n\n", inner.trim_end_matches(' ')));
+                }
+                None => out.push_str(&record(&ty.name, &fields)),
+            }
         } else {
             out.push_str(&sum(ty));
         }
@@ -234,6 +245,7 @@ fn swift_type(ty: &TypeName) -> String {
         ("Page", 1) => format!("CorvidPage<{}>", swift_type(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflict<{}>", swift_type(ty.arg(0))),
         ("Upload", 1) => "Data".into(),
+        ("Tensor", 2) => format!("CorvidTensor<Corvid{}>", ty.arg(0).head),
         ("Map", 2) if ty.arg(0).head == "String" => format!("[String: {}]", swift_type(ty.arg(1))),
         ("Map", 2) => format!("CorvidPairs<{}, {}>", swift_type(ty.arg(0)), swift_type(ty.arg(1))),
         ("Result", 2) => format!("CorvidResult<{}, {}>", swift_type(ty.arg(0)), swift_type(ty.arg(1))),
@@ -256,6 +268,54 @@ fn ident(name: &str) -> String {
         name.to_string()
     }
 }
+
+/// A tensor, `{"element", "shape", "data"}`, one type per element: `Int64`
+/// data is exact decimal text, as on the wire, and a tensor of another
+/// element fails to decode. Written only when the contract holds one.
+const TENSOR: &str = r#"public protocol CorvidTensorElement {
+    associatedtype Item: Codable
+    static var name: String { get }
+}
+
+public enum CorvidFloat32: CorvidTensorElement { public typealias Item = Double; public static let name = "Float32" }
+public enum CorvidFloat64: CorvidTensorElement { public typealias Item = Double; public static let name = "Float64" }
+public enum CorvidInt32: CorvidTensorElement { public typealias Item = Int32; public static let name = "Int32" }
+public enum CorvidInt64: CorvidTensorElement { public typealias Item = String; public static let name = "Int64" }
+public enum CorvidBool: CorvidTensorElement { public typealias Item = Bool; public static let name = "Bool" }
+
+/// A Corvid tensor: its shape and its elements in order.
+public struct CorvidTensor<Element: CorvidTensorElement>: Codable {
+    public var shape: [Int]
+    public var data: [Element.Item]
+
+    public init(shape: [Int], data: [Element.Item]) {
+        self.shape = shape
+        self.data = data
+    }
+
+    private enum Keys: String, CodingKey {
+        case element, shape, data
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let element = try c.decode(String.self, forKey: .element)
+        guard element == Element.name else {
+            throw DecodingError.dataCorruptedError(forKey: .element, in: c, debugDescription: "expected a `\(Element.name)` tensor, found `\(element)`")
+        }
+        self.shape = try c.decode([Int].self, forKey: .shape)
+        self.data = try c.decode([Element.Item].self, forKey: .data)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(Element.name, forKey: .element)
+        try c.encode(shape, forKey: .shape)
+        try c.encode(data, forKey: .data)
+    }
+}
+
+"#;
 
 /// The runtime support every generated file carries.
 const PRELUDE: &str = r#"import Foundation

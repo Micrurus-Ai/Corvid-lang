@@ -1,6 +1,7 @@
-//! Types the Swift, Kotlin and Python SDK generators cannot write yet,
-//! refused by name before any code is generated, so no generated client
-//! fails to compile. The TypeScript client writes them (review item 15).
+//! Types the Kotlin SDK generator cannot write yet, refused by name before
+//! any code is generated, so no generated client fails to compile. The
+//! TypeScript client, and the Swift and Python SDKs, write them (review
+//! item 15); Kotlin waits for a Kotlin compiler in CI to prove its form.
 //!
 //! A `Tensor<Element, [dims]>` has a JSON form (`{element, shape, data}`),
 //! but no SDK emitter has a tensor type, and the type-name parser does not
@@ -19,13 +20,13 @@ pub struct SdkRefusal {
 
 impl std::fmt::Display for SdkRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(f, "this contract holds types the Swift, Kotlin and Python SDKs cannot write yet, so none was generated:")?;
+        writeln!(f, "this contract holds types the Kotlin SDK cannot write yet, so it was not generated:")?;
         for place in &self.places {
             writeln!(f, "  - {place}")?;
         }
         write!(
             f,
-            "the TypeScript client (`corvid contract ts-client`) writes them; these SDKs gain them in a later step. Meanwhile return the values a client needs, such as `tensor.to_list()`"
+            "the TypeScript client and the Swift and Python SDKs write them; Kotlin gains them in a later step. Meanwhile return the values a client needs, such as `tensor.to_list()`"
         )
     }
 }
@@ -96,8 +97,8 @@ fn typed_places(contract: &ApplicationContract) -> Vec<(String, String)> {
     places
 }
 
-/// Refuse `contract` for a Swift, Kotlin or Python SDK if any place in it
-/// holds a type those do not write yet. The TypeScript client writes them.
+/// Refuse `contract` for the Kotlin SDK if any place in it holds a type it
+/// does not write yet.
 pub fn refuse_unwritable(contract: &ApplicationContract) -> Result<(), SdkRefusal> {
     let places: Vec<String> = typed_places(contract)
         .into_iter()
@@ -126,11 +127,11 @@ fn unwritable(type_name: &str) -> Option<&'static str> {
     let mut dotted = false;
     for name in names(type_name) {
         if name == "Tensor" {
-            return Some("holds a tensor, which no SDK has a type for yet");
+            return Some("holds a tensor, which the Kotlin SDK has no type for yet");
         }
         dotted |= name.contains('.');
     }
-    dotted.then_some("names a model's outputs record, whose dotted name no SDK can declare yet")
+    dotted.then_some("names a model's outputs record, which the Kotlin SDK cannot declare yet")
 }
 
 #[cfg(test)]

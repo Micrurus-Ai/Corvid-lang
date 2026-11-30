@@ -67,7 +67,9 @@ pub fn emit_sdk(contract: &ApplicationContract, lang: SdkLanguage) -> Result<Vec
     if lang == SdkLanguage::TypeScript {
         return crate::ts_client::emit_ts_client(contract);
     }
-    refuse_unwritable(contract)?;
+    if lang == SdkLanguage::Kotlin {
+        refuse_unwritable(contract)?;
+    }
     Ok(match lang {
         SdkLanguage::TypeScript => unreachable!("returned above"),
         SdkLanguage::Swift => vec![GeneratedFile {

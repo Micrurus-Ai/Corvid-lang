@@ -133,7 +133,7 @@ fn the_contract_declares_the_record_and_typescript_writes_it_in_a_namespace() {
 
     // The TypeScript client declares it in a type-only namespace named
     // after its model, so code writes `pair.Outputs` there too (review
-    // item 15); the SDKs without tensors refuse it by name.
+    // item 15), as do Swift and Python; Kotlin refuses it by name.
     let types: String = corvid_abi::ts_client::emit_ts_client(&contract)
         .expect("the TypeScript client writes it")
         .into_iter()
@@ -142,7 +142,7 @@ fn the_contract_declares_the_record_and_typescript_writes_it_in_a_namespace() {
         .contents;
     assert!(types.contains("export namespace pair {\n  export interface Outputs {\n"), "{types}");
     assert!(types.contains(r#"    doubled: { element: "Float32"; shape: [number, 2]; data: number[] };"#), "{types}");
-    let refusal = corvid_abi::sdk_gen::emit_sdk(&contract, corvid_abi::sdk_gen::SdkLanguage::Python).unwrap_err().to_string();
+    let refusal = corvid_abi::sdk_gen::emit_sdk(&contract, corvid_abi::sdk_gen::SdkLanguage::Kotlin).unwrap_err().to_string();
     assert!(refusal.contains("the result of agent `detect`: `pair.Outputs` names a model's outputs record"), "{refusal}");
     assert!(refusal.contains("input `x` of agent `detect`: `Tensor<Float32, [1, 2]>` holds a tensor"), "{refusal}");
 }

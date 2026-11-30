@@ -1,6 +1,6 @@
 # Corvid — learnings
 
-`corvid contract ts-client` now writes tensors: a `Tensor<Float32, [batch, 8]>` field is `{ element: "Float32"; shape: [number, 8]; data: number[] }`, so TypeScript checks the fixed width, and `Int64` data is exact text. A model's outputs record is `detector.Outputs` in TypeScript too. The Swift, Kotlin and Python SDKs still refuse tensors by name.
+`corvid contract ts-client` now writes tensors: a `Tensor<Float32, [batch, 8]>` field is `{ element: "Float32"; shape: [number, 8]; data: number[] }`, so TypeScript checks the fixed width, and `Int64` data is exact text. A model's outputs record is `detector.Outputs` in TypeScript too. The Swift and Python SDKs write tensors too, as `CorvidTensor<CorvidFloat32>` and a `Tensor` dataclass; the Kotlin SDK still refuses them by name.
 
 A prompt that answers a list, a number or a choice, such as `-> List<String>` or `-> Int`, now works with OpenAI and Anthropic models, which ask for an object at the top level. Corvid wraps and unwraps the answer for you.
 

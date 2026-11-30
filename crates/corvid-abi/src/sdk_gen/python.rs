@@ -25,8 +25,11 @@ fn fields_of(fields: &[ContractField]) -> Vec<Field> {
 pub(super) fn emit_python(contract: &ApplicationContract) -> String {
     let mut out = String::from("\"\"\"");
     out.push_str(NOTE_SCAFFOLD);
-    out.push_str("\"\"\"\nfrom __future__ import annotations\n\nimport math\nfrom dataclasses import dataclass\nfrom typing import Any, Generic, Optional, TypeVar, Union\n\nT = TypeVar(\"T\")\nE = TypeVar(\"E\")\n\n");
+    out.push_str("\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport re\nfrom dataclasses import dataclass\nfrom typing import Any, Generic, Optional, TypeVar, Union\n\nT = TypeVar(\"T\")\nE = TypeVar(\"E\")\n\n");
     out.push_str(BUILTIN_MODELS);
+    if super::mentions_tensor(contract) {
+        out.push_str(TENSOR_MODEL);
+    }
     out.push_str(&json_error_model());
     out.push_str(&page_model());
     out.push_str(&conflict_model());
@@ -35,11 +38,25 @@ pub(super) fn emit_python(contract: &ApplicationContract) -> String {
     let mut sums = Vec::new();
     for ty in &contract.types {
         if ty.variants.is_empty() {
-            out.push_str(&format!("@dataclass\nclass {}:\n", ty.name));
+            let mut model = String::new();
+            // A model's outputs record, `detector.Outputs`, is declared in a
+            // class named after its model, so code writes the same name.
+            let class = ty.name.rsplit('.').next().unwrap_or(&ty.name);
+            model.push_str(&format!("@dataclass\nclass {class}:\n"));
             for field in &ty.fields {
-                out.push_str(&format!("    {}: {}\n", field.name, annotation(&TypeName::parse(&field.type_name))));
+                model.push_str(&format!("    {}: {}\n", field.name, annotation(&TypeName::parse(&field.type_name))));
             }
-            out.push_str(&model_methods(&ty.name));
+            model.push_str(&model_methods(&ty.name));
+            match ty.name.split_once('.') {
+                Some((owner, _)) => {
+                    out.push_str(&format!("class {owner}:\n    \"\"\"The outputs of the model `{owner}`.\"\"\"\n\n"));
+                    for line in model.trim_end().lines() {
+                        out.push_str(&if line.is_empty() { "\n".to_string() } else { format!("    {line}\n") });
+                    }
+                    out.push_str("\n\n");
+                }
+                None => out.push_str(&model),
+            }
             records.push(record_entry(&ty.name, &fields_of(&ty.fields)));
         } else {
             out.push_str(&format!(
@@ -99,6 +116,77 @@ class Err(Generic[E]):
 
 class WireError(ValueError):
     """JSON whose shape does not match the type it decodes into."""
+
+
+"#;
+
+/// A tensor and how its elements are read, written only when the contract
+/// holds one: `{"element", "shape", "data"}`, with `Int64` elements exact
+/// `int`s in Python and decimal text on the wire.
+const TENSOR_MODEL: &str = r#"@dataclass
+class Tensor:
+    """A Corvid tensor: its element type, its shape and its elements in order."""
+    element: str
+    shape: list[int]
+    data: list[Any]
+
+
+_TENSOR_INT_RANGES = {"Int32": (-2**31, 2**31 - 1), "Int64": (-2**63, 2**63 - 1)}
+
+
+def _tensor_item(element: str, item: Any, path: str) -> Any:
+    if element in ("Float32", "Float64"):
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise _fail(path, "a number", item)
+        return float(item)
+    if element == "Bool":
+        if not isinstance(item, bool):
+            raise _fail(path, "a boolean", item)
+        return item
+    if element == "Int64":
+        if not isinstance(item, str) or not re.fullmatch(r"-?[0-9]+", item):
+            raise _fail(path, "an Int64 as decimal text", item)
+        value = int(item)
+    else:
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise _fail(path, "a whole number", item)
+        value = item
+    low, high = _TENSOR_INT_RANGES[element]
+    if not low <= value <= high:
+        raise WireError(f"at `{path}`: {value} is out of range for {element}")
+    return value
+
+
+def _decode_tensor(element: str, shape_text: str, data: Any, path: str) -> Tensor:
+    if not isinstance(data, dict):
+        raise _fail(path, f"a `{element}` tensor", data)
+    if data.get("element") != element:
+        raise WireError(f"at `{_key(path, 'element')}`: expected `{element}`, found {data.get('element')!r}")
+    shape = data.get("shape")
+    dims = [d.strip() for d in shape_text.strip("[]").split(",") if d.strip()]
+    if (not isinstance(shape, list) or len(shape) != len(dims)
+            or any(isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in shape)
+            or any(want.isdigit() and int(want) != have for want, have in zip(dims, shape))):
+        raise WireError(f"at `{_key(path, 'shape')}`: expected a shape {shape_text}, found {shape!r}")
+    items = data.get("data")
+    count = math.prod(shape)
+    if not isinstance(items, list) or len(items) != count:
+        raise WireError(f"at `{_key(path, 'data')}`: expected {count} elements")
+    return Tensor(element, list(shape), [_tensor_item(element, item, f"{_key(path, 'data')}[{i}]") for i, item in enumerate(items)])
+
+
+def _encode_tensor(element: str, value: Tensor) -> Any:
+    if value.element != element:
+        raise WireError(f"a `{value.element}` tensor is not a `{element}` one")
+    if element == "Int64":
+        data = [str(item) for item in value.data]
+    elif element in ("Float32", "Float64"):
+        if not all(math.isfinite(item) for item in value.data):
+            raise WireError("a tensor element that is not finite has no JSON form")
+        data = [float(item) for item in value.data]
+    else:
+        data = list(value.data)
+    return {"element": element, "shape": list(value.shape), "data": data}
 
 
 "#;
@@ -227,6 +315,7 @@ fn annotation(ty: &TypeName) -> String {
         ("Page", 1) => format!("Page[{}]", annotation(ty.arg(0))),
         ("Conflict", 1) => format!("Conflict[{}]", annotation(ty.arg(0))),
         ("Upload", 1) => "bytes".into(),
+        ("Tensor", 2) => "Tensor".into(),
         ("Map", 2) => format!("dict[{}, {}]", annotation(ty.arg(0)), annotation(ty.arg(1))),
         ("Result", 2) => format!("Union[Ok[{}], Err[{}]]", annotation(ty.arg(0)), annotation(ty.arg(1))),
         (name, _) => name.to_string(),
@@ -237,6 +326,12 @@ fn annotation(ty: &TypeName) -> String {
 const CODEC: &str = r#"def _parse_type(text: str) -> Any:
     """Parse a contract type name such as `List<Line>` into a descriptor."""
     def parse(at: int) -> tuple[Any, int]:
+        while at < len(text) and text[at] == " ":
+            at += 1
+        # A tensor's shape, `[batch, 8]`, is one argument.
+        if at < len(text) and text[at] == "[":
+            end = text.index("]", at) + 1
+            return text[at:end], end
         end = at
         while end < len(text) and text[end] not in "<,>":
             end += 1
@@ -295,6 +390,8 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
             return _decode(args[0], data["value"], _key(path, "value"))
         if head == "Option":
             return None if data is None else _decode(args[0], data, path)
+        if head == "Tensor":
+            return _decode_tensor(args[0], args[1], data, path)
         if head == "List":
             if not isinstance(data, list):
                 raise _fail(path, "an array", data)
@@ -412,6 +509,8 @@ def _encode(ty: Any, value: Any) -> Any:
             return _encode(args[0], value)
         if head == "Option":
             return None if value is None else _encode(args[0], value)
+        if head == "Tensor":
+            return _encode_tensor(args[0], value)
         if head == "List":
             return [_encode(args[0], item) for item in value]
         if head == "Map":

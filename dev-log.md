@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### Tensors in the Swift and Python SDKs
+
+The rest of review item 15 that a compiler here can prove. Swift writes `CorvidTensor<CorvidFloat32>` and its siblings, one generic struct whose element type carries its name, so a `Float64` tensor fails to decode as a `Float32` one; `Int64` data is exact text, as on the wire. Python writes a `Tensor` dataclass and checks every decode the way Corvid's decoder does: the element, the rank, each fixed size, the element count, `Int64` elements as decimal text (read as exact `int`s, kept in range) and finite floats on encode. A model's outputs record is `pair.Outputs` in both: an enum named after the model in Swift, a class in Python. The Python codec's own type-name parser split a shape at its comma, as the Rust one did, and now reads it as one argument.
+
+Kotlin still refuses by name: no Kotlin compiler is here or in CI to prove its form. Filed, with the wider gap that CI never compiles the Swift or Kotlin SDK at all, since the round-trip tests skip without their toolchains.
+
+**Proof:** `swift_models_round_trip_tensors_and_an_outputs_record` (run here by Swift 6.3, through a logging wrapper to confirm the compile ran) and `python_models_round_trip_tensors_and_an_outputs_record`, which decode, re-encode and refuse wrong elements, shapes, counts and `Int64` forms.
+
 ### Tensors in the TypeScript client (review item 15)
 
 Frontend agreed the form on 2026-11-30, asking for one change: the shared `Tensor` is a union of one shape per element, so narrowing `element` to `"Int64"` narrows `data` to `string[]`. The TypeScript client now writes each tensor as its public JSON form, `{ element: "Float32"; shape: [number, 8]; data: number[] }`: the element is a literal, every fixed width is in a tuple, and `Int64` data is exact text. A model's outputs record is declared as `export namespace detector { export interface Outputs { ... } }`, so code writes `detector.Outputs` as in Corvid. The union is written only for a contract with tensors and no type of its own named `Tensor`. Swift, Kotlin and Python still refuse such a contract by name; the refusal now says the TypeScript client writes it. The refusal and the union read one list of the contract's typed places.

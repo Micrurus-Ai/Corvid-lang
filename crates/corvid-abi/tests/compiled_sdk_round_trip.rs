@@ -47,21 +47,57 @@ const PENDING: &str = r#"{"tag": "variant", "type": "Shipment", "variant": "Pend
 const BROKEN: &str = r#"{"id": 7, "lines": [{"sku": "a", "quantity": "two"}], "tags": {}, "codes": [], "shipment": {"variant": "Pending"}, "outcome": {"ok": 1}, "weight": 1.0, "gift": false, "conflict": {"tag": "variant", "type": "Conflict", "variant": "Taken", "fields": [{"sku": "c", "quantity": 1, "note": null}]}, "gone": {"tag": "variant", "type": "Conflict", "variant": "Deleted", "fields": []}}"#;
 
 fn models(language: SdkLanguage) -> String {
-    let tokens = corvid_syntax::lex(SRC).expect("lex");
+    emit_sdk(&contract_of(SRC), language).unwrap().remove(0).contents
+}
+
+fn contract_of(src: &str) -> corvid_abi::app_contract::ApplicationContract {
+    let tokens = corvid_syntax::lex(src).expect("lex");
     let (file, errors) = corvid_syntax::parse_file(&tokens);
     assert!(errors.is_empty(), "parse: {errors:?}");
     let resolved = corvid_resolve::resolve(&file);
     let checked = corvid_types::typecheck(&file, &resolved);
     assert!(checked.errors.is_empty(), "check: {:?}", checked.errors);
     let registry = EffectRegistry::from_decls(&effect_decls_of(&file));
-    let contract = emit_application_contract(
+    emit_application_contract(
         &file,
         &resolved,
         &checked,
         &registry,
         &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
-    );
-    emit_sdk(&contract, language).unwrap().remove(0).contents
+    )
+}
+
+/// Tensors, and a model's outputs record as the contract declares one.
+const TENSORS: &str = r#"
+public type Reading:
+    label: String
+    values: Tensor<Float32, [batch, 2]>
+    ids: Tensor<Int64, [n]>
+    mask: List<Tensor<Bool, [2]>>
+
+public agent echo(reading: Reading) -> Reading:
+    return reading
+"#;
+
+const READING: &str = r#"{"label": "a", "values": {"element": "Float32", "shape": [1, 2], "data": [1.5, -2.0]}, "ids": {"element": "Int64", "shape": [1], "data": ["9007199254740993"]}, "mask": [{"element": "Bool", "shape": [2], "data": [true, false]}]}"#;
+const WRONG_ELEMENT: &str = r#"{"label": "a", "values": {"element": "Float64", "shape": [1, 2], "data": [1.5, -2.0]}, "ids": {"element": "Int64", "shape": [1], "data": ["1"]}, "mask": []}"#;
+const OUTPUTS: &str = r#"{"doubled": {"element": "Float32", "shape": [1, 2], "data": [2.0, 4.0]}}"#;
+
+fn tensor_contract() -> corvid_abi::app_contract::ApplicationContract {
+    let mut contract = contract_of(TENSORS);
+    contract.types.push(corvid_abi::app_contract::ContractType {
+        name: "pair.Outputs".into(),
+        fields: vec![corvid_abi::app_contract::ContractField {
+            json_key: None,
+            name: "doubled".into(),
+            type_name: "Tensor<Float32, [batch, 2]>".into(),
+            bounds: Default::default(),
+            ui: Default::default(),
+            upload: None,
+        }],
+        variants: Vec::new(),
+    });
+    contract
 }
 
 /// A tool from its environment variable, else `name` if it runs.
@@ -169,6 +205,51 @@ guard try same(encoded, json(#"{ORDER}"#)) else {{ fatalError("round trip: \(Str
 let pending = try JSONEncoder().encode(try JSONDecoder().decode(Shipment.self, from: json(#"{{"variant": "Pending"}}"#)))
 guard try same(pending, json(#"{PENDING}"#)) else {{ fatalError("pending: \(String(data: pending, encoding: .utf8)!)") }}
 if (try? JSONDecoder().decode(Order.self, from: json(#"{BROKEN}"#))) != nil {{ fatalError("a wrong kind must fail") }}
+print("ok")
+"####
+        ),
+    );
+    let binary = dir.path().join("check");
+    run(
+        Command::new(&swiftc).args(["Models.swift", "main.swift", "-o"]).arg(&binary).current_dir(dir.path()),
+        "swiftc",
+    );
+    let stdout = run(&mut Command::new(&binary), "swift program");
+    assert_eq!(stdout.trim(), "ok");
+}
+
+/// The Swift SDK reads and writes tensors, `Int64` data as exact text,
+/// refuses a tensor of another element, and declares a model's outputs
+/// record as `pair.Outputs`.
+#[test]
+fn swift_models_round_trip_tensors_and_an_outputs_record() {
+    let Some(swiftc) = tool("CORVID_SWIFTC", "swiftc") else {
+        eprintln!("skipping: set CORVID_SWIFTC to compile the Swift SDK");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "Models.swift", &emit_sdk(&tensor_contract(), SdkLanguage::Swift).unwrap().remove(0).contents);
+    write(
+        dir.path(),
+        "main.swift",
+        &format!(
+            r####"import Foundation
+
+func json(_ text: String) -> Data {{ text.data(using: .utf8)! }}
+func same(_ a: Data, _ b: Data) throws -> Bool {{
+    let left = try JSONSerialization.jsonObject(with: a) as! NSDictionary
+    let right = try JSONSerialization.jsonObject(with: b) as! NSDictionary
+    return left.isEqual(to: right as! [AnyHashable: Any])
+}}
+
+let reading = try JSONDecoder().decode(Reading.self, from: json(#"{READING}"#))
+guard reading.values.shape == [1, 2], reading.values.data == [1.5, -2.0] else {{ fatalError("values: \(reading.values)") }}
+guard reading.ids.data == ["9007199254740993"], reading.mask[0].data == [true, false] else {{ fatalError("ids: \(reading.ids)") }}
+let encoded = try JSONEncoder().encode(reading)
+guard try same(encoded, json(#"{READING}"#)) else {{ fatalError("round trip: \(String(data: encoded, encoding: .utf8)!)") }}
+if (try? JSONDecoder().decode(Reading.self, from: json(#"{WRONG_ELEMENT}"#))) != nil {{ fatalError("a Float64 tensor must not read as Float32") }}
+let outputs: pair.Outputs = try JSONDecoder().decode(pair.Outputs.self, from: json(#"{OUTPUTS}"#))
+guard outputs.doubled.data == [2.0, 4.0] else {{ fatalError("outputs: \(outputs)") }}
 print("ok")
 "####
         ),
