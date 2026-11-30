@@ -1,0 +1,103 @@
+# Visible agent activity: an action's history a person can reload and undo
+
+**Status:** proposed 2026-11-30, backend and AI session, for frontend work order item 3 ("Visible agent activity", [frontend roadmap](../frontend-roadmap.md#active-frontend-work-order)) and platform item B27. No new syntax. It reuses:
+
+- the action catalog;
+- assistant confirmation (B10) and grants (B11);
+- the approval queue;
+- row revisions and `Conflict<T>` (B09);
+- the effect system's `reversible` dimension.
+
+## What a person sees
+
+On the board, a person reloads the page and sees, for each action taken in their name:
+
+- **who asked:** they did, or an assistant under a named grant;
+- **what was asked:** the action and its inputs;
+- **what they decided:** confirmed or declined, when an assistant needed their confirmation;
+- **what a reviewer decided:** approved or denied, when the action needs approval;
+- **what happened when it ran:** succeeded, failed with its declared error, or was refused.
+
+These are kept apart, so "Ana confirmed the move, and the move failed because Bo changed the card" reads as exactly that, never as "approved". A reversible change offers **Undo**.
+
+## Interface
+
+All routes are same-origin and private (`Cache-Control: private, no-store`). Each is authorized afresh through the person's session.
+
+### `GET /__activity`
+
+Lists the signed-in person's own activity in their tenant, newest first, up to `?limit=` (default 50, at most 200) and before `?before=<id>`. Someone else's activity is never listed.
+
+```json
+{"activity": [{
+  "id": "a3",
+  "action": "move_card",
+  "requested_by": {"kind": "assistant", "delegation": "d1", "label": "Desk assistant"},
+  "on_behalf_of": "ana",
+  "inputs": {"move": {"card": 7, "to": "Done", "position": 0, "revision": 3}},
+  "requested_ms": 1764500000000,
+  "confirmation": {"status": "confirmed", "by": "ana", "at_ms": 1764500004000},
+  "approval": null,
+  "execution": {"status": "failed", "at_ms": 1764500004100,
+                "error": {"tag": "variant", "type": "Conflict", "variant": "Changed", "fields": [{"id": 7, "title": "Ship", "revision": 4}]}},
+  "undo": null
+}]}
+```
+
+- **`requested_by`:** `{"kind": "person"}`, or `{"kind": "assistant", "delegation", "label"}`.
+- **`confirmation`:** `null` when none was needed. Otherwise `status` is `pending`, `confirmed`, `declined`, `expired` or `revoked`; when the grant was revoked before the person confirmed, the confirmation is dropped and answers `410`.
+- **`approval`:** `null` when none was needed. Otherwise `{status, reviewer, at_ms}`, with `status` `pending`, `approved`, `denied` or `expired`.
+- **`execution`:** one of:
+  - `{"status": "pending"}`;
+  - `{"status": "succeeded", "at_ms", "result"}`;
+  - `{"status": "failed", "at_ms", "error"}`, where a declared error result is its JSON form and any other failure is `{"public": "..."}`;
+  - `{"status": "refused", "at_ms", "reason"}`, for a check that stopped it before it ran.
+- **`undo`:** `null` when the change cannot be undone. Otherwise `{"available": true}` while it can be, or `{"status": "undone", "by", "at_ms"}`, or `{"status": "conflict", "at_ms", "current": [rows]}` after an undo that found a newer edit.
+
+### `GET /__activity/<id>`
+
+Returns one entry in the same shape. A missing entry, or one belonging to someone else, answers `404`.
+
+### `POST /__activity/<id>/undo`
+
+Undoes a succeeded, reversible change. It is a mutation, so it needs CSRF.
+
+- `200` returns the updated entry, with `undo.status: "undone"`.
+- `409` returns `{"tag": "variant", "type": "Conflict", "variant": "Changed", "fields": [current]}`, the same shape the action's own conflicts use. A newer edit is kept, never overwritten.
+- `403` means the person may no longer call the action.
+- `404` means the entry is not the caller's.
+- `422` means the change is not reversible, or is already undone.
+
+## How it works
+
+- **One record per call.** Every action call, from any surface (a page, `/mcp`, a grant, a live action), writes one row to a durable store in the server's data directory (`activity.sqlite`). The row is updated as the call moves on. A confirmation, an approval and a run each update their own part, so the three never merge into one status. The record survives a restart, and pending confirmations move into the same store, so a restart no longer loses them.
+- **Reversible means the effects say so.** An action is reversible when everything it can reach is reversible in the effect system. Its tools all declare `reversible: true`, or none run, and it writes only to tables. The compiler already composes this; the catalog carries it per action, so nothing new is written in source. An action that reaches an irreversible effect never offers undo.
+- **What a change produced.** While a reversible action runs, its table writes are captured from the same commit records the live feed reads: for each row, the table, the key, the row before (none for an insert) and the revision after. A succeeded run stores them with its entry.
+- **Undo rechecks everything.** The undo runs as the person, now. The action's own `requires` is checked fresh, so a revoked role or session refuses it. Each written row must still hold the revision the change produced. If any row holds a newer revision, nothing is restored, the newer edit is kept, and the answer is `Conflict.Changed` with the current rows. Otherwise each row is restored to its prior state, or removed if the change inserted it, in one transaction guarded by those revisions. The undo is recorded on the same entry.
+
+## Three tiers
+
+- **Backend:** one record per call, kept apart from traces, so it works under `traces: none`, which the board declares.
+- **Frontend:** the board reads `/__activity` on load and after each action, and shows the three statuses side by side. Undo posts to the entry, and a `409` is shown the way the board already shows a move's conflict.
+- **AI:** an assistant's calls are recorded under its grant's label, so the person sees what it did. The assistant gets no new route: undo is the person's.
+
+## Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| An `undo:` clause naming an inverse action | New grammar both sides parse, and the author must write and test a second action that can drift from the first. Restoring the rows the change wrote is exact for every table action, and needs nothing new. |
+| Reading history from traces | The board declares `traces: none`, and a trace is a debugging record, not a person's authorized history. |
+| One status per call | Merging confirmation, approval and execution is how "approved" came to hide a `Conflict`. |
+| Undo without a revision check | It would overwrite the newer edit the person never saw. |
+
+## Slices
+
+- [ ] AA-1. The activity store, and one record per call on every surface, with its three parts. Approval and confirmation update their part, pending confirmations become durable, and B11-4 is done as part of it. `GET /__activity` and `GET /__activity/<id>`. Proof: history survives a restart; a confirmed request shows a failed execution; revoked access is refused.
+- [ ] AA-2. Reversibility in the catalog from the composed effects, the rows a reversible change produced, and `POST /__activity/<id>/undo` with the authority and revision checks. Proof with `move_card`: undo restores the card; a newer edit makes the undo a `409` and the edit is kept; undo after the role is revoked is `403`.
+- [ ] AA-3. The board reads the history and offers undo (frontend development).
+
+## Non-scope
+
+- Undoing a change whose effects reach outside the action's tables, such as an email sent or a payment made: such a change is irreversible, so its entry never offers undo.
+- An assistant undoing on a person's behalf.
+- Retention settings: the store keeps every entry until the data directory is cleared, for now.
