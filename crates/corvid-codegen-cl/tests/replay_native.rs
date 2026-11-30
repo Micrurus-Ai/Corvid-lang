@@ -516,3 +516,52 @@ async fn a_native_replay_of_an_interpreter_run_takes_the_fallback_it_took() {
     assert!(replayed.status.success(), "native replay: {}", String::from_utf8_lossy(&replayed.stderr));
     assert_eq!(String::from_utf8_lossy(&replayed.stdout).trim(), "fallback");
 }
+
+const PARALLEL_SRC: &str = r#"
+tool answer() -> Int
+
+prompt decide_refund(amount: Int) -> Bool:
+    """Should refund {amount}?"""
+
+agent refund_bot() -> Bool:
+    parallel:
+        amount = answer()
+        verdict = decide_refund(41)
+    return verdict and amount == 42
+"#;
+
+/// A compiled `parallel:` block records each arm in its own buffer, flushed
+/// in arm order, and its replay serves each arm its own recorded answers:
+/// the output and the trace's shape are the recording's (native parallel
+/// arms NP-3c).
+#[test]
+fn a_native_parallel_block_records_and_replays() {
+    let ir = ir_of(PARALLEL_SRC);
+    let tmp = tempfile::tempdir().unwrap();
+    let produced = build_native_refund_bot(&ir, &tmp.path().join("parallel_native"));
+
+    let recorded_trace = tmp.path().join("recorded.jsonl");
+    let recorded = run_native_binary(&produced, &recorded_trace, None);
+    assert!(
+        recorded.status.success(),
+        "native record run failed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&recorded.stdout),
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+    let shape = normalize_trace(&recorded_trace);
+    assert!(
+        shape.iter().any(|line| line.contains("parallel.scheduled")) && shape.iter().any(|line| line.contains("parallel.outcomes")),
+        "the block is recorded as a group: {shape:#?}"
+    );
+
+    let replay_trace = tmp.path().join("replayed.jsonl");
+    let replayed = run_native_binary(&produced, &replay_trace, Some(&recorded_trace));
+    assert!(
+        replayed.status.success(),
+        "native replay run failed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&replayed.stdout),
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(recorded.stdout, replayed.stdout);
+    assert_eq!(shape, normalize_trace(&replay_trace));
+}

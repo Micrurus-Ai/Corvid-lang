@@ -98,7 +98,9 @@ The VM keeps its futures, and native code uses coroutines. Each calls the same r
     - `OutagePlan::catches` is on in a program with arms, and the expansion pass tests the slot after a block whose arms can fail.
     - `native_ability` accepts the block, and the `ParallelBlock` reason is gone.
     - Proof: `tests/parity/parallel.rs` runs agent arms, tool arms sharing a captured `String`, and a failing arm, on both tiers under the leak detector. The leak detector caught the agent-argument case, which read the shared `String` as owned, before the read was made a borrow.
-  - [ ] Still to prove for NP-3c: a native record and replay of a `parallel:` block through `replay_native`, and a binary whose arms' tool waits measurably overlap.
+  - [x] Proved 2026-11-30:
+    - `compiled_arms_wait_at_once` (parity): two arms each calling the linked `slow_answer(600)` finish under 1.05 s, against 1.2 s in sequence, with no leaks.
+    - `a_native_parallel_block_records_and_replays` (replay_native): a block with a tool arm and a prompt arm records its group, replays to the same output, and gives the same trace shape.
   - Built first (2026-11-30): the runtime half. `corvid_parallel_run` parses the group plan once by its address and runs each `fn(env, out)` arm through `run_group`. It writes completed arms' bits, and raises the first failed arm's outage whole (`HeldOutage`, with its deadline) in the caller's slot. Tested from Rust with compiled-style arms. The code generator's half is next.
 - [ ] NP-4a. Native code stops at an `@budget` at run time, as the interpreter does (backend roadmap, item 8). Today native code only flags an overspend, so there is no remaining budget for a fan-out to check against.
 - [ ] NP-4. Native `parallel for`: the body as a closure over the item, the limit and its 1-to-256 check, the before-start budget check, and input-ordered results. Parity, record and replay. `NotNativeReason::FanOut` is removed.

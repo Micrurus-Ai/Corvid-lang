@@ -100,3 +100,32 @@ agent main() -> Int:
     assert!(!status.success(), "the compiled block should fail: stdout={stdout} stderr={stderr}");
     assert!(stderr.contains("echo_string"), "the failure names the call: {stderr}");
 }
+
+/// The arms of a compiled `parallel:` block wait at once: two calls that
+/// each take 600 ms finish in about 600 ms, not 1.2 s, because each arm
+/// suspends at its call and the other runs. `slow_answer` is a linked
+/// `#[tool]` from the test tools library.
+#[test]
+fn compiled_arms_wait_at_once() {
+    let src = "\
+tool slow_answer(ms: Int) -> Int
+
+agent main() -> Int:
+    parallel:
+        first = slow_answer(600)
+        second = slow_answer(600)
+    return first + second
+";
+    let ir = ir_of(src);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let started = std::time::Instant::now();
+    let (stdout, stderr, status) = run_with_leak_detector(&bin);
+    let took = started.elapsed();
+    assert!(status.success(), "compiled binary failed: {status:?} stderr={stderr}");
+    assert_eq!(stdout.trim(), "1200", "stderr={stderr}");
+    // In sequence the calls alone take 1.2 s; the margin covers process start.
+    assert!(took < std::time::Duration::from_millis(1050), "the arms did not wait at once: {took:?}");
+    assert_no_leaks(&stderr, src);
+}

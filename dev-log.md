@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### Native parallel arms, NP-3c proved: compiled arms wait at once, and replay
+
+The two proofs filed with NP-3c are in:
+- **The waits overlap.** In a compiled binary, two arms each call the linked `slow_answer(600)`. The block answers `1200` in under 1.05 s; the calls alone take 1.2 s in sequence. Each arm suspends at its bridge call while the other runs, and the leak detector finds nothing.
+- **Record and replay.** A compiled block with a tool arm and a prompt arm records `parallel.scheduled` and `parallel.outcomes` around its arms. Its replay gives the same output and the same trace shape.
+
 ### One-command deployment, SH-1d: a declared model's key is part of the plan
 
 `corvid ship --plan` now lists the API key each declared hosted model needs, and refuses the deploy when it is not set, naming the key and the model: `NOT SET  OPENAI_API_KEY  (model \`fast\`'s OpenAI key)`.
