@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### A live view of a table with embeddings
+
+A `live` view of a table with an embedding column was refused, because a live row goes to the browser and a vector never does. The live feed encodes rows with the public JSON encoder every route uses, which already leaves embedding fields out, as the application contract describes the row. So the refusal only stopped a correct program, and it is removed. A live `nearest` stays refused by name: a live ranking that re-scores changed rows needs its own design with frontend review.
+
+**Proof:** `a_live_view_sends_rows_without_vectors_and_refuses_a_live_search`; that a sent row has no vector is checked by `rows_are_ranked_by_closeness_and_a_replay_ranks_them_alike` through the same encoder.
+
 ### SQLite ranks `nearest` itself, so a search reads only the best rows
 
 On SQLite, `nearest` read every candidate row into the interpreter and ranked it there. Now `corvid_cosine`, a deterministic SQL function registered on every SQLite connection beside Corvid's collations, scores each stored vector. The query orders by it with the key, `take` as a `LIMIT`, and SQLite keeps only the best rows while it sorts. Both engines now read at most `take` rows.

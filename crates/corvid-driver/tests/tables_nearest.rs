@@ -179,12 +179,15 @@ fn a_budget_is_charged_the_query_embedding() {
     assert!(found.iter().any(|e| e.starts_with("[E0250]")), "{found:#?}");
 }
 
+/// A live view of a table with an embedding column is allowed: its rows are
+/// sent without the vector, by the encoder routes use. A live ranking by
+/// closeness is not built yet, so a live `nearest` is refused by name.
 #[test]
-fn a_live_view_of_a_search_or_an_embedding_is_refused() {
-    let found = errors(
-        "server api:\n    live \"/passages\" -> Passage requires anyone:\n        return Passage.all()\n",
-    );
-    assert!(found.iter().any(|e| e.contains("never receives an embedding")), "{found:#?}");
+fn a_live_view_sends_rows_without_vectors_and_refuses_a_live_search() {
+    let live = |query: &str| errors(&format!("traces: none\n\nserver api:\n    live \"/passages\" -> Passage requires anyone:\n        return {query}\n"));
+    assert_eq!(live("Passage.all()"), Vec::<String>::new(), "a live view of an embedding table");
+    let ranked = live("Passage.nearest(fn (p) -> p.meaning, text_small.embed(\"north\"))");
+    assert!(ranked.iter().any(|e| e.contains("uses `nearest`")), "{ranked:#?}");
 }
 
 /// `searched approximately` (embeddings E3b-3): on PostgreSQL the migration

@@ -494,8 +494,10 @@ Narrowed for now:
   only the best rows are read into the program. A search over every row
   still scores every row: on PostgreSQL, `searched approximately` serves
   millions of rows.
-- **No live view of a search,** and no live view of a table with an
-  embedding column, because a live row is sent to the browser.
+- **No live view of a search yet.** A `live` view of a table with an
+  embedding column works, and its rows are sent without the vector, as a
+  route sends them. A live ranking by closeness, re-scored as rows change,
+  is planned.
 
 ## Unique values
 
