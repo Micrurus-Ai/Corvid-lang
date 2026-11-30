@@ -1,6 +1,6 @@
 # Model prices: every model call has a real cost
 
-**Status:** proposed 2026-11-30. The owner chose the price source the same day: the model declaration, as recommended. Posted for frontend review as item 17 of [the review brief](frontend-review-2026-11-27.md), since the prices appear in the application contract. No new grammar productions: the fields use the existing `model_field ::= IDENT ':' dimension_value` form and its `$ NUMBER` value.
+**Status:** proposed 2026-11-30. The owner chose the price source the same day: the model declaration, as recommended. Posted for frontend review as item 18 of [the review brief](frontend-review-2026-11-27.md), since the prices appear in the application contract. No new grammar productions: the fields use the existing `model_field ::= IDENT ':' dimension_value` form and its `$ NUMBER` value.
 
 ## The problem
 
