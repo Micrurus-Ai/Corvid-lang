@@ -1,5 +1,34 @@
 # Corvid dev log
 
+### Live fan-out progress, FP-1 to FP-3: a caller sees "1 of 2" while work runs
+
+Frontend development's board was blocked on a live feed for its progress view. Now an action called with `Prefer: respond-async` answers `202` with a run receipt, `GET /runs/<run>` reads its state and result, and `GET /runs/<run>/progress` streams a snapshot each time a branch starts or ends.
+
+**One observer for both tiers:** every `parallel:` block and `parallel for` loop goes through `ArmGroup`'s schedule, branch start, branch end and join, on the interpreter and in native code. A watched run's runtime carries a `RunProgress`, which every branch's runtime is cloned from. So hooking those four points covers both tiers, and nested groups name their parent branch, with no change at the tiers' call sites.
+
+**Live, not at the join:** branch events used to go to per-branch trace buffers, flushed at the join, and nothing at all under `traces: none`. The progress is published outside the trace, through a `watch` channel: a subscriber gets the current snapshot as it subscribes, a slow one skips intermediate snapshots, and publishing never waits.
+
+**Reading never runs the action:** the run is admitted after every check the POST takes, then runs once on its own task. Reconnects and status reads only read it.
+
+**Authorization:** each read checks the action's own `requires` afresh, and must come from the person who started the run. A stream rechecks every second while idle, so a revoked role ends delivery.
+
+**Found while building:**
+- `execute` ran every action synchronously, with no way to hand back a receipt; it is now `run_admitted`, shared by both paths;
+- revoking a role ends the session it was granted under, so a read after revocation is `401`, not `403`.
+
+**Filed:** cancelling a whole run, which today ends `succeeded` or `failed`.
+
+**Proof:**
+- `cargo test -p corvid-cli --test serve_action_runs`, through a real `corvid serve` and a fake model server that holds one prompt:
+  - "1 of 2" before the held branch is released, then `succeeded`;
+  - a reconnect reads the final outcome at once;
+  - exactly two model calls;
+  - a failure's cancelled items counted once;
+  - another person refused;
+  - a revoked role ends an idle stream;
+  - a synchronous caller unchanged;
+- the interpreter: the same held-branch case, cancellation before start, zero items, an unwatched run;
+- native code: `run_group` reports a finished arm before the join.
 ### Each commit listener is named for its schema
 
 Desktop reported an intermittent table test failure under a loaded workspace gate. Running the Postgres table tests ten ways at once did not reproduce it, but it found a real cross-test fault. The shared-commits test cut listeners by `application_name = 'corvid commit listener'`, which matched every Corvid listener on the server. A second run disconnected the first, and each counted the other's listeners, so eight of ten parallel runs failed. Each listener now names its schema, `corvid commit listener <schema>`, set as a parameter since a schema name may hold a quote. An operator reading `pg_stat_activity` can tell which application each listener serves and cut one without touching the rest; the test cuts only its own. Receiving was already scoped by schema, so applications never saw each other's commits.

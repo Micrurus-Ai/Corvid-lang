@@ -1,5 +1,6 @@
 # Corvid — learnings
 
+Follow an action's fan-out while it runs. Send `Prefer: respond-async` on the action's POST to get `202` with `{"kind":"action_run","run":…,"progress":…}`, then read `GET /runs/<run>/progress` as Server-Sent Events, which carry each group's label and its running, completed, errored and cancelled counts. `GET /runs/<run>` gives the state and, at the end, the result. Only the person who started a run can read it, checked afresh on every read.
 A `live` view can now watch a table with an embedding column: the browser receives each row without its vector. A live `nearest` ranking is not available yet.
 
 `nearest` on SQLite now ranks inside SQLite and reads only the best `take` rows, so a large table no longer has to fit in memory.
