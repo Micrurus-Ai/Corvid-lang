@@ -6,7 +6,7 @@ mod index;
 mod loaders;
 mod types;
 
-pub use chunk::{chunk_document, chunk_document_with_config};
+pub use chunk::{chunk_document, chunk_document_with_config, chunk_overlap, chunk_text};
 pub use embedders::{OllamaEmbedder, OpenAiEmbedder, OLLAMA_EMBEDDING_BASE, OPENAI_EMBEDDING_BASE};
 pub use index::RagSqliteIndex;
 pub use loaders::{document_from_text, load_html, load_markdown, load_pdf};

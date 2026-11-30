@@ -140,6 +140,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::Conflict(row, _) => self.sum(&crate::conflict_decl(row), value)?,
             Type::JsonError => self.record(&crate::json_error_decl(), value)?,
             Type::Segment => self.record(&crate::segment_decl(), value)?,
+            Type::TextChunk => self.record(&crate::text_chunk_decl(), value)?,
             Type::Ranked(item) => self.record(&crate::ranked_decl(item), value)?,
             Type::Tensor { .. } => self.reader.tensor(value)?.to_json(),
             Type::ModelOutputs(outputs) => self.record(&crate::model_outputs_decl(outputs), value)?,

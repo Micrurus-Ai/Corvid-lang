@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Cut a document into pieces to embed with `document.chunks(800)`: each `TextChunk` has its `text` and its `start` and `end` in the original. Store each piece in your own table with `text_small.embed(piece.text)`, and search with `nearest`. See [std/rag](docs/reference/stdlib/rag.md#your-own-retrieval-table).
+
 `rag_search` now returns an error when no `[rag] embedder` is set, instead of quietly matching words. To match words, call `rag_search_keywords`. For new code, prefer a typed table with an `Embedding<m>` column and `nearest`.
 
 Search a table by meaning: `Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)` returns the closest rows as `Ranked<Passage>`, each with its `score`. Add `.where(...)` first to search within a topic. A search with another model's embedding does not compile. See [tables](docs/reference/tables.md#search-by-meaning).

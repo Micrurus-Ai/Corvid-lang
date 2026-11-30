@@ -79,6 +79,37 @@ agent closest(question: String) -> List<Ranked<Passage>>:
 - [ ] E5. Local sentence-embedding models through `import model`.
 - [ ] E6. Docs, tour, invention entry ("Embeddings that know their model").
 
+## E4b: cutting text into chunks (built 2026-11-30)
+
+A program fills its own table, so it needs to cut a document into pieces small enough to embed. Today only `rag_ingest` can, inside its own index.
+
+```corvid
+table Chunk:
+    key id: String
+    source: String
+    text: String
+    start: Int
+    meaning: Embedding<text_small>
+
+agent remember(source: String, document: String) -> Int:
+    added = 0
+    for piece in document.chunks(800):
+        id = source + "#" + piece.start.to_string()
+        match Chunk.insert(Chunk(id, source, piece.text, piece.start, text_small.embed(piece.text))):
+            Ok(_) -> added = added + 1
+            Err(_) -> pass
+    return added
+```
+
+- **`text.chunks(size)` is a built-in `String` method**, pure like every built-in method, so replay stays deterministic and no effect is declared for it. It returns `List<TextChunk>`. A `TextChunk` is a compiler-known record of `text`, and its `start` and `end` in the original text, counted in characters as `find_regex` counts them. A chunk can then be cited back to its place in the source.
+- **The same windows `rag_ingest` makes:** at most `size` characters, ending at a sentence or word boundary where one is near, with a fifth of `size` overlapping the next chunk so a sentence cut at a boundary is still found whole. It is the runtime's chunker, called by both, so the two never disagree.
+- **A size below 1 traps by name**, as `split("")` does: there is no sensible chunk of zero characters.
+
+Alternatives considered:
+- **A library tool, `rag_chunks(text, size)`.** Every tool declares an effect and is traced, but chunking has no effect. A built-in method says so.
+- **`List<String>`.** Simpler, but it loses where each piece came from, which a cited answer needs.
+- **Fixed windows with no overlap,** as Rust's `chunks` does. Easy to explain, but a sentence split across two windows is found in neither.
+
 ## Not in scope
 
 - Hybrid search (keywords and meaning together) and rerankers: AI breadth, which builds on E2 and E3.

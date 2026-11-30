@@ -167,6 +167,10 @@ pub enum BuiltIn {
     /// `transcribe` streams (Native model inference N4d). Nameable so a
     /// helper agent can take one; only `transcribe` constructs one.
     Segment,
+    /// `TextChunk`, the compiler-known record `text.chunks(size)` returns
+    /// (embeddings E4b). Nameable so a helper agent can take one; only
+    /// `chunks` constructs one.
+    TextChunk,
     /// B01 — `JsonError`, the compiler-known record `T.from_json`
     /// returns on failure. Nameable so a helper agent can take the error
     /// and a signature can return `Result<T, JsonError>`; only
@@ -301,6 +305,7 @@ impl SymbolTable {
         // B03 — see the `BuiltIn::RegexMatch` docstring.
         self.builtins.insert("RegexMatch".into(), BuiltIn::RegexMatch);
         self.builtins.insert("Segment".into(), BuiltIn::Segment);
+        self.builtins.insert("TextChunk".into(), BuiltIn::TextChunk);
         // B01 — see the `BuiltIn::JsonError` docstring.
         self.builtins.insert("JsonError".into(), BuiltIn::JsonError);
         self.builtins.insert("Caller".into(), BuiltIn::Caller);

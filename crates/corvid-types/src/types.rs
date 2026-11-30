@@ -346,6 +346,13 @@ pub enum Type {
     /// Only `transcribe` makes one.
     Segment,
 
+    /// Compiler-known `TextChunk` (embeddings E4b): one piece of a text
+    /// `text.chunks(size)` cut, a read-only record whose fields are listed
+    /// by [`crate::builtin_methods::text_chunk_fields`]: the piece's
+    /// `text`, and its `start` and `end` in the original, in characters.
+    /// Only `chunks` makes one.
+    TextChunk,
+
     /// What a call of a model with several outputs returns (Native model
     /// inference N6), written `detector.Outputs`: a read-only record with a
     /// field per output, named and typed as the file declares it. It
@@ -446,6 +453,7 @@ impl Type {
             "JsonError" => Type::JsonError,
             "RegexMatch" => Type::RegexMatch,
             "Segment" => Type::Segment,
+            "TextChunk" => Type::TextChunk,
             "Caller" => Type::actor(),
             _ => return None,
         })
@@ -523,6 +531,7 @@ impl Type {
             Type::JsonError => "JsonError".into(),
             Type::RegexMatch => "RegexMatch".into(),
             Type::Segment => "Segment".into(),
+            Type::TextChunk => "TextChunk".into(),
             Type::ModelOutputs(outputs) => outputs.type_name(),
             Type::Embedding(of) => format!("Embedding<{}>", of.model),
             Type::RouteParams(_) if *self == Type::actor() => "Caller".into(),

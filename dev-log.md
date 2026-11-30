@@ -1,5 +1,25 @@
 # Corvid dev log
 
+### `text.chunks(size)`, for filling your own retrieval table (embeddings E4b)
+
+A program can now cut a document into pieces itself: `for piece in document.chunks(800):` gives each `TextChunk` with its `text`, `start` and `end` in characters. It then fills its own table with `text_small.embed(piece.text)` and searches it with `nearest`, which the retrieval reference shows as a whole program. Until now only `rag_ingest` could cut text, inside its own index.
+
+**Decided:**
+- **A built-in method, not a library tool.** Every tool declares an effect and is traced; cutting text has no effect, and a built-in method is pure, so replay is deterministic. Considered: `rag_chunks(text, size)` as a tool, and `List<String>`, which loses each piece's place, which a cited answer needs.
+- **One chunker.** `rag::chunk_text` and `rag::chunk_overlap` are the runtime's, and `rag_ingest` now reads its overlap from the same function, so the two never cut text differently.
+- **`TextChunk` is a compiler-known record** like `Segment`: in the contract with its fields (one `builtin_record` now describes both), encoded as JSON, never decoded, its own reserved type id.
+- **A size below 1 traps by name,** as `split("")` does.
+- **Narrowed:** native code refuses `TextChunk` by name; filed to widen.
+
+**Found and filed:** a prompt whose result type has no JSON form to read from (`RegexMatch`, `TextChunk`) compiles and fails when its answer arrives. The checker should refuse it, reading `from_json`'s rule.
+
+**Proof:** `text_chunks.rs` covers the following.
+- The chunks match the runtime chunker's texts and offsets, and each chunk's text is the original between its offsets.
+- A size of 0 traps by name, and an empty text has no chunks.
+- The JSON form, and the `from_json` refusal.
+- The contract's `TextChunk` and the native refusal.
+- The whole pattern against SQLite: chunks inserted, embedded and searched.
+
 ### A search by meaning is never answered by word matching (embeddings E4a)
 
 `rag_search` with no `[rag]` embedder used to fall back to keyword search: a program that asked for meaning got word matches, with nothing to say so. That broke the narrowing law (refuse, never degrade). It now returns `Err`: "`rag_search` searches by meaning, and no embedder is configured: set `[rag] embedder` in corvid.toml, or call `rag_search_keywords` to match words instead".

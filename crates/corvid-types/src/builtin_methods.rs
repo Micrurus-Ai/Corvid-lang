@@ -364,6 +364,11 @@ pub enum BuiltinMethodKind {
     StringFindRegex,
     /// `String.find_all_regex(pattern: String) -> List<RegexMatch>`.
     StringFindAllRegex,
+    /// `String.chunks(size: Int) -> List<TextChunk>` (embeddings E4b): the
+    /// text cut into pieces of at most `size` characters, ending at a
+    /// sentence or word where one is near and overlapping by a fifth of
+    /// `size`, as `rag_ingest` cuts it. Pure.
+    StringChunks,
     /// `String.replace_regex(pattern: String, replacement: String) ->
     /// String` with a literal replacement: a template whose `$1` and
     /// `${name}` references the checker validated.
@@ -859,6 +864,17 @@ pub fn segment_fields() -> [(&'static str, Type); 3] {
     ]
 }
 
+/// The fields of the compiler-known `TextChunk` record (embeddings E4b),
+/// in display order: the piece of text, and where it starts and ends in
+/// the original, in characters. The checker types `piece.start` from this
+/// list and the runtime builds `TextChunk` values from it.
+pub fn text_chunk_fields() -> [(&'static str, Type); 3] {
+    [("text", Type::String), ("start", Type::Int), ("end", Type::Int)]
+}
+
+/// The type id runtime `TextChunk` records carry, just below `Ranked`'s.
+pub const TEXT_CHUNK_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5 - 65_536 - 2);
+
 /// The type id runtime `Segment` records carry, reserved like
 /// [`JSON_ERROR_TYPE_ID`], just below the `Response` record band.
 pub const SEGMENT_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 4);
@@ -922,7 +938,7 @@ pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::
 /// compiler-known record takes the next free id below these and joins
 /// this list; the test beside it fails if two share an id, which would
 /// make the interpreter mistake one record for the other.
-pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 7] = [
+pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 8] = [
     ("JsonError", JSON_ERROR_TYPE_ID),
     ("RegexMatch", REGEX_MATCH_TYPE_ID),
     ("Response", RESPONSE_TYPE_ID),
@@ -930,6 +946,7 @@ pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 7] = [
     ("Segment", SEGMENT_TYPE_ID),
     ("model.Outputs", MODEL_OUTPUTS_TYPE_ID),
     ("Ranked", RANKED_TYPE_ID),
+    ("TextChunk", TEXT_CHUNK_TYPE_ID),
 ];
 
 /// The ids native code gives the record it holds a `Response<Body>`
@@ -1033,6 +1050,7 @@ pub const BUILTIN_METHOD_NAMES: &[&str] = &[
     "filename",
     "filter",
     "find_all_regex",
+    "chunks",
     "find_regex",
     "first",
     "floor",
@@ -1333,6 +1351,7 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
             vec![Type::String],
             Type::List(Box::new(Type::RegexMatch)),
         ),
+        (Type::String, "chunks") => sig(StringChunks, vec![Type::Int], Type::List(Box::new(Type::TextChunk))),
         (Type::String, "replace_regex") => sig(
             StringReplaceRegex,
             vec![Type::String, Type::String],

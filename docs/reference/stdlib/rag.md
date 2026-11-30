@@ -34,6 +34,58 @@ error, and a stored vector another model made is refused when read. See
 [tables](../tables.md#search-by-meaning). `std/rag`'s index and the
 `[rag]` setting will be retired in its favor, with a migration note.
 
+## Your own retrieval table
+
+`text.chunks(size)` cuts a text into the same pieces `rag_ingest` makes,
+each a `TextChunk` with its `text` and its `start` and `end` in the
+original, in characters. Fill a typed table with them and search it with
+`nearest`:
+
+```corvid
+effect embedding_call:
+    cost: $0.00002
+
+model text_small:
+    provider: openai
+    name: "text-embedding-3-small"
+    embeds: 1536
+    effects: embedding_call
+
+database notes:
+    engine: sqlite
+    location: "notes.sqlite"
+
+table Chunk:
+    key id: String
+    source: String
+    text: String
+    start: Int
+    meaning: Embedding<text_small>
+
+agent remember(source: String, document: String) -> Int:
+    added = 0
+    for piece in document.chunks(800):
+        id = source + "#" + piece.start.to_string()
+        added = added + match Chunk.insert(Chunk(id, source, piece.text, piece.start, text_small.embed(piece.text))):
+            Ok(_) -> 1
+            Err(_) -> 0
+    return added
+
+agent closest(question: String) -> List<Ranked<Chunk>>:
+    return Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(5)
+```
+
+- A chunk is at most `size` characters. It ends at a sentence or word
+  boundary where one is near, and overlaps the next by a fifth of `size`,
+  so a sentence cut at a boundary is still found whole.
+- `chunks` is a pure built-in method: no effect, and a replay gives the
+  same chunks. A size below 1 stops the program with a message, as
+  `split("")` does.
+- `start` keeps each chunk's place, so an answer can cite the passage it
+  came from.
+- Native builds refuse `TextChunk` by name for now; `corvid run` runs
+  such a program on the interpreter.
+
 ## Updating a document
 
 Use the same `doc_id` when a source changes. For example, `rag_ingest("index.sqlite", "guide", "guide.txt", text, 800)` replaces all passages and embeddings for the guide. If embedding or writing fails, the call returns `Err(message)` and the previous version remains searchable. Passing empty text clears that document's passages and returns `Ok(0)`.

@@ -194,6 +194,9 @@ fn schema_for_inner(
         // matched; a model has no such text to point into, so it is
         // not a prompt return type. Permissive, like `DbHandle`.
         Type::RegexMatch => json!({}),
+        // A chunk's offsets point into a text the program cut; a model has
+        // no such text, so it is not a prompt result either.
+        Type::TextChunk => json!({}),
         // A transcript's segment: its fields from the one list the checker
         // types them by, `start` and `end` as their duration text.
         Type::Segment => schema::record(

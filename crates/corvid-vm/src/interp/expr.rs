@@ -1132,6 +1132,7 @@ fn eval_string_method(
                 .collect();
             Ok(Value::List(crate::value::ListValue::new(pieces)))
         }
+        StringChunks => super::text_methods::chunks(&s, &args[0], span),
         StringReplace => {
             let from = want_string(&args[0], span)?;
             let to = want_string(&args[1], span)?;

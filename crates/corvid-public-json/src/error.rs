@@ -86,6 +86,24 @@ pub fn segment_decl() -> corvid_ir::IrType {
     }
 }
 
+/// The record declaration of the compiler-known `TextChunk` (embeddings
+/// E4b): the reserved [`corvid_types::TEXT_CHUNK_TYPE_ID`] and the fields
+/// [`corvid_types::text_chunk_fields`] lists, so a chunk crosses JSON as
+/// `{"end", "start", "text"}`.
+pub fn text_chunk_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::TEXT_CHUNK_TYPE_ID,
+        name: "TextChunk".into(),
+        fields: corvid_types::text_chunk_fields()
+            .into_iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
 /// The record declaration of a `Ranked<item>` (embeddings E2): the
 /// reserved [`corvid_types::RANKED_TYPE_ID`] and the fields
 /// [`corvid_types::Type::ranked_fields`] lists, so a search result crosses

@@ -156,6 +156,11 @@ pub fn emit_type_description(
         Type::Segment => TypeDescription::Struct {
             name: "Segment".to_string(),
         },
+        // A text's chunk, named by its compiler-known name; the contract
+        // describes its fields.
+        Type::TextChunk => TypeDescription::Struct {
+            name: "TextChunk".to_string(),
+        },
         // A model's outputs, by the name a program writes, `detector.Outputs`;
         // the contract declares its fields.
         Type::ModelOutputs(outputs) => TypeDescription::Struct {

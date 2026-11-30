@@ -467,7 +467,7 @@ impl Runtime {
                 let chunks = match crate::rag::chunk_document(
                     &document,
                     chunk_chars as usize,
-                    (chunk_chars as usize) / 5,
+                    crate::rag::chunk_overlap(chunk_chars as usize),
                 ) {
                     Ok(c) => c,
                     Err(e) => return Ok(rag_err(e.to_string())),

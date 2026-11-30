@@ -30,6 +30,7 @@ For worked examples, see [Function usage notes and examples](function-usage.md),
 - `String.contains_regex(pattern: String) -> Bool`
 - `String.find_regex(pattern: String) -> Option<RegexMatch>`
 - `String.find_all_regex(pattern: String) -> List<RegexMatch>`
+- `String.chunks(size: Int) -> List<TextChunk>`
 - `String.replace_regex(pattern: String, replacement: String) -> String`
 - `String.split_regex(pattern: String) -> List<String>`
 - `String.parse_decimal() -> Result<Decimal, String>`

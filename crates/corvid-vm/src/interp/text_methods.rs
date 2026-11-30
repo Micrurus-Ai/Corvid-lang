@@ -105,6 +105,50 @@ fn regex_match_value(found: corvid_text::regex::RegexMatch) -> Value {
     Value::Struct(StructValue::new(corvid_types::REGEX_MATCH_TYPE_ID, "RegexMatch", fields))
 }
 
+/// `text.chunks(size)` (embeddings E4b): the text cut as `rag_ingest`
+/// cuts a document, through the runtime's one chunker, each piece a
+/// compiler-known `TextChunk` with the fields
+/// `corvid_types::text_chunk_fields` declares, in that order. A size below
+/// 1 traps by name, as `split("")` does.
+pub(super) fn chunks(text: &str, size: &Value, span: Span) -> Result<Value, InterpError> {
+    let size = match size {
+        Value::Int(n) if *n >= 1 => *n,
+        Value::Int(n) => {
+            return Err(InterpError::new(
+                InterpErrorKind::TypeMismatch {
+                    expected: "a chunk size of at least 1 character for `chunks`".into(),
+                    got: format!("{n}"),
+                },
+                span,
+            ))
+        }
+        other => {
+            return Err(InterpError::new(
+                InterpErrorKind::TypeMismatch { expected: "Int".into(), got: other.type_name() },
+                span,
+            ))
+        }
+    };
+    let size = usize::try_from(size).unwrap_or(usize::MAX);
+    let pieces = corvid_runtime::rag::chunk_text(text, size)
+        .map_err(|e| InterpError::new(InterpErrorKind::Other(e.to_string()), span))?;
+    let to_int = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+    let items = pieces.into_iter().map(|piece| {
+        let mut text = Some(piece.text);
+        let fields = corvid_types::text_chunk_fields().map(|(name, _)| {
+            let value = match name {
+                "text" => string(text.take().unwrap_or_default()),
+                "start" => to_int(piece.start_char),
+                "end" => to_int(piece.end_char),
+                other => unreachable!("TextChunk field `{other}` has no runtime value"),
+            };
+            (name.to_string(), value)
+        });
+        Value::Struct(StructValue::new(corvid_types::TEXT_CHUNK_TYPE_ID, "TextChunk", fields))
+    });
+    Ok(Value::List(ListValue::new(items)))
+}
+
 fn not_a_text_method(kind: BuiltinMethodKind, span: Span) -> InterpError {
     InterpError::new(
         InterpErrorKind::Other(format!("`{kind:?}` is not a text method")),

@@ -1,6 +1,21 @@
 use super::{encode_hex, RagChunk, RagChunkingConfig, RagDocument};
 use crate::errors::RuntimeError;
 use sha2::{Digest, Sha256};
+/// How much of a chunk overlaps the next one: a fifth of its size, so a
+/// sentence cut at one chunk's end is found whole in the next.
+/// `rag_ingest` and `text.chunks(size)` both cut text with it.
+pub fn chunk_overlap(max_chars: usize) -> usize {
+    max_chars / 5
+}
+
+/// `text` cut into chunks of at most `max_chars` characters, with
+/// [`chunk_overlap`], as `rag_ingest` cuts a document. Each chunk keeps
+/// its character offsets in `text`.
+pub fn chunk_text(text: &str, max_chars: usize) -> Result<Vec<RagChunk>, RuntimeError> {
+    let document = RagDocument { id: String::new(), source: String::new(), media_type: "text/plain".to_string(), text: text.to_string() };
+    chunk_document(&document, max_chars, chunk_overlap(max_chars))
+}
+
 pub fn chunk_document(
     document: &RagDocument,
     max_chars: usize,

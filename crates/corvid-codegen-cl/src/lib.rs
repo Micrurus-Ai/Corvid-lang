@@ -44,6 +44,10 @@ pub use time_methods::is_native_time_method;
 
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_local_compound, native_record_assignment};
+/// Why native code refuses a `TextChunk` (embeddings E4b): `chunks`
+/// runs on the interpreter for now, and `corvid run` picks it.
+pub const NATIVE_TEXT_CHUNK_REQUIREMENTS: &str = "`TextChunk` - `text.chunks(size)` runs on the interpreter until native code gains it (embeddings E4b); `corvid run` picks the interpreter for it.";
+
 pub use lowering::{native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod json_error_record;

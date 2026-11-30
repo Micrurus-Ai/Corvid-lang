@@ -234,6 +234,14 @@ impl<'a> Checker<'a> {
             )),
             // A transcript's segment crosses JSON with `start` and `end` as
             // their exact duration text; its words stay `Tainted`.
+            // A chunk crosses JSON as its text and character offsets.
+            Type::TextChunk => match direction {
+                Direction::Encode => Ok(false),
+                Direction::Decode => Err(NoForm::new(
+                    "a `TextChunk` is produced by `text.chunks(size)`, not read from JSON",
+                    "decode the fields into a record you declare",
+                )),
+            },
             Type::Segment => match direction {
                 Direction::Encode => Ok(true),
                 Direction::Decode => Err(NoForm::new(

@@ -158,7 +158,9 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
     - [ ] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index (waits on frontend review).
     - [ ] E4. `std/rag.cor` on tables; `[rag] embedder` retired.
       - [x] E4a. No silent fallback: `rag_search` refuses without an embedder; `rag_search_keywords` asks for word matching by name. Done 2026-11-30.
-      - [ ] E4b. A text chunker in `std/rag` (the same windows `rag_ingest` makes) and the documented pattern: a typed table with an `Embedding<m>` column, filled with `embed`, searched with `nearest`.
+      - [x] E4b. `text.chunks(size) -> List<TextChunk>`, a pure built-in method cutting the same windows `rag_ingest` makes through the runtime's one chunker (`rag::chunk_text`), and the documented pattern of a typed table filled from chunks and searched with `nearest`. Done 2026-11-30.
+      - [ ] Native code refuses `TextChunk` by name, so a program that cuts text runs on the interpreter. Stronger: the native runtime exports the chunker, as it does the regex methods, and `TextChunk` gets a native record like `RegexMatch`'s. Filed 2026-11-30 by E4b.
+      - [ ] A prompt whose result type has no JSON form to read from (`RegexMatch`, `TextChunk`, a `Segment`) compiles, and its answer then fails to decode at run time. Stronger: the checker refuses such a prompt result by name, reading the same JSON-form rule `from_json` uses. Found 2026-11-30 by E4b.
       - [ ] E4c. Retire `rag_ingest`, `rag_search` and the `[rag]` setting in favor of typed tables, with a migration note.
     - [ ] E5. Local sentence-embedding models through `import model`.
     - [ ] E6. Docs, tour, invention entry.

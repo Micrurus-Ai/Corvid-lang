@@ -670,6 +670,7 @@ pub fn emit_application_contract(
             _ => None,
         })
         .chain(builtin_segment(checked))
+        .chain(builtin_text_chunk(checked))
         .chain(model_outputs(checked))
         .collect();
     let connector_wire = connector_wire(file, &names);
@@ -1147,11 +1148,24 @@ fn mandatory_auth_safeguards() -> Vec<String> {
 /// own type named `Segment` resolves to that type instead, so it is not
 /// counted.
 fn builtin_segment(checked: &Checked) -> Option<ContractType> {
-    let used = checked.type_refs.values().any(|ty| ty.mentions(&|ty| matches!(ty, corvid_types::Type::Segment)));
+    builtin_record(checked, "Segment", corvid_types::Type::Segment, &corvid_types::segment_fields())
+}
+
+/// The compiler-known `TextChunk` (embeddings E4b), when the program uses
+/// it, described from the field list the checker types it by.
+fn builtin_text_chunk(checked: &Checked) -> Option<ContractType> {
+    builtin_record(checked, "TextChunk", corvid_types::Type::TextChunk, &corvid_types::text_chunk_fields())
+}
+
+/// A compiler-known record the program uses, as a contract type with the
+/// fields the checker types it by.
+fn builtin_record(checked: &Checked, name: &str, ty: corvid_types::Type, fields: &[(&str, corvid_types::Type)]) -> Option<ContractType> {
+    let used = checked.type_refs.values().any(|found| found.mentions(&|inner| *inner == ty));
     used.then(|| ContractType {
-        name: "Segment".to_string(),
-        fields: corvid_types::segment_fields()
-            .into_iter()
+        name: name.to_string(),
+        fields: fields
+            .iter()
+            .cloned()
             .map(|(name, ty)| ContractField {
                 json_key: None,
                 name: name.to_string(),
