@@ -221,12 +221,13 @@ pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
     }
 
     if let Some(schema) = &req.output_schema {
+        let sent = super::openai_strict::for_openai(&super::object_root::object_rooted(schema));
         body["response_format"] = json!({
             "type": "json_schema",
             "json_schema": {
                 "name": format!("respond_with_{}", req.prompt),
-                "strict": true,
-                "schema": super::object_root::object_rooted(schema),
+                "strict": sent.strict,
+                "schema": sent.schema,
             }
         });
     }

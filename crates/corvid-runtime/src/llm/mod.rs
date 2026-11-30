@@ -81,6 +81,7 @@ pub struct LlmMessage {
 
 mod image;
 mod object_root;
+mod openai_strict;
 pub use image::PromptImage;
 
 /// Request handed to an adapter.

@@ -9,9 +9,12 @@
 //! Model spec convention: any `gemini-*` model name in `CORVID_MODEL`
 //! routes here. Examples: `gemini-2.0-flash`, `gemini-1.5-pro`.
 //!
-//! Structured output: Gemini supports `responseMimeType: "application/json"`
-//! plus an optional `responseSchema` field. Corvid sets both when
-//! the caller provides an `output_schema`.
+//! Structured output: Corvid sends `responseMimeType: "application/json"`
+//! and the reply schema as `responseJsonSchema`, the field that takes JSON
+//! Schema. `responseSchema` takes Gemini's own OpenAPI-style subset, which
+//! has no `additionalProperties`, type lists or `const`, all of which
+//! Corvid's schemas use. Not yet checked against the live API (a billed
+//! key); the roadmap's live check covers it.
 //!
 //! Out of scope: streaming (`:streamGenerateContent`), function-calling,
 //! grounding, system instructions beyond what's pre-pended to the user
@@ -190,7 +193,7 @@ impl LlmAdapter for GeminiAdapter {
             if let Some(schema) = &req.output_schema {
                 body["generationConfig"] = json!({
                     "responseMimeType": "application/json",
-                    "responseSchema": schema,
+                    "responseJsonSchema": schema,
                 });
             }
             // Sampling (46a): merge into generationConfig without

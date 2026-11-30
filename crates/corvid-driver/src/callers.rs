@@ -116,7 +116,7 @@ pub fn callers_of(source: &str, source_path: &Path, name: &str) -> Result<Vec<Ca
         _ => None,
     }) {
         let view = &views[declaring];
-        let (line, column) = line_column(view.source, exposed.start);
+        let (line, column) = corvid_ast::line_column(view.source, exposed.start);
         found.push(Caller {
             use_kind: UseKind::AssistantExposure,
             holder: format!("action {name}"),
@@ -264,7 +264,7 @@ fn collect_uses(view: &ModuleView<'_>, name: &str, target: Option<DefId>, aliase
         }
         for start in mentions {
             let use_kind = classified.iter().find(|(at, _)| *at == start).map(|(_, kind)| *kind).unwrap_or(UseKind::Reference);
-            let (line, column) = line_column(view.source, start);
+            let (line, column) = corvid_ast::line_column(view.source, start);
             found.push(Caller { use_kind, holder: holder.clone(), file: view.path.clone(), line, column });
         }
     }
@@ -277,10 +277,3 @@ fn expr_start(expr: &Expr) -> usize {
     }
 }
 
-/// 1-based line and column (in characters) of a byte offset.
-fn line_column(source: &str, offset: usize) -> (usize, usize) {
-    let before = &source[..offset.min(source.len())];
-    let line = before.matches('\n').count() + 1;
-    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
-    (line, column)
-}

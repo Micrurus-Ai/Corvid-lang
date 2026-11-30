@@ -1,0 +1,48 @@
+//! Integration tests for `GeminiAdapter` against a wiremock server: the
+//! request shape for a typed answer and the JSON read back.
+
+use corvid_runtime::{GeminiAdapter, LlmAdapter, LlmRequest};
+use serde_json::json;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// A typed prompt sends its schema as `responseJsonSchema`, the field that
+/// takes JSON Schema, since Corvid's schemas use `additionalProperties`,
+/// type lists and `const`, which `responseSchema` does not have; the answer
+/// is the JSON text the model wrote.
+#[tokio::test]
+async fn a_typed_answer_sends_its_json_schema_and_reads_the_json_back() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1beta/models/gemini-2.5-flash:generateContent"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "candidates": [{"content": {"parts": [{"text": "{\"stars\": 4, \"note\": null}"}], "role": "model"}}],
+            "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 7, "totalTokenCount": 12}
+        })))
+        .mount(&server)
+        .await;
+    let adapter = GeminiAdapter::new("test-key").with_base_url(server.uri());
+    let schema = json!({
+        "type": "object",
+        "properties": {"stars": {"type": "integer"}, "note": {"type": ["string", "null"]}},
+        "required": ["stars"],
+        "additionalProperties": false
+    });
+    let req = LlmRequest {
+        prompt: "judge".into(),
+        model: "gemini-2.5-flash".into(),
+        rendered: "Judge it.".into(),
+        args: vec![],
+        sampling: Default::default(),
+        messages: Vec::new(),
+        output_schema: Some(schema.clone()),
+    };
+    let resp = adapter.call(&req.as_ref()).await.expect("adapter call");
+    assert_eq!(resp.value, json!({"stars": 4, "note": null}));
+    let received = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+    let config = &body["generationConfig"];
+    assert_eq!(config["responseMimeType"], "application/json");
+    assert_eq!(config["responseJsonSchema"], schema);
+    assert!(config.get("responseSchema").is_none(), "{config}");
+}
