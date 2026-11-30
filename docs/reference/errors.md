@@ -227,6 +227,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0722` | `TypeErrorKind::RouteMethodAnsweredByServer` | A route declared with `HEAD` or `OPTIONS`, which the server answers itself (B05: the methods exist for connector operations). |
 | `E0723` | `TypeErrorKind::TracesPolicyInvalid` | A served program's `traces:` declaration (lineage L3) is missing, declared twice, or asks for recording not built yet. |
 | `E0725` | `TypeErrorKind::RouteQueryFieldType` | A route's `query` record with a field the server cannot read from a query string; `field` is empty when the query type is not a record at all. |
+| `E0729` | `TypeErrorKind::InvalidStreamView` | A browser renderer cannot consume the declared route in this view. |
 
 ## E08xx: Connectors
 
