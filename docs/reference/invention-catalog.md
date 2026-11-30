@@ -306,7 +306,7 @@ Spec: [local models](./local-models.md)
 Tour: `corvid tour --topic local-models`
 Roadmap: Native model inference in [backend-ai-roadmap.md](../backend-ai-roadmap.md)
 Proof: [driver tests](../../crates/corvid-driver/tests/model_imports.rs) + [tokenizer driver tests](../../crates/corvid-driver/tests/tokenizer_imports.rs) + [runtime tests](../../crates/corvid-runtime/tests/model_calls.rs) + [tokenizer runtime tests](../../crates/corvid-runtime/tests/tokenizer_calls.rs) + [language model driver tests](../../crates/corvid-driver/tests/language_model_imports.rs) + [GGUF tests](../../crates/corvid-models/tests/gguf_generation.rs) + [model tests](../../crates/corvid-models/tests/onnx_models.rs)
-Non-scope: GGUF language models imported by imported modules, native and WebAssembly calls, and model outputs whose names are not Corvid names are refused by name for now; no model is bundled or downloaded.
+Non-scope: Two files giving a language model one name, native and WebAssembly calls, and model outputs whose names are not Corvid names are refused by name for now; no model is bundled or downloaded.
 
 #### Malformed Output Cannot Happen
 

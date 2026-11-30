@@ -195,7 +195,7 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 ## Not yet, refused by name
 
 - A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
-- A GGUF language model imported by an imported module (`E0339`): prompts route to it by name across the program, so import it in the file that is checked or run. Tensor models, tokenizers and speech models may be imported by any module, each relative to its own file.
+- Two files importing a language model under the same name (`E0339`): a prompt routes to a language model by its name, one name across the program, so give each its own name. Planned: each module's routes resolve to its own models.
 - Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
 
 [Proposal](../proposals/native-model-inference.md).

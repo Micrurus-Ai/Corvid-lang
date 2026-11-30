@@ -1158,6 +1158,7 @@ impl<'a> Lowerer<'a> {
         IrPrompt {
             id: self.remap_def_id(id),
             name: p.name.name.clone(),
+            declared_in: self.current_module.map(|module| module.path.clone()),
             params: lowered_params,
             return_ty: self.type_ref_to_type(&p.return_ty),
             template: p.template.clone(),

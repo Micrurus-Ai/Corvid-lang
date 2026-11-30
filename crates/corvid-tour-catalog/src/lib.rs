@@ -1170,7 +1170,7 @@ agent board_controls(card: Int) -> String:
         spec: "docs/reference/local-models.md",
         roadmap: "docs/backend-ai-roadmap.md",
         test: "crates/corvid-driver/tests/model_imports.rs",
-        non_scope: "GGUF language models imported by imported modules, native and WebAssembly calls, and model outputs whose names are not Corvid names are refused by name for now; no model is bundled or downloaded.",
+        non_scope: "Two files giving a language model one name, native and WebAssembly calls, and model outputs whose names are not Corvid names are refused by name for now; no model is bundled or downloaded.",
         source: r#"agent features() -> List<Int>:
     grid = Tensor.float32([0.5, 1.5, 2.5, 3.5], [2, 2])
     return grid.shape()

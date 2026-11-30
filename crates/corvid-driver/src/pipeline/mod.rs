@@ -96,7 +96,7 @@ pub(crate) fn typecheck_with_sources(
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
         let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
         let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(&modules, config, open_source);
+            typecheck_imported_modules(&modules, source_path, &models, config, open_source);
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
             result: DriverTypecheck {
@@ -153,7 +153,21 @@ pub(crate) fn lower_driver_file(
             import.model = models.and_then(|models| models.get(alias)).cloned();
         }
     }
-    let diagnostics = local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models);
+    let mut diagnostics = local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models, None);
+    // A module's prompts are checked against the module's own models, and
+    // their errors shown in the module's file.
+    if let Some(modules) = &typechecked.modules {
+        for module in modules.all_modules.values() {
+            let (Some(checked), Some(models)) = (typechecked.module_checked.get(&module.path), typechecked.module_models.get(&module.path)) else {
+                continue;
+            };
+            diagnostics.extend(
+                local_prompts::local_prompt_diagnostics(&ir, &checked.local_prompts, models, Some(&module.path))
+                    .into_iter()
+                    .map(|diagnostic| Diagnostic { origin: Some((module.path.clone(), module.source.clone())), ..diagnostic }),
+            );
+        }
+    }
     if diagnostics.is_empty() {
         Ok(ir)
     } else {
@@ -163,6 +177,8 @@ pub(crate) fn lower_driver_file(
 
 fn typecheck_imported_modules(
     modules: &ModuleResolution,
+    root_path: &Path,
+    root_models: &ModelTable,
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> (HashMap<PathBuf, Checked>, HashMap<PathBuf, contract_types::Imports>, HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
@@ -172,6 +188,13 @@ fn typecheck_imported_modules(
     let mut diagnostics = Vec::new();
     let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
     loaded.sort_by(|a, b| a.path.cmp(&b.path));
+    // Each language model's name and the file that imports it.
+    let mut language_models: HashMap<String, PathBuf> = root_models
+        .models
+        .iter()
+        .filter(|(_, model)| matches!(model, corvid_types::LoadedModel::Language(_)))
+        .map(|(alias, _)| (alias.clone(), root_path.to_path_buf()))
+        .collect();
 
     for module in loaded {
         diagnostics.extend(module.resolved.errors.iter().cloned().map(|err| Diagnostic {
@@ -189,23 +212,27 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..diagnostic
         }));
-        // Narrowed by refusing: a language model is routed to by name across
-        // the whole program, so one imported by a module is refused until
-        // routes name their module too.
+        // A prompt routes to a language model by its name, which is one name
+        // across the whole program, so two imports may not give a language
+        // model the same name; each module's own model is otherwise its own.
         for decl in &module.file.decls {
             if let Decl::Import(import) = decl {
-                let alias = import.alias.as_ref().map(|a| a.name.as_str()).unwrap_or_default();
-                if matches!(module_models.get(alias), Some(corvid_types::LoadedModel::Language(_))) {
-                    diagnostics.push(Diagnostic {
+                let Some(alias) = import.alias.as_ref().map(|a| a.name.as_str()) else { continue };
+                if !matches!(module_models.get(alias), Some(corvid_types::LoadedModel::Language(_))) {
+                    continue;
+                }
+                match language_models.insert(alias.to_string(), module.path.clone()) {
+                    Some(first) if first != module.path => diagnostics.push(Diagnostic {
                         origin: Some((module.path.clone(), module.source.clone())),
                         span: import.span,
                         message: format!(
-                            "the language model `{}` is imported by an imported module; prompts route to a language model by name across the program, so for now it is imported by the program's own file",
-                            import.module
+                            "the language model name `{alias}` is also imported by `{}`; a prompt routes to a language model by its name, which is one name across the program",
+                            first.display()
                         ),
-                        hint: Some("import the language model in the file you check or run; tensor models, tokenizers and speech models may be imported by any module".to_string()),
+                        hint: Some(format!("import one of them under another name, such as `as {alias}_{}`", module.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("module"))),
                         code: "E0339",
-                    });
+                    }),
+                    _ => {}
                 }
             }
         }
