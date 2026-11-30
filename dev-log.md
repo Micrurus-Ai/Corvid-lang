@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### Each commit listener is named for its schema
+
+Desktop reported an intermittent table test failure under a loaded workspace gate. Running the Postgres table tests ten ways at once did not reproduce it, but it found a real cross-test fault. The shared-commits test cut listeners by `application_name = 'corvid commit listener'`, which matched every Corvid listener on the server. A second run disconnected the first, and each counted the other's listeners, so eight of ten parallel runs failed. Each listener now names its schema, `corvid commit listener <schema>`, set as a parameter since a schema name may hold a quote. An operator reading `pg_stat_activity` can tell which application each listener serves and cut one without touching the rest; the test cuts only its own. Receiving was already scoped by schema, so applications never saw each other's commits.
+
+**Proof:** ten parallel runs of `tables_shared_commits` and `tables_e2e` now all pass. The reported `a_missing_table_names_the_migration_commands` did not fail in any of the stress runs; its assertion prints the engine and message, so a recurrence will say why.
+
 ### A live view of a table with embeddings
 
 A `live` view of a table with an embedding column was refused, because a live row goes to the browser and a vector never does. The live feed encodes rows with the public JSON encoder every route uses, which already leaves embedding fields out, as the application contract describes the row. So the refusal only stopped a correct program, and it is removed. A live `nearest` stays refused by name: a live ranking that re-scores changed rows needs its own design with frontend review.

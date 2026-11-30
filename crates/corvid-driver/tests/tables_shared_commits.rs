@@ -82,7 +82,7 @@ async fn a_commit_in_one_process_reaches_the_others() {
         return;
     }
     let database = TestDatabase::every_engine().await.pop().expect("a Postgres database");
-    let TestDatabase::Postgres { env, .. } = &database else { panic!("the last engine is Postgres") };
+    let TestDatabase::Postgres { env, schema, .. } = &database else { panic!("the last engine is Postgres") };
     let location = DatabaseLocation::Env(env.clone());
     let source = program(&database.settings());
     database.create_tables(&source).await;
@@ -130,11 +130,11 @@ async fn a_commit_in_one_process_reaches_the_others() {
     let cut = admin
         .query(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
-            &[&corvid_runtime::tables::LISTENER_NAME],
+            &[&corvid_runtime::tables::listener_name(schema)],
         )
         .await
         .expect("cut the listeners");
-    assert_eq!(cut.len(), 2, "this test's two listeners, and no others");
+    assert_eq!(cut.len(), 2, "this test's two listeners, named for its schema, and no others");
     assert_eq!(next(&mut read).await, Some(commit(&[])), "after reconnecting: any table may have changed");
     assert_eq!(next(&mut written).await, Some(commit(&[])), "the writer's listener too");
 

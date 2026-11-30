@@ -39,7 +39,7 @@ mod shared_commits;
 pub(crate) mod timing;
 mod transaction;
 pub(crate) use shared_commits::new_instance_id;
-pub use shared_commits::LISTENER_NAME;
+pub use shared_commits::{listener_name, LISTENER_NAME};
 pub use conflict::WriteConflict;
 pub use live::{apply_live_changes, live_changes, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
