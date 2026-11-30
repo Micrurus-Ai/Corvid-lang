@@ -275,7 +275,9 @@ fn extract_response(
             .get("eval_count")
             .and_then(|v| v.as_u64())
             .unwrap_or(0) as u32,
-        total_tokens: 0, // filled below
+        total_tokens: 0, // filled below,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
     };
     let usage = TokenUsage {
         total_tokens: usage.prompt_tokens + usage.completion_tokens,

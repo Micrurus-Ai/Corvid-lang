@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### Provider prompt-cache use is recorded (AI breadth B6a)
+
+The first step of provider prompt caching, built before the declaration because it was already happening unseen: OpenAI and Gemini 2.5 cache long prompts on their own. `TokenUsage` now holds the prompt tokens a provider read from and wrote to its prompt cache: OpenAI's `prompt_tokens_details.cached_tokens`, Anthropic's `cache_read_input_tokens` and `cache_creation_input_tokens`, Gemini's `cachedContentTokenCount`. The usage ledger and the trace's `llm.usage` event carry them. Anthropic counts cached tokens apart from `input_tokens`, so its `prompt_tokens` now holds all of them, as OpenAI's does.
+
+**Corrected on the way:** I first added usage to `llm_result` too, then found the `llm.usage` host event already records each call's tokens and cost; two records of one fact could drift, so the cache counts went where usage already lives.
+
+**Filed:** B6c, the cost estimate still prices cached prompt tokens as ordinary ones.
+
+**Proof:** cache-usage tests in the OpenAI, Anthropic and Gemini integration tests, and `call_llm_records_normalized_usage_by_provider`, which checks the ledger and the event.
+
 ### Native parallel arms, NP-3a: a group of compiled arms, run as the interpreter runs one
 
 `ffi_bridge::parallel_run::run_group` runs a `parallel:` block's or fan-out's arms from native code:

@@ -427,6 +427,8 @@ agent relay(ctx: String) -> Stream<String>:
                     prompt_tokens: 4,
                     completion_tokens: 25,
                     total_tokens: 29,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
                 },
             ),
         ))

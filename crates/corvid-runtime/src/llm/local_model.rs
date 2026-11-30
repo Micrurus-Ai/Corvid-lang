@@ -106,6 +106,8 @@ fn generate(
         prompt_tokens: count(generated.prompt_tokens),
         completion_tokens: count(generated.answer_tokens),
         total_tokens: count(generated.prompt_tokens.saturating_add(generated.answer_tokens)),
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
     };
     let mut response = LlmResponse::new(answer, usage);
     // The trace records what generated it: two engines or devices can

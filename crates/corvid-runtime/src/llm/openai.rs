@@ -295,10 +295,18 @@ pub(crate) fn extract_usage(parsed: &Value) -> TokenUsage {
         .and_then(|u| u.get("total_tokens"))
         .and_then(|v| v.as_u64())
         .unwrap_or((prompt_tokens + completion_tokens) as u64) as u32;
+    // OpenAI caches long prompts on its own and reports what it read.
+    let cache_read_tokens = usage
+        .and_then(|u| u.get("prompt_tokens_details"))
+        .and_then(|d| d.get("cached_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
     TokenUsage {
         prompt_tokens,
         completion_tokens,
         total_tokens,
+        cache_read_tokens,
+        cache_write_tokens: 0,
     }
 }
 

@@ -390,6 +390,8 @@ impl<'ir> Interpreter<'ir> {
                         completion_tokens: tokens as u32,
                         total_tokens: (super::super::effect_compose::estimate_tokens(rendered)
                             + tokens) as u32,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
                     },
                 );
                 return Ok(PromptCallResult {
@@ -505,6 +507,8 @@ impl<'ir> Interpreter<'ir> {
                         completion_tokens: tokens as u32,
                         total_tokens: (super::super::effect_compose::estimate_tokens(rendered)
                             + tokens) as u32,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
                     },
                 );
                 return Ok(PromptCallResult {

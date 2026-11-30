@@ -159,3 +159,30 @@ async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() 
     assert_eq!(sent["properties"]["value"], list);
     assert_eq!(sent["required"], json!(["value"]));
 }
+
+/// OpenAI caches long prompts on its own; the prompt tokens it read from
+/// that cache are kept beside the total.
+#[tokio::test]
+async fn cached_prompt_tokens_are_read_from_the_usage() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 2048, "completion_tokens": 3, "total_tokens": 2051, "prompt_tokens_details": {"cached_tokens": 1920}}
+        })))
+        .mount(&server)
+        .await;
+    let adapter = OpenAiAdapter::new("sk-test-openai").with_base_url(server.uri());
+    let req = LlmRequest {
+        prompt: "greet".into(),
+        model: "gpt-4o-mini".into(),
+        rendered: "Hi.".into(),
+        args: vec![],
+        sampling: Default::default(),
+        messages: Vec::new(),
+        output_schema: None,
+    };
+    let usage = adapter.call(&req.as_ref()).await.expect("adapter call").usage;
+    assert_eq!((usage.prompt_tokens, usage.cache_read_tokens, usage.cache_write_tokens), (2048, 1920, 0));
+}

@@ -231,3 +231,32 @@ async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() 
     assert_eq!(sent["type"], "object");
     assert_eq!(sent["properties"]["value"], list);
 }
+
+/// Anthropic counts cached prompt tokens apart from `input_tokens`; the
+/// prompt total holds all of them, as OpenAI's does, with the reads and
+/// writes kept beside it.
+#[tokio::test]
+async fn cache_reads_and_writes_are_read_from_the_usage() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "content": [{"type": "text", "text": "hi"}],
+            "usage": {"input_tokens": 12, "output_tokens": 3, "cache_read_input_tokens": 1500, "cache_creation_input_tokens": 200}
+        })))
+        .mount(&server)
+        .await;
+    let adapter = AnthropicAdapter::new("sk-test-anthropic").with_base_url(server.uri());
+    let req = LlmRequest {
+        prompt: "greet".into(),
+        model: "claude-haiku-4-5".into(),
+        rendered: "Hi.".into(),
+        args: vec![],
+        sampling: Default::default(),
+        messages: Vec::new(),
+        output_schema: None,
+    };
+    let usage = adapter.call(&req.as_ref()).await.expect("adapter call").usage;
+    assert_eq!((usage.prompt_tokens, usage.cache_read_tokens, usage.cache_write_tokens), (1712, 1500, 200));
+    assert_eq!(usage.total_tokens, 1715);
+}

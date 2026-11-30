@@ -46,3 +46,30 @@ async fn a_typed_answer_sends_its_json_schema_and_reads_the_json_back() {
     assert_eq!(config["responseJsonSchema"], schema);
     assert!(config.get("responseSchema").is_none(), "{config}");
 }
+
+/// Gemini caches implicitly; the prompt tokens it read from the cache are
+/// kept beside the total.
+#[tokio::test]
+async fn cached_content_tokens_are_read_from_the_usage() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1beta/models/gemini-2.5-flash:generateContent"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "candidates": [{"content": {"parts": [{"text": "hi"}], "role": "model"}}],
+            "usageMetadata": {"promptTokenCount": 3000, "candidatesTokenCount": 2, "totalTokenCount": 3002, "cachedContentTokenCount": 2048}
+        })))
+        .mount(&server)
+        .await;
+    let adapter = GeminiAdapter::new("test-key").with_base_url(server.uri());
+    let req = LlmRequest {
+        prompt: "greet".into(),
+        model: "gemini-2.5-flash".into(),
+        rendered: "Hi.".into(),
+        args: vec![],
+        sampling: Default::default(),
+        messages: Vec::new(),
+        output_schema: None,
+    };
+    let usage = adapter.call(&req.as_ref()).await.expect("adapter call").usage;
+    assert_eq!((usage.prompt_tokens, usage.cache_read_tokens), (3000, 2048));
+}

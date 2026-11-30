@@ -311,10 +311,17 @@ fn extract_usage(parsed: &Value) -> TokenUsage {
         .and_then(|v| v.as_u64())
         .unwrap_or((prompt_tokens + completion_tokens) as u64)
         as u32;
+    // Gemini 2.5 caches implicitly and reports what it read.
+    let cache_read_tokens = meta
+        .and_then(|m| m.get("cachedContentTokenCount"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
     TokenUsage {
         prompt_tokens,
         completion_tokens,
         total_tokens,
+        cache_read_tokens,
+        cache_write_tokens: 0,
     }
 }
 

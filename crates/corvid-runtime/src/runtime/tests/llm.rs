@@ -109,6 +109,8 @@ async fn call_llm_records_normalized_usage_by_provider() {
                 prompt_tokens: 10,
                 completion_tokens: 4,
                 total_tokens: 0,
+                cache_read_tokens: 6,
+                cache_write_tokens: 2,
             },
         )))
         .default_model("gpt")
@@ -140,6 +142,7 @@ async fn call_llm_records_normalized_usage_by_provider() {
     assert_eq!(records[0].provider.as_deref(), Some("openai"));
     assert_eq!(records[0].adapter.as_deref(), Some("gpt"));
     assert_eq!(records[0].total_tokens, 14);
+    assert_eq!((records[0].cache_read_tokens, records[0].cache_write_tokens), (6, 2));
     assert!((records[0].cost_usd - 0.18).abs() < 1e-12);
 
     let totals = r.llm_usage_totals_by_provider();
@@ -154,6 +157,8 @@ async fn call_llm_records_normalized_usage_by_provider() {
             if name == "llm.usage"
                 && payload["provider"] == "openai"
                 && payload["total_tokens"] == 14
+                && payload["cache_read_tokens"] == 6
+                && payload["cache_write_tokens"] == 2
                 && payload["currency"] == "USD"
     )));
 
@@ -184,7 +189,7 @@ async fn a_streamed_call_records_its_usage_when_the_stream_ends() {
         .llm(Arc::new(MockAdapter::new("gpt").reply_with_usage(
             "draft",
             json!("streamed text"),
-            crate::llm::TokenUsage { prompt_tokens: 12, completion_tokens: 30, total_tokens: 0 },
+            crate::llm::TokenUsage { prompt_tokens: 12, completion_tokens: 30, total_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 },
         )))
         .default_model("gpt")
         .model(RegisteredModel::new("gpt").provider("openai").cost_per_token_in(0.01).cost_per_token_out(0.02))
@@ -241,6 +246,8 @@ async fn observation_summary_aggregates_usage_and_provider_health() {
                 prompt_tokens: 8,
                 completion_tokens: 4,
                 total_tokens: 12,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
             },
         )))
         .model(

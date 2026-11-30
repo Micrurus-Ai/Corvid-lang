@@ -318,10 +318,18 @@ fn extract_usage(parsed: &Value) -> crate::llm::TokenUsage {
         .and_then(|u| u.get("output_tokens"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0) as u32;
+    let count = |key: &str| usage.and_then(|u| u.get(key)).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let cache_read_tokens = count("cache_read_input_tokens");
+    let cache_write_tokens = count("cache_creation_input_tokens");
+    // Anthropic counts cached prompt tokens apart from `input_tokens`;
+    // `prompt_tokens` holds every prompt token, as OpenAI's does.
+    let prompt_tokens = prompt_tokens + cache_read_tokens + cache_write_tokens;
     crate::llm::TokenUsage {
         prompt_tokens,
         completion_tokens,
         total_tokens: prompt_tokens + completion_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
     }
 }
 

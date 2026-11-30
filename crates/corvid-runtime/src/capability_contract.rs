@@ -214,6 +214,8 @@ mod tests {
                     prompt_tokens: 8,
                     completion_tokens: 2,
                     total_tokens: 10,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
                 },
             )))
             .model(

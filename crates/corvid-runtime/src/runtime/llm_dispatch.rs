@@ -1099,6 +1099,8 @@ impl Runtime {
             prompt_tokens: usage.prompt_tokens as u64,
             completion_tokens: usage.completion_tokens as u64,
             total_tokens,
+            cache_read_tokens: usage.cache_read_tokens as u64,
+            cache_write_tokens: usage.cache_write_tokens as u64,
             cost_usd,
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
@@ -1114,6 +1116,8 @@ impl Runtime {
                 "prompt_tokens": usage_record.prompt_tokens,
                 "completion_tokens": usage_record.completion_tokens,
                 "total_tokens": usage_record.total_tokens,
+                "cache_read_tokens": usage_record.cache_read_tokens,
+                "cache_write_tokens": usage_record.cache_write_tokens,
                 "cost_usd": usage_record.cost_usd,
                 "currency": "USD",
                 "unit": "token",

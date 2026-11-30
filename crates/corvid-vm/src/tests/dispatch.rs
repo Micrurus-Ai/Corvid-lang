@@ -37,6 +37,8 @@ impl corvid_runtime::LlmAdapter for CountingAdapter {
                     prompt_tokens: 3,
                     completion_tokens: 2,
                     total_tokens: 5,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
                 },
             ))
         })
@@ -1267,6 +1269,8 @@ agent run(q: String) -> String:
                 prompt_tokens: 1,
                 completion_tokens: 1,
                 total_tokens: 2,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
             },
         )))
         .llm(Arc::new(MockAdapter::new("expensive").reply_with_usage(
@@ -1276,6 +1280,8 @@ agent run(q: String) -> String:
                 prompt_tokens: 1,
                 completion_tokens: 1,
                 total_tokens: 2,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
             },
         )))
         .model(
@@ -1782,6 +1788,8 @@ agent run(q: String) -> String:
                 prompt_tokens: 1,
                 completion_tokens: 1,
                 total_tokens: 2,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
             },
         )))
         .llm(Arc::new(MockAdapter::new("b").reply_with_usage(
@@ -1791,6 +1799,8 @@ agent run(q: String) -> String:
                 prompt_tokens: 1,
                 completion_tokens: 1,
                 total_tokens: 2,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
             },
         )))
         .llm(Arc::new(MockAdapter::new("c").reply_with_usage(
@@ -1800,6 +1810,8 @@ agent run(q: String) -> String:
                 prompt_tokens: 1,
                 completion_tokens: 1,
                 total_tokens: 2,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
             },
         )))
         .model(
@@ -2058,6 +2070,8 @@ agent run(q: String) -> Verdict:
                         prompt_tokens: 1,
                         completion_tokens: 1,
                         total_tokens: 2,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
                     },
                 )
                 .reply_with_usage(
@@ -2067,6 +2081,8 @@ agent run(q: String) -> Verdict:
                         prompt_tokens: 1,
                         completion_tokens: 1,
                         total_tokens: 2,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
                     },
                 )
                 .reply_with_usage(
@@ -2076,6 +2092,8 @@ agent run(q: String) -> Verdict:
                         prompt_tokens: 1,
                         completion_tokens: 1,
                         total_tokens: 2,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
                     },
                 ),
         ))

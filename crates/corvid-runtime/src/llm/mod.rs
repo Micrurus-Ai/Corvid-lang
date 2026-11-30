@@ -254,6 +254,12 @@ pub struct TokenUsage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
     pub total_tokens: u32,
+    /// Prompt tokens the provider read from its prompt cache.
+    #[serde(default)]
+    pub cache_read_tokens: u32,
+    /// Prompt tokens the provider wrote to its prompt cache.
+    #[serde(default)]
+    pub cache_write_tokens: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -13,6 +13,10 @@ pub struct LlmUsageRecord {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
+    /// Prompt tokens the provider read from, and wrote to, its prompt
+    /// cache, as it reports them.
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
     pub cost_usd: f64,
     pub local: bool,
 }
@@ -90,6 +94,8 @@ mod tests {
             prompt_tokens: 10,
             completion_tokens: 5,
             total_tokens: 15,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
             cost_usd: 0.25,
             local: false,
         });
@@ -103,6 +109,8 @@ mod tests {
             prompt_tokens: 3,
             completion_tokens: 4,
             total_tokens: 7,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
             cost_usd: 0.0,
             local: true,
         });
@@ -122,6 +130,8 @@ mod tests {
                 prompt_tokens: 4,
                 completion_tokens: 6,
                 total_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
             }),
             10
         );
