@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A declared model now reaches its provider: write `provider: openai` and `name: "gpt-4o-mini"` in the `model` block, and `route: _ -> fast` calls OpenAI as `gpt-4o-mini`. Without the provider's key, the error names the key to set.
+
 Add `with provider_cache` to a prompt with long fixed instructions, and the provider keeps them in its prompt cache: cheaper and faster on later calls. The cached part is the `system:` messages, or the template's text before its first placeholder. Every call records the cache reads and writes in its usage. See [provider prompt caching](docs/book/11-prompts.md#provider-prompt-caching).
 
 `corvid contract ts-client` now writes tensors: a `Tensor<Float32, [batch, 8]>` field is `{ element: "Float32"; shape: [number, 8]; data: number[] }`, so TypeScript checks the fixed width, and `Int64` data is exact text. A model's outputs record is `detector.Outputs` in TypeScript too. The Swift and Python SDKs write tensors too, as `CorvidTensor<CorvidFloat32>` and a `Tensor` dataclass; the Kotlin SDK still refuses them by name.

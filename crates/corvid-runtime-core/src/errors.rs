@@ -248,7 +248,11 @@ impl fmt::Display for RuntimeError {
             Self::TimedOut { milliseconds } => write!(f, "timed out after {milliseconds}ms"),
             Self::UnknownPrompt(name) => write!(f, "no prompt named `{name}`"),
             Self::NoAdapter(model) => {
-                write!(f, "no LLM adapter registered for model `{model}`")
+                write!(
+                    f,
+                    "no LLM adapter registered for model `{model}`; a declared model reaches a provider when it says \
+                     which one and the provider's id for it, as `provider: openai` and `name: \"gpt-4o-mini\"`"
+                )
             }
             Self::ModelKeyMissing { model, provider, key_vars } => {
                 let keys = key_vars.iter().map(|var| format!("`{var}`")).collect::<Vec<_>>().join(" or ");

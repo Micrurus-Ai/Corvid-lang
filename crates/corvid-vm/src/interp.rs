@@ -167,6 +167,13 @@ impl<'ir> Interpreter<'ir> {
                 runtime.register_local_language_model(alias, file.clone());
             }
         }
+        // A model declared with its provider answers to its name, through
+        // that provider, with the provider's id for it (embeddings E1).
+        for model in &ir.models {
+            if let (Some(provider), Some(model_id)) = (&model.provider, &model.provider_model) {
+                runtime.register_declared_model(&model.name, provider, model_id);
+            }
+        }
         let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
         let tools_by_id: HashMap<DefId, &IrTool> = ir.tools.iter().map(|t| (t.id, t)).collect();
         let prompts_by_id: HashMap<DefId, &IrPrompt> =

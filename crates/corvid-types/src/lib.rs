@@ -68,3 +68,9 @@ pub use duration_literal::duration_literal_value;
 
 #[cfg(test)]
 mod tests;
+
+/// The providers a model declaration may name with `provider:`, each one
+/// Corvid calls directly (embeddings E1). The runtime's provider table
+/// (`corvid_runtime::llm::providers::PROVIDERS`) holds one entry for each,
+/// in this order, and a test there keeps the two the same.
+pub const MODEL_PROVIDERS: [&str; 5] = ["anthropic", "openai", "gemini", "ollama", "openai_compat"];

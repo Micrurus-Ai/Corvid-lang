@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### Declared models reach their provider (embeddings E1a and E1b)
+
+**E1a:** a model field takes a quoted name, `name: "text-embedding-3-small"`, since a provider's model id has dashes and dots. The parser already read a quoted string in any dimension value as the name it spells; the grammar reference never said so. I first wrote a separate value type for model fields, then found the existing rule and removed it, as frontend asked that the parser's rules for other dimensions stay as they are.
+
+**E1b:** a model declared with `provider:` and `name:` now reaches that provider. Adapters claimed a model only by its id's prefix, so `route: _ -> fast` reached none and only a raw id worked. The runtime registers a forwarding adapter under each declared name (`llm::declared_model`), beside local models, which calls the provider's adapter with the provider's id; mocks and recorded answers still answer first, so tests and offline projects are unchanged. A call without the provider's key fails naming the key. The checker holds `provider:` to `corvid_types::MODEL_PROVIDERS`, which a test keeps equal to the runtime's provider table, and refuses a half declaration (`E0904`). The no-adapter error now says how to declare a provider.
+
+**Filed:** a native build does not register declared models yet.
+
+**Proof:** `declared_models.rs` (the request reaches a fake OpenAI server as `gpt-4o-mini` and the trace names `fast`; a missing key is named; three refusals), `the_declarable_providers_are_this_tables`, `a_model_field_takes_a_quoted_name`.
+
 ### Native parallel arms, NP-3b: every native tool call asks the arm's gate
 
 Every tool call native code makes goes through `corvid_runtime_call`, linked `#[tool]` implementations included. That call now takes one more argument, whether the tool's effects can all be undone, which the code generator passes from `IrTool::effect_reversible`. Before dispatching, it asks `before_tool_call`:

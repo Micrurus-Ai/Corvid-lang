@@ -460,6 +460,11 @@ pub struct IrModel {
     /// Declared context window (slice 46c). Drives deterministic
     /// oldest-first history truncation at dispatch.
     pub context_window: Option<u64>,
+    /// The provider that serves the model and the provider's id for it,
+    /// `provider: openai` and `name: "gpt-4o-mini"` (embeddings E1). A
+    /// call to the model goes to that provider with that id.
+    pub provider: Option<String>,
+    pub provider_model: Option<String>,
     pub span: Span,
 }
 

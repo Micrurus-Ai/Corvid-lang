@@ -611,6 +611,49 @@ impl EffectFrontier {
 }
 
 impl<'a> Checker<'a> {
+    /// A model's `provider:` names a provider Corvid calls, and comes with
+    /// the provider's own id for the model as `name:`, so a call to the
+    /// model reaches that provider (embeddings E1). A model with neither is
+    /// served by whatever adapter answers to its name, as before.
+    fn check_model_provider(&mut self, m: &corvid_ast::ModelDecl) {
+        let field = |name: &str| m.fields.iter().find(|f| f.name.name == name);
+        let invalid = |field: &corvid_ast::ModelField, message: String| {
+            TypeError::new(
+                TypeErrorKind::ModelFieldInvalid { model: m.name.name.clone(), field: field.name.name.clone(), message },
+                field.span,
+            )
+        };
+        let provider = field("provider");
+        let name = field("name");
+        if let Some(provider) = provider {
+            match &provider.value {
+                corvid_ast::DimensionValue::Name(value) if crate::MODEL_PROVIDERS.contains(&value.as_str()) => {}
+                _ => self.errors.push(invalid(
+                    provider,
+                    format!("a model's provider is one of {}", crate::MODEL_PROVIDERS.map(|p| format!("`{p}`")).join(", ")),
+                )),
+            }
+        }
+        if let Some(name) = name {
+            if !matches!(&name.value, corvid_ast::DimensionValue::Name(value) if !value.is_empty()) {
+                self.errors.push(invalid(name, "a model's `name:` is the provider's id for it, such as `\"gpt-4o-mini\"`".to_string()));
+            }
+        }
+        match (provider, name) {
+            (Some(provider), None) => self.errors.push(invalid(
+                provider,
+                "`provider:` needs `name:`, the provider's id for the model, such as `name: \"gpt-4o-mini\"`".to_string(),
+            )),
+            (None, Some(name)) => self.errors.push(invalid(
+                name,
+                format!("`name:` needs `provider:`, the provider that serves it: one of {}", crate::MODEL_PROVIDERS.join(", ")),
+            )),
+            _ => {}
+        }
+    }
+}
+
+impl<'a> Checker<'a> {
     /// Slice 50j — refinement forms are type-directed: `between`
     /// refines Int fields, `len_between` refines String fields, and
     /// bounds must be ordered. A mismatched form is a decl error
@@ -932,6 +975,7 @@ impl<'a> Checker<'a> {
                 // ranges at the declaration so a typo'd
                 // `temperature: 20` fails compile, not dispatch.
                 Decl::Model(m) => {
+                    self.check_model_provider(m);
                     for f in &m.fields {
                         let corvid_ast::DimensionValue::Number(n) = &f.value else {
                             continue;

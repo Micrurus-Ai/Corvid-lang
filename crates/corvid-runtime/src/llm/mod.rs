@@ -10,6 +10,7 @@
 //! Provider-backed adapters are layered on top of the same interface.
 
 pub mod anthropic;
+pub mod declared_model;
 pub mod gemini;
 pub mod local_model;
 pub mod mock;
@@ -438,6 +439,11 @@ impl LlmRegistry {
     /// Add a local model the program imports, replacing one of the same
     /// name. It answers after the test stand-in and recorded answers and
     /// before every provider.
+    /// The registered adapter named `name`, such as a provider's.
+    pub fn adapter_named(&self, name: &str) -> Option<Arc<dyn LlmAdapter>> {
+        self.adapters.iter().find(|adapter| adapter.name() == name).cloned()
+    }
+
     pub fn register_local(&self, adapter: Arc<dyn LlmAdapter>) {
         let adapter: Arc<dyn LlmAdapter> =
             if self.quarantined { Arc::new(QuarantinedLlmAdapter::wrap(adapter)) } else { adapter };

@@ -453,12 +453,20 @@ impl<'a> Lowerer<'a> {
                             }
                         })
                     };
+                    let name_of = |key: &str| {
+                        m.fields.iter().find_map(|f| match &f.value {
+                            corvid_ast::DimensionValue::Name(value) if f.name.name == key => Some(value.clone()),
+                            _ => None,
+                        })
+                    };
                     models.push(IrModel {
                         name: m.name.name.clone(),
                         temperature: get("temperature"),
                         top_p: get("top_p"),
                         max_tokens: get("max_tokens").map(|n| n as u64),
                         context_window: get("context_window").map(|n| n as u64),
+                        provider: name_of("provider"),
+                        provider_model: name_of("name"),
                         span: m.span,
                     });
                 }

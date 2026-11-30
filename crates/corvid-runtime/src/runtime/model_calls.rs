@@ -82,4 +82,13 @@ impl Runtime {
     pub fn register_local_language_model(&self, name: &str, file: Arc<corvid_models::GgufFile>) {
         self.llms.register_local(Arc::new(crate::llm::local_model::LocalLanguageModel::new(name, file)));
     }
+
+    /// Make the model the program declares as `name`, served by `provider`
+    /// as `model_id`, a model its prompts can route to (embeddings E1). The
+    /// checker has held `provider` to the providers Corvid calls.
+    pub fn register_declared_model(&self, name: &str, provider: &str, model_id: &str) {
+        let Some(provider) = crate::llm::providers::provider_named(provider) else { return };
+        let target = self.llms.adapter_named(provider.adapter_name);
+        self.llms.register_local(Arc::new(crate::llm::declared_model::DeclaredModel::new(name, model_id, provider, target)));
+    }
 }
