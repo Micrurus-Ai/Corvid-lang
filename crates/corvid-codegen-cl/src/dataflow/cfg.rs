@@ -357,10 +357,30 @@ impl CfgBuilder {
                     let reads = collect_reads(value, true);
                     self.push_stmt(cur, CfgStmt::Expr { reads }, my_path);
                 }
+                // The arms run at once, interleaved at their waits, so no
+                // arm may consume what another reads: in arm order the last
+                // arm would move a value an earlier arm still reads, and
+                // run first, the earlier arm would read it freed. So the
+                // block is one statement that reads, never consumes, every
+                // local the arms read (each arm borrows; the locals' own
+                // drops come after the join), then binds each arm's name.
                 IrStmt::Parallel { arms, .. } => {
+                    // Borrowed whatever call the read sits in: an agent's
+                    // arguments are read as owned elsewhere, but an arm's
+                    // entry gives the agent a reference of its own.
+                    let reads = arms
+                        .iter()
+                        .flat_map(|arm| collect_reads(&arm.call, false))
+                        .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read })
+                        .collect();
+                    self.push_stmt(cur, CfgStmt::Expr { reads }, my_path.clone());
                     for arm in arms {
-                        let reads = collect_reads(&arm.call, true);
-                        self.push_stmt(cur, CfgStmt::Expr { reads }, my_path.clone());
+                        self.bound.insert(arm.local_id);
+                        self.push_stmt(
+                            cur,
+                            CfgStmt::Let { lhs: arm.local_id, lhs_ty: arm.call.ty.clone(), reads: Vec::new() },
+                            my_path.clone(),
+                        );
                     }
                 }
                 // Never reached: native_ability refuses atomic blocks before native lowering (B09 P6).

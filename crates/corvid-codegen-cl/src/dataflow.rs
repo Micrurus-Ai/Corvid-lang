@@ -194,6 +194,56 @@ mod tests {
         }
     }
 
+    /// Two arms of a `parallel:` block read one String. The arms run
+    /// interleaved, so neither may consume it: no arm gets a Dup or a move,
+    /// the String is dropped after the block, and each arm's name is bound
+    /// by the block. In arm order, the second arm would have moved it while
+    /// the first, run second, still read it.
+    #[test]
+    fn parallel_arms_borrow_what_they_read() {
+        let arm = |name: &str, local: u32| corvid_ir::IrParallelArm {
+            name: name.into(),
+            local_id: LocalId(local),
+            call: local_expr(0, Type::String),
+            span: span(),
+        };
+        // A lifted arm calls an agent with the local, which is read as owned
+        // anywhere else; inside an arm it is still a borrow.
+        let calls_agent = corvid_ir::IrParallelArm {
+            name: "c".into(),
+            local_id: LocalId(3),
+            call: IrExpr {
+                kind: IrExprKind::Call {
+                    kind: corvid_ir::IrCallKind::Agent { def_id: DefId(9) },
+                    callee_name: "lifted".into(),
+                    args: vec![local_expr(0, Type::String)],
+                },
+                ty: Type::String,
+                span: span(),
+            },
+            span: span(),
+        };
+        let agent = make_agent(
+            vec![(0, Type::String)],
+            vec![
+                IrStmt::Parallel { arms: vec![arm("a", 1), arm("b", 2), calls_agent], span: span() },
+                IrStmt::Return { value: Some(local_expr(1, Type::String)), span: span() },
+            ],
+            Type::String,
+        );
+        let (_cfg, plan) = analyze_agent(&agent);
+        assert!(plan.dups.values().all(|locals| !locals.contains(&LocalId(0))), "an arm consumed the shared String: {:?}", plan.dups);
+        let dropped: Vec<LocalId> = plan
+            .drops_after
+            .values()
+            .chain(plan.drops_at_block_exit.values())
+            .flatten()
+            .copied()
+            .collect();
+        assert!(dropped.contains(&LocalId(0)), "the parent releases the String after the block: {plan:?}");
+        assert!(dropped.contains(&LocalId(2)), "the unused arm result is released: {plan:?}");
+    }
+
     /// A single String parameter, returned bare. The use is the LAST
     /// consuming use → no Dup. No drops.
     #[test]
