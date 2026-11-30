@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### SH-1d widened: an `embed()` call needs its model's key on deploy
+
+`calls_models` counted only prompt calls. The Mac's E1c added `text_small.embed(text)`, which calls its model's provider with that provider's key. A program whose only model use was `embed()` would therefore have deployed without the key. An `IrCallKind::Embed` call now counts as calling a model.
+
+**Proof:** `a_program_that_only_embeds_needs_its_models_key`.
+
 ### Native parallel arms, NP-3c proved: compiled arms wait at once, and replay
 
 The two proofs filed with NP-3c are in:

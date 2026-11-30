@@ -151,3 +151,21 @@ fn a_program_that_calls_no_model_needs_no_model_key() {
         found.variables
     );
 }
+
+/// An `embed()` call uses its model's provider as a prompt does, so a
+/// program whose only model use is embedding needs that model's key too.
+#[test]
+fn a_program_that_only_embeds_needs_its_models_key() {
+    let source = "effect embedding_call:\n    cost: $0.00002\n\n\
+                  model text_small:\n    provider: openai\n    name: \"text-embedding-3-small\"\n    embeds: 3\n    effects: embedding_call\n\n\
+                  agent main() -> List<Float>:\n    return text_small.embed(\"milk\").values()\n";
+    let found = requirements_of(source);
+    assert!(found.calls_models, "an embed() call is a model call");
+    let keys: Vec<(&str, String)> = found
+        .variables
+        .iter()
+        .filter(|v| matches!(v.reader, VariableReader::ModelProviderKey { .. }))
+        .map(|v| (v.name.as_str(), v.reader.to_string()))
+        .collect();
+    assert_eq!(keys, vec![("OPENAI_API_KEY", "model `text_small`'s OpenAI key".to_string())]);
+}

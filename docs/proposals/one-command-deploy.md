@@ -166,7 +166,7 @@ Alternatives considered for SH-2b:
 - [x] SH-1d. Model keys in the requirements. Done 2026-11-30, on the Mac's E1b, which lets a `model` declaration name its provider (`provider: openai`, `name: "gpt-4o-mini"`).
   - Each hosted declared model in a program that calls a model adds its provider's key to the requirements (`VariableReader::ModelProviderKey`), noticed at the first model call. The provider comes from `corvid_runtime::llm::providers::provider_named`, the table the runtime registers adapters from, so the deploy and the runtime agree.
   - The deploy names the provider's first key variable, the one the runtime reads first (`GOOGLE_API_KEY` for Gemini, though `GEMINI_API_KEY` also works when run by hand), so each deploy file names one variable per key.
-  - A provider that needs no key (Ollama, a local model file) adds nothing, and nor does a program that calls no model.
+  - A provider that needs no key (Ollama, a local model file) adds nothing, and nor does a program that calls no model. An `embed()` call counts as calling its model (added 2026-11-30, with the Mac's E1c), so a program that only embeds needs the embedding model's key.
   - So `corvid ship --plan` lists the key, says which model needs it, and refuses an unset key by name, through the same check as every other secret.
   - Not covered: a prompt that reaches a provider by a model id with no declaration (`CORVID_MODEL`, or a `model:` id), which is chosen at run time. Its key is the developer's to set, as before.
   - Proof: `tests/program_requirements.rs` (keys per hosted model, none for Ollama or for a program that calls no model) and `tests/ship_plan.rs` (unset is refused naming the model, set is ready and never printed).

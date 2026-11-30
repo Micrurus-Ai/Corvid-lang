@@ -38,8 +38,9 @@ pub struct ProgramRequirements {
     pub connectors: Vec<String>,
     /// The wire names of the declared sign-in providers.
     pub identity_providers: Vec<String>,
-    /// Whether the program calls a prompt, so where its model answers come
-    /// from (recorded or live) matters to a deploy.
+    /// Whether the program calls a model, through a prompt or an
+    /// `embed()`, so its models' keys, and where their answers come from
+    /// (recorded or live), matter to a deploy.
     pub calls_models: bool,
 }
 
@@ -139,7 +140,7 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
     let mut computed_secret_names = Vec::new();
     let mut calls_models = false;
     corvid_ir::for_each_expr(&ir, &mut |_, expr| {
-        if matches!(&expr.kind, IrExprKind::Call { kind: IrCallKind::Prompt { .. }, .. }) {
+        if matches!(&expr.kind, IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Embed { .. }, .. }) {
             calls_models = true;
         }
     });
