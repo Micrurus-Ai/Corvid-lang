@@ -1177,6 +1177,50 @@ agent board_controls(card: Int) -> String:
 "#,
     },
     TourTopic {
+        name: "embeddings",
+        title: "Embeddings That Know Their Model",
+        category: "AI-native ergonomics",
+        pitch: "An embedding only means something beside embeddings from the same model, so the type names the model: `Embedding<text_small>`. A model block pins the provider's exact model and its dimension (`embeds: 1536`), and `text_small.embed(text)` is a model call like a prompt: traced, replayed from its trace and charged to `@budget` by the model's declared effects. A table column of that type stores each vector with the identity of the model that made it. `Passage.nearest(fn (p) -> p.meaning, text_small.embed(question))` ranks rows by closeness inside the database, composing with `.where` and `.take`, and returns `Ranked<Passage>`: the row and its score, one `{item, score}` shape in every client, with the vector never sent to a page. Searching with another model's embedding is a compile error, even of the same dimension, and stored vectors another model made are refused by name rather than ranked as if comparable. `text.chunks(size)` splits a document into the pieces to embed. On PostgreSQL the column is pgvector's `vector(N)`, and `searched approximately` builds an HNSW index, written in source because it can change results at the margin. The tour declares a model, a table of passages, and the agents that store and search them; set `OPENAI_API_KEY` and `NOTES_DATABASE` to run them.",
+        spec: "docs/reference/tables.md#search-by-meaning",
+        roadmap: "docs/proposals/embedding-types.md",
+        test: "crates/corvid-driver/tests/embedding_types.rs + crates/corvid-driver/tests/embedding_calls.rs + crates/corvid-driver/tests/tables_embedding_columns.rs + crates/corvid-driver/tests/tables_nearest.rs + crates/corvid-driver/tests/ranked_type.rs + crates/corvid-driver/tests/text_chunks.rs",
+        non_scope: "The interpreter only: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed; local sentence-embedding models are next. No model is bundled or downloaded.",
+        source: r#"effect embedding_call:
+    cost: $0.00002
+
+model text_small:
+    provider: openai
+    name: "text-embedding-3-small"
+    embeds: 1536
+    effects: embedding_call
+
+database notes:
+    engine: sqlite
+    location: env("NOTES_DATABASE")
+
+table Passage:
+    key id: String
+    text: String
+    meaning: Embedding<text_small>
+
+agent added(result: Result<Passage, Conflict<Passage>>) -> Int:
+    return match result:
+        Ok(saved) -> 1
+        Err(conflict) -> 0
+
+agent remember(document: String, text: String) -> Int:
+    stored = 0
+    for chunk in text.chunks(800):
+        passage = Passage(document + "@" + chunk.start.to_string(), chunk.text, text_small.embed(chunk.text))
+        stored = stored + added(Passage.insert(passage))
+    return stored
+
+agent closest(question: String) -> List<Ranked<Passage>>:
+    found = Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+    return found.filter(fn (r) -> r.score >= 0.5)
+"#,
+    },
+    TourTopic {
         name: "constrained-generation",
         title: "Malformed Output Cannot Happen",
         category: "AI-native ergonomics",

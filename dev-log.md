@@ -8,6 +8,12 @@ Both document comparisons passed. A local Node DOM model reproduced all 15 board
 
 
 
+### Embeddings that know their model, public proof (E6)
+
+Embeddings had shipped without the public proof the invention contract asks for. They now have `corvid tour --topic embeddings`, an invention catalog entry, a proof-matrix row and a README row. The tour shows one realistic program: a model pinned by provider, name and dimension, with its effects declared; a table of passages with an `Embedding<text_small>` column; an agent that chunks a document and stores each piece; and a `nearest` search filtered by `score`. It compiles through the normal driver and loads in the REPL. The proof row names each claim's test. The non-scope says plainly what is still to come: native builds refuse these types by name, a live search waits on review, and local sentence-embedding models are E5.
+
+**Found and fixed:** the proposal still listed E3b as open, although it shipped. The tables reference headed the PostgreSQL notes "Exact only" while `searched approximately` exists; it now says exact unless `searched approximately` says otherwise.
+
 ### Live fan-out progress, FP-1 to FP-3: a caller sees "1 of 2" while work runs
 
 Frontend development's board was blocked on a live feed for its progress view. Now an action called with `Prefer: respond-async` answers `202` with a run receipt, `GET /runs/<run>` reads its state and result, and `GET /runs/<run>/progress` streams a snapshot each time a branch starts or ends.
