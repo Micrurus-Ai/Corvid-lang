@@ -81,6 +81,34 @@ agent closest(question: String) -> List<Ranked<Passage>>:
 - [ ] E5. Local sentence-embedding models through `import model`.
 - [ ] E6. Docs, tour, invention entry ("Embeddings that know their model").
 
+## E3b: pgvector on PostgreSQL
+
+E3a stores an embedding on PostgreSQL as Corvid's own bytes and ranks every candidate row in the interpreter. That is exact on any table, but every row crosses the network to be scored. E3b keeps the same results and moves the work into the database.
+
+```corvid
+table Chunk:
+    key id: String
+    text: String
+    meaning: Embedding<text_small> searched approximately
+```
+
+- **The column is pgvector's `vector(N)`.** `corvid migrate plan` begins with `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector is told by name when the migration runs. Nothing is created behind the author's back at run time.
+- **The model is recorded on the column.** A `vector` value has no room for E2b's per-value identity, so the column carries it in its comment: `corvid embedding <identity>`. It is written when the table is created and checked when the program first uses the table. A column made for another model is refused by name, as a row is on SQLite, before any search runs.
+- **The database ranks.** `nearest` becomes `ORDER BY meaning <=> $1, <key>` with the `where` and `take` in the same query, so only the best rows cross the network. Each result's `score` is computed by Corvid from the returned vector, with the same formula on both engines, so a page shows the same number whichever engine answered. pgvector computes cosine distance in 64-bit floats, as Corvid does.
+- **Exact by default.** With no index on the column, PostgreSQL scores every candidate, which is the same result E3a gives.
+- **`searched approximately` plans an HNSW index.** `corvid migrate plan` adds `CREATE INDEX ... USING hnsw (meaning vector_cosine_ops)`, and PostgreSQL then uses it, so a search over millions of rows is fast. It can return different rows from an exact search at the margin, which is why it is written in the source and never chosen for the author. On SQLite there is no index to build, so `searched approximately` is refused there by name rather than quietly searched exactly.
+- **Moving from E3a.** A `corvid_embedding_N` column from E3a is changed to `vector(N)` by the planner, re-reading each stored value and checking its identity against the table's model, so no vector from another model moves across.
+
+Steps:
+- E3b-1. The `vector(N)` column, the extension in the migration, the model in the column's comment and its check, and the planned change from E3a's columns.
+- E3b-2. `nearest` ranked by the database, with scores computed by Corvid.
+- E3b-3. `searched approximately`: the grammar (shared, approved in review item 13), the HNSW index in the migration plan, and the refusal on SQLite.
+
+Alternatives considered:
+- **Keep E3a's bytes and rank in the interpreter.** Exact and simple, but every row crosses the network; it does not scale past tens of thousands of rows.
+- **The model in a Corvid metadata table.** One more table to keep in step; the column comment travels with the column through dumps and renames.
+- **Scores from the database.** Simpler, but a page could show a different score for the same row depending on the engine.
+
 ## E4b: cutting text into chunks (built 2026-11-30)
 
 A program fills its own table, so it needs to cut a document into pieces small enough to embed. Today only `rag_ingest` can, inside its own index.
