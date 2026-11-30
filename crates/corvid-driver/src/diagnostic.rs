@@ -37,7 +37,7 @@ impl Diagnostic {
 
     pub fn render(&self, source_path: &Path, source: &str) -> String {
         let (source_path, source) = self.location(source_path, source);
-        let (line, col) = line_col_of(source, self.span.start);
+        let (line, col) = corvid_ast::line_column(source, self.span.start);
         let mut out = format!(
             "{}:{}:{}: error: {}",
             source_path.display(),
@@ -125,25 +125,6 @@ impl fmt::Display for Diagnostic {
     }
 }
 
-/// Convert a byte offset into 1-based (line, column) coordinates.
-///
-/// Columns count Unicode characters, not bytes. Lines split on `\n`.
-pub(crate) fn line_col_of(source: &str, offset: usize) -> (usize, usize) {
-    let mut line = 1usize;
-    let mut col = 1usize;
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 1;
-        } else {
-            col += 1;
-        }
-    }
-    (line, col)
-}
 
 /// Render a list of diagnostics as one concatenated string plus a summary
 /// line. Used by the CLI to print every error in one pass.

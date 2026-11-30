@@ -1,5 +1,4 @@
     use super::*;
-    use crate::diagnostic::line_col_of;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -1293,10 +1292,10 @@ agent main() -> Bool:
     #[test]
     fn line_col_translation() {
         let src = "abc\ndef\nghi";
-        assert_eq!(line_col_of(src, 0), (1, 1));
-        assert_eq!(line_col_of(src, 2), (1, 3));
-        assert_eq!(line_col_of(src, 4), (2, 1));
-        assert_eq!(line_col_of(src, 8), (3, 1));
+        assert_eq!(corvid_ast::line_column(src, 0), (1, 1));
+        assert_eq!(corvid_ast::line_column(src, 2), (1, 3));
+        assert_eq!(corvid_ast::line_column(src, 4), (2, 1));
+        assert_eq!(corvid_ast::line_column(src, 8), (3, 1));
     }
 
     // ----------------------------------------------------------

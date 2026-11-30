@@ -73,3 +73,24 @@ impl Ident {
         }
     }
 }
+
+#[cfg(test)]
+mod line_column_tests {
+    use super::line_column;
+
+    /// Lines and columns as an editor shows them: 1-based, columns in
+    /// characters, an offset past the end at the end, and one inside a
+    /// character at that character, never a panic (two of the copies this
+    /// replaced sliced inside the character).
+    #[test]
+    fn lines_and_columns_are_what_an_editor_shows() {
+        let source = "abc\ndéf\n日本";
+        assert_eq!(line_column(source, 0), (1, 1));
+        assert_eq!(line_column(source, 2), (1, 3));
+        assert_eq!(line_column(source, 4), (2, 1));
+        assert_eq!(line_column(source, 7), (2, 3), "é is one column");
+        assert_eq!(line_column(source, 6), (2, 2), "inside é is at é");
+        assert_eq!(line_column(source, 13), (3, 2), "inside 本 is at 本");
+        assert_eq!(line_column(source, 1_000), (3, 3), "past the end is the end");
+    }
+}
