@@ -1,0 +1,77 @@
+name: live-providers
+
+# Typed prompts against the real model providers: one prompt of each kind of
+# Corvid type, through a declared model, to Anthropic, OpenAI and Gemini, so
+# a provider's API change that breaks structured output is caught here
+# rather than by a user. Every other structured-output test uses a fake
+# server, which accepts any schema.
+#
+# It calls paid APIs: each provider's smallest model, short answers, about
+# seven calls per provider, a few cents a run. It reads the keys from the
+# repository's secrets (Settings > Secrets and variables > Actions):
+# ANTHROPIC_API_KEY, OPENAI_API_KEY and GEMINI_API_KEY. A provider whose
+# secret is not set is skipped; with none set, the job reports that and
+# passes, so it costs nothing until a key is added.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays, 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-providers
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: typed prompts against the real providers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find which providers have a key
+        id: keys
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set_keys=""
+          [ -n "$ANTHROPIC_API_KEY" ] && set_keys="$set_keys anthropic"
+          [ -n "$OPENAI_API_KEY" ] && set_keys="$set_keys openai"
+          [ -n "$GEMINI_API_KEY" ] && set_keys="$set_keys gemini"
+          if [ -z "$set_keys" ]; then
+            echo "::notice::No provider keys are set as repository secrets, so no provider was called. Add ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY to run this check."
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Providers with a key:$set_keys"
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Rust toolchain
+        if: steps.keys.outputs.any == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        if: steps.keys.outputs.any == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-live-providers-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-live-providers-
+
+      - name: Typed prompts against each provider with a key
+        if: steps.keys.outputs.any == 'true'
+        env:
+          CORVID_LIVE_PROVIDERS: "1"
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: cargo test -p corvid-driver --test live_providers -- --nocapture

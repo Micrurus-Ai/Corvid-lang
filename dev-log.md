@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### A weekly check of typed prompts against the real providers
+
+The owner chose a scheduled CI check. Every structured-output test ran against fake servers, which accept any schema, so nothing proved the real APIs accept what Corvid sends after tonight's fixes (an object at the top level, OpenAI's strict subset, Gemini's `responseJsonSchema`). `live_providers.rs` compiles a real program with a declared model per provider (so E1b is checked too) and one prompt of each kind of type, runs each against Anthropic (`claude-haiku-4-5`), OpenAI (`gpt-4o-mini`) and Gemini (`gemini-2.5-flash`), and reports every kind that a provider refuses or that does not decode. It runs only with `CORVID_LIVE_PROVIDERS=1` and a provider's key; `live-providers.yml` runs it on Mondays and on demand, reading keys from repository secrets, and passes with a notice when none is set. A second test compiles the program without calling anyone, so a broken check is caught in ordinary CI.
+
+**Waiting on the owner:** the keys, as repository secrets `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY`.
+
 ### Native parallel arms, NP-3c: `parallel:` blocks compile natively
 
 A `parallel:` block now runs in a native binary.
