@@ -470,7 +470,8 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
   describes the row: a vector never leaves the server.
 
 Narrowed for now:
-- **Exact only.** Both engines rank exactly. On PostgreSQL the column is
+- **Exact unless `searched approximately` says otherwise.** Both engines
+  rank exactly by default. On PostgreSQL the column is
   pgvector's `vector(<dimension>)`. Its migration begins with
   `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector
   says so when the migration runs. The column's model is recorded in its
