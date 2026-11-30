@@ -408,6 +408,36 @@ Agree. No frontend grammar or event change is needed.
 
 The frontend target is a developer-written Corvid view over any public item type. For example, a code-review tool can render each `Issue` with its source location and suggested edit. More complex workflows can declare a choice type for their stream items and include stable IDs, processing stages or a known total when the application has them. Those fields belong to the application's types. The shared transport can deliver them without a new event kind for each use case.
 
+## 17. A table that holds retrieved knowledge: `table Chunk grounded:`
+
+[Proposal](embedding-types.md#e4c-retiring-the-old-index-without-losing-a-guarantee), 2026-11-30, Mac session. One grammar addition: the word `grounded` after a table's name.
+
+```corvid
+table Chunk grounded:
+    key id: String
+    source: String
+    text: String
+    meaning: Embedding<text_small>
+
+agent closest(question: String) -> List<Grounded<Ranked<Chunk>>>:
+    return Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(5)
+```
+
+What the frontend would see:
+- A search of a `grounded` table returns `Grounded<Ranked<Chunk>>`: each result with its sources, the row's table and key. A page receives the `Grounded` shape the client already reads, `{ value, sources }`, around each `{ item, score }`.
+- A prompt that answers from these results can be required to cite them, as with a `data: grounded` tool today.
+- A table without the word is unchanged.
+
+Why the word is needed: `std/rag`'s old search gives every result a provenance key, and the typed-table search must match that before the old tools are retired. Whether a table is retrieved knowledge is consequential, so it is declared, never inferred.
+
+Questions:
+1. Does `table Chunk grounded:` read clearly next to the other table syntax (`table Shelf in library:`, `unique`)? Where should it sit if a table also says `in library`: `table Chunk grounded in library:`?
+2. Does a page need anything beyond `{ value, sources }` to show where an answer came from, such as the row's `source` field surfaced next to the key?
+
+Building waits for an answer or one working day (from 2026-12-01).
+
+**Answer:**
+
 ## Follow-up for the backend and AI session
 
 **Answer:**
