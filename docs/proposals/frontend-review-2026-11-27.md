@@ -408,6 +408,20 @@ Agree. No frontend grammar or event change is needed.
 
 The frontend target is a developer-written Corvid view over any public item type. For example, a code-review tool can render each `Issue` with its source location and suggested edit. More complex workflows can declare a choice type for their stream items and include stable IDs, processing stages or a known total when the application has them. Those fields belong to the application's types. The shared transport can deliver them without a new event kind for each use case.
 
+## 17. Model prices
+
+[Proposal](model-prices.md), 2026-11-30, backend and AI session. No new grammar productions: two new names in the existing `model_field` form, with its `$ NUMBER` value.
+
+What the frontend would see:
+- A model declaration may carry `input_cost_per_million: $0.15` and `output_cost_per_million: $0.60`, both or neither. A parser that already reads model fields needs no change.
+- The application contract lists each model's prices (slice MP-4), so a page can show an action's estimated cost before a person runs it, from the action's worst case.
+- A `@budget` agent that calls a declared hosted model with no prices no longer compiles, so the editor shows that error.
+
+Questions:
+1. Is a contract field per model, `{ input_cost_per_million, output_cost_per_million }` as decimal strings, the shape you want for an estimate?
+2. Should the estimate be a contract-level number per action, computed by the compiler, rather than something each page computes?
+
+The backend slices MP-1 to MP-3 change nothing the frontend reads, so they are built now. MP-4, the contract fields, waits for an answer or one working day (from 2026-12-01).
 ## 17. A table that holds retrieved knowledge: `table Chunk grounded:`
 
 [Proposal](embedding-types.md#e4c-retiring-the-old-index-without-losing-a-guarantee), 2026-11-30, Mac session. One grammar addition: the word `grounded` after a table's name.

@@ -1,6 +1,6 @@
 # Model prices: every model call has a real cost
 
-**Status:** proposed 2026-11-30. Draft for the owner's choice of price source (see "The decision" below); then posted for frontend review, since the fields appear in the application contract. No new grammar productions: the fields use the existing `model_field ::= IDENT ':' dimension_value` form and its `$ NUMBER` value.
+**Status:** proposed 2026-11-30. The owner chose the price source the same day: the model declaration, as recommended. Posted for frontend review as item 17 of [the review brief](frontend-review-2026-11-27.md), since the prices appear in the application contract. No new grammar productions: the fields use the existing `model_field ::= IDENT ':' dimension_value` form and its `$ NUMBER` value.
 
 ## The problem
 
@@ -58,7 +58,7 @@ agent triage(ticket: Ticket) -> Verdict:
 
 ## The decision
 
-Where the price lives is the owner's call. The recommendation here is the model declaration, with `corvid.toml` as a later override. If the owner prefers `corvid.toml` as the source, the enforcement rules above stay the same, and only where the checker reads the price changes.
+**Decided by the owner on 2026-11-30:** the price lives on the model declaration, as recommended, with `corvid.toml` as a possible later override. MP-1 to MP-3 change nothing the frontend reads and are built now. MP-4, the contract fields, waits for frontend review.
 
 ## Slices
 
