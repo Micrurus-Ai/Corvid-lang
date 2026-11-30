@@ -64,8 +64,8 @@ impl<'a> Checker<'a> {
                 if !value_ty.is_assignable_to(&local_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: local_ty.display_name(),
-                            got: value_ty.display_name(),
+                            expected: self.type_name(&local_ty),
+                            got: self.type_name(&value_ty),
                             context: format!("assignment to `{}`", name.name),
                         },
                         value.span(),
@@ -90,8 +90,8 @@ impl<'a> Checker<'a> {
                     if !got.is_assignable_to(&expected) {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::ReturnTypeMismatch {
-                                expected: expected.display_name(),
-                                got: got.display_name(),
+                                expected: self.type_name(&expected),
+                                got: self.type_name(&got),
                             },
                             *span,
                         ));
@@ -123,7 +123,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),
-                            got: cond_ty.display_name(),
+                            got: self.type_name(&cond_ty),
                             context: "`if` condition".into(),
                         },
                         cond.span(),
@@ -165,8 +165,8 @@ impl<'a> Checker<'a> {
                         if !yielded.is_assignable_to(&inner) {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::YieldReturnTypeMismatch {
-                                    expected: inner.display_name(),
-                                    got: yielded.display_name(),
+                                    expected: self.type_name(&inner),
+                                    got: self.type_name(&yielded),
                                 },
                                 value.span(),
                             ));
@@ -176,7 +176,7 @@ impl<'a> Checker<'a> {
                     Some(other) => {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::YieldRequiresStreamReturn {
-                                declared: other.display_name(),
+                                declared: self.type_name(&other),
                             },
                             *span,
                         ));
@@ -287,7 +287,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),
-                            got: cond_ty.display_name(),
+                            got: self.type_name(&cond_ty),
                             context: "`while` condition".into(),
                         },
                         cond.span(),
@@ -381,7 +381,7 @@ impl<'a> Checker<'a> {
                                 TypeErrorKind::TypeMismatch {
                                     expected: format!(
                                         "a compound operator valid for `{}`",
-                                        target_ty.display_name()
+                                        self.type_name(&target_ty)
                                     ),
                                     got: format!("`{op:?}=`"),
                                     context: "map compound assignment".into(),
@@ -392,8 +392,8 @@ impl<'a> Checker<'a> {
                         if !value_ty.is_assignable_to(&target_ty) {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::TypeMismatch {
-                                    expected: target_ty.display_name(),
-                                    got: value_ty.display_name(),
+                                    expected: self.type_name(&target_ty),
+                                    got: self.type_name(&value_ty),
                                     context: "assignment target".into(),
                                 },
                                 value.span(),
@@ -414,8 +414,8 @@ impl<'a> Checker<'a> {
                 if !result_ty.is_assignable_to(&target_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: target_ty.display_name(),
-                            got: result_ty.display_name(),
+                            expected: self.type_name(&target_ty),
+                            got: self.type_name(&result_ty),
                             context: "assignment target".into(),
                         },
                         value.span(),

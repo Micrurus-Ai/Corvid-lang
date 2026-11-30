@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
             let Type::Tensor { element, shape } = ty else {
                 if !matches!(ty, Type::Unknown) {
                     self.errors.push(TypeError::new(
-                        mismatch(format!("its input `{}` takes {}, but was given `{}`", spec.name, spec.type_text(), ty.display_name())),
+                        mismatch(format!("its input `{}` takes {}, but was given `{}`", spec.name, spec.type_text(), self.type_name(&ty))),
                         *arg_span,
                     ));
                 }
@@ -185,7 +185,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "String".to_string(),
-                            got: given.display_name(),
+                            got: self.type_name(&given),
                             context: format!("argument to `{callee}`"),
                         },
                         *arg_span,
@@ -207,7 +207,7 @@ impl<'a> Checker<'a> {
                             model: model.to_string(),
                             problem: format!(
                                 "`decode` takes one sequence of token ids, a `Tensor<Int64, [n]>` or `Tensor<Int32, [n]>`, but was given `{}`; decode a batch a row at a time",
-                                given.display_name()
+                                self.type_name(&given)
                             ),
                         },
                         *arg_span,
@@ -247,7 +247,7 @@ impl<'a> Checker<'a> {
                     model: model.to_string(),
                     problem: format!(
                         "`transcribe` takes the recording, an `Upload<Audio>` or `Bytes`, but was given `{}`",
-                        given.display_name()
+                        self.type_name(&given)
                     ),
                 },
                 *arg_span,
@@ -271,8 +271,8 @@ impl<'a> Checker<'a> {
             if !got.is_assignable_to(param) {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
-                        expected: param.display_name(),
-                        got: got.display_name(),
+                        expected: self.type_name(&param),
+                        got: self.type_name(&got),
                         context: format!("argument to `Tensor.{method}`"),
                     },
                     arg.span(),

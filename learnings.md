@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Type errors now name your types: ``declared `List<Other>`, but the body returns `List<Note>` `` instead of `List<struct>`.
+
 A search result is a `Ranked<Note>`: read `r.item` and `r.score`, keep strong matches with `r.score >= 0.8`, and pass results to a prompt to answer from. Pages and SDKs receive `{"item": ..., "score": 0.93}`: in TypeScript `{ item: Note; score: number }`, in Python `Ranked[Note]`, and in Swift and Kotlin `CorvidRanked<Note>`. Only a search or a reranker makes one, so a prompt cannot return one and a table or store cannot hold one (`E0252`); to keep a result, store its item and score in a record you declare.
 
 `corvid ship --plan` now names the API key each declared model needs, such as `OPENAI_API_KEY (model \`fast\`'s OpenAI key)`, and refuses to deploy until it is set. Declare the model with its provider, `provider: openai` and `name: "gpt-4o-mini"`, so the deploy knows it. A model chosen at run time, through `CORVID_MODEL`, is still yours to give a key. [One-command deployment](docs/proposals/one-command-deploy.md)

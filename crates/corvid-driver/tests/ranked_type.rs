@@ -32,7 +32,7 @@ fn a_result_has_its_item_and_its_score() {
 
     let main = with_main("agent f(r: Ranked<Note>) -> String:\n    return r.text\n");
     let found = errors(&main);
-    assert!(found.iter().any(|e| e.contains("no field named `text` on type `Ranked<")), "the item's fields are on `item`: {found:#?}");
+    assert!(found.iter().any(|e| e.contains("no field named `text` on type `Ranked<Note>`")), "the item's fields are on `item`: {found:#?}");
 
     let main = with_main("agent f(r: Ranked<Note>) -> String:\n    return r.score\n");
     let found = errors(&main);
@@ -44,7 +44,7 @@ fn a_result_has_its_item_and_its_score() {
 fn ranked_results_are_typed_by_their_item() {
     let main = with_main("public type Other:\n    text: String\n\nagent f(r: Ranked<Note>) -> Ranked<Other>:\n    return r\n");
     let found = errors(&main);
-    assert!(found.iter().any(|e| e.starts_with("[E0207]") && e.contains("Ranked<")), "{found:#?}");
+    assert!(found.iter().any(|e| e.starts_with("[E0207]") && e.contains("`Ranked<Other>`") && e.contains("`Ranked<Note>`")), "{found:#?}");
 }
 
 /// A program cannot make a score up.

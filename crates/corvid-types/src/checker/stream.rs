@@ -30,7 +30,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "List<Stream<T>>".into(),
-                            got: format!("List<{}>", other.display_name()),
+                            got: format!("List<{}>", self.type_name(&other)),
                             context: "merge argument".into(),
                         },
                         args[0].span(),
@@ -43,7 +43,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "List<Stream<T>>".into(),
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                         context: "merge argument".into(),
                     },
                     args[0].span(),
@@ -84,7 +84,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "string literal field name".into(),
-                        got: got.display_name(),
+                        got: self.type_name(&got),
                         context: "split_by key".into(),
                     },
                     other.span(),
@@ -103,7 +103,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "Stream<Struct>".into(),
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                         context: "split_by receiver".into(),
                     },
                     target.span(),
@@ -157,7 +157,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "string literal ordering policy".into(),
-                        got: got.display_name(),
+                        got: self.type_name(&got),
                         context: "ordered_by policy".into(),
                     },
                     other.span(),
@@ -171,7 +171,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "Stream<T>".into(),
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                         context: "ordered_by receiver".into(),
                     },
                     target.span(),
@@ -206,7 +206,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "Stream<Struct>".into(),
-                        got: format!("Stream<{}>", other.display_name()),
+                        got: format!("Stream<{}>", self.type_name(&other)),
                         context: "split_by receiver".into(),
                     },
                     span,

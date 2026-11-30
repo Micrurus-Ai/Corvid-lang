@@ -139,7 +139,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: expected.into(),
-                        got: ty.display_name(),
+                        got: self.type_name(&ty),
                         context: format!("{control} field binding"),
                     },
                     arg.span(),
@@ -176,7 +176,7 @@ impl<'a> Checker<'a> {
                     expected:
                         "a record of bounded integers, text, booleans or choices without payloads"
                             .into(),
-                    got: ty.display_name(),
+                    got: self.type_name(&ty),
                     context: "browser state".into(),
                 },
                 initial.span(),
@@ -250,7 +250,7 @@ impl<'a> Checker<'a> {
         let Some(record) = record.filter(|r| r.variants.is_empty() && r.alias.is_none()) else {
             self.form_error(
                 span,
-                format!("expected a record for the form, got {}", ty.display_name()),
+                format!("expected a record for the form, got {}", self.type_name(&ty)),
             );
             return;
         };
@@ -286,7 +286,7 @@ impl<'a> Checker<'a> {
                     span,
                     format!(
                         "field `{name}` is a {}, which a form cannot show yet; form fields are String, Int, Float, Bool or a type of plain variants",
-                        ty.display_name()
+                        self.type_name(&ty)
                     ),
                 ),
                 None => self.form_error(
@@ -432,7 +432,7 @@ impl<'a> Checker<'a> {
                     format!(
                         "`form_for` needs an action whose input is one record; `{}` takes {}. Use `button_for({}, value, label)` to call it with one value",
                         action.name,
-                        describe_inputs(&inputs),
+                        describe_inputs(&self.types_by_id, &inputs),
                         action.name
                     ),
                 );
@@ -478,7 +478,7 @@ impl<'a> Checker<'a> {
                     format!(
                         "`button_for` calls an action with one value; `{}` takes {}. Use `form_for` for an action whose input is a record of several fields",
                         action.name,
-                        describe_inputs(&inputs)
+                        describe_inputs(&self.types_by_id, &inputs)
                     ),
                 );
                 return Type::String;
@@ -494,14 +494,14 @@ fn is_form_scalar(ty: &Type) -> bool {
     matches!(ty, Type::Int | Type::Float | Type::String | Type::Bool)
 }
 
-fn describe_inputs(inputs: &[(String, Type)]) -> String {
+fn describe_inputs(types: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ast::TypeDecl>, inputs: &[(String, Type)]) -> String {
     match inputs {
         [] => "no input".to_string(),
-        [(name, ty)] => format!("one input, `{name}: {}`", ty.display_name()),
+        [(name, ty)] => format!("one input, `{name}: {}`", super::type_name_in(types, ty)),
         many => format!(
             "{} inputs ({})",
             many.len(),
-            many.iter().map(|(name, ty)| format!("`{name}: {}`", ty.display_name())).collect::<Vec<_>>().join(", ")
+            many.iter().map(|(name, ty)| format!("`{name}: {}`", super::type_name_in(types, ty))).collect::<Vec<_>>().join(", ")
         ),
     }
 }

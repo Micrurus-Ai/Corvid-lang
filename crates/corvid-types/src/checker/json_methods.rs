@@ -79,8 +79,8 @@ impl<'a> Checker<'a> {
         if !got.is_assignable_to(&params[0]) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
-                    expected: params[0].display_name(),
-                    got: got.display_name(),
+                    expected: self.type_name(&params[0]),
+                    got: self.type_name(&got),
                     context: format!("argument to `{}`", method.name),
                 },
                 args[0].span(),
@@ -109,7 +109,7 @@ impl<'a> Checker<'a> {
             Ok(true) => Type::Tainted(Box::new(Type::String)),
             Ok(false) => Type::String,
             Err(no_form) => {
-                let ty = self.json_type_name(receiver);
+                let ty = self.type_name(receiver);
                 self.errors.push(TypeError::new(
                     TypeErrorKind::NoJsonForm {
                         method: "to_json".into(),
@@ -150,12 +150,12 @@ impl<'a> Checker<'a> {
         }
         let replacement = match target.as_ref() {
             Type::Struct(_) | Type::ImportedStruct(_) => {
-                let target = self.json_type_name(&target);
+                let target = self.type_name(&target);
                 format!("delete the tool and call `{target}.from_json(text)`, which returns `Result<{target}, JsonError>`")
             }
             other => format!(
                 "delete the tool, name the target with `type Decoded = {}`, and call `Decoded.from_json(text)`",
-                self.json_type_name(other)
+                self.type_name(other)
             ),
         };
         self.errors.push(TypeError::new(
@@ -404,20 +404,3 @@ fn receiver_display_name(target: &Expr) -> String {
     }
 }
 
-impl<'a> Checker<'a> {
-    /// A type name for diagnostics that names records by their
-    /// declaration rather than `struct`. Used for JSON and connector
-    /// diagnostics.
-    pub(super) fn json_type_name(&self, ty: &Type) -> String {
-        match ty {
-            Type::Struct(id) => self
-                .types_by_id
-                .get(id)
-                .map(|decl| decl.name.name.clone())
-                .unwrap_or_else(|| ty.display_name()),
-            Type::List(inner) => format!("List<{}>", self.json_type_name(inner)),
-            Type::Option(inner) => format!("Option<{}>", self.json_type_name(inner)),
-            other => other.display_name(),
-        }
-    }
-}

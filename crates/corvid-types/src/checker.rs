@@ -611,7 +611,20 @@ impl EffectFrontier {
     }
 }
 
+/// [`Checker::type_name`] for code that holds only the declarations, such
+/// as a helper that also borrows the checker's errors.
+pub(super) fn type_name_in(types: &HashMap<DefId, &TypeDecl>, ty: &Type) -> String {
+    ty.display_name_with(&|id| types.get(&id).map(|decl| decl.name.name.clone()))
+}
+
 impl<'a> Checker<'a> {
+    /// A type's name for a message, with each declared record and sum
+    /// named as the program declares it (`List<Note>`, never
+    /// `List<struct>`). Every checker message names types through this.
+    pub(super) fn type_name(&self, ty: &Type) -> String {
+        type_name_in(&self.types_by_id, ty)
+    }
+
     /// A model's `provider:` names a provider Corvid calls, and comes with
     /// the provider's own id for the model as `name:`, so a call to the
     /// model reaches that provider (embeddings E1). A model with neither is

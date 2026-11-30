@@ -27,7 +27,7 @@ impl<'a> Checker<'a> {
                     TypeErrorKind::RouteQueryFieldType {
                         path: route.path.clone(),
                         field: String::new(),
-                        ty: query.display_name(),
+                        ty: self.type_name(&query),
                     },
                     span,
                 ));
@@ -52,7 +52,7 @@ impl<'a> Checker<'a> {
                 // route is where this program uses it as a query.
                 let at = if module.is_some() { span } else { field_span };
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::RouteQueryFieldType { path: route.path.clone(), field: name, ty: ty.display_name() },
+                    TypeErrorKind::RouteQueryFieldType { path: route.path.clone(), field: name, ty: self.type_name(&ty) },
                     at,
                 ));
             }

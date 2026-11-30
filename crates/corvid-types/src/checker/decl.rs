@@ -121,7 +121,7 @@ impl<'a> Checker<'a> {
                                         message: format!(
                                             "key parameter `{}` must be String or Int (a stable, hashable job key), got {}",
                                             key.name,
-                                            ty.display_name()
+                                            self.type_name(&ty)
                                         ),
                                     },
                                     *span,
@@ -829,8 +829,8 @@ impl<'a> Checker<'a> {
                             format!(
                                 "operation `{}` mock has type `{}`, but the operation's mock is `{}`",
                                 op.name.name,
-                                got.display_name(),
-                                ret_ty.display_name()
+                                self.type_name(&got),
+                                self.type_name(&ret_ty)
                             ),
                             mock_expr.span(),
                         ));
@@ -898,7 +898,7 @@ impl<'a> Checker<'a> {
                             format!(
                                 "operation `{}` maps statuses to error variants, so its error type must be an enum, got `{}`",
                                 op.name.name,
-                                other.display_name()
+                                self.type_name(&other)
                             ),
                             op.span,
                         )),
@@ -907,7 +907,7 @@ impl<'a> Checker<'a> {
                         format!(
                             "operation `{}` declares `on status` error mappings, so it must return `Result<Success, ErrorEnum>` — got `{}`",
                             op.name.name,
-                            other.display_name()
+                            self.type_name(&other)
                         ),
                         op.span,
                     )),
@@ -982,7 +982,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::RoutePathParamType {
                             path: route.path.clone(),
                             param: param.name.name.clone(),
-                            ty: ty.display_name(),
+                            ty: self.type_name(&ty),
                         },
                         param.ty.span(),
                     ));
@@ -1860,7 +1860,7 @@ impl<'a> Checker<'a> {
                                 self.errors.push(invalid(
                                     format!(
                                         "operation `{operation}` query field `{field}` is `{}`; a query field is one of {}, an `Option` of one (omitted when `None`) or a `List` of one (the name repeated)",
-                                        self.json_type_name(&ty),
+                                        self.type_name(&ty),
                                         crate::text_parameters::TEXT_TYPES
                                     ),
                                     field_ty.span(),
@@ -1940,7 +1940,7 @@ impl<'a> Checker<'a> {
                         Some(other) => self.errors.push(invalid(
                             format!(
                                 "operation `{operation}` header `{}` takes `{}`, which is `{}`; a header's value is a `String` parameter or a fixed string",
-                                header.name, param.name, self.json_type_name(&other)
+                                header.name, param.name, self.type_name(&other)
                             ),
                             param.span,
                         )),
@@ -1991,13 +1991,13 @@ impl<'a> Checker<'a> {
         if rest_mentions {
             self.errors.push(invalid(format!(
                 "operation `{operation}` returns `{}`; a `Response` is the operation's whole result or its `Result`'s success type, never inside another type",
-                ret.display_name()
+                self.type_name(&ret)
             )));
         }
         if matches!(op.method, corvid_ast::HttpMethod::Head) && !matches!(response_body, Some(Type::Nothing)) {
             self.errors.push(invalid(format!(
                 "operation `{operation}` is a HEAD request, whose answer has no body, so it returns `Response<Nothing>` (or a `Result` of one), not `{}`",
-                ret.display_name()
+                self.type_name(&ret)
             )));
         }
     }
@@ -2044,7 +2044,7 @@ impl<'a> Checker<'a> {
                                 format!(
                                     "operation `{operation}` takes its URL from `{}`, which is `{}`; a URL is a `String`",
                                     url.name,
-                                    self.json_type_name(&ty)
+                                    self.type_name(&ty)
                                 ),
                                 url.span,
                             ));
@@ -2075,7 +2075,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(invalid(
                     format!(
                         "operation `{operation}` reads its response as text, so its body is a `String`, not `{}`",
-                        self.json_type_name(&body)
+                        self.type_name(&body)
                     ),
                     op.return_ty.span(),
                 ));
@@ -2110,7 +2110,7 @@ impl<'a> Checker<'a> {
         if ty != Type::Secret {
             self.errors.push(invalid(format!(
                 "operation `{operation}` sends `{name}` as its credential, so `{name}` must be a `Secret`, which never reaches a trace or a log; it is a `{}`",
-                ty.display_name()
+                self.type_name(&ty)
             )));
         }
         if op.protocol.is_some() {
@@ -2195,7 +2195,7 @@ impl<'a> Checker<'a> {
             self.errors.push(invalid(format!(
                 "operation `{operation}` maps failures to `{}`, which is not a variant of its error type `{}`",
                 variant.name,
-                self.json_type_name(&err)
+                self.type_name(&err)
             )));
             return;
         };
@@ -2233,7 +2233,7 @@ impl<'a> Checker<'a> {
         if nested {
             self.errors.push(invalid(format!(
                 "operation `{operation}` returns `{}`; a `Stream` is an operation's whole result, never inside another type",
-                self.json_type_name(&ret)
+                self.type_name(&ret)
             )));
         }
         match (streams_whole, op.streams) {
@@ -2242,7 +2242,7 @@ impl<'a> Checker<'a> {
             ))),
             (false, Some(_)) => self.errors.push(invalid(format!(
                 "operation `{operation}` declares `streams:` but returns `{}`, not a `Stream`",
-                self.json_type_name(&ret)
+                self.type_name(&ret)
             ))),
             _ => {}
         }
@@ -2332,7 +2332,7 @@ impl<'a> Checker<'a> {
                             if !ok {
                                 self.errors.push(invalid(format!(
                                     "operation `{operation}` multipart field `{field}` is `{}`; a part is a number, text, `Bool`, a decimal or time value, an `Upload` or `Bytes`, or an `Option` or `List` of one",
-                                    self.json_type_name(&ty)
+                                    self.type_name(&ty)
                                 )));
                             }
                         }
@@ -2340,7 +2340,7 @@ impl<'a> Checker<'a> {
                     other => self.errors.push(invalid(format!(
                         "operation `{operation}` sends `{}` as multipart, so it is a record whose fields become the parts, not `{}`",
                         body.param.name,
-                        self.json_type_name(&other)
+                        self.type_name(&other)
                     ))),
                 },
             }
@@ -2357,7 +2357,7 @@ impl<'a> Checker<'a> {
             if let Some(problem) = self.json_wire_problem(&read, false) {
                 self.errors.push(invalid(format!(
                     "operation `{operation}` reads its response as `{}`, but {problem}",
-                    self.json_type_name(&read)
+                    self.type_name(&read)
                 )));
             }
         }

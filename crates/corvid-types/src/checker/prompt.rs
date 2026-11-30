@@ -24,7 +24,7 @@ impl<'a> Checker<'a> {
             && !matches!(return_ty, Type::String | Type::Unknown)
         {
             self.errors.push(TypeError::new(TypeErrorKind::TypeMismatch {
-                expected: "String".into(), got: return_ty.display_name(),
+                expected: "String".into(), got: self.type_name(&return_ty),
                 context: format!("return type of function-calling prompt `{}`", p.name.name),
             }, p.return_ty.span()));
         }
@@ -38,7 +38,7 @@ impl<'a> Checker<'a> {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
                     expected: "Stream<T>".into(),
-                    got: return_ty.display_name(),
+                    got: self.type_name(&return_ty),
                     context: format!("stream modifiers on prompt `{}`", p.name.name),
                 },
                 p.span,
@@ -89,7 +89,7 @@ impl<'a> Checker<'a> {
                             TypeErrorKind::PromptCitationRequiresGrounded {
                                 prompt: p.name.name.clone(),
                                 param: param_name.clone(),
-                                got: param_ty.display_name(),
+                                got: self.type_name(&param_ty),
                             },
                             param.name.span,
                         ));
@@ -118,7 +118,7 @@ impl<'a> Checker<'a> {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::RouteGuardNotBool {
                                 prompt: p.name.name.clone(),
-                                got: ty.display_name(),
+                                got: self.type_name(&ty),
                             },
                             expr.span(),
                         ));
@@ -360,8 +360,8 @@ impl<'a> Checker<'a> {
                                     stage: "propose".into(),
                                     target: spec.proposer.name.clone(),
                                     index: i,
-                                    expected: outer.display_name(),
-                                    got: got.display_name(),
+                                    expected: self.type_name(&outer),
+                                    got: self.type_name(&got),
                                 },
                                 spec.proposer.span,
                             ));
@@ -397,8 +397,8 @@ impl<'a> Checker<'a> {
                             stage: "challenge".into(),
                             target: spec.challenger.name.clone(),
                             index: 0,
-                            expected: prop_ret.display_name(),
-                            got: chal_params[0].display_name(),
+                            expected: self.type_name(&prop_ret),
+                            got: self.type_name(&chal_params[0]),
                         },
                         spec.challenger.span,
                     ));
@@ -433,8 +433,8 @@ impl<'a> Checker<'a> {
                                 stage: "adjudicate".into(),
                                 target: spec.adjudicator.name.clone(),
                                 index: 0,
-                                expected: prop_ret.display_name(),
-                                got: adj_params[0].display_name(),
+                                expected: self.type_name(&prop_ret),
+                                got: self.type_name(&adj_params[0]),
                             },
                             spec.adjudicator.span,
                         ));
@@ -449,8 +449,8 @@ impl<'a> Checker<'a> {
                                 stage: "adjudicate".into(),
                                 target: spec.adjudicator.name.clone(),
                                 index: 1,
-                                expected: chal_ret.display_name(),
-                                got: adj_params[1].display_name(),
+                                expected: self.type_name(&chal_ret),
+                                got: self.type_name(&adj_params[1]),
                             },
                             spec.adjudicator.span,
                         ));
@@ -468,8 +468,8 @@ impl<'a> Checker<'a> {
                             prompt: p.name.name.clone(),
                             stage: "adjudicate".into(),
                             target: spec.adjudicator.name.clone(),
-                            expected: outer_ret.display_name(),
-                            got: adj_ret.display_name(),
+                            expected: self.type_name(&outer_ret),
+                            got: self.type_name(&adj_ret),
                         },
                         spec.adjudicator.span,
                     ));
@@ -504,7 +504,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::AdversarialAdjudicatorMissingContradictionField {
                             prompt: p.name.name.clone(),
                             target: spec.adjudicator.name.clone(),
-                            got: adj_ret.display_name(),
+                            got: self.type_name(&adj_ret),
                         },
                         spec.adjudicator.span,
                     ));

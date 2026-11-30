@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
             Type::Unknown => Type::Unknown,
             other => {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::FanOutList { got: other.display_name() },
+                    TypeErrorKind::FanOutList { got: self.type_name(&other) },
                     iterable.span(),
                 ));
                 Type::Unknown
@@ -61,7 +61,7 @@ impl<'a> Checker<'a> {
         }
         match self.check_expr(limit) {
             Type::Int | Type::Unknown => {}
-            other => self.errors.push(refuse(format!("is a `{}`, not an `Int`", other.display_name()), limit.span())),
+            other => self.errors.push(refuse(format!("is a `{}`, not an `Int`", self.type_name(&other)), limit.span())),
         }
     }
 }

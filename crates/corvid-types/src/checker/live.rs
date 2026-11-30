@@ -63,8 +63,8 @@ impl<'a> Checker<'a> {
                 if expected != got {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: expected.display_name(),
-                            got: got.display_name(),
+                            expected: self.type_name(&expected),
+                            got: self.type_name(&got),
                             context: format!("live path parameter `{}`", param.name.name),
                         },
                         value.span(),

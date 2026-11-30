@@ -36,7 +36,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "Bool".into(),
-                        got: lt.display_name(),
+                        got: self.type_name(&lt),
                         context: "logical operator".into(),
                     },
                     l.span(),
@@ -46,7 +46,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "Bool".into(),
-                        got: rt.display_name(),
+                        got: self.type_name(&rt),
                         context: "logical operator".into(),
                     },
                     r.span(),
@@ -122,7 +122,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Int, Float, two Strings, or two compatible Lists".into(),
-                            got: format!("{} and {}", a.display_name(), b.display_name()),
+                            got: format!("{} and {}", self.type_name(&a), self.type_name(&b)),
                             context: "`+` operator".into(),
                         },
                         l.span().merge(r.span()),
@@ -140,7 +140,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Int or Float".into(),
-                            got: format!("{} and {}", a.display_name(), b.display_name()),
+                            got: format!("{} and {}", self.type_name(&a), self.type_name(&b)),
                             context: "arithmetic operator".into(),
                         },
                         l.span().merge(r.span()),
@@ -152,8 +152,8 @@ impl<'a> Checker<'a> {
                 if !lt.is_assignable_to(&rt) && !rt.is_assignable_to(&lt) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: lt.display_name(),
-                            got: rt.display_name(),
+                            expected: self.type_name(&lt),
+                            got: self.type_name(&rt),
                             context: "comparison".into(),
                         },
                         l.span().merge(r.span()),
@@ -205,7 +205,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Int, Float or Decimal".into(),
-                            got: other.display_name(),
+                            got: self.type_name(&other),
                             context: match op {
                                 UnaryOp::Pos => "unary `+`".into(),
                                 _ => "unary `-`".into(),
@@ -222,7 +222,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),
-                            got: other.display_name(),
+                            got: self.type_name(&other),
                             context: "unary `not`".into(),
                         },
                         operand.span(),
@@ -262,7 +262,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::InvalidTryPropagate {
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                     },
                     span,
                 ));
@@ -287,7 +287,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::InvalidRetryTarget {
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                     },
                     span,
                 ));
@@ -313,8 +313,8 @@ impl<'a> Checker<'a> {
         if body_ty != Type::Unknown && fallback_ty != Type::Unknown && !fallback_ty.is_assignable_to(&body_ty) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TryElseFallbackType {
-                    expected: body_ty.display_name(),
-                    got: fallback_ty.display_name(),
+                    expected: self.type_name(&body_ty),
+                    got: self.type_name(&fallback_ty),
                 },
                 fallback.span(),
             ));
@@ -341,14 +341,14 @@ impl<'a> Checker<'a> {
             Some(current) if required.is_assignable_to(current) => {}
             Some(current) => self.errors.push(TypeError::new(
                 TypeErrorKind::TryPropagateReturnMismatch {
-                    expected: required.display_name(),
-                    got: current.display_name(),
+                    expected: self.type_name(&required),
+                    got: self.type_name(&current),
                 },
                 span,
             )),
             None => self.errors.push(TypeError::new(
                 TypeErrorKind::TryPropagateReturnMismatch {
-                    expected: required.display_name(),
+                    expected: self.type_name(&required),
                     got: "no enclosing return type".into(),
                 },
                 span,

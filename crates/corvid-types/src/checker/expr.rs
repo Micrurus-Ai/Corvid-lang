@@ -113,8 +113,8 @@ impl<'a> Checker<'a> {
                     if !kt.is_assignable_to(key_ty) {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
-                                expected: key_ty.display_name(),
-                                got: kt.display_name(),
+                                expected: self.type_name(&key_ty),
+                                got: self.type_name(&kt),
                                 context: "map key".into(),
                             },
                             index.span(),
@@ -128,7 +128,7 @@ impl<'a> Checker<'a> {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
                                 expected: "Int".into(),
-                                got: index_ty.display_name(),
+                                got: self.type_name(&index_ty),
                                 context: "list index".into(),
                             },
                             index.span(),
@@ -141,7 +141,7 @@ impl<'a> Checker<'a> {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::TypeMismatch {
                                     expected: "List".into(),
-                                    got: other.display_name(),
+                                    got: self.type_name(&other),
                                     context: "indexed value".into(),
                                 },
                                 *span,
@@ -209,8 +209,8 @@ impl<'a> Checker<'a> {
                     {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
-                                expected: key_ty.display_name(),
-                                got: kt.display_name(),
+                                expected: self.type_name(&key_ty),
+                                got: self.type_name(&kt),
                                 context: format!("map key {}", i + 1),
                             },
                             k.span(),
@@ -225,8 +225,8 @@ impl<'a> Checker<'a> {
                         } else if !(matches!(val_ty, Type::Float) && matches!(vt, Type::Int)) {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::TypeMismatch {
-                                    expected: val_ty.display_name(),
-                                    got: vt.display_name(),
+                                    expected: self.type_name(&val_ty),
+                                    got: self.type_name(&vt),
                                     context: format!("map value {}", i + 1),
                                 },
                                 v.span(),
@@ -263,8 +263,8 @@ impl<'a> Checker<'a> {
                         {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::TypeMismatch {
-                                    expected: elem_ty.display_name(),
-                                    got: item_ty.display_name(),
+                                    expected: self.type_name(&elem_ty),
+                                    got: self.type_name(&item_ty),
                                     context: format!("list element {}", i + 1),
                                 },
                                 item.span(),
@@ -585,7 +585,7 @@ impl<'a> Checker<'a> {
                     None => {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::UnknownField {
-                                struct_name: target_ty.display_name(),
+                                struct_name: self.type_name(&target_ty),
                                 field: field.name.clone(),
                             },
                             span,
@@ -598,7 +598,7 @@ impl<'a> Checker<'a> {
                 Some((_, ty)) => ty,
                 None => {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::UnknownField { struct_name: target_ty.display_name(), field: field.name.clone() },
+                        TypeErrorKind::UnknownField { struct_name: self.type_name(&target_ty), field: field.name.clone() },
                         span,
                     ));
                     Type::Unknown
@@ -632,7 +632,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::NotAStruct {
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                     },
                     target.span(),
                 ));
@@ -689,7 +689,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::NotAStruct {
-                        got: format!("Partial<{}>", other.display_name()),
+                        got: format!("Partial<{}>", self.type_name(&other)),
                     },
                     span,
                 ));
@@ -723,7 +723,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ReplayTraceNotATraceId {
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                     },
                     trace.span(),
                 ));
@@ -764,7 +764,7 @@ impl<'a> Checker<'a> {
                 let from = arm_ty.clone();
                 self.record_if_grounded_coercion(&from, existing, arm.body.span());
             }
-            unify_replay_arm_type(&mut joined, arm_ty, &mut self.errors, arm, "a `when` arm");
+            unify_replay_arm_type(&mut joined, arm_ty, &mut self.errors, &self.types_by_id, arm, "a `when` arm");
         }
 
         let else_ty = self.check_expr(else_body);
@@ -773,7 +773,7 @@ impl<'a> Checker<'a> {
             let from = else_ty.clone();
             self.record_if_grounded_coercion(&from, existing, else_body.span());
         }
-        unify_replay_arm_type_for_else(&mut joined, else_ty, &mut self.errors, else_body);
+        unify_replay_arm_type_for_else(&mut joined, else_ty, &mut self.errors, &self.types_by_id, else_body);
 
         joined.unwrap_or(Type::Unknown)
     }
@@ -952,6 +952,7 @@ fn unify_replay_arm_type(
     joined: &mut Option<Type>,
     arm_ty: Type,
     errors: &mut Vec<TypeError>,
+    types: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ast::TypeDecl>,
     arm: &ReplayArm,
     context: &str,
 ) {
@@ -963,8 +964,8 @@ fn unify_replay_arm_type(
             if !arm_ty.is_assignable_to(existing) && !existing.is_assignable_to(&arm_ty) {
                 errors.push(TypeError::new(
                     TypeErrorKind::ReplayArmTypeMismatch {
-                        expected: existing.display_name(),
-                        got: arm_ty.display_name(),
+                        expected: super::type_name_in(types, &existing),
+                        got: super::type_name_in(types, &arm_ty),
                         context: context.to_string(),
                     },
                     arm.body.span(),
@@ -978,6 +979,7 @@ fn unify_replay_arm_type_for_else(
     joined: &mut Option<Type>,
     else_ty: Type,
     errors: &mut Vec<TypeError>,
+    types: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ast::TypeDecl>,
     else_body: &Expr,
 ) {
     match joined {
@@ -988,8 +990,8 @@ fn unify_replay_arm_type_for_else(
             if !else_ty.is_assignable_to(existing) && !existing.is_assignable_to(&else_ty) {
                 errors.push(TypeError::new(
                     TypeErrorKind::ReplayArmTypeMismatch {
-                        expected: existing.display_name(),
-                        got: else_ty.display_name(),
+                        expected: super::type_name_in(types, &existing),
+                        got: super::type_name_in(types, &else_ty),
                         context: "the `else` arm".into(),
                     },
                     else_body.span(),

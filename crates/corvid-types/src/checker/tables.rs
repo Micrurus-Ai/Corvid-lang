@@ -438,8 +438,8 @@ impl<'a> Checker<'a> {
             if !got.is_assignable_to(param) {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
-                        expected: param.display_name(),
-                        got: got.display_name(),
+                        expected: self.type_name(&param),
+                        got: self.type_name(&got),
                         context: format!("argument to `{label}`"),
                     },
                     arg.span(),
@@ -496,7 +496,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "Int".into(),
-                        got: got.display_name(),
+                        got: self.type_name(&got),
                         context: "argument to `take`".into(),
                     },
                     count.span(),
@@ -624,7 +624,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.query_error(
                     at,
-                    &format!("`{name}` adds an `Int`, `Decimal` or `Duration` column; `{column}` is a `{}`", other.display_name()),
+                    &format!("`{name}` adds an `Int`, `Decimal` or `Duration` column; `{column}` is a `{}`", self.type_name(&other)),
                 );
                 Type::Unknown
             }

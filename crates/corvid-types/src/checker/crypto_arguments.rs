@@ -24,7 +24,7 @@ impl<'a> Checker<'a> {
         let got = self.check_expr(key);
         if !is_hmac_key_type(&got) {
             self.errors.push(TypeError::new(
-                TypeErrorKind::HmacKeyType { method: method.to_string(), got: got.display_name() },
+                TypeErrorKind::HmacKeyType { method: method.to_string(), got: self.type_name(&got) },
                 key.span(),
             ));
         }

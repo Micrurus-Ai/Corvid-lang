@@ -131,8 +131,8 @@ impl<'a> Checker<'a> {
                             if !got.is_assignable_to(pty) {
                                 self.errors.push(TypeError::new(
                                     TypeErrorKind::TypeMismatch {
-                                        expected: pty.display_name(),
-                                        got: got.display_name(),
+                                        expected: self.type_name(&pty),
+                                        got: self.type_name(&got),
                                         context: format!("argument to `{}`", name.name),
                                     },
                                     arg.span(),
@@ -150,7 +150,7 @@ impl<'a> Checker<'a> {
                     other => {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::NotCallable {
-                                got: other.display_name(),
+                                got: self.type_name(&other),
                             },
                             callee.span(),
                         ));
@@ -299,7 +299,7 @@ impl<'a> Checker<'a> {
                         TypeErrorKind::TaintedDangerousArgument {
                             tool: tool_name.to_string(),
                             argument_index: i + 1,
-                            arg_type: arg_ty.display_name(),
+                            arg_type: self.type_name(&arg_ty),
                         },
                         args.get(i).map(|a| a.span()).unwrap_or(span),
                         "taint.untrusted_cannot_reach_dangerous",
@@ -533,7 +533,7 @@ impl<'a> Checker<'a> {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
                                 expected: "Int".into(),
-                                got: t.display_name(),
+                                got: self.type_name(&t),
                                 context: "argument to `range`".into(),
                             },
                             arg.span(),
@@ -561,7 +561,7 @@ impl<'a> Checker<'a> {
                 if !is_weakable_type(&target_ty) && !matches!(target_ty, Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::InvalidWeakNewTarget {
-                            got: target_ty.display_name(),
+                            got: self.type_name(&target_ty),
                         },
                         args[0].span(),
                     ));
@@ -610,7 +610,7 @@ impl<'a> Checker<'a> {
                     other => {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::InvalidWeakUpgradeTarget {
-                                got: other.display_name(),
+                                got: self.type_name(&other),
                             },
                             args[0].span(),
                         ));
@@ -640,7 +640,7 @@ impl<'a> Checker<'a> {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
                                 expected: "Stream<T>".into(),
-                                got: other.display_name(),
+                                got: self.type_name(&other),
                                 context: "resume_token argument".into(),
                             },
                             args[0].span(),
@@ -739,7 +739,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "List<Item>".into(),
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                         context: "Page items".into(),
                     },
                     args[0].span(),
@@ -754,7 +754,7 @@ impl<'a> Checker<'a> {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
                     expected: "Option<String>".into(),
-                    got: cursor_ty.display_name(),
+                    got: self.type_name(&cursor_ty),
                     context: "Page next_cursor".into(),
                 },
                 args[1].span(),
@@ -784,7 +784,7 @@ impl<'a> Checker<'a> {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
                     expected: "String".into(),
-                    got: prompt_ty.display_name(),
+                    got: self.type_name(&prompt_ty),
                     context: "ask prompt".into(),
                 },
                 args[0].span(),
@@ -824,7 +824,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "List<T>".into(),
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                         context: "choose options".into(),
                     },
                     args[0].span(),
@@ -939,8 +939,8 @@ impl<'a> Checker<'a> {
                 if !token_inner.is_assignable_to(prompt_inner) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: format!("ResumeToken<{}>", prompt_inner.display_name()),
-                            got: format!("ResumeToken<{}>", token_inner.display_name()),
+                            expected: format!("ResumeToken<{}>", self.type_name(&prompt_inner)),
+                            got: format!("ResumeToken<{}>", self.type_name(&token_inner)),
                             context: "resume token".into(),
                         },
                         args[1].span(),
@@ -953,7 +953,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "ResumeToken<T>".into(),
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                         context: "resume token".into(),
                     },
                     args[1].span(),
@@ -964,7 +964,7 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
                         expected: "streaming prompt".into(),
-                        got: other.display_name(),
+                        got: self.type_name(&other),
                         context: "first resume argument".into(),
                     },
                     args[0].span(),
@@ -1092,8 +1092,8 @@ impl<'a> Checker<'a> {
                 if !got.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: param_ty.display_name(),
-                            got: got.display_name(),
+                            expected: self.type_name(&param_ty),
+                            got: self.type_name(&got),
                             context: format!("argument to `{}`", method_name.name),
                         },
                         arg.span(),
@@ -1146,7 +1146,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::UnknownMethod {
-                        receiver: other.display_name(),
+                        receiver: self.type_name(&other),
                         method: method_name.name.clone(),
                         suggestion: crate::builtin_methods::closest_builtin_method(&other, &method_name.name)
                             .map(str::to_string),
@@ -1248,8 +1248,8 @@ impl<'a> Checker<'a> {
                 if !arg_ty.is_assignable_to(&field_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: field_ty.display_name(),
-                            got: arg_ty.display_name(),
+                            expected: self.type_name(&field_ty),
+                            got: self.type_name(&arg_ty),
                             context: format!("field `{}` of `{name}`", field.name.name),
                         },
                         arg.span(),
@@ -1312,8 +1312,8 @@ impl<'a> Checker<'a> {
                 if !arg_ty.is_assignable_to(&field_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: field_ty.display_name(),
-                            got: arg_ty.display_name(),
+                            expected: self.type_name(&field_ty),
+                            got: self.type_name(&arg_ty),
                             context: format!("field `{}` of `{name}`", field.name.name),
                         },
                         arg.span(),
@@ -1374,8 +1374,8 @@ impl<'a> Checker<'a> {
                 if !tainted_of_assignable && !arg_ty.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: param_ty.display_name(),
-                            got: arg_ty.display_name(),
+                            expected: self.type_name(&param_ty),
+                            got: self.type_name(&arg_ty),
                             context: format!("argument {} to `{callee_name}`", i + 1),
                         },
                         arg.span(),

@@ -11,14 +11,14 @@ impl<'a> Checker<'a> {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::NonScalarInExternC {
                         agent: a.name.name.clone(),
-                        offender_type: ty.display_name(),
+                        offender_type: self.type_name(&ty),
                         position: format!("parameter `{}`", param.name.name),
                     },
                     param.span,
                 ));
                 continue;
             }
-            match infer_extern_param_ownership(&ty) {
+            match infer_extern_param_ownership(&self.types_by_id, &ty) {
                 Ok(inferred) => {
                     if let Some(declared) = param.ownership.as_ref() {
                         if !ownership_matches(declared, &inferred) {
@@ -66,14 +66,14 @@ impl<'a> Checker<'a> {
             self.errors.push(TypeError::new(
                 TypeErrorKind::NonScalarInExternC {
                     agent: a.name.name.clone(),
-                    offender_type: ret.display_name(),
+                    offender_type: self.type_name(&ret),
                     position: "return type".into(),
                 },
                 a.return_ty.span(),
             ));
             return;
         }
-        match infer_extern_return_ownership(&ret) {
+        match infer_extern_return_ownership(&self.types_by_id, &ret) {
             Ok(inferred) => {
                 if let Some(declared) = a.return_ownership.as_ref() {
                     if !ownership_matches(declared, &inferred) {
@@ -155,7 +155,7 @@ struct InferredOwnership {
     reason: String,
 }
 
-fn infer_extern_param_ownership(ty: &Type) -> Result<InferredOwnership, String> {
+fn infer_extern_param_ownership(types: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ast::TypeDecl>, ty: &Type) -> Result<InferredOwnership, String> {
     match ty {
         Type::String | Type::TraceId => Ok(InferredOwnership {
             mode: OwnershipMode::Borrowed,
@@ -182,12 +182,12 @@ fn infer_extern_param_ownership(ty: &Type) -> Result<InferredOwnership, String> 
         }),
         other => Err(format!(
             "the compiler cannot infer a stable ownership mode for extern parameter type `{}`",
-            other.display_name()
+            super::type_name_in(types, other)
         )),
     }
 }
 
-fn infer_extern_return_ownership(ty: &Type) -> Result<InferredOwnership, String> {
+fn infer_extern_return_ownership(types: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ast::TypeDecl>, ty: &Type) -> Result<InferredOwnership, String> {
     match ty {
         Type::Int | Type::Float | Type::Bool | Type::Nothing | Type::String | Type::TraceId => {
             Ok(InferredOwnership {
@@ -218,7 +218,7 @@ fn infer_extern_return_ownership(ty: &Type) -> Result<InferredOwnership, String>
         }),
         other => Err(format!(
             "the compiler cannot infer a stable ownership mode for extern return type `{}`",
-            other.display_name()
+            super::type_name_in(types, other)
         )),
     }
 }

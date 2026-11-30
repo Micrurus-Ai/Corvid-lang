@@ -616,8 +616,8 @@ impl<'a> Checker<'a> {
                         if !arg_ty.is_assignable_to(&field_ty) {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::TypeMismatch {
-                                    expected: field_ty.display_name(),
-                                    got: arg_ty.display_name(),
+                                    expected: self.type_name(&field_ty),
+                                    got: self.type_name(&arg_ty),
                                     context: format!("field `{}` of `{name}`", field.name.name),
                                 },
                                 arg.span(),
@@ -669,8 +669,8 @@ impl<'a> Checker<'a> {
                 if !arg_ty.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: param_ty.display_name(),
-                            got: arg_ty.display_name(),
+                            expected: self.type_name(&param_ty),
+                            got: self.type_name(&arg_ty),
                             context: format!("argument {} to `{callee_name}`", i + 1),
                         },
                         arg.span(),

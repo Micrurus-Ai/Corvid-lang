@@ -308,3 +308,53 @@ print("ok")
     let stdout = run(&mut Command::new(&binary), "swift program");
     assert_eq!(stdout.trim(), "ok");
 }
+
+/// The Kotlin SDK reads a search result as `CorvidRanked<Line>`, its item
+/// and its score, writes it back, and refuses one without a score.
+#[test]
+fn kotlin_models_round_trip_ranked_results() {
+    let (Some(kotlinc), Some(classpath)) = (tool("CORVID_KOTLINC", "kotlinc"), std::env::var_os("CORVID_KOTLIN_CLASSPATH")) else {
+        eprintln!("skipping: set CORVID_KOTLINC and CORVID_KOTLIN_CLASSPATH to compile the Kotlin SDK");
+        return;
+    };
+    let classpath = classpath.to_string_lossy().into_owned();
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "Models.kt", &emit_sdk(&contract_of(RANKED_SRC), SdkLanguage::Kotlin).unwrap().remove(0).contents);
+    write(
+        dir.path(),
+        "Check.kt",
+        &format!(
+            r####"import kotlinx.serialization.json.Json
+
+fun main() {{
+    val results = Results.fromJson("""{RESULTS}""")
+    val first: CorvidRanked<Line> = results.found[0]
+    check(first.item.sku == "a" && first.score == 0.93 && results.found[1].score == -0.25) {{ "results: $results" }}
+    check(Json.parseToJsonElement(results.toJson()) == Json.parseToJsonElement("""{RESULTS}""")) {{ "round trip: ${{results.toJson()}}" }}
+    val failed = runCatching {{ Results.fromJson("""{{"found": [{{"item": {{"sku": "a"}}}}]}}""") }}
+    check(failed.isFailure) {{ "a result without its score must fail" }}
+    println("ok")
+}}
+"####
+        ),
+    );
+    let jar = dir.path().join("check.jar");
+    run(
+        Command::new(&kotlinc)
+            .args(["-cp", &classpath, "-include-runtime", "-d"])
+            .arg(&jar)
+            .args(["Models.kt", "Check.kt"])
+            .current_dir(dir.path()),
+        "kotlinc",
+    );
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let stdout = run(
+        Command::new(std::env::var_os("CORVID_JAVA").unwrap_or_else(|| "java".into()))
+            .arg("-cp")
+            .arg(format!("{}{separator}{classpath}", jar.display()))
+            .arg("CheckKt")
+            .current_dir(dir.path()),
+        "java",
+    );
+    assert_eq!(stdout.trim(), "ok");
+}

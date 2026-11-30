@@ -125,7 +125,7 @@ impl<'a> Checker<'a> {
                     invalid(&format!(
                         "`{}` is not a record type (it aliases `{}`)",
                         name.name,
-                        other.display_name()
+                        self.type_name(&other)
                     )),
                     name.span,
                 ));
@@ -189,8 +189,8 @@ impl<'a> Checker<'a> {
             if !got.is_assignable_to(&field_ty) {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
-                        expected: field_ty.display_name(),
-                        got: got.display_name(),
+                        expected: self.type_name(&field_ty),
+                        got: self.type_name(&got),
                         context: format!("field `{}` of `{}`", f.name.name, name.name),
                     },
                     f.span,
@@ -210,7 +210,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: name.name.clone(),
-                            got: spread_ty.display_name(),
+                            got: self.type_name(&spread_ty),
                             context: format!("`..base` spread of `{}`", name.name),
                         },
                         s.span(),

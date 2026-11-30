@@ -62,8 +62,8 @@ impl<'a> Checker<'a> {
                 if !body_ty.is_assignable_to(expected_ret) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: expected_ret.display_name(),
-                            got: body_ty.display_name(),
+                            expected: self.type_name(&expected_ret),
+                            got: self.type_name(&body_ty),
                             context: "lambda body".into(),
                         },
                         body.span(),

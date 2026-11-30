@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### Checker messages name declared types
+
+A checker message printed every declared type as `struct`: ``declared `List<struct>`, but the body returns `List<struct>` ``. Found while testing E2a. All 174 places a checker message renders a type now go through one method, `Checker::type_name`, which names each record and sum as declared (`List<Note>`, `Ranked<Other>`). Helpers that borrow the checker's errors use `type_name_in` with the declarations. The JSON messages had their own partial copy (`json_type_name`, records inside `List` and `Option` only); it is gone. Imported types already carried their names.
+
+**Proof:** `diagnostic_type_names.rs` covers a return, a list, an annotated binding, a call argument and a `Ranked` mismatch, each naming both types and never saying `struct`. `ranked_type.rs` now expects `Ranked<Note>`.
+
 ### CI compiles the Kotlin SDK
 
 The compiled-SDK round trip for Kotlin skipped on every job, because no runner set `CORVID_KOTLINC`. So nothing proved that the generated Kotlin compiles, and the Mac session could not ship the Kotlin tensor form.

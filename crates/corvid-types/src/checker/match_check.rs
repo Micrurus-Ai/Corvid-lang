@@ -42,7 +42,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),
-                            got: g_ty.display_name(),
+                            got: self.type_name(&g_ty),
                             context: "match arm guard".into(),
                         },
                         guard.span(),
@@ -65,8 +65,8 @@ impl<'a> Checker<'a> {
                     } else {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
-                                expected: prev.display_name(),
-                                got: body_ty.display_name(),
+                                expected: self.type_name(&prev),
+                                got: self.type_name(&body_ty),
                                 context: "match arm result".into(),
                             },
                             arm.body.span(),
@@ -91,8 +91,8 @@ impl<'a> Checker<'a> {
                 if !lit_ty.is_assignable_to(scrut_ty) && !scrut_ty.is_assignable_to(&lit_ty) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: scrut_ty.display_name(),
-                            got: lit_ty.display_name(),
+                            expected: self.type_name(&scrut_ty),
+                            got: self.type_name(&lit_ty),
                             context: "literal pattern".into(),
                         },
                         *span,
@@ -115,7 +115,7 @@ impl<'a> Checker<'a> {
                         if !matches!(scrut_ty, Type::Option(_) | Type::Unknown) {
                             self.errors.push(TypeError::new(
                                 TypeErrorKind::TypeMismatch {
-                                    expected: scrut_ty.display_name(),
+                                    expected: self.type_name(&scrut_ty),
                                     got: "None".into(),
                                     context: "pattern".into(),
                                 },
@@ -197,7 +197,7 @@ impl<'a> Checker<'a> {
                             _ => {
                                 self.errors.push(TypeError::new(
                                     TypeErrorKind::TypeMismatch {
-                                        expected: scrut_ty.display_name(),
+                                        expected: self.type_name(&scrut_ty),
                                         got: format!("a `{}` pattern", name.name),
                                         context: "pattern".into(),
                                     },
@@ -242,7 +242,7 @@ impl<'a> Checker<'a> {
                     if o != n {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
-                                expected: scrut_ty.display_name(),
+                                expected: self.type_name(&scrut_ty),
                                 got: name.name.clone(),
                                 context: "record pattern".into(),
                             },
@@ -323,7 +323,7 @@ impl<'a> Checker<'a> {
             Type::Unknown => {}
             other => self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
-                    expected: other.display_name(),
+                    expected: self.type_name(&other),
                     got: format!("the conflict case `{}`", case.name()),
                     context: "pattern".into(),
                 },
@@ -342,7 +342,7 @@ impl<'a> Checker<'a> {
             other => {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
-                        expected: other.display_name(),
+                        expected: self.type_name(&other),
                         got: self.symbols.get(variant_id).name.clone(),
                         context: "variant pattern".into(),
                     },

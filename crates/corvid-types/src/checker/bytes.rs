@@ -44,8 +44,8 @@ impl<'a> Checker<'a> {
         };
         self.errors.push(TypeError::new(
             TypeErrorKind::BytesOperatorMismatch {
-                left: lt.display_name(),
-                right: rt.display_name(),
+                left: self.type_name(&lt),
+                right: self.type_name(&rt),
                 hint: hint.to_string(),
             },
             l.span().merge(r.span()),

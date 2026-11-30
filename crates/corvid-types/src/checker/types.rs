@@ -38,7 +38,7 @@ impl<'a> Checker<'a> {
                 if !is_weakable_type(&inner_ty) && !matches!(inner_ty, Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::InvalidWeakTargetType {
-                            got: inner_ty.display_name(),
+                            got: self.type_name(&inner_ty),
                         },
                         *span,
                     ));
@@ -264,7 +264,7 @@ impl<'a> Checker<'a> {
             Ok(outputs @ Type::ModelOutputs(_)) => outputs,
             Ok(tensor) => refuse(
                 self,
-                format!("it has one output, so a call returns `{}`; `{model}.{name}` is the record of a model with several", tensor.display_name()),
+                format!("it has one output, so a call returns `{}`; `{model}.{name}` is the record of a model with several", self.type_name(&tensor)),
             ),
             Err(reason) => refuse(self, reason),
         }

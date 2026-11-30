@@ -106,7 +106,7 @@ impl<'a> Checker<'a> {
             let target = self
                 .types
                 .get(&expr.span())
-                .map(|t| t.display_name())
+                .map(|t| self.type_name(&t))
                 .unwrap_or_else(|| "value".into());
             self.errors.push(TypeError::with_guarantee(
                 TypeErrorKind::GroundedPureLaundering {

@@ -155,7 +155,7 @@ impl<'a> Checker<'a> {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
                     expected: "Decimal or Int".into(),
-                    got: format!("{} and {}", lt.display_name(), rt.display_name()),
+                    got: format!("{} and {}", self.type_name(&lt), self.type_name(&rt)),
                     context: format!("{} operator", operator_name(op)),
                 },
                 l.span().merge(r.span()),

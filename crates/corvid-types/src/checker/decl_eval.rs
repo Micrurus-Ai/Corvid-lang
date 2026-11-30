@@ -95,8 +95,8 @@ impl<'a> Checker<'a> {
                 if expected != got {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
-                            expected: expected.display_name(),
-                            got: got.display_name(),
+                            expected: self.type_name(&expected),
+                            got: self.type_name(&got),
                             context: format!(
                                 "mock `{}` parameter `{}`",
                                 m.target.name, mock_param.name.name
@@ -111,8 +111,8 @@ impl<'a> Checker<'a> {
             if expected != got {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::TypeMismatch {
-                        expected: expected.display_name(),
-                        got: got.display_name(),
+                        expected: self.type_name(&expected),
+                        got: self.type_name(&got),
                         context: format!("mock `{}` return type", m.target.name),
                     },
                     m.return_ty.span(),
@@ -185,7 +185,7 @@ impl<'a> Checker<'a> {
                 if !matches!(ty.ungrounded(), Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::AssertNotBool {
-                            got: ty.display_name(),
+                            got: self.type_name(&ty),
                         },
                         *span,
                     ));

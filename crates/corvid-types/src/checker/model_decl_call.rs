@@ -56,7 +56,7 @@ impl<'a> Checker<'a> {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
                     expected: "String".into(),
-                    got: given.display_name(),
+                    got: self.type_name(&given),
                     context: format!("the text `{}.embed` embeds", model.name),
                 },
                 *arg_span,
