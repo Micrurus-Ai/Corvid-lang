@@ -250,6 +250,14 @@ pub enum Type {
     /// those. [`ConflictCases`] has the rules.
     Conflict(Box<Type>, ConflictCases),
 
+    /// Compiler-known `Ranked<T>` (embeddings E2): one result of a search
+    /// or a reranker, the `item` and how close it is (`score`). A
+    /// read-only record whose fields [`Type::ranked_fields`] lists. Only a
+    /// search or a reranker makes one, so a score is always measured,
+    /// never claimed: there is no constructor and no reading one from
+    /// JSON.
+    Ranked(Box<Type>),
+
     /// Compiler-known `TraceId` — an opaque handle to a recorded
     /// JSONL trace, used as the subject of a `replay <expr>:`
     /// expression. String literals coerce to `TraceId` inside a
@@ -368,6 +376,13 @@ impl Type {
             ("next_cursor", Type::Option(Box::new(Type::String))),
             ("has_more", Type::Bool),
         ]
+    }
+
+    /// The fields of a `Ranked<Item>` in display order: the item, and its
+    /// score. The checker, the runtime, the JSON form, the contract and
+    /// every client read the shape from here.
+    pub fn ranked_fields(item: &Type) -> [(&'static str, Type); 2] {
+        [("item", item.clone()), ("score", Type::Float)]
     }
 
     /// The type a bare compiler-known name denotes in source (`Int`,
@@ -500,6 +515,7 @@ impl Type {
             Type::Page(inner) => format!("Page<{}>", name(inner)),
             Type::Response(inner) => format!("Response<{}>", name(inner)),
             Type::Conflict(row, _) => format!("Conflict<{}>", name(row)),
+            Type::Ranked(item) => format!("Ranked<{}>", name(item)),
             Type::TraceId => "TraceId".into(),
             Type::DbHandle => "DbHandle".into(),
             Type::JsonValue => "JsonValue".into(),
@@ -575,6 +591,7 @@ impl Type {
             | Type::Page(inner)
             | Type::Response(inner)
             | Type::Conflict(inner, _)
+            | Type::Ranked(inner)
             | Type::Weak(inner, _) => inner.mentions(found),
             Type::Map(a, b) | Type::Result(a, b) => a.mentions(found) || b.mentions(found),
             Type::Function { params, ret, .. } => ret.mentions(found) || params.iter().any(|p| p.mentions(found)),
@@ -605,6 +622,7 @@ impl Type {
             | Type::Page(inner)
             | Type::Response(inner)
             | Type::Conflict(inner, _)
+            | Type::Ranked(inner)
             | Type::Weak(inner, _) => inner.replace_within(replace),
             Type::Map(a, b) | Type::Result(a, b) => {
                 let a = a.replace_within(replace);
@@ -676,6 +694,7 @@ impl Type {
             (Type::Conflict(a, cases_a), Type::Conflict(b, cases_b)) => {
                 a.is_assignable_to(b) && cases_a.is_within(*cases_b)
             }
+            (Type::Ranked(a), Type::Ranked(b)) => a.is_assignable_to(b),
             (Type::RouteParams(a), Type::RouteParams(b)) => a == b,
             // Function types (45j): parameters are contravariant,
             // the return type covariant. The legacy binary effect is

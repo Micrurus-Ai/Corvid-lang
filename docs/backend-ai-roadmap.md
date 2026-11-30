@@ -146,6 +146,10 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
     - [ ] A native build does not register declared models: the interpreter registers them when it starts (`Interpreter::new`), and native code starts no interpreter, so a native program's call to a declared model still reaches no provider. Stronger: the native runtime registers `ir.models` the same way when it is built, through `Runtime::register_declared_model`. Filed 2026-11-30.
     - [ ] E1 (waits on review item 13). A string value in a model field, `provider:`, `Embedding<model>`, `embeds: N`, `model.embed(text)` through the existing OpenAI and Ollama embedders: typed, traced, replayed, budgeted, dimension checked; no public JSON form.
     - [ ] E2. `Embedding<m>` table columns on SQLite and `Table.nearest(...)`, exact, with the model check.
+      - [x] E2a. `Ranked<T>`, a result with its `score`, the same `{item, score}` in every tier and client; a score is measured, never claimed (`E0252`). Done 2026-11-30.
+      - [ ] E2b. An `Embedding<m>` column SQLite stores, with its model and dimension in the schema.
+      - [ ] E2c. `Table.nearest(fn (row) -> row.column, query)`, exact cosine, composing with `.where` and `.take`.
+    - [ ] Checker messages name a declared type `struct`: a mismatch reads ``declared `Ranked<struct>`, but the body returns `Ranked<struct>` ``, which tells the reader nothing. About 170 messages render types with `display_name()`, which has no declaration names. Stronger: one checker method that names each declared and imported type, used by every message, with a test that no message says `struct`. Found 2026-11-30 by E2a; next, in its own commit.
     - [ ] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index (waits on frontend review).
     - [ ] E4. `std/rag.cor` on tables; `[rag] embedder` retired.
     - [ ] E5. Local sentence-embedding models through `import model`.

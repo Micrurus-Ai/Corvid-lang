@@ -250,6 +250,9 @@ fn schema_for_inner(
         // The checker keeps a connector `Response` out of every prompt, so
         // no schema ever describes one; an empty schema keeps this total.
         Type::Response(_) => json!({}),
+        // The checker refuses a `Ranked` as a prompt's result (a score is
+        // measured, never claimed), so no schema describes one.
+        Type::Ranked(_) => json!({}),
         Type::Page(inner) => schema::list(schema_for_inner(inner, types_by_id, visiting)),
         Type::Unknown => json!({}),
     }

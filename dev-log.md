@@ -1,5 +1,19 @@
 # Corvid dev log
 
+### `Ranked<T>`, a search result with its score (embeddings E2a)
+
+`Ranked<Note>` is one result of a search or a reranker: `r.item` and `r.score` (a `Float`). A program returns results from routes and actions, filters them (`r.score >= 0.8`) and hands them to a prompt to answer from. Its public JSON is `{"item": ..., "score": 0.93}`, and every tier reads that shape from one definition, `Type::ranked_fields`: the checker's field types, the runtime record (reserved id `RANKED_TYPE_ID`), the encoder, the contract's type names, the OpenAPI schema, the TypeScript client (`{ item: Note; score: number }`), and the Python (`Ranked[Note]`), Swift and Kotlin (`CorvidRanked<Note>`) SDKs.
+
+**Decided:**
+- **A score is measured, never claimed.** Only a search (E2c's `Table.nearest`) or a reranker (AI breadth B4) makes a `Ranked`. There is no constructor, `from_json` refuses one, and `E0252` refuses one as a prompt's result (a model claiming a score), a table column or a store field (a score read back that nothing measured). A prompt may take results as an input, which is how a program answers from what it found. Considered: a `Ranked(item, score)` constructor, for programs that rank by their own rule. Refused for now, because a score a page shows beside a result should be one a search measured; a program that ranks by its own rule returns its own record.
+- **Generic over the item, like `Page<Item>`.** `Ranked<Note>` and `Ranked<Other>` are different types.
+- **Native builds refuse it by name**, as they refuse `Conflict`: searches run on tables, which run on the interpreter until tables compile natively (B09 P6).
+- **The Python SDK's `Page` and `Ranked` share one codec path** (`_ENVELOPES`), so the two generic records cannot drift apart.
+
+**Found and filed:** the checker's messages print a declared type as `struct`, so a mismatch reads ``declared `Ranked<struct>`, but the body returns `Ranked<struct>` ``. This affects about 170 messages, not only `Ranked`. Filed on the roadmap to fix next, in its own commit.
+
+**Proof:** `crates/corvid-driver/tests/ranked_type.rs` covers the item and the score, typing by item, no constructor, no decode, the three `E0252` places, a prompt taking results, every client's shape and the native refusal. `python_sdk_round_trip.rs` and `compiled_sdk_round_trip.rs` decode and re-encode results in real Python and real Swift, and refuse a result with no score.
+
 ### SH-1d widened: an `embed()` call needs its model's key on deploy
 
 `calls_models` counted only prompt calls. The Mac's E1c added `text_small.embed(text)`, which calls its model's provider with that provider's key. A program whose only model use was `embed()` would therefore have deployed without the key. An `IrCallKind::Embed` call now counts as calling a model.

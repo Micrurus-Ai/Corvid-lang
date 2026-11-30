@@ -562,6 +562,7 @@ fn ts_type_expression(name: &TypeName) -> String {
             ),
             "Page" => format!("Page<{}>", ts_type_expression(inner)),
             "Conflict" => conflict_union(&ts_type_expression(inner)),
+            "Ranked" => ranked_record(&ts_type_expression(inner)),
             "Upload" => "File".to_string(),
             "Result" => {
                 let ok = inner;
@@ -602,6 +603,19 @@ fn conflict_union(row: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+/// A search result (embeddings E2) as the record its public JSON takes,
+/// its fields from `Type::ranked_fields`: the item, and its score.
+fn ranked_record(item: &str) -> String {
+    let fields: Vec<String> = corvid_types::Type::ranked_fields(&corvid_types::Type::Unknown)
+        .into_iter()
+        .map(|(field, ty)| match ty {
+            corvid_types::Type::Unknown => format!("{field}: {item}"),
+            other => format!("{field}: {}", ts_type_expression(&TypeName::parse(&other.display_name()))),
+        })
+        .collect();
+    format!("{{ {} }}", fields.join("; "))
 }
 
 fn generic_inner(name: &str) -> Option<String> {

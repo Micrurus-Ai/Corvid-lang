@@ -326,6 +326,7 @@ impl<'a> Checker<'a> {
             | Type::ResumeToken(inner)
             | Type::Upload(inner)
             | Type::Page(inner)
+            | Type::Ranked(inner)
             | Type::Weak(inner, _) => self.type_reached_in(inner, is_target, seen),
             Type::Map(a, b) | Type::Result(a, b) => {
                 let first = self.type_reached_in(a, is_target, seen);

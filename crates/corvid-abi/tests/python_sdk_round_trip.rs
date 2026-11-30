@@ -223,3 +223,68 @@ fn python_models_round_trip_tensors_and_an_outputs_record() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success() && stdout.trim() == "ok", "stdout={stdout}\nstderr={stderr}");
 }
+
+const RANKED: &str = r#"
+public type Line:
+    sku: String
+
+public type Results:
+    found: List<Ranked<Line>>
+
+public agent search() -> Results:
+    return Results([])
+"#;
+
+const RANKED_SCRIPT: &str = r#"
+import models
+
+RESULTS = {"found": [{"item": {"sku": "a"}, "score": 0.93}, {"item": {"sku": "b"}, "score": -0.25}]}
+results = models.Results.from_json(RESULTS)
+assert isinstance(results.found[0], models.Ranked), results.found
+assert results.found[0].item.sku == "a" and results.found[1].score == -0.25, results.found
+assert results.to_json() == RESULTS, results.to_json()
+try:
+    models.Results.from_json({"found": [{"item": {"sku": "a"}}]})
+except models.WireError as failure:
+    assert "found[0].score" in str(failure), str(failure)
+else:
+    raise AssertionError("a result without its score must fail")
+print("ok")
+"#;
+
+/// The Python SDK reads a search result (embeddings E2) as `Ranked[Line]`,
+/// its item and its score, writes it back, and refuses one without a score.
+#[test]
+fn python_models_round_trip_ranked_results() {
+    let Some(python) = python() else {
+        eprintln!("skipping: no Python interpreter on PATH");
+        return;
+    };
+    let tokens = corvid_syntax::lex(RANKED).expect("lex");
+    let (file, errors) = corvid_syntax::parse_file(&tokens);
+    assert!(errors.is_empty(), "parse: {errors:?}");
+    let resolved = corvid_resolve::resolve(&file);
+    let checked = corvid_types::typecheck(&file, &resolved);
+    assert!(checked.errors.is_empty(), "check: {:?}", checked.errors);
+    let registry = EffectRegistry::from_decls(&effect_decls_of(&file));
+    let contract = emit_application_contract(
+        &file,
+        &resolved,
+        &checked,
+        &registry,
+        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("models.py"), emit_sdk(&contract, SdkLanguage::Python).unwrap().remove(0).contents)
+        .expect("write models");
+    std::fs::write(dir.path().join("check.py"), RANKED_SCRIPT).expect("write script");
+    let output = Command::new(&python[0])
+        .args(&python[1..])
+        .arg("check.py")
+        .current_dir(dir.path())
+        .output()
+        .expect("run python");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && stdout.trim() == "ok", "stdout={stdout}\nstderr={stderr}");
+}

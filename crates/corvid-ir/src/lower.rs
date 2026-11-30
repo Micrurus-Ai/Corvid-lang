@@ -324,6 +324,7 @@ impl<'a> Lowerer<'a> {
             Type::ResumeToken(inner) => Type::ResumeToken(deep(inner)),
             Type::Upload(inner) => Type::Upload(deep(inner)),
             Type::Page(inner) => Type::Page(deep(inner)),
+            Type::Ranked(inner) => Type::Ranked(deep(inner)),
             Type::Weak(inner, effects) => Type::Weak(deep(inner), effects),
             Type::Map(key, item) => Type::Map(deep(key), deep(item)),
             Type::Result(ok, err) => Type::Result(deep(ok), deep(err)),

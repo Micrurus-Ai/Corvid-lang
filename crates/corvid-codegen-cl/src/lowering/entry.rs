@@ -570,6 +570,13 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
                 span,
             ))
         }
+        Type::Ranked(_) => Err(CodegenError::not_supported(
+            format!(
+                "entry agent {role} of type `{}` - a search result comes from a table search, which runs on the interpreter until tables compile natively (B09 P6)",
+                ty.display_name()
+            ),
+            span,
+        )),
         Type::Conflict(_, _) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a table write's conflict runs on the interpreter until tables compile natively (B09 P6)",

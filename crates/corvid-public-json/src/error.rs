@@ -86,6 +86,24 @@ pub fn segment_decl() -> corvid_ir::IrType {
     }
 }
 
+/// The record declaration of a `Ranked<item>` (embeddings E2): the
+/// reserved [`corvid_types::RANKED_TYPE_ID`] and the fields
+/// [`corvid_types::Type::ranked_fields`] lists, so a search result crosses
+/// JSON as `{"item", "score"}`.
+pub fn ranked_decl(item: &corvid_types::Type) -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::RANKED_TYPE_ID,
+        name: "Ranked".into(),
+        fields: corvid_types::Type::ranked_fields(item)
+            .into_iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
 /// The record declaration of a `model.Outputs` (Native model inference
 /// N6): the reserved [`corvid_types::MODEL_OUTPUTS_TYPE_ID`], the name a
 /// program writes, and a field per output in the file's order, so a

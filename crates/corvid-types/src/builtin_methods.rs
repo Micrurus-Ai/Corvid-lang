@@ -868,6 +868,12 @@ pub const SEGMENT_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MA
 /// outputs a type of its own, and the record's name says whose it is.
 pub const MODEL_OUTPUTS_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5);
 
+/// The type id runtime `Ranked` records carry (embeddings E2), one for
+/// every item type: the checker keeps `Ranked<A>` and `Ranked<B>` apart.
+/// It sits just below the `Response` record band, the reserved ids above
+/// it being taken.
+pub const RANKED_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5 - 65_536 - 1);
+
 /// The type id runtime `RegexMatch` records carry, reserved like
 /// [`JSON_ERROR_TYPE_ID`].
 pub const REGEX_MATCH_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 1);
@@ -916,13 +922,14 @@ pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::
 /// compiler-known record takes the next free id below these and joins
 /// this list; the test beside it fails if two share an id, which would
 /// make the interpreter mistake one record for the other.
-pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 6] = [
+pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 7] = [
     ("JsonError", JSON_ERROR_TYPE_ID),
     ("RegexMatch", REGEX_MATCH_TYPE_ID),
     ("Response", RESPONSE_TYPE_ID),
     ("Conflict", CONFLICT_TYPE_ID),
     ("Segment", SEGMENT_TYPE_ID),
     ("model.Outputs", MODEL_OUTPUTS_TYPE_ID),
+    ("Ranked", RANKED_TYPE_ID),
 ];
 
 /// The ids native code gives the record it holds a `Response<Body>`

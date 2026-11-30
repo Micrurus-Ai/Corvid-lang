@@ -262,3 +262,49 @@ print("ok")
     let stdout = run(&mut Command::new(&binary), "swift program");
     assert_eq!(stdout.trim(), "ok");
 }
+
+/// A search result (embeddings E2), as the program sends it.
+const RANKED_SRC: &str = "public type Line:\n    sku: String\n\npublic type Results:\n    found: List<Ranked<Line>>\n\npublic agent search() -> Results:\n    return Results([])\n";
+const RESULTS: &str = r#"{"found": [{"item": {"sku": "a"}, "score": 0.93}, {"item": {"sku": "b"}, "score": -0.25}]}"#;
+
+/// The Swift SDK reads a search result as `CorvidRanked<Line>`, its item
+/// and its score, writes it back, and refuses one without a score.
+#[test]
+fn swift_models_round_trip_ranked_results() {
+    let Some(swiftc) = tool("CORVID_SWIFTC", "swiftc") else {
+        eprintln!("skipping: set CORVID_SWIFTC to compile the Swift SDK");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "Models.swift", &emit_sdk(&contract_of(RANKED_SRC), SdkLanguage::Swift).unwrap().remove(0).contents);
+    write(
+        dir.path(),
+        "main.swift",
+        &format!(
+            r####"import Foundation
+
+func json(_ text: String) -> Data {{ text.data(using: .utf8)! }}
+func same(_ a: Data, _ b: Data) throws -> Bool {{
+    let left = try JSONSerialization.jsonObject(with: a) as! NSDictionary
+    let right = try JSONSerialization.jsonObject(with: b) as! NSDictionary
+    return left.isEqual(to: right as! [AnyHashable: Any])
+}}
+
+let results = try JSONDecoder().decode(Results.self, from: json(#"{RESULTS}"#))
+let first: CorvidRanked<Line> = results.found[0]
+guard first.item.sku == "a", first.score == 0.93, results.found[1].score == -0.25 else {{ fatalError("results: \(results)") }}
+let encoded = try JSONEncoder().encode(results)
+guard try same(encoded, json(#"{RESULTS}"#)) else {{ fatalError("round trip: \(String(data: encoded, encoding: .utf8)!)") }}
+if (try? JSONDecoder().decode(Results.self, from: json(#"{{"found": [{{"item": {{"sku": "a"}}}}]}}"#))) != nil {{ fatalError("a result without its score must fail") }}
+print("ok")
+"####
+        ),
+    );
+    let binary = dir.path().join("check");
+    run(
+        Command::new(&swiftc).args(["Models.swift", "main.swift", "-o"]).arg(&binary).current_dir(dir.path()),
+        "swiftc",
+    );
+    let stdout = run(&mut Command::new(&binary), "swift program");
+    assert_eq!(stdout.trim(), "ok");
+}

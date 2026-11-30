@@ -194,6 +194,10 @@ pub enum TypeErrorKind {
     /// routed to a local model, which has no provider cache (AI breadth B6b).
     ProviderCacheUnusable { prompt: String, reason: String },
 
+    /// `Ranked<T>` where a score would be claimed rather than measured: a
+    /// prompt's result, a table column or a store field (embeddings E2).
+    RankedOutsideSearch { place: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -799,6 +803,7 @@ impl TypeErrorKind {
             Self::FanOutLimit { .. } => "E0246",
             Self::FanOutList { .. } => "E0247",
             Self::ProviderCacheUnusable { .. } => "E0248",
+            Self::RankedOutsideSearch { .. } => "E0252",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1056,6 +1061,9 @@ impl TypeErrorKind {
             }
             Self::EmbeddingModelInvalid { got, reason } => {
                 format!("`Embedding<{got}>` needs an embedding model: {reason}")
+            }
+            Self::RankedOutsideSearch { place } => {
+                format!("`Ranked` cannot be {place}: a score is measured by a search or a reranker, never claimed or read back")
             }
             Self::ProviderCacheUnusable { prompt, reason } => {
                 format!("`with provider_cache` on the prompt `{prompt}` caches nothing: {reason}")
@@ -1661,6 +1669,9 @@ impl TypeErrorKind {
             ),
             Self::EmbeddingModelInvalid { .. } => Some(
                 "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
+            ),
+            Self::RankedOutsideSearch { .. } => Some(
+                "rank with `Table.nearest(...)` or a reranker where the results are needed; to keep a result, store its item and its score as fields of a record you declare".into(),
             ),
             Self::ProviderCacheUnusable { .. } => Some(
                 "the provider caches a prompt's fixed text: put the unchanging instructions in a `system:` message or before the template's first placeholder, or remove `with provider_cache`".into(),

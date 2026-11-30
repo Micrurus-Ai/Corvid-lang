@@ -49,6 +49,7 @@ fn type_ref(
         Type::Result(ok, err) => generic_type("Result", vec![inner(ok)?, inner(err)?], span),
         Type::Option(item) => generic_type("Option", vec![inner(item)?], span),
         Type::Conflict(row, _) => generic_type("Conflict", vec![inner(row)?], span),
+        Type::Ranked(item) => generic_type("Ranked", vec![inner(item)?], span),
         Type::Weak(item, effects) => TypeRef::Weak {
             inner: Box::new(inner(item)?),
             effects: if effects.is_any() { None } else { Some(*effects) },

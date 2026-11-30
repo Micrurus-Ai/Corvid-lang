@@ -400,7 +400,7 @@ impl<'a> Checker<'a> {
 
         match name {
             "List" | "Stream" | "Option" | "Grounded" | "Tainted" | "Partial" | "ResumeToken"
-            | "Upload" | "Page" | "Response" | "Conflict" => {
+            | "Upload" | "Page" | "Response" | "Conflict" | "Ranked" => {
                 if args.len() != 1 {
                     if matches!(context, TypeContext::Root) {
                         self.errors.push(TypeError::new(
@@ -428,6 +428,7 @@ impl<'a> Checker<'a> {
                     "Response" => Type::Response(inner),
                     // A written conflict can be any of its cases.
                     "Conflict" => Type::Conflict(inner, crate::types::ConflictCases::ALL),
+                    "Ranked" => Type::Ranked(inner),
                     _ => unreachable!(),
                 }
             }
@@ -499,7 +500,7 @@ impl<'a> Checker<'a> {
                 // everything). Only in root context — imported
                 // modules are validated by their own check.
                 if matches!(context, TypeContext::Root) {
-                    const HEADS: [&str; 11] = [
+                    const HEADS: [&str; 12] = [
                         "List",
                         "Map",
                         "Option",
@@ -511,6 +512,7 @@ impl<'a> Checker<'a> {
                         "ResumeToken",
                         "Upload",
                         "Page",
+                        "Ranked",
                     ];
                     let suggestion = HEADS
                         .iter()

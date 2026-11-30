@@ -473,6 +473,8 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
             // A table write's conflict (B09): a sum type whose cases
             // carry the row.
             "Conflict" => conflict_schema(inner),
+            // A search result (embeddings E2): the item and its score.
+            "Ranked" => ranked_schema(inner),
             // OpenAPI 3.1 is JSON Schema 2020-12, which has no
             // `nullable`; `None` is `null` in the type itself.
             "Option" => corvid_public_json::schema::nullable(schema_for_type_expression(inner)),
@@ -499,6 +501,24 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
 
 /// The schema of `Conflict<row>`, one alternative per case, in the shape
 /// [`schema_for_type`] gives a declared sum type.
+/// A search result as the record its public JSON takes, its fields from
+/// `Type::ranked_fields`.
+fn ranked_schema(item: &TypeName) -> Value {
+    let fields = corvid_types::Type::ranked_fields(&corvid_types::Type::Unknown);
+    let properties: serde_json::Map<String, Value> = fields
+        .iter()
+        .map(|(name, ty)| {
+            let schema = match ty {
+                corvid_types::Type::Unknown => schema_for_type_expression(item),
+                other => schema_for_type_expression(&TypeName::parse(&other.display_name())),
+            };
+            (name.to_string(), schema)
+        })
+        .collect();
+    let required: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+    json!({ "type": "object", "properties": properties, "required": required })
+}
+
 fn conflict_schema(row: &TypeName) -> Value {
     use corvid_public_json::schema;
     schema::sum(

@@ -575,6 +575,7 @@ fn type_label(t: &Type) -> String {
         Type::Page(inner) => format!("Page<{}>", type_label(inner)),
         Type::Response(inner) => format!("Response<{}>", type_label(inner)),
         Type::Conflict(row, _) => format!("Conflict<{}>", type_label(row)),
+        Type::Ranked(item) => format!("Ranked<{}>", type_label(item)),
         Type::TraceId => "TraceId".into(),
         Type::DbHandle => "DbHandle".into(),
         Type::JsonValue => "JsonValue".into(),

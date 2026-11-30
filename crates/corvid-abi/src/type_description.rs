@@ -222,6 +222,11 @@ pub fn emit_type_description(
         Type::Conflict(_, _) => TypeDescription::Struct {
             name: "Conflict".to_string(),
         },
+        // A search result is named, like a conflict; searches run on the
+        // interpreter, so no native signature carries one.
+        Type::Ranked(_) => TypeDescription::Struct {
+            name: "Ranked".to_string(),
+        },
         Type::Page(inner) => TypeDescription::List {
             list: AbiListType {
                 element: Box::new(emit_type_description(inner, resolved, names)),

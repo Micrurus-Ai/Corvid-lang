@@ -18,6 +18,7 @@ pub(super) fn emit_kotlin(contract: &ApplicationContract) -> String {
     let mut out = format!("// {}\n\n", NOTE_SCAFFOLD.replace('\n', "\n// "));
     out.push_str(PRELUDE);
     out.push_str(&page_model());
+    out.push_str(&ranked_model());
     out.push_str(&conflict_model());
     let json_error: Vec<(String, String, TypeName)> = corvid_types::json_error_fields()
         .iter()
@@ -139,6 +140,17 @@ fn model_methods(name: &str) -> String {
     )
 }
 
+/// A search result (embeddings E2), with field names from
+/// `Type::ranked_fields`: the item, and its score.
+fn ranked_model() -> String {
+    let fields = Type::ranked_fields(&Type::Unknown);
+    let [(item, _), (score, _)] = &fields;
+    format!(
+        "/** One result of a search or a reranker: the item, and how close it is. */\ndata class CorvidRanked<T>(val {item}: T, val {score}: Double)\n\n\
+class CorvidRankedSerializer<T>(private val item: KSerializer<T>) : CorvidJsonSerializer<CorvidRanked<T>>(\"Ranked\") {{\n    override fun write(json: Json, value: CorvidRanked<T>): JsonElement = buildJsonObject {{\n        put({item:?}, json.encodeToJsonElement(item, value.{item}))\n        put({score:?}, json.encodeToJsonElement(Double.serializer(), value.{score}))\n    }}\n\n    override fun read(json: Json, element: JsonElement): CorvidRanked<T> {{\n        val obj = element.corvidObject(\"Ranked\")\n        return CorvidRanked(\n            json.decodeFromJsonElement(item, obj[{item:?}] ?: JsonNull),\n            json.decodeFromJsonElement(Double.serializer(), obj[{score:?}] ?: JsonNull),\n        )\n    }}\n}}\n\n"
+    )
+}
+
 /// The cursor-pagination envelope, with field names from
 /// `Type::page_fields`.
 fn page_model() -> String {
@@ -206,6 +218,7 @@ fn kotlin_type(ty: &TypeName) -> String {
         ("Option", 1) => format!("{}?", kotlin_type(ty.arg(0))),
         ("Stream" | "Tainted" | "Grounded", 1) => kotlin_type(ty.arg(0)),
         ("Page", 1) => format!("CorvidPage<{}>", kotlin_type(ty.arg(0))),
+        ("Ranked", 1) => format!("CorvidRanked<{}>", kotlin_type(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflict<{}>", kotlin_type(ty.arg(0))),
         ("Upload", 1) => "ByteArray".into(),
         ("Map", 2) => format!("Map<{}, {}>", kotlin_type(ty.arg(0)), kotlin_type(ty.arg(1))),
@@ -229,6 +242,7 @@ fn serializer(ty: &TypeName) -> String {
         ("Stream" | "Tainted", 1) => serializer(ty.arg(0)),
         ("Grounded", 1) => format!("CorvidGroundedSerializer({})", serializer(ty.arg(0))),
         ("Page", 1) => format!("CorvidPageSerializer({})", serializer(ty.arg(0))),
+        ("Ranked", 1) => format!("CorvidRankedSerializer({})", serializer(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflictSerializer({})", serializer(ty.arg(0))),
         ("Upload", 1) => "CorvidUploadSerializer".into(),
         ("Map", 2) if ty.arg(0).head == "String" => {

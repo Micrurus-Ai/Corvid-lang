@@ -368,6 +368,8 @@ impl<'a> Checker<'a> {
                 | BuiltIn::Conflict
                 // An `Embedding` comes only from a model's `embed`.
                 | BuiltIn::Embedding
+                // A `Ranked` comes only from a search or a reranker.
+                | BuiltIn::Ranked
                 // B03 — a `RegexMatch` comes only from the regex methods.
                 | BuiltIn::RegexMatch
                 // A `Segment` comes only from a speech model's `transcribe`.
@@ -592,6 +594,16 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            Type::Ranked(item) => match Type::ranked_fields(item).into_iter().find(|(name, _)| *name == field.name) {
+                Some((_, ty)) => ty,
+                None => {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::UnknownField { struct_name: target_ty.display_name(), field: field.name.clone() },
+                        span,
+                    ));
+                    Type::Unknown
+                }
+            },
             Type::ModelOutputs(outputs) => match outputs.fields.iter().find(|(name, _)| name == &field.name) {
                 Some((_, ty)) => ty.clone(),
                 None => {
@@ -886,6 +898,7 @@ pub(super) fn type_ref_to_type_readonly(tr: &corvid_ast::TypeRef, checker: &Chec
                 "Upload" => Type::Upload(Box::new(inner)),
                 "Page" => Type::Page(Box::new(inner)),
                 "Conflict" => Type::Conflict(Box::new(inner), crate::types::ConflictCases::ALL),
+                "Ranked" => Type::Ranked(Box::new(inner)),
                 _ => Type::Unknown,
             }
         }

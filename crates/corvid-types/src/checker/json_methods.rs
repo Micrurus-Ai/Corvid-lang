@@ -259,6 +259,16 @@ impl<'a> Checker<'a> {
                 "a `RegexMatch` describes a position in one text and has no JSON form",
                 "copy the fields you need into a record you declare",
             )),
+            // A search result crosses JSON as `{item, score}`. Only a search
+            // or a reranker makes one, so none is read from JSON: a score
+            // is measured, never claimed.
+            Type::Ranked(inner) => match direction {
+                Direction::Encode => self.json_form(inner, direction, seen),
+                Direction::Decode => Err(NoForm::new(
+                    "a `Ranked` result is produced by a search or a reranker, not read from JSON",
+                    "decode the item, and the score as a `Float` field of a record you declare",
+                )),
+            },
             Type::Page(inner) => match direction {
                 Direction::Encode => self.json_form(inner, direction, seen),
                 Direction::Decode => Err(NoForm::new(

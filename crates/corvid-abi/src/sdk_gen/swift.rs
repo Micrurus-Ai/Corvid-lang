@@ -18,6 +18,7 @@ pub(super) fn emit_swift(contract: &ApplicationContract) -> String {
     let mut out = format!("// {}\n\n", NOTE_SCAFFOLD.replace('\n', "\n// "));
     out.push_str(PRELUDE);
     out.push_str(&page_model());
+    out.push_str(&ranked_model());
     out.push_str(&conflict_model());
     let json_error: Vec<(String, String, TypeName)> = corvid_types::json_error_fields()
         .iter()
@@ -171,6 +172,16 @@ fn page_model() -> String {
     )
 }
 
+/// A search result (embeddings E2), with field names from
+/// `Type::ranked_fields`: the item, and its score.
+fn ranked_model() -> String {
+    let fields = Type::ranked_fields(&Type::Unknown);
+    let [(item, _), (score, _)] = &fields;
+    format!(
+        "/// One result of a search or a reranker: the item, and how close it is.\npublic struct CorvidRanked<T: Codable>: Codable {{\n    public var {item}: T\n    public var {score}: Double\n\n    private enum CodingKeys: String, CodingKey {{\n        case {item}, {score}\n    }}\n\n    public init(from decoder: Decoder) throws {{\n        let c = try decoder.container(keyedBy: CodingKeys.self)\n        {item} = try c.decode(T.self, forKey: .{item})\n        {score} = try c.decode(Double.self, forKey: .{score})\n    }}\n\n    public func encode(to encoder: Encoder) throws {{\n        var c = encoder.container(keyedBy: CodingKeys.self)\n        try c.encode({item}, forKey: .{item})\n        try c.encode({score}, forKey: .{score})\n    }}\n}}\n\n"
+    )
+}
+
 /// A table write's conflict (B09): a generic enum with one case per
 /// `corvid_types::ConflictCase`, travelling as the sum type it is.
 fn conflict_model() -> String {
@@ -243,6 +254,7 @@ fn swift_type(ty: &TypeName) -> String {
         ("Stream" | "Tainted", 1) => swift_type(ty.arg(0)),
         ("Grounded", 1) => format!("CorvidGrounded<{}>", swift_type(ty.arg(0))),
         ("Page", 1) => format!("CorvidPage<{}>", swift_type(ty.arg(0))),
+        ("Ranked", 1) => format!("CorvidRanked<{}>", swift_type(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflict<{}>", swift_type(ty.arg(0))),
         ("Upload", 1) => "Data".into(),
         ("Tensor", 2) => format!("CorvidTensor<Corvid{}>", ty.arg(0).head),

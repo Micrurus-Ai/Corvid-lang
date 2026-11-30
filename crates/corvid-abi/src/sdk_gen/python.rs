@@ -31,7 +31,7 @@ pub(super) fn emit_python(contract: &ApplicationContract) -> String {
         out.push_str(TENSOR_MODEL);
     }
     out.push_str(&json_error_model());
-    out.push_str(&page_model());
+    out.push_str(&envelope_models());
     out.push_str(&conflict_model());
 
     let mut records = vec![record_entry("JsonError", &json_error_fields())];
@@ -216,17 +216,29 @@ fn json_error_model() -> String {
     out
 }
 
-/// The cursor-pagination envelope, from `Type::page_fields`. The item
-/// type is the class's type parameter.
-fn page_model() -> String {
-    let mut out = String::from("@dataclass\nclass Page(Generic[T]):\n    \"\"\"One page of items and the cursor of the next page, if any.\"\"\"\n");
-    let mut descriptors = Vec::new();
-    for (name, ty) in Type::page_fields(&Type::Unknown) {
-        let parsed = TypeName::parse(&contract_type_name(&ty));
-        out.push_str(&format!("    {name}: {}\n", annotation(&parsed)));
-        descriptors.push(format!("({name:?}, {})", descriptor(&parsed)));
+/// The compiler-known records generic over one item: the
+/// cursor-pagination envelope, from `Type::page_fields`, and a search
+/// result, from `Type::ranked_fields`. The item type is each class's type
+/// parameter; `_ENVELOPES` is the codec's table of them.
+fn envelope_models() -> String {
+    let envelopes: [(&str, &str, &str, Vec<(&str, Type)>); 2] = [
+        ("Page", "One page of items and the cursor of the next page, if any.", "a page", Type::page_fields(&Type::Unknown).to_vec()),
+        ("Ranked", "One result of a search or a reranker: the item, and how close it is.", "a search result", Type::ranked_fields(&Type::Unknown).to_vec()),
+    ];
+    let mut out = String::new();
+    let mut table = Vec::new();
+    for (class, doc, what, fields) in envelopes {
+        out.push_str(&format!("@dataclass\nclass {class}(Generic[T]):\n    \"\"\"{doc}\"\"\"\n"));
+        let mut descriptors = Vec::new();
+        for (name, ty) in fields {
+            let parsed = TypeName::parse(&contract_type_name(&ty));
+            out.push_str(&format!("    {name}: {}\n", annotation(&parsed)));
+            descriptors.push(format!("({name:?}, {})", descriptor(&parsed)));
+        }
+        out.push_str("\n\n");
+        table.push(format!("{class:?}: ({class}, [{}], {what:?})", descriptors.join(", ")));
     }
-    out.push_str(&format!("\n\n_PAGE_FIELDS = [{}]\n\n\n", descriptors.join(", ")));
+    out.push_str(&format!("_ENVELOPES = {{{}}}\n\n\n", table.join(", ")));
     out
 }
 
@@ -312,7 +324,7 @@ fn annotation(ty: &TypeName) -> String {
         ("List", 1) => format!("list[{}]", annotation(ty.arg(0))),
         ("Option", 1) => format!("Optional[{}]", annotation(ty.arg(0))),
         ("Stream" | "Tainted" | "Grounded", 1) => annotation(ty.arg(0)),
-        ("Page", 1) => format!("Page[{}]", annotation(ty.arg(0))),
+        ("Page" | "Ranked", 1) => format!("{}[{}]", ty.head, annotation(ty.arg(0))),
         ("Conflict", 1) => format!("Conflict[{}]", annotation(ty.arg(0))),
         ("Upload", 1) => "bytes".into(),
         ("Tensor", 2) => "Tensor".into(),
@@ -415,11 +427,12 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
             if "ok" in data:
                 return Ok(_decode(args[0], data["ok"], _key(path, "ok")))
             return Err(_decode(args[1], data["err"], _key(path, "err")))
-        if head == "Page":
+        if head in _ENVELOPES:
+            cls, fields, what = _ENVELOPES[head]
             if not isinstance(data, dict):
-                raise _fail(path, "a page", data)
+                raise _fail(path, what, data)
             values = {}
-            for name, field_ty in _PAGE_FIELDS:
+            for name, field_ty in fields:
                 field_ty = _fill_item(field_ty, args[0])
                 if name in data:
                     values[name] = _decode(field_ty, data[name], _key(path, name))
@@ -427,7 +440,7 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
                     values[name] = None
                 else:
                     raise _fail(_key(path, name), "a value", None)
-            return Page(**values)
+            return cls(**values)
         if head == "Conflict":
             if not isinstance(data, dict):
                 raise _fail(path, "a conflict", data)
@@ -521,8 +534,9 @@ def _encode(ty: Any, value: Any) -> Any:
             if isinstance(value, Ok):
                 return {"tag": "ok", "ok": _encode(args[0], value.value)}
             return {"tag": "err", "err": _encode(args[1], value.error)}
-        if head == "Page":
-            return {name: _encode(_fill_item(field_ty, args[0]), getattr(value, name)) for name, field_ty in _PAGE_FIELDS}
+        if head in _ENVELOPES:
+            _, fields, _ = _ENVELOPES[head]
+            return {name: _encode(_fill_item(field_ty, args[0]), getattr(value, name)) for name, field_ty in fields}
         if head == "Conflict":
             for name, (cls, _) in _CONFLICT_CASES.items():
                 if isinstance(value, cls):
