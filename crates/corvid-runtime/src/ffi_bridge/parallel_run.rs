@@ -18,8 +18,9 @@ use super::arm_scheduler::{current_gate, run_arms, ArmBody, ArmEnded};
 use crate::observation_handles::charge_spend;
 use crate::parallel_group::{ArmGroup, ArmOutcome, ArmPlan, GroupForm};
 use crate::Runtime;
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How a group ran: each arm's end in arm order (`None` for an arm a failure
 /// kept from starting), each arm's outcome, and whether the group as a whole
@@ -99,6 +100,168 @@ pub fn run_group<R: 'static>(
     group.finish(runtime, &costs);
     let cancelled = ArmGroup::was_cancelled(&outcomes);
     GroupRun { arms: ended, outcomes, cancelled }
+}
+
+/// One arm as native code generates it: it reads the locals its call needs
+/// from `env` and writes its result's 64 bits to `out`, so every arm has
+/// the same signature whatever its type (native parallel arms NP-3c).
+pub type CompiledArm = unsafe extern "C" fn(env: *const i64, out: *mut i64);
+
+/// A group as the compiler describes it, from its source form and each
+/// arm's worst case (`corvid_ir::parallel_profile`).
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct CompiledGroupPlan {
+    /// `block` or `fan_out`.
+    form: String,
+    /// The fan-out's item name.
+    #[serde(default)]
+    var: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+    arms: Vec<CompiledArmPlan>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct CompiledArmPlan {
+    name: String,
+    cost: f64,
+    reversible: bool,
+}
+
+impl CompiledGroupPlan {
+    pub(crate) fn from_text(text: &str) -> Result<Self, String> {
+        let plan: Self = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        match plan.form.as_str() {
+            "block" => Ok(plan),
+            "fan_out" if plan.var.is_some() => Ok(plan),
+            other => Err(format!("unknown group form `{other}`")),
+        }
+    }
+
+    fn form(&self) -> GroupForm<'_> {
+        match self.var.as_deref() {
+            Some(var) if self.form == "fan_out" => GroupForm::FanOut { var },
+            _ => GroupForm::Block,
+        }
+    }
+
+    fn arm_plans(&self) -> Vec<ArmPlan> {
+        self.arms
+            .iter()
+            .map(|arm| ArmPlan { name: arm.name.clone(), cost: arm.cost, reversible: arm.reversible })
+            .collect()
+    }
+}
+
+/// How native code decides an arm's outcome: a held cancellation, then a
+/// held outage; an arm that returned without either completed. A failure
+/// that is not an outage stops the program inside the arm, as it does at
+/// any native call.
+fn compiled_outcome(ended: &ArmEnded<i64>) -> ArmOutcome {
+    if ended.cancelled {
+        ArmOutcome::Cancelled
+    } else if ended.failure.is_some() {
+        ArmOutcome::Errored
+    } else {
+        ArmOutcome::Completed
+    }
+}
+
+/// Runs a compiled group on `runtime` and writes each completed arm's bits
+/// to `results` (zero for the others). The group's failure, the first in
+/// arm order, is raised in the calling code's own slot, whole, so it
+/// unwinds to a `try` or stops the program as the failing call would have.
+/// A group cancelled because the arm it runs inside was holds a
+/// cancellation, so that arm unwinds too.
+///
+/// # Safety
+/// Each `(arm, env)` must be a compiled arm and the environment it reads;
+/// `results` must have room for one `i64` per arm.
+pub(crate) unsafe fn run_compiled_group(
+    handle: &tokio::runtime::Handle,
+    runtime: &Arc<Runtime>,
+    plan: &CompiledGroupPlan,
+    arms: &[(CompiledArm, *const i64)],
+    results: *mut i64,
+) {
+    let bodies: Vec<Box<dyn FnOnce() -> i64>> = arms
+        .iter()
+        .map(|&(arm, env)| {
+            Box::new(move || {
+                let mut out = 0i64;
+                // SAFETY: the caller hands a compiled arm and its environment.
+                unsafe { arm(env, &mut out) };
+                out
+            }) as Box<dyn FnOnce() -> i64>
+        })
+        .collect();
+    let run = run_group(handle, runtime, plan.form(), plan.limit, &plan.arm_plans(), bodies, compiled_outcome);
+    let mut failure = None;
+    for (index, arm) in run.arms.into_iter().enumerate() {
+        let bits = match arm {
+            Some(mut ended) if run.outcomes[index] == ArmOutcome::Completed => {
+                let _ = ended.failure.take();
+                ended.value
+            }
+            Some(mut ended) => {
+                if failure.is_none() {
+                    failure = ended.failure.take();
+                }
+                0
+            }
+            None => 0,
+        };
+        // SAFETY: the caller gives room for one result per arm.
+        unsafe { results.add(index).write(bits) };
+    }
+    if let Some(failure) = failure {
+        super::outage::raise_outage(failure);
+    } else if run.cancelled {
+        super::outage::hold_cancellation("corvid: a parallel arm beside the one running this group failed".to_string());
+    }
+}
+
+/// Runs a `parallel:` block or fan-out from native code (native parallel
+/// arms NP-3c). `plan` is the compiler's JSON description of the group;
+/// `arms` and `envs` hold one compiled arm and its environment per arm.
+///
+/// # Safety
+/// `plan` and `plan_len` describe the compiler's read-only plan text;
+/// `arms`, `envs` and `results` each hold `count` entries.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_parallel_run(
+    plan: *const u8,
+    plan_len: i64,
+    count: i64,
+    arms: *const CompiledArm,
+    envs: *const *const i64,
+    results: *mut i64,
+) {
+    let plan = unsafe { cached_group_plan(plan, plan_len) };
+    let count = count.max(0) as usize;
+    let arms: Vec<(CompiledArm, *const i64)> =
+        (0..count).map(|index| unsafe { (*arms.add(index), *envs.add(index)) }).collect();
+    let state = super::state::bridge();
+    let runtime = state.corvid_runtime();
+    unsafe { run_compiled_group(&state.tokio_handle(), &runtime, &plan, &arms, results) };
+}
+
+/// Group plans live in the program's read-only data, so their address
+/// identifies them; each is parsed once.
+unsafe fn cached_group_plan(plan: *const u8, plan_len: i64) -> Arc<CompiledGroupPlan> {
+    static PLANS: OnceLock<Mutex<HashMap<usize, Arc<CompiledGroupPlan>>>> = OnceLock::new();
+    let plans = PLANS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut plans = plans.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    plans
+        .entry(plan as usize)
+        .or_insert_with(|| {
+            let bytes = unsafe { std::slice::from_raw_parts(plan, plan_len as usize) };
+            let text = std::str::from_utf8(bytes).expect("the compiler writes group plans as UTF-8");
+            Arc::new(CompiledGroupPlan::from_text(text).unwrap_or_else(|reason| {
+                panic!("internal compiler error: a native parallel group's plan does not read back: {reason}")
+            }))
+        })
+        .clone()
 }
 
 #[cfg(test)]
@@ -223,7 +386,7 @@ mod tests {
     fn native_outcome(ended: &ArmEnded<i64>) -> ArmOutcome {
         if ended.cancelled {
             ArmOutcome::Cancelled
-        } else if ended.value < 0 || ended.outage.is_some() {
+        } else if ended.value < 0 || ended.outage().is_some() {
             ArmOutcome::Errored
         } else {
             ArmOutcome::Completed
@@ -303,5 +466,59 @@ mod tests {
         );
         assert_eq!(run.outcomes, [ArmOutcome::Errored, ArmOutcome::Completed]);
         assert_eq!(try_saw.get(), None, "it was never stopped");
+    }
+
+    unsafe extern "C" fn adds_seven(env: *const i64, out: *mut i64) {
+        unsafe { out.write(env.read() + 7) };
+    }
+
+    unsafe extern "C" fn fails(_env: *const i64, out: *mut i64) {
+        super::super::outage::fail("corvid: `lookup`: the service is down".to_string(), true);
+        unsafe { out.write(0) };
+    }
+
+    fn block_plan(names: &[&str]) -> CompiledGroupPlan {
+        let arms: Vec<String> = names.iter().map(|n| format!(r#"{{"name":"{n}","cost":0.0,"reversible":true}}"#)).collect();
+        CompiledGroupPlan::from_text(&format!(r#"{{"form":"block","arms":[{}]}}"#, arms.join(","))).unwrap()
+    }
+
+    /// Two compiled arms read their environments and write their results;
+    /// nothing is held after.
+    #[test]
+    fn compiled_arms_write_their_results() {
+        let _serial = super::super::outage::tests_serial();
+        let rt = tokio();
+        let runtime = Arc::new(Runtime::builder().build());
+        let (one, two) = (35i64, 0i64);
+        let arms: [(CompiledArm, *const i64); 2] = [(adds_seven, &one), (adds_seven, &two)];
+        let mut results = [0i64; 2];
+        unsafe { run_compiled_group(rt.handle(), &runtime, &block_plan(&["a", "b"]), &arms, results.as_mut_ptr()) };
+        assert_eq!(results, [42, 7]);
+        assert_eq!(super::super::outage::corvid_outage_pending(), 0);
+    }
+
+    /// An arm's outage becomes the group's: it is raised whole in the code
+    /// that ran the group, where a `try` can take it.
+    #[test]
+    fn a_failed_arm_raises_its_outage_in_the_caller() {
+        let _serial = super::super::outage::tests_serial();
+        super::super::outage::corvid_outage_catching();
+        let rt = tokio();
+        let runtime = Arc::new(Runtime::builder().build());
+        let one = 1i64;
+        let arms: [(CompiledArm, *const i64); 2] = [(adds_seven, &one), (fails, std::ptr::null())];
+        let mut results = [0i64; 2];
+        unsafe { run_compiled_group(rt.handle(), &runtime, &block_plan(&["a", "b"]), &arms, results.as_mut_ptr()) };
+        assert_eq!(results, [8, 0]);
+        assert_eq!(super::super::outage::corvid_outage_pending_for(0), 1, "a `try` around the group takes it");
+        super::super::outage::corvid_outage_clear();
+    }
+
+    #[test]
+    fn a_plan_names_its_form() {
+        assert!(CompiledGroupPlan::from_text(r#"{"form":"fan_out","arms":[]}"#).is_err(), "a fan-out names its item");
+        assert!(CompiledGroupPlan::from_text(r#"{"form":"loop","arms":[]}"#).is_err());
+        let plan = CompiledGroupPlan::from_text(r#"{"form":"fan_out","var":"doc","limit":8,"arms":[]}"#).unwrap();
+        assert_eq!((plan.form(), plan.limit), (GroupForm::FanOut { var: "doc" }, Some(8)));
     }
 }

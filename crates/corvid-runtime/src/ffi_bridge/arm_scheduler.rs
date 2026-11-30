@@ -31,7 +31,7 @@
 //! The rules (which failure is the group's, cancellation, the records) are
 //! `crate::parallel_group`'s; this is only the scheduling.
 
-use super::outage::{swap_arm_slots, ArmSlots};
+use super::outage::{swap_arm_slots, ArmSlots, HeldOutage};
 use super::state::swap_arm_runtime;
 use crate::observation_handles::{swap_arm_observations, ArmObservations, Spend};
 use crate::parallel_group::ArmGate;
@@ -148,15 +148,22 @@ impl<R> ArmBody<R> {
 /// what it spent.
 pub struct ArmEnded<R> {
     pub value: R,
-    /// The message of the outage the arm returned unwinding, which its
-    /// group reports as that arm's failure.
-    pub outage: Option<String>,
+    /// The outage the arm returned unwinding, whole, which its group reports
+    /// as that arm's failure and raises in the code that started it.
+    pub(crate) failure: Option<HeldOutage>,
     /// Its model calls' tokens and cost, which its group charges to the
     /// code that started it, at the join.
     pub spend: Spend,
     /// Whether the arm returned unwinding a cancellation: its gate stopped
     /// it before a tool call because a sibling failed.
     pub cancelled: bool,
+}
+
+impl<R> ArmEnded<R> {
+    /// The message of the outage the arm returned unwinding, if any.
+    pub fn outage(&self) -> Option<&str> {
+        self.failure.as_ref().map(HeldOutage::message)
+    }
 }
 
 /// What belongs to one arm while it runs, held here while it does not.
@@ -253,11 +260,11 @@ pub fn run_arms<R: 'static>(
         match arm.resume(input) {
             CoroutineResult::Yield(future) => waiting.push(Box::pin(async move { (index, future.await) })),
             CoroutineResult::Return(value) => {
-                let done = arms[index].take().expect("an ended arm exists");
-                let context = done.context.as_ref().expect("an ended arm holds its context");
-                let outage = context.slots.outage().map(str::to_string);
-                let result =
-                    ArmEnded { value, outage, spend: context.observations.spend(), cancelled: context.slots.cancelled() };
+                let mut done = arms[index].take().expect("an ended arm exists");
+                let context = done.context.as_mut().expect("an ended arm holds its context");
+                let cancelled = context.slots.cancelled();
+                let failure = context.slots.take_outage();
+                let result = ArmEnded { value, failure, spend: context.observations.spend(), cancelled };
                 if !settle(index, &result) {
                     *may_start = false;
                 }
@@ -430,8 +437,8 @@ mod tests {
         };
         let ended = run_arms(&handle, vec![fails, checks], 2, |_, _| true);
         let ended: Vec<_> = ended.into_iter().map(Option::unwrap).collect();
-        assert_eq!(ended[0].outage.as_deref(), Some("corvid: the lookup failed"));
-        assert_eq!((ended[1].value, ended[1].outage.as_deref()), (0, None));
+        assert_eq!(ended[0].outage(), Some("corvid: the lookup failed"));
+        assert_eq!((ended[1].value, ended[1].outage()), (0, None));
         assert_eq!(super::super::outage::corvid_outage_pending(), 0, "an arm's outage stays with the arm");
         assert_eq!(super::super::outage::corvid_deadline_depth(), 0, "an arm's deadline stays with the arm");
     }

@@ -82,16 +82,40 @@ impl ArmSlots {
         Self { deadlines: DEADLINES.with(|stack| stack.borrow().clone()), held: None }
     }
 
-    /// The message of the outage the arm ended with, if it ended unwinding
-    /// one. A cancellation is not one.
-    pub(crate) fn outage(&self) -> Option<&str> {
-        self.held.as_ref().filter(|held| !held.cancelled).map(|held| held.message.as_str())
-    }
-
     /// Whether the arm ended unwinding a cancellation: its group stopped it.
     pub(crate) fn cancelled(&self) -> bool {
         self.held.as_ref().is_some_and(|held| held.cancelled)
     }
+
+    /// Takes the outage the arm ended unwinding, whole, so its group can
+    /// raise it in the code that started the group. A cancellation is not
+    /// one and stays.
+    pub(crate) fn take_outage(&mut self) -> Option<HeldOutage> {
+        if self.held.as_ref().is_some_and(|held| !held.cancelled) {
+            self.held.take().map(HeldOutage)
+        } else {
+            None
+        }
+    }
+}
+
+/// An outage taken whole out of the arm it unwound, with the deadline it
+/// belongs to, so a timeout is caught by exactly the `try` that would
+/// catch it had the call been made outside the arm.
+pub(crate) struct HeldOutage(Held);
+
+impl HeldOutage {
+    pub(crate) fn message(&self) -> &str {
+        &self.0.message
+    }
+}
+
+/// Raises `outage` in the running code, as if the call that failed in an
+/// arm had failed here: held when the program can catch outages, and
+/// otherwise the program stops with its message, as at any failing call.
+pub(crate) fn raise_outage(outage: HeldOutage) {
+    let held = outage.0;
+    fail_held(held.message, true, held.deadline);
 }
 
 /// Stops the parallel arm running now: holds a cancellation in its slot, so
