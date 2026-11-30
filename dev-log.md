@@ -1,5 +1,14 @@
 # Corvid dev log
 
+### CI keeps up: superseded runs wait no longer, and the nightly is daily
+
+On 2026-11-30 results on `main` fell hours behind. Every push started about seven workflows in full, and three sessions pushed about fifteen times, against free runners that take about twenty jobs at once, five on macOS. Measured per push: `release` about 205 runner-minutes (it built and published a nightly on every push, two of its six builds on macOS), `ci` about 109, the rest about 31.
+
+- `ci`, `demo-verify`, `app-deploy-smoke` and `reproducible-build` run once at a time per ref, with only the newest push waiting; on a pull request a new push cancels the stale run.
+- The owner chose a daily nightly: `release` runs at 02:37 UTC and on version tags, and a scheduled run builds nothing when `main` has not moved since the last nightly.
+
+Filed: a source-built CLI's Dockerfile pins a nightly of its own commit, which now usually does not exist.
+
 ### Agent activity, AA-1: a person reloads what was done in their name
 
 The board's "visible agent activity" was blocked on history the backend kept. Now every action call made for a signed-in person is one durable record, readable through `GET /__activity` and `GET /__activity/<id>`.
