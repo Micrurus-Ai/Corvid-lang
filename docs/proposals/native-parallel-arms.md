@@ -50,6 +50,12 @@ The VM keeps its futures, and native code uses coroutines. Each calls the same r
 - **Replay:** arms run one after another, in arm order, with no coroutines, as the interpreter does. A recorded cancellation stops its arm at the recorded tool call.
 - **Budget:** the run-time check before any item starts, then each arm's actual spend charged in arm order at the join.
 
+**Settled before NP-3, from reading the code (2026-11-29):**
+- **The calling shape** follows the native list helpers. `corvid_list_map_int(list, closure, apply, typeinfo)` hands a closure object and its entry function to the runtime. `corvid_parallel_run` takes the closures of a block's arms, or a fan-out's list and one closure, and runs each arm as `apply(closure, item)` on the scheduler.
+- **Each arm's worst case is known at compile time.** The profile walk (`parallel_profile` in `corvid-vm`) moves to a crate the code generator can use, so native code passes each arm's cost and reversibility as constants. The two tiers keep one walk.
+- **Each arm writes its own trace buffer.** The bridge holds one runtime and tracer, so the arm's buffered runtime joins its slots and is swapped in while it runs, as its deadlines are. Buffers flush in arm order at the join.
+- **Budgets** follow native code's observation path. An agent's entry passes its `@budget` bound to `begin_direct_observation`, and the fan-out's check before it starts is made against what that observation has left.
+
 ## Three tiers
 
 - **Backend:** a fan-out ships in the native binary, with the same results, record and replay as the interpreter's.
