@@ -107,6 +107,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0253` | `TypeErrorKind::EmbeddingColumn` | An `Embedding<m>` where a table cannot store it: inside a JSON column, rather than as a column of its own (embeddings E2b). |
 | `E0254` | `TypeErrorKind::CacheWritePriceMissing` | `with provider_cache` on a prompt that can reach a model priced without `cache_write_cost_per_million` (AI breadth B6c). |
 | `E0255` | `TypeErrorKind::PromptResultUnreadable` | A prompt whose result a model's answer cannot be read into: a type with no JSON form to decode, such as `RegexMatch` or `TextChunk`. |
+| `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them (model prices MP-2). |
 
 ## E03xx: Names and imports
 
