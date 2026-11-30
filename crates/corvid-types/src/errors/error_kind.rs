@@ -371,6 +371,8 @@ pub enum TypeErrorKind {
     /// A browser binding to a `live` route that does not match its
     /// declaration; `message` names the mismatch.
     InvalidLiveBinding { message: String },
+    /// A browser renderer cannot consume the declared route in this view.
+    InvalidStreamView { message: String },
 
     /// A `connector Name:` block with an invalid configuration (slice
     /// 52g): a non-absolute `base_url`, a malformed reliability value, a
@@ -856,6 +858,7 @@ impl TypeErrorKind {
             Self::TryElseFallbackType { .. } => "E0227",
             Self::TryElseAroundOnFailure { .. } => "E0228",
             Self::InvalidForm { .. } => "E0714",
+            Self::InvalidStreamView { .. } => "E0729",
             Self::InvalidLiveBinding { .. } => "E0715",
             Self::ConnectorConfigInvalid { .. } => "E0801",
             Self::AnnotationInvalid { .. } => "E0229",
@@ -1196,6 +1199,7 @@ impl TypeErrorKind {
             Self::ApprovalPolicyInvalid { subject, message } => {
                 format!("invalid approval policy on {subject}: {message}")
             }
+            Self::InvalidStreamView { message } => format!("invalid stream view: {message}"),
             Self::InvalidLiveBinding { message } => format!("invalid live binding: {message}"),
             Self::InvalidForm { message } => format!("invalid form: {message}"),
             Self::RouteUploadPolicyInvalid { path, message } => {
@@ -2064,7 +2068,7 @@ impl TypeErrorKind {
             Self::ApprovalPolicyInvalid { .. } => Some(
                 "add a complete `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before the declaration; the role must be declared and able to decide approvals".into(),
             ),
-            Self::InvalidForm { .. } | Self::InvalidLiveBinding { .. } => None,
+            Self::InvalidForm { .. } | Self::InvalidLiveBinding { .. } | Self::InvalidStreamView { .. } => None,
             Self::TryElseFallbackType { .. } => Some(
                 "give the fallback the expression's type: the form evaluates to one or the other".into(),
             ),

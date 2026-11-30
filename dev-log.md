@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Typed stream rows
+
+The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](docs/proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
+
 ### The live provider check runs on every push to main
 
 The owner added `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` as repository secrets; Gemini is left out for now and skipped. The first run passed: all seven kinds of typed answer came back correctly from both providers, the first proof against the real APIs of today's structured-output fixes. At the owner's choice, the check now runs on every push to main as well as weekly and by hand. A newer push cancels a check still running, so only the latest code is checked.
