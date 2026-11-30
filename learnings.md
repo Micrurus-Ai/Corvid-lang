@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A list of grounded values keeps its sources: summarise each retrieved document into a `List<Grounded<String>>`, pass it to a prompt, and the answer is grounded by all of them; `cites notes strictly` works on the list. A prompt can return `List<Grounded<String>>` too. If retrieval returns nothing, the grounded answer is refused by name rather than claimed with no sources. See [Grounded values](docs/book/09-grounded.md#lists-of-grounded-values).
+
 For a large embedding table on PostgreSQL, write `meaning: Embedding<text_small> searched approximately`: `corvid migrate plan` adds pgvector's HNSW index and searches get fast. It can return slightly different rows than an exact search, so it is never the default; on SQLite it is a compile error.
 
 A `@budget` now only holds calls it can price. A budgeted agent that can call a model from a provider that bills per token, with no price, does not compile (`E0256`). A budgeted call to such a model chosen at run time, through `CORVID_MODEL`, is refused before it is sent. Give the model `input_cost_per_million` and `output_cost_per_million`, `$0` for a free one. Ollama models need no price.

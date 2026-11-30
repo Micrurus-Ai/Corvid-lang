@@ -263,19 +263,53 @@ impl<'ir> Interpreter<'ir> {
             other => other,
         };
 
-        let value = super::from_model_json(response_value, result_ty, &self.types_by_id).map_err(|e| {
+        // Grounded items in the answer, as `List<Grounded<String>>`, are read
+        // in the answer's plain shape and grounded below (provenance through
+        // collections P3).
+        let grounded_items = super::super::grounding::holds_grounded_below_top(declared_result_ty);
+        let plain_result = grounded_items.then(|| super::super::grounding::plain_shape(result_ty));
+        let value = super::from_model_json(response_value, plain_result.as_ref().unwrap_or(result_ty), &self.types_by_id).map_err(|e| {
             InterpError::new(
                 InterpErrorKind::UnusableReply(format!("prompt `{callee_name}`: {e}")),
                 span,
             )
         })?;
 
+        // Every grounded value the arguments hold, at any depth, gives the
+        // answer its sources (provenance through collections P2).
+        let mut merged_chain = crate::ProvenanceChain::new();
+        let mut has_grounded_input = false;
+        for arg in arg_values {
+            has_grounded_input |= merge_held_provenance(arg, &mut merged_chain);
+        }
+        // An answer typed `Grounded` with nothing to ground it, as when a
+        // list of grounded notes is empty, is refused by name: never a
+        // `Grounded` value with no sources.
+        if (matches!(declared_result_ty, Type::Grounded(_)) || grounded_items) && !has_grounded_input && !prompt.produces_grounded {
+            return Err(InterpError::new(
+                InterpErrorKind::Other(format!(
+                    "the prompt `{callee_name}` has no grounded input to cite: its arguments hold no grounded value, so its answer would have no sources"
+                )),
+                span,
+            ));
+        }
+
         if let Some(param_idx) = prompt.cites_strictly_param {
             if let Some(ctx_value) = arg_values.get(param_idx) {
                 let ctx_ty = &prompt.params[param_idx].ty;
-                let ctx_text = self.citation_text(ctx_value, ctx_ty, span)?;
                 let response_text = self.citation_text(&value, result_ty, span)?;
-                if !corvid_runtime::citation::citation_verified(&ctx_text, &response_text) {
+                // A cited collection of grounded values: the answer must
+                // reference at least one of them (provenance through
+                // collections P2).
+                let cited = if super::super::grounding::holds_grounded_below_top(ctx_ty) || !matches!(ctx_ty, Type::Grounded(_)) {
+                    let mut held = Vec::new();
+                    collect_grounded_texts(ctx_value, &mut held);
+                    held.iter().any(|text| corvid_runtime::citation::citation_verified(text, &response_text))
+                } else {
+                    let ctx_text = self.citation_text(ctx_value, ctx_ty, span)?;
+                    corvid_runtime::citation::citation_verified(&ctx_text, &response_text)
+                };
+                if !cited {
                     return Err(InterpError::new(
                         InterpErrorKind::Other(format!(
                             "citation verification failed for prompt `{callee_name}`: \
@@ -287,16 +321,14 @@ impl<'ir> Interpreter<'ir> {
             }
         }
 
-        let mut merged_chain = crate::ProvenanceChain::new();
-        let mut has_grounded_input = false;
-        for arg in arg_values {
-            if let Value::Grounded(g) = arg {
-                merged_chain.merge(&g.provenance);
-                has_grounded_input = true;
-            }
-        }
-        let value = if has_grounded_input {
+        let value = if grounded_items && !matches!(declared_result_ty, Type::Grounded(_)) {
+            // Each grounded item carries the prompt's sources; the answer
+            // around them is the plain shape its type says.
             merged_chain.add_prompt_transform(callee_name, corvid_runtime::now_ms());
+            super::super::grounding::ground_at(value, result_ty, &merged_chain, &self.types_by_id)
+        } else if has_grounded_input {
+            merged_chain.add_prompt_transform(callee_name, corvid_runtime::now_ms());
+            let value = if grounded_items { super::super::grounding::ground_at(value, result_ty, &merged_chain, &self.types_by_id) } else { value };
             Value::Grounded(crate::value::GroundedValue::with_confidence(
                 value,
                 merged_chain,
@@ -610,5 +642,43 @@ impl<'ir> Interpreter<'ir> {
             }
         }
         Err(last_err)
+    }
+}
+
+/// Merge into `chain` the provenance of every grounded value `value`
+/// holds: itself, or inside a list, an option, a result, a record, a sum
+/// type's fields or a map's values (provenance through collections P2).
+/// Whether it held any.
+fn merge_held_provenance(value: &Value, chain: &mut crate::ProvenanceChain) -> bool {
+    match value {
+        Value::Grounded(grounded) => {
+            chain.merge(&grounded.provenance);
+            merge_held_provenance(&grounded.inner.get(), chain);
+            true
+        }
+        Value::List(list) => list.iter_cloned().iter().fold(false, |held, item| merge_held_provenance(item, chain) | held),
+        Value::OptionSome(inner) | Value::ResultOk(inner) | Value::ResultErr(inner) => merge_held_provenance(&inner.get(), chain),
+        Value::Struct(record) => record.with_fields(|fields| fields.values().fold(false, |held, field| merge_held_provenance(field, chain) | held)),
+        Value::Enum(sum) => sum.fields_cloned().iter().fold(false, |held, field| merge_held_provenance(field, chain) | held),
+        Value::Map(map) => map.values_cloned().iter().fold(false, |held, item| merge_held_provenance(item, chain) | held),
+        _ => false,
+    }
+}
+
+/// The text of every grounded value `value` holds, for checking a citation
+/// of a collection: a grounded string as itself, any other grounded value
+/// as its debug text.
+fn collect_grounded_texts(value: &Value, texts: &mut Vec<String>) {
+    match value {
+        Value::Grounded(grounded) => match grounded.inner.get() {
+            Value::String(text) => texts.push(text.to_string()),
+            other => texts.push(format!("{other}")),
+        },
+        Value::List(list) => list.iter_cloned().iter().for_each(|item| collect_grounded_texts(item, texts)),
+        Value::OptionSome(inner) | Value::ResultOk(inner) | Value::ResultErr(inner) => collect_grounded_texts(&inner.get(), texts),
+        Value::Struct(record) => record.with_fields(|fields| fields.values().for_each(|field| collect_grounded_texts(field, texts))),
+        Value::Enum(sum) => sum.fields_cloned().iter().for_each(|field| collect_grounded_texts(field, texts)),
+        Value::Map(map) => map.values_cloned().iter().for_each(|item| collect_grounded_texts(item, texts)),
+        _ => {}
     }
 }

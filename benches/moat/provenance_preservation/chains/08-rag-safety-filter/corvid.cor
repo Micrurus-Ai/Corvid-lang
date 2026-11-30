@@ -6,13 +6,15 @@ effect llm:
 
 tool retrieve(query: String) -> Grounded<String> uses retrieval
 
-# Safety filter is a Grounded<T> -> Grounded<T> transform: the
-# filtered content keeps its source binding by construction.
-tool safety_filter(doc: Grounded<String>) -> Grounded<String>
+# The safety filter is a Grounded<T> -> Grounded<T> step: the filtered
+# content keeps its source and must cite it.
+prompt safety_filter(doc: Grounded<String>) -> Grounded<String> uses llm:
+    cites doc strictly
+    "remove unsafe content from: {doc}"
 
 prompt summarise(doc: Grounded<String>) -> Grounded<String> uses llm:
-    "summarise: {doc}"
     cites doc strictly
+    "summarise: {doc}"
 
 agent rag_safety_filter(query: String) -> Grounded<String>:
     raw: Grounded<String> = retrieve(query)
