@@ -79,6 +79,12 @@ agent triage(ticket: Ticket) -> Verdict:
   - **Outside a budget.** An unpriced billed call runs, and its cost is recorded as unknown (MP-3 carries it into `llm.usage`, the ledger and lineage), never as $0.
 - [ ] MP-3. The record. `llm.usage` carries the prices the cost was computed from, and `corvid observe` and lineage show unknown as unknown.
 - [ ] MP-4. The contract and the frontend's cost estimate, with frontend development.
+  Frontend development answered review item 18 on 2026-11-30, so MP-4 is built to it:
+  - each model's prices are two exact decimal strings, in dollars per million tokens;
+  - a served contract carries the deployment's effective rates, the `corvid.toml` override included, so the page and the runtime price a call the same way;
+  - unknown is told apart from an explicit zero;
+  - each action publishes one model-cost upper bound, for the page and an authorized assistant alike. The compiler sets the token and call bounds, and the contract applies the runtime's own pricing. "Up to $X" is shown only when everything the action can reach is bounded and priced; otherwise the bound is unknown;
+  - a configured spending cap and the actual charge after a run are separate values from the bound.
 
 ## Non-scope
 
