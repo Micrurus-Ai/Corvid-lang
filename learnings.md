@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+To share selected fields of a saved screen, return a small record from an assistant-enabled read action. The review desk looks up the row using `Caller.id` and returns only the document and its review status. The next call sees a saved edit, and revoking the assistant's grant leaves the person's own session usable. [Walkthrough](docs/book/19-browser-views.md#let-an-assistant-read-part-of-a-screen)
+
 For a large embedding table on PostgreSQL, write `meaning: Embedding<text_small> searched approximately`: `corvid migrate plan` adds pgvector's HNSW index and searches get fast. It can return slightly different rows than an exact search, so it is never the default; on SQLite it is a compile error.
 
 A `@budget` now only holds calls it can price. A budgeted agent that can call a model from a provider that bills per token, with no price, does not compile (`E0256`). A budgeted call to such a model chosen at run time, through `CORVID_MODEL`, is refused before it is sent. Give the model `input_cost_per_million` and `output_cost_per_million`, `$0` for a free one. Ollama models need no price.

@@ -28,6 +28,9 @@ The frontend owns the dev console's graph view. Render the compiler's `corvid.ag
 ### v0.3.0 - Foundations
 
 - **Declared screen state.** Give an authorized assistant the state the author exposed and test omission of private fields.
+  The [review desk](../examples/review_desk/src/main.cor) shares an author-selected record from the caller's saved desk. The frontend and B25 can reuse the existing delegated read action and its typed result. [Design](proposals/declared-screen-state.md) · [HTTP and Edge check](../scripts/verify_declared_screen_state.py)
+  - [ ] Verify the review button and delegated reread together in Edge.
+  - [ ] Coordinate per-tab selection and unsaved browser state with B25 when the server cannot identify the current screen from the verified caller alone.
 - **Timeline inspector.** Connect a screen interaction to its backend action and agent steps through the declared trace. Support local model calls and results, lossless tensor values and redaction. Use the published graph and trace contracts.
 
 ### v0.4.0 - Agents at scale

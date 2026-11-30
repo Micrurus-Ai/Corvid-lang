@@ -1,0 +1,60 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+identity reviewers:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("reviews")
+    roles:
+        reviewer: "desk.use"
+    delegation: up_to 1 hour
+
+database reviews:
+    engine: sqlite
+    location: "reviews.sqlite"
+
+table Desk:
+    key owner: String
+    document: String
+    reviewed: Bool
+    personal_note: String
+
+type ReviewState:
+    document: String
+    reviewed: Bool
+
+fn review_state(desk: Desk) -> ReviewState:
+    return ReviewState(desk.document, desk.reviewed)
+
+agent current_desk(by: Caller) -> Option<Desk>:
+    return Desk.get(by.id)
+
+action read_review_desk(by: Caller) -> Option<ReviewState> requires permission("desk.use"):
+    assistants: allow "Read the current document and review status on my review desk."
+    return match current_desk(by):
+        Some(desk) -> Some(review_state(desk))
+        None -> None
+
+action finish_review(revision: Int, by: Caller) -> Result<Desk, Conflict<Desk>> requires permission("desk.use"):
+    return match current_desk(by):
+        Some(desk) -> Desk.save(Desk { reviewed: true, revision: revision, ..desk })
+        None -> Err(Deleted)
+
+fn desk_panel(desk: Desk) -> View:
+    state = review_state(desk)
+    details = [ui.text(state.document), ui.text(desk.personal_note)]
+    if state.reviewed:
+        details.append(ui.text("Reviewed"))
+    else:
+        details.append(View(button_for(finish_review, desk.revision, "Finish review")))
+    return ui.section("review", "Current review", details)
+
+traces: none
+
+server review_desk:
+    route GET "/desk" -> html requires permission("desk.use"):
+        panel = match current_desk(actor):
+            Some(desk) -> desk_panel(desk)
+            None -> ui.text("Your desk is empty.")
+        return ui.page_in_language("en", "Review desk", [panel])

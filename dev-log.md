@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Declared screen state for a review desk
+
+The project board reads whole cards. A screen with private fields needs a narrower action result. The review desk selects the caller's row once through a shared lookup and projects its document and review status into a record used by both the page and the delegated action. The note stays on the human page. The verification script reads the protected screen, calls the tool before and after the person's revision-checked change, then retries the same token after revocation. Per-tab selection remains on the frontend roadmap. [Design](docs/proposals/declared-screen-state.md)
+
 ### `searched approximately` (embeddings E3b-3, completing E3)
 
 `meaning: Embedding<text_small> searched approximately` is the shared grammar frontend approved in review item 13: `table_field` gains an optional `'searched' 'approximately'` before `renamed from`, and both words are contextual. On PostgreSQL `corvid migrate plan` builds `Table_near_meaning`, `USING hnsw (meaning vector_cosine_ops)`, the distance `nearest` ranks by, so PostgreSQL searches through it. Like Corvid's other managed indexes it is dropped when the words go, by its `Table_near_` prefix. With `E3b-1` and `E3b-2`, this completes E3.

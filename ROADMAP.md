@@ -26,6 +26,8 @@ Frontend development has confirmed the pairings below. The [frontend release que
 
 - [ ] Verify task-board interaction on the generated starter in Edge. The frontend reuses the protected page and declared move form for cross-session refresh and drag. [Frontend acceptance](docs/frontend-roadmap.md#v020---launch)
 
+- [ ] Verify the review desk in Edge. Its typed read action shares the saved screen fields and rechecks the assistant's grant on each read. [Frontend foundation](docs/frontend-roadmap.md#v030---foundations)
+
 
 - [x] RT-5. Verified Corvid and generated TypeScript action calls over an authenticated live WebSocket, including approval, refused calls and a lost reply with no repeated mutation. [Design and acceptance](docs/proposals/live-action-dispatch.md)
 
