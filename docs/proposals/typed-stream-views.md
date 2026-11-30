@@ -23,6 +23,16 @@ fn review_row(event: ReviewEvent) -> ui.View:
         Finding(issue) -> issue_row(issue)
         Finished(summary) -> ui.text(summary)
 
+agent review_events() -> Stream<ReviewEvent>:
+    yield Finding(Issue("main.cor", "Check this change"))
+    yield Finished("Review complete")
+
+traces: none
+
+server review:
+    route GET "/review/events" -> json Stream<ReviewEvent>:
+        return review_events()
+
 test renders_each_review_event:
     item = Finding(Issue("main.cor", "<unsafe>"))
     assert review_row(item).html.contains("main.cor: &lt;unsafe&gt;")
@@ -42,6 +52,8 @@ Compile the row function and its browser-compatible dependencies once. Decode ea
 Start on explicit activation. Append each row without replacing earlier nodes or moving keyboard focus. Unmounting or cancelling closes the read. A late event from a previous run cannot update the new view. Completion with zero items is valid. On failure or interruption, retain delivered rows and show the terminal state. A fresh invocation that could incur model cost requires a new user action.
 
 ## Acceptance
+
+Run `python scripts/verify_stream_renderer.py --cli PATH_TO_CORVID` to check the renderer above against the item type exported by this route. This exercises the compiler and the contract before the browser binding is available.
 
 - Serve a real route that yields one record and waits on a test-controlled signal. Interact with the first row before releasing the producer. Repeat with the choice renderer above and confirm text escaping in the DOM.
 - Complete an empty stream, then fail a separate stream after its first item. Check terminal state, retained rows and focus. Unmount a running view and verify the connection closes and the provider receives no second request.
