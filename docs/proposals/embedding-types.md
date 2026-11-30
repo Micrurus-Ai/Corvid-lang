@@ -30,7 +30,7 @@ table Passage:
 agent remember(id: String, text: String) -> Result<Passage, Conflict<Passage>>:
     return Passage.insert(Passage(id, text, text_small.embed(text)))
 
-agent closest(question: String) -> List<Passage>:
+agent closest(question: String) -> List<Ranked<Passage>>:
     return Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
 ```
 
@@ -39,6 +39,7 @@ agent closest(question: String) -> List<Passage>:
 - **`embeds: N` makes a model an embedding model** and states its dimension. The provider's answer is checked against it on every call; a vector of another length fails the call by name, never stored.
 - **`model.embed(text)` returns `Embedding<model>`.** It is a model call like a prompt: traced, replayed from its trace, charged to `@budget` by the model's effects, and routed to the provider the model names, as prompts are today (OpenAI and Ollama embeddings are already implemented in the runtime).
 - **`Table.nearest(fn (row) -> row.column, query)`** returns the rows closest to `query`, by cosine similarity, as a query that may continue with `.where(...)` first and `.take(n)` after, like every table query. It is a compile error unless the column is an `Embedding<m>` and the query is an `Embedding<m>` of the same `m`.
+- **Each result says how close it is:** the query yields `Ranked<Passage>`, a compiler-known record of the row (`item`) and its cosine similarity (`score`, from -1 to 1). A page shows the score beside each result, and a program keeps only strong matches with an ordinary filter (`found.filter(fn (r) -> r.score >= 0.8)`). `Ranked<T>` is the same shape a reranker returns (AI breadth B4), so search and reranking hand a page one thing. Added 2026-11-30, after frontend's review noted that a similarity view displays ranked results.
 - **Exact unless declared otherwise.** On SQLite the search is exact. On PostgreSQL the column is a pgvector `vector(N)`, and the search is exact too unless the field says `meaning: Embedding<text_small> searched approximately`, which plans an HNSW index through `corvid migrate plan`, as every other index is planned. Approximate search returns different rows from exact search at the margin, so it is written in the source, never chosen for the author.
 - **A local model embeds too.** `import model "models/minilm" as minilm` on a sentence-embedding folder (an ONNX model and its `tokenizer.json`) gives `minilm.embed(text) -> Embedding<minilm>`, its dimension read from the file. This composes with native model inference; it is a later step.
 - **No public JSON form.** An embedding's numbers mean nothing outside its model, and a row of them is kilobytes. An `Embedding` field is left out of the application contract and of route and action payloads, as a `Secret` is; `to_json()` on one is refused with a hint to send the text instead. A program that must export vectors converts explicitly: `meaning.values() -> List<Float>`.
