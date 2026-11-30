@@ -467,6 +467,9 @@ pub struct IrModel {
     pub provider_model: Option<String>,
     /// `embeds: N`: the model is an embedding model, its vectors this long.
     pub embeds: Option<u32>,
+    /// `transcribes: true` (AI breadth B1): the model turns audio into a
+    /// transcript, through its provider.
+    pub transcribes: bool,
     /// The model's price, from `input_cost_per_million` and
     /// `output_cost_per_million` (model prices MP-1). The checker holds the
     /// two to both or neither.
@@ -1682,6 +1685,11 @@ pub enum IrCallKind {
     /// E1): `model` is the declaration's name, which the runtime knows with
     /// its provider, id and dimension. It answers the model's `Embedding`.
     Embed { model: String },
+    /// `scribe.transcribe(audio)` on a declared model that
+    /// `transcribes: true` (AI breadth B1): the recording goes to the
+    /// model's provider. It answers a `Stream<Segment>`, recorded and
+    /// replayed as a local speech model's transcript is.
+    TranscribeHosted { model: String },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,
 }

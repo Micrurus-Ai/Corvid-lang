@@ -578,7 +578,7 @@ fn collect_expr_imports(
                 collect_expr_imports(arg, tools, prompts, plan, agent_name)?;
             }
             match kind {
-                IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Embed { model: name } => Err(WasmCodegenError::unsupported(format!(
+                IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } => Err(WasmCodegenError::unsupported(format!(
                     "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
                 ))),
                 IrCallKind::EnumConstructor { .. } => Err(WasmCodegenError::unsupported(
@@ -1195,7 +1195,7 @@ fn emit_expr(
             args,
             callee_name,
         } => match kind {
-            IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Embed { model: name } => {
+            IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } => {
                 return Err(WasmCodegenError::unsupported(format!(
                     "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
                 )));

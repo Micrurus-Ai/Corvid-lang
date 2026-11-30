@@ -36,6 +36,9 @@ impl Runtime {
             if let Some(dimension) = declaration.embeds {
                 self.register_embedding_model(&declaration.name, provider, model_id, dimension);
             }
+            if declaration.transcribes {
+                self.register_transcription_model(&declaration.name, provider, model_id);
+            }
         }
         if let Some(price) = declaration.price {
             self.declared_prices.write().unwrap().insert(declaration.name.clone(), price);

@@ -164,6 +164,36 @@ A Whisper model is a Hugging Face model folder: `config.json` (with `"model_type
 - **One shape everywhere:** a program that uses `Segment` lists it in its application contract as a record whose `text` is `Tainted<String>`, so the TypeScript, Python, Swift and Kotlin clients and the OpenAPI document all describe it, and a page shows its words as a machine transcript. Its public JSON is `{"end": "PT2.54S", "start": "PT1S", "text": "…"}`, the times as their exact ISO duration text. `segment.to_json()` is `Tainted<String>`, like the words in it. An `Upload<Audio>` accepts every format `transcribe` decodes.
 - **Any other use is refused:** calling the model, or any name but `transcribe` on it, is `E0243`.
 
+### Transcribing with a hosted model
+
+The same program can send the recording to a provider instead, by declaring the model it uses:
+
+```corvid
+effect transcription_call:
+    cost: $0.006
+
+model scribe:
+    provider: openai
+    name: "whisper-1"
+    transcribes: true
+    effects: transcription_call
+
+agent notes_from(note: VoiceNote) -> List<String>:
+    said: List<String> = []
+    for segment in scribe.transcribe(note.audio):
+        said.append(trusted(segment.text))
+    return said
+```
+
+- **The same `Stream<Segment>`.** Switching between a local Whisper folder and a hosted model changes the declaration, not the loop. A segment's `text` is `Tainted<String>` either way.
+- **Declared, never guessed.** `transcribes: true` gives the model `transcribe(audio)`; it is `true` or `false`. A model has only the methods it declares, so `transcribe` on an embedding model, or `embed` on a transcription model, is `E0243` naming what the model does have. A model without `effects:` cannot be called, because what a call costs is unknown.
+- **Times come from the provider.** Corvid asks OpenAI for each segment's start and end. An answer without segment times is refused by name rather than turned into one segment with made-up times, so use a model that reports them, such as `whisper-1`.
+- **The recording is checked before it is sent.** Corvid reads the format from the bytes, WAV, MP3, Ogg or FLAC, the formats an `Upload<Audio>` accepts. Anything else fails the call by name, and nothing is sent.
+- **Recorded as a local transcript is.** The trace has a `model_call` named `scribe.transcribe` with the model's identity, its provider and id hashed, and the recording's SHA-256 and length, never the audio. A replay serves the recorded segments, or the recorded failure, without calling the provider. `@budget` charges each call the model's effects.
+- **The key** is `OPENAI_API_KEY`; without it a call fails naming the key.
+
+Narrowed for now: OpenAI is the one provider, the whole transcript arrives at once rather than segment by segment, and native builds refuse a hosted transcription by name.
+
 ## Choosing a faster backend
 
 Every model runs on a pure-Rust backend unless `corvid.toml` names another for it, by the name the program imports it as:

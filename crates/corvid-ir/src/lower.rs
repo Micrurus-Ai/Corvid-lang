@@ -488,6 +488,7 @@ impl<'a> Lowerer<'a> {
                         provider: name_of("provider"),
                         provider_model: name_of("name"),
                         embeds: get("embeds").map(|n| n as u32),
+                        transcribes: m.fields.iter().any(|f| f.name.name == "transcribes" && matches!(f.value, corvid_ast::DimensionValue::Bool(true))),
                         price,
                         span: m.span,
                     });
@@ -2107,7 +2108,19 @@ impl<'a> Lowerer<'a> {
     fn embed_call(&self, target: &Expr, field: &Ident, args: &[Expr]) -> Option<IrExprKind> {
         let Expr::Ident { name, .. } = target else { return None };
         let Binding::Decl(id) = self.bindings.get(&name.span)? else { return None };
-        if self.symbols.get(*id).kind != DeclKind::Model || field.name != "embed" {
+        if self.symbols.get(*id).kind != DeclKind::Model {
+            return None;
+        }
+        // The checker allowed `transcribe` only on a model that
+        // `transcribes: true` (AI breadth B1).
+        if field.name == "transcribe" {
+            return Some(IrExprKind::Call {
+                kind: IrCallKind::TranscribeHosted { model: name.name.clone() },
+                callee_name: format!("{}.transcribe", name.name),
+                args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+            });
+        }
+        if field.name != "embed" {
             return None;
         }
         Some(IrExprKind::Call {

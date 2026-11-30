@@ -221,7 +221,7 @@ impl<'a> Checker<'a> {
     /// `listen.transcribe(audio)` on an imported speech model (Native model
     /// inference N4d): the audio is an `Upload<Audio>` or `Bytes`, and the
     /// transcript streams as `Segment`s, one as each window is decoded.
-    fn check_transcribe(&mut self, model: &str, member: &corvid_ast::Ident, arg_types: &[(Type, Span)], span: Span) -> Type {
+    pub(super) fn check_transcribe(&mut self, model: &str, member: &corvid_ast::Ident, arg_types: &[(Type, Span)], span: Span) -> Type {
         if member.name != "transcribe" {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ModelNotCallable {

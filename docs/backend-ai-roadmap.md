@@ -190,7 +190,8 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
     - [x] E6. Docs, tour, invention entry. Done 2026-11-30: `corvid tour --topic embeddings`.
 
 13. **AI breadth.** Every kind of model on one declaration: hosted transcription (the same `Stream<Segment>` as local Whisper), speech, images, reranking, hybrid search, provider caching and batch requests, each typed, costed and replayable. [Proposal](proposals/ai-breadth.md), review-brief item 14.
-    - [ ] B1. Hosted `transcribe` (OpenAI), the same `Stream<Segment>` as local Whisper.
+    - [x] B1. Hosted `transcribe` (OpenAI), the same `Stream<Segment>` as local Whisper. Done 2026-11-30.
+      - [ ] Widen hosted transcription: segments as they are heard (OpenAI's streamed transcription, once it reports segment times), more providers (Deepgram, AssemblyAI, Gemini), and native builds. Today one OpenAI answer arrives whole, and native code refuses the call by name. Filed 2026-11-30 by B1.
     - [ ] B2. `speak(text) -> Bytes` (OpenAI).
     - [ ] B3. `draw(prompt) -> Bytes` (OpenAI).
     - [ ] B4. `rerank(query, documents)` (Cohere, and a local cross-encoder).
