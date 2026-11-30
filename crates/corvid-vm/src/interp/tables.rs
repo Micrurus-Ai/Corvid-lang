@@ -144,7 +144,7 @@ impl<'ir> Interpreter<'ir> {
         if let (Some(column), Some(against)) = (ranked_by, against) {
             return self.eval_nearest(record, table, filter, column, &against, take, span).await;
         }
-        let query = TableQuery { filter, order: order.map(str::to_string), descending, take };
+        let query = TableQuery { filter, order: order.map(str::to_string), descending, take, nearest: None };
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
@@ -182,9 +182,19 @@ impl<'ir> Interpreter<'ir> {
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
+        // On Postgres the database ranks and takes (embeddings E3b-2), so
+        // only the best rows cross the network; SQLite has no vector
+        // distance, so every candidate is read and ranked here. Either way
+        // each score is computed below, by the one formula.
+        let ranked_by_database = target.engine.is_postgres();
+        let table_query = if ranked_by_database {
+            TableQuery { filter, order: None, descending: false, take, nearest: Some((column.to_string(), query.clone())) }
+        } else {
+            TableQuery { filter, order: None, descending: false, take: None, nearest: None }
+        };
         let rows = self
             .runtime
-            .table_query(&target, &TableQuery { filter, order: None, descending: false, take: None })
+            .table_query(&target, &table_query)
             .await
             .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
         let mut candidates = Vec::with_capacity(rows.len());
@@ -320,7 +330,7 @@ impl<'ir> Interpreter<'ir> {
             // `order_by` returns them, each under its key's value.
             QueryAggregate::ByKey => {
                 let key = column()?;
-                let query = TableQuery { filter, order: None, descending: false, take: None };
+                let query = TableQuery { filter, order: None, descending: false, take: None, nearest: None };
                 let rows = self.runtime.table_query(&target, &query).await.map_err(runtime_error)?;
                 let mut entries = Vec::with_capacity(rows.len());
                 for row in rows {
@@ -385,6 +395,7 @@ impl<'ir> Interpreter<'ir> {
                     order: Some(column.clone()),
                     descending: aggregate.op == QueryAggregate::Max,
                     take: Some(1),
+                    nearest: None,
                 };
                 let rows = self.runtime.table_query(&target, &query).await.map_err(runtime_error)?;
                 let Some(row) = rows.into_iter().next() else { return Ok(Value::OptionNone) };

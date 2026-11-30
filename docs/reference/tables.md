@@ -473,12 +473,16 @@ Narrowed for now:
   `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector
   says so when the migration runs. The column's model is recorded in its
   comment and checked when the program first uses the table, so a column
-  made for another model is refused before any search. The interpreter
-  still ranks the rows; ranking in the database comes next (E3b-2), then
-  an approximate index, written `searched approximately` (E3b-3).
-- **Exact search holds the candidate rows in memory.** That suits tables of
-  tens of thousands of rows. A bounded search that keeps only the best
-  `take` while it reads, and an index for millions of rows, are planned.
+  made for another model is refused before any search. PostgreSQL ranks
+  the rows itself, with the `where` and the `take` in the same query, so
+  only the best rows come back; each score is then computed by Corvid, by
+  the same formula as on SQLite, so a page shows the same number on either
+  engine. An approximate index, written `searched approximately`, comes in
+  step E3b-3.
+- **On SQLite, exact search holds the candidate rows in memory.** That
+  suits tables of tens of thousands of rows. On PostgreSQL the database
+  ranks, so only the best rows are read. A bounded search on SQLite, and an
+  index for millions of rows, are planned.
 - **No live view of a search,** and no live view of a table with an
   embedding column, because a live row is sent to the browser.
 

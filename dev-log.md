@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### PostgreSQL ranks `nearest` itself (embeddings E3b-2)
+
+On PostgreSQL, `nearest` is now one query: the `where`, then `"meaning" IS NOT NULL`, `ORDER BY "meaning" <=> $1, <key>` and the `take` as a `LIMIT`, so only the best rows cross the network. Corvid then computes each score from the returned vectors with the formula SQLite uses (`rank_nearest`), and re-sorts stably. The scores a page shows are therefore the same on both engines, and equal distances keep key order, as the database ordered them. SQLite has no vector distance, so its candidates are still read and ranked by the interpreter.
+
+**Decided:** the score computed by Corvid, not read from pgvector, so one row has one score whichever engine answered; pgvector's own distance is computed in 64-bit floats too, and gave the same value in a check. A query with a single condition keeps its SQL unchanged; with `nearest`, each condition is parenthesized.
+
+**Proof:** `nearest_is_ranked_by_postgres_with_the_take_in_the_query` checks the SQL and its parameters, and that SQLite refuses database ranking. `tables_nearest.rs`, `text_chunks.rs` and `tables_embedding_columns.rs` pass on both engines with the same exact scores, ties and replay.
+
 ### pgvector columns on PostgreSQL (embeddings E3b-1)
 
 On PostgreSQL an `Embedding<m>` column is now pgvector's `vector(N)`, replacing E3a's `bytea` domain of a few hours ago, which was never released. Its migration begins with `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector says so when the migration runs.

@@ -169,7 +169,7 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
       - [x] E3a. Embedding columns and `nearest` on PostgreSQL, exact: a `corvid_embedding_<dimension>` domain over `bytea` holding the same stored form as SQLite, checked by the database for Corvid's tag and the column's length; each value still carries its model's identity, so a vector from another model is refused when read. The table, search and chunk tests run on both engines, and CI runs them on PostgreSQL. Done 2026-11-30.
       - [ ] E3b. pgvector's `vector(N)` for the column, the search ranked by the database (`<=>`), and `meaning: Embedding<m> searched approximately` planning an HNSW index through `corvid migrate plan`. The model identity then moves from each value to the column, checked when the table is opened. Needs pgvector, which CI and this Mac now have.
         - [x] E3b-1. The column is `vector(N)`; its migration creates the extension; its model is in its comment, checked once a run before the table is used. Done 2026-11-30.
-        - [ ] E3b-2. `nearest` ranked by the database.
+        - [x] E3b-2. `nearest` ranked by PostgreSQL: `ORDER BY meaning <=> $1, key` with the `where` and `take` in one query, scores computed by Corvid. Done 2026-11-30.
         - [ ] E3b-3. `searched approximately` and its HNSW index.
     - [ ] E4. `std/rag.cor` on tables; `[rag] embedder` retired.
       - [x] E4a. No silent fallback: `rag_search` refuses without an embedder; `rag_search_keywords` asks for word matching by name. Done 2026-11-30.

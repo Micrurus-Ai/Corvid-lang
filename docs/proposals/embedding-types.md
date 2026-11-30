@@ -101,7 +101,7 @@ table Chunk:
 
 Steps:
 - [x] E3b-1. The `vector(N)` column, the extension in the migration, and the model in the column's comment, checked once a run before the table is used (2026-11-30).
-- [ ] E3b-2. `nearest` ranked by the database, with scores computed by Corvid.
+- [x] E3b-2. `nearest` ranked by the database, with scores computed by Corvid (2026-11-30).
 - [ ] E3b-3. `searched approximately`: the grammar (shared, approved in review item 13), the HNSW index in the migration plan, and the refusal on SQLite.
 
 Alternatives considered:

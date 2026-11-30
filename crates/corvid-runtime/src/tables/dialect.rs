@@ -43,7 +43,7 @@ impl TableEngine {
         }
     }
 
-    pub(super) fn is_postgres(self) -> bool {
+    pub fn is_postgres(self) -> bool {
         matches!(self, Self::Postgres { .. })
     }
 
