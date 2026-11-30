@@ -169,6 +169,13 @@ pub(super) async fn run_admitted(
     trace: serde_json::Value,
     progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
 ) -> (Response, corvid_runtime::run_progress::RunState) {
+    // The call's record (agent activity AA-1): a confirmed assistant call
+    // already has one, made when it was proposed; any other call for a
+    // signed-in person starts one now.
+    let activity = enforced.and_then(|enforced| match trace["activity"].as_str() {
+        Some(id) => Some(id.to_string()),
+        None => super::activity_log::begin(state, endpoint, enforced, &inputs, super::activity_log::requested_by(&trace)),
+    });
     let mut inputs = inputs.into_iter();
     let args: Vec<Value> = endpoint
         .callers
@@ -195,6 +202,7 @@ pub(super) async fn run_admitted(
     };
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
     let ended = super::action_runs::ended_state(&outcome);
+    super::activity_log::ran(state, activity.as_deref(), &endpoint.agent, &outcome);
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(Value::ResultErr(_)));
     let mut response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);

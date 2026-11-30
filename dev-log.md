@@ -1,5 +1,26 @@
 # Corvid dev log
 
+### Agent activity, AA-1: a person reloads what was done in their name
+
+The board's "visible agent activity" was blocked on history the backend kept. Now every action call made for a signed-in person is one durable record, readable through `GET /__activity` and `GET /__activity/<id>`.
+
+**Four parts, never merged:** who asked (the person, or an assistant under a named grant), the person's confirmation, a reviewer's approval, and what happened when it ran. Each part is set where it happens:
+- `propose` records an assistant's request with its confirmation `pending`;
+- the person's decision sets the confirmation;
+- the run sets the execution, or, when it queues, the approval;
+- the reviewer's decision sets the approval, and the run it releases sets the execution.
+
+So a confirmed move that failed reads as confirmed and failed.
+
+**Found and fixed on the way:**
+- The approval endpoint answers `"approved"` with a declared error inside its result. The record keeps that call's approval `approved` and its execution `failed`, apart.
+- Serve's `signed_in()` policy was private to the assistant endpoint, with a second copy in the delegation routes. The activity reads use the assistant endpoint's, now shared. The delegation copy is left for a refactor commit.
+
+**Narrowed and filed (AA-1b):** a pending confirmation is still held in memory, so one waiting at a restart cannot be confirmed afterward, though its record stays.
+
+**Proof:**
+- `cargo test -p corvid-cli --test serve_activity`: a person's own move succeeds, and an assistant's request waits, is confirmed and fails, with every part distinct; the history is identical after a restart; another person sees none of it; revoked access is refused.
+- The store's own tests: the parts kept apart, only the owner's entries, reopening the store.
 ### Table tests never search `public`
 
 Desktop saw `a_missing_table_names_the_migration_commands` fail again under a loaded workspace gate: the program ran, as if its table existed. Each test has its own schema, but its search path also held `public`, added for pgvector's type. A table anything else left in `public`, such as the migration planner's work in a scratch database that is the same database, stood in for the one the test never created.
