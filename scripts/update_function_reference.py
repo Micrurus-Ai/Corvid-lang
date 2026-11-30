@@ -18,7 +18,8 @@ def render():
         "`List<T>.first() -> Option<T>` means that calling `names.first()` on a "
         "`List<String>` returns an `Option<String>`.",
         "",
-        "For worked examples, see [Types and collections](../book/05-types.md), "
+        "For worked examples, see [Function usage notes and examples](function-usage.md), "
+        "[Types and collections](../book/05-types.md), "
         "[Pattern matching](../book/13-pattern-matching.md), and the "
         "[standard library guide](stdlib/README.md).",
     ]

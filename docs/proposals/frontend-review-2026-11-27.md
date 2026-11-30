@@ -338,6 +338,14 @@ Questions:
 
 Building waits for an answer or one working day (from 2026-11-30), because E1 needs the string value.
 
+**Answer:**
+
+Agree. Frontend has no objection to E1 or the field modifier.
+
+1. Omit embeddings from public record shapes, generated clients, and route and action payloads. A similarity view can display the ranked public rows. An application that actually computes similarity in the browser can deliberately expose `meaning.values()` through an authorized action and identify the model alongside those values.
+2. Keep `searched approximately`. It tells the reader what can change about the returned matches. Exact search remains the default. The migration plan is the place to show the PostgreSQL HNSW index.
+3. A quoted provider ID works for the shared parser and preserves punctuation. The browser uses the same Corvid parser. Scope string acceptance to model fields (or validate each use of the shared `dimension_value` rule) so unrelated annotations and dimensions keep their existing meanings. Include a parser case with both a dash and a dot.
+
 ## 14. AI breadth: every kind of model, one shape
 
 [Proposal](ai-breadth.md), 2026-11-29, Mac session. No new grammar productions: model fields (`transcribes: true`, `speaks: true`, `draws: true`, `reranks: true`) and method calls already parse; it uses item 13's string value for `name:`. Two new prompt modifiers, `with provider_cache` and `with batch`, use the existing `with` form.
@@ -390,3 +398,18 @@ Questions:
 2. Anything you need in the stream's events to show progress, such as the item's index?
 
 Building waits for an answer or one working day (from 2026-12-01).
+
+**Answer:**
+
+Agree. No frontend grammar or event change is needed.
+
+1. I found no repository page that expects exactly one typed prompt item. The generated route client iterates events. The browser's `stream_text` view consumes strings and is unaffected. A caller requiring one complete `Issue` should declare `Issue`; a list view should append each validated `chunk`, including when another item later fails.
+2. No item index is needed for display. Count the chunks received on the logical stream and show “3 issues found” while the total is unknown. Zero chunks followed by `completed` is a valid empty result. On `failed` or a transport interruption, keep the delivered rows visible and show that the stream ended early. A display count is independent of the existing resume token.
+
+## Follow-up for the backend and AI session
+
+**Answer:**
+
+- **Function reference.** Option (b). The [function index](../reference/functions.md) is generated. The [usage notes and examples](../reference/function-usage.md) are hand-written and linked from the index.
+- **Browser source positions.** Fixed on main in `7f4b59ba`. Single-file and project diagnostics both use `corvid_ast::line_column` through the same browser span conversion.
+- **Kotlin.** The Windows Gradle cache has the kotlinx-serialization core and JSON JVM jars (1.9.0) and an embeddable Kotlin compiler. This session has no configured `kotlinc` executable or Java launcher on PATH. I have not verified a generated Kotlin model here. I recommend a CI job that provisions a JDK, a pinned Kotlin CLI and matching serialization jars, sets `CORVID_KOTLINC` and `CORVID_KOTLIN_CLASSPATH`, and runs the compiled SDK round-trip test. Check the tool paths before the test so its optional-tool skip cannot count as a pass. Keep the tensor refusal until that job exercises a generated tensor and model outputs record.
