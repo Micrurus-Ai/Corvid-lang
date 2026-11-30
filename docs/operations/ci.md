@@ -2,6 +2,14 @@
 
 Corvid's default CI workflow lives in `.github/workflows/ci.yml`.
 
+## Runs that wait
+
+`ci`, `demo-verify`, `app-deploy-smoke` and `reproducible-build` each run at most once at a time on `main`, with only the newest push waiting behind it. A push that arrives while one is waiting replaces it, and the running one always finishes. On a pull request, a new push cancels the stale run.
+
+Every push to `main` starts about seven workflows, `ci` alone has about twenty jobs, and the free runners take about twenty jobs at once (five on macOS). Without this, a day of many pushes queued every run in full, and results fell hours behind the code (2026-11-30).
+
+What it costs: a commit whose run was replaced is not tested on its own. The newest commit's run covers it, because it contains every commit before it. When that run fails, the cause is one of the commits since the last green run; `git bisect` between the two finds it.
+
 ## `workspace-tests`
 
 Runs the default Rust workspace checks without optional feature flags:
