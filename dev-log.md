@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Gemini is sent JSON Schema as JSON Schema
+
+The Gemini adapter sent the reply schema as `responseSchema`, which takes Gemini's own OpenAPI-style subset. That subset has no `additionalProperties`, type lists (`["string", "null"]`) or `const`, and every record Corvid writes uses `additionalProperties`, so typed prompts to Gemini were most likely refused. It now sends `responseJsonSchema`, the field that takes JSON Schema. The adapter had no integration test; `gemini_integration.rs` now checks the request and the answer read back. Not yet checked against the live API, which needs a billed key; the roadmap's live check of every provider covers it.
+
 ### OpenAI's strict mode gets a schema it accepts
 
 Found after the object-root fix. OpenAI's strict structured outputs accept only a subset of JSON Schema, and Corvid's reply schemas go past it: an `Option` field is left out of `required`, a sum type or `Result` is `oneOf`, a constant is `const`, an `Int` carries `format: int64`, a decimal a `pattern`, a variant's payload `prefixItems`. Any of these made OpenAI refuse the request, so in practice only simple records worked. `llm::openai_strict` now rewrites the schema where the meaning survives: every field required, an optional one allowed to be `null`; `oneOf` as `anyOf` (Corvid's variants never overlap); `const` as a one-value `enum`; keywords Corvid checks when it decodes the answer left out; every object closed. Where a shape cannot be said in the subset (a tuple, a map, a sum type with a payload), the schema goes with `strict: false`, shown to the model without holding it. Corvid decodes every answer against the declared type either way, so what a program reads is guaranteed the same.
