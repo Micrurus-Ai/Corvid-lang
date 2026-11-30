@@ -7,6 +7,42 @@ The served and exported console now embed the graph used by `corvid graph --form
 Both document comparisons passed. A local Node DOM model reproduced all 15 board nodes and their parent relationships. Edge verification is pending because Windows denied the Playwright driver pipe before browser startup.
 
 
+
+### Typed stream rows
+
+The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](docs/proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
+
+
+### Provenance through collections, and a provenance benchmark that compiles
+
+Fixing the provenance benchmark showed that nine of its ten Corvid programs did not compile, and the commonest retrieval program could not be written: summarise each retrieved document, then answer from all the summaries. Provenance was lost at three layers. The checker's analysis did not follow lists or loops, `cites` refused a list, and the interpreter merged sources only from top-level `Grounded` arguments. The fix is one rule: **a value is grounded if it holds a `Grounded` value anywhere, its sources the union** ([proposal](docs/proposals/provenance-through-collections.md)).
+
+- **P1, checker:**
+  - A list literal holding a grounded item is grounded.
+  - A `for` over grounded items gives a grounded variable.
+  - A local or parameter whose declared type holds `Grounded` is grounded by its type, since nothing but a grounded source makes a `Grounded` value.
+  - `cites p strictly` accepts any parameter that holds `Grounded`.
+- **P2, interpreter:**
+  - Provenance merges from every grounded value inside a prompt's arguments.
+  - A cited collection passes when the answer references at least one item.
+  - **An answer typed `Grounded` with no grounded input, as when retrieval found nothing, fails by name**, never a `Grounded` value with no sources.
+- **P3, grounded items:** a prompt can return `List<Grounded<String>>`. Its answer is read in its plain shape and each item grounded with the prompt's sources (`grounding::plain_shape`, `ground_at`). `E0255` no longer refuses it.
+- **Found and fixed:** a retrieval tool returning `List<Grounded<String>>` could not run. Its JSON answer was refused, and an empty one was grounded whole. The same helpers now ground each item.
+- **P4, the benchmark:**
+  - All ten chains compile, written in the current syntax.
+  - The runner runs `corvid check` on each (`--corvid`) and counts a program Corvid refuses as lost, with its error. CI builds the CLI for it.
+  - Four chains used plain tools that pass `Grounded` values through (dedupe, safety filter, sum, rerank). Such a tool cannot return a grounded value at run time, so those steps are now prompts.
+  - The results are still 10 of 10 preserved, now compiled.
+
+**Proof:**
+- `an_answer_from_a_list_of_grounded_notes_keeps_their_sources`
+- `an_answer_with_no_grounded_input_is_refused_by_name`
+- `a_prompt_returns_grounded_items_each_with_its_sources`
+- `grounded_items_with_no_grounded_input_are_refused_by_name`, all in the interpreter's dispatch tests
+- `prompt_results.rs`, where `List<Grounded<String>>` is now readable and `List<Grounded<RegexMatch>>` is not
+- the runner counting a broken program as lost
+- the book's new "Lists of grounded values" example, compiled by `book_snippets_compile`
+
 ### `searched approximately` (embeddings E3b-3, completing E3)
 
 `meaning: Embedding<text_small> searched approximately` is the shared grammar frontend approved in review item 13: `table_field` gains an optional `'searched' 'approximately'` before `renamed from`, and both words are contextual. On PostgreSQL `corvid migrate plan` builds `Table_near_meaning`, `USING hnsw (meaning vector_cosine_ops)`, the distance `nearest` ranks by, so PostgreSQL searches through it. Like Corvid's other managed indexes it is dropped when the words go, by its `Table_near_` prefix. With `E3b-1` and `E3b-2`, this completes E3.

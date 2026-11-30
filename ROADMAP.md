@@ -1,5 +1,7 @@
 # Corvid — Build Roadmap
 
+Frontend stream views reuse the existing route stream events and public JSON item encoding. The [frontend work order](docs/frontend-roadmap.md#active-frontend-work-order) tracks browser verification and wider renderer support.
+
 ## Releases
 
 The one release plan for every session: each version's theme, the backend and AI tasks and the frontend tasks it needs, and its status. Decided by the owner 2026-11-28.

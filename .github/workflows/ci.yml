@@ -776,11 +776,20 @@ jobs:
         with:
           python-version: '3.11'
 
+      # The runner compiles each Corvid chain, so a program Corvid refuses
+      # is counted as lost instead of passing on its text.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build corvid
+        run: cargo build --locked -p corvid-cli
+
       - name: Run provenance preservation runner
         run: |
           python benches/moat/provenance_preservation/runner/run.py \
             --chains-dir benches/moat/provenance_preservation/chains \
-            --out      /tmp/provenance_preservation_RESULTS.md
+            --corvid     target/debug/corvid \
+            --out        /tmp/provenance_preservation_RESULTS.md
 
       - name: Drift gate vs committed RESULTS.md
         run: diff -u benches/moat/provenance_preservation/RESULTS.md /tmp/provenance_preservation_RESULTS.md

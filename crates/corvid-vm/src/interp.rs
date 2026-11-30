@@ -2033,8 +2033,17 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 let is_grounded = tool_has_retrieval_effect(tool);
-                let result_decode_ty = match (&tool.return_ty, is_grounded) {
-                    (Type::Grounded(inner), true) => inner.as_ref(),
+                // A grounded tool whose result holds `Grounded` inside, as
+                // `List<Grounded<String>>` does, is read in its plain shape,
+                // then each item is grounded (provenance through collections).
+                let plain_result = (is_grounded && grounding::holds_grounded_below_top(&tool.return_ty))
+                    .then(|| grounding::plain_shape(&tool.return_ty));
+                let result_decode_ty = match (&plain_result, &tool.return_ty, is_grounded) {
+                    (Some(plain), _, _) => match plain {
+                        Type::Grounded(inner) => inner.as_ref(),
+                        other => other,
+                    },
+                    (None, Type::Grounded(inner), true) => inner.as_ref(),
                     _ => &tool.return_ty,
                 };
 
@@ -2063,6 +2072,7 @@ impl<'ir> Interpreter<'ir> {
                             tool,
                             callee_name,
                             value,
+                            &self.types_by_id,
                         )));
                     }
                 }
@@ -2224,6 +2234,7 @@ impl<'ir> Interpreter<'ir> {
                             tool,
                             callee_name,
                             value,
+                            &self.types_by_id,
                         )));
                     }
                 }
@@ -2234,6 +2245,7 @@ impl<'ir> Interpreter<'ir> {
                     tool,
                     callee_name,
                     result_value,
+                    &self.types_by_id,
                 )))
             }
             IrCallKind::Prompt { def_id } => {

@@ -4,6 +4,7 @@
 // Reconnect only on user request: a new GET starts a new model invocation.
 class CorvidTextStream extends HTMLElement {
   connectedCallback() {
+    this.prepare();
     this.start = this.querySelector("[data-start]");
     this.cancel = this.querySelector("[data-cancel]");
     this.status = this.querySelector("[role=status]");
@@ -13,6 +14,17 @@ class CorvidTextStream extends HTMLElement {
     this.start.disabled = false;
     this.onLeave = () => this.stop("Interrupted");
     window.addEventListener("pagehide", this.onLeave);
+  }
+
+  prepare() {}
+
+  beginRows() {
+    const answer = document.createTextNode("");
+    this.output.replaceChildren(answer);
+    return chunk => {
+      if (typeof chunk !== "string") throw Error("Invalid text response");
+      answer.appendData(chunk);
+    };
   }
 
   disconnectedCallback() {
@@ -26,7 +38,7 @@ class CorvidTextStream extends HTMLElement {
 
   open() {
     if (!this.isConnected || this.source) return;
-    const path = this.dataset.path;
+    const path = this.binding?.path ?? this.dataset.path;
     let url;
     try {
       url = new URL(path, location.href);
@@ -37,8 +49,7 @@ class CorvidTextStream extends HTMLElement {
     }
     const source = new EventSource(url);
     this.source = source;
-    const answer = document.createTextNode("");
-    this.output.replaceChildren(answer);
+    const append = this.beginRows();
     this.status.textContent = "Loading";
     this.start.disabled = true;
     this.cancel.disabled = false;
@@ -46,11 +57,10 @@ class CorvidTextStream extends HTMLElement {
       if (source !== this.source) return;
       try {
         const chunk = JSON.parse(event.data);
-        if (typeof chunk !== "string") throw new Error();
-        answer.appendData(chunk);
+        append(chunk);
         if (this.status.textContent !== "Streaming") this.status.textContent = "Streaming";
       } catch {
-        this.stop("Invalid text response");
+        this.stop(this.binding ? "Invalid stream row" : "Invalid text response");
       }
     });
     source.addEventListener("completed", () => {
@@ -82,3 +92,27 @@ class CorvidTextStream extends HTMLElement {
 }
 
 customElements.define("corvid-text-stream", CorvidTextStream);
+
+class CorvidStreamView extends CorvidTextStream {
+  prepare() {
+    if (this.binding) return;
+    this.binding = JSON.parse(this.dataset.binding);
+    this.innerHTML = '<fieldset><legend></legend><button type="button" data-start>Start</button>' +
+      '<button type="button" data-cancel disabled>Cancel</button><span role="status">Ready</span>' +
+      '<div data-output></div></fieldset>';
+    this.querySelector("legend").textContent = this.binding.path;
+  }
+
+  beginRows() {
+    const {program, item, types} = this.binding;
+    this.output.replaceChildren();
+    return chunk => {
+      const row = renderStreamRow(program, streamItem(chunk, item, types));
+      const template = document.createElement("template");
+      template.innerHTML = row;
+      this.output.append(template.content);
+    };
+  }
+}
+
+customElements.define("corvid-stream-view", CorvidStreamView);
