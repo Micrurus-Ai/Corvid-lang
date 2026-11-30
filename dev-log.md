@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Typed prompt streams, TS-1: the item reader
+
+The first step of [typed prompt streams](docs/proposals/typed-prompt-streams.md), built while the design waits for frontend review (item 16) because nothing uses it yet. `llm::stream_items::StreamItemReader` is fed an answer's text in pieces of any size and returns each element of `{"items": [...]}` the moment its last character arrives: an object or list at its closing bracket, a scalar at the comma or bracket after it. Text holding brackets, commas, escaped quotes and other scripts is read correctly; an answer that ends early, is a bare list, has text after its end, or holds an item that is not JSON fails by name with the item's number. Only the `items` key's elements are items. Tests split the answer at every character boundary and one character at a time, and get the same items.
+
 ### A fan-out reads as one span with a branch per item (dynamic fan-out FO-3)
 
 A run's lineage showed a fan-out's calls loose under the agent, with nothing saying which item made which call. It now shows one `parallel for doc` span with a branch per item, in input order. Each branch holds that item's steps.

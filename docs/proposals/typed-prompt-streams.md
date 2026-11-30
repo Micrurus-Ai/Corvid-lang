@@ -56,7 +56,7 @@ A `Stream<T>` prompt of a type other than `String` now yields zero or more items
 
 ## Steps
 
-- [ ] TS-1. The incremental reader, with tests over every kind of item type and over text split at every byte.
+- [x] TS-1. The incremental reader, with tests over every kind of item type and over text split at every character (`llm::stream_items`, 2026-11-30).
 - [ ] TS-2. Local models: `{"items": [...]}` under the constraint, each item yielded when it closes; replay and budgets.
 - [ ] TS-3. Hosted: structured output streamed by every adapter (OpenAI, Anthropic, Gemini, Ollama), the same reader, `chunk_boundaries` in the trace.
 - [ ] TS-4. Reference, migration note, a tour topic showing issues arriving one at a time.
