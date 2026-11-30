@@ -4,6 +4,34 @@
 
 The project board reads whole cards. A screen with private fields needs a narrower action result. The review desk selects the caller's row once through a shared lookup and projects its document and review status into a record used by both the page and the delegated action. The note stays on the human page. The verification script reads the protected screen, calls the tool before and after the person's revision-checked change, then retries the same token after revocation. Per-tab selection remains on the frontend roadmap. [Design](docs/proposals/declared-screen-state.md)
 
+### Hosted transcription, the same transcript as a local model (B1)
+
+A declared model with `transcribes: true` has `transcribe(audio)`, which sends the recording to its provider (OpenAI) and returns the same `Stream<Segment>` a local Whisper folder streams. Switching between local and hosted changes the declaration, not the program. Frontend agreed the design in review item 14.
+
+Decisions:
+- **A model has only the methods it declares.** `embed` needs `embeds: N` and `transcribe` needs `transcribes: true`; the error names what the model does have. `transcribes:` other than `true` or `false` is refused.
+- **Recorded as a local transcript is.** Same label shape, same `{"segments", "end"}` record, the recording's SHA-256 and never its bytes, so replay, differential replay and the trace readers handle both alike. A failed call is recorded, so a replay fails the same way.
+- **Times are the provider's, or the call fails.** An answer without segment times is refused by name rather than given invented times.
+- **The recording is checked before it is sent,** its format read from its bytes against the contract's `Upload<Audio>` list, called rather than copied (single source of truth).
+- **Budgets charge the method called.** The cost analysis labelled every declared-model call `.embed`; it now names the method, so a budget error says `scribe.transcribe ($0.006)`.
+
+Narrowed, and filed to widen: OpenAI only, one whole answer rather than segments as they are heard, and native builds refuse it by name.
+
+**Proof:** `crates/corvid-driver/tests/hosted_transcription.rs` against a mock OpenAI server: segments stream with their times; the request is a WAV upload asking for segment times; the trace holds the audio's hash and the model's identity; a replay asks no provider; an answer without times and a non-audio upload are refused by name, and nothing is sent for the latter; the missing key is named; methods follow declarations; the words are `Tainted`; `@budget` charges `$0.006`. Unit tests cover reading segments and recognising audio.
+
+### A table of retrieved knowledge grounds its search results (E4c-1)
+
+`table Chunk grounded:` declares that a table holds retrieved knowledge, and each result of a `nearest` search of it is `Grounded<Ranked<Chunk>>`, with its row as a `retrieval` source named `Chunk["doc-1@0"]`: the table, then the key as public JSON, the text the live feed and pages already use for a row. Frontend agreed the form in review item 17, including `table Chunk grounded in library:`, and asked that the `{ value, sources }` shape stay and that the table and key be the identity even when two rows share a label. Both are so.
+
+Decisions, against the laws:
+- **Declared, never inferred.** Whether a table is retrieved knowledge is consequential, so the source says it. `grounded` on a table with no embedding column is `E0258`, because the word would promise what no operation gives.
+- **Only `nearest` grounds.** `get`, `where` and the writes return plain rows, for maintaining the program's own records. That can only leave a value unclaimed, never claim one, since a value without sources cannot be cited. Grounding `where` too is filed for hybrid search.
+- **One answer to "is this search a source?"** `TableQuery::yields_grounded` decides it for the checker's result type and for the provenance analysis, so they cannot disagree. The analysis also now counts an agent call returning grounded values inside a collection (`List<Grounded<T>>`) as a source, as it already did for such a parameter: only a source makes a `Grounded` value.
+
+**Found and fixed:** a prompt citing a grounded record checked the answer against the record's debug text (in a collection) or JSON text (alone), which no faithful answer quotes, so citing a search result always failed. A grounded value's citable texts are now the strings it holds, each checked on its own, in both cases.
+
+**Proof:** `crates/corvid-driver/tests/tables_grounded.rs`, on SQLite and PostgreSQL: an answer quoting the nearest passage is grounded by that row; a page receives `{value: {item, score}, sources}` with each row named; an answer quoting no result is refused; the declarations parse in both forms; `grounded` stays an ordinary name elsewhere; `E0258`.
+
 ### Embeddings that know their model, public proof (E6)
 
 Embeddings had shipped without the public proof the invention contract asks for. They now have `corvid tour --topic embeddings`, an invention catalog entry, a proof-matrix row and a README row. The tour shows one realistic program: a model pinned by provider, name and dimension, with its effects declared; a table of passages with an `Embedding<text_small>` column; an agent that chunks a document and stores each piece; and a `nearest` search filtered by `score`. It compiles through the normal driver and loads in the REPL. The proof row names each claim's test. The non-scope says plainly what is still to come: native builds refuse these types by name, a live search waits on review, and local sentence-embedding models are E5.

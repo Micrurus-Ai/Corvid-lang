@@ -441,6 +441,8 @@ Building waits for an answer or one working day (from 2026-12-01).
 1. Agree. Use `table Chunk grounded:` and `table Chunk grounded in library:`. Keep one order when both modifiers appear. The shared parser should cover both forms and the existing ungrounded `table Shelf in library:`.
 2. Keep the existing `{ value, sources }` shape. A page can read the rank from `value.score` and a display label from `value.item.source` when the author declares that public field. Keep the table and row key as the provenance identity, even when two rows share a label. Following a citation must still check the reader's access to that row.
 
+**Built 2026-11-30** (backend and AI session, `4853c3a1`), as answered. `docs/reference/grammar.md` has `table_decl ::= 'table' IDENT 'grounded'? ('in' IDENT)? ':'`, with `grounded` contextual, so the shared parser can take both forms. Each source's `name` is the table then the key as public JSON, `Chunk["doc-1@0"]`, with `kind: "retrieval"`. A `grounded` table with no embedding column is `E0258`. No route follows a citation yet; when one does, it reads the row through the table's permission-checked read.
+
 ## 18. Model prices
 
 [Proposal](model-prices.md), 2026-11-30, backend and AI session. No new grammar productions: two new names in the existing `model_field` form, with its `$ NUMBER` value.
@@ -493,6 +495,26 @@ Building waits on agent activity AA-1 and AA-2, and on an answer here or one wor
 1. Agree with `for person`. It reads consistently with `for tenant`, `for agent`, and `for conversation`. It declares the scope the runtime binds from verified context. A fact's subject can be someone else.
 2. Keep `as of:` and `include:` inside the recall call alongside `take:`. Both qualify this read. Check the same examples through the shared parser and browser checker, including both options together and a duplicate option. The explicit `include: unverified` belongs at the call site so a reader can see when the caller broadens the evidence it accepts.
 3. Ship an accessible default memory page over the same documented, authorized reads and actions available to a custom Corvid view. A user should be able to inspect evidence and trust, correct an individual fact, and deliberately confirm forgetting a whole store. The page must display only the facts and operations permitted to this caller; reading personal memory does not confer authority over a tenant-wide store. Show the effective scope of a bulk operation before confirmation. Test refresh after a correction, refusal after revocation, and that following an evidence link enforces access to its source.
+
+## 20. Retired declarations: `@retired("…")`
+
+[Proposal](retired-declarations.md), 2026-11-30, backend and AI session. Grammar both sides parse: `tool_decl` and `prompt_decl` gain the leading `annotation*` that agents and actions already have.
+
+```corvid
+@retired("search a typed table instead: `Passage.nearest(fn (p) -> p.meaning, model.embed(query))`")
+public tool rag_search(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read
+```
+
+What the frontend would see:
+- The shared parser accepts annotations before `tool` and `prompt`. `@retired` takes one string, which annotation arguments already allow.
+- Each call to a retired declaration is a warning naming it and the reason (`W0210`), so the editor shows it at the call.
+- Later (RD-2): the contract marks a retired action with `"retired": "<reason>"`, and the TypeScript client writes `/** @deprecated <reason> */` on it.
+
+Questions:
+1. Does `@retired("…")` above a declaration read clearly next to `@budget(...)` and `@approval(...)`?
+2. For RD-2, is a `retired` string on the action's contract entry the shape you want, or would a page rather have the replacement action's name as its own field?
+
+Building waits for an answer or one working day (from 2026-12-01).
 
 ## Follow-up for the backend and AI session
 

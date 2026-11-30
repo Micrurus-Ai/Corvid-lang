@@ -1,6 +1,8 @@
-//! Calls on a declared `model` (embeddings E1): `text_small.embed(text)`
-//! gives the model's `Embedding<text_small>`. A model is otherwise routed to
-//! by prompts, never called, so any other name on it is refused.
+//! Calls on a declared `model`: `text_small.embed(text)` gives the model's
+//! `Embedding<text_small>` (embeddings E1), and `scribe.transcribe(audio)`
+//! a `Stream<Segment>` (AI breadth B1). A model has only the methods it
+//! declares (`embeds: N`, `transcribes: true`); prompts otherwise route to
+//! it, so any other name on it is refused, naming what it does declare.
 
 use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind};
@@ -23,15 +25,29 @@ impl<'a> Checker<'a> {
             checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.name.clone(), reason }, span));
             Type::Unknown
         };
-        if field.name != "embed" {
-            return Some(refuse(
-                self,
-                format!("a model has no `{}`; prompts route to it, and an embedding model has `embed(text)`", field.name),
-            ));
-        }
         let has = |name: &str| declared.fields.iter().any(|f| f.name.name == name);
-        if !has("embeds") {
-            return Some(refuse(self, "it does not say `embeds: N`, so it is not an embedding model".to_string()));
+        let transcribes = declared
+            .fields
+            .iter()
+            .any(|f| f.name.name == "transcribes" && matches!(f.value, corvid_ast::DimensionValue::Bool(true)));
+        // What the model declares it does decides its methods (AI breadth
+        // B1), so a wrong call says what the method needs and what the
+        // model does have.
+        let capabilities: Vec<&str> = [(has("embeds"), "`embed(text)`"), (transcribes, "`transcribe(audio)`")]
+            .into_iter()
+            .filter_map(|(declared, method)| declared.then_some(method))
+            .collect();
+        let what_it_has = if capabilities.is_empty() { "prompts route to it".to_string() } else { format!("it has {}", capabilities.join(" and ")) };
+        let refusal = match field.name.as_str() {
+            "embed" if !has("embeds") => Some(format!("it is not an embedding model: `embed(text)` needs `embeds: N`; {what_it_has}")),
+            "transcribe" if !transcribes => {
+                Some(format!("it is not a transcription model: `transcribe(audio)` needs `transcribes: true`; {what_it_has}"))
+            }
+            "embed" | "transcribe" => None,
+            other => Some(format!("a model has no `{other}`; {what_it_has}")),
+        };
+        if let Some(reason) = refusal {
+            return Some(refuse(self, reason));
         }
         if !(has("provider") && has("name")) {
             return Some(refuse(self, "it does not say `provider:` and `name:`, so no provider serves it".to_string()));
@@ -41,8 +57,11 @@ impl<'a> Checker<'a> {
         if !has("effects") {
             return Some(refuse(
                 self,
-                "it does not say `effects:`, so what an `embed` call costs is unknown; declare an effect with its cost and name it".to_string(),
+                format!("it does not say `effects:`, so what a `{}` call costs is unknown; declare an effect with its cost and name it", field.name),
             ));
+        }
+        if field.name == "transcribe" {
+            return Some(self.check_transcribe(&model.name, field, &arg_types, span));
         }
         let embedding = self.embedding_type(model);
         let [(given, arg_span)] = arg_types.as_slice() else {

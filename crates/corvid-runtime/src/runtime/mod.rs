@@ -39,6 +39,7 @@ use std::sync::Arc;
 
 pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
+pub use transcription_calls::{audio_media_type, OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
 pub use llm_dispatch::{is_native_runtime_tool, is_stdlib_secret_value_tool};
 
@@ -58,6 +59,7 @@ mod embedding_calls;
 mod model_calls;
 mod model_catalog;
 mod speech_calls;
+mod transcription_calls;
 mod tokenizer_calls;
 mod replay_reports;
 mod store_dispatch;
@@ -82,6 +84,8 @@ pub struct Runtime {
     /// The program's declared embedding models, by name (embeddings E1),
     /// registered when the program starts and shared by every clone.
     embedding_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<embedding_calls::EmbeddingModel>>>>,
+    /// The program's declared transcription models, by name (AI breadth B1).
+    transcription_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<transcription_calls::TranscriptionModel>>>>,
     /// The `(database, table)` pairs whose embedding columns' recorded
     /// models this run has checked (embeddings E3b), so each is read once.
     pub(crate) checked_embedding_tables: Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
@@ -659,6 +663,7 @@ mod tests {
             provider: None,
             model_id: None,
             embeds: None,
+            transcribes: false,
             price: Some(crate::model_declarations::DeclaredPrice {
                 input_per_million: input,
                 output_per_million: output,
@@ -699,6 +704,7 @@ mod tests {
             provider: Some("openai".into()),
             model_id: Some("gpt-4o-mini".into()),
             embeds: None,
+            transcribes: false,
             price: None,
         };
         runtime.register_model_declaration(&declared);
@@ -708,6 +714,7 @@ mod tests {
             provider: Some("ollama".into()),
             model_id: Some("llama3.2".into()),
             embeds: None,
+            transcribes: false,
             price: None,
         };
         runtime.register_model_declaration(&local);

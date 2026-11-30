@@ -44,7 +44,7 @@ pub struct AudioInput {
 }
 
 impl TranscriptSegment {
-    fn to_json(&self) -> serde_json::Value {
+    pub(super) fn to_json(&self) -> serde_json::Value {
         serde_json::json!({ "start_ms": self.start_ms, "end_ms": self.end_ms, "text": self.text })
     }
 
@@ -94,7 +94,7 @@ impl Runtime {
 
 /// The recorded segments, then the recorded error if the stream ended in
 /// one. A stream the program stopped reading replays the segments it read.
-fn replayed(label: &str, recorded: Vec<serde_json::Value>) -> Result<TranscriptStream, RuntimeError> {
+pub(super) fn replayed(label: &str, recorded: Vec<serde_json::Value>) -> Result<TranscriptStream, RuntimeError> {
     let failed = |message: String| RuntimeError::LocalModelFailed { model: label.to_string(), message };
     let [result] = recorded.as_slice() else {
         return Err(failed(format!("the recorded transcript has {} results, not one", recorded.len())));

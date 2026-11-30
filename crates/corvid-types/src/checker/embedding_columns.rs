@@ -12,6 +12,17 @@ use crate::errors::{TypeError, TypeErrorKind};
 use crate::types::Type;
 use corvid_ast::{Decl, File, TableDecl};
 
+/// Whether a column of this type is an embedding column `nearest` can
+/// search: `Embedding<m>`, or `Option<Embedding<m>>` for a row not
+/// embedded yet.
+fn is_embedding_column(ty: &Type) -> bool {
+    match ty.untainted() {
+        Type::Embedding(_) => true,
+        Type::Option(inner) => matches!(inner.untainted(), Type::Embedding(_)),
+        _ => false,
+    }
+}
+
 impl<'a> Checker<'a> {
     /// Runs after `record_signature_types`, so every column type is
     /// resolved.
@@ -33,11 +44,7 @@ impl<'a> Checker<'a> {
         for column in &table.approximate {
             let Some(field) = table.declared_fields().iter().find(|field| field.name.name == column.name) else { continue };
             let Some(resolved) = self.type_refs.get(&field.ty.span()).cloned() else { continue };
-            let embedding = match resolved.untainted() {
-                Type::Embedding(_) => true,
-                Type::Option(inner) => matches!(inner.untainted(), Type::Embedding(_)),
-                _ => false,
-            };
+            let embedding = is_embedding_column(&resolved);
             let reason = if !embedding {
                 Some(format!("`searched approximately` is for an embedding column, and `{}` holds `{}`", column.name, self.type_name(&resolved)))
             } else if engine.as_deref() != Some("postgres") {
@@ -57,15 +64,30 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `table T grounded:` (embeddings E4c-1) grounds what a `nearest`
+    /// search of it returns, so a table with no embedding column to
+    /// search would declare a guarantee nothing gives.
+    fn check_grounded_table(&mut self, table: &TableDecl) {
+        if !table.grounded {
+            return;
+        }
+        let searchable = table.declared_fields().iter().any(|field| {
+            self.type_refs.get(&field.ty.span()).is_some_and(is_embedding_column)
+        });
+        if !searchable {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::GroundedTableNotSearchable { table: table.record.name.name.clone() },
+                table.record.name.span,
+            ));
+        }
+    }
+
     fn check_table_embeddings(&mut self, table: &TableDecl) {
         self.check_approximate_columns(table);
+        self.check_grounded_table(table);
         for field in table.declared_fields() {
             let Some(resolved) = self.type_refs.get(&field.ty.span()).cloned() else { continue };
-            let own_column = match resolved.untainted() {
-                Type::Embedding(_) => true,
-                Type::Option(inner) => matches!(inner.untainted(), Type::Embedding(_)),
-                _ => false,
-            };
+            let own_column = is_embedding_column(&resolved);
             let reason = if own_column {
                 None
             } else {

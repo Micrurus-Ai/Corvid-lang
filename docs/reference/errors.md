@@ -109,6 +109,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0255` | `TypeErrorKind::PromptResultUnreadable` | A prompt whose result a model's answer cannot be read into: a type with no JSON form to decode, such as `RegexMatch` or `TextChunk`. |
 | `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them (model prices MP-2). |
 | `E0257` | `TypeErrorKind::ApproximateSearchUnavailable` | `searched approximately` where no approximate index can serve it: not an embedding column, or not on PostgreSQL (embeddings E3b-3). |
+| `E0258` | `TypeErrorKind::GroundedTableNotSearchable` | `table T grounded:` with no embedding column: only a `nearest` search grounds its results, so the word would change nothing (embeddings E4c-1). |
 
 ## E03xx: Names and imports
 

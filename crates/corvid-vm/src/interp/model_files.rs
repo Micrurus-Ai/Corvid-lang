@@ -68,37 +68,54 @@ impl<'ir> Interpreter<'ir> {
     /// `listen.transcribe(audio)`: a stream of `Segment`s, each yielded as
     /// its window is decoded. The audio is an `Upload` or `Bytes`.
     pub(super) async fn call_transcribe(&self, name: &str, declared_in: Option<&std::path::Path>, args: &[Value], span: Span) -> Result<ExprFlow, InterpError> {
-        let dispatch = |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
         let LoadedModel::Speech(file) = self.opened_model(name, declared_in, span)? else {
-            return Err(dispatch(format!("`{name}` is not a speech model")));
+            return Err(InterpError::new(InterpErrorKind::DispatchFailed(format!("`{name}` is not a speech model")), span));
         };
-        let audio = match args {
-            [Value::Bytes(bytes)] => AudioInput { sha256: corvid_crypto::sha256(bytes).to_hex(), bytes: Arc::from(bytes.as_slice()) },
-            [Value::Struct(upload)] => {
-                let bytes = crate::upload::upload_content(upload).map_err(dispatch)?;
-                AudioInput { sha256: crate::upload::upload_sha256_hex(upload), bytes: Arc::from(bytes.as_slice()) }
-            }
-            _ => return Err(dispatch(format!("`{name}.transcribe` takes the recording, an `Upload<Audio>` or `Bytes`"))),
-        };
-        let mut segments = self
-            .runtime
-            .transcribe(name, file, audio)
-            .await
-            .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
-        let (sender, stream) = crate::value::StreamValue::channel(super::effect_compose::default_stream_backpressure());
-        stream.spawn_producer(async move {
-            while let Some(item) = futures::StreamExt::next(&mut segments).await {
-                let next = item
-                    .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))
-                    .and_then(|segment| segment_value(&segment).map_err(|message| InterpError::new(InterpErrorKind::DispatchFailed(message), span)));
-                let stop = next.is_err();
-                if !sender.send(next).await || stop {
-                    break;
-                }
-            }
-        });
-        Ok(ExprFlow::Value(Value::Stream(stream)))
+        let audio = recording(name, args, span)?;
+        let segments = self.runtime.transcribe(name, file, audio).await.map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
+        Ok(ExprFlow::Value(Value::Stream(segment_stream(segments, span))))
     }
+
+    /// `scribe.transcribe(audio)` on a declared model that `transcribes:
+    /// true` (AI breadth B1): the provider transcribes the recording, and
+    /// its segments stream as a local model's do.
+    pub(super) async fn call_transcribe_hosted(&self, model: &str, args: &[Value], span: Span) -> Result<ExprFlow, InterpError> {
+        let audio = recording(model, args, span)?;
+        let segments = self.runtime.transcribe_hosted(model, audio).await.map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
+        Ok(ExprFlow::Value(Value::Stream(segment_stream(segments, span))))
+    }
+}
+
+/// The recording a `transcribe` call is given, an `Upload` or `Bytes`, with
+/// its SHA-256, which the trace records in its place.
+fn recording(name: &str, args: &[Value], span: Span) -> Result<AudioInput, InterpError> {
+    let dispatch = |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
+    match args {
+        [Value::Bytes(bytes)] => Ok(AudioInput { sha256: corvid_crypto::sha256(bytes).to_hex(), bytes: Arc::from(bytes.as_slice()) }),
+        [Value::Struct(upload)] => {
+            let bytes = crate::upload::upload_content(upload).map_err(dispatch)?;
+            Ok(AudioInput { sha256: crate::upload::upload_sha256_hex(upload), bytes: Arc::from(bytes.as_slice()) })
+        }
+        _ => Err(dispatch(format!("`{name}.transcribe` takes the recording, an `Upload<Audio>` or `Bytes`"))),
+    }
+}
+
+/// A transcript's segments as a Corvid `Stream<Segment>`, each handed on
+/// as it arrives; a failure ends the stream.
+fn segment_stream(mut segments: corvid_runtime::TranscriptStream, span: Span) -> crate::value::StreamValue {
+    let (sender, stream) = crate::value::StreamValue::channel(super::effect_compose::default_stream_backpressure());
+    stream.spawn_producer(async move {
+        while let Some(item) = futures::StreamExt::next(&mut segments).await {
+            let next = item
+                .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))
+                .and_then(|segment| segment_value(&segment).map_err(|message| InterpError::new(InterpErrorKind::DispatchFailed(message), span)));
+            let stop = next.is_err();
+            if !sender.send(next).await || stop {
+                break;
+            }
+        }
+    });
+    stream
 }
 
 /// What a model call returns, as the checker types it
