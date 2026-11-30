@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+`rag_search` now returns an error when no `[rag] embedder` is set, instead of quietly matching words. To match words, call `rag_search_keywords`. For new code, prefer a typed table with an `Embedding<m>` column and `nearest`.
+
 Search a table by meaning: `Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)` returns the closest rows as `Ranked<Passage>`, each with its `score`. Add `.where(...)` first to search within a topic. A search with another model's embedding does not compile. See [tables](docs/reference/tables.md#search-by-meaning).
 
 The Kotlin SDK now writes tensors and model outputs records: a `Tensor<Float32, [batch, 8]>` field is a `CorvidTensor<Double>`, an `Int64` tensor holds exact `Long`s, and `detector.Outputs` is `detector.Outputs` in Kotlin too. A tensor of the wrong element, shape or count fails to decode with the place named.

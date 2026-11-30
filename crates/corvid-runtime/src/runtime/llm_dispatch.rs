@@ -428,8 +428,10 @@ impl Runtime {
     /// `[io] root` policy as file I/O (fails closed when
     /// unconfigured — the retrieval index is a file the program
     /// writes). Failures return `Result::Err` values (the 47h
-    /// honest-envelope direction), not traps. With no embedder
-    /// configured, search degrades HONESTLY to lexical matching.
+    /// honest-envelope direction), not traps. `rag_search` searches by
+    /// meaning and needs an embedder: without one it is refused by
+    /// name, never answered by word matching instead (embeddings E4a).
+    /// `rag_search_keywords` is word matching, asked for by name.
     async fn dispatch_stdlib_rag_tool(
         &self,
         name: &str,
@@ -494,19 +496,27 @@ impl Runtime {
                 }
                 Ok(serde_json::json!({ "tag": "ok", "ok": chunks.len() as i64 }))
             }
-            "rag_search" => {
+            "rag_search" | "rag_search_keywords" => {
+                let by_meaning = name == "rag_search";
                 let (Some(index_path), Some(query), Some(limit)) = (
                     args.first().and_then(|v| v.as_str()),
                     args.get(1).and_then(|v| v.as_str()),
                     args.get(2).and_then(|v| v.as_i64()),
                 ) else {
                     return Err(RuntimeError::ToolFailed {
-                        tool: "rag_search".into(),
+                        tool: name.into(),
                         message: "expected (index_path: String, query: String, limit: Int)".into(),
                     });
                 };
                 if limit < 1 {
                     return Ok(rag_err("limit must be at least 1"));
+                }
+                // A search by meaning is never answered by word matching:
+                // that would be a weaker search than the program asked for.
+                if by_meaning && self.rag_embedder.is_none() {
+                    return Ok(rag_err(
+                        "`rag_search` searches by meaning, and no embedder is configured: set `[rag] embedder` in corvid.toml, or call `rag_search_keywords` to match words instead",
+                    ));
                 }
                 let resolved = match self.io_policy.resolve(index_path) {
                     Ok(p) => p,
@@ -517,7 +527,7 @@ impl Runtime {
                     Err(e) => return Ok(rag_err(e.to_string())),
                 };
                 let chunks: Vec<crate::rag::RagChunk> =
-                    if let Some(embedder) = &self.rag_embedder {
+                    if let Some(embedder) = self.rag_embedder.as_ref().filter(|_| by_meaning) {
                         let vectors =
                             match embedder.embed(&[query.to_string()]).await {
                                 Ok(v) => v,
@@ -1786,7 +1796,7 @@ fn is_stdlib_random_tool(name: &str) -> bool {
 /// Slice 46g: exact-match gate for the executing stdlib retrieval
 /// tools (the fifth executing surface after io/http/db-json/time).
 fn is_stdlib_rag_tool(name: &str) -> bool {
-    matches!(name, "rag_ingest" | "rag_search")
+    matches!(name, "rag_ingest" | "rag_search" | "rag_search_keywords")
 }
 
 /// JSON shape of a retrieved chunk, matching std/rag.cor's

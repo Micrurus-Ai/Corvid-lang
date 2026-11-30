@@ -53,9 +53,13 @@ public agent chunk_is_grounded(chunk: RagChunkEnvelope) -> Bool:
 # these by exact name — the fifth executing surface after io /
 # http / db+json / time+random. Index paths resolve through the
 # SAME `[io] root` policy as file I/O (fails closed when
-# unconfigured). Failures are Err values, not traps. With no
-# `[rag]` embedder configured in corvid.toml, `rag_search`
-# degrades HONESTLY to lexical search over the same index.
+# unconfigured). Failures are Err values, not traps. `rag_search`
+# searches by meaning through the `[rag]` embedder in corvid.toml,
+# and without one it returns an Err naming the fix; it never
+# answers with word matching instead. `rag_search_keywords` is word
+# matching, asked for by name. A typed table with an
+# `Embedding<model>` column and `nearest` is the stronger path: the
+# model is in the type, not in corvid.toml.
 
 public effect rag_write:
     reversible: false
@@ -76,7 +80,11 @@ public effect rag_read:
 # count.
 public tool rag_ingest(index_path: String, doc_id: String, source: String, text: String, chunk_chars: Int) -> Result<Int, String> uses rag_write
 
-# Retrieve the `limit` best chunks for `query` — cosine similarity
-# over embeddings when configured, lexical match otherwise. Every
-# retrieved chunk carries its provenance key.
+# Retrieve the `limit` chunks closest in meaning to `query`, by cosine
+# similarity over embeddings. Without a `[rag] embedder` it returns an
+# Err naming the fix. Every retrieved chunk carries its provenance key.
 public tool rag_search(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read
+
+# Retrieve the `limit` chunks that share the most words with `query`,
+# with no embedder. Every retrieved chunk carries its provenance key.
+public tool rag_search_keywords(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read

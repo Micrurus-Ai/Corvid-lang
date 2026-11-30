@@ -11,17 +11,28 @@ substitution like every other executing tool.
 ```corvid-fragment
 public tool rag_ingest(index_path: String, doc_id: String, source: String, text: String, chunk_chars: Int) -> Result<Int, String> uses rag_write
 public tool rag_search(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read
+public tool rag_search_keywords(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read
 ```
 
 - `rag_ingest` chunks `text` into `chunk_chars`-sized windows
   (20% overlap), stores the document + chunks in a SQLite index at
   `index_path`, and embeds every chunk when an embedder is
   configured. Returns the chunk count.
-- `rag_search` returns the `limit` best chunks — cosine similarity
-  over embeddings when an embedder is configured, term-scored
-  lexical matching otherwise (an honest degradation, not an
-  error). Every retrieved chunk carries its `provenance_key` and
-  an `effect_meta` envelope.
+- `rag_search` returns the `limit` chunks closest in meaning to the
+  query, by cosine similarity over embeddings. It needs a `[rag]`
+  embedder: without one it returns `Err`, naming the setting and
+  `rag_search_keywords`, rather than answering with word matching.
+- `rag_search_keywords` returns the `limit` chunks that share the most
+  words with the query, and needs no embedder.
+- Every retrieved chunk carries its `provenance_key` and an
+  `effect_meta` envelope.
+
+For new code, a typed table is the stronger path: an
+`Embedding<text_small>` column and `Table.nearest(...)` keep the model
+in the type, so searching with another model's embedding is a compile
+error, and a stored vector another model made is refused when read. See
+[tables](../tables.md#search-by-meaning). `std/rag`'s index and the
+`[rag]` setting will be retired in its favor, with a migration note.
 
 ## Updating a document
 
@@ -56,8 +67,9 @@ model = "text-embedding-3-small"
 ```
 
 `embedder = "openai"` reads `OPENAI_API_KEY` from the environment.
-With no `[rag]` table, retrieval is lexical-only over the same
-index — programs behave identically, with lower recall.
+With no `[rag]` table, `rag_search` returns `Err` and
+`rag_search_keywords` still works: a search by meaning is never
+silently answered by word matching.
 
 ## Provenance note (v1 scope)
 

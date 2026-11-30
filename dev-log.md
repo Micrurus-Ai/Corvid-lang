@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### A search by meaning is never answered by word matching (embeddings E4a)
+
+`rag_search` with no `[rag]` embedder used to fall back to keyword search: a program that asked for meaning got word matches, with nothing to say so. That broke the narrowing law (refuse, never degrade). It now returns `Err`: "`rag_search` searches by meaning, and no embedder is configured: set `[rag] embedder` in corvid.toml, or call `rag_search_keywords` to match words instead".
+
+**Decided:** keyword search stays, as its own tool, `rag_search_keywords`, so a program that wants word matching says so. Considered: refusing with no keyword tool (removes a real capability the tour and tests use), and keeping the fallback with a warning (still a weaker search than the source asked for).
+
+**Proof:** `executing_rag_through_driver.rs` retrieves with `rag_search_keywords` and checks the exact refusal of `rag_search` with no embedder; `tests/retrieval.rs` still searches by meaning through a configured embedder. The tour's governed-retrieval program uses `rag_search_keywords`, and the tour, the reference and the function list say so.
+
 ### `Table.nearest`, search by meaning (embeddings E2c)
 
 `Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)` ranks a table's rows by cosine similarity to the question's embedding, best first, as `List<Ranked<Passage>>`. `.where(...)` may come first. This finishes E2: a retrieval index is an ordinary typed table, and searching it with another model's embedding is a compile error.

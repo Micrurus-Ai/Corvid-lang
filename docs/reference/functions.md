@@ -489,6 +489,7 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 - `agent chunk_is_grounded(chunk: RagChunkEnvelope) -> Bool`
 - `tool rag_ingest(index_path: String, doc_id: String, source: String, text: String, chunk_chars: Int) -> Result<Int, String> uses rag_write`
 - `tool rag_search(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read`
+- `tool rag_search_keywords(index_path: String, query: String, limit: Int) -> Result<List<RagChunkEnvelope>, String> uses rag_read`
 
 ### [std/random](../../std/random.cor)
 

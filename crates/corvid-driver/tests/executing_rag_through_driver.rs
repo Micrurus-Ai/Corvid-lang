@@ -1,8 +1,9 @@
 //! Slice 46g — end-to-end test for the executing retrieval surface:
 //! a real Corvid program ingests a document into a SQLite index and
-//! retrieves it by term-scored lexical search (no embedder
-//! configured — the honest degradation path), with the index path
-//! confined by the `[io] root` policy.
+//! retrieves it by term-scored keyword search, asked for by name with
+//! `rag_search_keywords`, with the index path confined by the `[io]
+//! root` policy. A search by meaning with no embedder is refused by
+//! name, never answered by word matching (embeddings E4a).
 
 use corvid_driver::{compile_to_ir_with_config_at_path, run_ir_with_runtime};
 use corvid_runtime::{IoToolPolicy, Runtime};
@@ -26,18 +27,20 @@ async fn rag_ingest_and_search_end_to_end() {
     }
 
     let source = r#"
-import "./std/rag" use rag_ingest, rag_search, RagChunkEnvelope
+import "./std/rag" use rag_ingest, rag_search, rag_search_keywords, RagChunkEnvelope
 
 agent main() -> String:
     doc = "Corvid is an AI-native language. Effects are typed. Replay is deterministic. Budgets are compile-checked."
     ingested = rag_ingest("index.sqlite", "doc-1", "notes", doc, 60)
     count = ingested.unwrap_or(0)
-    found: Result<List<RagChunkEnvelope>, String> = rag_search("index.sqlite", "deterministic replay", 2)
+    found: Result<List<RagChunkEnvelope>, String> = rag_search_keywords("index.sqlite", "deterministic replay", 2)
     hits: List<RagChunkEnvelope> = found.unwrap_or([])
     if count > 0 and hits.length() > 0:
         first = hits[0]
         if first.provenance_key != "" and first.text.contains("Replay"):
-            return "RAG RETRIEVES"
+            return match rag_search("index.sqlite", "deterministic replay", 2):
+                Ok(_) -> "SEARCHED BY MEANING WITHOUT AN EMBEDDER"
+                Err(reason) -> "RAG RETRIEVES; " + reason
         return "WRONG CHUNK"
     return "MISMATCH"
 "#;
@@ -53,7 +56,10 @@ agent main() -> String:
         .await
         .expect("46g e2e program must run");
     match out {
-        Value::String(s) => assert_eq!(&*s, "RAG RETRIEVES"),
+        Value::String(s) => assert_eq!(
+            &*s,
+            "RAG RETRIEVES; `rag_search` searches by meaning, and no embedder is configured: set `[rag] embedder` in corvid.toml, or call `rag_search_keywords` to match words instead"
+        ),
         other => panic!("expected String, got {other:?}"),
     }
 }
