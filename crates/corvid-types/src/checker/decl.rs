@@ -300,21 +300,9 @@ impl<'a> Checker<'a> {
             ));
             return;
         }
-        // An embedding never leaves the server either (embeddings E2b).
-        let embedding_column = self.file.decls.iter().find_map(|decl| match decl {
-            corvid_ast::Decl::Table(t) if t.name().name == row_name => t
-                .declared_fields()
-                .iter()
-                .find(|f| self.type_ref_to_type(&f.ty).mentions(&|ty| matches!(ty, crate::types::Type::Embedding(_))))
-                .map(|f| f.name.name.clone()),
-            _ => None,
-        });
-        if let Some(column) = embedding_column {
-            invalid(self, format!(
-                "delivers `{row_name}`, whose `{column}` is an embedding; a live row is sent to the browser, which never receives an embedding, so watch a table without one for now"
-            ));
-            return;
-        }
+        // An embedding never leaves the server: a live row is sent without
+        // its embedding fields, by the encoder every route uses, as the
+        // application contract describes the row (embeddings E2b).
         let returned = match route.body.stmts.as_slice() {
             [corvid_ast::Stmt::Return { value: Some(value), .. }] => value,
             _ => {

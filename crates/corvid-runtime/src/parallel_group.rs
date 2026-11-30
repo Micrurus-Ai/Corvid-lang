@@ -110,6 +110,9 @@ pub struct ArmGate {
     replay_stop_after: Option<usize>,
     /// The arm this arm's group runs inside, when groups nest.
     enclosing: Option<Arc<ArmGate>>,
+    /// This arm's group and index in a watched run, so a group nested inside
+    /// it names its parent (live fan-out progress FP-1).
+    progress_slot: Option<crate::run_progress::GroupParent>,
 }
 
 impl ArmGate {
@@ -174,6 +177,9 @@ pub struct ArmGroup {
     gates: Vec<Arc<ArmGate>>,
     /// The arm this group runs inside, when groups nest.
     enclosing: Option<Arc<ArmGate>>,
+    /// The watched run this group reports its progress to, and the group's
+    /// ID within it (live fan-out progress FP-1).
+    progress: Option<(Arc<crate::run_progress::RunProgress>, String)>,
 }
 
 impl ArmGroup {
@@ -210,6 +216,14 @@ impl ArmGroup {
                     .collect::<Vec<_>>(),
             }),
         );
+        // A watched run learns of the group now, with every branch pending
+        // (live fan-out progress FP-1); its parent is the branch of the
+        // enclosing group this one runs inside.
+        let progress = runtime.run_progress().map(|progress| {
+            let parent = enclosing.as_deref().and_then(|gate| gate.progress_slot.clone());
+            let group = progress.open_group(parent, form.label(), arms.len());
+            (progress.clone(), group)
+        });
         let recorded = runtime.replay_next_parallel_outcomes();
         let cancel = Arc::new(AtomicBool::new(false));
         let gates = arms
@@ -222,10 +236,11 @@ impl ArmGroup {
                     dispatches: AtomicUsize::new(0),
                     replay_stop_after: recorded.as_ref().and_then(|rec| rec.cancelled_arm_dispatch_count(i, &arm.name)),
                     enclosing: enclosing.clone(),
+                    progress_slot: progress.as_ref().map(|(_, group)| crate::run_progress::GroupParent { group: group.clone(), index: i }),
                 })
             })
             .collect();
-        Self { names: arms.iter().map(|arm| arm.name.clone()).collect(), cancel, gates, enclosing }
+        Self { names: arms.iter().map(|arm| arm.name.clone()).collect(), cancel, gates, enclosing, progress }
     }
 
     /// Arm `index`'s gate, for it to ask at every tool call.
@@ -236,12 +251,19 @@ impl ArmGroup {
     /// Records the start of arm `index` on the arm's own runtime, whose
     /// trace buffer holds that arm's steps.
     pub fn branch_started(&self, arm_runtime: &Runtime, index: usize) {
+        if let Some((progress, group)) = &self.progress {
+            progress.branch_started(group, index);
+        }
         arm_runtime.emit_host_event(PARALLEL_BRANCH_STARTED, serde_json::json!({ "index": index, "name": self.names[index] }));
     }
 
     /// Records the end of arm `index` on the arm's own runtime: how it ended
     /// and what it actually spent.
     pub fn branch_finished(&self, arm_runtime: &Runtime, index: usize, outcome: ArmOutcome, cost: f64) {
+        // Live, as the branch ends: the trace buffers flush only at the join.
+        if let Some((progress, group)) = &self.progress {
+            progress.branch_finished(group, index, outcome);
+        }
         arm_runtime.emit_host_event(
             PARALLEL_BRANCH_FINISHED,
             serde_json::json!({
@@ -280,6 +302,10 @@ impl ArmGroup {
     /// non-reversible step, and the tool calls it made, which is where
     /// replay stops a cancelled arm.
     pub fn finish(&self, runtime: &Runtime, outcomes: &[(ArmOutcome, f64)]) {
+        if let Some((progress, group)) = &self.progress {
+            let ends: Vec<ArmOutcome> = outcomes.iter().map(|(outcome, _)| *outcome).collect();
+            progress.close_group(group, &ends);
+        }
         runtime.emit_host_event(
             PARALLEL_OUTCOMES,
             serde_json::json!({
@@ -317,6 +343,7 @@ mod tests {
             dispatches: AtomicUsize::new(0),
             replay_stop_after,
             enclosing,
+            progress_slot: None,
         }
     }
 

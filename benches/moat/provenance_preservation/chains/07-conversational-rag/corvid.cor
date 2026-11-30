@@ -6,11 +6,15 @@ effect llm:
 
 tool retrieve(query: String) -> Grounded<String> uses retrieval
 
+# The reply is grounded by the retrieved history and this turn's doc,
+# and must cite this turn's doc.
 prompt reply(history: List<Grounded<String>>, turn: Grounded<String>) -> Grounded<String> uses llm:
-    "answer the next turn given history: {history} and retrieved: {turn}"
     cites turn strictly
+    "answer the next turn given history: {history} and retrieved: {turn}"
 
 agent conversational_rag(history: List<String>, query: String) -> Grounded<String>:
-    grounded_history: List<Grounded<String>> = map(history, retrieve)
+    grounded_history: List<Grounded<String>> = []
+    for earlier in history:
+        grounded_history = grounded_history + [retrieve(earlier)]
     turn_doc: Grounded<String> = retrieve(query)
     return reply(grounded_history, turn_doc)

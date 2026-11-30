@@ -2,6 +2,17 @@
 
 To share selected fields of a saved screen, return a small record from an assistant-enabled read action. The review desk looks up the row using `Caller.id` and returns only the document and its review status. The next call sees a saved edit, and revoking the assistant's grant leaves the person's own session usable. [Walkthrough](docs/book/19-browser-views.md#let-an-assistant-read-part-of-a-screen)
 
+Run `corvid tour --topic embeddings` to see a whole search program: a model pinned by name and dimension, a table of passages, an agent that splits a document with `text.chunks` and stores each piece's embedding, and a `nearest` search that keeps the strong matches by `score`.
+Follow an action's fan-out while it runs. Send `Prefer: respond-async` on the action's POST to get `202` with `{"kind":"action_run","run":…,"progress":…}`, then read `GET /runs/<run>/progress` as Server-Sent Events, which carry each group's label and its running, completed, errored and cancelled counts. `GET /runs/<run>` gives the state and, at the end, the result. Only the person who started a run can read it, checked afresh on every read.
+A `live` view can now watch a table with an embedding column: the browser receives each row without its vector. A live `nearest` ranking is not available yet.
+
+`nearest` on SQLite now ranks inside SQLite and reads only the best `take` rows, so a large table no longer has to fit in memory.
+
+For a typed stream page, pass the row function by name in `ui.stream("GET /review/events", review_row)`. A record renderer can also render saved findings. A choice renderer uses ordinary `match` arms. The route declaration determines which function fits. [Browser views](docs/book/19-browser-views.md#displaying-typed-stream-rows)
+
+
+A list of grounded values keeps its sources: summarise each retrieved document into a `List<Grounded<String>>`, pass it to a prompt, and the answer is grounded by all of them; `cites notes strictly` works on the list. A prompt can return `List<Grounded<String>>` too. If retrieval returns nothing, the grounded answer is refused by name rather than claimed with no sources. See [Grounded values](docs/book/09-grounded.md#lists-of-grounded-values).
+
 For a large embedding table on PostgreSQL, write `meaning: Embedding<text_small> searched approximately`: `corvid migrate plan` adds pgvector's HNSW index and searches get fast. It can return slightly different rows than an exact search, so it is never the default; on SQLite it is a compile error.
 
 A `@budget` now only holds calls it can price. A budgeted agent that can call a model from a provider that bills per token, with no price, does not compile (`E0256`). A budgeted call to such a model chosen at run time, through `CORVID_MODEL`, is refused before it is sent. Give the model `input_cost_per_million` and `output_cost_per_million`, `$0` for a free one. Ollama models need no price.

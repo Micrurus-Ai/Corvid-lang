@@ -460,15 +460,18 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
 - The search is exact: every row the `where` keeps is scored. Rows with
   equal scores keep key order, so a run and its replay rank alike. A row
   whose `Option<Embedding<m>>` is not made yet is not a candidate.
-- A stored vector carries the identity of the model that made it, and a
-  row another model embedded fails to read, naming the model, rather
-  than being ranked as if comparable.
+- A stored vector carries the identity of the model that made it. On
+  SQLite the ranking checks every candidate's identity against the
+  search's, and on PostgreSQL the column records its model, so a search
+  over vectors another model made is refused by name rather than ranked
+  as if comparable, even in rows it does not return.
 - A page receives each result as `{"item": ..., "score": ...}`. The
   row's embedding fields are left out, as the application contract
   describes the row: a vector never leaves the server.
 
 Narrowed for now:
-- **Exact only.** Both engines rank exactly. On PostgreSQL the column is
+- **Exact unless `searched approximately` says otherwise.** Both engines
+  rank exactly by default. On PostgreSQL the column is
   pgvector's `vector(<dimension>)`. Its migration begins with
   `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector
   says so when the migration runs. The column's model is recorded in its
@@ -486,12 +489,16 @@ Narrowed for now:
   written in the source, never chosen for you. Removing the words drops
   the index. On SQLite there is no such index, so it is a compile error
   (`E0257`) rather than a search that is quietly exact.
-- **On SQLite, exact search holds the candidate rows in memory.** That
-  suits tables of tens of thousands of rows. On PostgreSQL the database
-  ranks, so only the best rows are read, and `searched approximately`
-  serves millions of rows. A bounded search on SQLite is planned.
-- **No live view of a search,** and no live view of a table with an
-  embedding column, because a live row is sent to the browser.
+- **The database ranks on both engines.** SQLite ranks through a cosine
+  function Corvid registers on every connection, keeping only the best
+  `take` rows while it sorts; PostgreSQL ranks with pgvector. Either way
+  only the best rows are read into the program. A search over every row
+  still scores every row: on PostgreSQL, `searched approximately` serves
+  millions of rows.
+- **No live view of a search yet.** A `live` view of a table with an
+  embedding column works, and its rows are sent without the vector, as a
+  route sends them. A live ranking by closeness, re-scored as rows change,
+  is planned.
 
 ## Unique values
 

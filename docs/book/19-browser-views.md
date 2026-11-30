@@ -673,6 +673,22 @@ Set `CORVID_MODEL` to your streaming provider and run `corvid serve src/main.cor
 
 Each answer view owns its connection. Removing the view while an answer is arriving closes the stream and leaves the received text in the view. If you mount that view again, press **Start again** to request a fresh answer.
 
+## Displaying typed stream rows
+
+Pass a named row function to `ui.stream` when each item needs its own view. Given a declared `GET /review/issues` route returning `json Stream<Issue>`, the page can include this view.
+
+```corvid-fragment
+fn issue_row(issue: Issue) -> ui.View:
+    return ui.link(issue.file + ": " + issue.message, "#details")
+
+fn findings() -> ui.View:
+    return ui.stream("GET /review/issues", issue_row)
+```
+
+Start opens the declared route. Each arriving item adds one row, so a link in the first row is usable while later rows are pending. Cancel closes the read. A failure keeps delivered rows and displays the terminal status. Removing the view closes its connection. Starting again clears the rows and makes a fresh request.
+
+The first version accepts fixed GET routes without inputs. Items may be strings or local records and choices composed of those types. Renderers can read record fields, concatenate strings, bind locals, match choice payloads and call local row helpers and compatible `std:ui` builders such as `ui.text` and `ui.link`. The compiler reports unsupported expressions and server calls at the renderer. Other item shapes, functions in imported application modules and parameterized routes are planned. [Choice renderer and runnable checks](../proposals/typed-stream-views.md)
+
 ## Packaging an interactive application
 
 Place the server in `src/main.cor`. Use `ui.link` with a trusted application path to navigate between pages.

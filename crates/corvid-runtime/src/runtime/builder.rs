@@ -477,6 +477,7 @@ impl RuntimeBuilder {
             default_model: self.default_model,
             model_catalog,
             model_catalog_error,
+            run_progress: None,
             declared_prices: Default::default(),
             rollout_state: Arc::new(AtomicU64::new(rollout_seed)),
             calibration: CalibrationStore::default(),

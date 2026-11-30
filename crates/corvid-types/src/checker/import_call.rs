@@ -369,6 +369,12 @@ impl<'a> Checker<'a> {
             return Some(self.check_model_member_call(&model, loaded, field, args, call_span));
         }
         let import_span = self.symbols.get(*alias_def).span;
+        if field.name == "stream" && self.file.decls.iter().any(|decl| matches!(decl,
+            Decl::Import(import) if import.span == import_span && import.module == "std:ui"
+                && import.source == corvid_ast::ImportSource::Corvid))
+        {
+            return Some(self.check_stream_view(alias, *alias_def, args, callee_span));
+        }
         if let Some(import) = self.file.decls.iter().find_map(|decl| match decl {
             Decl::Import(import)
                 if import.span == import_span && matches!(import.source, corvid_ast::ImportSource::Python) =>

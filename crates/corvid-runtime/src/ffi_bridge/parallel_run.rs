@@ -300,6 +300,53 @@ mod tests {
             .collect()
     }
 
+    /// Live fan-out progress in native code (FP-1): with one arm held open
+    /// and the other finished, a watcher on another thread sees one of two
+    /// finished before the held arm is released, and the join closes the
+    /// group with both.
+    #[test]
+    fn a_native_group_reports_a_finished_arm_before_the_join() {
+        use crate::run_progress::RunProgress;
+        let rt = tokio();
+        let handle = rt.handle().clone();
+        let progress = RunProgress::new("r-native");
+        let runtime = Arc::new(Runtime::builder().build().with_run_progress(progress.clone()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let watcher = {
+            let progress = progress.clone();
+            let release = release.clone();
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                let seen = loop {
+                    let snapshot = progress.snapshot();
+                    if let Some(group) = snapshot.groups.first().filter(|group| group.completed == 1) {
+                        break Some((group.total, group.running, group.completed, group.closed));
+                    }
+                    if std::time::Instant::now() > deadline {
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                release.notify_one();
+                seen
+            })
+        };
+        let held = {
+            let handle = handle.clone();
+            let release = release.clone();
+            Box::new(move || {
+                wait(&handle, async move { release.notified().await });
+                1_i64
+            }) as Box<dyn FnOnce() -> i64>
+        };
+        let quick = Box::new(|| 2_i64) as Box<dyn FnOnce() -> i64>;
+        let run = run_group(&handle, &runtime, GroupForm::Block, None, &[plan("held"), plan("quick")], vec![held, quick], |_| ArmOutcome::Completed);
+        assert_eq!(watcher.join().unwrap(), Some((2, 1, 1, false)), "one of two finished while the other was held");
+        assert_eq!(run.outcomes, [ArmOutcome::Completed, ArmOutcome::Completed]);
+        let last = progress.snapshot().groups[0].clone();
+        assert_eq!((last.completed, last.running, last.closed), (2, 0, true));
+    }
+
     /// Two arms, the second finishing first: each arm's steps land in its own
     /// buffer, and the trace reads in arm order. Each arm's model spend is
     /// charged to the code that started the group, and recorded per arm.

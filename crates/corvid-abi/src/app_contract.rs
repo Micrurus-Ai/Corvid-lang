@@ -516,6 +516,28 @@ pub struct ContractAction {
     /// Absent: people only, and no assistant is told it exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistants: Option<ContractAssistants>,
+    /// How a caller follows a run of the action live (live fan-out progress
+    /// FP-2): present for every action that requires a sign-in, since a run
+    /// is bound to the person who starts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ContractActionProgress>,
+}
+
+/// How a caller follows a run of an action: the `Prefer` token that asks
+/// for a run receipt, and the status and progress URLs, with `{run}` for the
+/// receipt's run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContractActionProgress {
+    pub prefer: String,
+    pub status: String,
+    pub stream: String,
+}
+
+impl ContractActionProgress {
+    /// The one way `corvid serve` offers it.
+    pub fn served() -> Self {
+        Self { prefer: "respond-async".into(), status: "/runs/{run}".into(), stream: "/runs/{run}/progress".into() }
+    }
 }
 
 /// An action's `assistants:` line as the contract carries it.
@@ -768,6 +790,7 @@ pub fn emit_application_contract(
                         mode: line.mode.as_str().into(),
                         description: line.description.clone(),
                     }),
+                    progress: contract_policy(&spec.policy).is_some().then(ContractActionProgress::served),
                 }
             }),
             _ => None,

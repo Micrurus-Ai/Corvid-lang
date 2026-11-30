@@ -62,6 +62,47 @@ agent cited(path: String) -> Grounded<String>:
     return answer(fetch_policy(path))
 ```
 
+## Lists of grounded values
+
+The usual retrieval program reads several documents, summarises each, and
+answers from all the summaries. Provenance follows through the list:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+effect llm_call:
+    cost: $0.02
+
+tool retrieve(query: String) -> List<Grounded<String>> uses retrieval
+
+prompt summarise(doc: Grounded<String>) -> Grounded<String> uses llm_call:
+    cites doc strictly
+    "Summarise: {doc}"
+
+prompt answer(question: String, notes: List<Grounded<String>>) -> Grounded<String> uses llm_call:
+    cites notes strictly
+    "Answer {question} from these notes: {notes}"
+
+agent ask(question: String) -> Grounded<String>:
+    docs = retrieve(question)
+    notes: List<Grounded<String>> = []
+    for doc in docs:
+        notes = notes + [summarise(doc)]
+    return answer(question, notes)
+```
+
+- A value that holds grounded values, such as a `List<Grounded<String>>`,
+  is grounded by them: the answer's sources are every one of them.
+- `cites notes strictly` checks that the answer references at least one
+  of the notes.
+- A prompt can return separately grounded items, `List<Grounded<String>>`,
+  each carrying the prompt's sources.
+- An empty list has no sources. If retrieval finds nothing, the call to
+  `answer` fails by name ("has no grounded input to cite") instead of
+  answering with a `Grounded` value that has no sources. To answer anyway,
+  check `docs.length()` first and answer through an ungrounded prompt.
+
 ## What the compiler always refuses
 
 Passing an ungrounded value into a grounded slot:

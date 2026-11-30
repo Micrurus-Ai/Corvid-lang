@@ -31,8 +31,17 @@ use tokio::io::{AsyncRead, AsyncWrite};
 /// The Postgres channel commits are shared on.
 pub(crate) const COMMIT_CHANNEL: &str = "corvid_commits";
 
-/// The `application_name` a listening connection gives itself.
+/// How a listening connection's `application_name` begins.
 pub const LISTENER_NAME: &str = "corvid commit listener";
+
+/// The `application_name` a listening connection gives itself: the
+/// schema it serves follows [`LISTENER_NAME`], so an operator reading
+/// `pg_stat_activity` can tell which application each listener belongs
+/// to, and act on one without touching the others. Postgres keeps the
+/// first 63 bytes of the name.
+pub fn listener_name(schema: &str) -> String {
+    format!("{LISTENER_NAME} {schema}")
+}
 
 /// A fresh tag for one runtime: 128 random bits as hex.
 pub(crate) fn new_instance_id() -> std::sync::Arc<str> {
@@ -205,16 +214,18 @@ async fn listen(url: &str, tls: bool) -> Result<Listening, RuntimeError> {
         tokio::spawn(forward(connection, sender));
         client
     };
-    // Named, so an operator can tell it apart in `pg_stat_activity`.
-    client
-        .batch_execute(&format!("SET application_name = '{LISTENER_NAME}'; LISTEN {COMMIT_CHANNEL}"))
-        .await
-        .map_err(failed)?;
+    client.batch_execute(&format!("LISTEN {COMMIT_CHANNEL}")).await.map_err(failed)?;
     // The same URL the tables are reached through, so the same schema.
     let schema: Option<String> = client.query_one("SELECT current_schema()", &[]).await.map_err(failed)?.get(0);
     let schema = schema.ok_or_else(|| {
         RuntimeError::Other("cannot listen for shared table commits: the connection's `search_path` names no existing schema".into())
     })?;
+    // Named for its schema, so an operator can tell it apart in
+    // `pg_stat_activity`. A parameter, since a schema name may hold a quote.
+    client
+        .execute("SELECT set_config('application_name', $1, false)", &[&listener_name(&schema)])
+        .await
+        .map_err(failed)?;
     Ok(Listening { client, schema, notifications })
 }
 

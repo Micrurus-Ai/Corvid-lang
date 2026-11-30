@@ -2,22 +2,24 @@ effect retrieval:
     data: grounded
 
 effect llm:
-    cost: $0.05
+    cost: $0.10
 
 tool retrieve(query: String) -> Grounded<String> uses retrieval
 
-# Extraction: typed surface returns List<Grounded<String>>. Each
-# extracted entity carries provenance back to the source doc.
+# Extraction returns separately grounded entities: each carries the
+# source doc's provenance.
 prompt extract_entities(doc: Grounded<String>) -> List<Grounded<String>> uses llm:
     "extract named entities from: {doc}"
-    cites doc strictly
 
-# Translation: each translated entity preserves provenance.
+# Translation: each translated entity keeps its provenance and must
+# cite the entity it translates.
 prompt translate(entity: Grounded<String>) -> Grounded<String> uses llm:
-    "translate to Spanish: {entity}"
     cites entity strictly
+    "translate to Spanish: {entity}"
 
 agent extract_then_translate(query: String) -> List<Grounded<String>>:
     doc: Grounded<String> = retrieve(query)
-    entities: List<Grounded<String>> = extract_entities(doc)
-    return map(entities, translate)
+    translated: List<Grounded<String>> = []
+    for entity in extract_entities(doc):
+        translated = translated + [translate(entity)]
+    return translated

@@ -146,6 +146,7 @@ The [trail guide example](../../examples/trail_guide/src/main.cor) combines the 
 - `fn callback_button(label: String, update: IntCallback) -> View` creates a button inside an integer state control. A click supplies that control's current integer to the bound browser callback and displays its return value.
 - `fn named_query_form(label: String, path: String, controls: List<View>) -> View` renders a native GET form with the escaped label in `aria-label` and the escaped application path in `action`. A nonempty descriptive label names the form landmark. Controls appear in list order.
 - `fn link_with_content(path: String, content: List<View>) -> View` renders a native anchor with an escaped `href` and its children in list order. Supply a trusted destination and inline views such as text, an abbreviation or an image. Keep other links and interactive controls outside the anchor.
+- `ui.stream("GET /path", renderer) -> View` checks a named local function of shape `(T) -> ui.View` against the declared JSON `Stream<T>` route. [Supported renderer expressions and lifecycle](../book/19-browser-views.md#displaying-typed-stream-rows)
 - `fn stream_text(label: String, path: String) -> View` gives each mounted view its own stream connection. Removing the view closes its active connection and disables both controls. Mounting the same view again enables Start and preserves the last output until the next request.
 
 ## Drag components in std:ui

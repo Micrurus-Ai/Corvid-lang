@@ -116,6 +116,9 @@ pub(super) async fn answer_action(
             Err(refused) => return refused,
         };
         let surface = serde_json::json!({ "surface": "assistant", "mode": "allow", "delegation": grant.id, "label": grant.label });
+        if super::action_runs::prefers_async(headers) {
+            return super::action_runs::start(state, endpoint, Some(&enforced), inputs, surface);
+        }
         return execute(state, endpoint, Some(&enforced), inputs, surface).await;
     }
     // A plain form carries its CSRF token in the reserved field; the one
@@ -134,6 +137,11 @@ pub(super) async fn answer_action(
         Ok(inputs) => inputs,
         Err(refused) => return refused,
     };
+    // A caller who asked for a run receipt gets it once the run is
+    // admitted; the action then runs as it would have (FP-2).
+    if super::action_runs::prefers_async(headers) {
+        return super::action_runs::start(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface }));
+    }
     execute(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface })).await
 }
 
@@ -148,6 +156,19 @@ pub(super) async fn execute(
     inputs: Vec<Value>,
     trace: serde_json::Value,
 ) -> Response {
+    run_admitted(state, endpoint, enforced, inputs, trace, None).await.0
+}
+
+/// [`execute`], with the run's fan-out reporting live to `progress` when a
+/// caller follows it (live fan-out progress FP-2), and how the run ended.
+pub(super) async fn run_admitted(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    enforced: Option<&EnforcedRouteActor>,
+    inputs: Vec<Value>,
+    trace: serde_json::Value,
+    progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
+) -> (Response, corvid_runtime::run_progress::RunState) {
     let mut inputs = inputs.into_iter();
     let args: Vec<Value> = endpoint
         .callers
@@ -168,14 +189,19 @@ pub(super) async fn execute(
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
     let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone());
+    let runtime = match progress {
+        Some(progress) => runtime.with_run_progress(progress),
+        None => runtime,
+    };
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
+    let ended = super::action_runs::ended_state(&outcome);
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(Value::ResultErr(_)));
     let mut response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
-    with_run_header(state, &runtime, response)
+    (with_run_header(state, &runtime, response), ended)
 }
 
 /// The action's arguments, in declaration order, from a JSON or form body.

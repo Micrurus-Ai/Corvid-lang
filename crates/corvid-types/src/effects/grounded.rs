@@ -55,7 +55,7 @@ pub fn check_grounded_returns(
         };
         let mut parameters = HashSet::new();
         for param in &agent.params {
-            if is_grounded_type_ref(&param.ty) {
+            if holds_grounded_type_ref(&param.ty) {
                 proof.assign(&mut parameters, param.name.span, true);
             }
         }
@@ -135,8 +135,12 @@ impl ReturnProof<'_> {
         use corvid_ast::Stmt;
         for stmt in &block.stmts {
             match stmt {
-                Stmt::Let { name, value, .. } => {
-                    let sourced = self.sourced(value, &sources);
+                Stmt::Let { name, ty, value, .. } => {
+                    // A local declared with a type that holds `Grounded`
+                    // is grounded by its type: nothing but a grounded
+                    // source makes a `Grounded` value (provenance through
+                    // collections P1).
+                    let sourced = self.sourced(value, &sources) || ty.as_ref().is_some_and(holds_grounded_type_ref);
                     self.assign(&mut sources, name.span, sourced);
                 }
                 Stmt::Assign {
@@ -176,11 +180,21 @@ impl ReturnProof<'_> {
                     sources = next;
                 }
                 Stmt::For { body, .. } | Stmt::While { body, .. } => {
+                    // A `for` over grounded items gives a grounded variable
+                    // on every iteration (provenance through collections P1).
+                    let walked = match stmt {
+                        Stmt::For { var, iter, .. } if self.sourced(iter, &sources) => Some(var.span),
+                        _ => None,
+                    };
                     // Include zero iterations. Recheck the body when a later
                     // iteration may start with fewer proven sources.
                     loop {
                         let mut loop_paths = LoopPaths::default();
-                        let mut next = self.block(body, sources.clone(), &mut loop_paths)?;
+                        let mut entry = sources.clone();
+                        if let Some(var) = walked {
+                            self.assign(&mut entry, var, true);
+                        }
+                        let mut next = self.block(body, entry, &mut loop_paths)?;
                         join(&mut next, loop_paths.continues);
                         let mut header = sources.clone();
                         if let Some(back_edge) = next {
@@ -311,6 +325,9 @@ fn expr_is_grounded(
             // grounded if its operand is grounded.
             expr_is_grounded(operand, file, resolved, registry, grounded)
         }
+        // A list holding a grounded item is grounded (provenance through
+        // collections P1).
+        corvid_ast::Expr::List { items, .. } => items.iter().any(|item| expr_is_grounded(item, file, resolved, registry, grounded)),
         _ => false,
     }
 }
@@ -346,6 +363,17 @@ fn tool_is_grounded(tool: &corvid_ast::ToolDecl, registry: &EffectRegistry) -> b
 fn is_grounded_type_ref(ty: &corvid_ast::TypeRef) -> bool {
     matches!(ty, corvid_ast::TypeRef::Generic { name, args, .. }
         if name.name == "Grounded" && args.len() == 1)
+}
+
+/// Whether a written type holds `Grounded` anywhere: `Grounded<T>`, or a
+/// list, option or other generic of one (provenance through collections
+/// P1). Every value of it carries sources, because only a grounded source
+/// makes a `Grounded` value.
+fn holds_grounded_type_ref(ty: &corvid_ast::TypeRef) -> bool {
+    match ty {
+        corvid_ast::TypeRef::Generic { args, .. } => is_grounded_type_ref(ty) || args.iter().any(holds_grounded_type_ref),
+        _ => false,
+    }
 }
 
 fn format_type_ref(ty: &corvid_ast::TypeRef) -> String {

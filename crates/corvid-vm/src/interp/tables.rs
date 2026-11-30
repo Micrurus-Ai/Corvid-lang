@@ -182,15 +182,30 @@ impl<'ir> Interpreter<'ir> {
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
-        // On Postgres the database ranks and takes (embeddings E3b-2), so
-        // only the best rows cross the network; SQLite has no vector
-        // distance, so every candidate is read and ranked here. Either way
-        // each score is computed below, by the one formula.
-        let ranked_by_database = target.engine.is_postgres();
-        let table_query = if ranked_by_database {
-            TableQuery { filter, order: None, descending: false, take, nearest: Some((column.to_string(), query.clone())) }
-        } else {
-            TableQuery { filter, order: None, descending: false, take: None, nearest: None }
+        // The database ranks and takes on both engines, so only the best
+        // rows are read; each score is then computed below, by the one
+        // formula. The query's model identity lets SQLite refuse a stored
+        // vector of another model even in a row it does not return.
+        let model = record
+            .fields
+            .iter()
+            .find(|field| field.name == column)
+            .and_then(|field| match untainted(&field.ty) {
+                Type::Embedding(of) => Some(of.model.clone()),
+                Type::Option(inner) => match untainted(inner) {
+                    Type::Embedding(of) => Some(of.model.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .ok_or_else(|| fail(format!("column `{column}` of table `{}` holds no embedding", record.name)))?;
+        let identity = self.embedding_identity(&model).map_err(fail)?;
+        let table_query = TableQuery {
+            filter,
+            order: None,
+            descending: false,
+            take,
+            nearest: Some(corvid_runtime::tables::NearestOrder { column: column.to_string(), vector: query.clone(), identity }),
         };
         let rows = self
             .runtime

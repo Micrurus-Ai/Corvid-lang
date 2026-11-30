@@ -40,6 +40,35 @@ pub fn rank_nearest<T>(query: &[f32], rows: Vec<(T, Vec<f32>)>, take: Option<usi
     Ok(scored)
 }
 
+/// The SQL function `nearest` ranks by on SQLite: the cosine similarity of
+/// a stored vector and the query vector, both in Corvid's stored form
+/// (`embedding_column`), by [`cosine_similarity`], the formula the
+/// interpreter's ranking uses, so SQLite orders rows exactly as Corvid
+/// scores them. SQLite keeps only the best `LIMIT` rows while it sorts, so
+/// a search reads at most `take` rows into the interpreter whatever the
+/// table's size. The query carries its model's identity, and a stored
+/// vector made by another model stops the search by name instead of being
+/// ranked: a row a search skips is still checked.
+pub const SQLITE_COSINE: &str = "corvid_cosine";
+
+pub fn register_sqlite_cosine(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    connection.create_scalar_function(SQLITE_COSINE, 2, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |context| {
+        let refuse = |message: String| rusqlite::Error::UserFunctionError(message.into());
+        let stored: Vec<u8> = context.get(0)?;
+        let query: Vec<u8> = context.get(1)?;
+        if !crate::embedding_column::same_model(&stored, &query) {
+            return Err(refuse(
+                "a stored vector was made by another model than the search's, so it is not comparable; embed the text again with the table's model"
+                    .to_string(),
+            ));
+        }
+        let stored = crate::embedding_column::numbers(&stored).map_err(refuse)?;
+        let query = crate::embedding_column::numbers(&query).map_err(refuse)?;
+        cosine_similarity(&query, &stored).map_err(refuse)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -80,6 +80,7 @@ pub mod lineage_trace;
 pub mod budget;
 pub mod parallel_events;
 pub mod parallel_group;
+pub mod run_progress;
 pub mod agent_frames;
 pub mod caller_tokens;
 pub mod data_keys;
