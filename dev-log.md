@@ -1,5 +1,19 @@
 # Corvid dev log
 
+### A native build names the form it cannot compile; native parallel arms designed
+
+`corvid run` and `corvid build` explained five different forms as "program uses place assignment (`x.field = v` ...)":
+- a `parallel:` block;
+- destructuring;
+- a map literal;
+- a named struct literal;
+- a `Page` response.
+
+Each sent the reader looking for an assignment that was not there. Each now has its own reason, worded as the code generator's own error. A map literal gives the native map requirements.
+
+**Proof:** `each_interpreter_only_form_is_refused_by_its_own_name`.
+
+**Designed, for FO-4:** [native parallel arms](docs/proposals/native-parallel-arms.md). Native code cannot put arms on threads, because the heap is single-threaded: refcounts are not atomic, and there is one global allocation list. A fan-out needs overlapped waiting, not parallel computation. So the arms become coroutines on the native thread, each yielding at the bridge call it waits on. The collector finds its roots by trial deletion, so it needs no change. The failure, cancellation, budget and record rules move into one recorder in `corvid-runtime` that both tiers drive. The proposal lists the alternatives (a thread-safe heap, one heap per arm, async lowering, running arms in sequence) and why each loses. Slices NP-1 to NP-5 bring `parallel:` blocks to native code as well.
 ### Typed prompt streams, TS-1: the item reader
 
 The first step of [typed prompt streams](docs/proposals/typed-prompt-streams.md), built while the design waits for frontend review (item 16) because nothing uses it yet. `llm::stream_items::StreamItemReader` is fed an answer's text in pieces of any size and returns each element of `{"items": [...]}` the moment its last character arrives: an object or list at its closing bracket, a scalar at the comma or bracket after it. Text holding brackets, commas, escaped quotes and other scripts is read correctly; an answer that ends early, is a bare list, has text after its end, or holds an item that is not JSON fails by name with the item's number. Only the `items` key's elements are items. Tests split the answer at every character boundary and one character at a time, and get the same items.

@@ -73,7 +73,7 @@ agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.0
 - [x] FO-2. Built 2026-11-29, through `parallel:`'s runner (`interp/parallel_arms.rs`), with the limit added. The interpreter: bounded concurrency, input-ordered results, cooperative cancellation, the before-start budget check, per-item recording and replay.
 - [x] FO-3. Built 2026-11-29. The trace and lineage span, for fan-outs and `parallel:` blocks alike. The tour demo shipped with FO-2.
 - [ ] FO-3b. Progress for the UI: an action that fans out reports "12 of 40" as items finish. It needs frontend development's progress events, so it is filed with them. The `parallel.branch.finished` record is the backend half.
-- [ ] FO-4. Native code, refused by name until then.
+- [ ] FO-4. Native code, refused by name until then. Designed in [native parallel arms](native-parallel-arms.md): native `parallel:` blocks and fan-outs share one coroutine runner on the native thread, and slice NP-4 there is this slice.
 
 ## Non-scope
 
