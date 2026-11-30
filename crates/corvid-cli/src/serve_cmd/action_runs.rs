@@ -1,0 +1,291 @@
+//! Live progress for an action that fans out (live fan-out progress FP-2,
+//! FP-3).
+//!
+//! A caller opts in by sending `Prefer: respond-async` on the ordinary action
+//! POST. Every check the action takes runs as before: input, CSRF, the
+//! action's permissions, assistant grants. Then the run is admitted, its
+//! handle is allocated before it is dispatched, and the POST answers `202`
+//! with a receipt:
+//!
+//! ```json
+//! {"kind":"action_run","run":"r…","progress":"/runs/r…/progress"}
+//! ```
+//!
+//! with the status URL, `/runs/<run>`, in `Location`. The action runs once,
+//! on its own task, with its fan-out reporting to the run's
+//! [`RunProgress`]. Two reads follow it, each authorized afresh against the
+//! action's own policy and bound to the caller who started the run:
+//!
+//! - `GET /runs/<run>`: the run's state, its groups' counts, and at the end
+//!   the action's declared result, as its ordinary reply would have carried
+//!   it.
+//! - `GET /runs/<run>/progress`: Server-Sent Events, one `progress` event per
+//!   snapshot, the current one first, a final one carrying `succeeded` or
+//!   `failed`, then the stream closes. Access is checked again every second
+//!   even when nothing changes, so a revoked session or role ends delivery
+//!   while idle.
+//!
+//! Reading never runs the action: a reconnect reads the same run. Holding a
+//! run's ID grants nothing. A run lives in memory, so a restart loses it; a
+//! finished run is kept for [`FINISHED_RUN_RETENTION_MS`].
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::sse::Event;
+use axum::response::{IntoResponse, Response, Sse};
+use axum::Json;
+use corvid_runtime::run_progress::{ProgressSnapshot, RunProgress, RunState};
+use corvid_vm::Value;
+
+use super::actions::ActionEndpoint;
+use super::{EnforcedRouteActor, HttpMethod, ServeState};
+
+/// How long a finished run stays readable, so a page that reconnects late
+/// still reads its outcome.
+/// The routes the reads are served at, which the contract advertises
+/// (`ContractActionProgress::served`); a test holds the two together.
+pub(super) const STATUS_ROUTE: &str = "/runs/:run";
+pub(super) const PROGRESS_ROUTE: &str = "/runs/:run/progress";
+
+pub(super) const FINISHED_RUN_RETENTION_MS: u64 = 15 * 60 * 1000;
+
+/// How often a live subscription rechecks access while nothing changes.
+const ACCESS_RECHECK: Duration = Duration::from_secs(1);
+
+/// The largest reply body a finished run keeps for its status read.
+const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+
+/// One admitted run: who started it, what it is doing, and how it ended.
+pub(super) struct ActionRun {
+    id: String,
+    action: Arc<ActionEndpoint>,
+    actor_id: String,
+    tenant_id: String,
+    progress: Arc<RunProgress>,
+    result: Mutex<Option<RunResult>>,
+}
+
+/// A finished run's reply, as the synchronous POST would have answered.
+#[derive(Clone)]
+struct RunResult {
+    status: u16,
+    body: serde_json::Value,
+    ended_ms: u64,
+}
+
+/// The runs a server holds, by ID.
+pub(super) type Runs = Arc<Mutex<HashMap<String, Arc<ActionRun>>>>;
+
+/// Whether the caller asked for a run receipt instead of waiting for the
+/// result: a `Prefer` header carrying `respond-async`.
+pub(super) fn prefers_async(headers: &HeaderMap) -> bool {
+    headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {
+        value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
+    })
+}
+
+/// Admit a run of `endpoint` for `enforced`, already authorized and with its
+/// inputs decoded, and answer `202` with its receipt. A run is bound to the
+/// person who starts it, so an action that runs without a sign-in has no one
+/// to bind it to, and is refused.
+pub(super) fn start(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    enforced: Option<&EnforcedRouteActor>,
+    inputs: Vec<Value>,
+    trace: serde_json::Value,
+) -> Response {
+    let Some(enforced) = enforced else {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "respond_async_needs_sign_in",
+            format!("`{}` runs without a sign-in, so a run receipt would have no one to bind it to; call it without `Prefer: respond-async`", endpoint.name),
+        );
+    };
+    let Some(action) = state.action_catalog.iter().find(|candidate| candidate.name == endpoint.name).cloned() else {
+        return refusal(StatusCode::NOT_FOUND, "unknown_action", format!("no action `{}`", endpoint.name));
+    };
+    let id = format!("r{}", crate::serve_auth::pkce::random_token());
+    let progress = RunProgress::new(id.clone());
+    let run = Arc::new(ActionRun {
+        id: id.clone(),
+        action: action.clone(),
+        actor_id: enforced.actor.id.clone(),
+        tenant_id: enforced.actor.tenant_id.clone(),
+        progress: progress.clone(),
+        result: Mutex::new(None),
+    });
+    {
+        let mut runs = state.action_runs.lock().unwrap();
+        let now = super::epoch_ms();
+        runs.retain(|_, held| held.result.lock().unwrap().as_ref().map_or(true, |ended| now.saturating_sub(ended.ended_ms) < FINISHED_RUN_RETENTION_MS));
+        runs.insert(id.clone(), run.clone());
+    }
+    let task_state = state.clone();
+    let enforced = enforced.clone();
+    tokio::spawn(async move {
+        let (response, ended) =
+            super::actions::run_admitted(&task_state, &action, Some(&enforced), inputs, trace, Some(progress.clone())).await;
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
+        let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+        *run.result.lock().unwrap() = Some(RunResult { status, body, ended_ms: super::epoch_ms() });
+        // The final snapshot goes out after the result is stored, so a
+        // subscriber told the run ended reads its result at once.
+        progress.finish(ended);
+    });
+    let status_url = format!("/runs/{id}");
+    let mut response = (
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "kind": "action_run", "run": id, "progress": format!("{status_url}/progress") })),
+    )
+        .into_response();
+    let headers = response.headers_mut();
+    if let Ok(location) = status_url.parse() {
+        headers.insert(header::LOCATION, location);
+    }
+    private(headers);
+    response
+}
+
+/// `GET /runs/<run>`: the run's state and counts, and its result once it
+/// ended.
+pub(super) async fn status(State(state): State<Arc<ServeState>>, Path(run): Path<String>, headers: HeaderMap) -> Response {
+    let run = match authorized_run(&state, &run, &headers) {
+        Ok(run) => run,
+        Err(refused) => return refused,
+    };
+    let snapshot = run.progress.snapshot();
+    let result = run.result.lock().unwrap().clone();
+    let mut body = serde_json::to_value(&snapshot).unwrap_or_default();
+    if let (Some(object), Some(result)) = (body.as_object_mut(), result) {
+        object.insert("result".into(), serde_json::json!({ "status": result.status, "body": result.body }));
+    }
+    if let Some(object) = body.as_object_mut() {
+        object.insert("action".into(), serde_json::Value::String(run.action.name.clone()));
+    }
+    let mut response = Json(body).into_response();
+    private(response.headers_mut());
+    response
+}
+
+/// `GET /runs/<run>/progress`: the run's snapshots as Server-Sent Events,
+/// current first, final last.
+pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Path<String>, headers: HeaderMap) -> Response {
+    let run = match authorized_run(&state, &run, &headers) {
+        Ok(run) => run,
+        Err(refused) => return refused,
+    };
+    struct Feed {
+        state: Arc<ServeState>,
+        run: Arc<ActionRun>,
+        headers: HeaderMap,
+        updates: tokio::sync::watch::Receiver<ProgressSnapshot>,
+        sent: Option<u64>,
+        done: bool,
+    }
+    // Subscribing takes the current snapshot with it, so nothing falls
+    // between reading the state and following it.
+    let updates = run.progress.subscribe();
+    let feed = Feed { state, run, headers, updates, sent: None, done: false };
+    let events = futures::stream::unfold(feed, |mut feed| async move {
+        loop {
+            if feed.done {
+                return None;
+            }
+            // Access is checked before every delivery and once a second
+            // while idle: a revoked session or role ends the stream.
+            if authorized_run(&feed.state, &feed.run.id, &feed.headers).is_err() {
+                return None;
+            }
+            let snapshot = feed.updates.borrow_and_update().clone();
+            if feed.sent.map_or(true, |sent| snapshot.id > sent) {
+                feed.sent = Some(snapshot.id);
+                feed.done = snapshot.state.is_terminal();
+                let event = Event::default().id(snapshot.id.to_string()).event("progress").json_data(&snapshot);
+                return Some((event, feed));
+            }
+            tokio::select! {
+                changed = feed.updates.changed() => {
+                    if changed.is_err() {
+                        feed.done = true;
+                    }
+                }
+                _ = tokio::time::sleep(ACCESS_RECHECK) => {}
+            }
+        }
+    });
+    let mut response = Sse::new(events).into_response();
+    private(response.headers_mut());
+    response
+}
+
+/// The run `id`, when the caller may read it: the action's own policy holds
+/// for them now, checked afresh through their session or their assistant
+/// grant, and they are the person in the tenant who started it. Every other
+/// case answers `404`, so a run's existence is not revealed to anyone else.
+fn authorized_run(state: &Arc<ServeState>, id: &str, headers: &HeaderMap) -> Result<Arc<ActionRun>, Response> {
+    let not_found = || refusal(StatusCode::NOT_FOUND, "unknown_run", "no run with this ID is readable by this caller".to_string());
+    let run = state.action_runs.lock().unwrap().get(id).cloned().ok_or_else(not_found)?;
+    let action = &run.action;
+    let enforced = match super::enforce_grant(state, &action.policy, &action.path, headers) {
+        Some(Ok((enforced, grant))) if grant.mode_for(&action.name).is_some() => enforced,
+        Some(Ok(_)) => return Err(not_found()),
+        Some(Err(refused)) => return Err(refused),
+        None => super::enforce_route_policy(state, &action.policy, HttpMethod::Get, &action.path, headers)?,
+    };
+    if enforced.actor.id != run.actor_id || enforced.actor.tenant_id != run.tenant_id {
+        return Err(not_found());
+    }
+    Ok(run)
+}
+
+/// The final state of a run from its action's outcome: a declared error
+/// result or a failure is `failed`, anything else `succeeded`. Serve has no
+/// way to cancel a whole run yet, so it never ends `cancelled`; a branch
+/// cancelled by a sibling's failure is counted in its group.
+pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
+    match outcome {
+        Ok(Value::ResultErr(_)) | Err(_) => RunState::Failed,
+        Ok(_) => RunState::Succeeded,
+    }
+}
+
+fn private(headers: &mut HeaderMap) {
+    headers.insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
+}
+
+fn refusal(status: StatusCode, error: &str, detail: String) -> Response {
+    let mut response = (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response();
+    private(response.headers_mut());
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The contract names the routes the server answers at.
+    #[test]
+    fn the_contract_advertises_the_served_routes() {
+        let served = corvid_abi::app_contract::ContractActionProgress::served();
+        assert_eq!(served.prefer, "respond-async");
+        assert_eq!(served.status.replace("{run}", ":run"), STATUS_ROUTE);
+        assert_eq!(served.stream.replace("{run}", ":run"), PROGRESS_ROUTE);
+    }
+
+    #[test]
+    fn respond_async_is_read_among_other_preferences() {
+        let mut headers = HeaderMap::new();
+        headers.insert("prefer", "return=minimal, respond-async; wait=10".parse().unwrap());
+        assert!(prefers_async(&headers));
+        let mut other = HeaderMap::new();
+        other.insert("prefer", "return=minimal".parse().unwrap());
+        assert!(!prefers_async(&other));
+        assert!(!prefers_async(&HeaderMap::new()));
+    }
+}

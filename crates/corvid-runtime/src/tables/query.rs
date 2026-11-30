@@ -64,11 +64,20 @@ pub struct TableQuery {
     pub order: Option<String>,
     pub descending: bool,
     pub take: Option<i64>,
-    /// `nearest` ranked by the database (embeddings E3b-2): the embedding
-    /// column and the vector the rows are ranked against, closest first.
-    /// Postgres only: SQLite has no vector distance, so the interpreter
-    /// ranks there.
-    pub nearest: Option<(String, Vec<f32>)>,
+    /// `nearest` ranked by the database (embeddings E3b-2): closest first,
+    /// by pgvector's distance on Postgres and by [`super::nearest::SQLITE_COSINE`]
+    /// on SQLite, so either way only the best `take` rows are read.
+    pub nearest: Option<NearestOrder>,
+}
+
+/// What `nearest` ranks by: the embedding column, the vector the rows are
+/// ranked against, and that vector's model identity, which SQLite checks
+/// against every stored vector it scores.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NearestOrder {
+    pub column: String,
+    pub vector: Vec<f32>,
+    pub identity: String,
 }
 
 /// What an aggregate stage asks the database (aggregates J1).
@@ -188,11 +197,8 @@ pub fn query_sql(table: &TableRef<'_>, query: &TableQuery) -> Result<(String, Ve
         conditions.push(filter_sql(table, filter, &mut params));
     }
     // A row whose optional embedding is not made yet is not a candidate.
-    if let Some((column, _)) = &query.nearest {
-        if !table.engine.is_postgres() {
-            return Err(RuntimeError::Other(format!("`{}` query: the database ranks `nearest` only on Postgres", table.name)));
-        }
-        conditions.push(format!("{}.{} IS NOT NULL", quote(table.name), quote(column)));
+    if let Some(nearest) = &query.nearest {
+        conditions.push(format!("{}.{} IS NOT NULL", quote(table.name), quote(&nearest.column)));
     }
     if !conditions.is_empty() {
         sql.push_str(" WHERE ");
@@ -210,13 +216,22 @@ pub fn query_sql(table: &TableRef<'_>, query: &TableQuery) -> Result<(String, Ve
     // columns as text, which would sort `9.50` after `10.0`.
     let table_name = quote(table.name);
     let mut order = Vec::new();
-    // pgvector's cosine distance, closest first; equal distances keep key
-    // order, as the interpreter's ranking does.
-    if let Some((column, vector)) = &query.nearest {
-        let value = DbValue::Text(crate::embedding_column::vector_text(vector));
-        let kind = column_kind_of(table, column);
-        params.push(value.clone());
-        order.push(format!("{table_name}.{} <=> {} ASC", quote(column), table.engine.mark(params.len(), kind, &value)));
+    // Closest first; equal scores keep key order, as the interpreter's
+    // ranking does. Postgres ranks by pgvector's cosine distance; SQLite by
+    // Corvid's cosine function, which also refuses a stored vector of
+    // another model.
+    if let Some(nearest) = &query.nearest {
+        let column = format!("{table_name}.{}", quote(&nearest.column));
+        if table.engine.is_postgres() {
+            let value = DbValue::Text(crate::embedding_column::vector_text(&nearest.vector));
+            let kind = column_kind_of(table, &nearest.column);
+            params.push(value.clone());
+            order.push(format!("{column} <=> {} ASC", table.engine.mark(params.len(), kind, &value)));
+        } else {
+            let value = DbValue::Bytes(crate::embedding_column::encode(&nearest.identity, &nearest.vector).map_err(RuntimeError::Other)?);
+            params.push(value);
+            order.push(format!("{}({column}, ?{}) DESC", super::nearest::SQLITE_COSINE, params.len()));
+        }
     }
     if let Some(column) = &query.order {
         let direction = if query.descending { "DESC" } else { "ASC" };
@@ -446,7 +461,7 @@ mod tests {
     /// pgvector's cosine distance first, then the key, a candidate needs a
     /// vector, and `take` limits the rows that come back.
     #[test]
-    fn nearest_is_ranked_by_postgres_with_the_take_in_the_query() {
+    fn nearest_is_ranked_by_the_database_with_the_take_in_the_query() {
         let columns = vec!["id".to_string(), "meaning".to_string(), "revision".to_string()];
         let kinds = [ColumnKind::Integer, ColumnKind::Embedding { dimension: 2 }, ColumnKind::Integer];
         let location = DatabaseLocation::Path(":memory:".into());
@@ -462,13 +477,20 @@ mod tests {
             transaction: None,
             row_key: None,
         };
-        let query = TableQuery { take: Some(5), nearest: Some(("meaning".into(), vec![0.6, 0.8])), ..TableQuery::default() };
+        let identity = crate::embedding_column::model_identity("openai", "m");
+        let query = TableQuery {
+            take: Some(5),
+            nearest: Some(NearestOrder { column: "meaning".into(), vector: vec![0.6, 0.8], identity: identity.clone() }),
+            ..TableQuery::default()
+        };
         let (sql, params) = query_sql(&table, &query).unwrap();
         assert!(sql.contains(r#"WHERE "Chunk"."meaning" IS NOT NULL"#), "{sql}");
         assert!(sql.contains(r#"ORDER BY "Chunk"."meaning" <=> ($1::text)::vector(2) ASC, "Chunk"."id" ASC LIMIT $2"#), "{sql}");
         assert_eq!(params, vec![DbValue::Text("[0.6,0.8]".into()), DbValue::Integer(5)]);
         let sqlite = TableRef { engine: super::super::TableEngine::Sqlite, ..table };
-        assert!(query_sql(&sqlite, &query).is_err(), "SQLite has no vector distance");
+        let (sql, params) = query_sql(&sqlite, &query).unwrap();
+        assert!(sql.contains(r#"ORDER BY corvid_cosine("Chunk"."meaning", ?1) DESC, "Chunk"."id" ASC LIMIT ?2"#), "{sql}");
+        assert_eq!(params[0], DbValue::Bytes(crate::embedding_column::encode(&identity, &[0.6, 0.8]).unwrap()));
     }
 
     #[test]

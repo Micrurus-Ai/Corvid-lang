@@ -96,6 +96,10 @@ pub struct Runtime {
     default_model: String,
     model_catalog: ModelCatalog,
     model_catalog_error: Option<RuntimeError>,
+    /// The live fan-out progress of the run this runtime serves, when a
+    /// caller watches it (live fan-out progress FP-1). Every branch's runtime
+    /// is a clone, so nested groups report to the same run.
+    run_progress: Option<Arc<crate::run_progress::RunProgress>>,
     /// The prices the program declares on its models, by model name (model
     /// prices MP-1). Kept apart from `model_catalog`, which routing and
     /// failover read, so declaring a price changes what a call costs and
@@ -224,6 +228,19 @@ impl Runtime {
         let mut clone = self.clone();
         clone.tracer = tracer;
         clone
+    }
+
+    /// A clone of this runtime whose fan-out reports its progress live to
+    /// `progress` (live fan-out progress FP-1).
+    pub fn with_run_progress(&self, progress: Arc<crate::run_progress::RunProgress>) -> Runtime {
+        let mut clone = self.clone();
+        clone.run_progress = Some(progress);
+        clone
+    }
+
+    /// The live progress this runtime's fan-out reports to, if watched.
+    pub fn run_progress(&self) -> Option<&Arc<crate::run_progress::RunProgress>> {
+        self.run_progress.as_ref()
     }
 
     pub fn builder() -> RuntimeBuilder {

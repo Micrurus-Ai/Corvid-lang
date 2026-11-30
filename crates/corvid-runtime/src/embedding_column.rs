@@ -60,6 +60,13 @@ pub fn decode(bytes: &[u8], model: &str, identity: &str, dimension: u32) -> Resu
     Ok(numbers.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect())
 }
 
+/// Whether two stored vectors were made by the same model: the same tag
+/// and model identity.
+pub fn same_model(a: &[u8], b: &[u8]) -> bool {
+    let header = TAG.len() + IDENTITY_BYTES;
+    a.len() >= header && b.len() >= header && a[..header] == b[..header]
+}
+
 /// The numbers of a stored vector, without checking its model: for a
 /// PostgreSQL column, whose model is checked once on the column
 /// (embeddings E3b), not on each value.
