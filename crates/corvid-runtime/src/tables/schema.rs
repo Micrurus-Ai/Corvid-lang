@@ -28,6 +28,9 @@ pub struct TableSchema {
     pub unique: Vec<Vec<String>>,
     /// The indexes its queries and `unique` rules need (B09 P9, P10).
     pub indexes: Vec<super::TableIndex>,
+    /// Each embedding column and the identity of the model it holds vectors
+    /// from (embeddings E3b), recorded in the column's comment on Postgres.
+    pub embedding_models: Vec<(String, String)>,
 }
 
 /// The `CREATE TABLE` statement for a declared table, on SQLite.
@@ -76,7 +79,13 @@ fn create_table_named_on(table: &TableSchema, name: &str, engine: TableEngine) -
         }
     }
     let domains: String = domains.into_iter().map(|d| d + "\n").collect();
-    format!("{domains}CREATE TABLE {} (\n{columns}{constraint}\n);\n", quote(name))
+    let comments: String = table
+        .embedding_models
+        .iter()
+        .filter_map(|(column, identity)| engine.embedding_model_comment(name, column, identity))
+        .map(|comment| comment + "\n")
+        .collect();
+    format!("{domains}CREATE TABLE {} (\n{columns}{constraint}\n);\n{comments}", quote(name))
 }
 
 /// `name` as a quoted SQL identifier.

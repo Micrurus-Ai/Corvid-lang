@@ -468,14 +468,21 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
   describes the row: a vector never leaves the server.
 
 Narrowed for now:
-- **Exact only.** Both engines rank exactly. On PostgreSQL the column is a
-  `corvid_embedding_<dimension>` domain over `bytea`, which the database
-  itself checks for Corvid's stored form and the column's length.
-  pgvector's `vector` type and an approximate index, written
-  `searched approximately`, come in step E3b.
-- **Exact search holds the candidate rows in memory.** That suits tables of
-  tens of thousands of rows. A bounded search that keeps only the best
-  `take` while it reads, and an index for millions of rows, are planned.
+- **Exact only.** Both engines rank exactly. On PostgreSQL the column is
+  pgvector's `vector(<dimension>)`. Its migration begins with
+  `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector
+  says so when the migration runs. The column's model is recorded in its
+  comment and checked when the program first uses the table, so a column
+  made for another model is refused before any search. PostgreSQL ranks
+  the rows itself, with the `where` and the `take` in the same query, so
+  only the best rows come back; each score is then computed by Corvid, by
+  the same formula as on SQLite, so a page shows the same number on either
+  engine. An approximate index, written `searched approximately`, comes in
+  step E3b-3.
+- **On SQLite, exact search holds the candidate rows in memory.** That
+  suits tables of tens of thousands of rows. On PostgreSQL the database
+  ranks, so only the best rows are read. A bounded search on SQLite, and an
+  index for millions of rows, are planned.
 - **No live view of a search,** and no live view of a table with an
   embedding column, because a live row is sent to the browser.
 

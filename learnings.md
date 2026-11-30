@@ -2,6 +2,8 @@
 
 For a typed stream page, pass the row function by name in `ui.stream("GET /review/events", review_row)`. A record renderer can also render saved findings. A choice renderer uses ordinary `match` arms. The route declaration determines which function fits. [Browser views](docs/book/19-browser-views.md#displaying-typed-stream-rows)
 
+On PostgreSQL an embedding column is now pgvector's `vector`: run `corvid migrate plan`, which adds `CREATE EXTENSION IF NOT EXISTS vector`. The column remembers which model its vectors came from, and a program using it with another model is refused before it searches.
+
 A priced model used with `with provider_cache` needs `cache_write_cost_per_million` (and may add `cache_read_cost_per_million`) beside its input and output prices. Cached tokens are then charged at those prices. Without a write price the program does not compile, because a cache write can cost more than an ordinary token.
 
 Give a model its price, per million tokens as the provider publishes it: `input_cost_per_million: $0.15` and `output_cost_per_million: $0.60` on the `model` declaration, both or neither. Every call to it is then priced, so a `@budget` stops at the real spend, on the interpreter and in a compiled binary. A `corvid.toml` `[llm.models.<name>]` entry with the same two fields overrides the price for a deployment. The old per-token `cost_per_token_in` and `cost_per_token_out` no longer compile; the error gives the amount to write.

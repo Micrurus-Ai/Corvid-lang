@@ -293,6 +293,7 @@ mod tests {
             database: "library".into(),
             unique: Vec::new(),
             indexes: Vec::new(),
+            embedding_models: Vec::new(),
         }
     }
 

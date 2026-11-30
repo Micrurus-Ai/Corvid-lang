@@ -184,6 +184,9 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                 }
             }
             statements.push(format!("ALTER TABLE {table_name} ADD COLUMN {} {};", quote(name), table.engine.column_type(*kind)));
+            if let Some((_, identity)) = table.embedding_models.iter().find(|(column, _)| column == name) {
+                statements.extend(table.engine.embedding_model_comment(&table.name, name, identity));
+            }
         }
         for name in &retired {
             statements.push(format!("ALTER TABLE {table_name} DROP COLUMN {};", quote(name)));
@@ -298,6 +301,7 @@ mod tests {
             database: "library".into(),
             unique: Vec::new(),
             indexes: Vec::new(),
+            embedding_models: Vec::new(),
         }
     }
 
@@ -362,6 +366,26 @@ mod tests {
         );
         let refusals = plan_table_change(&lossy, &stored()).unwrap_err();
         assert!(refusals.iter().any(|r| r.contains("`name` changes from `String` to `Int`")), "{refusals:#?}");
+    }
+
+    /// Adding an embedding column on Postgres (embeddings E3b) begins with
+    /// the pgvector extension and records the column's model in its comment.
+    #[test]
+    fn adding_an_embedding_column_on_postgres_records_its_model() {
+        let embedding = Type::Option(Box::new(Type::Embedding(corvid_types::EmbeddingOf { model: "m".into(), dimension: 3 })));
+        let mut wider = table(vec![("id", Type::Int), ("meaning", embedding), ("revision", Type::Int)], &[], &[]);
+        wider.engine = super::super::TableEngine::Postgres { tls: false, connections: 1 };
+        wider.embedding_models = vec![("meaning".into(), "abc".into())];
+        let stored = vec![column("id", "bigint", true, true), column("revision", "bigint", true, false)];
+        let change = plan_table_change(&wider, &stored).unwrap().expect("a change");
+        assert_eq!(
+            change.statements,
+            vec![
+                "CREATE EXTENSION IF NOT EXISTS vector;".to_string(),
+                "ALTER TABLE \"Shelf\" ADD COLUMN \"meaning\" vector(3);".to_string(),
+                "COMMENT ON COLUMN \"Shelf\".\"meaning\" IS 'corvid embedding abc';".to_string(),
+            ]
+        );
     }
 
     /// A vector of another length is another model's, so changing an

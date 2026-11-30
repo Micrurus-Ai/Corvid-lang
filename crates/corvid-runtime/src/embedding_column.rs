@@ -60,16 +60,57 @@ pub fn decode(bytes: &[u8], model: &str, identity: &str, dimension: u32) -> Resu
     Ok(numbers.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect())
 }
 
-/// How many bytes a stored vector of `dimension` numbers takes, header
-/// included. A Postgres embedding column checks each value against it.
-pub fn stored_len(dimension: u32) -> usize {
-    TAG.len() + IDENTITY_BYTES + dimension as usize * 4
+/// The numbers of a stored vector, without checking its model: for a
+/// PostgreSQL column, whose model is checked once on the column
+/// (embeddings E3b), not on each value.
+pub fn numbers(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let header = TAG.len() + IDENTITY_BYTES;
+    if bytes.len() < header || &bytes[..TAG.len()] != TAG || (bytes.len() - header) % 4 != 0 {
+        return Err("the value is not an embedding Corvid wrote".to_string());
+    }
+    Ok(bytes[header..].chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect())
 }
 
-/// The bytes every stored vector starts with, as hex, for the check a
-/// Postgres embedding column declares.
-pub fn tag_hex() -> String {
-    TAG.iter().map(|byte| format!("{byte:02x}")).collect()
+/// A vector in pgvector's text form, `[0.5,-0.25,1]`. Each number is
+/// written in Rust's shortest form that reads back as the same `f32`, so
+/// pgvector's 32-bit floats keep every value exactly.
+pub fn vector_text(values: &[f32]) -> String {
+    let numbers: Vec<String> = values.iter().map(|value| value.to_string()).collect();
+    format!("[{}]", numbers.join(","))
+}
+
+/// The numbers of a vector in pgvector's text form, held to `dimension`.
+pub fn parse_vector_text(text: &str, model: &str, dimension: u32) -> Result<Vec<f32>, String> {
+    let inner = text
+        .trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .ok_or_else(|| format!("the stored value `{text}` is not a vector"))?;
+    let values = if inner.trim().is_empty() {
+        Vec::new()
+    } else {
+        inner
+            .split(',')
+            .map(|number| number.trim().parse::<f32>().map_err(|_| format!("the stored vector holds `{number}`, which is not a number")))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    if values.len() != dimension as usize {
+        return Err(format!("the stored vector holds {} numbers, and `{model}` declares `embeds: {dimension}`", values.len()));
+    }
+    Ok(values)
+}
+
+/// The comment a PostgreSQL embedding column carries: its model's
+/// identity, written when the column is created and checked before the
+/// program uses the table.
+pub fn model_comment(identity: &str) -> String {
+    format!("corvid embedding {identity}")
+}
+
+/// The model identity a column's comment records, or `None` when it
+/// records none.
+pub fn comment_identity(comment: &str) -> Option<&str> {
+    comment.strip_prefix("corvid embedding ")
 }
 
 fn identity_prefix(identity: &str) -> Result<[u8; IDENTITY_BYTES], String> {
