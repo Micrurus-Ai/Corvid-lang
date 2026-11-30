@@ -125,3 +125,37 @@ async fn http_error_surfaces_as_adapter_failed() {
     assert!(msg.contains("openai"));
     assert!(msg.contains("429"));
 }
+
+/// OpenAI's strict JSON schema needs an object at the top level, so a
+/// prompt answering a list (or an `Int`, an option, a sum type) is asked
+/// for `{"value": ...}` and its answer is the list itself.
+#[tokio::test]
+async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "{\"value\": [3, 5, 8]}"}, "finish_reason": "stop"}]
+        })))
+        .mount(&server)
+        .await;
+    let adapter = OpenAiAdapter::new("sk-test-openai").with_base_url(server.uri());
+    let list = json!({"type": "array", "items": {"type": "integer"}});
+    let req = LlmRequest {
+        prompt: "primes".into(),
+        model: "gpt-4o-mini".into(),
+        rendered: "Three numbers.".into(),
+        args: vec![],
+        sampling: Default::default(),
+        messages: Vec::new(),
+        output_schema: Some(list.clone()),
+    };
+    let resp = adapter.call(&req.as_ref()).await.expect("adapter call");
+    assert_eq!(resp.value, json!([3, 5, 8]));
+    let received = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+    let sent = &body["response_format"]["json_schema"]["schema"];
+    assert_eq!(sent["type"], "object");
+    assert_eq!(sent["properties"]["value"], list);
+    assert_eq!(sent["required"], json!(["value"]));
+}

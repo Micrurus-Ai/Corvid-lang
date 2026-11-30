@@ -198,3 +198,36 @@ async fn streams_sse_deltas_incrementally() {
     assert_eq!(deltas, vec!["Hel", "lo ", "world"]);
     assert!(done, "message_stop must yield a done chunk");
 }
+
+/// A tool's input must be an object, so a prompt answering a list is asked
+/// for `{"value": ...}` and its answer is the list itself.
+#[tokio::test]
+async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "content": [{"type": "tool_use", "id": "t1", "name": "respond_with_primes", "input": {"value": [3, 5, 8]}}],
+            "stop_reason": "tool_use"
+        })))
+        .mount(&server)
+        .await;
+    let adapter = AnthropicAdapter::new("sk-test-anthropic").with_base_url(server.uri());
+    let list = json!({"type": "array", "items": {"type": "integer"}});
+    let req = LlmRequest {
+        prompt: "primes".into(),
+        model: "claude-haiku-4-5".into(),
+        rendered: "Three numbers.".into(),
+        args: vec![],
+        sampling: Default::default(),
+        messages: Vec::new(),
+        output_schema: Some(list.clone()),
+    };
+    let resp = adapter.call(&req.as_ref()).await.expect("adapter call");
+    assert_eq!(resp.value, json!([3, 5, 8]));
+    let received = server.received_requests().await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+    let sent = &body["tools"][0]["input_schema"];
+    assert_eq!(sent["type"], "object");
+    assert_eq!(sent["properties"]["value"], list);
+}

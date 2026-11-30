@@ -129,7 +129,12 @@ impl LlmAdapter for OpenAiAdapter {
                     return Ok(LlmResponse::new(message, super::openai::extract_usage(&parsed)));
                 }
             }
-            extract_response(&parsed, req.output_schema.is_some())
+            let mut response = extract_response(&parsed, req.output_schema.is_some())?;
+            if let Some(schema) = &req.output_schema {
+                response.value = super::object_root::answer_within(schema, response.value)
+                    .map_err(|message| RuntimeError::AdapterFailed { adapter: "openai".into(), message })?;
+            }
+            Ok(response)
         })
     }
 }
@@ -221,7 +226,7 @@ pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
             "json_schema": {
                 "name": format!("respond_with_{}", req.prompt),
                 "strict": true,
-                "schema": schema,
+                "schema": super::object_root::object_rooted(schema),
             }
         });
     }

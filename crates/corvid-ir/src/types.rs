@@ -467,6 +467,10 @@ pub struct IrModel {
 pub struct IrPrompt {
     pub id: DefId,
     pub name: String,
+    /// The module that declares it, `None` for the program's own file, as
+    /// on [`IrImport::declared_in`]: a prompt routed to a module's model is
+    /// checked against that module's models.
+    pub declared_in: Option<std::path::PathBuf>,
     pub params: Vec<IrParam>,
     pub return_ty: Type,
     pub template: String,

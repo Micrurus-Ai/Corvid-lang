@@ -194,7 +194,12 @@ impl LlmAdapter for AnthropicAdapter {
                     message: format!("response body is not JSON: {e} (body: {body_text})"),
                 }
             })?;
-            extract_response(&parsed, req.output_schema.is_some())
+            let mut response = extract_response(&parsed, req.output_schema.is_some())?;
+            if let Some(schema) = &req.output_schema {
+                response.value = super::object_root::answer_within(schema, response.value)
+                    .map_err(|message| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message })?;
+            }
+            Ok(response)
         })
     }
 }
@@ -251,7 +256,7 @@ fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
                     "Respond by calling this tool with the structured result for prompt `{}`.",
                     req.prompt
                 ),
-                "input_schema": schema,
+                "input_schema": super::object_root::object_rooted(schema),
             }
         ]);
         body["tool_choice"] = json!({ "type": "tool", "name": tool_name });

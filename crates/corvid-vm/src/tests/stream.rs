@@ -481,6 +481,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
             judged_guard: None,
             id: prompt_id,
             name: "generate".into(),
+            declared_in: None,
             params: vec![],
             return_ty: Type::Stream(Box::new(Type::String)),
             template: "Generate".into(),
@@ -691,6 +692,7 @@ fn history_segments_splice_and_truncate() {
         judged_guard: None,
         id: DefId(900),
         name: "chat".into(),
+        declared_in: None,
         params: vec![
             IrParam {
                 name: "history".into(),

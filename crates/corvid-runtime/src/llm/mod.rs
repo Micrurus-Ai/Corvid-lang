@@ -80,6 +80,7 @@ pub struct LlmMessage {
 }
 
 mod image;
+mod object_root;
 pub use image::PromptImage;
 
 /// Request handed to an adapter.

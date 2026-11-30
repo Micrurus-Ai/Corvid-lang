@@ -137,7 +137,13 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
                     return Ok(LlmResponse::new(message, super::openai::extract_usage(&parsed)));
                 }
             }
-            extract_response_compat(&parsed, req.output_schema.is_some())
+            let mut response = extract_response_compat(&parsed, req.output_schema.is_some())?;
+            // The request is OpenAI's, so its schema was sent object-rooted.
+            if let Some(schema) = &req.output_schema {
+                response.value = super::object_root::answer_within(schema, response.value)
+                    .map_err(|message| RuntimeError::AdapterFailed { adapter: "openai-compat".into(), message })?;
+            }
+            Ok(response)
         })
     }
 }

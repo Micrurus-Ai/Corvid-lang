@@ -12,7 +12,14 @@ use corvid_ir::IrFile;
 use corvid_types::{LoadedModel, LocalPrompt, ModelTable, Type, TypeError, TypeErrorKind};
 use std::collections::HashMap;
 
-pub(crate) fn local_prompt_diagnostics(ir: &IrFile, local_prompts: &[LocalPrompt], models: &ModelTable) -> Vec<Diagnostic> {
+/// The prompts `local_prompts` names, declared in `declared_in` (`None` for
+/// the program's own file), checked against that file's `models`.
+pub(crate) fn local_prompt_diagnostics(
+    ir: &IrFile,
+    local_prompts: &[LocalPrompt],
+    models: &ModelTable,
+    declared_in: Option<&std::path::Path>,
+) -> Vec<Diagnostic> {
     let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let mut diagnostics = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -21,7 +28,9 @@ pub(crate) fn local_prompt_diagnostics(ir: &IrFile, local_prompts: &[LocalPrompt
             continue;
         }
         let Some(LoadedModel::Language(file)) = models.get(&local.model) else { continue };
-        let Some(prompt) = ir.prompts.iter().find(|prompt| prompt.name == local.prompt) else { continue };
+        let Some(prompt) = ir.prompts.iter().find(|prompt| prompt.name == local.prompt && prompt.declared_in.as_deref() == declared_in) else {
+            continue;
+        };
         let refuse = |problem: String| {
             Diagnostic::from(TypeError::new(
                 TypeErrorKind::LocalModelPrompt { prompt: local.prompt.clone(), model: local.model.clone(), problem },

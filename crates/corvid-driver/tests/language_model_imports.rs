@@ -223,6 +223,70 @@ fn a_prompt_whose_own_words_fill_the_context_is_a_compile_error() {
     assert_eq!(errors(&main, &path), Vec::<String>::new(), "the same prompt fits a longer context");
 }
 
+const MODULE: &str = "import model \"../models/tiny.gguf\" as local_chat effects: local_inference\n\n\
+                      effect local_inference:\n    cost: $0.01\n\n\
+                      prompt summarize(text: String) -> String:\n    route:\n        _ -> local_chat\n    \"Summarize {text}\"\n\n\
+                      public agent summary(text: String) -> String:\n    return summarize(text)\n";
+
+fn with_module(main: &str, module: &str, gguf: &TinyGguf) -> (tempfile::TempDir, PathBuf) {
+    let (dir, path) = project(main, gguf);
+    std::fs::create_dir_all(dir.path().join("lib")).unwrap();
+    std::fs::write(dir.path().join("lib").join("notes.cor"), module).unwrap();
+    (dir, path)
+}
+
+/// An imported module imports its own GGUF model and routes its prompts to
+/// it: answered by that model, traced under its name, replayed without its
+/// weights.
+#[tokio::test]
+async fn an_imported_module_routes_its_prompts_to_its_own_language_model() {
+    let main = "import \"./lib/notes\" use summary\n\nagent main() -> String:\n    return summary(\"hello\")\n";
+    let (dir, path) = with_module(main, MODULE, &TinyGguf { context_length: 40, ..TinyGguf::default() });
+    let ir = compile_to_ir_with_config_at_path(main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+    let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+    assert!(matches!(answer, corvid_vm::Value::String(_)), "{answer:?}");
+    let events = read_events_from_path(&trace).unwrap();
+    assert!(
+        events.iter().any(|e| matches!(e, TraceEvent::LlmCall { model: Some(model), .. } if model == "local_chat")),
+        "the call is traced under the name the module imports it as"
+    );
+    let replay_ir = compile_to_ir_with_config_at_path(main, &path, None).unwrap();
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    assert_eq!(run_ir_with_runtime(&replay_ir, None, vec![], &replay).await.expect("replays").to_string(), answer.to_string());
+    assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
+}
+
+/// A prompt routes to a language model by its name, one name across the
+/// program, so two files importing a language model under one name is a
+/// compile error naming both.
+#[test]
+fn two_files_giving_a_language_model_one_name_is_a_compile_error() {
+    let main = format!("{HEADER}import \"./lib/notes\" use summary\n\nagent main() -> String:\n    return summary(\"hello\")\n");
+    let (_dir, path) = with_module(&main, MODULE, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
+    let found = errors(&main, &path);
+    assert!(
+        found.iter().any(|e| e.starts_with("[E0339]") && e.contains("`local_chat` is also imported by") && e.contains("main.cor")),
+        "{found:#?}"
+    );
+}
+
+/// A module's prompt is checked against the module's own model: one whose
+/// words fill that model's context is refused, shown in the module's file.
+#[test]
+fn a_module_prompt_too_long_for_its_model_is_a_compile_error_in_the_module() {
+    let main = "import \"./lib/notes\" use summary\n\nagent main() -> String:\n    return summary(\"hello\")\n";
+    let long = MODULE.replace("\"Summarize {text}\"", &format!("\"{} {{text}}\"", "Summarize this carefully please. ".repeat(20)));
+    let (_dir, path) = with_module(main, &long, &TinyGguf { context_length: 40, ..TinyGguf::default() });
+    let diagnostics = compile_to_ir_with_config_at_path(main, &path, None).expect_err("refused");
+    let refusal = diagnostics.iter().find(|d| d.code == "E0244").unwrap_or_else(|| panic!("{diagnostics:#?}"));
+    assert!(refusal.message.contains("context holds 40"), "{}", refusal.message);
+    let (file, _) = refusal.origin.as_ref().expect("shown in the module's file");
+    assert!(file.ends_with("lib/notes.cor"), "{}", file.display());
+}
+
 #[test]
 fn a_language_model_is_routed_to_never_called() {
     for body in ["local_chat(\"hello\")", "local_chat.generate(\"hello\")"] {

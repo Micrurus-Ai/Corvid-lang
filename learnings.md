@@ -1,5 +1,9 @@
 # Corvid — learnings
 
+A prompt that answers a list, a number or a choice, such as `-> List<String>` or `-> Int`, now works with OpenAI and Anthropic models, which ask for an object at the top level. Corvid wraps and unwraps the answer for you.
+
+A module can now import its own GGUF model and route its prompts to it, as `route: _ -> local_chat` inside the module. Give each language model its own name across the program; two files using one name is a compile error that names both.
+
 On a new Mac account, the installer now creates `~/.zshrc` when there is none, so a new terminal finds `corvid`, and it installs the editor extension into VS Code, Cursor, VSCodium or Windsurf even when their command is not on your PATH. A budget error now shows the worst-case cost, the limit and the calls that add up to it.
 
 `corvid contract ts-client` and the other SDK commands now refuse a program whose public surface holds a tensor, saying where, instead of writing client code that does not compile. Return the values a client needs, such as `tensor.to_list()`, until SDKs gain a tensor type.

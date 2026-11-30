@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Typed prompts that answer a list, a number or a choice reach OpenAI and Anthropic
+
+Found while designing typed prompt streams. OpenAI's strict JSON schema and Anthropic's tool input both require an object at the top level, but Corvid sent a prompt's reply schema as it was, so a prompt answering `Int`, `List<T>`, an option or a sum type was refused by both providers; only records worked. The tests used mock providers, which accept any schema. These adapters, and the OpenAI-compatible one that shares OpenAI's request, now ask for `{"value": ...}` when the schema is not an object and take the answer back out before anything reads it, so traces, replay and decoding are unchanged. A record's schema is sent as it is. Gemini and Ollama accept any root and are unchanged; local models keep the raw schema, which their constraint holds directly.
+
+**Proof:** `a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out` in the OpenAI and Anthropic integration tests checks the schema sent and the list returned; `object_root` unit tests cover lists, numbers, options and choices at the root.
+
+### Language models imported by imported modules
+
+A filed item, done. An imported module may now import its own GGUF model and route its prompts to it; this was refused (`E0339`).
+- **Checking:** each module's prompts are checked against that module's models (whether the type's shape can be held, whether the words fit the context), with errors shown in the module's file. `IrPrompt` now carries `declared_in`, so a module's prompt is told apart from another file's prompt of the same name.
+- **Names:** a prompt routes to a language model by its name, which is one name across the program, so two files importing a language model under one name is refused by name, naming both files. Resolving routes in their own module, so each module's `local_chat` is its own, is filed as the widening.
+- **Running and replay** were already right: each import is registered by its name, and traces name the alias only.
+
+**Strengthened on the way:** the program's own local-prompt checks found a prompt by name alone among every file's prompts, so a module prompt of the same name could be checked in its place; they now match the file too.
+
+**Proof in CI:** `an_imported_module_routes_its_prompts_to_its_own_language_model`, `two_files_giving_a_language_model_one_name_is_a_compile_error` and `a_module_prompt_too_long_for_its_model_is_a_compile_error_in_the_module`.
+
 ### Native parallel arms, NP-2b: every native wait can let other arms run
 
 Every place native code waited on the async runtime now goes through `ffi_bridge::wait`:
