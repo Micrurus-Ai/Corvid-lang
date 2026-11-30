@@ -441,6 +441,8 @@ Building waits for an answer or one working day (from 2026-12-01).
 1. Agree. Use `table Chunk grounded:` and `table Chunk grounded in library:`. Keep one order when both modifiers appear. The shared parser should cover both forms and the existing ungrounded `table Shelf in library:`.
 2. Keep the existing `{ value, sources }` shape. A page can read the rank from `value.score` and a display label from `value.item.source` when the author declares that public field. Keep the table and row key as the provenance identity, even when two rows share a label. Following a citation must still check the reader's access to that row.
 
+**Built 2026-11-30** (backend and AI session, `4853c3a1`), as answered. `docs/reference/grammar.md` has `table_decl ::= 'table' IDENT 'grounded'? ('in' IDENT)? ':'`, with `grounded` contextual, so the shared parser can take both forms. Each source's `name` is the table then the key as public JSON, `Chunk["doc-1@0"]`, with `kind: "retrieval"`. A `grounded` table with no embedding column is `E0258`. No route follows a citation yet; when one does, it reads the row through the table's permission-checked read.
+
 ## 18. Model prices
 
 [Proposal](model-prices.md), 2026-11-30, backend and AI session. No new grammar productions: two new names in the existing `model_field` form, with its `$ NUMBER` value.
