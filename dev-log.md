@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### OpenAI's strict mode gets a schema it accepts
+
+Found after the object-root fix. OpenAI's strict structured outputs accept only a subset of JSON Schema, and Corvid's reply schemas go past it: an `Option` field is left out of `required`, a sum type or `Result` is `oneOf`, a constant is `const`, an `Int` carries `format: int64`, a decimal a `pattern`, a variant's payload `prefixItems`. Any of these made OpenAI refuse the request, so in practice only simple records worked. `llm::openai_strict` now rewrites the schema where the meaning survives: every field required, an optional one allowed to be `null`; `oneOf` as `anyOf` (Corvid's variants never overlap); `const` as a one-value `enum`; keywords Corvid checks when it decodes the answer left out; every object closed. Where a shape cannot be said in the subset (a tuple, a map, a sum type with a payload), the schema goes with `strict: false`, shown to the model without holding it. Corvid decodes every answer against the declared type either way, so what a program reads is guaranteed the same.
+
+**Not verified against the live API:** that would bill the owner's account; the subset follows OpenAI's documented rules. A live check belongs in the next run with a key.
+
+**Proof:** `openai_strict` tests, including the schemas Corvid's own builders write (a record with every common field kind and a `Result` held strictly, a sum type with a payload not).
+
 ### Typed prompts that answer a list, a number or a choice reach OpenAI and Anthropic
 
 Found while designing typed prompt streams. OpenAI's strict JSON schema and Anthropic's tool input both require an object at the top level, but Corvid sent a prompt's reply schema as it was, so a prompt answering `Int`, `List<T>`, an option or a sum type was refused by both providers; only records worked. The tests used mock providers, which accept any schema. These adapters, and the OpenAI-compatible one that shares OpenAI's request, now ask for `{"value": ...}` when the schema is not an object and take the answer back out before anything reads it, so traces, replay and decoding are unchanged. A record's schema is sent as it is. Gemini and Ollama accept any root and are unchanged; local models keep the raw schema, which their constraint holds directly.
