@@ -13,7 +13,10 @@ import tempfile
 import time
 from threading import Lock
 
-from run_roadmap import FIELDS
+from run_roadmap import FIELDS as ROADMAP_FIELDS
+
+FIELDS = {**ROADMAP_FIELDS, "status": {"type": "string",
+          "enum": [*ROADMAP_FIELDS["status"]["enum"], "awaiting_browser"]}}
 
 
 ROADMAP = Path("docs/frontend-roadmap.md")
@@ -108,7 +111,9 @@ browser, device, assistant, accessibility, performance, or human feedback result
 Group related changes and browser assertions into one pass when feasible.
 For Edge checks, add or reuse scripts/verify_<name>.py with --cli and --channel.
 If Playwright is denied, finish independent implementation and local checks before
-reporting the pending scripts together. The supervisor runs them on hosted Windows.
+reporting the pending scripts together. Return awaiting_browser only when running
+those scripts could unblock the task. If a backend interface or human decision
+is still required, return blocked or awaiting_feedback instead.
 First identify the remaining acceptance criteria. If the implementation already
 covers them and only an external check remains, do not add optional features.
 Use a matching host result for the checks it actually ran. If verification is
@@ -313,6 +318,9 @@ def run_task(tree, state, task, title, check, scope=FRONTEND_SCOPE):
         if remote_tip(tree, branch) != git(tree, "rev-parse", "HEAD"):
             raise RuntimeError("Task push verification failed.")
         pull = draft_pull_request(tree, branch, title, check)
+        # Persist a pause before dispatch so a restart cannot repeat the work.
+        if status == "awaiting_browser":
+            report["status"] = "blocked"
         write(note, report)
         print(f"{task} {status}: {report['summary']}", flush=True)
         if status == "complete":
@@ -321,10 +329,10 @@ def run_task(tree, state, task, title, check, scope=FRONTEND_SCOPE):
                     write(state / f"current-{task}.json", {"task": task, "status": "merged"})
                     return
             continue
-        if status == "blocked" and verify_blocked_browser(tree, state, task, report):
+        if status == "awaiting_browser" and verify_blocked_browser(tree, state, task, report):
             continue
         if status != "continue":
-            write(state / f"current-{task}.json", {"task": task, "status": status})
+            write(state / f"current-{task}.json", {"task": task, "status": report["status"]})
             return
 
 

@@ -1,4 +1,5 @@
 ﻿"""Run the v0.2.0 frontend release queue sequentially. Start with python scripts/run_frontend_launch.py."""
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -42,7 +43,18 @@ def checkout(root, state, branch):
     return tree
 
 
-def supervise(root, state):
+def pause_if_blocked(state, task):
+    report = frontend.load(state / (task + ".json"))
+    if report.get("status") not in ("blocked", "awaiting_feedback"):
+        return False
+    pause = {"task": task, "status": report["status"], "reason": report["summary"]}
+    frontend.write(state / f"current-{task}.json", pause)
+    frontend.write(state / "current.json", pause)
+    print(f"{task} {pause['status']}: {pause['reason']}", flush=True)
+    return True
+
+
+def supervise(root, state, retry_blocked=False):
     frontend.write(state / "schema.json", {"type": "object", "properties": frontend.FIELDS,
                    "required": list(frontend.FIELDS), "additionalProperties": False})
     delay = 30
@@ -55,6 +67,9 @@ def supervise(root, state):
                 branch = "frontend/" + task
                 if merged(root, branch):
                     continue
+                if not retry_blocked and pause_if_blocked(state, task):
+                    return
+                retry_blocked = False
                 tree = checkout(root, state, branch)
                 if frontend.git(tree, "status", "--porcelain"):
                     raise RuntimeError(f"Uncommitted work in {tree}. Preserved for recovery.")
@@ -64,6 +79,8 @@ def supervise(root, state):
                     frontend.FRONTEND_SCOPE + " Follow the v0.2.0 release queue. Reuse app-declared actions and"
                     " verified server state. Coordinate any shared interface in the roadmap. Do not publish a release.")
                 if not merged(root, branch):
+                    if pause_if_blocked(state, task):
+                        return
                     report = frontend.load(state / (task + ".json"))
                     frontend.write(state / "current.json", {"task": task, "status": report.get("status", "waiting"),
                                    "reason": report.get("summary"), "retry_seconds": delay})
@@ -83,9 +100,13 @@ def supervise(root, state):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--retry-blocked", action="store_true",
+                        help="Retry the next paused task once after its dependency is ready.")
+    args = parser.parse_args()
     root = Path(frontend.git(".", "rev-parse", "--show-toplevel"))
     common = Path(frontend.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     state = common / "corvid-frontend-launch"
     state.mkdir(exist_ok=True)
     with frontend.exclusive(state):
-        supervise(root, state)
+        supervise(root, state, args.retry_blocked)
