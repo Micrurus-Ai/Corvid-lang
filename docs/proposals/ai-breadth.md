@@ -70,6 +70,12 @@ agent briefing(call: Upload<Audio>) -> Bytes:
   - [x] B6a. Every provider's prompt-cache reads and writes are recorded: `TokenUsage` and the usage ledger hold them, and the trace's `llm.usage` event carries them (OpenAI's `cached_tokens`, Anthropic's cache reads and writes, Gemini's `cachedContentTokenCount`). OpenAI and Gemini 2.5 cache long prompts on their own, so this is what was already happening, now visible. 2026-11-30.
   - [x] B6b. `with provider_cache`: the prompt's fixed text, its `system:` messages or the template before its first placeholder, is marked for Anthropic's cache (`CachePoint`); a prompt with no fixed text, or routed to a local model, is `E0248`. OpenAI and Gemini cache on their own, so their requests are unchanged. 2026-11-30.
   - [ ] B6c. The cost estimate prices cached prompt tokens at the provider's cached rate; today they are priced as ordinary prompt tokens.
+    Design (2026-11-30): today a cache write is priced as an ordinary prompt token, but Anthropic charges more for one (1.25 times the input price for its five-minute cache), so a budget under-counts a cached prompt's first call. That is a safety gap for `@budget`, not only a better estimate.
+    - A model declares its cached prices beside its input price, in a `model` block and in `corvid.toml`: `cost_per_cache_read_token` and `cost_per_cache_write_token`.
+    - A call is priced as: cache reads at the read price, cache writes at the write price, the rest of its prompt at `cost_per_token_in`, and its answer at `cost_per_token_out`.
+    - A cache read with no declared read price is priced at `cost_per_token_in`. That can only over-count, because no provider charges more for a read than for an ordinary token.
+    - A cache write has no safe default, since a provider may charge more for one. So `with provider_cache` on a prompt routed to a declared model that names no `cost_per_cache_write_token` is a compile error naming the field. Writes happen only under `with provider_cache`, Anthropic's explicit cache point, so the static check covers every priced write. OpenAI and Gemini cache on their own and charge nothing to write.
+    - Static cost analysis under `@budget` prices a `with provider_cache` prompt's worst case at the write price, since its first call writes.
 - [ ] B7. `with batch` on prompts called from durable agents.
 - [ ] B8. Docs, tour, invention entry.
 
