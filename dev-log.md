@@ -1,5 +1,19 @@
 # Corvid dev log
 
+### A native arm's model spend is the arm's
+
+**Found while planning native budget enforcement.** A model call records its usage (`record_llm_usage`) while its future is polled. Inside a native `parallel:` block, the scheduler's wait polls the arms' calls, with the scheduler's own observation stacks in place. So:
+- each arm's spend read zero, and its `parallel.branch.finished` record said so;
+- the spend went straight to the code around the group;
+- an agent called inside an arm would never have seen its own spend.
+
+The NP-3a test missed it because it recorded usage after the wait returned, not during the poll.
+
+**The fix:** each arm's observation stacks are shared between the arm and the call it waits on (`PolledAsArm`). They are put in place for every poll of that call, as they are while the arm runs. A nested group's wait is itself its arm's call, so the stacks nest in order.
+
+**Proof:** `usage_recorded_while_an_arms_call_is_polled_is_that_arms` records usage inside each waited future, as `llm_dispatch` does:
+- each arm's spend is its own, `[0.25, 0.5]`, where the old scheduler gave `[0.0, 0.0]`;
+- the code around the group is charged $0.75 once.
 ### `text.chunks(size)`, for filling your own retrieval table (embeddings E4b)
 
 A program can now cut a document into pieces itself: `for piece in document.chunks(800):` gives each `TextChunk` with its `text`, `start` and `end` in characters. It then fills its own table with `text_small.embed(piece.text)` and searches it with `nearest`, which the retrieval reference shows as a whole program. Until now only `rag_ingest` could cut text, inside its own index.

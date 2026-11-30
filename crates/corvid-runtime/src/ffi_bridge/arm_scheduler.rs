@@ -33,7 +33,7 @@
 
 use super::outage::{swap_arm_slots, ArmSlots, HeldOutage};
 use super::state::swap_arm_runtime;
-use crate::observation_handles::{swap_arm_observations, ArmObservations, Spend};
+use crate::observation_handles::{exchange_arm_observations, ArmObservations, Spend};
 use crate::parallel_group::ArmGate;
 use crate::Runtime;
 use corosensei::stack::DefaultStack;
@@ -45,6 +45,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::task::{Context, Poll};
 use std::sync::Arc;
 
 /// The size of each arm's stack. It is reserved as virtual memory, with a
@@ -169,7 +170,6 @@ impl<R> ArmEnded<R> {
 /// What belongs to one arm while it runs, held here while it does not.
 struct ArmContext {
     slots: ArmSlots,
-    observations: ArmObservations,
     runtime: Option<Arc<Runtime>>,
     gate: Option<Arc<ArmGate>>,
 }
@@ -179,10 +179,41 @@ impl ArmContext {
     fn swap_in(self) -> Self {
         Self {
             slots: swap_arm_slots(self.slots),
-            observations: swap_arm_observations(self.observations),
             runtime: swap_arm_runtime(self.runtime),
             gate: CURRENT_GATE.with(|gate| std::mem::replace(&mut *gate.borrow_mut(), self.gate)),
         }
+    }
+}
+
+/// An arm's observation stacks, shared between the arm and the call it waits
+/// on. A model call records its usage while its future is polled, which
+/// happens in the scheduler's wait rather than on the arm, so the arm's
+/// stacks must be in place for each poll of its call as well as while the
+/// arm runs.
+type SharedObservations = Rc<RefCell<ArmObservations>>;
+
+/// Runs `f` with `observations` in place of the running code's own.
+fn with_observations<T>(observations: &SharedObservations, f: impl FnOnce() -> T) -> T {
+    let mut held = observations.borrow_mut();
+    exchange_arm_observations(&mut held);
+    let out = f();
+    exchange_arm_observations(&mut held);
+    out
+}
+
+/// An arm's pending call, polled with the arm's observation stacks in
+/// place, so the usage it records is the arm's.
+struct PolledAsArm {
+    observations: SharedObservations,
+    call: Waiting,
+}
+
+impl Future for PolledAsArm {
+    type Output = Answer;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Answer> {
+        let this = self.get_mut();
+        let observations = this.observations.clone();
+        with_observations(&observations, || this.call.as_mut().poll(cx))
     }
 }
 
@@ -192,6 +223,9 @@ struct Arm<R> {
     yielder: Rc<Cell<*const ArmYielder>>,
     /// The arm's own context while it is not running.
     context: Option<ArmContext>,
+    /// The arm's observation stacks, in place while it runs and while its
+    /// call is polled.
+    observations: SharedObservations,
 }
 
 impl<R: 'static> Arm<R> {
@@ -206,8 +240,8 @@ impl<R: 'static> Arm<R> {
             CURRENT.with(|current| current.set(arm_yielder as *const ArmYielder));
             run()
         });
-        let context = ArmContext { slots: ArmSlots::inherited(), observations: ArmObservations::fresh(), runtime, gate };
-        Self { coroutine, yielder, context: Some(context) }
+        let context = ArmContext { slots: ArmSlots::inherited(), runtime, gate };
+        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmObservations::fresh())) }
     }
 
     /// Runs the arm until it waits or ends, with its own yielder and context
@@ -215,7 +249,8 @@ impl<R: 'static> Arm<R> {
     fn resume(&mut self, input: Answer) -> CoroutineResult<Waiting, R> {
         let outer_yielder = CURRENT.with(|current| current.replace(self.yielder.get()));
         let outer = self.context.take().expect("a waiting arm holds its context").swap_in();
-        let step = self.coroutine.resume(input);
+        let observations = self.observations.clone();
+        let step = with_observations(&observations, || self.coroutine.resume(input));
         self.context = Some(outer.swap_in());
         CURRENT.with(|current| current.set(outer_yielder));
         step
@@ -258,13 +293,17 @@ pub fn run_arms<R: 'static>(
                     may_start: &mut bool| {
         let arm = arms[index].as_mut().expect("a resumed arm exists");
         match arm.resume(input) {
-            CoroutineResult::Yield(future) => waiting.push(Box::pin(async move { (index, future.await) })),
+            CoroutineResult::Yield(future) => {
+                let call = PolledAsArm { observations: arm.observations.clone(), call: future };
+                waiting.push(Box::pin(async move { (index, call.await) }))
+            }
             CoroutineResult::Return(value) => {
                 let mut done = arms[index].take().expect("an ended arm exists");
                 let context = done.context.as_mut().expect("an ended arm holds its context");
                 let cancelled = context.slots.cancelled();
                 let failure = context.slots.take_outage();
-                let result = ArmEnded { value, failure, spend: context.observations.spend(), cancelled };
+                let spend = done.observations.borrow().spend();
+                let result = ArmEnded { value, failure, spend, cancelled };
                 if !settle(index, &result) {
                     *may_start = false;
                 }

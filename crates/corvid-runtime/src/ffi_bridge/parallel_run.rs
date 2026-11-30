@@ -351,6 +351,45 @@ mod tests {
         );
     }
 
+    /// A model call records its usage while its future is polled, which
+    /// happens in the scheduler's wait, not on the arm. The arm's own
+    /// observations are in place for that poll, so each arm's spend is its
+    /// own and the code around the group is charged the sum once.
+    #[test]
+    fn usage_recorded_while_an_arms_call_is_polled_is_that_arms() {
+        let rt = tokio();
+        let handle = rt.handle().clone();
+        let runtime = Arc::new(Runtime::builder().build());
+        let calls_model = |handle: &tokio::runtime::Handle, ms: u64, cost: f64| {
+            let handle = handle.clone();
+            Box::new(move || {
+                wait(&handle, async move {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    // As `llm_dispatch` does, inside the call's future.
+                    record_llm_usage(
+                        TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 },
+                        cost,
+                    );
+                });
+                0i64
+            }) as Box<dyn FnOnce() -> i64>
+        };
+        let outer = begin_observation(None);
+        let run = run_group(
+            &handle,
+            &runtime,
+            GroupForm::Block,
+            None,
+            &[plan("a"), plan("b")],
+            vec![calls_model(&handle, 40, 0.25), calls_model(&handle, 10, 0.5)],
+            |_| ArmOutcome::Completed,
+        );
+        let charged = cost_usd_for_handle(outer.finish()).expect("the outer observation");
+        let spends: Vec<f64> = run.arms.iter().map(|arm| arm.as_ref().unwrap().spend.cost_usd).collect();
+        assert_eq!(spends, [0.25, 0.5], "each arm's spend is its own");
+        assert_eq!(charged, 0.75, "the code around the group is charged the sum, once");
+    }
+
     /// One at a time, the first arm fails: the second never starts, is
     /// recorded cancelled, and the group is failed, not cancelled.
     #[test]
