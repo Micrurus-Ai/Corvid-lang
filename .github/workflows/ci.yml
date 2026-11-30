@@ -341,6 +341,34 @@ jobs:
           CORVID_SWIFTC: swiftc
         run: cargo test -p corvid-abi --test compiled_sdk_round_trip swift
 
+      # The Kotlin SDK compiles and round-trips the public JSON mapping. The
+      # compiler and the kotlinx-serialization runtime jars are pinned by
+      # version, and each is checked against the checksum its publisher
+      # posts, so the job compiles with exactly what was verified.
+      - name: Kotlin SDK compiles and round-trips
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          kotlin=2.1.0
+          serialization=1.7.3
+          tools="$RUNNER_TEMP/kotlin-toolchain"
+          mkdir -p "$tools"
+          zip="$tools/kotlin-compiler-$kotlin.zip"
+          release="https://github.com/JetBrains/kotlin/releases/download/v$kotlin/kotlin-compiler-$kotlin.zip"
+          curl -fsSL -o "$zip" "$release"
+          echo "$(curl -fsSL "$release.sha256" | cut -d' ' -f1)  $zip" | sha256sum -c -
+          unzip -q "$zip" -d "$tools"
+          classpath=""
+          for artifact in kotlinx-serialization-core-jvm kotlinx-serialization-json-jvm; do
+            url="https://repo1.maven.org/maven2/org/jetbrains/kotlinx/$artifact/$serialization/$artifact-$serialization.jar"
+            jar="$tools/$artifact.jar"
+            curl -fsSL -o "$jar" "$url"
+            echo "$(curl -fsSL "$url.sha1")  $jar" | sha1sum -c -
+            classpath="${classpath:+$classpath:}$jar"
+          done
+          CORVID_KOTLINC="$tools/kotlinc/bin/kotlinc" CORVID_KOTLIN_CLASSPATH="$classpath" \
+            cargo test -p corvid-abi --test compiled_sdk_round_trip kotlin
+
   phase35-launch-gates:
     # Phase 35 is the launch-claim gate. These checks are named
     # explicitly so a green workflow proves the signed cdylib claim

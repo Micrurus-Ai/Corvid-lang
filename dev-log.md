@@ -1,5 +1,12 @@
 # Corvid dev log
 
+### CI compiles the Kotlin SDK
+
+The compiled-SDK round trip for Kotlin skipped on every job, because no runner set `CORVID_KOTLINC`. So nothing proved that the generated Kotlin compiles, and the Mac session could not ship the Kotlin tensor form.
+
+The platform-parity job's Ubuntu leg now fetches Kotlin 2.1.0 and the kotlinx-serialization 1.7.3 core and JSON jars, each checked against the checksum its publisher posts, and runs the test.
+
+**Verified here first,** with the same versions and checks: the generated Kotlin compiles and round-trips the public JSON mapping.
 ### `Ranked<T>`, a search result with its score (embeddings E2a)
 
 `Ranked<Note>` is one result of a search or a reranker: `r.item` and `r.score` (a `Float`). A program returns results from routes and actions, filters them (`r.score >= 0.8`) and hands them to a prompt to answer from. Its public JSON is `{"item": ..., "score": 0.93}`, and every tier reads that shape from one definition, `Type::ranked_fields`: the checker's field types, the runtime record (reserved id `RANKED_TYPE_ID`), the encoder, the contract's type names, the OpenAPI schema, the TypeScript client (`{ item: Note; score: number }`), and the Python (`Ranked[Note]`), Swift and Kotlin (`CorvidRanked<Note>`) SDKs.
