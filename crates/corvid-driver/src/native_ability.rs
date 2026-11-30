@@ -28,6 +28,16 @@ pub enum NotNativeReason {
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
+    /// A `parallel:` block, which runs on the interpreter until native
+    /// parallel arms are built, with native fan-out (FO-4).
+    ParallelBlock,
+    /// A destructuring statement (`Decision { refund, amount } = d`).
+    Destructure,
+    /// A struct built with named fields (`Decision { refund: true, amount }`);
+    /// positional construction compiles natively.
+    NamedStructLiteral,
+    /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
+    PageResponse,
     PythonImport {
         module: String,
     },
@@ -176,6 +186,22 @@ impl std::fmt::Display for NotNativeReason {
             Self::FanOut => write!(
                 f,
                 "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
+            ),
+            Self::ParallelBlock => write!(
+                f,
+                "program uses a `parallel:` block - parallel blocks run on the interpreter until native parallel arms land with native fan-out (B46 FO-4)"
+            ),
+            Self::Destructure => write!(
+                f,
+                "program destructures a value (`Decision {{ refund, amount }} = d`) - destructuring runs on the interpreter only"
+            ),
+            Self::NamedStructLiteral => write!(
+                f,
+                "program builds a struct with named fields (`Decision {{ refund: true, amount }}`) - named struct literals run on the interpreter only; positional construction (`Decision(true, amount)`) compiles natively"
+            ),
+            Self::PageResponse => write!(
+                f,
+                "program builds a `Page(items, next_cursor)` response - pages run on the interpreter, as `corvid serve` serves them"
             ),
             Self::AtomicBlock => write!(
                 f,
@@ -401,9 +427,9 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             scan_block(body, current_return_ty, context)
         }
         // Destructuring is interpreter-only in 45n.
-        IrStmt::Destructure { .. } => Err(NotNativeReason::PlaceAssignmentNotNative),
+        IrStmt::Destructure { .. } => Err(NotNativeReason::Destructure),
         // Parallel blocks are interpreter-only in 46e.
-        IrStmt::Parallel { .. } => Err(NotNativeReason::PlaceAssignmentNotNative),
+        IrStmt::Parallel { .. } => Err(NotNativeReason::ParallelBlock),
         // `while` (45k) lowers natively like `for` — walk cond + body.
         // Native tables arrive with B09 P6; an atomic block groups table writes.
         IrStmt::Atomic { .. } => Err(NotNativeReason::AtomicBlock),
@@ -447,7 +473,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::MapLiteral { keys, values } if corvid_codegen_cl::native_string_map(&expr.ty) => {
             keys.iter().chain(values).try_for_each(|item| scan_expr(item, current_return_ty, context))
         }
-        IrExprKind::MapLiteral { .. } => Err(NotNativeReason::PlaceAssignmentNotNative),
+        IrExprKind::MapLiteral { .. } => Err(NotNativeReason::UnsupportedMap),
         IrExprKind::Match { scrutinee, arms }
             if (is_native_option_type(&scrutinee.ty) || is_native_result_type(&scrutinee.ty) || matches!(scrutinee.ty, Type::Struct(_) | Type::ImportedStruct(_)))
                 && corvid_codegen_cl::result_match::supports_match(&scrutinee.ty, arms) =>
@@ -468,9 +494,9 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::Lambda { .. } => Err(NotNativeReason::CallbackNotNative),
         IrExprKind::ParallelFor { .. } => Err(NotNativeReason::FanOut),
         // Named struct literals are interpreter-only in 45n.
-        IrExprKind::StructLiteral { .. } => Err(NotNativeReason::PlaceAssignmentNotNative),
+        IrExprKind::StructLiteral { .. } => Err(NotNativeReason::NamedStructLiteral),
         // `Page<Item>` responses are interpreter-only in 52c-2.
-        IrExprKind::PageNew { .. } => Err(NotNativeReason::PlaceAssignmentNotNative),
+        IrExprKind::PageNew { .. } => Err(NotNativeReason::PageResponse),
         IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast,
@@ -780,6 +806,32 @@ agent main() -> Int:
 "#).expect("valid program using a tool and list sorting");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
+    }
+
+    /// Each form native code does not run yet is named for what it is. These
+    /// all once said "place assignment", which sent the reader looking for an
+    /// `x.field = v` that was not there.
+    #[test]
+    fn each_interpreter_only_form_is_refused_by_its_own_name() {
+        let reason = |src: &str| native_ability(&crate::compile_to_ir(src).expect("valid program")).unwrap_err();
+        let pair = "type Pair:\n    left: Int\n    right: Int\n\n";
+        assert_eq!(
+            reason(
+                "agent one() -> Int:\n    return 1\n\nagent main() -> Int:\n    parallel:\n        a = one()\n        b = one()\n    return a + b\n"
+            ),
+            NotNativeReason::ParallelBlock
+        );
+        assert_eq!(
+            reason(&format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n")),
+            NotNativeReason::Destructure
+        );
+        assert_eq!(
+            reason(&format!("{pair}agent main() -> Int:\n    p = Pair {{ left: 1, right: 2 }}\n    return p.left\n")),
+            NotNativeReason::NamedStructLiteral
+        );
+        for reason in [NotNativeReason::ParallelBlock, NotNativeReason::Destructure, NotNativeReason::NamedStructLiteral] {
+            assert!(!reason.to_string().contains("place assignment"), "{reason}");
+        }
     }
 
     #[test]
