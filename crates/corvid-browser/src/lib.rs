@@ -278,25 +278,14 @@ pub fn check_project(files: &HashMap<String, String>, entry: &str) -> CheckResul
 /// characters, not bytes; this aligns editor squiggles with what the
 /// user sees rather than what the parser sees.
 fn browser_span_of(source: &str, span: Span) -> BrowserSpan {
-    let (start_line, start_col) = line_col_of(source, span.start);
-    let (end_line, end_col) = line_col_of(source, span.end);
+    let (start_line, start_col) = corvid_ast::line_column(source, span.start);
+    let (end_line, end_col) = corvid_ast::line_column(source, span.end);
     BrowserSpan {
-        start_line,
-        start_col,
-        end_line,
-        end_col,
+        start_line: u32::try_from(start_line).unwrap_or(u32::MAX),
+        start_col: u32::try_from(start_col).unwrap_or(u32::MAX),
+        end_line: u32::try_from(end_line).unwrap_or(u32::MAX),
+        end_col: u32::try_from(end_col).unwrap_or(u32::MAX),
     }
-}
-
-fn line_col_of(source: &str, offset: usize) -> (u32, u32) {
-    let clamped = offset.min(source.len());
-    let prefix = &source[..clamped];
-    let line = prefix.chars().filter(|&c| c == '\n').count() as u32 + 1;
-    let col = match prefix.rfind('\n') {
-        Some(nl) => source[nl + 1..clamped].chars().count() as u32 + 1,
-        None => prefix.chars().count() as u32 + 1,
-    };
-    (line, col)
 }
 
 fn imports_in(file: &corvid_ast::File) -> Vec<Span> {

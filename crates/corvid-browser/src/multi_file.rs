@@ -24,14 +24,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use corvid_ast::{File, ImportSource, Span};
+use corvid_ast::{File, ImportSource};
 use corvid_resolve::{
     collect_public_exports, resolve, ImportedUseTarget, ModuleResolution, Resolved,
     ResolvedModule,
 };
 use corvid_syntax::{lex, parse_file};
 
-use crate::{BrowserSpan, Diagnostic, Severity};
+use crate::{browser_span_of, BrowserSpan, Diagnostic, Severity};
 
 /// One loaded module — its source path, parsed AST, and per-file
 /// resolver output. Built before assembly into [`ModuleResolution`].
@@ -165,7 +165,7 @@ fn load_dfs(
                     guarantee_id: None,
                     severity: Severity::Error,
                     message: e.kind.to_string(),
-                    span: span_at(source, e.span),
+                    span: browser_span_of(source, e.span),
                     help: None,
                     path: Some(path_key.clone()),
                 });
@@ -181,7 +181,7 @@ fn load_dfs(
             guarantee_id: None,
             severity: Severity::Error,
             message: e.kind.to_string(),
-            span: span_at(source, e.span),
+            span: browser_span_of(source, e.span),
             help: None,
             path: Some(path_key.clone()),
         });
@@ -204,7 +204,7 @@ fn load_dfs(
                     message: "Model imports are not supported in the playground. \
                               Install Corvid locally to run a model file."
                         .to_string(),
-                    span: span_at(source, imp.span),
+                    span: browser_span_of(source, imp.span),
                     help: None,
                     path: Some(path_key.clone()),
                 });
@@ -217,7 +217,7 @@ fn load_dfs(
                     message: "Python imports are not supported in the playground. \
                               Install Corvid locally to use the Python FFI."
                         .to_string(),
-                    span: span_at(source, imp.span),
+                    span: browser_span_of(source, imp.span),
                     help: None,
                     path: Some(path_key.clone()),
                 });
@@ -231,7 +231,7 @@ fn load_dfs(
                               are not supported in the playground. Copy the \
                               imported file's contents into a tab instead."
                         .to_string(),
-                    span: span_at(source, imp.span),
+                    span: browser_span_of(source, imp.span),
                     help: None,
                     path: Some(path_key.clone()),
                 });
@@ -245,7 +245,7 @@ fn load_dfs(
                               not supported in the playground. Install Corvid \
                               locally to use the package manager."
                         .to_string(),
-                    span: span_at(source, imp.span),
+                    span: browser_span_of(source, imp.span),
                     help: None,
                     path: Some(path_key.clone()),
                 });
@@ -265,7 +265,7 @@ fn load_dfs(
                     "import cycle: `{target_key}` is part of an in-progress \
                      import chain. Refactor to break the cycle."
                 ),
-                span: span_at(source, imp.span),
+                span: browser_span_of(source, imp.span),
                 help: None,
                 path: Some(path_key.clone()),
             });
@@ -281,7 +281,7 @@ fn load_dfs(
                         "module not found: `{target_key}`. Add a tab for this \
                          file in the playground, or remove the import."
                     ),
-                    span: span_at(source, imp.span),
+                    span: browser_span_of(source, imp.span),
                     help: None,
                     path: Some(path_key.clone()),
                 });
@@ -298,7 +298,7 @@ fn load_dfs(
             guarantee_id: None,
             severity: Severity::Error,
             message: e.kind.to_string(),
-            span: span_at(source, e.span),
+            span: browser_span_of(source, e.span),
             help: None,
             path: Some(path_key.clone()),
         });
@@ -407,17 +407,6 @@ pub(crate) fn build_resolution(
     }
 }
 
-fn span_at(source: &str, span: Span) -> BrowserSpan {
-    let (start_line, start_col) = line_col_of(source, span.start);
-    let (end_line, end_col) = line_col_of(source, span.end);
-    BrowserSpan {
-        start_line,
-        start_col,
-        end_line,
-        end_col,
-    }
-}
-
 /// Normalize a path string into canonical `forward/slash` form
 /// with `.` segments dropped and `..` segments resolved. Used as
 /// the canonical key for the in-memory file map so that
@@ -459,15 +448,4 @@ fn resolve_import_key(importing_path: &Path, module: &str) -> String {
         combined.push_str(".cor");
     }
     normalize_web_path(&combined)
-}
-
-fn line_col_of(source: &str, offset: usize) -> (u32, u32) {
-    let clamped = offset.min(source.len());
-    let prefix = &source[..clamped];
-    let line = prefix.chars().filter(|&c| c == '\n').count() as u32 + 1;
-    let col = match prefix.rfind('\n') {
-        Some(nl) => source[nl + 1..clamped].chars().count() as u32 + 1,
-        None => prefix.chars().count() as u32 + 1,
-    };
-    (line, col)
 }
