@@ -193,7 +193,8 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
 13. **AI breadth.** Every kind of model on one declaration: hosted transcription (the same `Stream<Segment>` as local Whisper), speech, images, reranking, hybrid search, provider caching and batch requests, each typed, costed and replayable. [Proposal](proposals/ai-breadth.md), review-brief item 14.
     - [x] B1. Hosted `transcribe` (OpenAI), the same `Stream<Segment>` as local Whisper. Done 2026-11-30.
       - [ ] Widen hosted transcription: segments as they are heard (OpenAI's streamed transcription, once it reports segment times), more providers (Deepgram, AssemblyAI, Gemini), and native builds. Today one OpenAI answer arrives whole, and native code refuses the call by name. Filed 2026-11-30 by B1.
-    - [ ] B2. `speak(text) -> Bytes` (OpenAI).
+    - [x] B2. `speak(text) -> Bytes` (OpenAI), the format and voice declared. Done 2026-11-30.
+      - [ ] B2b. Serve speech to a page as audio with its media type, not as base64 text inside JSON, so an ordinary `<audio>` element plays it (frontend's answer to review item 14). Today a route returning the `Bytes` sends base64. Stronger: a typed media result the contract describes with its media type. Needs a proposal and frontend review. Filed 2026-11-30 by B2.
     - [ ] B3. `draw(prompt) -> Bytes` (OpenAI).
     - [ ] B4. `rerank(query, documents)` (Cohere, and a local cross-encoder).
     - [ ] B5. Hybrid search on embedding columns (after E2, E3).

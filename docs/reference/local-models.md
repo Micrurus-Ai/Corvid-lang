@@ -194,6 +194,31 @@ agent notes_from(note: VoiceNote) -> List<String>:
 
 Narrowed for now: OpenAI is the one provider, the whole transcript arrives at once rather than segment by segment, and native builds refuse a hosted transcription by name.
 
+### Speaking with a hosted model
+
+```corvid
+effect speech_call:
+    cost: $0.015
+
+model narrator:
+    provider: openai
+    name: "gpt-4o-mini-tts"
+    speaks: mp3
+    voice: "alloy"
+    effects: speech_call
+
+agent read_aloud(text: String) -> Bytes:
+    return narrator.speak(text)
+```
+
+- **`speaks:` names the format** the model gives, `mp3`, `wav` or `flac`, as `embeds:` names a dimension. Each is a format an `Upload<Audio>` accepts, so speech a program makes can be sent back in, to a transcription model too. Any other name is refused.
+- **The voice is declared.** A model that `speaks:` must say `voice:`; the provider never picks one.
+- **The answer is held to the format.** The audio is checked before the program sees it: a provider answering WAV for `speaks: mp3`, or something that is not audio, fails the call by name.
+- **Same as every model call.** The trace has a `model_call` named `narrator.speak` with the text and the model's identity (its provider, id, voice and format hashed, since each changes what is heard), then the audio with its media type and SHA-256. A replay gives back the recorded audio without calling the provider. `@budget` charges each call the model's effects. A model has only the methods it declares.
+- **A transcript's words may be spoken.** `narrator.speak(segment.text)` needs no `trusted(...)`, because reading words aloud is not acting on them.
+
+Narrowed for now: OpenAI is the one provider; native builds refuse `speak` by name; and a route returns the audio as `Bytes`, which a page receives as base64 text, not yet as an audio file it can play directly.
+
 ## Choosing a faster backend
 
 Every model runs on a pure-Rust backend unless `corvid.toml` names another for it, by the name the program imports it as:

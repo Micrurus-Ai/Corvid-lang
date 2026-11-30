@@ -21,6 +21,12 @@ pub struct ModelDeclaration {
     /// `transcribes: true`: it turns audio into a transcript (AI breadth B1).
     #[serde(default)]
     pub transcribes: bool,
+    /// `speaks:` and `voice:`: it turns text into speech in that format and
+    /// voice (AI breadth B2).
+    #[serde(default)]
+    pub speaks: Option<String>,
+    #[serde(default)]
+    pub voice: Option<String>,
     /// What a million tokens cost on it, in dollars.
     pub price: Option<DeclaredPrice>,
 }
@@ -68,6 +74,8 @@ impl ModelDeclaration {
             model_id: model.provider_model.clone(),
             embeds: model.embeds,
             transcribes: model.transcribes,
+            speaks: model.speaks.clone(),
+            voice: model.voice.clone(),
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
@@ -113,6 +121,8 @@ mod tests {
             model_id: Some("gpt-4o-mini".into()),
             embeds: None,
             transcribes: false,
+            speaks: None,
+            voice: None,
             price: Some(DeclaredPrice {
                 input_per_million: 0.15,
                 output_per_million: 0.6,

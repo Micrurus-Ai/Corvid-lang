@@ -132,7 +132,7 @@ fn visit_expr(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut Type)) {
                 | IrCallKind::Model { .. }
                 | IrCallKind::Tokenizer { .. }
                 | IrCallKind::Transcribe { .. }
-                | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. }
+                | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. } | IrCallKind::Speak { .. }
                 | IrCallKind::Unknown => {}
             }
             visit_exprs(args, visit);

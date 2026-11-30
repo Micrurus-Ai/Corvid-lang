@@ -2292,6 +2292,14 @@ impl<'ir> Interpreter<'ir> {
             }
             IrCallKind::Transcribe { name, declared_in } => self.call_transcribe(name, declared_in.as_deref(), &arg_values, span).await,
             IrCallKind::TranscribeHosted { model } => self.call_transcribe_hosted(model, &arg_values, span).await,
+            IrCallKind::Speak { model } => {
+                let text = match arg_values.as_slice() {
+                    [Value::String(text)] => text.to_string(),
+                    _ => return Err(InterpError::new(InterpErrorKind::DispatchFailed(format!("`{model}.speak` takes one text")), span)),
+                };
+                let audio = self.runtime.speak(model, &text).await.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+                Ok(ExprFlow::Value(Value::Bytes(corvid_crypto::Bytes::new(&audio))))
+            }
             IrCallKind::Embed { model } => {
                 let text = match arg_values.as_slice() {
                     [Value::String(text)] => text.to_string(),

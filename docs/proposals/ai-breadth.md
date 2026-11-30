@@ -68,7 +68,13 @@ agent briefing(call: Upload<Audio>) -> Bytes:
   - The recording's format is read from its bytes and checked against the contract's `Upload<Audio>` list, `default_mime_for_format("Audio")`, called rather than copied. The provider is sent the matching file name.
   - A failed call is recorded too (`"end": "error"`), so a replay fails the same way.
   - Narrowed: OpenAI only; the whole answer arrives at once, because the endpoint with segment times does not stream; native builds refuse it by name. Filed to widen.
-- [ ] B2. `speak(text) -> Bytes` (OpenAI), the audio format declared on the model.
+- [x] B2. `speak(text) -> Bytes` (OpenAI), the audio format declared on the model. Done 2026-11-30 (B2a).
+  - `speaks: mp3 | wav | flac` names the capability and its format in one field, as `embeds: N` does; the formats are one list (`corvid_ast::SPEECH_FORMATS`) the checker and runtime read, each a format the contract's `Upload<Audio>` accepts, held so by a test.
+  - `voice:` is required: the provider never picks one (no hidden defaults).
+  - The audio is checked against the declared format before the program sees it.
+  - The trace records the text and the audio, since a replay must give the same audio back; the identity hashes the voice and format with the model, since each changes what is heard.
+  - A transcript's words may be spoken without `trusted`: speaking is not acting.
+  - [ ] B2b. Serve audio to a page as audio, not base64 text: a route that returns speech answers with the declared media type, so a page plays it in an ordinary `<audio>` element (frontend's answer to review item 14). It changes what the contract and clients describe, so it needs a proposal and frontend review.
 - [ ] B3. `draw(prompt) -> Bytes` (OpenAI), the image format and size declared on the model.
 - [ ] B4. `rerank(query, documents)` (Cohere and a local cross-encoder through `import model`).
 - [ ] B5. Hybrid search on embedding columns (after E2 and E3).

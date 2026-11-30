@@ -1,5 +1,6 @@
 # Corvid — learnings
 
+Turn text into speech by declaring a model that `speaks: mp3` (or `wav`, `flac`) with a `voice:`: `narrator.speak(text)` returns the audio as `Bytes`, checked to be in that format, traced and replayed like any model call.
 See what was done in your name. `GET /__activity` lists your own action calls, newest first, and `GET /__activity/<id>` reads one. Each entry says who asked (you, or an assistant under a named grant), your confirmation, any reviewer's approval, and what happened when it ran, each separately. So "you confirmed it, and it failed because the card changed" reads as exactly that. The history survives a restart of `corvid serve`.
 
 Transcribe with a hosted model by declaring it: `model scribe:` with `provider: openai`, `name: "whisper-1"`, `transcribes: true` and `effects:`. Then `scribe.transcribe(audio)` gives the same `Stream<Segment>` a local Whisper folder does, so switching between them changes only the declaration.

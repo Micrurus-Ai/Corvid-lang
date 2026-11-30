@@ -1019,6 +1019,18 @@ impl<'a> Checker<'a> {
                 // `temperature: 20` fails compile, not dispatch.
                 Decl::Model(m) => {
                     self.check_model_provider(m);
+                    // A model that speaks says in whose voice: the provider
+                    // is never left to pick one.
+                    if m.fields.iter().any(|f| f.name.name == "speaks") && !m.fields.iter().any(|f| f.name.name == "voice") {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::ModelFieldInvalid {
+                                model: m.name.name.clone(),
+                                field: "voice".into(),
+                                message: "a model that `speaks:` names its voice, such as `voice: \"alloy\"`; the provider never picks one".into(),
+                            },
+                            m.span,
+                        ));
+                    }
                     self.check_model_prices(m);
                     for f in &m.fields {
                         // `transcribes:` says whether the model turns audio
@@ -1033,6 +1045,26 @@ impl<'a> Checker<'a> {
                                 },
                                 f.span,
                             ));
+                            continue;
+                        }
+                        // `speaks:` names the audio format the model gives
+                        // (AI breadth B2), one an `Upload<Audio>` accepts.
+                        if f.name.name == "speaks" {
+                            let named = match &f.value {
+                                corvid_ast::DimensionValue::Name(format) => corvid_ast::speech_format(format).is_some(),
+                                _ => false,
+                            };
+                            if !named {
+                                let formats: Vec<&str> = corvid_ast::SPEECH_FORMATS.iter().map(|format| format.name).collect();
+                                self.errors.push(TypeError::new(
+                                    TypeErrorKind::ModelFieldInvalid {
+                                        model: m.name.name.clone(),
+                                        field: f.name.name.clone(),
+                                        message: format!("it names the audio format the model gives: {}", formats.join(", ")),
+                                    },
+                                    f.span,
+                                ));
+                            }
                             continue;
                         }
                         let corvid_ast::DimensionValue::Number(n) = &f.value else {

@@ -488,6 +488,8 @@ impl<'a> Lowerer<'a> {
                         provider: name_of("provider"),
                         provider_model: name_of("name"),
                         embeds: get("embeds").map(|n| n as u32),
+                        speaks: name_of("speaks"),
+                        voice: name_of("voice"),
                         transcribes: m.fields.iter().any(|f| f.name.name == "transcribes" && matches!(f.value, corvid_ast::DimensionValue::Bool(true))),
                         price,
                         span: m.span,
@@ -2117,6 +2119,14 @@ impl<'a> Lowerer<'a> {
             return Some(IrExprKind::Call {
                 kind: IrCallKind::TranscribeHosted { model: name.name.clone() },
                 callee_name: format!("{}.transcribe", name.name),
+                args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+            });
+        }
+        // The checker allowed `speak` only on a model that `speaks:`.
+        if field.name == "speak" {
+            return Some(IrExprKind::Call {
+                kind: IrCallKind::Speak { model: name.name.clone() },
+                callee_name: format!("{}.speak", name.name),
                 args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
             });
         }

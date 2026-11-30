@@ -1,5 +1,20 @@
 # Corvid dev log
 
+### Speech from text, the format and voice declared (B2a)
+
+A declared model that `speaks: mp3` (or `wav`, `flac`) and names its `voice:` has `speak(text)`, which returns the provider's speech as `Bytes`. Frontend agreed the design in review item 14.
+
+Decisions:
+- **One field for the capability and its shape.** `speaks: mp3` reads as `embeds: 1536` does. The formats are one list in `corvid-ast`, read by the checker and the runtime, each one an `Upload<Audio>` accepts (a test holds that), so speech can be sent back in to a transcription model.
+- **The voice is declared, never picked.** Omitting `voice:` is an error.
+- **The answer is held to the format** before the program sees it, read from the bytes with the recogniser transcription uses.
+- **The audio is in the trace.** A replay must give the same audio back, so it is recorded with its media type and SHA-256; the identity hashes the voice and format with the model.
+- **Speaking a transcript needs no `trusted`.** Reading words aloud is not acting on them.
+
+Split off as B2b: a route returns the audio as `Bytes`, which a page receives as base64 text. Serving it with its media type, for an `<audio>` element, changes what the contract describes, so it needs its own proposal and frontend review.
+
+**Proof:** `crates/corvid-driver/tests/speech_synthesis.rs` against a mock OpenAI server: the audio comes back in the declared format; the request names the model, voice and format; the trace holds the text and the audio's media type and hash; a replay gives back the same audio without the provider; a WAV or non-audio answer is refused by name; format, voice, methods and effects are checked; `@budget` charges `$0.015`; a transcript's words can be spoken.
+
 ### CI keeps up: superseded runs wait no longer, and the nightly is daily
 
 On 2026-11-30 results on `main` fell hours behind. Every push started about seven workflows in full, and three sessions pushed about fifteen times, against free runners that take about twenty jobs at once, five on macOS. Measured per push: `release` about 205 runner-minutes (it built and published a nightly on every push, two of its six builds on macOS), `ci` about 109, the rest about 31.

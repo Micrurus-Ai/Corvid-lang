@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
         // What the model declares it does decides its methods (AI breadth
         // B1), so a wrong call says what the method needs and what the
         // model does have.
-        let capabilities: Vec<&str> = [(has("embeds"), "`embed(text)`"), (transcribes, "`transcribe(audio)`")]
+        let capabilities: Vec<&str> = [(has("embeds"), "`embed(text)`"), (transcribes, "`transcribe(audio)`"), (has("speaks"), "`speak(text)`")]
             .into_iter()
             .filter_map(|(declared, method)| declared.then_some(method))
             .collect();
@@ -43,7 +43,8 @@ impl<'a> Checker<'a> {
             "transcribe" if !transcribes => {
                 Some(format!("it is not a transcription model: `transcribe(audio)` needs `transcribes: true`; {what_it_has}"))
             }
-            "embed" | "transcribe" => None,
+            "speak" if !has("speaks") => Some(format!("it is not a speech model: `speak(text)` needs `speaks:` and a format; {what_it_has}")),
+            "embed" | "transcribe" | "speak" => None,
             other => Some(format!("a model has no `{other}`; {what_it_has}")),
         };
         if let Some(reason) = refusal {
@@ -62,6 +63,9 @@ impl<'a> Checker<'a> {
         }
         if field.name == "transcribe" {
             return Some(self.check_transcribe(&model.name, field, &arg_types, span));
+        }
+        if field.name == "speak" {
+            return Some(self.check_speak(&model.name, &arg_types, span));
         }
         let embedding = self.embedding_type(model);
         let [(given, arg_span)] = arg_types.as_slice() else {
@@ -82,5 +86,26 @@ impl<'a> Checker<'a> {
             ));
         }
         Some(embedding)
+    }
+}
+
+impl<'a> Checker<'a> {
+    /// `narrator.speak(text)` (AI breadth B2): one text, and the speech
+    /// comes back as `Bytes` in the model's declared format.
+    fn check_speak(&mut self, model: &str, arg_types: &[(Type, Span)], span: Span) -> Type {
+        let [(given, arg_span)] = arg_types else {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ArityMismatch { callee: format!("{model}.speak"), expected: 1, got: arg_types.len() },
+                span,
+            ));
+            return Type::Bytes;
+        };
+        if !given.untainted().is_assignable_to(&Type::String) && !matches!(given, Type::Unknown) {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::TypeMismatch { expected: "String".into(), got: self.type_name(given), context: format!("the text `{model}.speak` says") },
+                *arg_span,
+            ));
+        }
+        Type::Bytes
     }
 }

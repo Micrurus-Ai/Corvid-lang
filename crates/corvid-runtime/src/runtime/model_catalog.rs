@@ -39,6 +39,9 @@ impl Runtime {
             if declaration.transcribes {
                 self.register_transcription_model(&declaration.name, provider, model_id);
             }
+            if let (Some(format), Some(voice)) = (&declaration.speaks, &declaration.voice) {
+                self.register_speech_model(&declaration.name, provider, model_id, format, voice);
+            }
         }
         if let Some(price) = declaration.price {
             self.declared_prices.write().unwrap().insert(declaration.name.clone(), price);
