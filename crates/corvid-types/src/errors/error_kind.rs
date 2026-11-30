@@ -210,6 +210,10 @@ pub enum TypeErrorKind {
     /// with no JSON form to decode, such as `RegexMatch` or `TextChunk`.
     PromptResultUnreadable { prompt: String, result: String, reason: String },
 
+    /// `searched approximately` where no approximate index can serve it:
+    /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
+    ApproximateSearchUnavailable { table: String, column: String, reason: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -829,6 +833,7 @@ impl TypeErrorKind {
             Self::EmbeddingColumn { .. } => "E0253",
             Self::CacheWritePriceMissing { .. } => "E0254",
             Self::PromptResultUnreadable { .. } => "E0255",
+            Self::ApproximateSearchUnavailable { .. } => "E0257",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1087,6 +1092,9 @@ impl TypeErrorKind {
             }
             Self::EmbeddingModelInvalid { got, reason } => {
                 format!("`Embedding<{got}>` needs an embedding model: {reason}")
+            }
+            Self::ApproximateSearchUnavailable { table, column, reason } => {
+                format!("column `{column}` of table `{table}` cannot be searched approximately: {reason}")
             }
             Self::PromptResultUnreadable { prompt, result, reason } => {
                 format!("the prompt `{prompt}` returns `{result}`, which a model's answer cannot be read into: {reason}")
@@ -1708,6 +1716,9 @@ impl TypeErrorKind {
             ),
             Self::EmbeddingModelInvalid { .. } => Some(
                 "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
+            ),
+            Self::ApproximateSearchUnavailable { .. } => Some(
+                "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
             ),
             Self::PromptResultUnreadable { .. } => Some(
                 "return a record you declare with the fields the model should give, and build the value from it".into(),

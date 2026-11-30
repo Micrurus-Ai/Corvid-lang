@@ -1,5 +1,18 @@
 # Corvid dev log
 
+### `searched approximately` (embeddings E3b-3, completing E3)
+
+`meaning: Embedding<text_small> searched approximately` is the shared grammar frontend approved in review item 13: `table_field` gains an optional `'searched' 'approximately'` before `renamed from`, and both words are contextual. On PostgreSQL `corvid migrate plan` builds `Table_near_meaning`, `USING hnsw (meaning vector_cosine_ops)`, the distance `nearest` ranks by, so PostgreSQL searches through it. Like Corvid's other managed indexes it is dropped when the words go, by its `Table_near_` prefix. With `E3b-1` and `E3b-2`, this completes E3.
+
+**Decided:**
+- **Refused where no index can serve it.** It is `E0257` on SQLite, which has no approximate index, rather than an exact search where the source asked for an approximate one. It is `E0257` too on a column that is not an embedding.
+- **Not `E0253`.** That error's wording is about storing an embedding, which is not what fails here.
+
+**Proof:**
+- `an_approximate_column_gets_an_hnsw_index_on_postgres` against a real PostgreSQL with pgvector: the index exists with `hnsw` and `vector_cosine_ops`, and `nearest` finds the closest row through it.
+- `approximate_search_needs_an_embedding_column_on_postgres` covers both refusals and the accepted case.
+- `grammar_drift.rs` parses the new suffix next to `renamed from`.
+
 ### Model prices, MP-2: a budget only holds calls it can price
 
 A `@budget` stops a run at its limit, which only means something if every call under it has a cost. Now one that cannot does not run:

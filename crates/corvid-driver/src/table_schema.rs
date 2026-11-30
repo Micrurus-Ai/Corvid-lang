@@ -120,6 +120,9 @@ pub fn table_schemas(source: &str, source_path: &Path) -> Result<Vec<TableSchema
     if !problems.is_empty() {
         return Err(problems);
     }
+    // Each table's `searched approximately` columns (embeddings E3b-3).
+    let approximate: Vec<(String, Vec<String>)> =
+        placed.iter().map(|(table, _)| (table.name().name.clone(), table.approximate.iter().map(|c| c.name.clone()).collect())).collect();
     let mut schemas: Vec<TableSchema> = placed
         .into_iter()
         .filter_map(|(table, database)| {
@@ -150,6 +153,15 @@ pub fn table_schemas(source: &str, source_path: &Path) -> Result<Vec<TableSchema
         match derive_indexes(&schema.name, &schema.keys, &schema.unique, &columns, &own) {
             Ok(indexes) => schema.indexes = indexes,
             Err(message) => problems.push(Diagnostic { origin: None, span: corvid_ast::Span::new(0, 0), message, hint: None, code: "E0651" }),
+        }
+        let declared = approximate.iter().find(|(table, _)| *table == schema.name).map(|(_, columns)| columns.clone()).unwrap_or_default();
+        for column in declared {
+            match corvid_runtime::tables::approximate_index(&schema.name, &column) {
+                Ok(index) => schema.indexes.push(index),
+                // The approximate index's name would not fit Postgres's
+                // identifiers (embeddings E3b-3).
+                Err(message) => problems.push(Diagnostic { origin: None, span: corvid_ast::Span::new(0, 0), message, hint: None, code: "E0652" }),
+            }
         }
     }
     if problems.is_empty() { Ok(schemas) } else { Err(problems) }

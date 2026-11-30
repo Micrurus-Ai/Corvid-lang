@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+For a large embedding table on PostgreSQL, write `meaning: Embedding<text_small> searched approximately`: `corvid migrate plan` adds pgvector's HNSW index and searches get fast. It can return slightly different rows than an exact search, so it is never the default; on SQLite it is a compile error.
+
 A `@budget` now only holds calls it can price. A budgeted agent that can call a model from a provider that bills per token, with no price, does not compile (`E0256`). A budgeted call to such a model chosen at run time, through `CORVID_MODEL`, is refused before it is sent. Give the model `input_cost_per_million` and `output_cost_per_million`, `$0` for a free one. Ollama models need no price.
 On PostgreSQL an embedding column is now pgvector's `vector`: run `corvid migrate plan`, which adds `CREATE EXTENSION IF NOT EXISTS vector`. The column remembers which model its vectors came from, and a program using it with another model is refused before it searches.
 

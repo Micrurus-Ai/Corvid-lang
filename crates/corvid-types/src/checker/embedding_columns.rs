@@ -23,7 +23,42 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `searched approximately` (embeddings E3b-3): only on an embedding
+    /// column, and only where an approximate index can be built, which is
+    /// PostgreSQL with pgvector. On SQLite it is refused rather than searched
+    /// exactly, because the source asked for something else.
+    fn check_approximate_columns(&mut self, table: &TableDecl) {
+        let engine = crate::table_ops::table_database(self.file, &table.record.name.name)
+            .and_then(|database| database.engine.as_ref().map(|engine| engine.name.clone()));
+        for column in &table.approximate {
+            let Some(field) = table.declared_fields().iter().find(|field| field.name.name == column.name) else { continue };
+            let Some(resolved) = self.type_refs.get(&field.ty.span()).cloned() else { continue };
+            let embedding = match resolved.untainted() {
+                Type::Embedding(_) => true,
+                Type::Option(inner) => matches!(inner.untainted(), Type::Embedding(_)),
+                _ => false,
+            };
+            let reason = if !embedding {
+                Some(format!("`searched approximately` is for an embedding column, and `{}` holds `{}`", column.name, self.type_name(&resolved)))
+            } else if engine.as_deref() != Some("postgres") {
+                Some(
+                    "`searched approximately` needs an approximate index, which PostgreSQL with pgvector builds and SQLite does not; on SQLite remove it, and the column is searched exactly"
+                        .to_string(),
+                )
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::ApproximateSearchUnavailable { table: table.record.name.name.clone(), column: column.name.clone(), reason },
+                    column.span,
+                ));
+            }
+        }
+    }
+
     fn check_table_embeddings(&mut self, table: &TableDecl) {
+        self.check_approximate_columns(table);
         for field in table.declared_fields() {
             let Some(resolved) = self.type_refs.get(&field.ty.span()).cloned() else { continue };
             let own_column = match resolved.untainted() {
