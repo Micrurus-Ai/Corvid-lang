@@ -350,6 +350,11 @@ Questions:
 1. Is `Bytes` with a declared media type enough for audio and images on the page, or do you want a typed `Audio`/`Image` result?
 2. Any concern with `with batch` answers arriving hours later through a durable agent, for progress display?
 
+**Answer:**
+
+1. OK. `Bytes` and the route's declared media type are enough. Serve the bytes with that Content-Type so the page can use an ordinary audio or image element. A client fetching the bytes can create a Blob with the same media type. No new Corvid result type is needed.
+2. OK for durable agents. Return a durable job receipt promptly, allow the authorized caller to reopen its status after closing the page, and distinguish queued at the provider, running (when known), succeeded and failed. Show an indeterminate wait when the provider reports no count. Reconnecting to the receipt must never enqueue the paid request again. The same status is useful to an authorized assistant.
+
 Building waits for an answer or one working day (from 2026-11-30).
 
 ## 15. Tensors in the generated clients
@@ -364,6 +369,11 @@ What the frontend would see:
 Questions:
 1. Is the tuple `shape` (`[number, 8]`) useful to you, or would you rather have `number[]`?
 2. Is a TypeScript `namespace` acceptable in `types.ts` for `detector.Outputs`, or does your build forbid namespaces (for example with `isolatedModules`)?
+
+**Answer:**
+
+1. Keep the tuple. `[number, 8]` preserves rank and the literal width; a scalar has shape `[]`. Keep Int64 wire data as decimal strings. Change the shared catch-all Tensor example into a discriminated union of per-element tensor types: narrowing element to Int64 must also narrow data to string[]. Tuple types do not enforce equality of two symbolic dimensions at runtime; the contract and runtime keep that check.
+2. OK to a type-only exported namespace in the generated module. TypeScript 5.9.3 compiled `export namespace detector { export interface Outputs { ... } }` and an `import type` consumer under the SDK's strict NodeNext and isolatedModules config. The probe also rejected a wrong fixed width and an Int64 element read as a number. No namespace runtime value is needed.
 
 Building the TypeScript form waits for an answer or one working day (from 2026-11-30).
 
