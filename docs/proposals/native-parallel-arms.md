@@ -1,6 +1,6 @@
 # Native parallel arms: `parallel:` and `parallel for` in compiled code
 
-**Status:** proposed 2026-11-29. This is dynamic fan-out's FO-4, widened: a native fan-out needs native parallel arms, and a `parallel:` block needs the same thing, so both are built on one runner. No grammar changes, so frontend review is not needed.
+**Status:** proposed 2026-11-29; NP-1 built 2026-11-29. This is dynamic fan-out's FO-4, widened: a native fan-out needs native parallel arms, and a `parallel:` block needs the same thing, so both are built on one runner. No grammar changes, so frontend review is not needed.
 
 ## The problem
 
@@ -65,7 +65,7 @@ The VM keeps its futures, and native code uses coroutines. Each calls the same r
 
 ## Slices
 
-- [ ] NP-1. The shared arm-group recorder in `corvid-runtime`. The VM's `run_arms` drives it, with no change in behaviour, proven by the existing parallel and fan-out tests.
+- [x] NP-1. Built 2026-11-29: `corvid_runtime::parallel_group`. `ArmGate::before_dispatch` is the check at every tool call. `ArmGroup` schedules, settles, records and finishes. The VM's `run_arms` drives both, its four per-arm fields replaced by one `arm_gate`, with no change in behaviour, proven by the existing parallel, fan-out and replay tests.
 - [ ] NP-2. The coroutine scheduler and the yielding bridge helper in `corvid-runtime`. All the bridge's `block_on` sites move to the one helper. It is tested from Rust, with arms that wait on tools finishing in reverse order, a limit, a failure and cancellation.
 - [ ] NP-3. Native `parallel:` blocks: each arm lowered as a closure, `corvid_parallel_run`, outcomes and bindings. Parity tests against the interpreter, plus record and replay through `replay_native`.
 - [ ] NP-4. Native `parallel for`: the body as a closure over the item, the limit and its 1-to-256 check, the before-start budget check, and input-ordered results. Parity, record and replay. `NotNativeReason::FanOut` is removed.

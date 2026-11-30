@@ -22,8 +22,7 @@ use std::collections::HashSet;
 /// recorded cancellation replays to its exact boundary while a shielded
 /// arm reaches its recorded terminal (52d-3). Emitted on every
 /// `parallel.outcomes` event and rendered in `core-semantics.md`.
-pub const GUARANTEE_ID_PARALLEL_CANCELLATION_REVERSIBILITY: &str =
-    "parallel.cancellation_reversibility";
+pub use corvid_runtime::parallel_group::GUARANTEE_ID_PARALLEL_CANCELLATION_REVERSIBILITY;
 
 /// The composed effect profile of one `parallel` arm (or a whole
 /// block): the summed worst-case cost of the tools/prompts it can reach

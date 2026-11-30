@@ -1,5 +1,33 @@
 # Corvid dev log
 
+### Nested groups: cancellation reaches down, crossing reaches up
+
+Found while building NP-1. An arm can call an agent that runs a `parallel:` block or fan-out of its own. Neither rule crossed that boundary:
+- When the outer arm was cancelled, the nested arms kept running. In the test, 4000 tool calls ran after the sibling had already failed.
+- When a nested arm made a non-reversible call, the outer arm was not marked as past one. It could be cancelled at its next call, with the step half-done around it.
+
+**The fix:**
+- A nested group's gates know the arm they run inside. An arm now stops when any enclosing arm's group was cancelled, unless that arm is past a non-reversible step.
+- A non-reversible call marks every enclosing arm.
+- Each arm still counts only its own calls, so the recorded counts replay as before.
+- A nested group whose arms were cancelled with no failure is itself cancelled. Its caller stops, and never binds a partial block or a short fan-out list.
+
+**Proof:** two VM tests, each of which fails without the fix:
+- `cancelling_an_arm_stops_the_group_nested_inside_it`, which also replays;
+- `a_non_reversible_step_in_a_nested_group_shields_the_enclosing_arm`.
+
+There are three unit tests on the gate.
+
+**Also fixed:** FO-3 had edited `docs/reference/core-semantics.md` by hand. That file is generated from the guarantee registry, so the drift test failed on `main`. The Mac session regenerated it in b2c37eea, which dropped the sentence. The per-arm record sentence and the nested rule are now in the `parallel.cancellation_reversibility` registry row, with the doc regenerated from it. My gate now runs `corvid-guarantees` on every push.
+
+### Native parallel arms, NP-1: one set of rules for every tier
+
+The rules for arms that run at once lived inside the interpreter. Those are the check at each tool call, when a failure cancels the rest, and the records. Native code needs the same rules, and a second copy would drift. They are now `corvid_runtime::parallel_group`:
+- `ArmGate::before_dispatch` checks in order: replay stops a recorded-cancelled arm at its recorded call; live, a cancelled arm stops unless it is past a non-reversible step. It counts the call and marks a non-reversible one.
+- `ArmGroup` writes `parallel.scheduled`, each branch's start and end, and `parallel.outcomes`. It also turns cancellation on at the first real failure.
+
+The interpreter's four per-arm fields became one `arm_gate`. Nothing changed in behaviour. The proof is the existing parallel, fan-out and replay tests, plus the gate's own unit tests.
+
 ### A native build names the form it cannot compile; native parallel arms designed
 
 `corvid run` and `corvid build` explained five different forms as "program uses place assignment (`x.field = v` ...)":
