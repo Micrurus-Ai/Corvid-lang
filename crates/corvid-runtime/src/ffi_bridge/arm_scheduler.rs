@@ -1,0 +1,314 @@
+//! Arms of compiled code that run at once, as coroutines on the native
+//! thread (native parallel arms NP-2; see
+//! `docs/proposals/native-parallel-arms.md`).
+//!
+//! The native heap is single-threaded, and what a `parallel:` block or a
+//! fan-out needs is overlapped waiting, not parallel computation. So each
+//! arm runs on a stack of its own, on the one native thread, and every
+//! wait goes through [`wait`]:
+//!
+//! - outside an arm, [`wait`] blocks on the future, as native code always
+//!   has;
+//! - on an arm, it hands the future to the scheduler and suspends the arm.
+//!   The scheduler resumes some other arm, and when every running arm is
+//!   waiting, it waits for the first of their futures to finish and resumes
+//!   that arm with the answer.
+//!
+//! Computation never overlaps, so the heap is never touched by two arms at
+//! once. The collector finds its roots by trial deletion, not by walking
+//! stacks, so a suspended arm's values are held like any other.
+//!
+//! Groups nest: an arm can run a group of its own. That group's scheduler
+//! waits through [`wait`] too, so while its arms all wait, it suspends the
+//! arm it runs on, and the arms outside keep going.
+//!
+//! What compiled code reads through the thread's own slots and belongs to
+//! one arm, its `try ... timeout` deadlines and the outage it is unwinding,
+//! is swapped in while the arm runs ([`super::outage::ArmSlots`]).
+//!
+//! The rules (which failure is the group's, cancellation, the records) are
+//! `crate::parallel_group`'s; this is only the scheduling.
+
+use super::outage::{swap_arm_slots, ArmSlots};
+use corosensei::stack::DefaultStack;
+use corosensei::{Coroutine, CoroutineResult, Yielder};
+use futures::stream::{FuturesUnordered, StreamExt};
+use std::any::Any;
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+
+/// The size of each arm's stack. It is reserved as virtual memory, with a
+/// guard page below it, so an arm that recurses too deep stops the program
+/// loudly instead of writing into another arm's stack. Eight megabytes is
+/// the main thread's own stack on Linux.
+pub const ARM_STACK_BYTES: usize = 8 * 1024 * 1024;
+
+/// The answer to the wait an arm suspended on, type-erased for the trip
+/// through the scheduler. The first resume of an arm carries `()`.
+type Answer = Box<dyn Any>;
+/// What an arm waits on.
+type Waiting = Pin<Box<dyn Future<Output = Answer>>>;
+type ArmYielder = Yielder<Answer, Waiting>;
+
+thread_local! {
+    /// The yielder of the arm running now on this thread; null when the
+    /// code running is not an arm.
+    static CURRENT: Cell<*const ArmYielder> = const { Cell::new(std::ptr::null()) };
+}
+
+/// Waits for `future`: on an arm, by suspending the arm until the scheduler
+/// has the answer, and anywhere else by blocking on `handle`. Every wait in
+/// native code goes through here, so that an arm that waits always lets the
+/// others run.
+pub fn wait<T: 'static>(handle: &tokio::runtime::Handle, future: impl Future<Output = T> + 'static) -> T {
+    let current = CURRENT.with(Cell::get);
+    if current.is_null() {
+        return handle.block_on(future);
+    }
+    // SAFETY: `CURRENT` holds the yielder of the arm running now, set by
+    // `resume` for exactly as long as that arm runs; the arm is running,
+    // because this code is running on its stack.
+    let yielder = unsafe { &*current };
+    let answer = yielder.suspend(Box::pin(async move { Box::new(future.await) as Answer }));
+    *answer
+        .downcast::<T>()
+        .unwrap_or_else(|_| unreachable!("an arm is resumed with the answer to the future it suspended on"))
+}
+
+/// How one arm ended: its value, and the outage it was unwinding, if any.
+pub struct ArmEnded<R> {
+    pub value: R,
+    /// The message of the outage the arm returned unwinding, which its
+    /// group reports as that arm's failure.
+    pub outage: Option<String>,
+}
+
+struct Arm<R> {
+    coroutine: Coroutine<Answer, Waiting, R, DefaultStack>,
+    /// The arm's yielder, written by the arm when it first runs.
+    yielder: Rc<Cell<*const ArmYielder>>,
+    /// The arm's own slots while it is not running.
+    slots: Option<ArmSlots>,
+}
+
+impl<R: 'static> Arm<R> {
+    fn new(body: Box<dyn FnOnce() -> R>) -> Self {
+        let stack = DefaultStack::new(ARM_STACK_BYTES)
+            .unwrap_or_else(|e| panic!("corvid: could not reserve a {ARM_STACK_BYTES}-byte stack for a parallel arm: {e}"));
+        let yielder = Rc::new(Cell::new(std::ptr::null()));
+        let own = yielder.clone();
+        let coroutine = Coroutine::with_stack(stack, move |arm_yielder: &ArmYielder, _start: Answer| {
+            own.set(arm_yielder as *const ArmYielder);
+            CURRENT.with(|current| current.set(arm_yielder as *const ArmYielder));
+            body()
+        });
+        Self { coroutine, yielder, slots: Some(ArmSlots::inherited()) }
+    }
+
+    /// Runs the arm until it waits or ends, with its own yielder and slots
+    /// in place, and puts the caller's back after.
+    fn resume(&mut self, input: Answer) -> CoroutineResult<Waiting, R> {
+        let outer_yielder = CURRENT.with(|current| current.replace(self.yielder.get()));
+        let outer_slots = swap_arm_slots(self.slots.take().expect("a waiting arm holds its slots"));
+        let step = self.coroutine.resume(input);
+        self.slots = Some(swap_arm_slots(outer_slots));
+        CURRENT.with(|current| current.set(outer_yielder));
+        step
+    }
+}
+
+/// Runs `bodies` as arms, at most `limit` at a time, and returns how each
+/// ended, in arm order: `None` for an arm that never started. After each
+/// arm ends, `settle` is told its index and how it ended, and answers
+/// whether further arms may start; once it says no, none does.
+pub fn run_arms<R: 'static>(
+    handle: &tokio::runtime::Handle,
+    bodies: Vec<Box<dyn FnOnce() -> R>>,
+    limit: usize,
+    mut settle: impl FnMut(usize, &ArmEnded<R>) -> bool,
+) -> Vec<Option<ArmEnded<R>>> {
+    // Arms run inside the runtime's context, so a timer or connection an arm
+    // builds before it waits on it finds the runtime, as it would on a
+    // runtime thread. Only the outermost group enters it: a nested group's
+    // guard would live on its arm's stack across suspensions, and tokio's
+    // guards must be dropped in the order they were taken.
+    let _in_runtime = tokio::runtime::Handle::try_current().is_err().then(|| handle.enter());
+    let limit = limit.max(1);
+    let mut ended: Vec<Option<ArmEnded<R>>> = bodies.iter().map(|_| None).collect();
+    let mut arms: Vec<Option<Arm<R>>> = bodies.iter().map(|_| None).collect();
+    let mut not_started: VecDeque<(usize, Box<dyn FnOnce() -> R>)> = bodies.into_iter().enumerate().collect();
+    let mut waiting: FuturesUnordered<Pin<Box<dyn Future<Output = (usize, Answer)>>>> = FuturesUnordered::new();
+    let mut may_start = true;
+
+    // Resumes arm `index` with `input`, and files what it did: a wait joins
+    // `waiting`; an end is recorded, settled and its arm dropped.
+    let mut step = |index: usize,
+                    input: Answer,
+                    arms: &mut Vec<Option<Arm<R>>>,
+                    waiting: &mut FuturesUnordered<Pin<Box<dyn Future<Output = (usize, Answer)>>>>,
+                    ended: &mut Vec<Option<ArmEnded<R>>>,
+                    may_start: &mut bool| {
+        let arm = arms[index].as_mut().expect("a resumed arm exists");
+        match arm.resume(input) {
+            CoroutineResult::Yield(future) => waiting.push(Box::pin(async move { (index, future.await) })),
+            CoroutineResult::Return(value) => {
+                let done = arms[index].take().expect("an ended arm exists");
+                let outage = done.slots.as_ref().and_then(ArmSlots::outage).map(str::to_string);
+                let result = ArmEnded { value, outage };
+                if !settle(index, &result) {
+                    *may_start = false;
+                }
+                ended[index] = Some(result);
+            }
+        }
+    };
+
+    loop {
+        while may_start && waiting.len() < limit {
+            let Some((index, body)) = not_started.pop_front() else { break };
+            arms[index] = Some(Arm::new(body));
+            step(index, Box::new(()), &mut arms, &mut waiting, &mut ended, &mut may_start);
+        }
+        if waiting.is_empty() {
+            break;
+        }
+        // Every running arm is waiting: wait for the first to be answered.
+        // This goes through `wait` too, so a group nested in an arm lets
+        // the arms outside run meanwhile.
+        let (set, next) = wait(handle, async move {
+            let next = waiting.next().await;
+            (waiting, next)
+        });
+        waiting = set;
+        let (index, answer) = next.expect("a waiting arm's future is in the set");
+        step(index, answer, &mut arms, &mut waiting, &mut ended, &mut may_start);
+    }
+    ended
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    }
+
+    /// An arm body that waits `ms` milliseconds `times` times, as a model
+    /// or tool call would, and returns `value`.
+    fn waits(handle: &tokio::runtime::Handle, ms: u64, times: usize, value: i64) -> Box<dyn FnOnce() -> i64> {
+        let handle = handle.clone();
+        Box::new(move || {
+            for _ in 0..times {
+                wait(&handle, tokio::time::sleep(Duration::from_millis(ms)));
+            }
+            value
+        })
+    }
+
+    fn values(ended: Vec<Option<ArmEnded<i64>>>) -> Vec<Option<i64>> {
+        ended.into_iter().map(|arm| arm.map(|arm| arm.value)).collect()
+    }
+
+    #[test]
+    fn arms_wait_at_once_and_end_in_arm_order() {
+        let rt = runtime();
+        let handle = rt.handle().clone();
+        // Smaller values wait longer, so the arms finish in reverse.
+        let bodies = (1..=4).map(|n| waits(&handle, 200 - n as u64 * 40, 1, n)).collect();
+        let started = Instant::now();
+        let ended = run_arms(&handle, bodies, 4, |_, _| true);
+        let took = started.elapsed();
+        assert_eq!(values(ended), [Some(1), Some(2), Some(3), Some(4)]);
+        // One after another would take 160 + 120 + 80 + 40 = 400 ms.
+        assert!(took < Duration::from_millis(300), "the waits did not overlap: {took:?}");
+    }
+
+    #[test]
+    fn no_more_than_the_limit_wait_at_once() {
+        let rt = runtime();
+        let handle = rt.handle().clone();
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let bodies = (0..6i64)
+            .map(|n| {
+                let (handle, running, most) = (handle.clone(), running.clone(), most.clone());
+                Box::new(move || {
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    wait(&handle, tokio::time::sleep(Duration::from_millis(20)));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    n
+                }) as Box<dyn FnOnce() -> i64>
+            })
+            .collect();
+        let ended = run_arms(&handle, bodies, 2, |_, _| true);
+        assert_eq!(values(ended), (0..6i64).map(Some).collect::<Vec<_>>());
+        assert_eq!(most.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn once_settle_says_stop_no_further_arm_starts() {
+        let rt = runtime();
+        let handle = rt.handle().clone();
+        let bodies = (0..4).map(|n| waits(&handle, 5, 1, n)).collect();
+        let ended = run_arms(&handle, bodies, 1, |index, _| index != 1);
+        assert_eq!(values(ended), [Some(0), Some(1), None, None]);
+    }
+
+    #[test]
+    fn a_group_nested_in_an_arm_lets_the_arms_outside_run() {
+        let rt = runtime();
+        let handle = rt.handle().clone();
+        let nested = |handle: &tokio::runtime::Handle| {
+            let handle = handle.clone();
+            Box::new(move || {
+                let inner = (0..2).map(|n| waits(&handle, 100, 1, n)).collect();
+                values(run_arms(&handle, inner, 2, |_, _| true)).into_iter().flatten().sum::<i64>()
+            }) as Box<dyn FnOnce() -> i64>
+        };
+        let started = Instant::now();
+        let ended = run_arms(&handle, vec![nested(&handle), nested(&handle), waits(&handle, 100, 1, 7)], 3, |_, _| true);
+        let took = started.elapsed();
+        assert_eq!(values(ended), [Some(1), Some(1), Some(7)]);
+        // Every one of the five waits overlaps: about 100 ms, not 300.
+        assert!(took < Duration::from_millis(250), "a nested group blocked the arms outside: {took:?}");
+    }
+
+    #[test]
+    fn each_arm_has_its_own_deadlines_and_outage() {
+        let rt = runtime();
+        let handle = rt.handle().clone();
+        let _serial = super::super::outage::tests_serial();
+        super::super::outage::corvid_outage_catching();
+        let fails: Box<dyn FnOnce() -> i64> = {
+            let handle = handle.clone();
+            Box::new(move || {
+                super::super::outage::corvid_deadline_begin(1_000);
+                wait(&handle, tokio::time::sleep(Duration::from_millis(10)));
+                super::super::outage::fail("corvid: the lookup failed".to_string(), true);
+                0
+            })
+        };
+        let checks: Box<dyn FnOnce() -> i64> = {
+            let handle = handle.clone();
+            Box::new(move || {
+                wait(&handle, tokio::time::sleep(Duration::from_millis(30)));
+                // The other arm's deadline and outage are not this arm's.
+                super::super::outage::corvid_deadline_depth() * 10 + super::super::outage::corvid_outage_pending()
+            })
+        };
+        let ended = run_arms(&handle, vec![fails, checks], 2, |_, _| true);
+        let ended: Vec<_> = ended.into_iter().map(Option::unwrap).collect();
+        assert_eq!(ended[0].outage.as_deref(), Some("corvid: the lookup failed"));
+        assert_eq!((ended[1].value, ended[1].outage.as_deref()), (0, None));
+        assert_eq!(super::super::outage::corvid_outage_pending(), 0, "an arm's outage stays with the arm");
+        assert_eq!(super::super::outage::corvid_deadline_depth(), 0, "an arm's deadline stays with the arm");
+    }
+}

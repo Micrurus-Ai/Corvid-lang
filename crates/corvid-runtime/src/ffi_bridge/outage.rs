@@ -59,6 +59,39 @@ fn fail_held(message: String, outage: bool, deadline: Option<usize>) {
     std::process::exit(1);
 }
 
+/// What compiled code reads through the thread's slots that belongs to one
+/// arm of a group running at once (native parallel arms): its deadlines and
+/// the outage it is unwinding. Arms take turns on the one native thread, so
+/// the scheduler swaps an arm's slots in when it resumes the arm and out
+/// when the arm suspends or ends. Without that, an outage unwinding out of
+/// one arm would be seen by the next arm to check after a call.
+pub(crate) struct ArmSlots {
+    deadlines: Vec<Deadline>,
+    held: Option<Held>,
+}
+
+impl ArmSlots {
+    /// The slots a new arm starts with: the deadlines of the code that
+    /// starts it, since a `try ... timeout` around the group bounds each
+    /// arm, and no outage.
+    pub(crate) fn inherited() -> Self {
+        Self { deadlines: DEADLINES.with(|stack| stack.borrow().clone()), held: None }
+    }
+
+    /// The message of the outage the arm ended with, if it ended unwinding
+    /// one.
+    pub(crate) fn outage(&self) -> Option<&str> {
+        self.held.as_ref().map(|held| held.message.as_str())
+    }
+}
+
+/// Puts `slots` in place of the running code's own, and returns those.
+pub(crate) fn swap_arm_slots(slots: ArmSlots) -> ArmSlots {
+    let deadlines = DEADLINES.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), slots.deadlines));
+    let held = std::mem::replace(&mut *pending(), slots.held);
+    ArmSlots { deadlines, held }
+}
+
 /// Called once by the generated entry point of a program that has a
 /// `try` able to catch an outage.
 #[no_mangle]
@@ -101,7 +134,10 @@ pub extern "C" fn corvid_outage_stop_if_pending() {
 
 /// The deadlines of the `try ... timeout` attempts native code is inside,
 /// innermost last, with the milliseconds each was given (TE-3e). Native
-/// code runs on one thread, so the stack is that thread's.
+/// code runs on one thread, so the stack is that thread's; each arm of a
+/// group running at once has its own, swapped in while it runs
+/// ([`ArmSlots`]).
+#[derive(Clone)]
 struct Deadline {
     at: std::time::Instant,
     milliseconds: u64,
@@ -171,15 +207,21 @@ pub(crate) fn within_deadline<T>(
     }
 }
 
+/// Tests that use the process-wide holding switch and slot take turns
+/// through this, here and in the arm scheduler's tests; a `fail` with
+/// holding off would exit the test process.
+#[cfg(test)]
+pub(crate) fn tests_serial() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The tests share the process-wide holding switch and slot, so they
-    /// take turns; a `fail` with holding off would exit the test process.
     fn serial() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: Mutex<()> = Mutex::new(());
-        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        super::tests_serial()
     }
 
     #[test]

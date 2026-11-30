@@ -88,6 +88,14 @@ corvid-runtime-core = { workspace = true }
 libloading = "0.8"
 slotmap = "1"
 
+# Native parallel arms (NP-2): each arm of compiled code runs on a stack
+# of its own on the native thread, yielding at the call it waits on.
+# corosensei has no Windows-on-Arm or WebAssembly backend; native code is
+# refused by name on both, so nothing there needs it. The same condition
+# gates `ffi_bridge::arm_scheduler`.
+[target.'cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))'.dependencies]
+corosensei = "0.3"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 

@@ -1,5 +1,27 @@
 # Corvid dev log
 
+### Native parallel arms, NP-2a: arms of compiled code as coroutines
+
+`ffi_bridge::arm_scheduler` runs the arms of compiled code on stacks of their own, on the one native thread.
+- `wait(handle, future)` is the one way native code waits. On an arm, it suspends the arm and hands the future to the scheduler. Anywhere else, it blocks as before.
+- `run_arms` starts at most a limit of arms. When all of them are waiting, it waits for the first answer and resumes that arm. It stops starting arms once its caller says a failure came.
+- A nested group waits through `wait` too, so its arm suspends and the arms outside keep running.
+
+**Found:** two per-thread slots of compiled code would have been shared between arms, the `try ... timeout` deadlines and the pending outage. The pending outage is one process-wide slot. An outage unwinding out of one arm would have made the next arm to check after a call unwind on it. Each arm now owns both slots, swapped in while it runs, and an arm's outage is reported with its value.
+
+**Found:** corosensei has no Windows-on-Arm backend; it hits `compile_error!` there. Native code is already refused by name on that target, so the dependency and the scheduler are left out of it and of WebAssembly. The gap is added to the Windows-on-Arm roadmap item.
+
+**Proof:** the scheduler's tests:
+- four arms whose waits overlap (under 300 ms against 400 ms in sequence) end in arm order;
+- never more than the limit wait at once;
+- no arm starts after a stop;
+- a nested group overlaps with the arms outside it;
+- each arm's deadline and outage stay its own.
+
+The outage tests and these share one lock.
+
+**Dependency:** `corosensei` 0.3 (MIT or Apache-2.0). Cargo.lock is committed with it.
+
 ### Nested groups: cancellation reaches down, crossing reaches up
 
 Found while building NP-1. An arm can call an agent that runs a `parallel:` block or fan-out of its own. Neither rule crossed that boundary:
