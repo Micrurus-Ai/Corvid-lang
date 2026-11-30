@@ -281,6 +281,8 @@ dimension_value   ::= 'true' | 'false'
                     | '$' NUMBER          # cost
                     | NUMBER              # confidence (0..1) or count
                     | IDENT               # named symbol like 'fast', 'grounded'
+                    | STRING_LITERAL      # a name with dashes or dots, such as
+                                          # a provider's model id
 ```
 
 ## Model declarations

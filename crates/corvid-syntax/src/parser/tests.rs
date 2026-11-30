@@ -1870,6 +1870,17 @@ agent good(x: String) -> String:
         }
     }
 
+    /// A provider's model id has dashes and dots, so a model field takes it
+    /// quoted, read as the name it spells (embeddings E1).
+    #[test]
+    fn a_model_field_takes_a_quoted_name() {
+        let file = parse_file_src("model text_small:\n    provider: openai\n    name: \"text-embedding-3-small\"\n    embeds: 1536\n");
+        let Decl::Model(m) = &file.decls[0] else { panic!("expected Model") };
+        assert!(matches!(m.fields[1].value, corvid_ast::DimensionValue::Name(ref s) if s == "text-embedding-3-small"));
+        assert!(matches!(m.fields[0].value, corvid_ast::DimensionValue::Name(ref s) if s == "openai"));
+        assert!(matches!(m.fields[2].value, corvid_ast::DimensionValue::Number(n) if n == 1536.0));
+    }
+
     #[test]
     fn parses_model_with_mixed_value_types() {
         let file = parse_file_src(
