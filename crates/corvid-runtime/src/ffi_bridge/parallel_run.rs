@@ -151,7 +151,7 @@ mod tests {
             let handle = handle.clone();
             Box::new(move || {
                 wait(&handle, async move { tokio::time::sleep(Duration::from_millis(ms)).await });
-                record_llm_usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }, cost);
+                record_llm_usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 }, cost);
                 super::super::state::current_arm_runtime()
                     .expect("an arm runs with its own runtime")
                     .emit_host_event("step", serde_json::json!({ "arm": arm }));
