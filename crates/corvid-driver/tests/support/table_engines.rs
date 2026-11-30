@@ -3,7 +3,10 @@
 //! SQLite always runs, in a temporary file. Postgres runs when
 //! `CORVID_TEST_POSTGRES_URL` names a test database; each test gets its
 //! own schema there, so tests never see each other's rows, and the
-//! schema is dropped at the end. Without the variable the Postgres half
+//! schema is dropped at the end. A test's search path is its own schema
+//! and `corvid_extensions`, where pgvector is kept, and never `public`:
+//! a table another test or tool leaves in `public` cannot stand in for a
+//! table this test has not created. Without the variable the Postgres half
 //! prints `skipping:` and the test still checks SQLite.
 //!
 //! Tables are created from the program's own declarations through the
@@ -16,6 +19,32 @@ use corvid_runtime::tables::{create_table_sql_on, TableEngine};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// The schema pgvector is kept in on the test database.
+const EXTENSIONS: &str = "corvid_extensions";
+
+/// Keep pgvector in its own schema, installed or moved there once, under
+/// a transaction's advisory lock because many test processes start at
+/// once; the lock goes with the transaction, even when it fails. Installed
+/// from a test's own schema instead, it would go when that schema is
+/// dropped; left in `public`, every test would search `public` too.
+async fn keep_extensions_apart(client: &tokio_postgres::Client) {
+    client
+        .batch_execute(&format!(
+            "BEGIN; SELECT pg_advisory_xact_lock(7303); \
+             CREATE SCHEMA IF NOT EXISTS {EXTENSIONS}; \
+             DO $$ BEGIN \
+               IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN \
+                 CREATE EXTENSION vector SCHEMA {EXTENSIONS}; \
+               ELSIF (SELECT extnamespace::regnamespace::text FROM pg_extension WHERE extname = 'vector') <> '{EXTENSIONS}' THEN \
+                 ALTER EXTENSION vector SET SCHEMA {EXTENSIONS}; \
+               END IF; \
+             END $$; \
+             COMMIT;"
+        ))
+        .await
+        .expect("keep pgvector in its own schema on the test database");
+}
 
 pub enum TestDatabase {
     Sqlite { _dir: tempfile::TempDir, path: std::path::PathBuf },
@@ -44,17 +73,20 @@ impl TestDatabase {
             .await
             .unwrap_or_else(|e| panic!("CORVID_TEST_POSTGRES_URL does not connect: {e}"));
         tokio::spawn(connection);
-        let schema = format!("corvid_test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
+        keep_extensions_apart(&client).await;
+        // The process, a counter and the clock: unique across runs, even
+        // when a killed run left its schema behind under a reused process id.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let schema = format!("corvid_test_{}_{}_{nanos}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
         // The program reaches the schema through `search_path`, so the
-        // tables this connection creates must land there too. `public`
-        // follows it, where extensions such as pgvector live.
+        // tables this connection creates must land there too.
         client
-            .batch_execute(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema}, public"))
+            .batch_execute(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema}, {EXTENSIONS}"))
             .await
             .expect("create the test schema");
         let separator = if url.contains('?') { '&' } else { '?' };
         let env = format!("CORVID_TEST_DATABASE_{}", schema.to_uppercase());
-        std::env::set_var(&env, format!("{url}{separator}options=-csearch_path%3D{schema}%2Cpublic"));
+        std::env::set_var(&env, format!("{url}{separator}options=-csearch_path%3D{schema}%2C{EXTENSIONS}"));
         TestDatabase::Postgres { client, schema, env }
     }
 
