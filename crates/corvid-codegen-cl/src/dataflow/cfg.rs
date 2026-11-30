@@ -589,8 +589,8 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 out.extend(collect_reads(arg, false));
             }
         }
-        IrExprKind::TableQuery { filter, take, .. } => {
-            for e in corvid_ir::table_query_operands(filter, take) {
+        IrExprKind::TableQuery { filter, nearest, take, .. } => {
+            for e in corvid_ir::table_query_operands(filter, nearest, take) {
                 out.extend(collect_reads(e, false));
             }
         }

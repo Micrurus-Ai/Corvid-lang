@@ -160,11 +160,14 @@ pub fn walk_expr(expr: &IrExpr, visit: &mut dyn FnMut(&IrExpr)) {
             walk_expr(next_cursor, visit);
         }
         IrExprKind::TableOp { args, .. } => walk_exprs(args, visit),
-        IrExprKind::TableQuery { filter, take, .. } => {
+        IrExprKind::TableQuery { filter, nearest, take, .. } => {
             if let Some(filter) = filter {
                 for value in filter.values() {
                     walk_expr(value, visit);
                 }
+            }
+            if let Some(nearest) = nearest {
+                walk_expr(&nearest.query, visit);
             }
             if let Some(take) = take {
                 walk_expr(take, visit);

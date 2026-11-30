@@ -187,6 +187,11 @@ impl<R: ValueReader> Encoder<'_, R> {
         let fields = self.reader.record(decl, value)?;
         let mut object = Map::new();
         for (field, field_value) in decl.fields.iter().zip(&fields) {
+            // An embedding never leaves the server, so its field is not
+            // sent, as the application contract describes the record.
+            if field.ty.mentions_embedding() {
+                continue;
+            }
             object.insert(field.key().to_string(), self.encode(field_value, &field.ty)?);
         }
         Ok(J::Object(object))

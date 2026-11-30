@@ -1498,9 +1498,9 @@ impl<'ir> Interpreter<'ir> {
                 self.eval_table_op(*op, table, values, expr.span).await.map(ExprFlow::Value)
             },
 
-            IrExprKind::TableQuery { table, filter, order, descending, take, aggregate } => {
+            IrExprKind::TableQuery { table, filter, order, descending, take, aggregate, nearest } => {
                 let mut operands = Vec::new();
-                for operand in corvid_ir::table_query_operands(filter, take) {
+                for operand in corvid_ir::table_query_operands(filter, nearest, take) {
                     match self.eval_expr(operand).await?.into_value() {
                         Ok(v) => operands.push(v),
                         Err(v) => return Ok(ExprFlow::Propagate(v)),
@@ -1508,7 +1508,10 @@ impl<'ir> Interpreter<'ir> {
                 }
                 match aggregate {
                     Some(aggregate) => self.eval_table_aggregate(table, filter.as_ref(), aggregate, operands, expr.span).await,
-                    None => self.eval_table_query(table, filter.as_ref(), order.as_deref(), *descending, operands, expr.span).await,
+                    None => {
+                        let ranked_by = nearest.as_ref().map(|nearest| nearest.column.as_str());
+                        self.eval_table_query(table, filter.as_ref(), order.as_deref(), *descending, ranked_by, operands, expr.span).await
+                    }
                 }
                 .map(ExprFlow::Value)
             },

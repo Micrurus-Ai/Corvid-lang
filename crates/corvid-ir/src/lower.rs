@@ -2633,6 +2633,14 @@ impl<'a> Lowerer<'a> {
                 })
             }
         };
+        let nearest = match query.nearest {
+            None => None,
+            Some((Expr::Lambda { params, body, .. }, vector)) => Some(crate::types::IrNearest {
+                column: corvid_types::table_ops::query_column(query.table, &params.first()?.name.name, body)?,
+                query: Box::new(self.lower_expr(vector)),
+            }),
+            Some(_) => return None,
+        };
         Some(IrExprKind::TableQuery {
             table: self.ir_table(query.table)?,
             filter,
@@ -2640,6 +2648,7 @@ impl<'a> Lowerer<'a> {
             descending: query.descending,
             take: query.take.map(|count| Box::new(self.lower_expr(count))),
             aggregate,
+            nearest,
         })
     }
 

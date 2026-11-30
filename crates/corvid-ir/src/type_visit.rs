@@ -226,9 +226,12 @@ fn visit_expr(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut Type)) {
                 visit_expr(arg, visit);
             }
         }
-        IrExprKind::TableQuery { filter, take, .. } => {
+        IrExprKind::TableQuery { filter, nearest, take, .. } => {
             if let Some(filter) = filter {
                 filter.for_each_value_mut(&mut |value| visit_expr(value, visit));
+            }
+            if let Some(nearest) = nearest {
+                visit_expr(&mut nearest.query, visit);
             }
             if let Some(take) = take {
                 visit_expr(take, visit);

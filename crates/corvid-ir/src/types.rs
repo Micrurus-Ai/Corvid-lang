@@ -1348,7 +1348,19 @@ pub enum IrExprKind {
         take: Option<Box<IrExpr>>,
         /// `count()`, or `sum`, `min` or `max` of a column (aggregates J1).
         aggregate: Option<IrQueryAggregate>,
+        /// `nearest(fn (row) -> row.column, query)` (embeddings E2c): the
+        /// rows ranked by closeness to `query`, which makes the query's
+        /// type `List<Ranked<Row>>`.
+        nearest: Option<IrNearest>,
     },
+}
+
+/// A query's `nearest` stage: the embedding column it ranks by, and the
+/// vector it ranks against.
+#[derive(Debug, Clone)]
+pub struct IrNearest {
+    pub column: String,
+    pub query: Box<IrExpr>,
 }
 
 /// A query's last stage when it reduces the rows to one value.
@@ -1366,10 +1378,16 @@ pub struct IrQueryAggregate {
 }
 
 /// The expressions a query chain evaluates before it runs, in
-/// evaluation order: the `where` values, then the `take` count.
-/// IR walkers visit a `TableQuery` through this.
-pub fn table_query_operands<'a>(filter: &'a Option<IrTableFilter>, take: &'a Option<Box<IrExpr>>) -> Vec<&'a IrExpr> {
+/// evaluation order: the `where` values, the vector `nearest` ranks
+/// against, then the `take` count. IR walkers visit a `TableQuery`
+/// through this.
+pub fn table_query_operands<'a>(
+    filter: &'a Option<IrTableFilter>,
+    nearest: &'a Option<IrNearest>,
+    take: &'a Option<Box<IrExpr>>,
+) -> Vec<&'a IrExpr> {
     let mut operands = filter.as_ref().map(IrTableFilter::values).unwrap_or_default();
+    operands.extend(nearest.as_ref().map(|nearest| nearest.query.as_ref()));
     operands.extend(take.as_deref());
     operands
 }

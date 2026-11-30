@@ -504,9 +504,65 @@ impl<'a> Checker<'a> {
             }
         }
         let _ = span;
+        if let Some((column, vector)) = query.nearest {
+            self.check_nearest(&query, &row, column, vector);
+            if query.aggregate.is_some() {
+                self.query_error(
+                    method.span,
+                    "`nearest` ranks rows to return them, so a count or a sum after it changes nothing; aggregate a `where` without `nearest`",
+                );
+            }
+            return Some(Type::List(Box::new(Type::Ranked(Box::new(row)))));
+        }
         match query.aggregate {
             None => Some(Type::List(Box::new(row))),
             Some((aggregate, args)) => Some(self.check_query_aggregate(&query, &row, aggregate, args, method.span)),
+        }
+    }
+
+    /// `nearest(fn (row) -> row.column, query)` (embeddings E2c): the
+    /// function reads one `Embedding<m>` column, and `query` is an
+    /// `Embedding<m>` of the same model, because vectors from another
+    /// model are not comparable.
+    fn check_nearest(&mut self, query: &crate::table_ops::TableQuery<'_, '_>, row: &Type, column: &Expr, vector: &Expr) {
+        let ty = self.check_expr_as(
+            column,
+            Some(&Type::Function { params: vec![row.clone()], ret: Box::new(Type::Unknown), effect: corvid_ast::Effect::Safe }),
+        );
+        self.require_function_of_row(column, &ty, row, "nearest");
+        let read = match column {
+            Expr::Lambda { params, body, .. } => params.first().and_then(|p| column_read(query.table, p, body)),
+            _ => None,
+        };
+        let vector_ty = self.check_expr(vector);
+        let Some(read) = read else {
+            self.query_error(column.span(), "`nearest` takes a function that reads one embedding column, such as `fn (p) -> p.meaning`");
+            return;
+        };
+        let Some(field) = query.table.record.fields.iter().find(|f| f.name.name == read) else { return };
+        let column_ty = self.type_ref_to_type(&field.ty);
+        // An optional embedding ranks the rows that have one.
+        let embedded = match crate::table_columns::untainted(&column_ty) {
+            Type::Option(inner) => crate::table_columns::untainted(inner),
+            other => other,
+        };
+        let Type::Embedding(of) = embedded else {
+            self.query_error(
+                column.span(),
+                &format!("`nearest` ranks by an embedding column; `{read}` is a `{}`", self.type_name(&column_ty)),
+            );
+            return;
+        };
+        let expected = Type::Embedding(of.clone());
+        if !vector_ty.untainted().is_assignable_to(&expected) {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::TypeMismatch {
+                    expected: self.type_name(&expected),
+                    got: self.type_name(&vector_ty),
+                    context: format!("the vector `nearest` ranks `{read}` against, which must come from the same model"),
+                },
+                vector.span(),
+            ));
         }
     }
 

@@ -568,6 +568,14 @@ impl Type {
         self.mentions(&|ty| matches!(ty, Type::Response(_)))
     }
 
+    /// Whether this type holds an `Embedding`, so a record field of it
+    /// never leaves the server: the application contract leaves the field
+    /// out, and the public JSON encoder leaves it out of every route,
+    /// action and tool payload. One rule, read by both.
+    pub fn mentions_embedding(&self) -> bool {
+        self.mentions(&|ty| matches!(ty, Type::Embedding(_)))
+    }
+
     pub fn mentions_secret(&self) -> bool {
         self.mentions(&|ty| matches!(ty, Type::Secret))
     }

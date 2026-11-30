@@ -1,5 +1,28 @@
 # Corvid dev log
 
+### `Table.nearest`, search by meaning (embeddings E2c)
+
+`Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)` ranks a table's rows by cosine similarity to the question's embedding, best first, as `List<Ranked<Passage>>`. `.where(...)` may come first. This finishes E2: a retrieval index is an ordinary typed table, and searching it with another model's embedding is a compile error.
+
+**Decided:**
+- **`nearest` takes `order_by`'s place in the chain** (`table_ops::table_query_target`), so the checker, the IR lowering, cost analysis and the live-view rules all read it from the one parser. It may start a chain or follow `where`; `take` may follow it; an aggregate after it is refused.
+- **Exact, and deterministic.** Every candidate row is scored in 64-bit floats (`tables::rank_nearest`); equal scores keep key order. A zero vector has no direction and is refused by name rather than scored 0 or NaN.
+- **The search vector is a query operand.** `table_query_operands(filter, nearest, take)` now hands it to every IR walker (ownership, dataflow, prompt pins, the ABI's call graph), so an `embed` call written inline is evaluated, traced and charged to `@budget` like any argument.
+- **An optional embedding column** ranks only the rows that have one.
+- **Narrowed:** the candidates are read into memory, which suits tens of thousands of rows. A bounded top-`take` search and streaming are filed. No live view of a search yet.
+
+**Found and fixed (from E1c-1):** the contract left an embedding field out of a public record, but the public JSON encoder still tried to encode it. A route returning `Passage` rows would have failed at run time. Both now read one rule, `Type::mentions_embedding`, so a page receives the row without its vector, as the contract says. `refuse_negative_take` is one check shared by the database query and `nearest`.
+
+**Proof:** `tables_nearest.rs` runs against real SQLite with a fake embedder giving each text a direction.
+- Ranking, `where` composition and `take` all hold, with exact scores.
+- An optional column with no vectors finds nothing; equal scores keep key order.
+- The JSON a page receives has no vector.
+- A replay with the database deleted and no provider call ranks the same.
+- The checker refuses another model's embedding, a non-embedding column and an aggregate, and the result type is `List<Ranked<Passage>>`.
+- `@budget` charges the query's `embed` call, and a live view of an embedding table is refused.
+
+Also: `tables::nearest`'s unit tests (ordering, ties, opposite and zero vectors).
+
 ### `@budget` covers the whole call tree at run time, not only the agent's own calls
 
 **Found while designing native budget enforcement (NP-4a).** The interpreter held only the spending an agent made itself to its `@budget`. An agent call ran the callee in a fresh sub-interpreter: the callee's own budget, or none, replaced the caller's, and the callee's spend was never charged back to the caller.

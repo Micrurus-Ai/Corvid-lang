@@ -70,10 +70,10 @@ agent closest(question: String) -> List<Ranked<Passage>>:
   - [x] E1c-1. `Embedding<model>`, typed by the model and its `embeds: N`; `effects:` on a model; no public JSON form; left out of the contract (2026-11-30).
   - [x] E1c-2. `model.embed(text)` and `meaning.values()`, checked, with `@budget` charged the model's effects (2026-11-30).
   - [x] E1c-3. The call through OpenAI and Ollama's embedders: traced as a model call, replayed and differentially replayed, the dimension checked against the answer (2026-11-30). Interpreter only; native and WebAssembly builds run such a program on the interpreter.
-- [ ] E2. An `Embedding<m>` table column on SQLite and `Table.nearest(...)`, exact, with the model check.
+- [x] E2. An `Embedding<m>` table column on SQLite and `Table.nearest(...)`, exact, with the model check (2026-11-30).
   - [x] E2a. `Ranked<T>`: the item and its `score`, one `{item, score}` shape in every tier and client. Only a search or a reranker makes one: no constructor, no `from_json`, and `E0252` refuses one as a prompt's result, a table column or a store field (2026-11-30).
   - [x] E2b. An `Embedding<m>` column SQLite stores (2026-11-30). The declared type carries the dimension, `EMBEDDING BLOB(1536)`, and each value starts with the identity of the model that made it, the same identity a trace records; a value another model made, or of another length, is refused by name when read. A dimension change is refused by the migration planner (embed the text into a new column). Only as a column of its own (`E0253`); PostgreSQL waits for E3.
-  - [ ] E2c. `Table.nearest(...)`, exact cosine, composing with `.where` and `.take`.
+  - [x] E2c. `Table.nearest(...)`, exact cosine, composing with `.where` and `.take` (2026-11-30). `nearest` takes the place of `order_by`; an optional embedding column ranks the rows that have one; a page receives `{item, score}` with the row's embedding fields left out. Exact search reads the candidates into memory, a narrowing the roadmap schedules to widen.
 - [ ] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index.
 - [ ] E4. `std/rag.cor` moves onto tables: `rag_search` without an embedder is refused by name instead of falling back to keyword search, and the `[rag] embedder` setting is retired in favor of the model in the type, with a migration note.
 - [ ] E5. Local sentence-embedding models through `import model`.

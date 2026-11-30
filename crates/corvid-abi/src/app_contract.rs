@@ -1228,7 +1228,7 @@ fn server_only(ty: &TypeRef, checked: &Checked) -> bool {
         || checked
             .type_refs
             .get(&ty.span())
-            .is_some_and(|resolved| resolved.mentions(&|ty| matches!(ty, corvid_types::Type::Embedding(_))))
+            .is_some_and(|resolved| resolved.mentions_embedding())
 }
 
 /// Whether a signature holds a type that never leaves the server.

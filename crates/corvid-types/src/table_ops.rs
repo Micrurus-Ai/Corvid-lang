@@ -128,6 +128,10 @@ pub struct TableQuery<'a, 'e> {
     /// reads the column for `sum`, `min`, `max` and `count_by`, and the
     /// key's function then the column's for `sum_by`.
     pub aggregate: Option<(QueryAggregate, &'e [Expr])>,
+    /// `nearest(fn (row) -> row.column, query)` (embeddings E2c): the
+    /// function that reads the embedding column, and the vector to rank
+    /// the rows against. It takes the place `order_by` would.
+    pub nearest: Option<(&'e Expr, &'e Expr)>,
 }
 
 /// A stage that turns a query's rows into one value, run by the database.
@@ -208,7 +212,7 @@ pub fn table_query_target<'a, 'e>(
     let mut current = receiver;
     while let Expr::Call { callee, args, .. } = current {
         let Expr::FieldAccess { target, field, .. } = callee.as_ref() else { return None };
-        if matches!(field.name.as_str(), "where" | "all") {
+        if matches!(field.name.as_str(), "where" | "all") || (field.name == "nearest" && is_table_name(target)) {
             stages.push((field.name.as_str(), args, target));
             break;
         }
@@ -223,13 +227,18 @@ pub fn table_query_target<'a, 'e>(
         return None;
     }
     let table = table_decl(file, entry.span)?;
-    let filter = match (root, root_args) {
-        ("where", [condition]) => Some(condition),
-        ("all", []) => None,
-        _ => return None,
-    };
-    let mut query = TableQuery { table, filter, order: None, descending: false, take: None, aggregate: None };
+    let mut query = TableQuery { table, filter: None, order: None, descending: false, take: None, aggregate: None, nearest: None };
     let mut rank = 0;
+    match (root, root_args) {
+        ("where", [condition]) => query.filter = Some(condition),
+        ("all", []) => {}
+        // `Passage.nearest(...)` ranks every row, as `all().nearest(...)`.
+        ("nearest", [column, vector]) => {
+            query.nearest = Some((column, vector));
+            rank = 1;
+        }
+        _ => return None,
+    }
     for (stage, stage_args, _) in stages.iter().rev() {
         // An aggregate ends the chain. The checker refuses one after
         // `order_by` or `take`, which cannot change it, by name.
@@ -246,6 +255,10 @@ pub fn table_query_target<'a, 'e>(
                 query.order = Some(key);
                 1
             }
+            ("nearest", [column, vector]) if rank < 1 => {
+                query.nearest = Some((column, vector));
+                1
+            }
             ("descending", []) if rank < 2 && query.order.is_some() => {
                 query.descending = true;
                 2
@@ -259,6 +272,12 @@ pub fn table_query_target<'a, 'e>(
         rank = next;
     }
     Some(query)
+}
+
+/// Whether `expr` is a bare name, the only receiver a query's root can
+/// have; the caller checks that it names a table.
+fn is_table_name(expr: &Expr) -> bool {
+    matches!(expr, Expr::Ident { .. })
 }
 
 /// [`table_query_target`] for a whole call: `callee(args)` where the

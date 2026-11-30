@@ -680,8 +680,8 @@ fn collect_called_agents_from_expr(expr: &IrExpr, stack: &mut Vec<corvid_resolve
                 collect_called_agents_from_expr(arg, stack);
             }
         }
-        IrExprKind::TableQuery { filter, take, .. } => {
-            for e in corvid_ir::table_query_operands(filter, take) {
+        IrExprKind::TableQuery { filter, nearest, take, .. } => {
+            for e in corvid_ir::table_query_operands(filter, nearest, take) {
                 collect_called_agents_from_expr(e, stack);
             }
         }
@@ -859,8 +859,8 @@ fn walk_ir_expr_for_prompt(
                 walk_ir_expr_for_prompt(arg, prompt_map, found);
             }
         }
-        IrExprKind::TableQuery { filter, take, .. } => {
-            for e in corvid_ir::table_query_operands(filter, take) {
+        IrExprKind::TableQuery { filter, nearest, take, .. } => {
+            for e in corvid_ir::table_query_operands(filter, nearest, take) {
                 walk_ir_expr_for_prompt(e, prompt_map, found);
             }
         }

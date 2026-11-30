@@ -430,6 +430,52 @@ agent shelf_summary(owner: String) -> String:
 A recorded run replays each aggregate from the trace, as it replays a
 query.
 
+### Search by meaning
+
+A table with an [embedding](../proposals/embedding-types.md) column is
+searched by closeness with `nearest`: give it the function that reads
+the column and an embedding of the same model.
+
+```corvid
+table Passage:
+    key id: String
+    topic: String
+    text: String
+    meaning: Embedding<text_small>
+
+agent closest(question: String) -> List<Ranked<Passage>>:
+    return Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+
+agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
+    return Passage.where(fn (p) -> p.topic == topic).nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+```
+
+- Each result is a `Ranked<Passage>`: the row as `item`, and its cosine
+  similarity to the question as `score`, from -1 to 1, best first. Keep
+  only strong matches with an ordinary filter, `found.filter(fn (r) -> r.score >= 0.8)`.
+- `nearest` takes the place of `order_by`: `.where(...)` may come before
+  it and `.take(n)` after it. A count or a sum after it is a compile error.
+- An embedding from another model is a compile error, even of the same
+  dimension, because its numbers mean something else.
+- The search is exact: every row the `where` keeps is scored. Rows with
+  equal scores keep key order, so a run and its replay rank alike. A row
+  whose `Option<Embedding<m>>` is not made yet is not a candidate.
+- A stored vector carries the identity of the model that made it, and a
+  row another model embedded fails to read, naming the model, rather
+  than being ranked as if comparable.
+- A page receives each result as `{"item": ..., "score": ...}`. The
+  row's embedding fields are left out, as the application contract
+  describes the row: a vector never leaves the server.
+
+Narrowed for now:
+- **SQLite only.** An embedding column on PostgreSQL is refused (`E0253`)
+  until pgvector, with `searched approximately` for an index, in step E3.
+- **Exact search holds the candidate rows in memory.** That suits tables of
+  tens of thousands of rows. A bounded search that keeps only the best
+  `take` while it reads, and an index for millions of rows, are planned.
+- **No live view of a search,** and no live view of a table with an
+  embedding column, because a live row is sent to the browser.
+
 ## Unique values
 
 A `unique` line names columns no two rows may share: `unique email` for

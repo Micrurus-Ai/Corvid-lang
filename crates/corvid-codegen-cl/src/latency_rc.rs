@@ -199,8 +199,8 @@ fn collect_prompt_pins_in_expr(
                 collect_prompt_pins_in_expr(arg, borrowed_reads, out);
             }
         }
-        IrExprKind::TableQuery { filter, take, .. } => {
-            for e in corvid_ir::table_query_operands(filter, take) {
+        IrExprKind::TableQuery { filter, nearest, take, .. } => {
+            for e in corvid_ir::table_query_operands(filter, nearest, take) {
                 collect_prompt_pins_in_expr(e, borrowed_reads, out);
             }
         }

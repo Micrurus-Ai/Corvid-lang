@@ -458,8 +458,8 @@ fn scan_expr(expr: &IrExpr, max_id: &mut u32) {
                 scan_expr(arg, max_id);
             }
         }
-        IrExprKind::TableQuery { filter, take, .. } => {
-            for e in corvid_ir::table_query_operands(filter, take) {
+        IrExprKind::TableQuery { filter, nearest, take, .. } => {
+            for e in corvid_ir::table_query_operands(filter, nearest, take) {
                 scan_expr(e, max_id);
             }
         }
@@ -569,7 +569,7 @@ fn expr_reads_local(expr: &IrExpr, target: LocalId) -> bool {
             expr_reads_local(items, target) || expr_reads_local(next_cursor, target)
         }
         IrExprKind::TableOp { args, .. } => args.iter().any(|arg| expr_reads_local(arg, target)),
-        IrExprKind::TableQuery { filter, take, .. } => corvid_ir::table_query_operands(filter, take).into_iter().any(|e| expr_reads_local(e, target)),
+        IrExprKind::TableQuery { filter, nearest, take, .. } => corvid_ir::table_query_operands(filter, nearest, take).into_iter().any(|e| expr_reads_local(e, target)),
         IrExprKind::BuiltinMethod { receiver, args, .. } => {
             expr_reads_local(receiver, target) || args.iter().any(|a| expr_reads_local(a, target))
         }

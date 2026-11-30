@@ -198,16 +198,22 @@ pub fn query_sql(table: &TableRef<'_>, query: &TableQuery) -> Result<(String, Ve
     }
     sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
     if let Some(count) = query.take {
-        if count < 0 {
-            return Err(RuntimeError::Other(format!(
-                "`{}` query: `take({count})` asks for a negative number of rows; `take` needs 0 or more",
-                table.name
-            )));
-        }
+        refuse_negative_take(table.name, count)?;
         params.push(DbValue::Integer(count));
         sql.push_str(&format!(" LIMIT {}", table.engine.count_mark(params.len())));
     }
     Ok((sql, params))
+}
+
+/// A `take(n)` with a negative `n`, refused by name: in the database's
+/// query, and in a `nearest` search, which takes its rows after ranking.
+pub fn refuse_negative_take(table: &str, count: i64) -> Result<(), RuntimeError> {
+    if count < 0 {
+        return Err(RuntimeError::Other(format!(
+            "`{table}` query: `take({count})` asks for a negative number of rows; `take` needs 0 or more"
+        )));
+    }
+    Ok(())
 }
 
 fn filter_sql(table: &TableRef<'_>, filter: &TableFilter, params: &mut Vec<DbValue>) -> String {

@@ -96,14 +96,17 @@ impl<'ir> Interpreter<'ir> {
     }
 
     /// A query chain (B09 P2). `operands` are the evaluated `where`
-    /// values, then the `take` count if there is one, in the order
-    /// `corvid_ir::table_query_operands` gives them.
+    /// values, the vector a `nearest` ranks against, then the `take` count
+    /// if there is one, in the order `corvid_ir::table_query_operands`
+    /// gives them. `ranked_by` is the embedding column a `nearest` reads.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn eval_table_query(
         &mut self,
         table: &IrTable,
         filter: Option<&IrTableFilter>,
         order: Option<&str>,
         descending: bool,
+        ranked_by: Option<&str>,
         operands: Vec<Value>,
         span: Span,
     ) -> Result<Value, InterpError> {
@@ -124,11 +127,22 @@ impl<'ir> Interpreter<'ir> {
                 None => only,
             });
         }
+        let against = match ranked_by {
+            Some(_) => match operands.next() {
+                Some(Value::Tensor(vector)) => Some(vector),
+                Some(other) => return Err(fail(format!("`nearest` ranks against an embedding, got {}", other.type_name()))),
+                None => return Err(fail("`nearest` has no vector to rank against".to_string())),
+            },
+            None => None,
+        };
         let take = match operands.next() {
             Some(Value::Int(n)) => Some(n),
             Some(other) => return Err(fail(format!("`take` needs an Int, got {}", other.type_name()))),
             None => None,
         };
+        if let (Some(column), Some(against)) = (ranked_by, against) {
+            return self.eval_nearest(record, table, filter, column, &against, take, span).await;
+        }
         let query = TableQuery { filter, order: order.map(str::to_string), descending, take };
         let kinds = column_kinds(record);
         let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
@@ -138,6 +152,75 @@ impl<'ir> Interpreter<'ir> {
             .await
             .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
         let items = rows.into_iter().map(|row| self.row_value(record, table, row)).collect::<Result<Vec<_>, _>>().map_err(fail)?;
+        Ok(Value::List(crate::value::ListValue::new(items)))
+    }
+
+    /// `nearest` (embeddings E2c): every row the `where` keeps, read in key
+    /// order (each stored vector checked against its model as it is read),
+    /// ranked by cosine similarity to `against`, best first, then `take`n.
+    /// Exact: the whole candidate set is scored.
+    #[allow(clippy::too_many_arguments)]
+    async fn eval_nearest(
+        &mut self,
+        record: &IrType,
+        table: &IrTable,
+        filter: Option<TableFilter>,
+        column: &str,
+        against: &corvid_models::TensorValue,
+        take: Option<i64>,
+        span: Span,
+    ) -> Result<Value, InterpError> {
+        let fail = |message: String| InterpError::new(InterpErrorKind::Other(message), span);
+        if let Some(count) = take {
+            corvid_runtime::tables::refuse_negative_take(&table.name, count).map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+        }
+        let corvid_models::TensorData::Float32(query) = &against.data else {
+            return Err(fail("`nearest` ranks against an embedding of 32-bit floats".to_string()));
+        };
+        let kinds = column_kinds(record);
+        let target = table_target(table, &kinds, self.table_transaction.as_deref()).map_err(fail)?;
+        let rows = self
+            .runtime
+            .table_query(&target, &TableQuery { filter, order: None, descending: false, take: None })
+            .await
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+        let mut candidates = Vec::with_capacity(rows.len());
+        for row in rows {
+            let item = self.row_value(record, table, row).map_err(fail)?;
+            let Value::Struct(fields) = &item else { return Err(fail(format!("a `{}` row is not a record", record.name))) };
+            let vector = match fields.get_field(column) {
+                Some(Value::Tensor(tensor)) => match &tensor.data {
+                    corvid_models::TensorData::Float32(values) => values.clone(),
+                    _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
+                },
+                // A row whose optional embedding is not made yet is not a
+                // candidate: it has no position to be near.
+                Some(Value::OptionNone) => continue,
+                Some(Value::OptionSome(payload)) => match payload.get() {
+                    Value::Tensor(tensor) => match &tensor.data {
+                        corvid_models::TensorData::Float32(values) => values.clone(),
+                        _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
+                    },
+                    _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
+                },
+                _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
+            };
+            candidates.push((item, vector));
+        }
+        let take = take.map(|count| usize::try_from(count).unwrap_or(usize::MAX));
+        let ranked = corvid_runtime::tables::rank_nearest(query, candidates, take)
+            .map_err(|reason| fail(format!("`{}.nearest` by `{column}`: {reason}", record.name)))?;
+        let fields: Vec<String> = corvid_types::Type::ranked_fields(&Type::Unknown).iter().map(|(name, _)| name.to_string()).collect();
+        let items = ranked
+            .into_iter()
+            .map(|(item, score)| {
+                Value::Struct(StructValue::new(
+                    corvid_types::RANKED_TYPE_ID,
+                    "Ranked",
+                    fields.iter().cloned().zip([item, Value::Float(score)]).collect::<Vec<_>>(),
+                ))
+            })
+            .collect::<Vec<_>>();
         Ok(Value::List(crate::value::ListValue::new(items)))
     }
 

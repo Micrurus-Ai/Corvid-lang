@@ -300,6 +300,21 @@ impl<'a> Checker<'a> {
             ));
             return;
         }
+        // An embedding never leaves the server either (embeddings E2b).
+        let embedding_column = self.file.decls.iter().find_map(|decl| match decl {
+            corvid_ast::Decl::Table(t) if t.name().name == row_name => t
+                .declared_fields()
+                .iter()
+                .find(|f| self.type_ref_to_type(&f.ty).mentions(&|ty| matches!(ty, crate::types::Type::Embedding(_))))
+                .map(|f| f.name.name.clone()),
+            _ => None,
+        });
+        if let Some(column) = embedding_column {
+            invalid(self, format!(
+                "delivers `{row_name}`, whose `{column}` is an embedding; a live row is sent to the browser, which never receives an embedding, so watch a table without one for now"
+            ));
+            return;
+        }
         let returned = match route.body.stmts.as_slice() {
             [corvid_ast::Stmt::Return { value: Some(value), .. }] => value,
             _ => {
@@ -322,6 +337,9 @@ impl<'a> Checker<'a> {
         }
         if query.take.is_some() {
             invalid(self, "uses `take`; a live query keeps every matching row current, so a moving top-N is not supported yet".into());
+        }
+        if query.nearest.is_some() {
+            invalid(self, "uses `nearest`; a live ranking by closeness is not supported yet, so return the search from an action instead".into());
         }
         // A list may read other tables, which the live query then also
         // watches (J5). A call by name (an agent, tool, prompt or function)
