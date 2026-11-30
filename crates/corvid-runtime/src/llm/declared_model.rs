@@ -54,6 +54,10 @@ impl LlmAdapter for DeclaredModel {
         model == self.name
     }
 
+    fn serving_adapter_name(&self) -> &str {
+        self.provider.adapter_name
+    }
+
     fn supports_tool_turns(&self) -> bool {
         self.target.as_ref().is_some_and(|target| target.supports_tool_turns())
     }

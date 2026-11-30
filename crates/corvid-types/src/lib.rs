@@ -74,3 +74,11 @@ mod tests;
 /// (`corvid_runtime::llm::providers::PROVIDERS`) holds one entry for each,
 /// in this order, and a test there keeps the two the same.
 pub const MODEL_PROVIDERS: [&str; 5] = ["anthropic", "openai", "gemini", "ollama", "openai_compat"];
+
+/// The providers of [`MODEL_PROVIDERS`] that do not bill per token, so a
+/// model they serve needs no price under a `@budget` (model prices MP-2).
+/// Ollama runs where the program runs. Every other provider bills, or may:
+/// `openai_compat` can be a paid service or a local server, and the source
+/// says which by declaring a price, `$0` included. The runtime's provider
+/// table marks the same providers, and a test there keeps the two the same.
+pub const UNBILLED_MODEL_PROVIDERS: [&str; 1] = ["ollama"];

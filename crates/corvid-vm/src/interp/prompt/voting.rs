@@ -96,6 +96,9 @@ impl<'ir> Interpreter<'ir> {
             ));
         }
 
+        for (model_name, _) in &requests {
+            self.require_price_under_budget(model_name, span)?;
+        }
         let ensemble_start = std::time::Instant::now();
         let mut join_set = JoinSet::new();
         for (index, (model_name, req)) in requests.into_iter().enumerate() {

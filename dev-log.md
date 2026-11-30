@@ -4,6 +4,66 @@
 
 The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](docs/proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
 
+
+### Provenance through collections, and a provenance benchmark that compiles
+
+Fixing the provenance benchmark showed that nine of its ten Corvid programs did not compile, and the commonest retrieval program could not be written: summarise each retrieved document, then answer from all the summaries. Provenance was lost at three layers. The checker's analysis did not follow lists or loops, `cites` refused a list, and the interpreter merged sources only from top-level `Grounded` arguments. The fix is one rule: **a value is grounded if it holds a `Grounded` value anywhere, its sources the union** ([proposal](docs/proposals/provenance-through-collections.md)).
+
+- **P1, checker:**
+  - A list literal holding a grounded item is grounded.
+  - A `for` over grounded items gives a grounded variable.
+  - A local or parameter whose declared type holds `Grounded` is grounded by its type, since nothing but a grounded source makes a `Grounded` value.
+  - `cites p strictly` accepts any parameter that holds `Grounded`.
+- **P2, interpreter:**
+  - Provenance merges from every grounded value inside a prompt's arguments.
+  - A cited collection passes when the answer references at least one item.
+  - **An answer typed `Grounded` with no grounded input, as when retrieval found nothing, fails by name**, never a `Grounded` value with no sources.
+- **P3, grounded items:** a prompt can return `List<Grounded<String>>`. Its answer is read in its plain shape and each item grounded with the prompt's sources (`grounding::plain_shape`, `ground_at`). `E0255` no longer refuses it.
+- **Found and fixed:** a retrieval tool returning `List<Grounded<String>>` could not run. Its JSON answer was refused, and an empty one was grounded whole. The same helpers now ground each item.
+- **P4, the benchmark:**
+  - All ten chains compile, written in the current syntax.
+  - The runner runs `corvid check` on each (`--corvid`) and counts a program Corvid refuses as lost, with its error. CI builds the CLI for it.
+  - Four chains used plain tools that pass `Grounded` values through (dedupe, safety filter, sum, rerank). Such a tool cannot return a grounded value at run time, so those steps are now prompts.
+  - The results are still 10 of 10 preserved, now compiled.
+
+**Proof:**
+- `an_answer_from_a_list_of_grounded_notes_keeps_their_sources`
+- `an_answer_with_no_grounded_input_is_refused_by_name`
+- `a_prompt_returns_grounded_items_each_with_its_sources`
+- `grounded_items_with_no_grounded_input_are_refused_by_name`, all in the interpreter's dispatch tests
+- `prompt_results.rs`, where `List<Grounded<String>>` is now readable and `List<Grounded<RegexMatch>>` is not
+- the runner counting a broken program as lost
+- the book's new "Lists of grounded values" example, compiled by `book_snippets_compile`
+
+### `searched approximately` (embeddings E3b-3, completing E3)
+
+`meaning: Embedding<text_small> searched approximately` is the shared grammar frontend approved in review item 13: `table_field` gains an optional `'searched' 'approximately'` before `renamed from`, and both words are contextual. On PostgreSQL `corvid migrate plan` builds `Table_near_meaning`, `USING hnsw (meaning vector_cosine_ops)`, the distance `nearest` ranks by, so PostgreSQL searches through it. Like Corvid's other managed indexes it is dropped when the words go, by its `Table_near_` prefix. With `E3b-1` and `E3b-2`, this completes E3.
+
+**Decided:**
+- **Refused where no index can serve it.** It is `E0257` on SQLite, which has no approximate index, rather than an exact search where the source asked for an approximate one. It is `E0257` too on a column that is not an embedding.
+- **Not `E0253`.** That error's wording is about storing an embedding, which is not what fails here.
+
+**Proof:**
+- `an_approximate_column_gets_an_hnsw_index_on_postgres` against a real PostgreSQL with pgvector: the index exists with `hnsw` and `vector_cosine_ops`, and `nearest` finds the closest row through it.
+- `approximate_search_needs_an_embedding_column_on_postgres` covers both refusals and the accepted case.
+- `grammar_drift.rs` parses the new suffix next to `renamed from`.
+
+### Model prices, MP-2: a budget only holds calls it can price
+
+A `@budget` stops a run at its limit, which only means something if every call under it has a cost. Now one that cannot does not run:
+- **At compile time:** a `@budget` agent whose call tree can reach a prompt routed to a declared model with a billed provider and no price is `E0256`, naming the agent, the prompt and the model, with the fields to write.
+- **At run time:** a prompt that names no model takes `CORVID_MODEL` or the default, which the checker cannot see. Under an open budget, a call to a billed provider's model with no price is refused before it is sent, on both tiers, with `UnpricedModelUnderBudget`.
+
+**Which providers bill:** every one but Ollama. `openai_compat` may be a paid service or a local server, so it counts as billed, and the source says a model is free by declaring `$0`. Nothing is treated as free unless the source says so. The runtime's provider table marks `billed`, and a test holds it equal to the checker's `UNBILLED_MODEL_PROVIDERS`.
+
+**One rule, each tier's own trigger:** `Runtime::require_billed_price` decides. Native code asks it in `llm_dispatch`, beside B6c's cache-write check, when a budget scope is open. The interpreter's budgets live in the interpreter, so it asks at each place it sends a call: a prompt, a stream, each ensemble member, and the judged guard's call. A task-local flag would have missed the ensemble, whose members run on spawned tasks. A declared model reaches its provider through its own adapter, so adapters now say which provider adapter serves them (`serving_adapter_name`).
+
+**Coordinated with the Mac session.** B6c, cached-token prices, landed first in the same pre-send path and took `E0254`, and a prompt-result check took `E0255` the same day, so this is `E0256`. B6c also added `PromptDecl::named_models()` as the one list of a prompt's models. The cost analysis and this check both read it now, and the copy in `cost.rs` is gone.
+
+**Proof:**
+- checker tests: unpriced billed, priced, Ollama, an `openai_compat` model at $0, no budget, a helper's prompt;
+- the runtime rule: billed and unpriced, priced, mock, a declared model forwarding to OpenAI, a declared Ollama model;
+- the interpreter and a compiled binary each refuse a budgeted `CORVID_MODEL` call to OpenAI before sending it.
 ### PostgreSQL ranks `nearest` itself (embeddings E3b-2)
 
 On PostgreSQL, `nearest` is now one query: the `where`, then `"meaning" IS NOT NULL`, `ORDER BY "meaning" <=> $1, <key>` and the `take` as a `LIMIT`, so only the best rows cross the network. Corvid then computes each score from the returned vectors with the formula SQLite uses (`rank_nearest`), and re-sorts stably. The scores a page shows are therefore the same on both engines, and equal distances keep key order, as the database ordered them. SQLite has no vector distance, so its candidates are still read and ranked by the interpreter.

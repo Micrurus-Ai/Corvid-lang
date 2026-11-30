@@ -1501,24 +1501,7 @@ fn dearest_local_model(
     prompt: &corvid_ast::PromptDecl,
     local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, f64>>,
 ) -> HashMap<String, f64> {
-    let mut models: Vec<&corvid_ast::Ident> = Vec::new();
-    if let Some(route) = &prompt.route {
-        models.extend(route.arms.iter().map(|arm| &arm.model));
-    }
-    if let Some(progressive) = &prompt.progressive {
-        models.extend(progressive.stages.iter().map(|stage| &stage.model));
-    }
-    if let Some(rollout) = &prompt.rollout {
-        models.extend([&rollout.variant, &rollout.baseline]);
-    }
-    if let Some(ensemble) = &prompt.ensemble {
-        models.extend(ensemble.models.iter());
-        models.extend(ensemble.disagreement_escalation.iter());
-    }
-    if let Some(adversarial) = &prompt.adversarial {
-        models.extend([&adversarial.proposer, &adversarial.challenger, &adversarial.adjudicator]);
-    }
-    models.extend(prompt.stream.escalate_to.iter());
+    let models = prompt.named_models();
     let mut dearest: HashMap<String, f64> = HashMap::new();
     for costs in models.iter().filter_map(|model| local_model_costs(&model.name)) {
         for (dimension, value) in costs {
@@ -1528,6 +1511,7 @@ fn dearest_local_model(
     }
     dearest
 }
+
 
 fn numeric_dimensions_from_profile(profile: &ComposedProfile) -> HashMap<String, f64> {
     let mut costs = zero_costs();

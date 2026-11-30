@@ -477,12 +477,19 @@ Narrowed for now:
   the rows itself, with the `where` and the `take` in the same query, so
   only the best rows come back; each score is then computed by Corvid, by
   the same formula as on SQLite, so a page shows the same number on either
-  engine. An approximate index, written `searched approximately`, comes in
-  step E3b-3.
+  engine.
+- **`searched approximately` makes a large table fast.** On PostgreSQL,
+  `meaning: Embedding<text_small> searched approximately` has
+  `corvid migrate plan` build pgvector's HNSW index on the column with
+  cosine distance, and PostgreSQL searches through it. It can return
+  different rows from an exact search at the margin, which is why it is
+  written in the source, never chosen for you. Removing the words drops
+  the index. On SQLite there is no such index, so it is a compile error
+  (`E0257`) rather than a search that is quietly exact.
 - **On SQLite, exact search holds the candidate rows in memory.** That
   suits tables of tens of thousands of rows. On PostgreSQL the database
-  ranks, so only the best rows are read. A bounded search on SQLite, and an
-  index for millions of rows, are planned.
+  ranks, so only the best rows are read, and `searched approximately`
+  serves millions of rows. A bounded search on SQLite is planned.
 - **No live view of a search,** and no live view of a table with an
   embedding column, because a live row is sent to the browser.
 

@@ -7,6 +7,8 @@
 
 use corvid_ast::{DimensionValue, ModelDecl, ModelField};
 
+use crate::effects::{CostNodeKind, CostTreeNode};
+
 use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind};
 
@@ -94,4 +96,57 @@ impl<'a> Checker<'a> {
             }
         }
     }
+}
+
+/// The prompts in a budgeted agent's call tree, in this file, that can call a
+/// declared model with a billed provider and no price, with that model
+/// (model prices MP-2). The tree is the cost analysis's own, so the check
+/// covers exactly the prompts the budget is charged for. A prompt that names
+/// no model takes it at run time, where the runtime refuses an unpriced
+/// billed call under a budget instead.
+pub(crate) fn unpriced_billed_models<'f>(
+    tree: &CostTreeNode,
+    file: &'f corvid_ast::File,
+) -> Vec<(&'f corvid_ast::PromptDecl, &'f corvid_ast::Ident)> {
+    let mut prompt_names = Vec::new();
+    collect_prompts(tree, &mut prompt_names);
+    let mut found: Vec<(&corvid_ast::PromptDecl, &corvid_ast::Ident)> = Vec::new();
+    for name in prompt_names {
+        let Some(prompt) = file.decls.iter().find_map(|decl| match decl {
+            corvid_ast::Decl::Prompt(prompt) if prompt.name.name == name => Some(prompt),
+            _ => None,
+        }) else {
+            continue;
+        };
+        for model in prompt.named_models() {
+            let unpriced = file.decls.iter().any(|decl| matches!(decl, corvid_ast::Decl::Model(declared)
+                if declared.name.name == model.name && bills_without_a_price(declared)));
+            let seen = found.iter().any(|(p, m)| p.name.name == prompt.name.name && m.name == model.name);
+            if unpriced && !seen {
+                found.push((prompt, model));
+            }
+        }
+    }
+    found
+}
+
+fn collect_prompts(node: &CostTreeNode, out: &mut Vec<String>) {
+    if node.kind == CostNodeKind::Prompt && node.file.is_none() && !out.contains(&node.name) {
+        out.push(node.name.clone());
+    }
+    for child in &node.children {
+        collect_prompts(child, out);
+    }
+}
+
+/// A model served by a provider that bills per token, with no price. A model
+/// with no `provider:` is served by whatever adapter answers to its name,
+/// which the checker cannot see; the runtime holds its calls to a price.
+fn bills_without_a_price(model: &ModelDecl) -> bool {
+    let provider = model.fields.iter().find_map(|field| match &field.value {
+        DimensionValue::Name(provider) if field.name.name == "provider" => Some(provider.as_str()),
+        _ => None,
+    });
+    let priced = model.fields.iter().any(|field| field.name.name == corvid_ast::MODEL_INPUT_PRICE_FIELD);
+    provider.is_some_and(|provider| !crate::UNBILLED_MODEL_PROVIDERS.contains(&provider)) && !priced
 }

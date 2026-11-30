@@ -1146,6 +1146,30 @@ impl Runtime {
     /// more than an ordinary prompt token, so the call could not be charged
     /// to its budget. The checker refuses the same for a declared price; this
     /// covers a price that only `corvid.toml` gives.
+    /// A call under a `@budget` to a billed provider's model with no price
+    /// is refused before it is sent (model prices MP-2): its cost would be
+    /// unknown, so the budget could not hold it. Each tier asks this one rule
+    /// where it knows a budget is open: native code here, from its budget
+    /// scopes; the interpreter at its prompt calls, from its own budgets. A
+    /// replayed call sends nothing, and a mock or local model bills nothing.
+    pub fn require_billed_price(&self, model: &str) -> Result<(), RuntimeError> {
+        if self.replay_source()?.is_some() {
+            return Ok(());
+        }
+        let model = if model.is_empty() { self.default_model() } else { model };
+        if self.model_prices(model).is_some() {
+            return Ok(());
+        }
+        match self.llms.serving_provider(model) {
+            Some(provider) if provider.billed => Err(RuntimeError::UnpricedModelUnderBudget {
+                model: model.to_string(),
+                provider: provider.name.to_string(),
+                price_fields: vec![corvid_ast::MODEL_INPUT_PRICE_FIELD.to_string(), corvid_ast::MODEL_OUTPUT_PRICE_FIELD.to_string()],
+            }),
+            _ => Ok(()),
+        }
+    }
+
     fn require_cache_write_price(&self, model: &str) -> Result<(), RuntimeError> {
         match self.model_prices(model) {
             Some(prices) if prices.per_cache_write_token.is_none() => Err(RuntimeError::Other(format!(
@@ -1167,6 +1191,9 @@ impl Runtime {
         }
         if req.cache_point.is_some() && self.replay_source()?.is_none() {
             self.require_cache_write_price(&req.model)?;
+        }
+        if crate::observation_handles::budget_open() {
+            self.require_billed_price(&req.model)?;
         }
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
@@ -1377,6 +1404,9 @@ impl Runtime {
         let replay = self.replay_source()?;
         if replay.is_none() && req.cache_point.is_some() {
             self.require_cache_write_price(req.model)?;
+        }
+        if replay.is_none() && crate::observation_handles::budget_open() {
+            self.require_billed_price(req.model)?;
         }
         let live_model_override = replay
             .and_then(|source| source.live_model_override())

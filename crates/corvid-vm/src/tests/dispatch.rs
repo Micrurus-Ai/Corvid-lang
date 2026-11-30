@@ -2267,3 +2267,129 @@ agent main(text: String) -> String:
         "error should name the prompt: {err}"
     );
 }
+
+/// Provenance through collections (P1, P2): summarise each retrieved
+/// document, then answer from the list of summaries. The answer is
+/// grounded, its sources the retrieval behind every summary.
+const ANSWER_FROM_NOTES: &str = r#"
+effect retrieval:
+    data: grounded
+
+tool retrieve(query: String) -> List<Grounded<String>> uses retrieval
+
+prompt summarise(doc: Grounded<String>) -> Grounded<String>:
+    cites doc strictly
+    "Summarise {doc}"
+
+prompt answer(question: String, notes: List<Grounded<String>>) -> Grounded<String>:
+    cites notes strictly
+    "Answer {question} from {notes}"
+
+agent ask(question: String) -> Grounded<String>:
+    docs = retrieve(question)
+    notes: List<Grounded<String>> = []
+    for doc in docs:
+        notes = notes + [summarise(doc)]
+    return answer(question, notes)
+"#;
+
+fn notes_runtime(docs: serde_json::Value) -> Runtime {
+    Runtime::builder()
+        .tool("retrieve", move |_args| {
+            let docs = docs.clone();
+            async move { Ok(docs) }
+        })
+        .llm(Arc::new(
+            MockAdapter::new("mock-1")
+                .reply("summarise", json!("alpha beta gamma delta"))
+                .reply("answer", json!("alpha beta gamma delta, so yes")),
+        ))
+        .default_model("mock-1")
+        .build()
+}
+
+#[tokio::test]
+async fn an_answer_from_a_list_of_grounded_notes_keeps_their_sources() {
+    let ir = ir_of(ANSWER_FROM_NOTES);
+    let rt = notes_runtime(json!(["alpha beta gamma delta epsilon", "alpha beta gamma delta zeta"]));
+    let value = run_agent(&ir, "ask", vec![Value::String(Arc::from("why"))], &rt).await.expect("run");
+    let Value::Grounded(answer) = value else { panic!("expected a grounded answer, got {value:?}") };
+    assert_eq!(answer.inner.get(), Value::String(Arc::from("alpha beta gamma delta, so yes")));
+    let sources: Vec<String> = answer.sources().iter().map(|source| source.name.clone()).collect();
+    assert!(sources.iter().any(|name| name == "retrieve"), "the retrieval is a source: {sources:?}");
+}
+
+/// With nothing retrieved there are no notes, so there is nothing to
+/// ground the answer: refused by name, never a sourceless `Grounded`.
+#[tokio::test]
+async fn an_answer_with_no_grounded_input_is_refused_by_name() {
+    let ir = ir_of(ANSWER_FROM_NOTES);
+    let rt = notes_runtime(json!([]));
+    let error = run_agent(&ir, "ask", vec![Value::String(Arc::from("why"))], &rt).await.expect_err("nothing to cite").to_string();
+    assert!(error.contains("the prompt `answer` has no grounded input to cite"), "{error}");
+}
+
+/// Provenance through collections (P3): a prompt returns separately
+/// grounded items, each carrying the prompt's sources, and each can be
+/// passed on as a grounded value.
+#[tokio::test]
+async fn a_prompt_returns_grounded_items_each_with_its_sources() {
+    let src = r#"
+effect retrieval:
+    data: grounded
+
+tool retrieve(query: String) -> Grounded<String> uses retrieval
+
+prompt extract_entities(doc: Grounded<String>) -> List<Grounded<String>>:
+    "Extract the named entities from {doc}"
+
+prompt translate(entity: Grounded<String>) -> Grounded<String>:
+    "Translate {entity} to Spanish"
+
+agent extract_then_translate(query: String) -> List<Grounded<String>>:
+    doc = retrieve(query)
+    translated: List<Grounded<String>> = []
+    for entity in extract_entities(doc):
+        translated = translated + [translate(entity)]
+    return translated
+"#;
+    let ir = ir_of(src);
+    let rt = Runtime::builder()
+        .tool("retrieve", |_args| async move { Ok(json!("Ada Lovelace met Charles Babbage in London")) })
+        .llm(Arc::new(
+            MockAdapter::new("mock-1")
+                .reply("extract_entities", json!(["Ada Lovelace", "Charles Babbage"]))
+                .reply("translate", json!("Ada Lovelace en español")),
+        ))
+        .default_model("mock-1")
+        .build();
+    let value = run_agent(&ir, "extract_then_translate", vec![Value::String(Arc::from("who"))], &rt).await.expect("run");
+    let Value::List(items) = value else { panic!("expected a list, got {value:?}") };
+    let items = items.iter_cloned();
+    assert_eq!(items.len(), 2);
+    for item in items {
+        let Value::Grounded(item) = item else { panic!("each item is grounded, got {item:?}") };
+        let sources: Vec<String> = item.sources().iter().map(|source| source.name.clone()).collect();
+        assert!(sources.iter().any(|name| name == "retrieve"), "each item keeps the retrieval: {sources:?}");
+    }
+}
+
+/// Grounded items need a grounded input to take their sources from.
+#[tokio::test]
+async fn grounded_items_with_no_grounded_input_are_refused_by_name() {
+    let src = r#"
+prompt guess(topic: String) -> List<Grounded<String>>:
+    "List facts about {topic}"
+
+agent run(topic: String) -> Int:
+    facts = guess(topic)
+    return facts.length()
+"#;
+    let ir = ir_of(src);
+    let rt = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("mock-1").reply("guess", json!(["a", "b"]))))
+        .default_model("mock-1")
+        .build();
+    let error = run_agent(&ir, "run", vec![Value::String(Arc::from("cats"))], &rt).await.expect_err("no sources").to_string();
+    assert!(error.contains("the prompt `guess` has no grounded input to cite"), "{error}");
+}

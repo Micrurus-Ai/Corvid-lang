@@ -186,3 +186,55 @@ fn a_live_view_of_a_search_or_an_embedding_is_refused() {
     );
     assert!(found.iter().any(|e| e.contains("never receives an embedding")), "{found:#?}");
 }
+
+/// `searched approximately` (embeddings E3b-3): on PostgreSQL the migration
+/// builds pgvector's HNSW index with cosine distance, and `nearest` searches
+/// through it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approximate_column_gets_an_hnsw_index_on_postgres() {
+    for database in TestDatabase::every_engine().await {
+        let TestDatabase::Postgres { client, .. } = &database else {
+            database.finish().await;
+            continue;
+        };
+        let source = program(&database.settings()).replace(
+            "    meaning: Embedding<text_small>\n",
+            "    meaning: Embedding<text_small> searched approximately\n",
+        );
+        database.create_tables(&source).await;
+        let index: String = client
+            .query_one("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'Passage_near_meaning'", &[])
+            .await
+            .expect("the approximate index exists")
+            .get(0);
+        assert!(index.contains("USING hnsw") && index.contains("vector_cosine_ops"), "{index}");
+        let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+        let server = embeddings_server().await;
+        let answer = run_ir_with_runtime(&ir, Some("main"), vec![], &runtime_with(&server, None)).await.expect("searches");
+        let Value::String(text) = &answer else { panic!("{answer:?}") };
+        assert!(text.starts_with("north=1.0 "), "the closest row is found through the index: {text}");
+        database.finish().await;
+    }
+}
+
+#[test]
+fn approximate_search_needs_an_embedding_column_on_postgres() {
+    let sqlite = errors("").into_iter().count();
+    assert_eq!(sqlite, 0);
+    let on = |engine: &str, field: &str| {
+        let database = match engine {
+            "postgres" => "database notes:\n    engine: postgres\n    location: env(\"DATABASE_URL\")\n    tls: required\n    connections: 4\n\n",
+            _ => "database notes:\n    engine: sqlite\n    location: \"notes.sqlite\"\n\n",
+        };
+        let source = format!("{MODELS}{database}table Chunk:\n    key id: String\n{field}\n\nagent main() -> Int:\n    return 1\n");
+        match compile_to_ir(&source) {
+            Ok(_) => Vec::new(),
+            Err(diagnostics) => diagnostics.into_iter().map(|d| format!("[{}] {}", d.code, d.message)).collect::<Vec<_>>(),
+        }
+    };
+    assert_eq!(on("postgres", "    meaning: Embedding<text_small> searched approximately"), Vec::<String>::new());
+    let sqlite = on("sqlite", "    meaning: Embedding<text_small> searched approximately");
+    assert!(sqlite.iter().any(|e| e.starts_with("[E0257]") && e.contains("SQLite does not")), "{sqlite:#?}");
+    let text = on("postgres", "    text: String searched approximately");
+    assert!(text.iter().any(|e| e.starts_with("[E0257]") && e.contains("is for an embedding column")), "{text:#?}");
+}
