@@ -2,6 +2,9 @@
 
 Wrap the action button and its status and result elements in a region with `data-corvid-form-region data-corvid-form-progress` to follow a signed-in action. Each group reports its own running, completed, errored and cancelled branches. A reconnect reads the same run. After success or failure, the form shows the action's HTTP status and JSON body. [Runnable form](scripts/fan_out_progress.cor) and [Action form reference](docs/reference/cli.md)
 
+
+Mark a table of retrieved knowledge `grounded` (`table Chunk grounded:`), and each `nearest` result is `Grounded<Ranked<Chunk>>`, with the row as its source. A prompt can then `cites found strictly` the results, and its answer carries the rows it came from. `where` and `get` still return plain rows.
+Run `corvid tour --topic embeddings` to see a whole search program: a model pinned by name and dimension, a table of passages, an agent that splits a document with `text.chunks` and stores each piece's embedding, and a `nearest` search that keeps the strong matches by `score`.
 Follow an action's fan-out while it runs. Send `Prefer: respond-async` on the action's POST to get `202` with `{"kind":"action_run","run":…,"progress":…}`, then read `GET /runs/<run>/progress` as Server-Sent Events, which carry each group's label and its running, completed, errored and cancelled counts. `GET /runs/<run>` gives the state and, at the end, the result. Only the person who started a run can read it, checked afresh on every read.
 A `live` view can now watch a table with an embedding column: the browser receives each row without its vector. A live `nearest` ranking is not available yet.
 

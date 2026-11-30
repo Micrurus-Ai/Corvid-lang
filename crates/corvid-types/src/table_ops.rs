@@ -134,6 +134,16 @@ pub struct TableQuery<'a, 'e> {
     pub nearest: Option<(&'e Expr, &'e Expr)>,
 }
 
+impl TableQuery<'_, '_> {
+    /// Whether the query's results are grounded: a `nearest` search of a
+    /// table declared `grounded` (embeddings E4c-1). The checker's result
+    /// type and its provenance analysis both ask this, so a search is a
+    /// source exactly when its type says it is.
+    pub fn yields_grounded(&self) -> bool {
+        self.table.grounded && self.nearest.is_some() && self.aggregate.is_none()
+    }
+}
+
 /// A stage that turns a query's rows into one value, run by the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueryAggregate {

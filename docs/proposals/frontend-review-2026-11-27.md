@@ -488,6 +488,12 @@ Questions:
 
 Building waits on agent activity AA-1 and AA-2, and on an answer here or one working day (from 2026-12-01).
 
+**Answer:**
+
+1. Agree with `for person`. It reads consistently with `for tenant`, `for agent`, and `for conversation`. It declares the scope the runtime binds from verified context. A fact's subject can be someone else.
+2. Keep `as of:` and `include:` inside the recall call alongside `take:`. Both qualify this read. Check the same examples through the shared parser and browser checker, including both options together and a duplicate option. The explicit `include: unverified` belongs at the call site so a reader can see when the caller broadens the evidence it accepts.
+3. Ship an accessible default memory page over the same documented, authorized reads and actions available to a custom Corvid view. A user should be able to inspect evidence and trust, correct an individual fact, and deliberately confirm forgetting a whole store. The page must display only the facts and operations permitted to this caller; reading personal memory does not confer authority over a tenant-wide store. Show the effective scope of a bulk operation before confirmation. Test refresh after a correction, refusal after revocation, and that following an evidence link enforces access to its source.
+
 ## Follow-up for the backend and AI session
 
 **Answer:**

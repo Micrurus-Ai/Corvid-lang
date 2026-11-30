@@ -337,6 +337,59 @@ Roadmap: Generation constrained to declared types in [backend-ai-roadmap.md](../
 Proof: [typed local prompts](../../crates/corvid-driver/tests/language_model_imports.rs) + [every kind of type](../../crates/corvid-driver/tests/output_constraints.rs) + [random-weight generation](../../crates/corvid-models/tests/gguf_constrained.rs) + [the constraint](../../crates/corvid-models/src/constraint.rs)
 Non-scope: local models only, as hosted providers keep their own structured-output modes; typed streams and refinement ranges and lengths are not constrained, and refinements are checked when decoded.
 
+#### Embeddings That Know Their Model
+
+An embedding only means something beside embeddings from the same model, so its type names the model: `Embedding<text_small>`. Two models can both give 1,536 numbers that mean different things, and in other languages a vector store holds plain `float[]` with the model a string in a config file, so searching one model's index with another's query returns wrong results and no error. In Corvid that search is a compile error naming both models, and vectors another model stored are refused by name, never ranked as if comparable.
+
+- **The model is pinned in source.** `provider:`, `name:` and `embeds: <dimension>` say exactly which model made a vector; each answer is checked against the dimension. `model.embed(text)` is a model call: traced, replayed from its trace, and charged to `@budget` by the model's declared `effects:` (a model with none is refused, so a call's cost is never assumed to be nothing).
+- **A table stores and searches them.** An `Embedding<m>` column stores each vector with the model's identity. `Table.nearest(fn (r) -> r.column, query)` ranks by cosine similarity inside the database, composing with `.where` and `.take`, so only the best rows are read.
+- **Each result says how close it is.** A search returns `Ranked<Row>`, the row as `item` and its `score`. It has one `{item, score}` shape in every client, and the row's vector is never sent to a page. Only a search makes a score: there is no constructor, and a prompt cannot claim one.
+- **On PostgreSQL** the column is pgvector's `vector(N)` with its model recorded on the column, and `searched approximately` builds an HNSW index. It is written in source because it can return different rows at the margin.
+- **A table of retrieved knowledge says so.** `table Chunk grounded:` makes each `nearest` result `Grounded<Ranked<Chunk>>`, with its row as the source, so a prompt can be required to cite the results (`cites found strictly`) and its answer carries the rows it came from.
+- **`text.chunks(size)`** splits a document into overlapping pieces to embed.
+
+```corvid
+effect embedding_call:
+    cost: $0.00002
+
+model text_small:
+    provider: openai
+    name: "text-embedding-3-small"
+    embeds: 1536
+    effects: embedding_call
+
+database notes:
+    engine: sqlite
+    location: env("NOTES_DATABASE")
+
+table Passage:
+    key id: String
+    text: String
+    meaning: Embedding<text_small>
+
+agent added(result: Result<Passage, Conflict<Passage>>) -> Int:
+    return match result:
+        Ok(saved) -> 1
+        Err(conflict) -> 0
+
+agent remember(document: String, text: String) -> Int:
+    stored = 0
+    for chunk in text.chunks(800):
+        passage = Passage(document + "@" + chunk.start.to_string(), chunk.text, text_small.embed(chunk.text))
+        stored = stored + added(Passage.insert(passage))
+    return stored
+
+agent closest(question: String) -> List<Ranked<Passage>>:
+    found = Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
+    return found.filter(fn (r) -> r.score >= 0.5)
+```
+
+Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../proposals/embedding-types.md)
+Tour: `corvid tour --topic embeddings`
+Roadmap: [Embedding types with model identity](../proposals/embedding-types.md)
+Proof: [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
+Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. Local sentence-embedding models come next. No model is bundled or downloaded.
+
 #### Transcripts That Cannot Give Orders
 
 Speech becomes text inside the program, with no Python, no network and no key. `listen.transcribe(audio)` streams each `Segment` as its window is decoded. A segment's words are `Tainted`: what someone said cannot steer a prompt, a tool or an action until the source writes `trusted(segment.text)`. Each transcript is traced by the audio's hash, never the audio, and replays without the model, and the contract lists `Segment`, so every client and an assistant see one shape.

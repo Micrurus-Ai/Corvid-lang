@@ -469,8 +469,48 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
   row's embedding fields are left out, as the application contract
   describes the row: a vector never leaves the server.
 
+#### A table of retrieved knowledge
+
+A table that holds retrieved knowledge says so with `grounded`, and
+each result of a `nearest` search of it is `Grounded`, with its row as
+the source:
+
+```corvid
+table Chunk grounded:
+    key id: String
+    source: String
+    text: String
+    meaning: Embedding<text_small>
+
+agent closest(question: String) -> List<Grounded<Ranked<Chunk>>>:
+    return Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(5)
+
+prompt answer(question: String, found: List<Grounded<Ranked<Chunk>>>) -> Grounded<String>:
+    cites found strictly
+    "Answer {question} from {found}"
+```
+
+- Each source is the row, named by its table and key as a page names
+  it: `Chunk["doc-1@0"]`. Two rows with the same `source` text are
+  still two sources.
+- A page receives each result as `{"value": {"item": ..., "score": ...},
+  "sources": [...]}`: the shape every grounded value has, around the
+  shape every search result has.
+- `cites found strictly` refuses an answer that quotes none of the
+  results' text. An answer built from them is `Grounded`, carrying the
+  rows it came from.
+- `grounded` is declared, never inferred: a table of the program's own
+  records is not retrieved knowledge. A table declared `grounded` with
+  no embedding column to search is `E0258`. With a database named, it
+  is `table Chunk grounded in library:`.
+- Only a `nearest` search grounds its results. `get`, `where` and the
+  writes return the rows themselves, for the program to maintain them;
+  a value without sources can never be cited, so nothing is claimed
+  that was not retrieved.
+
 Narrowed for now:
-- **Exact only.** Both engines rank exactly. On PostgreSQL the column is
+- **Exact unless `searched approximately` says otherwise.** Both engines
+  rank exactly by default. On PostgreSQL the column is
   pgvector's `vector(<dimension>)`. Its migration begins with
   `CREATE EXTENSION IF NOT EXISTS vector`, so a database without pgvector
   says so when the migration runs. The column's model is recorded in its

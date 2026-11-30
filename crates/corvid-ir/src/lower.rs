@@ -2738,6 +2738,7 @@ impl<'a> Lowerer<'a> {
             columns: table.record.fields.iter().map(|f| f.name.name.clone()).collect(),
             unique: table.unique.iter().map(|rule| rule.iter().map(|c| c.name.clone()).collect()).collect(),
             database: ir_database(database)?,
+            grounded: table.grounded,
         })
     }
 
