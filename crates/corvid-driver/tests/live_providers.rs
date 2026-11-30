@@ -154,10 +154,12 @@ async fn openais_media_models_answer_through_declared_models() {
         Ok(corvid_vm::Value::Bytes(image)) if corvid_runtime::image_media_type(image.as_slice()) == Some("image/png") => {
             eprintln!("openai image: {} bytes of PNG", image.as_slice().len())
         }
-        // OpenAI draws with gpt-image-1 only for a verified organization:
-        // an account setting, said plainly rather than failing every run.
-        Err(error) if format!("{error}").to_lowercase().contains("verif") => {
-            eprintln!("::notice::openai image: skipped, the OpenAI organization is not verified for gpt-image-1: {error}")
+        // OpenAI draws with gpt-image-1 only for an organization verified
+        // for it, and answers any other account that the model does not
+        // exist: an account setting, said plainly rather than failing every
+        // run. Any other failure still fails.
+        Err(error) if { let text = format!("{error}").to_lowercase(); text.contains("verif") || text.contains("'gpt-image-1' does not exist") } => {
+            eprintln!("::notice::openai image: skipped, this OpenAI account has no access to gpt-image-1 (OpenAI requires a verified organization: platform.openai.com, Settings, Organization): {error}")
         }
         other => failures.push(format!("image: {other:?}")),
     }
