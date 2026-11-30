@@ -1,5 +1,6 @@
 # Corvid — learnings
 
+A `@budget` now only holds calls it can price. A budgeted agent that can call a model from a provider that bills per token, with no price, does not compile (`E0256`). A budgeted call to such a model chosen at run time, through `CORVID_MODEL`, is refused before it is sent. Give the model `input_cost_per_million` and `output_cost_per_million`, `$0` for a free one. Ollama models need no price.
 On PostgreSQL an embedding column is now pgvector's `vector`: run `corvid migrate plan`, which adds `CREATE EXTENSION IF NOT EXISTS vector`. The column remembers which model its vectors came from, and a program using it with another model is refused before it searches.
 
 A priced model used with `with provider_cache` needs `cache_write_cost_per_million` (and may add `cache_read_cost_per_million`) beside its input and output prices. Cached tokens are then charged at those prices. Without a write price the program does not compile, because a cache write can cost more than an ordinary token.

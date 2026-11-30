@@ -328,6 +328,11 @@ pub trait LlmAdapter: Send + Sync {
     /// asks no model (B21). Providers do not.
     fn precedes_local_models(&self) -> bool { false }
 
+    /// The name of the provider adapter a call reaches through this one:
+    /// its own, unless it forwards to a provider, as a declared model does.
+    /// The runtime reads the provider's billing from it (model prices MP-2).
+    fn serving_adapter_name(&self) -> &str { self.name() }
+
     /// Perform the call. Implementations may take however long they need;
     /// the interpreter awaits.
     fn call<'a>(
@@ -522,6 +527,12 @@ impl LlmRegistry {
     pub fn names(&self) -> Vec<String> {
         let local = self.local.read().unwrap();
         self.adapters.iter().chain(local.iter()).map(|a| a.name().to_string()).collect()
+    }
+
+    /// The provider a call to `model` reaches, when Corvid calls one
+    /// directly; `None` for a mock, a local model, or no adapter at all.
+    pub fn serving_provider(&self, model: &str) -> Option<&'static providers::ModelProvider> {
+        self.adapter_for(model).and_then(|adapter| providers::provider_with_adapter(adapter.serving_adapter_name()))
     }
 
     pub fn adapter_name_for_model(&self, model: &str) -> Option<String> {

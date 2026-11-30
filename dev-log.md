@@ -1,5 +1,21 @@
 # Corvid dev log
 
+### Model prices, MP-2: a budget only holds calls it can price
+
+A `@budget` stops a run at its limit, which only means something if every call under it has a cost. Now one that cannot does not run:
+- **At compile time:** a `@budget` agent whose call tree can reach a prompt routed to a declared model with a billed provider and no price is `E0256`, naming the agent, the prompt and the model, with the fields to write.
+- **At run time:** a prompt that names no model takes `CORVID_MODEL` or the default, which the checker cannot see. Under an open budget, a call to a billed provider's model with no price is refused before it is sent, on both tiers, with `UnpricedModelUnderBudget`.
+
+**Which providers bill:** every one but Ollama. `openai_compat` may be a paid service or a local server, so it counts as billed, and the source says a model is free by declaring `$0`. Nothing is treated as free unless the source says so. The runtime's provider table marks `billed`, and a test holds it equal to the checker's `UNBILLED_MODEL_PROVIDERS`.
+
+**One rule, each tier's own trigger:** `Runtime::require_billed_price` decides. Native code asks it in `llm_dispatch`, beside B6c's cache-write check, when a budget scope is open. The interpreter's budgets live in the interpreter, so it asks at each place it sends a call: a prompt, a stream, each ensemble member, and the judged guard's call. A task-local flag would have missed the ensemble, whose members run on spawned tasks. A declared model reaches its provider through its own adapter, so adapters now say which provider adapter serves them (`serving_adapter_name`).
+
+**Coordinated with the Mac session.** B6c, cached-token prices, landed first in the same pre-send path and took `E0254`, and a prompt-result check took `E0255` the same day, so this is `E0256`. B6c also added `PromptDecl::named_models()` as the one list of a prompt's models. The cost analysis and this check both read it now, and the copy in `cost.rs` is gone.
+
+**Proof:**
+- checker tests: unpriced billed, priced, Ollama, an `openai_compat` model at $0, no budget, a helper's prompt;
+- the runtime rule: billed and unpriced, priced, mock, a declared model forwarding to OpenAI, a declared Ollama model;
+- the interpreter and a compiled binary each refuse a budgeted `CORVID_MODEL` call to OpenAI before sending it.
 ### PostgreSQL ranks `nearest` itself (embeddings E3b-2)
 
 On PostgreSQL, `nearest` is now one query: the `where`, then `"meaning" IS NOT NULL`, `ORDER BY "meaning" <=> $1, <key>` and the `take` as a `LIMIT`, so only the best rows cross the network. Corvid then computes each score from the returned vectors with the formula SQLite uses (`rank_nearest`), and re-sorts stably. The scores a page shows are therefore the same on both engines, and equal distances keep key order, as the database ordered them. SQLite has no vector distance, so its candidates are still read and ranked by the interpreter.

@@ -878,7 +878,7 @@ impl TypeErrorKind {
             Self::ApprovalReachabilityViolation { .. } => "E0110",
             Self::EffectConstraintViolation { .. } => "E0250",
             Self::BudgetUnbounded { .. } => "E0251",
-            Self::BudgetModelUnpriced { .. } => "E0255",
+            Self::BudgetModelUnpriced { .. } => "E0256",
             Self::AssertNotBool { .. } => "E0230",
             Self::EvalUnknownTool { .. } => "E0906",
             Self::EvalUnknownApproval { .. } => "E0111",

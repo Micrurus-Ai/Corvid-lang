@@ -87,7 +87,7 @@ fn a_budget_that_reaches_an_unpriced_billed_model_does_not_compile() {
         .into_iter()
         .find(|error| matches!(error.kind, TypeErrorKind::BudgetModelUnpriced { .. }))
         .unwrap();
-    assert_eq!(error.kind.code(), "E0255");
+    assert_eq!(error.kind.code(), "E0256");
     assert!(error.kind.hint().unwrap().contains("input_cost_per_million"));
 }
 

@@ -654,6 +654,49 @@ mod tests {
     /// A declared price prices a call (model prices MP-1); a model priced by
     /// nothing costs $0; and a `corvid.toml` price overrides the declared
     /// one, while an entry that gives no price leaves it.
+    /// A billed provider's model with no price is refused under a budget
+    /// (model prices MP-2); a priced one, a mock and a local model are not.
+    #[test]
+    fn an_unpriced_billed_model_is_refused_and_others_are_not() {
+        let runtime = Runtime::builder()
+            .llm(Arc::new(crate::llm::openai::OpenAiAdapter::new("not-a-key")))
+            .llm(Arc::new(crate::llm::mock::MockAdapter::new("mock-model")))
+            .build();
+        match runtime.require_billed_price("gpt-4o-mini") {
+            Err(RuntimeError::UnpricedModelUnderBudget { model, provider, price_fields }) => {
+                assert_eq!(model, "gpt-4o-mini");
+                assert_eq!(provider, "OpenAI");
+                assert_eq!(price_fields, ["input_cost_per_million", "output_cost_per_million"]);
+            }
+            other => panic!("expected the unpriced call refused, got {other:?}"),
+        }
+        assert!(runtime.require_billed_price("mock-model").is_ok());
+
+        runtime.register_model_declaration(&priced_declaration("gpt-4o-mini", 0.15, 0.60));
+        assert!(runtime.require_billed_price("gpt-4o-mini").is_ok());
+
+        // A declared model reaches its provider through its own adapter, so
+        // the provider it forwards to is the one that bills.
+        let declared = crate::model_declarations::ModelDeclaration {
+            name: "fast".into(),
+            provider: Some("openai".into()),
+            model_id: Some("gpt-4o-mini".into()),
+            embeds: None,
+            price: None,
+        };
+        runtime.register_model_declaration(&declared);
+        assert!(matches!(runtime.require_billed_price("fast"), Err(RuntimeError::UnpricedModelUnderBudget { .. })));
+        let local = crate::model_declarations::ModelDeclaration {
+            name: "nearby".into(),
+            provider: Some("ollama".into()),
+            model_id: Some("llama3.2".into()),
+            embeds: None,
+            price: None,
+        };
+        runtime.register_model_declaration(&local);
+        assert!(runtime.require_billed_price("nearby").is_ok());
+    }
+
     #[test]
     fn a_call_is_priced_by_its_declaration_unless_the_catalog_prices_it() {
         let runtime = Runtime::builder()

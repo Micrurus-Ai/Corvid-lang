@@ -313,6 +313,11 @@ agent brief(text: String) -> String:
   plus its completion tokens times the output price. The interpreter
   and a compiled binary price it the same way, so the budget, the
   usage ledger and lineage agree.
+- A `@budget` only holds calls it can price. A budgeted agent that can
+  reach a model whose provider bills per token, with no price, does not
+  compile (`E0256`). A budgeted call to such a model chosen at run time,
+  through `CORVID_MODEL`, is refused before it is sent. Ollama bills
+  nothing; for a free model on any other provider, declare `$0`.
 - Give both prices or neither. The old per-token `cost_per_token_in`
   and `cost_per_token_out` no longer compile; the error gives the
   amount to write.

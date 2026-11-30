@@ -98,6 +98,7 @@ impl<'ir> Interpreter<'ir> {
             sampling,
             messages: segments.flatten(),
         };
+        self.require_price_under_budget(&req.model, span)?;
         let chunk_stream = self.runtime.call_llm_stream(req).await
             .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
 

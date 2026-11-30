@@ -131,6 +131,12 @@ fn passed_bound(stack: &[ActiveObservation]) -> Option<(f64, f64)> {
     })
 }
 
+/// Whether native code running here is inside a budget: a budget scope, an
+/// exported agent's bound, or an arm's view of one (model prices MP-2).
+pub fn budget_open() -> bool {
+    ACTIVE_OBSERVATIONS.with(|stack| stack.borrow().iter().any(|open| open.declared_bound_usd.is_some()))
+}
+
 /// Opens the budget scope of a call to an agent with a `@budget` of
 /// `bound`: everything the call spends is held to it, as well as to every
 /// budget open around it. Closed by [`end_budget_scope`] when the call

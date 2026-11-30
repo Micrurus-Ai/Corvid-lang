@@ -120,3 +120,28 @@ fn a_declared_price_prices_the_call_a_budget_is_held_to() {
         other => panic!("expected BudgetExceeded, got {other:?}"),
     }
 }
+
+/// Under a budget, a call to a billed provider's model with no price is
+/// refused before it is sent (model prices MP-2): the default model here is
+/// OpenAI's, with no price anywhere, and nothing reaches the provider.
+#[test]
+fn a_budgeted_call_to_an_unpriced_billed_model_is_refused_before_it_is_sent() {
+    let src = format!("{PROMPT}@budget($0.50)\nagent main() -> String:\n    return answer(\"one\")\n");
+    let ir = ir_of(&src);
+    let rt = Runtime::builder()
+        .llm(Arc::new(corvid_runtime::llm::openai::OpenAiAdapter::new("not-a-key")))
+        .default_model("gpt-4o-mini")
+        .build();
+    let err = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { run_agent(&ir, "main", vec![], &rt).await })
+        .expect_err("the unpriced call is refused");
+    match err.kind {
+        InterpErrorKind::Runtime(corvid_runtime::RuntimeError::UnpricedModelUnderBudget { model, .. }) => {
+            assert_eq!(model, "gpt-4o-mini");
+        }
+        other => panic!("expected the unpriced call refused, got {other:?}"),
+    }
+}
