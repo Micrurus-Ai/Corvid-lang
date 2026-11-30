@@ -22,10 +22,11 @@ fn tool_boom(msg: &str) -> RuntimeError {
 
 /// Read the per-arm outcome tags recorded by the `parallel.outcomes`
 /// host event (slice 52d-2) from a trace file: `(arm_name, outcome,
-/// crossed_irreversible)` in arm order.
+/// crossed_irreversible)` in arm order. With nested groups this is the
+/// outermost group's, whose record closes last.
 fn parallel_outcomes(trace_path: &std::path::Path) -> Vec<(String, String, bool)> {
     let text = std::fs::read_to_string(trace_path).expect("trace readable");
-    for line in text.lines() {
+    for line in text.lines().rev() {
         let v: serde_json::Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(_) => continue,
@@ -500,4 +501,170 @@ async fn replay_with_missing_outcomes_record_diverges_honestly() {
         out.is_err(),
         "a corrupt trace missing the outcomes record must diverge honestly, not succeed: {out:?}"
     );
+}
+
+// ---- Nested groups: cancellation reaches down, crossing reaches up ----
+
+const NESTED_SRC: &str = "\
+effect risky:
+    cost: $0.0
+    trust: autonomous
+    reversible: false
+
+effect safe:
+    cost: $0.0
+    trust: autonomous
+
+tool boom() -> Bool uses safe
+tool boom_wait() -> Bool uses safe
+tool tick() -> Bool uses safe
+tool commit_write() -> Bool uses risky
+tool wait_for_boom() -> Bool uses safe
+tool after_inner() -> Bool uses safe
+
+agent ticks() -> Bool:
+    result = true
+    for i in range(0, 2000):
+        result = tick()
+    return result
+
+agent inner_ticks() -> Bool:
+    parallel:
+        p = ticks()
+        q = ticks()
+    return p
+
+agent outer_cancel() -> Bool:
+    parallel:
+        a = boom()
+        b = inner_ticks()
+    return b
+
+agent inner_commit() -> Bool:
+    parallel:
+        p = commit_write()
+        q = wait_for_boom()
+    return p
+
+agent arm_commits_inside() -> Bool:
+    x = inner_commit()
+    y = after_inner()
+    return y
+
+agent outer_shield() -> Bool:
+    parallel:
+        a = boom_wait()
+        b = arm_commits_inside()
+    return b
+";
+
+/// When an arm's group is cancelled, the arms of a group nested inside it
+/// stop at their next tool call too. Arm `a` fails at once; arm `b` runs a
+/// `parallel:` block of two arms that would call `tick` 4000 times between
+/// them. They stop long before, and `b` is cancelled, with no partial
+/// result, and the run fails with `a`'s error.
+#[tokio::test]
+async fn cancelling_an_arm_stops_the_group_nested_inside_it() {
+    let ir = ir_of(NESTED_SRC);
+    let dir = tempfile::tempdir().unwrap();
+    let trace_path = dir.path().join("nested_cancel.jsonl");
+    let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    {
+        let counted = ticks.clone();
+        let rt = Runtime::builder()
+            .tracer(Tracer::open_path(&trace_path, "r-nested-cancel"))
+            .tool("boom", |_| async move { Err(tool_boom("boom immediately")) })
+            .tool("tick", move |_| {
+                let counted = counted.clone();
+                async move {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    tokio::task::yield_now().await;
+                    Ok(json!(true))
+                }
+            })
+            .build();
+        let err = run_agent(&ir, "outer_cancel", vec![], &rt).await.expect_err("arm a fails");
+        assert!(format!("{:?}", err.kind).contains("boom immediately"), "the failure is a's: {err:?}");
+    }
+    assert!(ticks.load(Ordering::SeqCst) < 4000, "the nested arms ran to the end: {} ticks", ticks.load(Ordering::SeqCst));
+    let outer = parallel_outcomes(&trace_path);
+    let b = outer.iter().find(|(name, ..)| name == "b").expect("arm b recorded");
+    assert_eq!(b.1, "cancelled", "{outer:?}");
+
+    // The recording replays to the same failure without diverging.
+    let replay_rt = Runtime::builder().replay_from(&trace_path).build();
+    let err = run_agent(&ir, "outer_cancel", vec![], &replay_rt).await.expect_err("replay reproduces the failure");
+    let msg = format!("{:?}", err.kind);
+    assert!(msg.contains("boom immediately") && !msg.contains("Divergence"), "{msg}");
+}
+
+/// A nested arm that dispatches a non-reversible tool shields the arm it
+/// runs inside: arm `b`'s nested block commits a write, its sibling `a`
+/// then fails, and `b` still runs `after_inner` to completion.
+#[tokio::test]
+async fn a_non_reversible_step_in_a_nested_group_shields_the_enclosing_arm() {
+    let ir = ir_of(NESTED_SRC);
+    let dir = tempfile::tempdir().unwrap();
+    let trace_path = dir.path().join("nested_shield.jsonl");
+    let committed = Arc::new(tokio::sync::Notify::new());
+    let failed = Arc::new(tokio::sync::Notify::new());
+    let after_ran = Arc::new(AtomicBool::new(false));
+    let rt = Runtime::builder()
+        .tracer(Tracer::open_path(&trace_path, "r-nested-shield"))
+        .tool("commit_write", {
+            let committed = committed.clone();
+            move |_| {
+                let committed = committed.clone();
+                async move {
+                    committed.notify_one();
+                    Ok(json!(true))
+                }
+            }
+        })
+        .tool("boom_wait", {
+            let committed = committed.clone();
+            let failed = failed.clone();
+            move |_| {
+                let committed = committed.clone();
+                let failed = failed.clone();
+                async move {
+                    committed.notified().await;
+                    failed.notify_one();
+                    Err(tool_boom("boom after the nested commit"))
+                }
+            }
+        })
+        // Holds the nested block open until `a` has failed, and long enough
+        // for the outer group to see it, so `b` reaches `after_inner` with
+        // its group already cancelled.
+        .tool("wait_for_boom", {
+            let failed = failed.clone();
+            move |_| {
+                let failed = failed.clone();
+                async move {
+                    failed.notified().await;
+                    for _ in 0..50 {
+                        tokio::task::yield_now().await;
+                    }
+                    Ok(json!(true))
+                }
+            }
+        })
+        .tool("after_inner", {
+            let after_ran = after_ran.clone();
+            move |_| {
+                let after_ran = after_ran.clone();
+                async move {
+                    after_ran.store(true, Ordering::SeqCst);
+                    Ok(json!(true))
+                }
+            }
+        })
+        .build();
+    let out = run_agent(&ir, "outer_shield", vec![], &rt).await;
+    assert!(out.is_err(), "the block fails with a's error: {out:?}");
+    assert!(after_ran.load(Ordering::SeqCst), "arm b was cancelled though its nested arm had committed a write");
+    let outer = parallel_outcomes(&trace_path);
+    let b = outer.iter().find(|(name, ..)| name == "b").expect("arm b recorded");
+    assert_eq!((b.1.as_str(), b.2), ("completed", true), "b completes, marked past a non-reversible step: {outer:?}");
 }

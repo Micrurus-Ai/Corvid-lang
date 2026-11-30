@@ -824,11 +824,26 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              and stops, a shielded arm reaches its recorded terminal, and \
              non-cancelling blocks replay byte-identically. A trace \
              missing its outcomes record diverges honestly rather than \
-             inventing a cancellation.",
+             inventing a cancellation. Each arm also records its start \
+             and end (`parallel.branch.started`, `parallel.branch.finished`, \
+             with its outcome and model spend) in its own buffer, so \
+             lineage shows the block or fan-out as one `parallel` span \
+             with a branch per arm, in arm order, holding that arm's \
+             steps; a stopped or never-started arm is `cancelled`. Groups \
+             nest: cancelling an arm stops the arms of a group nested \
+             inside it at their next tool call, unless they are past a \
+             non-reversible step, and a nested arm's non-reversible step \
+             shields every arm it runs inside. A nested group whose arms \
+             were cancelled with no failure is itself cancelled, never a \
+             partial result. The rules are `corvid_runtime::parallel_group`, \
+             shared by every tier that runs arms.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-vm/src/tests/parallel.rs::arm_past_irreversible_boundary_is_not_cancelled",
             "crates/corvid-vm/src/tests/parallel.rs::replay_reproduces_a_recorded_cancellation",
+            "crates/corvid-vm/src/tests/parallel.rs::cancelling_an_arm_stops_the_group_nested_inside_it",
+            "crates/corvid-vm/src/tests/parallel.rs::a_non_reversible_step_in_a_nested_group_shields_the_enclosing_arm",
+            "crates/corvid-vm/src/tests/fan_out.rs::a_traced_fan_out_is_one_group_with_a_branch_per_item",
         ],
         adversarial_test_refs: &[
             "crates/corvid-vm/src/tests/parallel.rs::reversible_arm_is_cancelled_after_a_sibling_fails",

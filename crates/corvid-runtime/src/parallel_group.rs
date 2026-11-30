@@ -15,6 +15,14 @@
 //!
 //! Each arm's actual cost is charged at the join, in arm order, by the
 //! caller, which owns the budget.
+//!
+//! Groups nest: an arm can call an agent whose body runs a group of its
+//! own. A nested arm's gate knows the arm it runs inside. Cancellation
+//! reaches down: when the enclosing arm's group is cancelled, the nested
+//! arms stop at their next tool call too, unless they are past a
+//! non-reversible step. Crossing reaches up: a nested arm that dispatches a
+//! non-reversible tool marks every enclosing arm as past one, so none of
+//! them is cancelled with the step half-done around it.
 
 use crate::parallel_events::{PARALLEL_BRANCH_FINISHED, PARALLEL_BRANCH_STARTED, PARALLEL_OUTCOMES, PARALLEL_SCHEDULED};
 use crate::Runtime;
@@ -100,6 +108,8 @@ pub struct ArmGate {
     dispatches: AtomicUsize,
     /// Replay: the arm was recorded cancelled after this many calls.
     replay_stop_after: Option<usize>,
+    /// The arm this arm's group runs inside, when groups nest.
+    enclosing: Option<Arc<ArmGate>>,
 }
 
 impl ArmGate {
@@ -116,14 +126,33 @@ impl ArmGate {
                 return Err(ArmStopped);
             }
         }
-        if !self.crossed.load(Ordering::SeqCst) && self.cancel.load(Ordering::SeqCst) {
+        if self.is_cancelled() {
             return Err(ArmStopped);
         }
         self.dispatches.fetch_add(1, Ordering::SeqCst);
         if !reversible {
-            self.crossed.store(true, Ordering::SeqCst);
+            let mut arm = Some(self);
+            while let Some(gate) = arm {
+                gate.crossed.store(true, Ordering::SeqCst);
+                arm = gate.enclosing.as_deref();
+            }
         }
         Ok(())
+    }
+
+    /// Whether this arm must stop: its group, or the group of an arm it runs
+    /// inside, was cancelled, and that arm has done nothing that cannot be
+    /// undone. As crossing reaches up, an arm past a non-reversible step
+    /// has every enclosing arm past one too, so it is never stopped.
+    pub fn is_cancelled(&self) -> bool {
+        let mut arm = Some(self);
+        while let Some(gate) = arm {
+            if gate.cancel.load(Ordering::SeqCst) && !gate.crossed.load(Ordering::SeqCst) {
+                return true;
+            }
+            arm = gate.enclosing.as_deref();
+        }
+        false
     }
 
     /// Whether the arm dispatched a non-reversible tool.
@@ -143,14 +172,23 @@ pub struct ArmGroup {
     names: Vec<String>,
     cancel: Arc<AtomicBool>,
     gates: Vec<Arc<ArmGate>>,
+    /// The arm this group runs inside, when groups nest.
+    enclosing: Option<Arc<ArmGate>>,
 }
 
 impl ArmGroup {
     /// Schedules a group: records `parallel.scheduled` on `runtime`, with
     /// the group's form, label, `limit` and each arm's worst case, and gives
     /// each arm its gate. On replay the gates stop each recorded-cancelled
-    /// arm at its recorded call.
-    pub fn schedule(runtime: &Runtime, form: GroupForm<'_>, limit: Option<usize>, arms: &[ArmPlan]) -> Self {
+    /// arm at its recorded call. `enclosing` is the gate of the arm this
+    /// group runs inside, if any.
+    pub fn schedule(
+        runtime: &Runtime,
+        form: GroupForm<'_>,
+        limit: Option<usize>,
+        arms: &[ArmPlan],
+        enclosing: Option<Arc<ArmGate>>,
+    ) -> Self {
         let combined_cost: f64 = arms.iter().map(|arm| arm.cost).sum();
         let combined_reversible = arms.iter().all(|arm| arm.reversible);
         runtime.emit_host_event(
@@ -183,10 +221,11 @@ impl ArmGroup {
                     crossed: AtomicBool::new(false),
                     dispatches: AtomicUsize::new(0),
                     replay_stop_after: recorded.as_ref().and_then(|rec| rec.cancelled_arm_dispatch_count(i, &arm.name)),
+                    enclosing: enclosing.clone(),
                 })
             })
             .collect();
-        Self { names: arms.iter().map(|arm| arm.name.clone()).collect(), cancel, gates }
+        Self { names: arms.iter().map(|arm| arm.name.clone()).collect(), cancel, gates, enclosing }
     }
 
     /// Arm `index`'s gate, for it to ask at every tool call.
@@ -222,9 +261,18 @@ impl ArmGroup {
         }
     }
 
-    /// Whether a failure cancelled the group: no further arm starts.
+    /// Whether a failure cancelled the group, or the arm it runs inside:
+    /// no further arm starts.
     pub fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::SeqCst)
+        self.cancel.load(Ordering::SeqCst) || self.enclosing.as_deref().is_some_and(ArmGate::is_cancelled)
+    }
+
+    /// Whether the group as a whole was cancelled rather than completed or
+    /// failed: no arm failed, and at least one was cancelled, which can only
+    /// happen when the arm it runs inside was. Such a group has no result,
+    /// so its caller stops as a cancelled arm, never with a partial one.
+    pub fn was_cancelled(outcomes: &[ArmOutcome]) -> bool {
+        !outcomes.contains(&ArmOutcome::Errored) && outcomes.contains(&ArmOutcome::Cancelled)
     }
 
     /// Records `parallel.outcomes` at the join, on the group's `runtime`:
@@ -259,12 +307,46 @@ mod tests {
     use super::*;
 
     fn gate(cancel: bool, replay_stop_after: Option<usize>) -> ArmGate {
+        inside(cancel, replay_stop_after, None)
+    }
+
+    fn inside(cancel: bool, replay_stop_after: Option<usize>, enclosing: Option<Arc<ArmGate>>) -> ArmGate {
         ArmGate {
             cancel: Arc::new(AtomicBool::new(cancel)),
             crossed: AtomicBool::new(false),
             dispatches: AtomicUsize::new(0),
             replay_stop_after,
+            enclosing,
         }
+    }
+
+    #[test]
+    fn cancelling_an_arm_stops_the_arms_nested_inside_it() {
+        let outer = Arc::new(gate(false, None));
+        let nested = inside(false, None, Some(outer.clone()));
+        assert_eq!(nested.before_dispatch(true), Ok(()));
+        outer.cancel.store(true, Ordering::SeqCst);
+        assert_eq!(nested.before_dispatch(true), Err(ArmStopped));
+    }
+
+    #[test]
+    fn a_non_reversible_step_inside_shields_every_enclosing_arm() {
+        let outer = Arc::new(gate(false, None));
+        let nested = inside(false, None, Some(outer.clone()));
+        assert_eq!(nested.before_dispatch(false), Ok(()));
+        assert!(outer.crossed_irreversible());
+        outer.cancel.store(true, Ordering::SeqCst);
+        assert_eq!(outer.before_dispatch(true), Ok(()), "the enclosing arm runs to completion");
+        assert_eq!(nested.before_dispatch(true), Ok(()));
+        assert_eq!(outer.dispatches(), 1, "each arm counts its own calls, as replay reads them");
+    }
+
+    #[test]
+    fn a_group_with_cancelled_arms_and_no_failure_was_cancelled() {
+        use ArmOutcome::*;
+        assert!(ArmGroup::was_cancelled(&[Completed, Cancelled]));
+        assert!(!ArmGroup::was_cancelled(&[Errored, Cancelled]), "the failure is the result");
+        assert!(!ArmGroup::was_cancelled(&[Completed, Completed]));
     }
 
     #[test]

@@ -43,7 +43,10 @@ impl<'ir> Interpreter<'ir> {
     /// returns each one's outcome, in arm order. After a real failure no
     /// further arm starts; one that never started is cancelled.
     /// A cancelled arm's outcome is `InterpErrorKind::ParallelArmCancelled`;
-    /// choosing the block's result from the outcomes is the caller's.
+    /// choosing the block's result from the outcomes is the caller's. When
+    /// the arm this group runs inside was cancelled, so that no arm failed but
+    /// some were cancelled, the whole group is: this returns that
+    /// cancellation, and the caller never sees a partial result.
     pub(super) async fn run_arms<'e>(
         &mut self,
         form: GroupForm<'_>,
@@ -61,7 +64,7 @@ impl<'ir> Interpreter<'ir> {
             .zip(&per_arm)
             .map(|(arm, profile)| ArmPlan { name: arm.name.clone(), cost: profile.cost, reversible: profile.reversible })
             .collect();
-        let group = ArmGroup::schedule(self.runtime, form, limit, &plans);
+        let group = ArmGroup::schedule(self.runtime, form, limit, &plans, self.arm_gate.clone());
 
         let mut buffers = Vec::with_capacity(arms.len());
         let mut arm_runtimes = Vec::with_capacity(arms.len());
@@ -166,7 +169,11 @@ impl<'ir> Interpreter<'ir> {
         //    52d-3 replay reproduces). A HostEvent, which replay
         //    classifies as metadata and skips.
         let outcomes: Vec<(ArmOutcome, f64)> = results.iter().map(|(outcome, cost)| (outcome_of(outcome), *cost)).collect();
+        let only: Vec<ArmOutcome> = outcomes.iter().map(|(outcome, _)| *outcome).collect();
         group.finish(self.runtime, &outcomes);
+        if ArmGroup::was_cancelled(&only) {
+            return Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span));
+        }
         Ok(results.into_iter().map(|(outcome, _)| outcome).collect())
     }
 }
