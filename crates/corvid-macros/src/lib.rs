@@ -191,11 +191,11 @@ fn expand_tool(name_lit: LitStr, f: ItemFn) -> syn::Result<TokenStream2> {
 
     let call_expr = if return_is_unit {
         quote! {
-            __handle.block_on(async { #fn_ident(#(#call_args),*).await });
+            ::corvid_runtime::ffi_bridge::wait(&__handle, async move { #fn_ident(#(#call_args),*).await });
         }
     } else {
         quote! {
-            let __result = __handle.block_on(async { #fn_ident(#(#call_args),*).await });
+            let __result = ::corvid_runtime::ffi_bridge::wait(&__handle, async move { #fn_ident(#(#call_args),*).await });
             ::corvid_runtime::abi::IntoCorvidAbi::into_corvid_abi(__result)
         }
     };
@@ -251,7 +251,7 @@ fn expand_tool(name_lit: LitStr, f: ItemFn) -> syn::Result<TokenStream2> {
         // `Err` is a failed call: report its message and return no
         // answer; the runtime reads the report.
         quote! {
-            match __handle.block_on(async { #fn_ident(#(#json_call_args),*).await }) {
+            match ::corvid_runtime::ffi_bridge::wait(&__handle, async move { #fn_ident(#(#json_call_args),*).await }) {
                 ::std::result::Result::Ok(__value) => ::corvid_runtime::serde_json::to_value(&__value).expect(concat!(
                     "#[tool] `", #tool_name, "`: failed to serialize result to JSON"
                 )),
@@ -263,12 +263,12 @@ fn expand_tool(name_lit: LitStr, f: ItemFn) -> syn::Result<TokenStream2> {
         }
     } else if return_is_unit {
         quote! {
-            __handle.block_on(async { #fn_ident(#(#json_call_args),*).await });
+            ::corvid_runtime::ffi_bridge::wait(&__handle, async move { #fn_ident(#(#json_call_args),*).await });
             ::corvid_runtime::serde_json::Value::Null
         }
     } else {
         quote! {
-            let __result = __handle.block_on(async { #fn_ident(#(#json_call_args),*).await });
+            let __result = ::corvid_runtime::ffi_bridge::wait(&__handle, async move { #fn_ident(#(#json_call_args),*).await });
             ::corvid_runtime::serde_json::to_value(&__result).expect(concat!(
                 "#[tool] `", #tool_name, "`: failed to serialize result to JSON"
             ))

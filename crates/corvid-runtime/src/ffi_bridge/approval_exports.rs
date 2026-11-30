@@ -31,9 +31,7 @@ pub unsafe extern "C" fn corvid_approve_sync(
     let state = bridge();
     let runtime = state.corvid_runtime();
     let label_for_call = label.clone();
-    let result = state
-        .tokio_handle()
-        .block_on(async move { runtime.approval_gate(&label_for_call, args).await });
+    let result = super::wait(&state.tokio_handle(), async move { runtime.approval_gate(&label_for_call, args).await });
     match result {
         Ok(()) => true,
         Err(e) => {

@@ -191,17 +191,16 @@ pub extern "C" fn corvid_deadline_end() {
 /// Run `call` on the runtime's tokio handle within the innermost
 /// deadline, if any: a call that does not finish in time is
 /// `RuntimeError::TimedOut`, an outage.
-pub(crate) fn within_deadline<T>(
+pub(crate) fn within_deadline<T: 'static>(
     handle: &tokio::runtime::Handle,
     call: impl std::future::Future<Output = Result<T, crate::RuntimeError>>,
 ) -> Result<T, crate::RuntimeError> {
     let deadline = DEADLINES.with(|stack| stack.borrow().last().map(|d| (d.at, d.milliseconds)));
     match deadline {
-        None => handle.block_on(call),
+        None => super::wait(handle, call),
         Some((at, milliseconds)) => {
             let left = at.saturating_duration_since(std::time::Instant::now());
-            handle
-                .block_on(async move { tokio::time::timeout(left, call).await })
+            super::wait(handle, async move { tokio::time::timeout(left, call).await })
                 .unwrap_or(Err(crate::RuntimeError::TimedOut { milliseconds }))
         }
     }

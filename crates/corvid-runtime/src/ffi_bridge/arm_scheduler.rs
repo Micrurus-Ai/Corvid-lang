@@ -63,7 +63,7 @@ thread_local! {
 /// has the answer, and anywhere else by blocking on `handle`. Every wait in
 /// native code goes through here, so that an arm that waits always lets the
 /// others run.
-pub fn wait<T: 'static>(handle: &tokio::runtime::Handle, future: impl Future<Output = T> + 'static) -> T {
+pub fn wait<'a, T: 'static>(handle: &tokio::runtime::Handle, future: impl Future<Output = T> + 'a) -> T {
     let current = CURRENT.with(Cell::get);
     if current.is_null() {
         return handle.block_on(future);
@@ -72,7 +72,16 @@ pub fn wait<T: 'static>(handle: &tokio::runtime::Handle, future: impl Future<Out
     // `resume` for exactly as long as that arm runs; the arm is running,
     // because this code is running on its stack.
     let yielder = unsafe { &*current };
-    let answer = yielder.suspend(Box::pin(async move { Box::new(future.await) as Answer }));
+    let borrowed: Pin<Box<dyn Future<Output = Answer> + 'a>> = Box::pin(async move { Box::new(future.await) as Answer });
+    // SAFETY: the future may borrow from this arm's frames (a model call's
+    // prompt and arguments do), which outlive `'a` only while the arm is
+    // suspended here. They are: the arm stays suspended until the scheduler
+    // has driven this future to its answer and resumes the arm with it, and
+    // the scheduler never drops an arm while its future is pending, because
+    // `run_arms` declares its set of pending futures after its arms, so the
+    // set is dropped first, on unwinding too.
+    let waiting: Waiting = unsafe { std::mem::transmute::<Pin<Box<dyn Future<Output = Answer> + 'a>>, Waiting>(borrowed) };
+    let answer = yielder.suspend(waiting);
     *answer
         .downcast::<T>()
         .unwrap_or_else(|_| unreachable!("an arm is resumed with the answer to the future it suspended on"))
@@ -140,6 +149,9 @@ pub fn run_arms<R: 'static>(
     let mut ended: Vec<Option<ArmEnded<R>>> = bodies.iter().map(|_| None).collect();
     let mut arms: Vec<Option<Arm<R>>> = bodies.iter().map(|_| None).collect();
     let mut not_started: VecDeque<(usize, Box<dyn FnOnce() -> R>)> = bodies.into_iter().enumerate().collect();
+    // Declared after `arms`, so it is dropped before them, on unwinding too:
+    // a pending future may borrow from its suspended arm's frames (see
+    // `wait`), and must never outlive that arm.
     let mut waiting: FuturesUnordered<Pin<Box<dyn Future<Output = (usize, Answer)>>>> = FuturesUnordered::new();
     let mut may_start = true;
 
@@ -228,6 +240,30 @@ mod tests {
         assert_eq!(values(ended), [Some(1), Some(2), Some(3), Some(4)]);
         // One after another would take 160 + 120 + 80 + 40 = 400 ms.
         assert!(took < Duration::from_millis(300), "the waits did not overlap: {took:?}");
+    }
+
+    /// A wait through the bridge's own helper, the one model calls and typed
+    /// tools use, suspends its arm like any other, so two arms' calls
+    /// overlap.
+    #[test]
+    fn calls_through_the_bridge_overlap_on_arms() {
+        let rt = runtime();
+        let handle = rt.handle().clone();
+        let call = |handle: &tokio::runtime::Handle, value: i64| {
+            let handle = handle.clone();
+            Box::new(move || {
+                super::super::outage::within_deadline(&handle, async move {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    Ok::<i64, crate::RuntimeError>(value)
+                })
+                .expect("the call answers")
+            }) as Box<dyn FnOnce() -> i64>
+        };
+        let started = Instant::now();
+        let ended = run_arms(&handle, vec![call(&handle, 1), call(&handle, 2)], 2, |_, _| true);
+        let took = started.elapsed();
+        assert_eq!(values(ended), [Some(1), Some(2)]);
+        assert!(took < Duration::from_millis(270), "the bridge's wait blocked the other arm: {took:?}");
     }
 
     #[test]
