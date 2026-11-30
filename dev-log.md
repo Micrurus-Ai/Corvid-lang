@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### A native link never reads a half-written runtime archive
+
+Under the gate's parallel load, the first native build of a test sometimes failed right after the runtime's sources changed. The Mac session saw the same in a ten-way stress run. Cargo rewrites `target/<profile>/libcorvid_runtime.a` in place when any process rebuilds it, and native builds both check that file's stamp and link it, so a check or a link could read half an archive.
+
+**The fix:**
+- A checked development archive is linked from a whole copy named for its runtime stamp. The copy is written to a temporary name and renamed into place, so it is complete the moment it exists.
+- Copies for older stamps are removed. An installed archive, which no build rewrites, is linked where it is.
+- Rebuilds within one process run one at a time, and a stamp check that reads the archive mid-rewrite rebuilds and reads it again, a few times, before the archive is called stale.
+
+**Proof:** a unit test that a checked archive is linked from a settled copy and an older copy is removed; the driver's 44 native tests and the native parity tests through the new path.
 ### OpenAI holds every variant to its fields
 
 The live-provider run caught OpenAI answering the sum type `Tone` with three fields for `Harsh`, which has one. A variant's fields travel as a tuple, which OpenAI's strict mode cannot say, so every reply type holding a sum type was sent without strict mode: the model was shown the shape, not held to it, and the first live run had passed by luck.
