@@ -78,6 +78,12 @@ agent triage(ticket: Ticket) -> Verdict:
   - **At run time.** A prompt that names no model is served by `CORVID_MODEL` or the runtime's default, which the checker cannot see. A call made under an open budget, to a billed provider's model with no price from the declaration or `corvid.toml`, is refused before it is sent, naming the model and the fields. It is never sent and recorded at $0. The test mock and local models are not billed providers, so tests and offline runs are unaffected.
   - **Outside a budget.** An unpriced billed call runs, and its cost is recorded as unknown (MP-3 carries it into `llm.usage`, the ledger and lineage), never as $0.
 - [ ] MP-3. The record. `llm.usage` carries the prices the cost was computed from, and `corvid observe` and lineage show unknown as unknown.
+  Design, written 2026-11-30 before building:
+  - **One flag beside the amount.** About 70 files read `cost_usd`, so its type stays a number of dollars: the known spend, $0 when nothing is known. Beside it, every record gains `priced`: `LlmUsageRecord`, the `llm.usage` event, and each lineage span with model usage. A reader that shows a cost reads `priced` first, so $0 is never shown for an unknown cost.
+  - **Where the cost came from.** `llm.usage` carries `prices`: the per-million rates the cost was computed from (the cache rates when B6c's apply), or `null` when the call was unpriced. A replay or an audit recomputes the cost from the event alone.
+  - **Totals say what they do not know.** `LlmUsageTotals` and the `corvid observe` summary gain `unpriced_calls`. A total reads "$0.42, plus 3 calls of unknown cost", never "$0.42" alone, and a lineage group sums its known spend and counts its unpriced calls.
+  - **Old traces still read.** `priced` and `prices` are read with defaults: a trace recorded before MP-3 has neither, and reads as priced at its recorded `cost_usd`, as it was.
+  - **Not here:** exact decimal money (filed on the backend roadmap), and the contract's estimate (MP-4).
 - [ ] MP-4. The contract and the frontend's cost estimate, with frontend development.
   Frontend development answered review item 18 on 2026-11-30, so MP-4 is built to it:
   - each model's prices are two exact decimal strings, in dollars per million tokens;
