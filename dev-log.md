@@ -1,5 +1,20 @@
 # Corvid dev log
 
+### One-command deployment, SH-1d: a declared model's key is part of the plan
+
+`corvid ship --plan` now lists the API key each declared hosted model needs, and refuses the deploy when it is not set, naming the key and the model: `NOT SET  OPENAI_API_KEY  (model \`fast\`'s OpenAI key)`.
+
+**Built on the Mac's E1b.** A `model` declaration names its provider, and `corvid_runtime::llm::providers::provider_named` maps that to the provider the runtime registers, with its key variables. The deploy reads the same table the runtime does, so the two cannot disagree.
+
+**Decided:**
+- **One variable per key.** The deploy names the provider's first key variable, the one the runtime reads first. Gemini's `GEMINI_API_KEY` still works when an app is run by hand, but every deploy file (Kubernetes, Fly, systemd) names one variable per key.
+- **Noticed at the first model call.** Without its key, a provider's adapter is not registered, so the first call to it fails.
+- **Nothing for a program that calls no model, or for a model that needs no key** (Ollama, a local file).
+- **Still the developer's to set:** a model chosen at run time (`CORVID_MODEL`, a `model:` id with no declaration). The deploy cannot know its provider.
+
+**Proof:**
+- `tests/program_requirements.rs`: keys per hosted model, none for Ollama, none for a program that calls no model.
+- `tests/ship_plan.rs`: an unset key is refused naming the model, and a set key is ready and never printed.
 ### `model.embed(text)` (embeddings E1c-2 and E1c-3)
 
 `text_small.embed(text)` gives `Embedding<text_small>` from the model's provider: OpenAI or Ollama, through the runtime's existing embedders, the key read from the provider table. The checker allows it only on a model with `embeds: N`, `provider:`, `name:` and `effects:` (`E0243` names the missing one), with one `String` argument; `@budget` charges each call the model's effects, which cost analysis reads from the declaration. The call is traced as a model call named `text_small.embed` (format `embedding`) whose identity is the provider's model hashed, so a replay serves the recorded vector without the provider and a changed model diverges; differential and mutation replay work as for any model call. A vector of another length than `embeds: N` fails by name. `meaning.values()` gives the numbers, for a program that exports a vector on purpose.

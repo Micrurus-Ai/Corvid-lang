@@ -110,3 +110,38 @@ fn the_web_starter_writes_no_recorded_answers() {
     let config = std::fs::read_to_string(site.join("corvid.toml")).unwrap();
     assert!(!config.contains("[models]") && config.contains("[http]"), "{config}");
 }
+
+/// A declared model's provider key is part of the plan (SH-1d): unset, the
+/// deploy is refused naming the key and the model that needs it; set, the
+/// plan is ready and prints only that it is set.
+#[test]
+fn a_declared_models_key_is_planned_and_refused_when_unset() {
+    let source = "model fast:\n    provider: openai\n    name: \"gpt-4o-mini\"\n\n\
+                  prompt brief(notes: String) -> String:\n    route:\n        _ -> fast\n    \"Summarize: {notes}\"\n\n\
+                  agent main() -> String:\n    return brief(\"milk\")\n";
+    let dir = app_dir(source);
+    let app = dir.path().join("payments");
+    let unset = Command::new(corvid_bin())
+        .args(["ship", "--plan"])
+        .arg(&app)
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("CORVID_ANSWERS")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&unset.stdout), String::from_utf8_lossy(&unset.stderr));
+    assert_eq!(unset.status.code(), Some(1), "{out}");
+    assert!(out.contains("NOT SET  OPENAI_API_KEY  (model `fast`'s OpenAI key)"), "{out}");
+    assert!(out.contains("`OPENAI_API_KEY` is not set in this shell"), "{out}");
+
+    let set = Command::new(corvid_bin())
+        .args(["ship", "--plan"])
+        .arg(&app)
+        .env("OPENAI_API_KEY", "sk-test-value")
+        .env_remove("CORVID_ANSWERS")
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&set.stdout), String::from_utf8_lossy(&set.stderr));
+    assert_eq!(set.status.code(), Some(0), "{out}");
+    assert!(out.contains("set      OPENAI_API_KEY  (model `fast`'s OpenAI key)"), "{out}");
+    assert!(!out.contains("sk-test-value"), "the key's value is never printed: {out}");
+}

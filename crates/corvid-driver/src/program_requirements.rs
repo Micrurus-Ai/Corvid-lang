@@ -70,6 +70,9 @@ pub enum VariableReader {
     OAuthClientId { provider: String },
     /// A sign-in provider's OAuth client secret.
     OAuthClientSecret { provider: String },
+    /// The API key of the hosted provider a declared `model` names, with
+    /// `provider:` (embeddings E1b; deploy SH-1d).
+    ModelProviderKey { model: String, provider: String },
 }
 
 /// When a missing variable is noticed.
@@ -96,6 +99,7 @@ impl std::fmt::Display for VariableReader {
             Self::TracesLocation => write!(f, "traces location"),
             Self::OAuthClientId { provider } => write!(f, "sign-in provider `{provider}` client id"),
             Self::OAuthClientSecret { provider } => write!(f, "sign-in provider `{provider}` client secret"),
+            Self::ModelProviderKey { model, provider } => write!(f, "model `{model}`'s {provider} key"),
         }
     }
 }
@@ -155,6 +159,26 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
             _ => computed_secret_names.push(agent.to_string()),
         }
     });
+
+    // A declared model names its provider, so the key it needs is known
+    // before the app runs. The deploy names the provider's first key
+    // variable, the one the runtime reads first, so the deploy files name
+    // exactly one variable per key. A model that needs no key (Ollama, a
+    // local file) adds nothing, and nor does a program that calls no model.
+    if calls_models {
+        for model in &ir.models {
+            let Some(provider) = model.provider.as_deref().and_then(corvid_runtime::llm::providers::provider_named) else {
+                continue;
+            };
+            if let Some(name) = provider.key_vars.first() {
+                variables.push(RequiredVariable {
+                    name: (*name).to_string(),
+                    reader: VariableReader::ModelProviderKey { model: model.name.clone(), provider: provider.name.to_string() },
+                    when: NeededWhen::AtFirstUse,
+                });
+            }
+        }
+    }
 
     for connector in &ir.connectors {
         for name in crate::connector_startup::connector_secret_names(connector) {

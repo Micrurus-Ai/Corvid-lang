@@ -106,3 +106,48 @@ fn a_computed_secret_name_is_reported_by_agent() {
     let found = requirements();
     assert_eq!(found.computed_secret_names, vec!["has_named_key".to_string()]);
 }
+
+fn requirements_of(source: &str) -> corvid_driver::ProgramRequirements {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let main = dir.path().join("main.cor");
+    std::fs::write(&main, source).unwrap();
+    program_requirements(source, &main).unwrap_or_else(|diags| panic!("{diags:#?}"))
+}
+
+const MODELS: &str = "model fast:\n    provider: openai\n    name: \"gpt-4o-mini\"\n\n\
+                      model careful:\n    provider: gemini\n    name: \"gemini-2.0-flash\"\n\n\
+                      model nearby:\n    provider: ollama\n    name: \"llama3\"\n\n\
+                      prompt brief(notes: String) -> String:\n    route:\n        _ -> fast\n    \"Summarize: {notes}\"\n\n";
+
+/// A declared model names its provider, so a deploy knows the key it needs
+/// before the app runs (SH-1d): one variable per hosted model, the one the
+/// runtime reads first, noticed at the first model call. A provider that
+/// needs no key adds nothing.
+#[test]
+fn a_declared_models_provider_key_is_needed_at_first_use() {
+    let found = requirements_of(&format!("{MODELS}agent main() -> String:\n    return brief(\"milk\")\n"));
+    let keys: Vec<(String, String, NeededWhen)> = found
+        .variables
+        .iter()
+        .filter(|v| matches!(v.reader, VariableReader::ModelProviderKey { .. }))
+        .map(|v| (v.name.clone(), v.reader.to_string(), v.when))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            ("GOOGLE_API_KEY".to_string(), "model `careful`'s Gemini key".to_string(), NeededWhen::AtFirstUse),
+            ("OPENAI_API_KEY".to_string(), "model `fast`'s OpenAI key".to_string(), NeededWhen::AtFirstUse),
+        ]
+    );
+}
+
+/// A program that calls no model needs no model's key, whatever it declares.
+#[test]
+fn a_program_that_calls_no_model_needs_no_model_key() {
+    let found = requirements_of(&format!("{MODELS}agent main() -> Int:\n    return 1\n"));
+    assert!(
+        !found.variables.iter().any(|v| matches!(v.reader, VariableReader::ModelProviderKey { .. })),
+        "{:#?}",
+        found.variables
+    );
+}
