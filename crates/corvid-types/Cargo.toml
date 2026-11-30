@@ -17,6 +17,7 @@ corvid-currency = { workspace = true }
 corvid-models = { workspace = true }
 # What a plain name is, for output names a model file brings in (B51 N6).
 corvid-syntax = { workspace = true }
+serde_json.workspace = true
 serde = { workspace = true }
 toml = { workspace = true }
 

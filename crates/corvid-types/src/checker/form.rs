@@ -297,6 +297,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    pub(super) fn declared_view_route(&self, action: &str) -> Option<&'a corvid_ast::HttpRouteDecl> {
+        self
+            .file
+            .decls
+            .iter()
+            .filter_map(|d| match d {
+                Decl::Server(server) => Some(server),
+                _ => None,
+            })
+            .flat_map(|s| &s.routes)
+            .find(|r| action.split_once(' ') == Some((r.method.as_str(), r.path.as_str())))
+    }
+
     pub(super) fn check_form_for(&mut self, name: &Ident, args: &[Expr]) -> Type {
         let [target, initial, label] = args else {
             self.errors.push(TypeError::new(
@@ -333,16 +346,7 @@ impl<'a> Checker<'a> {
             );
             return Type::String;
         };
-        let route = self
-            .file
-            .decls
-            .iter()
-            .filter_map(|d| match d {
-                Decl::Server(server) => Some(server),
-                _ => None,
-            })
-            .flat_map(|s| &s.routes)
-            .find(|r| action.split_once(' ') == Some((r.method.as_str(), r.path.as_str())));
+        let route = self.declared_view_route(action);
         let Some(r) = route else {
             self.form_error(
                 target.span(),

@@ -1,5 +1,10 @@
 # Corvid dev log
 
+### Typed stream rows
+
+The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](docs/proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
+
+
 ### Provenance through collections, and a provenance benchmark that compiles
 
 Fixing the provenance benchmark showed that nine of its ten Corvid programs did not compile, and the commonest retrieval program could not be written: summarise each retrieved document, then answer from all the summaries. Provenance was lost at three layers. The checker's analysis did not follow lists or loops, `cites` refused a list, and the interpreter merged sources only from top-level `Grounded` arguments. The fix is one rule: **a value is grounded if it holds a `Grounded` value anywhere, its sources the union** ([proposal](docs/proposals/provenance-through-collections.md)).

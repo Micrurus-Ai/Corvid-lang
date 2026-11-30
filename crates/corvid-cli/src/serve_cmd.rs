@@ -566,7 +566,7 @@ pub(crate) fn cmd_serve(
         .route(live::PATH, on(MethodFilter::GET, live::upgrade))
         .route("/.well-known/corvid/stream.js", on(MethodFilter::GET, || async {
             ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                include_str!("serve_cmd/stream.js"))
+                concat!(include_str!("serve_cmd/stream_renderer.js"), "\n", include_str!("serve_cmd/stream.js")))
         }))
         .route("/openapi.json", on(MethodFilter::GET, serve_openapi));
 

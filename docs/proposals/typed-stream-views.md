@@ -1,6 +1,6 @@
 # Render a typed stream in a Corvid view
 
-Status: frontend proposal. The renderer below runs in Corvid today. Connecting it to a browser stream is proposed work.
+Status: frontend binding implemented for fixed GET routes and local string, record and choice item shapes. Edge lifecycle verification is pending.
 
 A code-review page should show the first finding while the review is still running. A developer writes an ordinary function for one finding. The same function can render saved findings after a reload.
 
@@ -39,7 +39,7 @@ test renders_each_review_event:
     assert review_row(Finished("Review complete")).html.contains("Review complete")
 ```
 
-## Proposed binding
+## Binding
 
 For a declared route returning `Stream<ReviewEvent>`, write `ui.stream("GET /review/events", review_row)`. The method and path identify an existing route using the convention from `form_for`. The compiler looks up its item type and checks the renderer parameter and `ui.View` result. Renaming the route or removing a variant gives the author a source diagnostic. A caller can also use `issue_row` directly with a route returning `Stream<Issue>`.
 
@@ -53,7 +53,7 @@ Start on explicit activation. Append each row without replacing earlier nodes or
 
 ## Acceptance
 
-Run `python scripts/verify_stream_renderer.py --cli PATH_TO_CORVID` to check the renderer above against the item type exported by this route. This exercises the compiler and the contract before the browser binding is available.
+Run `python scripts/verify_stream_renderer.py --cli PATH_TO_CORVID --channel msedge`. The command checks the positive and negative programs, starts the real routes with a controlled loopback provider, and exercises the mounted views in Edge. Omit `--channel msedge` to run the compiler, HTTP and row-rendering checks alone.
 
 - Serve a real route that yields one record and waits on a test-controlled signal. Interact with the first row before releasing the producer. Repeat with the choice renderer above and confirm text escaping in the DOM.
 - Complete an empty stream, then fail a separate stream after its first item. Check terminal state, retained rows and focus. Unmount a running view and verify the connection closes and the provider receives no second request.
