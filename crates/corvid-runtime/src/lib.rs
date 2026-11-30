@@ -43,6 +43,7 @@ pub mod calibration;
 pub mod cache;
 pub mod capability_contract;
 pub mod catalog;
+pub mod change_log;
 pub mod catalog_c_api;
 pub mod citation;
 pub mod connectors;

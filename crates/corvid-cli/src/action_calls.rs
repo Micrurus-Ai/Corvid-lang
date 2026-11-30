@@ -37,6 +37,10 @@ pub(crate) struct ActionEndpoint {
     pub(crate) whole_input: Option<Type>,
     /// For each declared parameter, in order: whether it is the caller.
     pub(crate) callers: Vec<bool>,
+    /// Whether a run can be undone by restoring the rows it wrote: every
+    /// tool it can reach is reversible, and nothing it reaches is a call the
+    /// strict walk cannot see (agent activity AA-2).
+    pub(crate) reversible: bool,
 }
 
 /// Every declared action.
@@ -68,6 +72,7 @@ pub(crate) fn catalog(ir: &corvid_ir::IrFile) -> anyhow::Result<Vec<Arc<ActionEn
             whole_input: whole_input_type(params.iter().map(|(_, ty)| ty)).cloned(),
             params,
             callers,
+            reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
         }));
     }
     Ok(catalog)

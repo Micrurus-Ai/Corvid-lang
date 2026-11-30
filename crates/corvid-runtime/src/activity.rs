@@ -136,6 +136,15 @@ impl ActivityStore {
              create index if not exists action_activity_person on action_activity (tenant_id, actor_id, seq);",
         )
         .map_err(store_error)?;
+        // The rows a reversible change wrote (AA-2), kept apart from what a
+        // person reads. A store made before AA-2 gains the column here.
+        let has_changes: bool = conn
+            .prepare("select 1 from pragma_table_info('action_activity') where name = 'changes'")
+            .and_then(|mut statement| statement.exists([]))
+            .map_err(store_error)?;
+        if !has_changes {
+            conn.execute_batch("alter table action_activity add column changes text").map_err(store_error)?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -169,6 +178,27 @@ impl ActivityStore {
 
     pub fn set_execution(&self, id: &str, execution: &Execution) -> Result<(), RuntimeError> {
         self.set(id, "execution", &to_json(execution))
+    }
+
+    /// The entry's undo part, as the person reads it (AA-2).
+    pub fn set_undo(&self, id: &str, undo: &serde_json::Value) -> Result<(), RuntimeError> {
+        self.set(id, "undo", &undo.to_string())
+    }
+
+    /// The rows a reversible change wrote, which undo restores (AA-2).
+    pub fn set_changes(&self, id: &str, changes: &[crate::change_log::RowChange]) -> Result<(), RuntimeError> {
+        self.set(id, "changes", &to_json(&changes))
+    }
+
+    pub fn changes(&self, id: &str) -> Result<Vec<crate::change_log::RowChange>, RuntimeError> {
+        let Some(seq) = seq_of(id) else { return Ok(Vec::new()) };
+        let conn = self.conn.lock().unwrap();
+        let text: Option<String> = conn
+            .query_row("select changes from action_activity where seq = ?1", params![seq], |row| row.get(0))
+            .optional()
+            .map_err(store_error)?
+            .flatten();
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
     }
 
     /// The entry for the approval queue's `approval_id`, so a reviewer's
