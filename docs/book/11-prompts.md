@@ -273,6 +273,14 @@ prompt brief(notes: String) -> String:
   OpenAI and Gemini 2.5 cache long prompts on their own, declared or not.
 - Every call records the prompt tokens the provider read from and wrote to its
   cache, in the usage ledger and the trace's `llm.usage` event.
+- A priced model can add its cache prices beside its others,
+  `cache_read_cost_per_million` and `cache_write_cost_per_million`, and
+  cache reads and writes are then charged at those prices. A read with no
+  price is charged the input price, which can only over-count.
+- A write has no default, because a provider may charge more for one than for
+  an ordinary token. Caching a prompt to a priced model with no
+  `cache_write_cost_per_million` is a compile error (`E0254`), and a price
+  only `corvid.toml` gives is checked the same way before the call.
 
 ## Budgets
 

@@ -23,6 +23,42 @@ pub struct RegisteredModel {
     /// Whether the entry gives a price, so a table that leaves the price out
     /// is told apart from a free model (model prices MP-1).
     pub priced: bool,
+    /// What a prompt token read from the provider's cache costs (AI
+    /// breadth B6c), or `None` to price it at `cost_per_token_in`.
+    pub cost_per_cache_read_token: Option<f64>,
+    /// What a prompt token written to the provider's cache costs, or
+    /// `None` when not declared.
+    pub cost_per_cache_write_token: Option<f64>,
+}
+
+/// A model's prices per token, from its declaration or its catalog entry,
+/// and the one formula that prices a call with them (AI breadth B6c).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CallPrices {
+    pub per_token_in: f64,
+    pub per_token_out: f64,
+    pub per_cache_read_token: Option<f64>,
+    pub per_cache_write_token: Option<f64>,
+}
+
+impl CallPrices {
+    /// What a call with `usage` costs: cache reads and writes at their own
+    /// prices and the rest of the prompt at the input price. The cache
+    /// counts are part of `prompt_tokens`, as every adapter reports them. A
+    /// read with no declared price is priced at the input price, which can
+    /// only over-count, because no provider charges more for a read. A
+    /// write with no declared price is priced at the input price too, but a
+    /// priced model is never asked to cache without one (the checker and
+    /// `Runtime::require_cache_write_price` refuse it).
+    pub fn cost(&self, usage: crate::llm::TokenUsage) -> f64 {
+        let read = u64::from(usage.cache_read_tokens);
+        let write = u64::from(usage.cache_write_tokens);
+        let fresh = u64::from(usage.prompt_tokens).saturating_sub(read).saturating_sub(write);
+        self.per_token_in * fresh as f64
+            + self.per_cache_read_token.unwrap_or(self.per_token_in) * read as f64
+            + self.per_cache_write_token.unwrap_or(self.per_token_in) * write as f64
+            + self.per_token_out * f64::from(usage.completion_tokens)
+    }
 }
 
 impl RegisteredModel {
@@ -45,6 +81,8 @@ impl RegisteredModel {
             cost_per_token_in: 0.0,
             cost_per_token_out: 0.0,
             priced: false,
+            cost_per_cache_read_token: None,
+            cost_per_cache_write_token: None,
         }
     }
 
@@ -125,9 +163,32 @@ impl RegisteredModel {
         self
     }
 
+    pub fn cost_per_cache_read_token(mut self, cost: f64) -> Self {
+        self.cost_per_cache_read_token = Some(cost);
+        self
+    }
+
+    pub fn cost_per_cache_write_token(mut self, cost: f64) -> Self {
+        self.cost_per_cache_write_token = Some(cost);
+        self
+    }
+
     pub fn estimated_cost(&self, prompt_tokens: u64, completion_tokens: u64) -> f64 {
-        self.cost_per_token_in * prompt_tokens as f64
-            + self.cost_per_token_out * completion_tokens as f64
+        self.prices().cost(crate::llm::TokenUsage {
+            prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
+            completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
+            ..Default::default()
+        })
+    }
+
+    /// The entry's prices, for [`CallPrices::cost`].
+    pub fn prices(&self) -> CallPrices {
+        CallPrices {
+            per_token_in: self.cost_per_token_in,
+            per_token_out: self.cost_per_token_out,
+            per_cache_read_token: self.cost_per_cache_read_token,
+            per_cache_write_token: self.cost_per_cache_write_token,
+        }
     }
 }
 
@@ -420,6 +481,7 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             spec.get("task_capabilities"),
         )?;
         let price = parse_price(path, name, spec)?;
+        let (cache_read, cache_write) = parse_cache_prices(path, name, spec, price.is_some())?;
         catalog.register(RegisteredModel {
             name: name.clone(),
             provider,
@@ -438,6 +500,8 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             cost_per_token_in: price.map_or(0.0, |(input, _)| input),
             cost_per_token_out: price.map_or(0.0, |(_, output)| output),
             priced: price.is_some(),
+            cost_per_cache_read_token: cache_read,
+            cost_per_cache_write_token: cache_write,
         });
     }
     Ok(catalog)
@@ -495,6 +559,35 @@ fn parse_string_list_field(
             })
         })
         .collect()
+}
+
+/// A table's cache prices per token (AI breadth B6c), from
+/// `cache_read_cost_per_million` and `cache_write_cost_per_million`. A cache
+/// price prices part of a call's prompt, so it needs the model's input and
+/// output prices beside it.
+fn parse_cache_prices(
+    path: &Path,
+    model_name: &str,
+    spec: &toml::value::Table,
+    priced: bool,
+) -> Result<(Option<f64>, Option<f64>), RuntimeError> {
+    let refuse = |message: String| RuntimeError::ModelCatalogParse { path: path.to_path_buf(), message };
+    let read = |field: &str| -> Result<Option<f64>, RuntimeError> {
+        let Some(value) = spec.get(field) else { return Ok(None) };
+        let amount = parse_cost_field(path, model_name, Some(value))?;
+        if !(amount.is_finite() && amount >= 0.0) {
+            return Err(refuse(format!("model `{model_name}`: `{field}` is a dollar amount of zero or more")));
+        }
+        if !priced {
+            return Err(refuse(format!(
+                "model `{model_name}` gives `{field}` without `{}` and `{}`: a cache price prices part of a call's prompt, so the model needs its prices too",
+                corvid_ast::MODEL_INPUT_PRICE_FIELD,
+                corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+            )));
+        }
+        Ok(Some(amount / corvid_ast::TOKENS_PER_PRICE))
+    };
+    Ok((read(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD)?, read(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD)?))
 }
 
 /// A table's price per token, from its price per million tokens, as a
@@ -827,6 +920,27 @@ output_cost_per_million = 75
         std::fs::write(&path, "[llm.models.haiku]\ncapability = \"basic\"\n").unwrap();
         let catalog = ModelCatalog::load_from_path(&path).unwrap().unwrap();
         assert!(!catalog.get("haiku").unwrap().priced);
+    }
+
+    /// Cache prices per million tokens (AI breadth B6c), read per token,
+    /// and refused without the model's input and output prices.
+    #[test]
+    fn a_catalog_entry_reads_its_cache_prices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corvid.toml");
+        std::fs::write(
+            &path,
+            "[llm.models.haiku]\ninput_cost_per_million = 1.0\noutput_cost_per_million = 5.0\ncache_read_cost_per_million = \"$0.10\"\ncache_write_cost_per_million = 1.25\n",
+        )
+        .unwrap();
+        let catalog = ModelCatalog::load_from_path(&path).unwrap().unwrap();
+        let haiku = catalog.get("haiku").unwrap();
+        assert!((haiku.cost_per_cache_read_token.unwrap() - 0.0000001).abs() < 1e-15);
+        assert!((haiku.cost_per_cache_write_token.unwrap() - 0.00000125).abs() < 1e-15);
+
+        std::fs::write(&path, "[llm.models.haiku]\ncache_write_cost_per_million = 1.25\n").unwrap();
+        let error = ModelCatalog::load_from_path(&path).unwrap_err().to_string();
+        assert!(error.contains("prices part of a call's prompt"), "{error}");
     }
 
     #[test]

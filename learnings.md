@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A priced model used with `with provider_cache` needs `cache_write_cost_per_million` (and may add `cache_read_cost_per_million`) beside its input and output prices. Cached tokens are then charged at those prices. Without a write price the program does not compile, because a cache write can cost more than an ordinary token.
+
 Give a model its price, per million tokens as the provider publishes it: `input_cost_per_million: $0.15` and `output_cost_per_million: $0.60` on the `model` declaration, both or neither. Every call to it is then priced, so a `@budget` stops at the real spend, on the interpreter and in a compiled binary. A `corvid.toml` `[llm.models.<name>]` entry with the same two fields overrides the price for a deployment. The old per-token `cost_per_token_in` and `cost_per_token_out` no longer compile; the error gives the amount to write.
 Embedding columns and `nearest` now work on PostgreSQL too, exactly as on SQLite. pgvector's own index for very large tables comes next.
 

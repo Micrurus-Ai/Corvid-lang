@@ -639,7 +639,12 @@ mod tests {
             provider: None,
             model_id: None,
             embeds: None,
-            price: Some(crate::model_declarations::DeclaredPrice { input_per_million: input, output_per_million: output }),
+            price: Some(crate::model_declarations::DeclaredPrice {
+                input_per_million: input,
+                output_per_million: output,
+                cache_read_per_million: None,
+                cache_write_per_million: None,
+            }),
         }
     }
 
@@ -656,7 +661,9 @@ mod tests {
         runtime.register_model_declaration(&priced_declaration("configured", 100.0, 100.0));
         runtime.register_model_declaration(&priced_declaration("described", 3.0, 15.0));
 
-        let cost = |model: &str| runtime.model_call_cost(model, 1_000_000, 1_000_000);
+        let cost = |model: &str| {
+            runtime.model_call_cost(model, crate::llm::TokenUsage { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, ..Default::default() })
+        };
         assert!((cost("fast") - 0.75).abs() < 1e-9, "{}", cost("fast"));
         assert!((cost("configured") - 3.0).abs() < 1e-9, "{}", cost("configured"));
         assert!((cost("described") - 18.0).abs() < 1e-9, "{}", cost("described"));

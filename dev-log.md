@@ -1,5 +1,24 @@
 # Corvid dev log
 
+### Cached prompt tokens at their own prices (AI breadth B6c)
+
+A cache write was priced as an ordinary prompt token. Anthropic charges 1.25 times the input price for one, so `@budget` under-counted a cached prompt's first call. A model's price now takes `cache_read_cost_per_million` and `cache_write_cost_per_million`, in a `model` block and in `corvid.toml`, beside MP-1's input and output prices. `Runtime::model_call_cost` now takes the call's `TokenUsage` and prices reads and writes at their own prices, through one formula, `CallPrices::cost`, that a declared price and a catalog price share.
+
+**Decided:**
+- **A read with no price is charged the input price.** That can only over-count.
+- **A write has no default.** `with provider_cache` on a prompt that can reach a model priced without a write price is `E0254`. A price only `corvid.toml` gives is checked the same way before the request is sent, in `require_cache_write_price`, beside where MP-2's billed check will go. An unpriced model charges nothing, so it is not refused.
+- **A cache price needs the model's input and output prices,** in both places.
+- **Built on MP-1, not beside it.** A first version, priced per token from the catalog alone, was set aside when Desktop's MP-1 unified prices, so the language has one spelling and one cost path. Names agreed with Desktop.
+- **`PromptDecl::named_models`** is now the one list of the models a prompt can reach, used by the new check. Cost analysis keeps its own copy for now, because MP-2 is editing it; Desktop is told.
+
+**Proof:** `provider_cache.rs` covers the following.
+- A cache write is charged its declared price: the exact cost of a fake Anthropic answer that wrote 1,200 tokens.
+- `E0254`, an unpriced model allowed, and a cache price refused without the model's prices.
+- A catalog-only price with no write price refused with nothing sent.
+- Reads with and without a price.
+
+Also: `a_catalog_entry_reads_its_cache_prices` in `models.rs`, and the declaration's JSON trip for native programs.
+
 ### Model prices, MP-1: a declared price prices every call, on both tiers
 
 A `model` declaration now says what it costs, per million tokens as providers publish it, and every call to it is priced from that on the interpreter and in native code:

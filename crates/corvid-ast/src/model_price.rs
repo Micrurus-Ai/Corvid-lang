@@ -19,6 +19,15 @@ pub const MODEL_INPUT_PRICE_FIELD: &str = "input_cost_per_million";
 /// The price of a million completion tokens.
 pub const MODEL_OUTPUT_PRICE_FIELD: &str = "output_cost_per_million";
 
+/// The price of a million prompt tokens read from the provider's cache (AI
+/// breadth B6c). Unset, a read is priced at the input price, which can only
+/// over-count.
+pub const MODEL_CACHE_READ_PRICE_FIELD: &str = "cache_read_cost_per_million";
+/// The price of a million prompt tokens written to the provider's cache.
+/// It has no default, because a provider may charge more for a write than
+/// for an ordinary prompt token.
+pub const MODEL_CACHE_WRITE_PRICE_FIELD: &str = "cache_write_cost_per_million";
+
 /// Tokens a price is quoted for.
 pub const TOKENS_PER_PRICE: f64 = 1_000_000.0;
 

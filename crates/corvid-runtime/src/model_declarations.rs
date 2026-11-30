@@ -27,6 +27,13 @@ pub struct ModelDeclaration {
 pub struct DeclaredPrice {
     pub input_per_million: f64,
     pub output_per_million: f64,
+    /// A million prompt tokens read from the provider's cache (AI breadth
+    /// B6c); `None` prices a read at the input price.
+    #[serde(default)]
+    pub cache_read_per_million: Option<f64>,
+    /// A million prompt tokens written to the provider's cache.
+    #[serde(default)]
+    pub cache_write_per_million: Option<f64>,
 }
 
 impl DeclaredPrice {
@@ -36,6 +43,17 @@ impl DeclaredPrice {
 
     pub fn per_token_out(&self) -> f64 {
         self.output_per_million / corvid_ast::TOKENS_PER_PRICE
+    }
+
+    /// The declared prices, for [`crate::CallPrices::cost`].
+    pub fn prices(&self) -> crate::CallPrices {
+        let per_token = |per_million: f64| per_million / corvid_ast::TOKENS_PER_PRICE;
+        crate::CallPrices {
+            per_token_in: self.per_token_in(),
+            per_token_out: self.per_token_out(),
+            per_cache_read_token: self.cache_read_per_million.map(per_token),
+            per_cache_write_token: self.cache_write_per_million.map(per_token),
+        }
     }
 }
 
@@ -49,6 +67,8 @@ impl ModelDeclaration {
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
+                cache_read_per_million: price.cache_read_per_million,
+                cache_write_per_million: price.cache_write_per_million,
             }),
         }
     }
@@ -88,7 +108,12 @@ mod tests {
             provider: Some("openai".into()),
             model_id: Some("gpt-4o-mini".into()),
             embeds: None,
-            price: Some(DeclaredPrice { input_per_million: 0.15, output_per_million: 0.6 }),
+            price: Some(DeclaredPrice {
+                input_per_million: 0.15,
+                output_per_million: 0.6,
+                cache_read_per_million: Some(0.075),
+                cache_write_per_million: None,
+            }),
         }];
         let text = serde_json::to_string(&declarations).unwrap();
         assert_eq!(model_declarations_from_json(&text).unwrap(), declarations);
@@ -96,7 +121,7 @@ mod tests {
 
     #[test]
     fn a_price_per_million_is_a_price_per_token() {
-        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0 };
+        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0, cache_read_per_million: None, cache_write_per_million: None };
         assert!((price.per_token_in() - 0.000003).abs() < 1e-15);
         assert!((price.per_token_out() - 0.000015).abs() < 1e-15);
     }

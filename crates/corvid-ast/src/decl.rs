@@ -1881,6 +1881,35 @@ pub struct PromptDecl {
     pub span: Span,
 }
 
+impl PromptDecl {
+    /// Every model the prompt names: its route arms, staged fallbacks, a
+    /// rollout's variant and baseline, ensemble members and their
+    /// escalation, an adversarial pipeline's three models, and `escalate
+    /// to`. The checker and cost analysis read a prompt's models through
+    /// this one list.
+    pub fn named_models(&self) -> Vec<&Ident> {
+        let mut models: Vec<&Ident> = Vec::new();
+        if let Some(route) = &self.route {
+            models.extend(route.arms.iter().map(|arm| &arm.model));
+        }
+        if let Some(progressive) = &self.progressive {
+            models.extend(progressive.stages.iter().map(|stage| &stage.model));
+        }
+        if let Some(rollout) = &self.rollout {
+            models.extend([&rollout.variant, &rollout.baseline]);
+        }
+        if let Some(ensemble) = &self.ensemble {
+            models.extend(ensemble.models.iter());
+            models.extend(ensemble.disagreement_escalation.iter());
+        }
+        if let Some(adversarial) = &self.adversarial {
+            models.extend([&adversarial.proposer, &adversarial.challenger, &adversarial.adjudicator]);
+        }
+        models.extend(self.stream.escalate_to.iter());
+        models
+    }
+}
+
 /// A three-stage adversarial validation pipeline.
 ///
 /// At runtime the proposer produces a candidate, the challenger

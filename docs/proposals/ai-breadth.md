@@ -69,13 +69,12 @@ agent briefing(call: Upload<Audio>) -> Bytes:
 - [ ] B6. `with provider_cache` (Anthropic, OpenAI).
   - [x] B6a. Every provider's prompt-cache reads and writes are recorded: `TokenUsage` and the usage ledger hold them, and the trace's `llm.usage` event carries them (OpenAI's `cached_tokens`, Anthropic's cache reads and writes, Gemini's `cachedContentTokenCount`). OpenAI and Gemini 2.5 cache long prompts on their own, so this is what was already happening, now visible. 2026-11-30.
   - [x] B6b. `with provider_cache`: the prompt's fixed text, its `system:` messages or the template before its first placeholder, is marked for Anthropic's cache (`CachePoint`); a prompt with no fixed text, or routed to a local model, is `E0248`. OpenAI and Gemini cache on their own, so their requests are unchanged. 2026-11-30.
-  - [ ] B6c. The cost estimate prices cached prompt tokens at the provider's cached rate; today they are priced as ordinary prompt tokens.
-    Design (2026-11-30): today a cache write is priced as an ordinary prompt token, but Anthropic charges more for one (1.25 times the input price for its five-minute cache), so a budget under-counts a cached prompt's first call. That is a safety gap for `@budget`, not only a better estimate.
-    - A model declares its cached prices beside its input price, in a `model` block and in `corvid.toml`: `cost_per_cache_read_token` and `cost_per_cache_write_token`.
-    - A call is priced as: cache reads at the read price, cache writes at the write price, the rest of its prompt at `cost_per_token_in`, and its answer at `cost_per_token_out`.
-    - A cache read with no declared read price is priced at `cost_per_token_in`. That can only over-count, because no provider charges more for a read than for an ordinary token.
-    - A cache write has no safe default, since a provider may charge more for one. So `with provider_cache` on a prompt routed to a declared model that names no `cost_per_cache_write_token` is a compile error naming the field. Writes happen only under `with provider_cache`, Anthropic's explicit cache point, so the static check covers every priced write. OpenAI and Gemini cache on their own and charge nothing to write.
-    - Static cost analysis under `@budget` prices a `with provider_cache` prompt's worst case at the write price, since its first call writes.
+  - [x] B6c. Cached prompt tokens at their own prices (2026-11-30). A cache write was priced as an ordinary prompt token, but Anthropic charges more for one (1.25 times the input price for its five-minute cache), so a budget under-counted a cached prompt's first call.
+    - A model's price may add `cache_read_cost_per_million` and `cache_write_cost_per_million` beside `input_cost_per_million` and `output_cost_per_million` (model prices MP-1), in a `model` block and in `corvid.toml`. A cache price needs the model's other two.
+    - Every reader prices a call through `Runtime::model_call_cost(model, usage)`, now with the cache counts: reads and writes at their own prices, the rest of the prompt at the input price, the answer at the output price (`CallPrices::cost`).
+    - A read with no declared price is charged the input price, which can only over-count, because no provider charges more for a cache read.
+    - A write has no default. `with provider_cache` on a prompt that can reach a model priced without `cache_write_cost_per_million` is `E0254`. A price only `corvid.toml` gives is checked the same way before the request is sent, so nothing is charged below what it may cost.
+    - Considered: pricing writes at the input price, as before, which under-counts Anthropic's writes; and a fixed multiple of the input price, which is a guess about a provider's prices that can become wrong.
 - [ ] B7. `with batch` on prompts called from durable agents.
 - [ ] B8. Docs, tour, invention entry.
 

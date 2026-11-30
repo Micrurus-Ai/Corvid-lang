@@ -479,6 +479,10 @@ pub struct IrModel {
 pub struct IrModelPrice {
     pub input_per_million: f64,
     pub output_per_million: f64,
+    /// A million prompt tokens read from the provider's cache (AI breadth B6c).
+    pub cache_read_per_million: Option<f64>,
+    /// A million prompt tokens written to the provider's cache.
+    pub cache_write_per_million: Option<f64>,
 }
 
 #[derive(Debug, Clone)]

@@ -42,19 +42,23 @@ impl Runtime {
         }
     }
 
-    /// What a call to `model` with this usage cost. A `corvid.toml`
-    /// price overrides the program's declared one, for a deployment; a model
-    /// priced by neither costs $0.
-    pub fn model_call_cost(&self, model: &str, prompt_tokens: u64, completion_tokens: u64) -> f64 {
+    /// What a call to `model` with this usage cost, its cache reads and
+    /// writes at their own prices (AI breadth B6c). A model priced by
+    /// neither its declaration nor `corvid.toml` costs $0.
+    pub fn model_call_cost(&self, model: &str, usage: crate::llm::TokenUsage) -> f64 {
+        self.model_prices(model).map_or(0.0, |prices| prices.cost(usage))
+    }
+
+    /// The prices a call to `model` is charged at: a `corvid.toml` price
+    /// overrides the program's declared one, for a deployment.
+    pub fn model_prices(&self, model: &str) -> Option<crate::CallPrices> {
         if model.is_empty() {
-            return 0.0;
+            return None;
         }
         if let Some(configured) = self.model_catalog.get(model).filter(|entry| entry.priced) {
-            return configured.estimated_cost(prompt_tokens, completion_tokens);
+            return Some(configured.prices());
         }
-        self.declared_prices.read().unwrap().get(model).map_or(0.0, |price| {
-            price.per_token_in() * prompt_tokens as f64 + price.per_token_out() * completion_tokens as f64
-        })
+        self.declared_prices.read().unwrap().get(model).map(|price| price.prices())
     }
 
     pub fn provider_health(&self) -> Vec<ProviderHealth> {
@@ -115,7 +119,14 @@ impl Runtime {
         // What the call costs comes from the one place every reader asks,
         // so the budget, the ledger and the routing reports agree (model
         // prices MP-1): the catalog alone does not hold declared prices.
-        selection.cost_estimate = self.model_call_cost(model_name, prompt_tokens, completion_tokens);
+        selection.cost_estimate = self.model_call_cost(
+            model_name,
+            crate::llm::TokenUsage {
+                prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
+                completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
+                ..Default::default()
+            },
+        );
         Ok(selection)
     }
 

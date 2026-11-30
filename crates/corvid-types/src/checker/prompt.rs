@@ -57,6 +57,7 @@ impl<'a> Checker<'a> {
 
         if let Some(span) = p.stream.provider_cache {
             self.check_provider_cache(p, span);
+            self.check_cache_write_prices(p, span);
         }
 
         if let Some(model) = &p.stream.escalate_to {

@@ -1088,7 +1088,7 @@ impl Runtime {
         adapter: Option<String>,
         usage: crate::llm::TokenUsage,
     ) -> f64 {
-        let cost_usd = self.model_call_cost(actual_model, usage.prompt_tokens as u64, usage.completion_tokens as u64);
+        let cost_usd = self.model_call_cost(actual_model, usage);
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());
@@ -1140,6 +1140,22 @@ impl Runtime {
     /// normal path and re-chunks the recorded text at the recorded
     /// boundaries. On stream-setup failure the caller should fall
     /// back to `call_llm`.
+    /// A request that asks the provider to cache its fixed text (`with
+    /// provider_cache`) is refused before it is sent when its model is priced
+    /// but has no cache write price (AI breadth B6c): a cache write can cost
+    /// more than an ordinary prompt token, so the call could not be charged
+    /// to its budget. The checker refuses the same for a declared price; this
+    /// covers a price that only `corvid.toml` gives.
+    fn require_cache_write_price(&self, model: &str) -> Result<(), RuntimeError> {
+        match self.model_prices(model) {
+            Some(prices) if prices.per_cache_write_token.is_none() => Err(RuntimeError::Other(format!(
+                "the prompt asks `{model}`'s provider to cache its fixed text, but `{model}` is priced without `{}`; a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget: declare the provider's cache write price",
+                corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     pub async fn call_llm_stream(
         &self,
         mut req: crate::llm::LlmRequest,
@@ -1148,6 +1164,9 @@ impl Runtime {
         use futures::StreamExt;
         if req.model.is_empty() {
             req.model = self.default_model().to_owned();
+        }
+        if req.cache_point.is_some() && self.replay_source()?.is_none() {
+            self.require_cache_write_price(&req.model)?;
         }
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
@@ -1356,6 +1375,9 @@ impl Runtime {
         };
         let trace_rendered = trace_rendered_override.unwrap_or(req.rendered);
         let replay = self.replay_source()?;
+        if replay.is_none() && req.cache_point.is_some() {
+            self.require_cache_write_price(req.model)?;
+        }
         let live_model_override = replay
             .and_then(|source| source.live_model_override())
             .map(str::to_owned);

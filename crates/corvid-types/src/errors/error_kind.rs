@@ -202,6 +202,10 @@ pub enum TypeErrorKind {
     /// column, rather than as a column of its own (embeddings E2b).
     EmbeddingColumn { table: String, column: String, reason: String },
 
+    /// `with provider_cache` on a prompt that can reach a model priced
+    /// without `cache_write_cost_per_million` (AI breadth B6c).
+    CacheWritePriceMissing { prompt: String, model: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -809,6 +813,7 @@ impl TypeErrorKind {
             Self::ProviderCacheUnusable { .. } => "E0248",
             Self::RankedOutsideSearch { .. } => "E0252",
             Self::EmbeddingColumn { .. } => "E0253",
+            Self::CacheWritePriceMissing { .. } => "E0254",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1067,6 +1072,10 @@ impl TypeErrorKind {
             Self::EmbeddingModelInvalid { got, reason } => {
                 format!("`Embedding<{got}>` needs an embedding model: {reason}")
             }
+            Self::CacheWritePriceMissing { prompt, model } => format!(
+                "`with provider_cache` on the prompt `{prompt}` writes to `{model}`'s cache, and `{model}` is priced without `{}`: a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget",
+                corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
+            ),
             Self::EmbeddingColumn { table, column, reason } => {
                 format!("column `{column}` of table `{table}` cannot store its embedding: {reason}")
             }
@@ -1678,6 +1687,10 @@ impl TypeErrorKind {
             Self::EmbeddingModelInvalid { .. } => Some(
                 "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
             ),
+            Self::CacheWritePriceMissing { model, .. } => Some(format!(
+                "add the provider's price for a million tokens written to its cache to the `{model}` model, as `{}: $0.30`",
+                corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
+            )),
             Self::EmbeddingColumn { .. } => Some(
                 "declare the embedding as a column of its own, `meaning: Embedding<text_small>`".into(),
             ),

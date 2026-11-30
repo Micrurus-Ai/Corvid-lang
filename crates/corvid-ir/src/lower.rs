@@ -468,7 +468,12 @@ impl<'a> Lowerer<'a> {
                     };
                     let price = match (cost(corvid_ast::MODEL_INPUT_PRICE_FIELD), cost(corvid_ast::MODEL_OUTPUT_PRICE_FIELD)) {
                         (Some(input_per_million), Some(output_per_million)) => {
-                            Some(crate::types::IrModelPrice { input_per_million, output_per_million })
+                            Some(crate::types::IrModelPrice {
+                                input_per_million,
+                                output_per_million,
+                                cache_read_per_million: cost(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD),
+                                cache_write_per_million: cost(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD),
+                            })
                         }
                         _ => None,
                     };

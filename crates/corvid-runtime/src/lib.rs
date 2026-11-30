@@ -292,7 +292,7 @@ pub use llm::{
     openai_compat::OpenAiCompatibleAdapter,
     LlmAdapter, LlmRegistry, LlmRequest, LlmResponse, ProviderHealth, TokenUsage,
 };
-pub use models::{ModelCatalog, ModelSelection, RegisteredModel};
+pub use models::{CallPrices, ModelCatalog, ModelSelection, RegisteredModel};
 pub use observe::{
     approval_summary, latency_histogram, provider_observations, route_summaries,
     runtime_observation_summary, ApprovalObservationSummary, LatencyObservation,
