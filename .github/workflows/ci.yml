@@ -332,6 +332,15 @@ jobs:
       - name: cross-platform parity harness
         run: cargo test -p corvid-codegen-wasm --test wasmtime_parity
 
+      # The Swift SDK compiles and round-trips the public JSON mapping,
+      # tensors included. Setting CORVID_SWIFTC makes the test use it
+      # rather than skip when no compiler is found.
+      - name: Swift SDK compiles and round-trips
+        if: runner.os == 'macOS'
+        env:
+          CORVID_SWIFTC: swiftc
+        run: cargo test -p corvid-abi --test compiled_sdk_round_trip swift
+
   phase35-launch-gates:
     # Phase 35 is the launch-claim gate. These checks are named
     # explicitly so a green workflow proves the signed cdylib claim
