@@ -12,6 +12,8 @@ overview.
 
 ## Live client transport
 
+The enhanced action form recognizes the proposed JSON `action_run` receipt on HTTP 202. It subscribes to the receipt's same-origin progress URL, shows each group's finished, succeeded, errored, cancelled, running and pending counts, and reads the status URL after a terminal event. Reconnecting reads the same run. The server-side capability and endpoints are pending. [Live fan-out progress protocol](../proposals/live-fan-out-progress.md)
+
 `corvid contract app` publishes each live declaration's `server`, `name`,
 `path`, ordered `path_params`, `row_type`, ordered `key_fields` and policy.
 Look up `row_type` in `types` for its public JSON fields. Both `route` and

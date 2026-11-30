@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+When an action fans out, a finished item can have succeeded, errored or been cancelled. Count each group separately, including nested groups. The enhanced browser form can follow a numbered progress receipt until the run ends. Live counts in a served app still depend on the backend issuing that receipt before dispatch. [Live fan-out progress](docs/proposals/live-fan-out-progress.md)
+
 For a large embedding table on PostgreSQL, write `meaning: Embedding<text_small> searched approximately`: `corvid migrate plan` adds pgvector's HNSW index and searches get fast. It can return slightly different rows than an exact search, so it is never the default; on SQLite it is a compile error.
 
 A `@budget` now only holds calls it can price. A budgeted agent that can call a model from a provider that bills per token, with no price, does not compile (`E0256`). A budgeted call to such a model chosen at run time, through `CORVID_MODEL`, is refused before it is sent. Give the model `input_cost_per_million` and `output_cost_per_million`, `$0` for a free one. Ollama models need no price.

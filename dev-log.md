@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Live fan-out progress in enhanced action forms (frontend increment)
+
+The form tracks a numbered snapshot per invocation. Browser reconnects use the progress GET, and a terminal snapshot closes the subscription before the status read. The Node fixtures cover replacement, nested and empty groups, interrupted reads and all three terminal states. The authorized action probe reproduced the backend dependency: the server returned the final list synchronously. The frontend work order tracks capability advertisement, live counts, durable recovery and native execution.
+
 ### `searched approximately` (embeddings E3b-3, completing E3)
 
 `meaning: Embedding<text_small> searched approximately` is the shared grammar frontend approved in review item 13: `table_field` gains an optional `'searched' 'approximately'` before `renamed from`, and both words are contextual. On PostgreSQL `corvid migrate plan` builds `Table_near_meaning`, `USING hnsw (meaning vector_cosine_ops)`, the distance `nearest` ranks by, so PostgreSQL searches through it. Like Corvid's other managed indexes it is dropped when the words go, by its `Table_near_` prefix. With `E3b-1` and `E3b-2`, this completes E3.

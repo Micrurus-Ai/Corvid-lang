@@ -105,6 +105,14 @@ async function submit(form, button, destination, region, status, output, agentIn
                 response.status === 401 ? "Sign in to continue." : "Request failed. Try again.";
             return status.textContent;
         }
+        if (action && !agentInvoked && response.status === 202 &&
+            response.headers.get("Content-Type")?.split(";")[0] === "application/json") {
+            const receipt = await response.clone().json();
+            if (receipt?.kind === "action_run") {
+                const { showRunProgress } = await import("./action-progress.js");
+                return await showRunProgress(response, receipt, status, output);
+            }
+        }
         if (form.hasAttribute("data-corvid-receipt-field")) {
             const receipt = await response.json();
             const message = receipt?.[form.dataset.corvidReceiptField];
