@@ -1,5 +1,24 @@
 # Corvid dev log
 
+### `@budget` covers the whole call tree at run time, not only the agent's own calls
+
+**Found while designing native budget enforcement (NP-4a).** The interpreter held only the spending an agent made itself to its `@budget`. An agent call ran the callee in a fresh sub-interpreter: the callee's own budget, or none, replaced the caller's, and the callee's spend was never charged back to the caller.
+
+So `@budget($0.50) agent main(): return helper()`, with `helper` making two $0.30 model calls, ran to completion. The compile-time check counts callees' declared worst case, but actual spend through a helper went unchecked. A budget that indirection can bypass is not one.
+
+**The rule now:** a budget covers everything its call tree spends, as the compile-time analysis already assumes.
+- Each interpreter carries the budgets it runs inside (`EnclosingBudget`: the budget, and what had been spent under it when the agent began).
+- `charge_cost` checks the agent's own budget and every enclosing one, and stops at the first that would be passed, naming that budget and the spend under it.
+- An agent call and a parallel arm seed their sub-interpreter with the caller's budgets, and the caller records the callee's spend when it returns.
+- Fan-out's check before it starts uses the least any budget has left.
+
+**Proof:** `tests/budgets.rs`, prompts at $0.30 a call:
+- a helper's $0.60 stops a $0.50 caller;
+- a caller's and its helper's spend add up;
+- a helper's own smaller budget still holds;
+- a call tree within its budget runs.
+
+The first two failed before the fix.
 ### The Kotlin SDK writes tensors and model outputs records
 
 Desktop's CI job compiles Kotlin now, so the Kotlin SDK no longer refuses a contract with a tensor. A `Tensor<Float32, [batch, 2]>` is a `CorvidTensor<Double>`, and an `Int64` tensor is a `CorvidTensor<Long>`, exact, carried as decimal text on the wire. Its decoder checks the element, the shape against the declared sizes (a named size meets any), the element count and each element, as the Python SDK's does. A model's outputs record is declared as `object pair { data class Outputs }`, so Kotlin code writes `pair.Outputs` as the program does. `refuse_unwritable` had no other user and is gone. The TypeScript client and Kotlin read a shape's sizes through one `TypeName::shape_dims`.

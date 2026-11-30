@@ -111,6 +111,14 @@ impl ExprFlow {
     }
 }
 
+/// A `@budget` an agent runs inside, with what had been spent under it when
+/// that agent began.
+#[derive(Debug, Clone, Copy)]
+struct EnclosingBudget {
+    budget: f64,
+    spent_before: f64,
+}
+
 struct Interpreter<'ir> {
     ir: &'ir IrFile,
     env: Env,
@@ -139,6 +147,11 @@ struct Interpreter<'ir> {
     stream_locals: HashMap<LocalId, StreamChunk>,
     cost_budget: Option<f64>,
     cost_used: f64,
+    /// The budgets this agent runs inside, outermost first: each enclosing
+    /// `@budget` with what had been spent under it when this agent began.
+    /// A budget covers its whole call tree, so every charge here is checked
+    /// against each of them as well as against `cost_budget`.
+    enclosing_budgets: Vec<EnclosingBudget>,
     stream_cost_budget: Option<f64>,
     stream_cost_used: f64,
     /// This arm's view of its `parallel:` block or fan-out, when this
@@ -207,6 +220,7 @@ impl<'ir> Interpreter<'ir> {
             stream_locals: HashMap::new(),
             cost_budget: None,
             cost_used: 0.0,
+            enclosing_budgets: Vec::new(),
             stream_cost_budget: None,
             stream_cost_used: 0.0,
             arm_gate: None,
@@ -1244,9 +1258,8 @@ impl<'ir> Interpreter<'ir> {
                 // holds a budgeted agent to its fan-out's most items; this is
                 // the run-time half, as `charge_cost` is for spending, so no
                 // item starts that the money left could not finish.
-                if let Some(budget) = self.cost_budget {
+                if let Some(remaining) = self.budget_left() {
                     let per_item = crate::parallel_profile::arm_effect_profile(self.ir, body).cost;
-                    let remaining = budget - self.cost_used;
                     if per_item * items.len() as f64 > remaining + 1e-12 {
                         return Err(InterpError::new(
                             InterpErrorKind::FanOutOverBudget { items: items.len(), per_item, remaining },
@@ -2312,6 +2325,8 @@ impl<'ir> Interpreter<'ir> {
                 // is still marked as crossed, and a reversible arm still
                 // cancels cooperatively no matter how deep the call.
                 sub.arm_gate = self.arm_gate.clone();
+                // The callee runs inside every budget the caller does.
+                sub.enclosing_budgets = self.budgets_for_callee();
                 // An agent called inside an `atomic:` block writes inside it.
                 sub.table_transaction = self.table_transaction.clone();
                 // Propagate the step controller into sub-agent calls so
@@ -2329,6 +2344,10 @@ impl<'ir> Interpreter<'ir> {
                 let result = corvid_runtime::agent_frames::within_agent(&tracer, callee_name, sub.run_body(agent))
                     .await
                     .map(ExprFlow::Value);
+                // What the callee spent was spent by this agent's call tree.
+                // Each budget was already held to it as it was spent, so this
+                // only records it.
+                self.cost_used += sub.cost_used;
 
                 if self.should_yield_boundary() {
                     let result_json = match &result {

@@ -84,13 +84,13 @@ impl<'ir> Interpreter<'ir> {
             // dispatch count. Replay honors the trace, never live
             // timing, and (Substitute mode) never contacts a provider.
             let mocks = self.mock_tools.clone();
-            let budget = self.cost_budget.map(|b| b - self.cost_used);
+            let budgets = self.budgets_for_callee();
             let mut results = Vec::with_capacity(arms.len());
             for (i, (arm, arm_rt)) in arms.iter().zip(arm_runtimes.iter()).enumerate() {
                 let mut sub = Interpreter::new(ir, arm_rt);
                 sub.env = arm.env.clone();
                 sub.mock_tools = mocks.clone();
-                sub.cost_budget = budget;
+                sub.enclosing_budgets = budgets.clone();
                 sub.arm_gate = Some(group.gate(i));
                 group.branch_started(arm_rt, i);
                 let outcome = sub.eval_expr(arm.expr).await;
@@ -108,7 +108,7 @@ impl<'ir> Interpreter<'ir> {
             for (i, (arm, arm_rt)) in arms.iter().zip(arm_runtimes.iter()).enumerate() {
                 let env = arm.env.clone();
                 let mocks = self.mock_tools.clone();
-                let budget = self.cost_budget.map(|b| b - self.cost_used);
+                let budgets = self.budgets_for_callee();
                 let gate = group.gate(i);
                 let expr = arm.expr;
                 let group = &group;
@@ -116,7 +116,7 @@ impl<'ir> Interpreter<'ir> {
                     let mut sub = Interpreter::new(ir, arm_rt);
                     sub.env = env;
                     sub.mock_tools = mocks;
-                    sub.cost_budget = budget;
+                    sub.enclosing_budgets = budgets.clone();
                     sub.arm_gate = Some(gate);
                     group.branch_started(arm_rt, i);
                     let outcome = sub.eval_expr(expr).await;

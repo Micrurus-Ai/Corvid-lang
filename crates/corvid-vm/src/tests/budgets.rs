@@ -1,0 +1,88 @@
+//! `@budget` at run time: the actual spend of an agent's whole call tree is
+//! held to its budget, as the compile-time check holds its worst case.
+//!
+//! Every prompt call here costs $0.30: two tokens at $0.15 each.
+
+use super::*;
+
+fn runtime() -> Runtime {
+    Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("priced").reply_with_usage(
+            "answer",
+            json!("an answer"),
+            TokenUsage { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cache_read_tokens: 0, cache_write_tokens: 0 },
+        )))
+        .model(RegisteredModel::new("priced").cost_per_token_in(0.15).cost_per_token_out(0.15))
+        .default_model("priced")
+        .build()
+}
+
+fn budget_failure(src: &str) -> (f64, f64) {
+    let ir = ir_of(src);
+    let rt = runtime();
+    let err = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { run_agent(&ir, "main", vec![], &rt).await })
+        .expect_err("the budget stops the run");
+    match err.kind {
+        InterpErrorKind::BudgetExceeded { budget, used } => (budget, used),
+        other => panic!("expected BudgetExceeded, got {other:?}"),
+    }
+}
+
+const PROMPT: &str = "prompt answer(q: String) -> String:\n    \"Answer {q}.\"\n\n";
+
+/// A budgeted agent's budget covers what the agents it calls spend: a
+/// helper's two calls, $0.60, pass a $0.50 budget, whether or not the
+/// helper has a budget of its own.
+#[test]
+fn spend_through_a_helper_counts_toward_the_callers_budget() {
+    let src = format!(
+        "{PROMPT}agent helper() -> String:\n    first = answer(\"one\")\n    return answer(\"two\")\n\n\
+         @budget($0.50)\nagent main() -> String:\n    return helper()\n"
+    );
+    let (budget, used) = budget_failure(&src);
+    assert!((budget - 0.50).abs() < 1e-9 && (used - 0.60).abs() < 1e-9, "budget {budget}, used {used}");
+}
+
+/// The caller's spend before the call and the helper's spend add up.
+#[test]
+fn a_callers_and_its_helpers_spend_add_up() {
+    let src = format!(
+        "{PROMPT}agent helper() -> String:\n    return answer(\"two\")\n\n\
+         @budget($0.80)\nagent main() -> String:\n    first = answer(\"one\")\n    second = helper()\n    return answer(\"three\")\n"
+    );
+    let (budget, used) = budget_failure(&src);
+    assert!((budget - 0.80).abs() < 1e-9 && (used - 0.90).abs() < 1e-9, "budget {budget}, used {used}");
+}
+
+/// A helper with a budget of its own is held to it, inside a caller whose
+/// budget is larger.
+#[test]
+fn a_helpers_own_budget_still_holds() {
+    let src = format!(
+        "{PROMPT}@budget($0.50)\nagent helper() -> String:\n    first = answer(\"one\")\n    return answer(\"two\")\n\n\
+         @budget($5.00)\nagent main() -> String:\n    return helper()\n"
+    );
+    let (budget, used) = budget_failure(&src);
+    assert!((budget - 0.50).abs() < 1e-9 && (used - 0.60).abs() < 1e-9, "budget {budget}, used {used}");
+}
+
+/// Within budget, a call tree runs to its answer.
+#[test]
+fn a_call_tree_within_its_budget_runs() {
+    let src = format!(
+        "{PROMPT}agent helper() -> String:\n    return answer(\"two\")\n\n\
+         @budget($0.60)\nagent main() -> String:\n    first = answer(\"one\")\n    return helper()\n"
+    );
+    let ir = ir_of(&src);
+    let rt = runtime();
+    let out = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { run_agent(&ir, "main", vec![], &rt).await });
+    assert!(out.is_ok(), "{out:?}");
+}

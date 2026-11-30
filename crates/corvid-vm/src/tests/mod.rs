@@ -17,6 +17,7 @@ mod stream;
 mod core;
 mod dispatch;
 mod parallel;
+mod budgets;
 mod fan_out;
 mod regex;
 mod decimal;

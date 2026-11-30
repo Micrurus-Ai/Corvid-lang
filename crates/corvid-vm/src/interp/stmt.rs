@@ -17,11 +17,19 @@ impl<'ir> Interpreter<'ir> {
         }
         let saved_budget = self.cost_budget;
         let saved_used = self.cost_used;
+        let saved_enclosing = self.enclosing_budgets.len();
+        // The budget active here encloses the agent's own, and its spend so
+        // far is what the agent's spend adds to.
+        if let Some(budget) = saved_budget {
+            self.enclosing_budgets.push(super::EnclosingBudget { budget, spent_before: saved_used });
+        }
         self.cost_budget = agent.cost_budget;
         self.cost_used = 0.0;
         let flow = self.eval_block(&agent.body).await;
+        let spent = self.cost_used;
+        self.enclosing_budgets.truncate(saved_enclosing);
         self.cost_budget = saved_budget;
-        self.cost_used = saved_used;
+        self.cost_used = saved_used + spent;
         // The innermost agent an error arose in owns its span.
         let flow = flow.map_err(|mut error| {
             error.agent.get_or_insert_with(|| agent.name.clone());
@@ -178,20 +186,53 @@ impl<'ir> Interpreter<'ir> {
         }
     }
 
+    /// Charges `cost` to this agent and every budget it runs inside. A
+    /// budget covers its whole call tree, so the first budget, outermost
+    /// first, that the spend would pass stops the run, naming that budget
+    /// and the spend under it.
     pub(super) fn charge_cost(&mut self, cost: f64, span: Span) -> Result<(), InterpError> {
-        let Some(budget) = self.cost_budget else {
-            self.cost_used += cost;
-            return Ok(());
-        };
         let used = self.cost_used + cost;
-        if used > budget {
-            return Err(InterpError::new(
-                InterpErrorKind::BudgetExceeded { budget, used },
-                span,
-            ));
+        for enclosing in &self.enclosing_budgets {
+            let total = enclosing.spent_before + used;
+            if total > enclosing.budget {
+                return Err(InterpError::new(
+                    InterpErrorKind::BudgetExceeded { budget: enclosing.budget, used: total },
+                    span,
+                ));
+            }
+        }
+        if let Some(budget) = self.cost_budget {
+            if used > budget {
+                return Err(InterpError::new(InterpErrorKind::BudgetExceeded { budget, used }, span));
+            }
         }
         self.cost_used = used;
         Ok(())
+    }
+
+    /// The least that any budget this agent runs under has left, or `None`
+    /// when none applies.
+    pub(super) fn budget_left(&self) -> Option<f64> {
+        let own = self.cost_budget.map(|budget| budget - self.cost_used);
+        self.enclosing_budgets
+            .iter()
+            .map(|enclosing| enclosing.budget - enclosing.spent_before - self.cost_used)
+            .chain(own)
+            .reduce(f64::min)
+    }
+
+    /// The budgets an agent called from here runs inside: each that encloses
+    /// this one, and this agent's own, each with the spend under it so far.
+    pub(super) fn budgets_for_callee(&self) -> Vec<super::EnclosingBudget> {
+        let mut budgets: Vec<super::EnclosingBudget> = self
+            .enclosing_budgets
+            .iter()
+            .map(|enclosing| super::EnclosingBudget { budget: enclosing.budget, spent_before: enclosing.spent_before + self.cost_used })
+            .collect();
+        if let Some(budget) = self.cost_budget {
+            budgets.push(super::EnclosingBudget { budget, spent_before: self.cost_used });
+        }
+        budgets
     }
 
     #[async_recursion]
