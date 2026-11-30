@@ -96,7 +96,8 @@ server orders_api:
 
     # Streaming response → Server-Sent Events (slice 52c-1). The
     # `Stream<OrderEvent>` return makes `corvid serve` flush each
-    # yielded event as `data: <json>`, then `event: done`.
+    # yielded item in a `chunk` event, then send `completed` on success
+    # or `failed` on a terminal server error.
     route GET "/orders/activity" -> json Stream<OrderEvent>:
         return order_activity()
 

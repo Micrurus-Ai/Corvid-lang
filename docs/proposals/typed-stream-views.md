@@ -1,0 +1,48 @@
+# Render a typed stream in a Corvid view
+
+Status: frontend proposal. The renderer below runs in Corvid today. Connecting it to a browser stream is proposed work.
+
+A code-review page should show the first finding while the review is still running. A developer writes an ordinary function for one finding. The same function can render saved findings after a reload.
+
+```corvid
+import "std:ui" as ui
+
+type Issue:
+    file: String
+    message: String
+
+choice ReviewEvent:
+    Finding(issue: Issue)
+    Finished(summary: String)
+
+fn issue_row(issue: Issue) -> ui.View:
+    return ui.text(issue.file + ": " + issue.message)
+
+fn review_row(event: ReviewEvent) -> ui.View:
+    return match event:
+        Finding(issue) -> issue_row(issue)
+        Finished(summary) -> ui.text(summary)
+
+test renders_each_review_event:
+    item = Finding(Issue("main.cor", "<unsafe>"))
+    assert review_row(item).html.contains("main.cor: &lt;unsafe&gt;")
+    assert review_row(Finished("Review complete")).html.contains("Review complete")
+```
+
+## Proposed binding
+
+For a declared route returning `Stream<ReviewEvent>`, write `ui.stream("GET /review/events", review_row)`. The method and path identify an existing route using the convention from `form_for`. The compiler looks up its item type and checks the renderer parameter and `ui.View` result. Renaming the route or removing a variant gives the author a source diagnostic. A caller can also use `issue_row` directly with a route returning `Stream<Issue>`.
+
+Start with a GET route without inputs. Extend to path, query and body values using the declared route argument order and existing contract encoding. Keep streamed actions on their declared action path so the same authorization, CSRF checks and approval flow apply. A view adds no assistant permissions. The assistant can consume the underlying typed items through access the app already declares.
+
+## Rendering and lifecycle
+
+Compile the row function and its browser-compatible dependencies once. Decode each chunk using the route's public item shape and render it locally. Report unsupported server-only calls at the renderer's source location. Sending every item back to a rendering endpoint would add a round trip per row. Generating a field table would prevent the developer from choosing a layout or handling variants differently.
+
+Start on explicit activation. Append each row without replacing earlier nodes or moving keyboard focus. Unmounting or cancelling closes the read. A late event from a previous run cannot update the new view. Completion with zero items is valid. On failure or interruption, retain delivered rows and show the terminal state. A fresh invocation that could incur model cost requires a new user action.
+
+## Acceptance
+
+- Serve a real route that yields one record and waits on a test-controlled signal. Interact with the first row before releasing the producer. Repeat with the choice renderer above and confirm text escaping in the DOM.
+- Complete an empty stream, then fail a separate stream after its first item. Check terminal state, retained rows and focus. Unmount a running view and verify the connection closes and the provider receives no second request.
+- Change the declared item type and check that the compiler points to the incompatible renderer. Add a negative case for a server-only dependency. Reuse the route stream events and public JSON mapping.
