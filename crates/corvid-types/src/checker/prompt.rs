@@ -55,6 +55,10 @@ impl<'a> Checker<'a> {
             }
         }
 
+        if let Some(span) = p.stream.provider_cache {
+            self.check_provider_cache(p, span);
+        }
+
         if let Some(model) = &p.stream.escalate_to {
             match self.bindings.get(&model.span) {
                 Some(Binding::Decl(def_id)) => {
@@ -536,6 +540,22 @@ impl<'a> Checker<'a> {
     }
 
 
+    /// `with provider_cache` needs fixed text for the provider to cache:
+    /// the prompt's system messages, or its template's text before the
+    /// first placeholder, as the runtime's cache point reads them.
+    fn check_provider_cache(&mut self, p: &PromptDecl, span: corvid_ast::Span) {
+        let has_system = p.messages.iter().any(|message| message.role == "system");
+        let has_prefix = p.messages.is_empty() && !p.template.starts_with('{') && !p.template.is_empty();
+        if !has_system && !has_prefix {
+            let reason = if p.messages.is_empty() {
+                "its template begins with a placeholder, so no text is the same on every call".to_string()
+            } else {
+                "it has no `system:` message, and its other messages are not cached".to_string()
+            };
+            self.errors.push(TypeError::new(TypeErrorKind::ProviderCacheUnusable { prompt: p.name.name.clone(), reason }, span));
+        }
+    }
+
     /// A prompt routed to an imported GGUF model (Native model inference
     /// N3). It answers text, a typed value through generation constrained
     /// to the declared type, or a stream of either. Whether the type's schema
@@ -543,6 +563,15 @@ impl<'a> Checker<'a> {
     /// fit the model's context, are checked by the driver after lowering,
     /// where the schema is built (`LocalPrompt`).
     fn check_local_language_prompt(&mut self, prompt: &PromptDecl, model: &Ident) {
+        if let Some(span) = prompt.stream.provider_cache {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::ProviderCacheUnusable {
+                    prompt: prompt.name.name.clone(),
+                    reason: format!("it is routed to the local model `{}`, which runs in this process and has no provider cache", model.name),
+                },
+                span,
+            ));
+        }
         let fixed_words: String = if prompt.messages.is_empty() {
             without_placeholders(&prompt.template)
         } else {

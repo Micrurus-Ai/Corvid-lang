@@ -8,6 +8,7 @@ async fn call_llm_uses_default_model_when_request_blank() {
     let r = super::tests::rt();
     let resp = r
         .call_llm(LlmRequest {
+            cache_point: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -56,6 +57,7 @@ async fn call_llm_fails_over_to_compatible_model_and_traces_provider_events() {
 
     let resp = r
         .call_llm(LlmRequest {
+            cache_point: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -125,6 +127,7 @@ async fn call_llm_records_normalized_usage_by_provider() {
 
     let resp = r
         .call_llm(LlmRequest {
+            cache_point: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -197,6 +200,7 @@ async fn a_streamed_call_records_its_usage_when_the_stream_ends() {
 
     let mut stream = r
         .call_llm_stream(LlmRequest {
+            cache_point: None,
             prompt: "draft".into(),
             model: String::new(),
             rendered: "write".into(),
@@ -260,6 +264,7 @@ async fn observation_summary_aggregates_usage_and_provider_health() {
         .build();
 
     r.call_llm(LlmRequest {
+        cache_point: None,
         prompt: "summarize".into(),
         model: "gpt".into(),
         rendered: "Summarize.".into(),

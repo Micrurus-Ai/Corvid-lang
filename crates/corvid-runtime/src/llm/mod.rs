@@ -114,6 +114,21 @@ pub struct LlmRequest {
     /// the role-labeled concatenation (canonical for traces, cache
     /// fingerprints, token estimates, and mock keying).
     pub messages: Vec<LlmMessage>,
+    /// Where the provider may cache the prompt (`with provider_cache`,
+    /// AI breadth B6b); `None` asks for no caching.
+    pub cache_point: Option<CachePoint>,
+}
+
+/// The end of a prompt's fixed text, which a provider whose prompt cache
+/// is opt-in (Anthropic) is asked to cache: everything before it is the
+/// same on every call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CachePoint {
+    /// After the system messages.
+    AfterSystem,
+    /// After the first `bytes` of the single user message: the template's
+    /// text before its first placeholder.
+    AfterPrefix { bytes: usize },
 }
 
 /// Native function definitions and the completed exchanges in a tool conversation.
@@ -138,6 +153,7 @@ pub struct LlmRequestRef<'a> {
     pub output_schema: Option<&'a serde_json::Value>,
     pub sampling: SamplingParams,
     pub messages: &'a [LlmMessage],
+    pub cache_point: Option<CachePoint>,
 }
 
 impl LlmRequest {
@@ -151,6 +167,7 @@ impl LlmRequest {
             output_schema: self.output_schema.as_ref(),
             sampling: self.sampling,
             messages: &self.messages,
+            cache_point: self.cache_point,
         }
     }
 }
@@ -552,6 +569,7 @@ mod tests {
             serde_json::json!({"should_refund": true}),
         )));
         let req = LlmRequest {
+            cache_point: None,
             prompt: "decide_refund".into(),
             model: "mock-1".into(),
             rendered: "Decide whether to refund.".into(),
@@ -568,6 +586,7 @@ mod tests {
     async fn missing_adapter_errors() {
         let reg = LlmRegistry::new();
         let req = LlmRequest {
+            cache_point: None,
             prompt: "x".into(),
             model: "my-own-model".into(),
             rendered: "".into(),
@@ -629,6 +648,7 @@ mod tests {
             MockAdapter::new("mock-1").reply("ok", serde_json::json!("yes")),
         ));
         let missing = LlmRequest {
+            cache_point: None,
             prompt: "missing".into(),
             model: "mock-1".into(),
             rendered: "".into(),
@@ -645,6 +665,7 @@ mod tests {
         assert!(health[0].degraded);
 
         let ok = LlmRequest {
+            cache_point: None,
             prompt: "ok".into(),
             model: "mock-1".into(),
             rendered: "".into(),
@@ -675,6 +696,7 @@ mod tests {
     async fn empty_model_errors() {
         let reg = LlmRegistry::new();
         let req = LlmRequest {
+            cache_point: None,
             prompt: "x".into(),
             model: String::new(),
             rendered: "".into(),

@@ -251,6 +251,29 @@ substrate at deploy time, not by hardcoding the provider in the
 prompt body. See
 [`docs/internals/effect-spec/13-model-substrate-shipped.md`](https://github.com/Micrurus-Ai/Corvid-lang/blob/main/docs/internals/effect-spec/13-model-substrate-shipped.md).
 
+## Provider prompt caching
+
+A prompt with long, unchanging instructions can let the provider keep them
+in its prompt cache, so later calls read them instead of sending them again,
+which is cheaper and faster:
+
+```corvid
+prompt brief(notes: String) -> String:
+    with provider_cache
+    system: "You write in the house style: short sentences, no jargon, one idea per line."
+    user: "Summarize: {notes}"
+```
+
+- The cached part is the prompt's fixed text: its `system:` messages, or,
+  for a prompt with one template, the text before the first placeholder.
+- It is declared, never assumed, because the provider keeps that text for a
+  while. A prompt with no fixed text, or one routed to a local model, is a
+  compile error (`E0248`).
+- Anthropic caches only what is marked, and only from about 1,024 tokens.
+  OpenAI and Gemini 2.5 cache long prompts on their own, declared or not.
+- Every call records the prompt tokens the provider read from and wrote to its
+  cache, in the usage ledger and the trace's `llm.usage` event.
+
 ## Budgets
 
 A prompt's `cost` dimension flows into the enclosing agent's budget.

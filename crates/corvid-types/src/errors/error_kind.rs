@@ -186,6 +186,10 @@ pub enum TypeErrorKind {
     /// A prompt routed to an imported language model it cannot use (B51 N3).
     LocalModelPrompt { prompt: String, model: String, problem: String },
 
+    /// `with provider_cache` on a prompt with no fixed text to cache, or one
+    /// routed to a local model, which has no provider cache (AI breadth B6b).
+    ProviderCacheUnusable { prompt: String, reason: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -790,6 +794,7 @@ impl TypeErrorKind {
             Self::ConfigUnreadable { .. } => "E0245",
             Self::FanOutLimit { .. } => "E0246",
             Self::FanOutList { .. } => "E0247",
+            Self::ProviderCacheUnusable { .. } => "E0248",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
@@ -1043,6 +1048,9 @@ impl TypeErrorKind {
             Self::ModelNotCallable { model, reason } => format!("the model `{model}` cannot be called: {reason}"),
             Self::LocalModelPrompt { prompt, model, problem } => {
                 format!("the prompt `{prompt}` cannot use the local model `{model}`: {problem}")
+            }
+            Self::ProviderCacheUnusable { prompt, reason } => {
+                format!("`with provider_cache` on the prompt `{prompt}` caches nothing: {reason}")
             }
             Self::ConfigUnreadable { path, message } => {
                 format!("the project's `{path}` cannot be read, so none of its settings would apply: {message}")
@@ -1642,6 +1650,9 @@ impl TypeErrorKind {
             ),
             Self::FanOutLimit { .. } => Some(
                 "write how many items may run at once, from 1 to 256, such as `at most 8`; it is a cost and load choice, so there is no default".into(),
+            ),
+            Self::ProviderCacheUnusable { .. } => Some(
+                "the provider caches a prompt's fixed text: put the unchanging instructions in a `system:` message or before the template's first placeholder, or remove `with provider_cache`".into(),
             ),
             Self::FanOutList { .. } => Some(
                 "give the fan-out a `List`, one item for each run of its body".into(),

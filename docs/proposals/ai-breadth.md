@@ -68,7 +68,7 @@ agent briefing(call: Upload<Audio>) -> Bytes:
 - [ ] B5. Hybrid search on embedding columns (after E2 and E3).
 - [ ] B6. `with provider_cache` (Anthropic, OpenAI).
   - [x] B6a. Every provider's prompt-cache reads and writes are recorded: `TokenUsage` and the usage ledger hold them, and the trace's `llm.usage` event carries them (OpenAI's `cached_tokens`, Anthropic's cache reads and writes, Gemini's `cachedContentTokenCount`). OpenAI and Gemini 2.5 cache long prompts on their own, so this is what was already happening, now visible. 2026-11-30.
-  - [ ] B6b. The `with provider_cache` declaration, which marks Anthropic's cache point after the prompt's fixed text.
+  - [x] B6b. `with provider_cache`: the prompt's fixed text, its `system:` messages or the template before its first placeholder, is marked for Anthropic's cache (`CachePoint`); a prompt with no fixed text, or routed to a local model, is `E0248`. OpenAI and Gemini cache on their own, so their requests are unchanged. 2026-11-30.
   - [ ] B6c. The cost estimate prices cached prompt tokens at the provider's cached rate; today they are priced as ordinary prompt tokens.
 - [ ] B7. `with batch` on prompts called from durable agents.
 - [ ] B8. Docs, tour, invention entry.

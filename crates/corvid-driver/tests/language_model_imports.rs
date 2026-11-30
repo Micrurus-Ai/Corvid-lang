@@ -287,6 +287,18 @@ fn a_module_prompt_too_long_for_its_model_is_a_compile_error_in_the_module() {
     assert!(file.ends_with("lib/notes.cor"), "{}", file.display());
 }
 
+/// A local model runs in this process and has no provider cache, so
+/// `with provider_cache` on a prompt routed to one is refused (E0248).
+#[test]
+fn a_provider_cache_on_a_local_model_is_refused() {
+    let main = format!(
+        "{HEADER}prompt summarize(text: String) -> String:\n    route:\n        _ -> local_chat\n    with provider_cache\n    \"Summarize {{text}}\"\n\nagent main() -> String:\n    return summarize(\"hello\")\n"
+    );
+    let (_dir, path) = project(&main, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
+    let found = errors(&main, &path);
+    assert!(found.iter().any(|e| e.starts_with("[E0248]") && e.contains("local model `local_chat`")), "{found:#?}");
+}
+
 #[test]
 fn a_language_model_is_routed_to_never_called() {
     for body in ["local_chat(\"hello\")", "local_chat.generate(\"hello\")"] {

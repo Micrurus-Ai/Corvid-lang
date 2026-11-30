@@ -263,7 +263,10 @@ beside the existing `with max_tokens N` — plus `with repair N`
 (slice 46h): when a structured response fails typed decode, the
 runtime re-asks with the schema-violation feedback appended, up to
 N extra attempts, each fully traced (replay reproduces the
-sequence) and cost-accounted (failed attempts still cost). Precedence at dispatch is
+sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
+(AI breadth B6b) lets the provider keep the prompt's fixed text, its `system:`
+messages or the template before its first placeholder, in its prompt cache; a
+prompt with no such text, or one routed to a local model, is `E0248`. Precedence at dispatch is
 prompt override > model declaration field > provider default; the
 resolved values are recorded in the trace's `llm_call` event.
 

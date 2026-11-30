@@ -503,6 +503,9 @@ pub struct IrPrompt {
     pub top_p: Option<f64>,
     /// Structured-output auto-repair attempts (slice 46h).
     pub repair_attempts: Option<u64>,
+    /// `with provider_cache` (AI breadth B6b): the provider may cache the
+    /// prompt's fixed text.
+    pub provider_cache: bool,
     /// Judged output guard (slice 50l): (criteria, min score).
     pub judged_guard: Option<(String, f64)>,
     pub backpressure: Option<BackpressurePolicy>,

@@ -93,6 +93,7 @@ mod tests {
 
     fn dummy_req<'a>() -> LlmRequestRef<'a> {
         LlmRequestRef {
+            cache_point: None,
             tool_turn: None,
             prompt: "test_prompt",
             model: "mock-1",
@@ -179,6 +180,7 @@ mod tests {
         // quarantined `first` model wrap). Calling the registry with
         // model `late` exercises the late adapter directly.
         let req = LlmRequestRef {
+            cache_point: None,
             tool_turn: None,
             prompt: "p",
             model: "late",

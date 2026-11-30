@@ -1769,6 +1769,13 @@ pub struct PromptStreamSettings {
     pub backpressure: Option<BackpressurePolicy>,
     #[serde(default)]
     pub escalate_to: Option<Ident>,
+    /// `with provider_cache` (AI breadth B6b): the provider may keep the
+    /// prompt's fixed text, its system messages or the template before
+    /// its first placeholder, in its prompt cache, which is cheaper and
+    /// faster on the next call. Declared, never assumed, because it
+    /// changes what the provider retains.
+    #[serde(default)]
+    pub provider_cache: Option<Span>,
 }
 
 /// A prompt declaration:

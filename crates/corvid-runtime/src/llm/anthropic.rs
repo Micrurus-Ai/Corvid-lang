@@ -240,6 +240,7 @@ fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
     if let Some(system) = system {
         body["system"] = json!(system);
     }
+    mark_cache_point(&mut body, req.cache_point);
     if let Some(t) = req.sampling.temperature {
         body["temperature"] = json!(t);
     }
@@ -333,6 +334,52 @@ fn extract_usage(parsed: &Value) -> crate::llm::TokenUsage {
     }
 }
 
+/// Ask Anthropic to cache the prompt's fixed text (`with provider_cache`,
+/// AI breadth B6b): the system text, or the user message's first `bytes`,
+/// becomes a text block marked `cache_control`. Anthropic caches only what
+/// is marked, and only from about 1,024 tokens on; the usage it reports
+/// says what was written and read.
+fn mark_cache_point(body: &mut Value, point: Option<crate::llm::CachePoint>) {
+    let cached = |text: &str| json!({"type": "text", "text": text, "cache_control": {"type": "ephemeral"}});
+    match point {
+        None => {}
+        Some(crate::llm::CachePoint::AfterSystem) => {
+            if let Some(system) = body.get("system").and_then(Value::as_str).map(str::to_string) {
+                body["system"] = json!([cached(&system)]);
+            }
+        }
+        Some(crate::llm::CachePoint::AfterPrefix { bytes }) => {
+            let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return };
+            let Some(turn) = messages.iter_mut().rev().find(|m| m["role"] == "user") else { return };
+            let parts = match turn["content"].take() {
+                Value::String(text) => vec![json!({"type": "text", "text": text})],
+                Value::Array(parts) => parts,
+                other => {
+                    turn["content"] = other;
+                    return;
+                }
+            };
+            let mut out = Vec::with_capacity(parts.len() + 1);
+            let mut split = false;
+            for part in parts {
+                let text = part.get("text").and_then(Value::as_str).filter(|_| part["type"] == "text" && !split);
+                match text {
+                    Some(text) if bytes <= text.len() && text.is_char_boundary(bytes) => {
+                        let (prefix, rest) = text.split_at(bytes);
+                        out.push(cached(prefix));
+                        if !rest.is_empty() {
+                            out.push(json!({"type": "text", "text": rest}));
+                        }
+                        split = true;
+                    }
+                    _ => out.push(part),
+                }
+            }
+            turn["content"] = Value::Array(out);
+        }
+    }
+}
+
 fn message_json(m: &crate::llm::LlmMessage) -> serde_json::Value {
     if m.images.is_empty() { return json!({"role":m.role,"content":m.content}); }
     let mut parts = vec![json!({"type":"text","text":m.content})];
@@ -347,6 +394,49 @@ mod tests {
     use super::*;
     use crate::llm::LlmRequest;
 
+    fn request(rendered: &str, messages: Vec<crate::llm::LlmMessage>, cache_point: Option<crate::llm::CachePoint>) -> LlmRequest {
+        LlmRequest {
+            cache_point,
+            prompt: "brief".into(),
+            model: "claude-haiku-4-5".into(),
+            rendered: rendered.into(),
+            args: vec![],
+            sampling: Default::default(),
+            messages,
+            output_schema: None,
+        }
+    }
+
+    fn message(role: &str, content: &str) -> crate::llm::LlmMessage {
+        crate::llm::LlmMessage { role: role.into(), content: content.into(), images: Vec::new() }
+    }
+
+    /// `with provider_cache` marks the end of the fixed text, which is all
+    /// Anthropic caches: the system text, or the template's text before its
+    /// first placeholder, split from the rest of the user message.
+    #[test]
+    fn the_fixed_text_is_marked_for_the_cache() {
+        let ephemeral = json!({"type": "ephemeral"});
+        let body = build_request_body(
+            &request("", vec![message("system", "Long rules."), message("user", "Q?")], Some(crate::llm::CachePoint::AfterSystem)).as_ref(),
+        );
+        assert_eq!(body["system"], json!([{"type": "text", "text": "Long rules.", "cache_control": ephemeral}]));
+
+        let body = build_request_body(
+            &request("Rules: be brief. Notes: milk", vec![], Some(crate::llm::CachePoint::AfterPrefix { bytes: "Rules: be brief. Notes: ".len() })).as_ref(),
+        );
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([
+                {"type": "text", "text": "Rules: be brief. Notes: ", "cache_control": ephemeral},
+                {"type": "text", "text": "milk"}
+            ])
+        );
+
+        let body = build_request_body(&request("Rules. milk", vec![], None).as_ref());
+        assert_eq!(body["messages"][0]["content"], "Rules. milk", "no declaration, no marking");
+    }
+
     #[test]
     fn handles_only_claude_prefixed_models() {
         let a = AnthropicAdapter::new("k");
@@ -359,6 +449,7 @@ mod tests {
     #[test]
     fn body_includes_tools_when_schema_present() {
         let req = LlmRequest {
+            cache_point: None,
             prompt: "decide".into(),
             model: "claude-opus-4-6".into(),
             rendered: "decide pls".into(),
@@ -384,6 +475,7 @@ mod tests {
         // Slice 46b: system messages become the top-level `system`
         // string; user/assistant stay in the messages array.
         let req = LlmRequest {
+            cache_point: None,
             prompt: "ask".into(),
             model: "claude-opus-4-6".into(),
             rendered: "[system] Be terse.
@@ -414,6 +506,7 @@ mod tests {
         // Slice 46a: temperature/top_p pass through; max_tokens
         // replaces the adapter default.
         let req = LlmRequest {
+            cache_point: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),
@@ -435,6 +528,7 @@ mod tests {
     #[test]
     fn body_omits_sampling_when_default() {
         let req = LlmRequest {
+            cache_point: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),
@@ -452,6 +546,7 @@ mod tests {
     #[test]
     fn body_omits_tools_when_no_schema() {
         let req = LlmRequest {
+            cache_point: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),

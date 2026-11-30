@@ -62,6 +62,7 @@ pub async fn run_capability_contracts(
             if options.live_structured_output_probe {
                 let response = runtime
                     .call_llm(LlmRequest {
+                        cache_point: None,
                         prompt: "__corvid_capability_contract_structured_output".to_string(),
                         model: model.name.clone(),
                         rendered: "Return JSON matching the provided schema with ok=true."

@@ -1180,6 +1180,7 @@ impl<'a> Lowerer<'a> {
             temperature: p.stream.temperature,
             top_p: p.stream.top_p,
             repair_attempts: p.stream.repair,
+            provider_cache: p.stream.provider_cache.is_some(),
             judged_guard: p
                 .stream
                 .judged

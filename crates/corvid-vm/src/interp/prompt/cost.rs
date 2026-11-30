@@ -451,6 +451,7 @@ impl<'ir> Interpreter<'ir> {
             final_rendered = segments.concat();
         }
         let req = LlmRequest {
+            cache_point: super::cache_point_for(prompt),
             prompt: callee_name.to_string(),
             model: selected_model.clone().unwrap_or_default(),
             rendered: final_rendered,
@@ -561,6 +562,7 @@ impl<'ir> Interpreter<'ir> {
             };
             let retry_rendered = corvid_runtime::prompt_repair_rendered(rendered, &failed_value, feedback);
             let retry_req = LlmRequest {
+                cache_point: super::cache_point_for(prompt),
                 prompt: callee_name.to_string(),
                 model: actual_model.clone(),
                 rendered: retry_rendered.clone(),

@@ -85,6 +85,7 @@ impl<'ir> Interpreter<'ir> {
         let sampling = self.resolve_sampling(prompt, &model);
         let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
         let req = corvid_runtime::llm::LlmRequest {
+            cache_point: super::cache_point_for(prompt),
             prompt: callee_name.to_string(),
             model,
             rendered: if segments.is_empty() {

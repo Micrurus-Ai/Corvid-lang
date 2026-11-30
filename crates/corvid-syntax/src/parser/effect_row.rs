@@ -86,6 +86,7 @@ impl<'a> Parser<'a> {
                     }
                     settings.top_p = Some(value);
                 }
+                "provider_cache" => settings.provider_cache = Some(span),
                 "repair" => {
                     let (attempts, _) =
                         self.expect_positive_int_literal("a positive repair attempt count")?;
@@ -130,7 +131,7 @@ impl<'a> Parser<'a> {
                     return Err(ParseError {
                         kind: ParseErrorKind::UnexpectedToken {
                             got: format!("identifier `{name}`"),
-                            expected: "`min_confidence`, `max_tokens`, `temperature`, `top_p`, `repair`, `judged`, `backpressure`, or `escalate_to`".into(),
+                            expected: "`min_confidence`, `max_tokens`, `temperature`, `top_p`, `repair`, `judged`, `backpressure`, `escalate_to`, or `provider_cache`".into(),
                         },
                         span,
                     });

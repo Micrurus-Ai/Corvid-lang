@@ -58,6 +58,7 @@ mod tests {
         let args = vec![json!("ord_42")];
         let schema = json!({"type": "string"});
         let req = LlmRequestRef {
+            cache_point: None,
             tool_turn: None,
             prompt: "answer",
             model: "mock",

@@ -472,6 +472,21 @@ impl MessageSegments {
 /// Build the segmented message form. Errors with the offending
 /// index when a history entry carries a role outside
 /// system/user/assistant.
+/// Where the provider may cache a `with provider_cache` prompt (AI breadth
+/// B6b): after its system messages, or after its template's text before
+/// the first placeholder. The checker refuses the declaration on a prompt
+/// with neither, so a declared prompt always has one.
+pub(crate) fn cache_point_for(prompt: &IrPrompt) -> Option<corvid_runtime::llm::CachePoint> {
+    if !prompt.provider_cache {
+        return None;
+    }
+    if prompt.messages.iter().any(|message| message.role == "system") {
+        return Some(corvid_runtime::llm::CachePoint::AfterSystem);
+    }
+    let bytes = prompt.template.find('{').unwrap_or(prompt.template.len());
+    (bytes > 0).then_some(corvid_runtime::llm::CachePoint::AfterPrefix { bytes })
+}
+
 pub(crate) fn build_message_segments(
     prompt: &IrPrompt,
     args: &[Value],
@@ -637,6 +652,7 @@ pub(crate) async fn judge_score(
     rendered_value: &str,
 ) -> Result<f64, String> {
     let req = corvid_runtime::llm::LlmRequest {
+        cache_point: None,
         prompt: "__corvid_eval_judge".to_string(),
         model: String::new(),
         rendered: format!(

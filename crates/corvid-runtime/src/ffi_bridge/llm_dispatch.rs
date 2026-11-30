@@ -16,6 +16,7 @@ pub(super) fn call_llm_structured(
 ) -> Result<serde_json::Value, crate::RuntimeError> {
     let runtime = state.corvid_runtime();
     let req = LlmRequestRef {
+        cache_point: None,
         tool_turn: None,
         prompt: prompt_name,
         model,

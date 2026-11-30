@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### `with provider_cache` (AI breadth B6b)
+
+A prompt declares that the provider may keep its fixed text in its prompt cache. The fixed text is the prompt's `system:` messages, or, for a prompt with one template, the text before its first placeholder: what is the same on every call. The VM computes that point once (`cache_point_for`) and sends it on the request (`CachePoint`); the Anthropic adapter, whose cache is opt-in, marks it with `cache_control`, splitting the user message there when it is a template prefix. OpenAI and Gemini 2.5 cache long prompts on their own, so their requests are unchanged; B6a already records what every provider read and wrote. A declaration with no fixed text, or on a prompt routed to a local model, is `E0248`, never a silent no-op.
+
+**Simpler alternatives considered:** marking every prompt automatically (cheaper for most programs, but it changes what the provider retains without the author choosing: refused under "no hidden defaults"), and naming the cache point in source (`cache up to here`), which the two fixed-text rules make unnecessary for every prompt in the repository.
+
+**Proof:** `provider_cache.rs` runs three programs against a fake Anthropic server and checks the request: the template prefix split and marked, the system text marked, nothing marked without the declaration; and the two `E0248` cases. `a_provider_cache_on_a_local_model_is_refused` and the adapter's `the_fixed_text_is_marked_for_the_cache`.
+
 ### Provider prompt-cache use is recorded (AI breadth B6a)
 
 The first step of provider prompt caching, built before the declaration because it was already happening unseen: OpenAI and Gemini 2.5 cache long prompts on their own. `TokenUsage` now holds the prompt tokens a provider read from and wrote to its prompt cache: OpenAI's `prompt_tokens_details.cached_tokens`, Anthropic's `cache_read_input_tokens` and `cache_creation_input_tokens`, Gemini's `cachedContentTokenCount`. The usage ledger and the trace's `llm.usage` event carry them. Anthropic counts cached tokens apart from `input_tokens`, so its `prompt_tokens` now holds all of them, as OpenAI's does.
