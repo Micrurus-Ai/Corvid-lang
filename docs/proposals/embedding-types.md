@@ -144,7 +144,7 @@ Alternatives considered:
 
 `std/rag`'s `rag_ingest` and `rag_search` keep their own SQLite index, with the embedder chosen in `corvid.toml`. Typed tables with `nearest` now do the same job with the model in the type. But the old tools give a guarantee the table search does not have yet: every retrieved chunk carries a provenance key, which is what "Governed Retrieval" (README, invention catalog) advertises. Retiring the old tools first would lose it. So the order is:
 
-- **E4c-1. Provenance on a table search.** A table that holds retrieved knowledge says so, and a search of it returns grounded results:
+- [x] **E4c-1. Provenance on a table search.** A table that holds retrieved knowledge says so, and a search of it returns grounded results:
 
   ```corvid
   table Chunk grounded:
@@ -158,6 +158,14 @@ Alternatives considered:
   ```
 
   Each result is `Grounded`, with the row's key as its source, so a prompt that answers from it can be required to cite it (`@grounded`), exactly as with a `data: grounded` tool today. Declared, never inferred: a table is a grounded source only when its declaration says so. Shared grammar, so it goes to frontend review first.
+
+  **Built 2026-11-30**, after frontend agreed (review item 17): `table Chunk grounded:` and `table Chunk grounded in library:`, with the `{ value, sources }` shape kept and the table and row key as the source's identity.
+  - Each source is named `Chunk["doc-1@0"]`: the table, then the key as public JSON, the same text the live feed and pages use for a row. It is a `retrieval` source, so `cites` and the provenance analysis treat it as any retrieved value.
+  - Only `nearest` grounds its results. `get`, `where` and the writes return the rows themselves, because they are how the program maintains its own records. A value without sources can never be cited, so this can only leave something unclaimed, never claim it. Grounding a `where` read too is filed on the roadmap, for hybrid search (B5).
+  - `TableQuery::yields_grounded` answers whether a query's results are grounded, for both the checker's result type and its provenance analysis, so a search is a source exactly when its type says so.
+  - A `grounded` table with no embedding column to search is `E0258`: the word would promise something no operation gives.
+  - Found while building: a prompt citing a grounded record checked the answer against the record's debug or JSON text, which no real answer quotes. A grounded value's citable texts are now the strings it holds, each checked on its own, for a single value and a collection alike.
+  - Following a citation to its row must check the reader's access to that row (frontend's answer). No route follows a citation yet; when one does, it reads the row through the table's own permission-checked read.
 - **E4c-2. Mark the old tools retired.** Calling `rag_ingest`, `rag_search` or `rag_search_keywords`, or setting `[rag]`, gives a warning naming the typed-table pattern and the migration note. The invention entry moves to typed tables.
 - **E4c-3. Remove them** one release after E4c-2, with the migration note in the release notes.
 

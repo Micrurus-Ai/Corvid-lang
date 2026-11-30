@@ -1,5 +1,18 @@
 # Corvid dev log
 
+### A table of retrieved knowledge grounds its search results (E4c-1)
+
+`table Chunk grounded:` declares that a table holds retrieved knowledge, and each result of a `nearest` search of it is `Grounded<Ranked<Chunk>>`, with its row as a `retrieval` source named `Chunk["doc-1@0"]`: the table, then the key as public JSON, the text the live feed and pages already use for a row. Frontend agreed the form in review item 17, including `table Chunk grounded in library:`, and asked that the `{ value, sources }` shape stay and that the table and key be the identity even when two rows share a label. Both are so.
+
+Decisions, against the laws:
+- **Declared, never inferred.** Whether a table is retrieved knowledge is consequential, so the source says it. `grounded` on a table with no embedding column is `E0258`, because the word would promise what no operation gives.
+- **Only `nearest` grounds.** `get`, `where` and the writes return plain rows, for maintaining the program's own records. That can only leave a value unclaimed, never claim one, since a value without sources cannot be cited. Grounding `where` too is filed for hybrid search.
+- **One answer to "is this search a source?"** `TableQuery::yields_grounded` decides it for the checker's result type and for the provenance analysis, so they cannot disagree. The analysis also now counts an agent call returning grounded values inside a collection (`List<Grounded<T>>`) as a source, as it already did for such a parameter: only a source makes a `Grounded` value.
+
+**Found and fixed:** a prompt citing a grounded record checked the answer against the record's debug text (in a collection) or JSON text (alone), which no faithful answer quotes, so citing a search result always failed. A grounded value's citable texts are now the strings it holds, each checked on its own, in both cases.
+
+**Proof:** `crates/corvid-driver/tests/tables_grounded.rs`, on SQLite and PostgreSQL: an answer quoting the nearest passage is grounded by that row; a page receives `{value: {item, score}, sources}` with each row named; an answer quoting no result is refused; the declarations parse in both forms; `grounded` stays an ordinary name elsewhere; `E0258`.
+
 ### Embeddings that know their model, public proof (E6)
 
 Embeddings had shipped without the public proof the invention contract asks for. They now have `corvid tour --topic embeddings`, an invention catalog entry, a proof-matrix row and a README row. The tour shows one realistic program: a model pinned by provider, name and dimension, with its effects declared; a table of passages with an `Embedding<text_small>` column; an agent that chunks a document and stores each piece; and a `nearest` search filtered by `score`. It compiles through the normal driver and loads in the REPL. The proof row names each claim's test. The non-scope says plainly what is still to come: native builds refuse these types by name, a live search waits on review, and local sentence-embedding models are E5.

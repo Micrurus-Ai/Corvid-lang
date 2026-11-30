@@ -345,6 +345,7 @@ An embedding only means something beside embeddings from the same model, so its 
 - **A table stores and searches them.** An `Embedding<m>` column stores each vector with the model's identity. `Table.nearest(fn (r) -> r.column, query)` ranks by cosine similarity inside the database, composing with `.where` and `.take`, so only the best rows are read.
 - **Each result says how close it is.** A search returns `Ranked<Row>`, the row as `item` and its `score`. It has one `{item, score}` shape in every client, and the row's vector is never sent to a page. Only a search makes a score: there is no constructor, and a prompt cannot claim one.
 - **On PostgreSQL** the column is pgvector's `vector(N)` with its model recorded on the column, and `searched approximately` builds an HNSW index. It is written in source because it can return different rows at the margin.
+- **A table of retrieved knowledge says so.** `table Chunk grounded:` makes each `nearest` result `Grounded<Ranked<Chunk>>`, with its row as the source, so a prompt can be required to cite the results (`cites found strictly`) and its answer carries the rows it came from.
 - **`text.chunks(size)`** splits a document into overlapping pieces to embed.
 
 ```corvid
@@ -386,7 +387,7 @@ agent closest(question: String) -> List<Ranked<Passage>>:
 Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../proposals/embedding-types.md)
 Tour: `corvid tour --topic embeddings`
 Roadmap: [Embedding types with model identity](../proposals/embedding-types.md)
-Proof: [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
+Proof: [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
 Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. Local sentence-embedding models come next. No model is bundled or downloaded.
 
 #### Transcripts That Cannot Give Orders

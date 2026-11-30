@@ -1493,6 +1493,9 @@ pub struct IrTable {
     /// Each `unique` rule's columns (B09 P10).
     pub unique: Vec<Vec<String>>,
     pub database: IrDatabase,
+    /// `table Chunk grounded:` (embeddings E4c-1): each `nearest` result
+    /// is grounded, with its row as the source.
+    pub grounded: bool,
 }
 
 /// A `database` block's engine and location (B09).

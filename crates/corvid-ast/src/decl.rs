@@ -1601,6 +1601,11 @@ pub struct TableDecl {
     /// rows from an exact search at the margin.
     #[serde(default)]
     pub approximate: Vec<Ident>,
+    /// `table Chunk grounded:` (embeddings E4c-1): the table holds
+    /// retrieved knowledge, so each `nearest` result is `Grounded`, with
+    /// the row's table and key as its source. Declared, never inferred.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grounded: bool,
 }
 
 /// One `renamed from` clause: the declared field and the name its

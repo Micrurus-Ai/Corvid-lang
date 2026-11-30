@@ -13,20 +13,35 @@ use corvid_ast::{
 
 impl<'a> Parser<'a> {
     /// Whether the next tokens start `<word> <Name>:`, or, for a table,
-    /// `table <Name> in <database>:`.
+    /// `table <Name> grounded:`, `table <Name> in <database>:` or
+    /// `table <Name> grounded in <database>:`.
     pub(super) fn at_contextual_block_decl(&self, word: &str) -> bool {
         let named = matches!(self.peek(), TokKind::Ident(w) if w == word) && matches!(self.peek_ahead(1), TokKind::Ident(_));
-        let placed = word == "table"
-            && matches!(self.peek_ahead(2), TokKind::KwIn)
-            && matches!(self.peek_ahead(3), TokKind::Ident(_))
-            && matches!(self.peek_ahead(4), TokKind::Colon);
-        named && (matches!(self.peek_ahead(2), TokKind::Colon) || placed)
+        if !named {
+            return false;
+        }
+        if word != "table" {
+            return matches!(self.peek_ahead(2), TokKind::Colon);
+        }
+        let mut at = 2;
+        if matches!(self.peek_ahead(at), TokKind::Ident(w) if w == "grounded") {
+            at += 1;
+        }
+        if matches!(self.peek_ahead(at), TokKind::KwIn) && matches!(self.peek_ahead(at + 1), TokKind::Ident(_)) {
+            at += 2;
+        }
+        matches!(self.peek_ahead(at), TokKind::Colon)
     }
 
     pub(super) fn parse_table_decl(&mut self, visibility: Visibility) -> Result<TableDecl, ParseError> {
         let start = self.peek_span();
         self.bump(); // table
         let (name, name_span) = self.expect_ident()?;
+        // `grounded`: the table holds retrieved knowledge.
+        let grounded = matches!(self.peek(), TokKind::Ident(w) if w == "grounded");
+        if grounded {
+            self.bump();
+        }
         // `in library` names the database that holds the rows.
         let database = if matches!(self.peek(), TokKind::KwIn) {
             self.bump();
@@ -126,7 +141,7 @@ impl<'a> Parser<'a> {
             visibility,
             span: start.merge(end),
         };
-        Ok(TableDecl { record, database, keys, renamed, retired, unique, approximate })
+        Ok(TableDecl { record, database, keys, renamed, retired, unique, approximate, grounded })
     }
 
     /// A table field, optionally followed by `searched approximately`, then
