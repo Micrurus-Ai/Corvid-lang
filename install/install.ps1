@@ -252,8 +252,11 @@ try {
         }
         # A version that is neither a release nor a tag is a typo or a
         # retired build: say so by name, rather than fail inside git.
+        # --exit-code exits 2 only when GitHub answered and has no such tag;
+        # any other failure means it could not be reached, which is not the
+        # version's fault, and the clone below reports that itself.
         & git ls-remote --exit-code --tags "https://github.com/$Repo.git" "refs/tags/$tag" *> $null
-        if ($LASTEXITCODE -ne 0) {
+        if ($LASTEXITCODE -eq 2) {
             throw "$Repo has no release or tag named '$tag'; check CORVID_VERSION, or use 'latest' or 'nightly'"
         }
         & git clone --depth 1 --branch $tag "https://github.com/$Repo.git" $src

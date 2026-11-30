@@ -299,7 +299,12 @@ if [ "$installed" -eq 0 ]; then
     esac
     # A version that is neither a release nor a tag is a typo or a
     # retired build: say so by name, rather than fail inside `git`.
-    git ls-remote --exit-code --tags "https://github.com/${REPO}.git" "refs/tags/$source_tag" >/dev/null 2>&1 ||
+    # `--exit-code` exits 2 only when GitHub answered and has no such tag;
+    # any other failure means it could not be reached, which is not the
+    # version's fault, and the clone below reports that itself.
+    tag_lookup=0
+    git ls-remote --exit-code --tags "https://github.com/${REPO}.git" "refs/tags/$source_tag" >/dev/null 2>&1 || tag_lookup=$?
+    [ "$tag_lookup" -ne 2 ] ||
         die "${REPO} has no release or tag named \`$source_tag\`; check CORVID_VERSION, or use \`latest\` or \`nightly\`"
     step "Cloning $REPO $source_tag to $src"
     git clone --depth 1 --branch "$source_tag" "https://github.com/${REPO}.git" "$src"
