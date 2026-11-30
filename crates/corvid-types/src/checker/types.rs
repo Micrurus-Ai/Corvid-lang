@@ -222,6 +222,30 @@ impl<'a> Checker<'a> {
         self.imported_named_type(module, target.export.def_id, &target.export.name)
     }
 
+    /// The type `Embedding<model>` names: the declared model's embeddings,
+    /// `embeds: N` long.
+    pub(super) fn embedding_type(&mut self, model: &corvid_ast::Ident) -> Type {
+        let refuse = |checker: &mut Self, reason: String| {
+            checker.errors.push(TypeError::new(TypeErrorKind::EmbeddingModelInvalid { got: model.name.clone(), reason }, model.span));
+            Type::Unknown
+        };
+        let declared = match self.bindings.get(&model.span) {
+            Some(corvid_resolve::Binding::Decl(id)) => self.models_by_id.get(id).copied(),
+            _ => None,
+        };
+        let Some(declared) = declared else {
+            return refuse(self, format!("`{}` is not a declared `model`", model.name));
+        };
+        let dimension = declared.fields.iter().find_map(|field| match &field.value {
+            corvid_ast::DimensionValue::Number(n) if field.name.name == "embeds" && *n >= 1.0 && n.fract() == 0.0 && *n <= u32::MAX as f64 => Some(*n as u32),
+            _ => None,
+        });
+        match dimension {
+            Some(dimension) => Type::Embedding(crate::EmbeddingOf { model: model.name.clone(), dimension }),
+            None => refuse(self, format!("the model `{}` does not say `embeds: N`, the length of its vectors", model.name)),
+        }
+    }
+
     /// `detector.Outputs`, the record a call of a model with several
     /// outputs returns (Native model inference N6), from the same function
     /// that types the call. A model names no other type.
@@ -405,6 +429,29 @@ impl<'a> Checker<'a> {
                     // A written conflict can be any of its cases.
                     "Conflict" => Type::Conflict(inner, crate::types::ConflictCases::ALL),
                     _ => unreachable!(),
+                }
+            }
+            // `Embedding<text_small>`: the argument names a declared model,
+            // whose `embeds: N` is the vector's length.
+            "Embedding" => {
+                let [corvid_ast::TypeRef::Named { name: model, .. }] = args else {
+                    if matches!(context, TypeContext::Root) {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::EmbeddingModelInvalid {
+                                got: args.iter().map(|arg| arg.source_text()).collect::<Vec<_>>().join(", "),
+                                reason: "its one argument is the name of a declared model".into(),
+                            },
+                            span,
+                        ));
+                    }
+                    return Type::Unknown;
+                };
+                // Narrowed: an imported module's embedding type is read from
+                // the importer's names, so it is unknown here for now;
+                // widening it to the module's own model is on the roadmap.
+                match context {
+                    TypeContext::Root => self.embedding_type(model),
+                    TypeContext::Imported(_) => Type::Unknown,
                 }
             }
             "Map" => {

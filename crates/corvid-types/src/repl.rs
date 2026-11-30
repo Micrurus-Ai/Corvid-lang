@@ -70,6 +70,7 @@ fn type_ref(
         Type::JsonError => named_type("JsonError", span),
         Type::RegexMatch => named_type("RegexMatch", span),
         Type::Segment => named_type("Segment", span),
+        Type::Embedding(of) => generic_type("Embedding", vec![named_type(of.model.clone(), span)], span),
         Type::ModelOutputs(outputs) => TypeRef::Qualified {
             alias: Ident::new(outputs.model.clone(), span),
             name: Ident::new(crate::ModelOutputs::NAME, span),

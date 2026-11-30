@@ -583,6 +583,7 @@ fn type_label(t: &Type) -> String {
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
         Type::ModelOutputs(outputs) => outputs.type_name().into(),
+        Type::Embedding(of) => format!("Embedding<{}>", of.model).into(),
         Type::Decimal => "Decimal".into(),
         Type::Duration => "Duration".into(),
         Type::Instant => "Instant".into(),

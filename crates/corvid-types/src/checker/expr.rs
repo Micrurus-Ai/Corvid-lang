@@ -366,6 +366,8 @@ impl<'a> Checker<'a> {
                 // B05 — a `Response` comes only from a connector call.
                 | BuiltIn::Response
                 | BuiltIn::Conflict
+                // An `Embedding` comes only from a model's `embed`.
+                | BuiltIn::Embedding
                 // B03 — a `RegexMatch` comes only from the regex methods.
                 | BuiltIn::RegexMatch
                 // A `Segment` comes only from a speech model's `transcribe`.

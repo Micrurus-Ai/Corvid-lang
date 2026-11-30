@@ -241,6 +241,12 @@ impl<'a> Checker<'a> {
                     "decode the fields into a record you declare",
                 )),
             },
+            // An embedding's numbers mean nothing without its model, and a
+            // row of them is kilobytes, so it has no public form.
+            Type::Embedding(of) => Err(NoForm::new(
+                "an `Embedding` has no JSON form: its numbers mean something only beside other vectors from its model",
+                &format!("send the text it embeds, or export it with its model named, through `.values()` and `{}`", of.model),
+            )),
             // A model's outputs cross JSON as an object with a field per
             // output, each in a tensor's form.
             Type::ModelOutputs(outputs) => {

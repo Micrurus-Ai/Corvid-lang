@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### `Embedding<model>` (embeddings E1c-1)
+
+`Embedding<text_small>` is a type whose argument names a declared model with `embeds: N`; an embedding from another model is another type even of the same length, so `Embedding<other>` where `Embedding<text_small>` is expected is a type mismatch. A model may name its effects with `effects:`, which `embed()` will be charged (E1c-2). `embeds:` must be a positive whole number and `effects:` a declared effect (`E0904`); a non-model argument, or a model without `embeds:`, is the new `E0249`. An embedding has no JSON form, so `to_json()` refuses one, and the contract leaves its fields and any signature holding one out, as it does a `Secret`'s.
+
+**Narrowed, filed:** an imported module's embedding type is unknown where another file names it, for now.
+
+**Proof:** `embedding_types.rs`.
+
 ### Declared models reach their provider (embeddings E1a and E1b)
 
 **E1a:** a model field takes a quoted name, `name: "text-embedding-3-small"`, since a provider's model id has dashes and dots. The parser already read a quoted string in any dimension value as the name it spells; the grammar reference never said so. I first wrote a separate value type for model fields, then found the existing rule and removed it, as frontend asked that the parser's rules for other dimensions stay as they are.

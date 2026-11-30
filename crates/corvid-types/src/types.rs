@@ -90,6 +90,15 @@ impl ConflictCases {
     }
 }
 
+/// The model an embedding came from, as `Type::Embedding` holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EmbeddingOf {
+    /// The model declaration's name.
+    pub model: String,
+    /// The vector's length, the model's `embeds: N`.
+    pub dimension: u32,
+}
+
 /// The outputs of one imported model, as `Type::ModelOutputs` holds them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModelOutputs {
@@ -335,6 +344,12 @@ pub enum Type {
     /// belongs to its model: another model's outputs are another type.
     ModelOutputs(ModelOutputs),
 
+    /// `Embedding<text_small>` (embeddings E1): a vector a declared model
+    /// produced, typed by that model. An embedding from another model is
+    /// another type, even of the same dimension, because its numbers mean
+    /// something else; it has no public JSON form.
+    Embedding(EmbeddingOf),
+
     /// Synthetic struct-like value for backend route path captures.
     RouteParams(Vec<(String, Type)>),
 
@@ -493,6 +508,7 @@ impl Type {
             Type::RegexMatch => "RegexMatch".into(),
             Type::Segment => "Segment".into(),
             Type::ModelOutputs(outputs) => outputs.type_name(),
+            Type::Embedding(of) => format!("Embedding<{}>", of.model),
             Type::RouteParams(_) if *self == Type::actor() => "Caller".into(),
             Type::RouteParams(_) => "route path params".into(),
             Type::Unknown => "<unknown>".into(),

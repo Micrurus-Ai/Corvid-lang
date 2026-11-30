@@ -161,6 +161,11 @@ pub fn emit_type_description(
         Type::ModelOutputs(outputs) => TypeDescription::Struct {
             name: outputs.type_name(),
         },
+        // Named opaque, as `Secret` is: an embedding never crosses a public
+        // boundary, and the contract leaves its fields out.
+        Type::Embedding(of) => TypeDescription::Struct {
+            name: format!("Embedding<{}>", of.model),
+        },
         // B06 — `Decimal` has no C ABI form: native code holds it as
         // its exact text internally, and extern-c boundaries refuse it.
         // Named opaque, like `RegexMatch`, so signed manifests stay

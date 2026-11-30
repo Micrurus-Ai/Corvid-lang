@@ -63,7 +63,7 @@ pub use builtin_methods::{
 pub use table_ops::{table_call_target, table_decl, table_method_target, TableOp};
 pub use type_receiver::{type_receiver, TypeReceiver};
 pub use builtin_methods::{CONFLICT_TYPE_ID, UNRESOLVED_DEF_ID};
-pub use types::{ConflictCase, ConflictCases, ImportedStructType, ModelOutputs, Type};
+pub use types::{ConflictCase, ConflictCases, EmbeddingOf, ImportedStructType, ModelOutputs, Type};
 pub use duration_literal::duration_literal_value;
 
 #[cfg(test)]

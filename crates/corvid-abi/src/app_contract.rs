@@ -1215,14 +1215,25 @@ fn public_fields(
 ) -> Vec<ContractField> {
     fields
         .iter()
-        .filter(|field| !names.checked.secret_type_refs.contains(&field.ty.span()))
+        .filter(|field| !server_only(&field.ty, names.checked))
         .map(|field| contract_field(field, case, names))
         .collect()
 }
 
-/// Whether a signature holds a `Secret`, as the checker found it.
+/// Whether a written type never leaves the server: one holding a `Secret`,
+/// as the checker found it, or an `Embedding`, whose numbers mean nothing
+/// without its model (embeddings E1).
+fn server_only(ty: &TypeRef, checked: &Checked) -> bool {
+    checked.secret_type_refs.contains(&ty.span())
+        || checked
+            .type_refs
+            .get(&ty.span())
+            .is_some_and(|resolved| resolved.mentions(&|ty| matches!(ty, corvid_types::Type::Embedding(_))))
+}
+
+/// Whether a signature holds a type that never leaves the server.
 fn signature_holds_secret(params: &[corvid_ast::Param], return_ty: &TypeRef, checked: &Checked) -> bool {
-    params.iter().map(|param| &param.ty).chain(std::iter::once(return_ty)).any(|ty| checked.secret_type_refs.contains(&ty.span()))
+    params.iter().map(|param| &param.ty).chain(std::iter::once(return_ty)).any(|ty| server_only(ty, checked))
 }
 
 fn contract_variant(v: &corvid_ast::SumVariant, names: &ContractTypes<'_>) -> ContractVariant {

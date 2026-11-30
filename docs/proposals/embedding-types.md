@@ -67,7 +67,9 @@ agent closest(question: String) -> List<Ranked<Passage>>:
 - [ ] E1. A string value in a model field (`name: "text-embedding-3-small"`), `provider:`, `Embedding<model>`, `embeds: N`, and `model.embed(text)` for OpenAI and Ollama models through the existing embedders: typed, traced, replayed, budgeted, the dimension checked. `Embedding` has no public JSON form.
   - [x] E1a. The quoted name a model field takes: the parser already read it; the grammar now says so (2026-11-30).
   - [x] E1b. `provider:` and `name:` route a declared model to its provider with the provider's id (2026-11-30).
-  - [ ] E1c. `Embedding<model>`, `embeds: N` and `model.embed(text)`, typed, traced, replayed, budgeted, the dimension checked, with no public JSON form.
+  - [x] E1c-1. `Embedding<model>`, typed by the model and its `embeds: N`; `effects:` on a model; no public JSON form; left out of the contract (2026-11-30).
+  - [ ] E1c-2. `model.embed(text)` and `meaning.values()`, checked, with `@budget` charged the model's effects.
+  - [ ] E1c-3. The call through OpenAI and Ollama's embedders: traced, replayed, the dimension checked against the answer.
 - [ ] E2. An `Embedding<m>` table column on SQLite and `Table.nearest(...)`, exact, with the model check.
 - [ ] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index.
 - [ ] E4. `std/rag.cor` moves onto tables: `rag_search` without an embedder is refused by name instead of falling back to keyword search, and the `[rag] embedder` setting is retired in favor of the model in the type, with a migration note.

@@ -100,6 +100,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0246` | `TypeErrorKind::FanOutLimit` | A fan-out's `at most` limit is not an `Int` from 1 to 256 (B46). |
 | `E0247` | `TypeErrorKind::FanOutList` | A fan-out runs over something that is not a `List` (B46). |
 | `E0248` | `TypeErrorKind::ProviderCacheUnusable` | `with provider_cache` on a prompt with no fixed text to cache, or one routed to a local model, which has no provider cache (AI breadth B6b). |
+| `E0249` | `TypeErrorKind::EmbeddingModelInvalid` | `Embedding<m>` whose argument is not a declared model that says `embeds: N` (embeddings E1). |
 | `E0250` | `TypeErrorKind::EffectConstraintViolation` | A dimensional effect constraint was violated. |
 | `E0251` | `TypeErrorKind::BudgetUnbounded` | `@budget` on an agent whose worst case has no bound: a loop, a lambda, recursion or a callee nothing bounds. The budget promises the worst case is at most the limit, which cannot be shown. |
 

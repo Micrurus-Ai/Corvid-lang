@@ -219,6 +219,9 @@ fn schema_for_inner(
                 })
                 .collect(),
         ),
+        // An embedding is a model's vector, not something a prompt is
+        // shown or answers; nothing validates against this.
+        Type::Embedding(_) => json!({ "not": {} }),
         // A model never produces or receives a secret: the checker
         // refuses a `Secret` in a prompt's parameters and return type.
         // Should one reach a schema anyway, nothing validates against it.

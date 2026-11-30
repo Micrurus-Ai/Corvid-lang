@@ -639,6 +639,13 @@ impl<'a> Checker<'a> {
                 self.errors.push(invalid(name, "a model's `name:` is the provider's id for it, such as `\"gpt-4o-mini\"`".to_string()));
             }
         }
+        if let Some(effects) = field("effects") {
+            let declared = matches!(&effects.value, corvid_ast::DimensionValue::Name(effect)
+                if self.file.decls.iter().any(|decl| matches!(decl, corvid_ast::Decl::Effect(e) if &e.name.name == effect)));
+            if !declared {
+                self.errors.push(invalid(effects, "a model's `effects:` names an effect the program declares".to_string()));
+            }
+        }
         match (provider, name) {
             (Some(provider), None) => self.errors.push(invalid(
                 provider,
@@ -984,6 +991,7 @@ impl<'a> Checker<'a> {
                             "temperature" => !(0.0..=2.0).contains(n),
                             "top_p" => !(0.0..=1.0).contains(n),
                             "max_tokens" => *n < 1.0 || n.fract() != 0.0,
+                            "embeds" => *n < 1.0 || n.fract() != 0.0 || *n > u32::MAX as f64,
                             _ => false,
                         };
                         if bad {

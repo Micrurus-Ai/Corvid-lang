@@ -146,6 +146,9 @@ pub enum BuiltIn {
     Response,
     /// B09 — `Conflict<Row>`, why a table write did not happen.
     Conflict,
+    /// `Embedding<model>` (embeddings E1): a vector a declared model
+    /// produced. Its argument names the model, which resolves normally.
+    Embedding,
     /// Call: `Changed(current: Row) -> Conflict<Row>`.
     Changed,
     /// The unit case `Deleted` of `Conflict<Row>`.
@@ -286,6 +289,7 @@ impl SymbolTable {
         self.builtins.insert("Response".into(), BuiltIn::Response);
         // B09 — a table write's conflict and its cases.
         self.builtins.insert("Conflict".into(), BuiltIn::Conflict);
+        self.builtins.insert("Embedding".into(), BuiltIn::Embedding);
         self.builtins.insert("Changed".into(), BuiltIn::Changed);
         self.builtins.insert("Deleted".into(), BuiltIn::Deleted);
         self.builtins.insert("Taken".into(), BuiltIn::Taken);

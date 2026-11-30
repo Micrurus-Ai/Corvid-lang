@@ -186,6 +186,10 @@ pub enum TypeErrorKind {
     /// A prompt routed to an imported language model it cannot use (B51 N3).
     LocalModelPrompt { prompt: String, model: String, problem: String },
 
+    /// `Embedding<m>` whose argument is not a declared model that says
+    /// `embeds: N` (embeddings E1).
+    EmbeddingModelInvalid { got: String, reason: String },
+
     /// `with provider_cache` on a prompt with no fixed text to cache, or one
     /// routed to a local model, which has no provider cache (AI breadth B6b).
     ProviderCacheUnusable { prompt: String, reason: String },
@@ -795,6 +799,7 @@ impl TypeErrorKind {
             Self::FanOutLimit { .. } => "E0246",
             Self::FanOutList { .. } => "E0247",
             Self::ProviderCacheUnusable { .. } => "E0248",
+            Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
             Self::WeakUpgradeAcrossEffects { .. } => "E0107",
@@ -1048,6 +1053,9 @@ impl TypeErrorKind {
             Self::ModelNotCallable { model, reason } => format!("the model `{model}` cannot be called: {reason}"),
             Self::LocalModelPrompt { prompt, model, problem } => {
                 format!("the prompt `{prompt}` cannot use the local model `{model}`: {problem}")
+            }
+            Self::EmbeddingModelInvalid { got, reason } => {
+                format!("`Embedding<{got}>` needs an embedding model: {reason}")
             }
             Self::ProviderCacheUnusable { prompt, reason } => {
                 format!("`with provider_cache` on the prompt `{prompt}` caches nothing: {reason}")
@@ -1650,6 +1658,9 @@ impl TypeErrorKind {
             ),
             Self::FanOutLimit { .. } => Some(
                 "write how many items may run at once, from 1 to 256, such as `at most 8`; it is a cost and load choice, so there is no default".into(),
+            ),
+            Self::EmbeddingModelInvalid { .. } => Some(
+                "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
             ),
             Self::ProviderCacheUnusable { .. } => Some(
                 "the provider caches a prompt's fixed text: put the unchanging instructions in a `system:` message or before the template's first placeholder, or remove `with provider_cache`".into(),
