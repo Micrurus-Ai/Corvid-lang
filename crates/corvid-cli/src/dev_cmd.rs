@@ -19,13 +19,15 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use corvid_abi::app_contract::ApplicationContract;
+use corvid_driver::agent_graph::{agent_graph, AgentGraphError, GraphDocument};
 
 pub fn cmd_dev(file: Option<&Path>, listen: &str, out: Option<&Path>) -> Result<u8> {
-    let Some(contract) = build_contract(file)? else {
+    let Some((contract, graph)) = build_console_documents(file)? else {
         return Ok(1);
     };
     let ai = corvid_abi::corvid_ai::emit_corvid_ai(&contract);
-    let html = corvid_abi::dev_console::emit_dev_console(&contract, &ai);
+    let html = corvid_abi::dev_console::emit_dev_console_with_graph(&contract, &ai, &graph)?;
 
     if let Some(out) = out {
         if let Some(parent) = out.parent() {
@@ -106,11 +108,10 @@ fn write_response(
     Ok(())
 }
 
-/// Build the Application Contract for `file` (default the project's
-/// `src/main.cor`). Mirrors `contract_cmd::build_contract`.
-fn build_contract(
+/// Compile both documents from the same project entry and configuration.
+fn build_console_documents(
     file: Option<&Path>,
-) -> Result<Option<corvid_abi::app_contract::ApplicationContract>> {
+) -> Result<Option<(ApplicationContract, GraphDocument)>> {
     let source_path = match file {
         Some(f) => f.to_path_buf(),
         None => crate::project_source::resolve_project_source(None)
@@ -122,19 +123,29 @@ fn build_contract(
     let generated_at =
         std::env::var("CORVID_BUILD_DATE").unwrap_or_else(|_| "unknown".to_string());
 
-    match corvid_driver::compile_to_application_contract_with_config(
+    let contract = match corvid_driver::compile_to_application_contract_with_config(
         &source,
         &source_path.display().to_string(),
         &generated_at,
         config.as_ref(),
     ) {
-        Ok(contract) => Ok(Some(contract)),
+        Ok(contract) => contract,
         Err(diags) => {
             eprint!(
                 "{}",
                 corvid_driver::render_all_pretty(&diags, &source_path, &source)
             );
-            Ok(None)
+            return Ok(None);
         }
-    }
+    };
+    let graph = match agent_graph(&source, &source_path, config.as_ref(), None) {
+        Ok(graph) => graph,
+        Err(AgentGraphError::Diagnostics(diags)) => {
+            eprint!("{}", corvid_driver::render_all_pretty(&diags, &source_path, &source));
+            return Ok(None);
+        }
+        Err(AgentGraphError::NoSuchAgent(name)) => anyhow::bail!("unknown graph entry `{name}`"),
+    };
+    let filename = source_path.file_name().context("missing source filename")?.to_string_lossy();
+    Ok(Some((contract, GraphDocument::new(&graph, &filename, &source))))
 }

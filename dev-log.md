@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### Agent graph in the developer console
+
+The served and exported console now embed the graph used by `corvid graph --format json`. Ordered, connected lists preserve calls, branch paths and source locations on the project board. The console also needed a missing parenthesis in its action form renderer. Embedded metadata now escapes literal less-than signs so application text survives the HTML parser. The board verification script compares both console entry points with the compiler and checks the rendered tree in Edge.
+
+Both document comparisons passed. A local Node DOM model reproduced all 15 board nodes and their parent relationships. Edge verification is pending because Windows denied the Playwright driver pipe before browser startup.
+
 ### PostgreSQL ranks `nearest` itself (embeddings E3b-2)
 
 On PostgreSQL, `nearest` is now one query: the `where`, then `"meaning" IS NOT NULL`, `ORDER BY "meaning" <=> $1, <key>` and the `take` as a `LIMIT`, so only the best rows cross the network. Corvid then computes each score from the returned vectors with the formula SQLite uses (`rank_nearest`), and re-sorts stably. The scores a page shows are therefore the same on both engines, and equal distances keep key order, as the database ordered them. SQLite has no vector distance, so its candidates are still read and ranked by the interpreter.

@@ -126,6 +126,8 @@ A program with a `server` block now says whether its requests are recorded: writ
 
 Put an agent's graph in a pull request: `corvid graph app.cor --format mermaid` writes a flowchart of each entry point's steps, with dangerous tools outlined in red. `--format json` gives the same graph as a typed document (schema `corvid.agent_graph.v1`): every step's id, line and column, kind, effects, worst-case cost in dollars, and, for an `approve`, the tool it guards. A loop nothing bounds now shows its steps, with `no bound` as its cost. See [the agent graph reference](docs/reference/agent-graph.md).
 
+Run `corvid dev examples/project_board/src/main.cor` and open the printed address. Under **Agent graph**, follow `move_card` to `Card.get` and `Card.save`, or follow `GET /` into the board page. Each step shows its source location. To keep a self-contained copy, add `--out board-console.html`. The console renderer `emit_dev_console_with_graph` accepts the compiled graph alongside the contract and AI metadata.
+
 See what an agent does before it runs: `corvid graph app.cor --agent refund_bot` prints its steps (each tool, prompt, nested agent and `approve`, the paths of each branch, each loop's bound) with the worst-case cost of each and where it is in the source, and marks `dangerous` tools. Without `--agent` it draws every entry point, then lists the tools and prompts nothing calls. The numbers are the ones `@budget` checks. Costs below a tenth of a cent now show their digits (`$0.0002`) instead of `$0.000`.
 
 
