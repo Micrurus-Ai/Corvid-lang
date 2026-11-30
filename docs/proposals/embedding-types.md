@@ -17,10 +17,14 @@ Python and TypeScript libraries have the same failure: a vector store holds `flo
 ## The design
 
 ```corvid
+effect embedding_call:
+    cost: $0.00002
+
 model text_small:
     provider: openai
     name: "text-embedding-3-small"
     embeds: 1536
+    effects: embedding_call
 
 table Passage:
     key id: String
@@ -37,6 +41,7 @@ agent closest(question: String) -> List<Ranked<Passage>>:
 - **`Embedding<model>` is a type that names its model.** The argument is a declared `model` (or a model the program imports, below). `Embedding<text_small>` and `Embedding<other>` are different types even when both have 1,536 dimensions, so searching `Passage.meaning` with `other.embed(question)` is a compile error naming both models. There is no conversion between them, because none is meaningful.
 - **The model says exactly which model it is.** `provider:` and `name:` pin the provider's model, because the vectors are only comparable with vectors from that exact model; changing either is a change to the data's meaning, so it belongs in the source, not in `corvid.toml`. A model field's value may now be a string, for `name:` (the only grammar addition: `dimension_value` gains `STRING`).
 - **`embeds: N` makes a model an embedding model** and states its dimension. The provider's answer is checked against it on every call; a vector of another length fails the call by name, never stored.
+- **A model names its effects with `effects:`,** as `import model "<file>" ... effects:` already does: `effects: embedding_call`, an effect the program declares. Decided 2026-11-30: a `model` block had no effects, so nothing said what an `embed()` call costs. Each call is charged the model's effects; under `@budget`, a call to a model that names none is refused by name, since its cost would otherwise count as nothing.
 - **`model.embed(text)` returns `Embedding<model>`.** It is a model call like a prompt: traced, replayed from its trace, charged to `@budget` by the model's effects, and routed to the provider the model names, as prompts are today (OpenAI and Ollama embeddings are already implemented in the runtime).
 - **`Table.nearest(fn (row) -> row.column, query)`** returns the rows closest to `query`, by cosine similarity, as a query that may continue with `.where(...)` first and `.take(n)` after, like every table query. It is a compile error unless the column is an `Embedding<m>` and the query is an `Embedding<m>` of the same `m`.
 - **Each result says how close it is:** the query yields `Ranked<Passage>`, a compiler-known record of the row (`item`) and its cosine similarity (`score`, from -1 to 1). A page shows the score beside each result, and a program keeps only strong matches with an ordinary filter (`found.filter(fn (r) -> r.score >= 0.8)`). `Ranked<T>` is the same shape a reranker returns (AI breadth B4), so search and reranking hand a page one thing. Added 2026-11-30, after frontend's review noted that a similarity view displays ranked results.
