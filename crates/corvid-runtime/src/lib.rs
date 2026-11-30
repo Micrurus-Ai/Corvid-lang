@@ -77,6 +77,7 @@ pub mod lineage_incidents;
 pub mod lineage_redact;
 pub mod lineage_render;
 pub mod lineage_trace;
+pub mod budget;
 pub mod parallel_events;
 pub mod parallel_group;
 pub mod agent_frames;

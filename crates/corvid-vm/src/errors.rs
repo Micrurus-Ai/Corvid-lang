@@ -177,7 +177,8 @@ impl fmt::Display for InterpErrorKind {
                 write!(f, "`{param}` is {value}, outside `{refinement}`, in this call to `{callable}`")
             }
             Self::BudgetExceeded { budget, used } => {
-                write!(f, "stream budget exceeded: used ${used:.4} over budget ${budget:.4}")
+                // One message for every budget, on every tier.
+                f.write_str(&corvid_runtime::budget::budget_exceeded_message(*budget, *used))
             }
             Self::ParallelArmCancelled => {
                 write!(f, "parallel arm cancelled after a sibling failed (reversible boundary)")
