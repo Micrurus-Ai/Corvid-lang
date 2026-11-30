@@ -50,6 +50,8 @@ pub(crate) mod outage;
 // Where corosensei has a backend; see the dependency in Cargo.toml.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod arm_scheduler;
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
+pub mod parallel_run;
 mod waiting;
 pub use waiting::wait;
 mod secret_object;

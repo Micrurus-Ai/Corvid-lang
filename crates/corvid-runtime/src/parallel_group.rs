@@ -279,7 +279,7 @@ impl ArmGroup {
     /// each arm's outcome and cost, in arm order, whether it crossed a
     /// non-reversible step, and the tool calls it made, which is where
     /// replay stops a cancelled arm.
-    pub fn finish(self, runtime: &Runtime, outcomes: &[(ArmOutcome, f64)]) {
+    pub fn finish(&self, runtime: &Runtime, outcomes: &[(ArmOutcome, f64)]) {
         runtime.emit_host_event(
             PARALLEL_OUTCOMES,
             serde_json::json!({

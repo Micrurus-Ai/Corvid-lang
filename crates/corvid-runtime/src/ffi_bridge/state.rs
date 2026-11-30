@@ -67,8 +67,31 @@ impl BridgeState {
     /// Clone of the `Arc<Runtime>` — tool/prompt bridges move this into
     /// an async block so the future doesn't borrow the bridge.
     pub(crate) fn corvid_runtime(&self) -> Arc<Runtime> {
-        Arc::clone(&self.corvid)
+        ARM_RUNTIME
+            .with(|arm| arm.borrow().clone())
+            .unwrap_or_else(|| Arc::clone(&self.corvid))
     }
+}
+
+thread_local! {
+    /// The runtime of the parallel arm running now on this thread, whose
+    /// tracer writes that arm's own trace buffer; `None` outside an arm,
+    /// where the bridge's own runtime answers.
+    static ARM_RUNTIME: std::cell::RefCell<Option<Arc<Runtime>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Puts `runtime` in place as the arm runtime the bridge hands out, and
+/// returns the one that was there. The arm scheduler swaps an arm's in
+/// while the arm runs.
+/// The runtime of the parallel arm running now, if the code running is an
+/// arm. Tests read it to see which runtime an arm runs with.
+#[cfg(test)]
+pub(crate) fn current_arm_runtime() -> Option<Arc<Runtime>> {
+    ARM_RUNTIME.with(|arm| arm.borrow().clone())
+}
+
+pub(crate) fn swap_arm_runtime(runtime: Option<Arc<Runtime>>) -> Option<Arc<Runtime>> {
+    ARM_RUNTIME.with(|arm| std::mem::replace(&mut *arm.borrow_mut(), runtime))
 }
 
 /// Global pointer to the process-wide bridge state.

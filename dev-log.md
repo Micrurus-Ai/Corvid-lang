@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Native parallel arms, NP-3a: a group of compiled arms, run as the interpreter runs one
+
+`ffi_bridge::parallel_run::run_group` runs a `parallel:` block's or fan-out's arms from native code:
+- It schedules the group through `ArmGroup`.
+- Each arm writes its own trace buffer, through a runtime of its own that the bridge hands out while the arm runs. The arm's branch records frame its steps.
+- At the join, the buffers flush in arm order, and each arm's spend is charged to the code around the group, in arm order.
+- Replay runs the arms in order, one at a time.
+
+**Found:** a third shared slot, the observation stacks. Every compiled agent pushes a scope when it starts and pops it when it ends, so with arms interleaving, one arm's agent would have popped another's scope, scrambling the budget accounting. Each arm now starts with an observation of its own, swapped in while it runs, and its total is charged at the join. The arm's gate is swapped in the same way, so a group started inside an arm knows the arm it runs inside.
+
+**Moved first, as its own commit:** the profile walk (each arm's worst case) went from `corvid-vm` to `corvid_ir::parallel_profile`, so the code generator can read it. `corvid_vm::parallel_profile` re-exports it.
+
+**Proof:**
+- `a_group_reads_in_arm_order_and_charges_each_arms_spend`: two arms, the second finishing first. The trace reads in arm order, and 0.25 + 0.5 reaches the observation around the group.
+- `a_failure_keeps_the_arms_after_it_from_starting`.
+
+**Planned next:** NP-3b, the gate at every native tool call, which compiled code also makes directly; then NP-3c, the `parallel:` lowering.
 ### Tensors in the Swift and Python SDKs
 
 The rest of review item 15 that a compiler here can prove. Swift writes `CorvidTensor<CorvidFloat32>` and its siblings, one generic struct whose element type carries its name, so a `Float64` tensor fails to decode as a `Float32` one; `Int64` data is exact text, as on the wire. Python writes a `Tensor` dataclass and checks every decode the way Corvid's decoder does: the element, the rank, each fixed size, the element count, `Int64` elements as decimal text (read as exact `int`s, kept in range) and finite floats on encode. A model's outputs record is `pair.Outputs` in both: an enum named after the model in Swift, a class in Python. The Python codec's own type-name parser split a shape at its comma, as the Rust one did, and now reads it as one argument.

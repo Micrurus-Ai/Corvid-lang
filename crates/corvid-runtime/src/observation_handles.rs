@@ -102,6 +102,62 @@ pub fn record_llm_usage(usage: TokenUsage, cost_usd: f64) {
     });
 }
 
+/// What one parallel arm spent: its model calls' tokens and cost.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Spend {
+    pub cost_usd: f64,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+}
+
+/// A parallel arm's own observation stacks. Every compiled agent pushes a
+/// scope when it starts and pops it when it ends, and arms take turns on
+/// one thread, so each arm keeps its own stacks, swapped in while it runs;
+/// shared, one arm's agent would pop another's scope. An arm starts with one
+/// observation of its own, which gathers everything it spends; its group
+/// charges that to the enclosing scopes at the join, in arm order.
+pub(crate) struct ArmObservations {
+    active: Vec<ActiveObservation>,
+    direct: Vec<ObservationScope>,
+}
+
+impl ArmObservations {
+    pub(crate) fn fresh() -> Self {
+        Self { active: vec![ActiveObservation::new(None)], direct: Vec::new() }
+    }
+
+    /// Everything the arm spent so far.
+    pub(crate) fn spend(&self) -> Spend {
+        self.active.first().map_or_else(Spend::default, |arm| Spend {
+            cost_usd: arm.cost_usd,
+            tokens_in: arm.tokens_in,
+            tokens_out: arm.tokens_out,
+        })
+    }
+}
+
+/// Puts `observations` in place of the running code's own, and returns
+/// those.
+pub(crate) fn swap_arm_observations(observations: ArmObservations) -> ArmObservations {
+    let active = ACTIVE_OBSERVATIONS.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), observations.active));
+    let direct = DIRECT_OBSERVATION_SCOPES.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), observations.direct));
+    ArmObservations { active, direct }
+}
+
+/// Charges what an arm spent to every observation open in the running
+/// code, as if the arm's model calls had been made here.
+pub(crate) fn charge_spend(spend: Spend) {
+    ACTIVE_OBSERVATIONS.with(|stack| {
+        for active in stack.borrow_mut().iter_mut() {
+            active.tokens_in += spend.tokens_in;
+            active.tokens_out += spend.tokens_out;
+            if spend.cost_usd.is_finite() && spend.cost_usd > 0.0 {
+                active.cost_usd += spend.cost_usd;
+            }
+        }
+    });
+}
+
 pub fn cost_usd_for_handle(handle: u64) -> Option<f64> {
     if handle == NULL_OBSERVATION_HANDLE {
         return None;
