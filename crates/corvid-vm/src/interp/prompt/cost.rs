@@ -218,6 +218,8 @@ impl<'ir> Interpreter<'ir> {
             Value::String(s) => s.to_string(),
             other => self.model_json(other, &prompt.return_ty, span)?.to_string(),
         };
+        // The judge runs on the default model, a call like any other.
+        self.require_price_under_budget("", span)?;
         let score = super::judge_score(self.runtime, criteria, &rendered_value)
             .await
             .map_err(|e| {
@@ -465,6 +467,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             req.model.clone()
         };
+        self.require_price_under_budget(&actual_model, span)?;
         let start = std::time::Instant::now();
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
             self.call_with_functions(prompt, arg_values, &req, &actual_model, span).await?

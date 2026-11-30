@@ -43,6 +43,7 @@ impl<'a> Parser<'a> {
         let mut fields = Vec::new();
         let mut renamed = Vec::new();
         let mut retired = Vec::new();
+        let mut approximate = Vec::new();
         let mut unique = Vec::new();
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
@@ -87,7 +88,7 @@ impl<'a> Parser<'a> {
             if marks_key {
                 self.bump();
             }
-            match self.parse_table_field(&mut renamed) {
+            match self.parse_table_field(&mut renamed, &mut approximate) {
                 Ok(field) => {
                     if marks_key {
                         keys.push(field.name.clone());
@@ -125,12 +126,31 @@ impl<'a> Parser<'a> {
             visibility,
             span: start.merge(end),
         };
-        Ok(TableDecl { record, database, keys, renamed, retired, unique })
+        Ok(TableDecl { record, database, keys, renamed, retired, unique, approximate })
     }
 
-    /// A table field, optionally followed by `renamed from <old name>`.
-    fn parse_table_field(&mut self, renamed: &mut Vec<TableRename>) -> Result<Field, ParseError> {
+    /// A table field, optionally followed by `searched approximately`, then
+    /// `renamed from <old name>`.
+    fn parse_table_field(&mut self, renamed: &mut Vec<TableRename>, approximate: &mut Vec<Ident>) -> Result<Field, ParseError> {
         let field = self.parse_field_before_newline()?;
+        if matches!(self.peek(), TokKind::Ident(w) if w == "searched") {
+            self.bump();
+            match self.peek() {
+                TokKind::Ident(w) if w == "approximately" => {
+                    self.bump();
+                }
+                other => {
+                    return Err(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: describe_token(other),
+                            expected: "`approximately` after `searched`".into(),
+                        },
+                        span: self.peek_span(),
+                    });
+                }
+            }
+            approximate.push(field.name.clone());
+        }
         if matches!(self.peek(), TokKind::Ident(w) if w == "renamed") {
             self.bump();
             match self.peek() {

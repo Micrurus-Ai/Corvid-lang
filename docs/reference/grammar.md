@@ -146,12 +146,13 @@ store_decl        ::= ('session' | 'memory') IDENT ':' INDENT type_field+ DEDENT
 
 # B09: a stored record type and the database that holds it.
 # `table`, `database`, `key`, `engine`, `location`, `tls`, `connections`,
-# `env`, `renamed`, `from`, `retired` and `unique` are contextual: they
+# `env`, `renamed`, `from`, `retired`, `unique`, `searched` and
+# `approximately` are contextual: they
 # stay ordinary identifiers elsewhere, and a field may be named `retired`
 # or `unique`. `in` names the database a table lives in; without it, the
 # table lives in its module's one `database` block.
 table_decl        ::= 'table' IDENT ('in' IDENT)? ':' INDENT (table_field | table_retired | table_unique)+ DEDENT
-table_field       ::= 'key'? IDENT ':' type_ref ('renamed' 'from' IDENT)? NEWLINE
+table_field       ::= 'key'? IDENT ':' type_ref ('searched' 'approximately')? ('renamed' 'from' IDENT)? NEWLINE
 table_retired     ::= 'retired' IDENT (',' IDENT)* NEWLINE
 table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # Lineage L3: a program with a `server` block declares whether its

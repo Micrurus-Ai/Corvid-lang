@@ -1595,6 +1595,12 @@ pub struct TableDecl {
     /// `unique email` or `unique tenant, slug`: columns no two rows may
     /// share, alone or together (B09 P10). Each line is one rule.
     pub unique: Vec<Vec<Ident>>,
+    /// `meaning: Embedding<m> searched approximately` (embeddings E3b-3):
+    /// the embedding columns `nearest` may search through an approximate
+    /// index, which is faster on a large table and can return different
+    /// rows from an exact search at the margin.
+    #[serde(default)]
+    pub approximate: Vec<Ident>,
 }
 
 /// One `renamed from` clause: the declared field and the name its

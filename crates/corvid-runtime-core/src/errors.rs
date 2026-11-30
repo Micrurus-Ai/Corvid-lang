@@ -40,6 +40,12 @@ pub enum RuntimeError {
     /// A known provider serves the model, but its key is not set.
     ModelKeyMissing { model: String, provider: String, key_vars: Vec<String> },
 
+    /// A call under a `@budget` to a model whose provider bills per token,
+    /// with no price, refused before it is sent: its cost would be unknown,
+    /// so the budget could not hold it (model prices MP-2). `price_fields`
+    /// names the fields that price it.
+    UnpricedModelUnderBudget { model: String, provider: String, price_fields: Vec<String> },
+
     /// An LLM adapter returned an error (HTTP, parse, etc.).
     AdapterFailed { adapter: String, message: String },
 
@@ -213,6 +219,7 @@ impl RuntimeError {
             | Self::UnknownPrompt(_)
             | Self::NoAdapter(_)
             | Self::ModelKeyMissing { .. }
+            | Self::UnpricedModelUnderBudget { .. }
             | Self::PythonUnavailable { .. }
             | Self::PythonPolicyDenied { .. }
             | Self::ApprovalDenied { .. }
@@ -260,6 +267,15 @@ impl fmt::Display for RuntimeError {
                     f,
                     "model `{model}` is served by {provider}, which needs {keys} set. Set it, or answer \
                      model calls from the project's recorded answers (`[models] answers = \"recorded\"`)"
+                )
+            }
+            Self::UnpricedModelUnderBudget { model, provider, price_fields } => {
+                let fields = price_fields.iter().map(|field| format!("`{field}`")).collect::<Vec<_>>().join(" and ");
+                write!(
+                    f,
+                    "model `{model}` is served by {provider}, which bills per token, and has no price, so a `@budget` \
+                     around this call could not hold it; the call was not sent. Give `{model}` its price per million \
+                     tokens, {fields}, on its `model` declaration or in `corvid.toml` under `[llm.models.{model}]`"
                 )
             }
             Self::AdapterFailed { adapter, message } => {

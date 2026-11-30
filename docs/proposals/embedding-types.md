@@ -74,7 +74,7 @@ agent closest(question: String) -> List<Ranked<Passage>>:
   - [x] E2a. `Ranked<T>`: the item and its `score`, one `{item, score}` shape in every tier and client. Only a search or a reranker makes one: no constructor, no `from_json`, and `E0252` refuses one as a prompt's result, a table column or a store field (2026-11-30).
   - [x] E2b. An `Embedding<m>` column SQLite stores (2026-11-30). The declared type carries the dimension, `EMBEDDING BLOB(1536)`, and each value starts with the identity of the model that made it, the same identity a trace records; a value another model made, or of another length, is refused by name when read. A dimension change is refused by the migration planner (embed the text into a new column). Only as a column of its own (`E0253`); PostgreSQL waits for E3.
   - [x] E2c. `Table.nearest(...)`, exact cosine, composing with `.where` and `.take` (2026-11-30). `nearest` takes the place of `order_by`; an optional embedding column ranks the rows that have one; a page receives `{item, score}` with the row's embedding fields left out. Exact search reads the candidates into memory, a narrowing the roadmap schedules to widen.
-- [ ] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index.
+- [x] E3. PostgreSQL with pgvector, exact, and `searched approximately` planning an HNSW index (2026-11-30).
   - [x] E3a. PostgreSQL, exact (2026-11-30): the column is a `corvid_embedding_<dimension>` domain over `bytea` holding the SQLite stored form, checked by the database; ranking is the interpreter's, as on SQLite.
   - [ ] E3b. pgvector's `vector(N)`, ranking in the database, and `searched approximately` planning an HNSW index.
 - [ ] E4. `std/rag.cor` moves onto tables. E4a done 2026-11-30: `rag_search` without an embedder returns `Err` naming the fix, and `rag_search_keywords` is word matching asked for by name. Remaining: `rag_search` without an embedder is refused by name instead of falling back to keyword search, and the `[rag] embedder` setting is retired in favor of the model in the type, with a migration note.
@@ -102,7 +102,7 @@ table Chunk:
 Steps:
 - [x] E3b-1. The `vector(N)` column, the extension in the migration, and the model in the column's comment, checked once a run before the table is used (2026-11-30).
 - [x] E3b-2. `nearest` ranked by the database, with scores computed by Corvid (2026-11-30).
-- [ ] E3b-3. `searched approximately`: the grammar (shared, approved in review item 13), the HNSW index in the migration plan, and the refusal on SQLite.
+- [x] E3b-3. `searched approximately`: the grammar (shared, approved in review item 13), the HNSW index in the migration plan, and the refusal on SQLite (`E0257`) (2026-11-30).
 
 Alternatives considered:
 - **Keep E3a's bytes and rank in the interpreter.** Exact and simple, but every row crosses the network; it does not scale past tens of thousands of rows.

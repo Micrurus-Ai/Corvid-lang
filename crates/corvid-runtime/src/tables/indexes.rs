@@ -34,6 +34,10 @@ pub struct TableIndex {
     pub agents: Vec<String>,
     /// Whether it enforces a `unique` rule.
     pub unique: bool,
+    /// Whether it is an approximate nearest-neighbour index on an embedding
+    /// column, declared `searched approximately` (embeddings E3b-3): pgvector's
+    /// HNSW with cosine distance, the distance `nearest` ranks by.
+    pub approximate: bool,
 }
 
 /// The longest identifier Postgres keeps; a longer one is cut short, and
@@ -94,11 +98,11 @@ pub fn derive_indexes(
         .map(|(columns, mut agents)| {
             agents.sort();
             agents.dedup();
-            Ok(TableIndex { name: index_name(table, "by", &columns)?, columns, agents, unique: false })
+            Ok(TableIndex { name: index_name(table, "by", &columns)?, columns, agents, unique: false, approximate: false })
         })
         .collect::<Result<Vec<_>, String>>()?;
     for rule in unique {
-        indexes.push(TableIndex { name: index_name(table, "unique", rule)?, columns: rule.clone(), agents: Vec::new(), unique: true });
+        indexes.push(TableIndex { name: index_name(table, "unique", rule)?, columns: rule.clone(), agents: Vec::new(), unique: true, approximate: false });
     }
     indexes.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(indexes)
@@ -114,6 +118,23 @@ fn leads(prefix: &[String], of: &[String]) -> bool {
 /// [`unique_prefix`].
 pub fn managed_prefix(table: &str) -> String {
     format!("{table}_by_")
+}
+
+/// The approximate index a `searched approximately` column gets
+/// (embeddings E3b-3), named `Table_near_column`.
+pub fn approximate_index(table: &str, column: &str) -> Result<TableIndex, String> {
+    Ok(TableIndex {
+        name: index_name(table, "near", &[column.to_string()])?,
+        columns: vec![column.to_string()],
+        agents: Vec::new(),
+        unique: false,
+        approximate: true,
+    })
+}
+
+/// The start of every approximate index name Corvid makes for `table`.
+pub fn approximate_prefix(table: &str) -> String {
+    format!("{table}_near_")
 }
 
 /// The start of every unique index name Corvid makes for `table`.
@@ -147,18 +168,28 @@ fn index_name(table: &str, kind: &str, columns: &[String]) -> Result<String, Str
 /// comment the migration shows: indexes Corvid made that no query needs
 /// are dropped, and missing ones are created.
 pub fn plan_index_changes(table: &TableSchema, stored: &[String]) -> Vec<(String, String)> {
-    let (lookup, unique) = (managed_prefix(&table.name), unique_prefix(&table.name));
+    let (lookup, unique, near) = (managed_prefix(&table.name), unique_prefix(&table.name), approximate_prefix(&table.name));
     let mut statements = Vec::new();
-    for name in stored.iter().filter(|name| name.starts_with(&lookup) || name.starts_with(&unique)) {
+    for name in stored.iter().filter(|name| name.starts_with(&lookup) || name.starts_with(&unique) || name.starts_with(&near)) {
         if !table.indexes.iter().any(|index| &index.name == name) {
             statements.push((
-                format!("`{}`: drop index `{name}`, which no query or `unique` line needs any more", table.name),
+                format!("`{}`: drop index `{name}`, which no query, `unique` line or `searched approximately` needs any more", table.name),
                 format!("DROP INDEX IF EXISTS {};", quote(name)),
             ));
         }
     }
     for index in table.indexes.iter().filter(|index| !stored.contains(&index.name)) {
         let columns = index.columns.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
+        if index.approximate {
+            statements.push((
+                format!(
+                    "`{}`: approximate index on `{}`, declared `searched approximately`: faster on a large table, and can return different rows from an exact search at the margin",
+                    table.name, columns
+                ),
+                format!("CREATE INDEX IF NOT EXISTS {} ON {} USING hnsw ({columns} vector_cosine_ops);", quote(&index.name), quote(&table.name)),
+            ));
+            continue;
+        }
         let (comment, create) = if index.unique {
             (format!("`{}`: no two rows share ({})", table.name, index.columns.join(", ")), "CREATE UNIQUE INDEX")
         } else {

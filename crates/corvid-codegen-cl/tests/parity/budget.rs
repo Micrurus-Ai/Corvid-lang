@@ -99,3 +99,29 @@ fn a_configured_price_overrides_the_declared_one() {
         .expect("run compiled binary");
     assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
 }
+
+/// A compiled binary refuses a budgeted call to a billed provider's model
+/// with no price before sending it (model prices MP-2), as the interpreter
+/// does: `CORVID_MODEL` names an OpenAI model, priced nowhere, and the key
+/// is not a real one, so a call that were sent would fail differently.
+#[test]
+fn a_compiled_budgeted_call_to_an_unpriced_billed_model_is_refused_before_it_is_sent() {
+    let src = "prompt answer(q: String) -> String:\n    \"Answer {q}.\"\n\n@budget($0.50)\nagent main() -> String:\n    return answer(\"one\")\n";
+    let ir = ir_of(src);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let output = native_command(&bin)
+        .current_dir(tmp.path())
+        .env_remove("CORVID_TEST_MOCK_LLM")
+        .env("CORVID_MODEL", "gpt-4o-mini")
+        .env("OPENAI_API_KEY", "not-a-key")
+        .output()
+        .expect("run compiled binary");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the call should be refused; stderr={stderr}");
+    assert!(
+        stderr.contains("has no price") && stderr.contains("the call was not sent") && stderr.contains("input_cost_per_million"),
+        "stderr={stderr}"
+    );
+}

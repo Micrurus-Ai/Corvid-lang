@@ -210,6 +210,18 @@ impl<'ir> Interpreter<'ir> {
         Ok(())
     }
 
+    /// Refuses a call to `model` before it is sent when a budget is open and
+    /// the model bills per token with no price (model prices MP-2), through
+    /// the runtime's one rule, so both tiers refuse the same calls.
+    pub(super) fn require_price_under_budget(&self, model: &str, span: Span) -> Result<(), InterpError> {
+        if self.budget_left().is_none() {
+            return Ok(());
+        }
+        self.runtime
+            .require_billed_price(model)
+            .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))
+    }
+
     /// The least that any budget this agent runs under has left, or `None`
     /// when none applies.
     pub(super) fn budget_left(&self) -> Option<f64> {

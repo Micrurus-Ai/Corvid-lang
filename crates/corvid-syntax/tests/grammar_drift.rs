@@ -350,6 +350,7 @@ table Shelf:
     key shelf: Int
     title: String renamed from name
     owner: String
+    summary: String searched approximately renamed from blurb
     retired legacy, old_note
     unique owner, title
 

@@ -210,6 +210,10 @@ pub enum TypeErrorKind {
     /// with no JSON form to decode, such as `RegexMatch` or `TextChunk`.
     PromptResultUnreadable { prompt: String, result: String, reason: String },
 
+    /// `searched approximately` where no approximate index can serve it:
+    /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
+    ApproximateSearchUnavailable { table: String, column: String, reason: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -451,6 +455,16 @@ pub enum TypeErrorKind {
     BudgetUnbounded {
         agent: String,
         reason: String,
+    },
+
+    /// `@budget` on an agent that can reach a prompt routed to a declared
+    /// model whose provider bills per token, with no price. Its calls would
+    /// cost an unknown amount, so the budget could not hold them (model
+    /// prices MP-2).
+    BudgetModelUnpriced {
+        agent: String,
+        prompt: String,
+        model: String,
     },
 
     /// `assert <expr>` inside an eval must typecheck to Bool.
@@ -819,6 +833,7 @@ impl TypeErrorKind {
             Self::EmbeddingColumn { .. } => "E0253",
             Self::CacheWritePriceMissing { .. } => "E0254",
             Self::PromptResultUnreadable { .. } => "E0255",
+            Self::ApproximateSearchUnavailable { .. } => "E0257",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -868,6 +883,7 @@ impl TypeErrorKind {
             Self::ApprovalReachabilityViolation { .. } => "E0110",
             Self::EffectConstraintViolation { .. } => "E0250",
             Self::BudgetUnbounded { .. } => "E0251",
+            Self::BudgetModelUnpriced { .. } => "E0256",
             Self::AssertNotBool { .. } => "E0230",
             Self::EvalUnknownTool { .. } => "E0906",
             Self::EvalUnknownApproval { .. } => "E0111",
@@ -1076,6 +1092,9 @@ impl TypeErrorKind {
             }
             Self::EmbeddingModelInvalid { got, reason } => {
                 format!("`Embedding<{got}>` needs an embedding model: {reason}")
+            }
+            Self::ApproximateSearchUnavailable { table, column, reason } => {
+                format!("column `{column}` of table `{table}` cannot be searched approximately: {reason}")
             }
             Self::PromptResultUnreadable { prompt, result, reason } => {
                 format!("the prompt `{prompt}` returns `{result}`, which a model's answer cannot be read into: {reason}")
@@ -1286,6 +1305,9 @@ impl TypeErrorKind {
             }
             Self::BudgetUnbounded { agent, reason } => {
                 format!("`@budget` cannot hold for `{agent}`: its worst case has no bound ({reason})")
+            }
+            Self::BudgetModelUnpriced { agent, prompt, model } => {
+                format!("`@budget` cannot hold for `{agent}`: prompt `{prompt}` can call model `{model}`, which has no price")
             }
             Self::AssertNotBool { got } => {
                 format!("eval assertions must be `Bool`, got `{got}`")
@@ -1695,6 +1717,9 @@ impl TypeErrorKind {
             Self::EmbeddingModelInvalid { .. } => Some(
                 "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
             ),
+            Self::ApproximateSearchUnavailable { .. } => Some(
+                "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
+            ),
             Self::PromptResultUnreadable { .. } => Some(
                 "return a record you declare with the fields the model should give, and build the value from it".into(),
             ),
@@ -1831,6 +1856,9 @@ impl TypeErrorKind {
             // not have written.
             Self::EffectConstraintViolation { dimension, .. } => Some(format!(
                 "raise the declared `{dimension}` limit, or remove a call on its path"
+            )),
+            Self::BudgetModelUnpriced { model, .. } => Some(format!(
+                "give `{model}` its price per million tokens, as its provider publishes it: `input_cost_per_million: $X` and `output_cost_per_million: $Y` (`$0` for a model that costs nothing)"
             )),
             Self::BudgetUnbounded { .. } => Some(
                 "bound the loop: iterate a list literal, `range(start, end)`, a parameter or field refined with `between`, or a query's `take(n)`; a recursive agent cannot have a budget"

@@ -25,6 +25,10 @@ pub struct ModelProvider {
     pub key_vars: &'static [&'static str],
     /// Whether a call cannot succeed without the key.
     pub key_required: bool,
+    /// Whether it bills per token, so a model it serves needs a price under
+    /// a `@budget` (model prices MP-2). `corvid_types::UNBILLED_MODEL_PROVIDERS`
+    /// lists the ones that do not, and a test keeps the two the same.
+    pub billed: bool,
     handles: fn(&str) -> bool,
     adapter: fn(String) -> Arc<dyn LlmAdapter>,
 }
@@ -63,16 +67,19 @@ pub fn missing_adapter_error(model: &str, env: &dyn Fn(&str) -> Option<String>) 
 
 /// Every provider, in the order their adapters are registered.
 pub static PROVIDERS: [ModelProvider; 5] = [
-    ModelProvider { name: "Anthropic", id: "anthropic", adapter_name: "anthropic", key_vars: &["ANTHROPIC_API_KEY"], key_required: true, handles: anthropic::handles_model, adapter: |key| Arc::new(anthropic::AnthropicAdapter::new(key)) },
-    ModelProvider { name: "OpenAI", id: "openai", adapter_name: "openai", key_vars: &["OPENAI_API_KEY"], key_required: true, handles: openai::handles_model, adapter: |key| Arc::new(openai::OpenAiAdapter::new(key)) },
-    ModelProvider { name: "Gemini", id: "gemini", adapter_name: "gemini", key_vars: &["GOOGLE_API_KEY", "GEMINI_API_KEY"], key_required: true, handles: gemini::handles_model, adapter: |key| Arc::new(gemini::GeminiAdapter::new(key)) },
-    ModelProvider { name: "Ollama", id: "ollama", adapter_name: "ollama", key_vars: &[], key_required: false, handles: ollama::handles_model, adapter: |_| Arc::new(ollama::OllamaAdapter::new()) },
+    ModelProvider { name: "Anthropic", id: "anthropic", adapter_name: "anthropic", key_vars: &["ANTHROPIC_API_KEY"], key_required: true, billed: true, handles: anthropic::handles_model, adapter: |key| Arc::new(anthropic::AnthropicAdapter::new(key)) },
+    ModelProvider { name: "OpenAI", id: "openai", adapter_name: "openai", key_vars: &["OPENAI_API_KEY"], key_required: true, billed: true, handles: openai::handles_model, adapter: |key| Arc::new(openai::OpenAiAdapter::new(key)) },
+    ModelProvider { name: "Gemini", id: "gemini", adapter_name: "gemini", key_vars: &["GOOGLE_API_KEY", "GEMINI_API_KEY"], key_required: true, billed: true, handles: gemini::handles_model, adapter: |key| Arc::new(gemini::GeminiAdapter::new(key)) },
+    ModelProvider { name: "Ollama", id: "ollama", adapter_name: "ollama", key_vars: &[], key_required: false, billed: false, handles: ollama::handles_model, adapter: |_| Arc::new(ollama::OllamaAdapter::new()) },
     ModelProvider {
         name: "an OpenAI-compatible server",
         id: "openai_compat",
         adapter_name: "openai-compat",
         key_vars: &["OPENAI_COMPAT_API_KEY"],
         key_required: false,
+        // A paid service or a local server: the source says which with a
+        // price, `$0` included.
+        billed: true,
         handles: openai_compat::handles_model,
         adapter: |key| Arc::new(openai_compat::OpenAiCompatibleAdapter::new(key)),
     },
@@ -81,6 +88,11 @@ pub static PROVIDERS: [ModelProvider; 5] = [
 /// The provider a model declaration names, `provider: openai`.
 pub fn provider_named(id: &str) -> Option<&'static ModelProvider> {
     PROVIDERS.iter().find(|provider| provider.id == id)
+}
+
+/// The provider whose adapter registers as `adapter_name`.
+pub fn provider_with_adapter(adapter_name: &str) -> Option<&'static ModelProvider> {
+    PROVIDERS.iter().find(|provider| provider.adapter_name == adapter_name)
 }
 
 /// The provider that serves `model`, if Corvid calls one directly.
@@ -109,6 +121,14 @@ mod tests {
 
     /// The providers a model declaration may name are this table's, in
     /// its order: the checker's list and the runtime's cannot drift.
+    /// The providers that do not bill are the checker's list of them, so
+    /// the compile-time and run-time halves of MP-2 agree.
+    #[test]
+    fn the_unbilled_providers_are_the_checkers() {
+        let unbilled: Vec<&str> = PROVIDERS.iter().filter(|provider| !provider.billed).map(|provider| provider.id).collect();
+        assert_eq!(unbilled, corvid_types::UNBILLED_MODEL_PROVIDERS);
+    }
+
     #[test]
     fn the_declarable_providers_are_this_tables() {
         let ids: Vec<&str> = PROVIDERS.iter().map(|provider| provider.id).collect();
