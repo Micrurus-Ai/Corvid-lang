@@ -46,8 +46,8 @@
     "body": [
       "model ${1:haiku}:",
       "    capability: ${2:basic}",
-      "    cost_per_token_in: ${3:$0.00000025}",
-      "    cost_per_token_out: ${4:$0.00000125}",
+      "    input_cost_per_million: \\$${3:0.25}",
+      "    output_cost_per_million: \\$${4:1.25}",
       "    latency: ${5:fast}"
     ],
     "description": "Declare a typed model catalog entry."

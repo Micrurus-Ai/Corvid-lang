@@ -438,6 +438,9 @@ Building waits for an answer or one working day (from 2026-12-01).
 
 **Answer:**
 
+1. Agree. Use `table Chunk grounded:` and `table Chunk grounded in library:`. Keep one order when both modifiers appear. The shared parser should cover both forms and the existing ungrounded `table Shelf in library:`.
+2. Keep the existing `{ value, sources }` shape. A page can read the rank from `value.score` and a display label from `value.item.source` when the author declares that public field. Keep the table and row key as the provenance identity, even when two rows share a label. Following a citation must still check the reader's access to that row.
+
 ## 18. Model prices
 
 [Proposal](model-prices.md), 2026-11-30, backend and AI session. No new grammar productions: two new names in the existing `model_field` form, with its `$ NUMBER` value.
@@ -452,6 +455,12 @@ Questions:
 2. Should the estimate be a contract-level number per action, computed by the compiler, rather than something each page computes?
 
 The backend slices MP-1 to MP-3 change nothing the frontend reads, so they are built now. MP-4, the contract fields, waits for an answer or one working day (from 2026-12-01).
+
+**Answer:**
+
+1. Agree to the two exact decimal strings in USD per million tokens. Use deployment-effective rates for a served contract so the UI and runtime agree when a project overrides a price. Distinguish unknown from an explicit zero. The editor model snippet now uses the per-million field names.
+2. Publish the action's model-cost upper bound once for both the page and an authorized assistant. The compiler should establish the token and call bounds, and the contract producer should apply the same effective pricing as the runtime. Show ?up to? only when all reachable work is bounded and priced. Otherwise report an unknown bound. A configured spending cap and the actual charge after execution are separate values.
+
 ## Follow-up for the backend and AI session
 
 **Answer:**
