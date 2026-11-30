@@ -345,6 +345,16 @@ jobs:
       # compiler and the kotlinx-serialization runtime jars are pinned by
       # version, and each is checked against the checksum its publisher
       # posts, so the job compiles with exactly what was verified.
+      # Kotlin 2.1.0 cannot read the version string of the runner's default
+      # JDK (25) and crashes at startup, so the Kotlin step runs on the JDK it
+      # was verified with.
+      - name: JDK for the Kotlin SDK check
+        if: runner.os == 'Linux'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Kotlin SDK compiles and round-trips
         if: runner.os == 'Linux'
         run: |
@@ -366,7 +376,7 @@ jobs:
             echo "$(curl -fsSL "$url.sha1")  $jar" | sha1sum -c -
             classpath="${classpath:+$classpath:}$jar"
           done
-          CORVID_KOTLINC="$tools/kotlinc/bin/kotlinc" CORVID_KOTLIN_CLASSPATH="$classpath" \
+          CORVID_JAVA="$JAVA_HOME/bin/java" CORVID_KOTLINC="$tools/kotlinc/bin/kotlinc" CORVID_KOTLIN_CLASSPATH="$classpath" \
             cargo test -p corvid-abi --test compiled_sdk_round_trip kotlin
 
   phase35-launch-gates:
