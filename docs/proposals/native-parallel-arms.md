@@ -102,7 +102,16 @@ The VM keeps its futures, and native code uses coroutines. Each calls the same r
     - `compiled_arms_wait_at_once` (parity): two arms each calling the linked `slow_answer(600)` finish under 1.05 s, against 1.2 s in sequence, with no leaks.
     - `a_native_parallel_block_records_and_replays` (replay_native): a block with a tool arm and a prompt arm records its group, replays to the same output, and gives the same trace shape.
   - Built first (2026-11-30): the runtime half. `corvid_parallel_run` parses the group plan once by its address and runs each `fn(env, out)` arm through `run_group`. It writes completed arms' bits, and raises the first failed arm's outage whole (`HeldOutage`, with its deadline) in the caller's slot. Tested from Rust with compiled-style arms. The code generator's half is next.
-- [ ] NP-4a. Native code stops at an `@budget` at run time, as the interpreter does (backend roadmap, item 8). Today native code only flags an overspend, so there is no remaining budget for a fan-out to check against.
+- [x] NP-4a. Built 2026-11-30: native code stops at an `@budget` at run time, as the interpreter does.
+  - **The scopes.** Each call to an agent with a budget opens a budget scope (`corvid_budget_scope_begin` and `_end`), as does a budgeted entry agent in `main`. A call site is where an agent always returns to, an unwinding outage included.
+  - **The check.** Model spend is recorded into every scope open, and the first budget passed, outermost first as on the interpreter, stops the program with `budget_exceeded_message`.
+  - **Libraries.** A binary's `main` turns stopping on (`corvid_budget_stops`). A library leaves it off, and its host reads each call's observation as before.
+  - **Arms.** An arm starts with a view of each budget open around it, so it is held to them as it spends. The join checks again, since arms that each kept within a budget can pass it together.
+  - **Found and fixed first:**
+    - the interpreter's own budget let a helper's spend through (`@budget` covers the whole call tree);
+    - a native arm's model spend went to the scheduler's observations, because usage is recorded while a call's future is polled.
+  - **Proof:** `tests/parity/parallel.rs`-style native tests in `tests/parity/budget.rs`: a helper's spend stops a compiled caller with the interpreter's message, an arm's spend counts toward the budget around its block, and a call tree within its budget runs.
+  - **Filed:** no model has a price outside tests, so live calls cost $0 and the stop cannot yet trip against a real provider (backend roadmap, item 8).
 - [ ] NP-4. Native `parallel for`: the body as a closure over the item, the limit and its 1-to-256 check, the before-start budget check, and input-ordered results. Parity, record and replay. `NotNativeReason::FanOut` is removed.
 - [ ] NP-5. Native `try` around a call inside a `parallel` arm, with the outages the arms gather. Today this runs on the interpreter, refused by name; see the recoverable-failures item in the backend roadmap.
 

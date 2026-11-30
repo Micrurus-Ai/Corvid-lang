@@ -210,6 +210,10 @@ pub(super) fn emit_entry_main(
                 let catching = module.declare_func_in_func(runtime.outage_catching, builder.func);
                 builder.ins().call(catching, &[]);
             }
+            // A native binary stops when a spend passes a `@budget`, as the
+            // interpreter's run does; a library's host decides instead.
+            let stops = module.declare_func_in_func(runtime.budget_stops, builder.func);
+            builder.ins().call(stops, &[]);
 
             // Register corvid_runtime_shutdown via libc atexit. atexit
             // itself isn't in RuntimeFuncs because nothing else needs
@@ -329,7 +333,13 @@ pub(super) fn emit_entry_main(
 
         builder.switch_to_block(bench_body_b);
         let trial_idx = builder.block_params(bench_body_b)[0];
+        if let Some(bound) = entry_agent.cost_budget {
+            emit_budget_scope_begin(&mut builder, module, runtime, bound);
+        }
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
+        if entry_agent.cost_budget.is_some() {
+            emit_budget_scope_end(&mut builder, module, runtime);
+        }
         // An outage nothing caught stops here, before any result is shown.
         if runtime.outage_plan.catches {
             let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
@@ -390,7 +400,13 @@ pub(super) fn emit_entry_main(
             }
             emit_release(&mut builder, module, runtime, entry_name_val);
         }
+        if let Some(bound) = entry_agent.cost_budget {
+            emit_budget_scope_begin(&mut builder, module, runtime, bound);
+        }
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
+        if entry_agent.cost_budget.is_some() {
+            emit_budget_scope_end(&mut builder, module, runtime);
+        }
         // An outage nothing caught stops here, before any result is shown.
         if runtime.outage_plan.catches {
             let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);

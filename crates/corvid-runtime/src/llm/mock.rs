@@ -191,11 +191,14 @@ impl LlmAdapter for MockAdapter {
 ///   JSON value or an array of JSON values consumed in FIFO order
 /// - `CORVID_TEST_MOCK_LLM_LATENCY_MS`: JSON object mapping prompt name to
 ///   a sleep duration in milliseconds
+/// - `CORVID_TEST_MOCK_LLM_TOKENS`: `in,out`, the prompt and completion
+///   tokens every answer reports, so a priced test model has a cost
 pub struct EnvVarMockAdapter {
     name: String,
     fallback: serde_json::Value,
     replies: Mutex<HashMap<String, VecDeque<serde_json::Value>>>,
     latencies_ms: Mutex<HashMap<String, VecDeque<u64>>>,
+    usage: TokenUsage,
 }
 
 impl EnvVarMockAdapter {
@@ -238,11 +241,20 @@ impl EnvVarMockAdapter {
             })
             .unwrap_or_default();
 
+        let usage = std::env::var("CORVID_TEST_MOCK_LLM_TOKENS")
+            .ok()
+            .and_then(|raw| {
+                let (input, output) = raw.split_once(',')?;
+                let (input, output) = (input.trim().parse::<u32>().ok()?, output.trim().parse::<u32>().ok()?);
+                Some(TokenUsage { prompt_tokens: input, completion_tokens: output, total_tokens: input + output, ..TokenUsage::default() })
+            })
+            .unwrap_or_default();
         Self {
             name: "env-mock-llm".into(),
             fallback: serde_json::Value::String(raw),
             replies: Mutex::new(replies),
             latencies_ms: Mutex::new(latencies_ms),
+            usage,
         }
     }
 }
@@ -273,6 +285,7 @@ impl LlmAdapter for EnvVarMockAdapter {
         req: &'a LlmRequestRef<'a>,
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         let prompt = req.prompt;
+        let usage = self.usage.clone();
         let value = {
             let mut replies = self.replies.lock().unwrap();
             replies
@@ -312,7 +325,7 @@ impl LlmAdapter for EnvVarMockAdapter {
                 response_wrap_start.elapsed().as_nanos() as u64,
                 Ordering::Relaxed,
             );
-            Ok(LlmResponse::new(value, TokenUsage::default()))
+            Ok(LlmResponse::new(value, usage))
         })
     }
 }

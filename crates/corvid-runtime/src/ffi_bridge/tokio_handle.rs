@@ -96,6 +96,17 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     // API calls in CI even when keys leak into the env.
     if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
         b = b.llm(Arc::new(EnvVarMockAdapter::from_env()));
+        // Test-only: `CORVID_TEST_MOCK_LLM_PRICE=in,out` prices the model
+        // `CORVID_MODEL` names per token, so a test can give a model call a
+        // cost. No production path prices a model yet (filed on the
+        // roadmap: model prices).
+        if let (Ok(model), Ok(price)) = (std::env::var("CORVID_MODEL"), std::env::var("CORVID_TEST_MOCK_LLM_PRICE")) {
+            if let Some((input, output)) = price.split_once(',') {
+                if let (Ok(input), Ok(output)) = (input.trim().parse::<f64>(), output.trim().parse::<f64>()) {
+                    b = b.model(crate::models::RegisteredModel::new(&model).cost_per_token_in(input).cost_per_token_out(output));
+                }
+            }
+        }
     }
     // Every provider, from the one table both tiers wire from.
     b = crate::llm::providers::with_providers_from_env(b);

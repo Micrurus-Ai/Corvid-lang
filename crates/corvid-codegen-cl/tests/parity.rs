@@ -68,6 +68,8 @@ mod currency;
 mod crypto;
 #[path = "parity/parallel.rs"]
 mod parallel;
+#[path = "parity/budget.rs"]
+mod budget;
 #[path = "parity/loop_ownership.rs"]
 mod loop_ownership;
 #[path = "parity/text_scalar_maps.rs"]

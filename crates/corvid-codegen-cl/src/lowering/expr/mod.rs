@@ -946,7 +946,14 @@ pub(super) fn lower_expr(
                     arg_vals.push(v);
                     needs_post_release.push(is_ref);
                 }
+                let budget = runtime.agent_budgets.get(def_id).copied();
+                if let Some(bound) = budget {
+                    emit_budget_scope_begin(builder, module, runtime, bound);
+                }
                 let call = builder.ins().call(callee_ref, &arg_vals);
+                if budget.is_some() {
+                    emit_budget_scope_end(builder, module, runtime);
+                }
                 let results = builder.inst_results(call);
                 if matches!(expr.ty, Type::Nothing) {
                     if !results.is_empty() {

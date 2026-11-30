@@ -87,11 +87,8 @@ pub fn begin_observation(declared_bound_usd: Option<f64>) -> ObservationScope {
 }
 
 pub fn record_llm_usage(usage: TokenUsage, cost_usd: f64) {
-    ACTIVE_OBSERVATIONS.with(|stack| {
+    let passed = ACTIVE_OBSERVATIONS.with(|stack| {
         let mut stack = stack.borrow_mut();
-        if stack.is_empty() {
-            return;
-        }
         for active in stack.iter_mut() {
             active.tokens_in += usage.prompt_tokens as u64;
             active.tokens_out += usage.completion_tokens as u64;
@@ -99,6 +96,54 @@ pub fn record_llm_usage(usage: TokenUsage, cost_usd: f64) {
                 active.cost_usd += cost_usd;
             }
         }
+        passed_bound(&stack)
+    });
+    stop_if_passed(passed);
+}
+
+/// Stops the program when a spend passed a budget and native code stops on
+/// it. A budget is a limit, not an outage: no `try` takes it, so the
+/// program stops here, as the interpreter's run does.
+fn stop_if_passed(passed: Option<(f64, f64)>) {
+    if let Some((budget, used)) = passed {
+        if BUDGET_STOPS.load(std::sync::atomic::Ordering::Relaxed) {
+            crate::ffi_bridge::outage::fail(format!("corvid: {}", crate::budget::budget_exceeded_message(budget, used)), false);
+        }
+    }
+}
+
+/// Whether native code stops the program the moment a spend passes a
+/// `@budget` (native parallel arms NP-4a). A native binary's `main`
+/// turns it on; a library leaves it off, and its host reads each call's
+/// observation (`corvid_observation_exceeded_bound`) instead.
+static BUDGET_STOPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns on stopping the program when a spend passes a budget.
+pub fn stop_when_budget_passed() {
+    BUDGET_STOPS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The first budget, outermost first, whose observation's spend passed it,
+/// with that spend: the order the interpreter checks enclosing budgets in.
+fn passed_bound(stack: &[ActiveObservation]) -> Option<(f64, f64)> {
+    stack.iter().find_map(|active| {
+        active.declared_bound_usd.filter(|bound| active.cost_usd > *bound).map(|bound| (bound, active.cost_usd))
+    })
+}
+
+/// Opens the budget scope of a call to an agent with a `@budget` of
+/// `bound`: everything the call spends is held to it, as well as to every
+/// budget open around it. Closed by [`end_budget_scope`] when the call
+/// returns, which it does on every path, an unwinding outage included.
+pub fn begin_budget_scope(bound: f64) {
+    ACTIVE_OBSERVATIONS.with(|stack| stack.borrow_mut().push(ActiveObservation::new(Some(bound))));
+}
+
+/// Closes the innermost budget scope. Nothing is stored: a budget scope
+/// exists to be checked, not reported.
+pub fn end_budget_scope() {
+    ACTIVE_OBSERVATIONS.with(|stack| {
+        stack.borrow_mut().pop();
     });
 }
 
@@ -119,16 +164,34 @@ pub struct Spend {
 pub(crate) struct ArmObservations {
     active: Vec<ActiveObservation>,
     direct: Vec<ObservationScope>,
+    /// Where in `active` the observation of the arm's own spend sits.
+    own: usize,
 }
 
 impl ArmObservations {
-    pub(crate) fn fresh() -> Self {
-        Self { active: vec![ActiveObservation::new(None)], direct: Vec::new() }
+    /// An arm's stacks as it starts, inside the code running now: a view of
+    /// each budget open here, at what has been spent under it so far, so the
+    /// arm is held to every budget around it as it spends, as on the
+    /// interpreter; then the observation of the arm's own spend. The views
+    /// are checked, never reported: the arm's own spend reaches the scopes
+    /// themselves at the join.
+    pub(crate) fn within_running() -> Self {
+        let mut active: Vec<ActiveObservation> = ACTIVE_OBSERVATIONS.with(|stack| {
+            stack
+                .borrow()
+                .iter()
+                .filter(|open| open.declared_bound_usd.is_some())
+                .map(|open| ActiveObservation { cost_usd: open.cost_usd, ..ActiveObservation::new(open.declared_bound_usd) })
+                .collect()
+        });
+        let own = active.len();
+        active.push(ActiveObservation::new(None));
+        Self { active, direct: Vec::new(), own }
     }
 
     /// Everything the arm spent so far.
     pub(crate) fn spend(&self) -> Spend {
-        self.active.first().map_or_else(Spend::default, |arm| Spend {
+        self.active.get(self.own).map_or_else(Spend::default, |arm| Spend {
             cost_usd: arm.cost_usd,
             tokens_in: arm.tokens_in,
             tokens_out: arm.tokens_out,
@@ -136,26 +199,29 @@ impl ArmObservations {
     }
 }
 
-/// Puts `observations` in place of the running code's own, and returns
-/// those.
-pub(crate) fn swap_arm_observations(observations: ArmObservations) -> ArmObservations {
-    let active = ACTIVE_OBSERVATIONS.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), observations.active));
-    let direct = DIRECT_OBSERVATION_SCOPES.with(|stack| std::mem::replace(&mut *stack.borrow_mut(), observations.direct));
-    ArmObservations { active, direct }
+/// Exchanges `observations` with the running code's own, in place: called
+/// once to put an arm's stacks in place and again to put them back.
+pub(crate) fn exchange_arm_observations(observations: &mut ArmObservations) {
+    ACTIVE_OBSERVATIONS.with(|stack| std::mem::swap(&mut *stack.borrow_mut(), &mut observations.active));
+    DIRECT_OBSERVATION_SCOPES.with(|stack| std::mem::swap(&mut *stack.borrow_mut(), &mut observations.direct));
 }
 
 /// Charges what an arm spent to every observation open in the running
 /// code, as if the arm's model calls had been made here.
 pub(crate) fn charge_spend(spend: Spend) {
-    ACTIVE_OBSERVATIONS.with(|stack| {
-        for active in stack.borrow_mut().iter_mut() {
+    let passed = ACTIVE_OBSERVATIONS.with(|stack| {
+        let mut stack = stack.borrow_mut();
+        for active in stack.iter_mut() {
             active.tokens_in += spend.tokens_in;
             active.tokens_out += spend.tokens_out;
             if spend.cost_usd.is_finite() && spend.cost_usd > 0.0 {
                 active.cost_usd += spend.cost_usd;
             }
         }
+        passed_bound(&stack)
     });
+    // Arms that each kept within a budget can pass it together.
+    stop_if_passed(passed);
 }
 
 pub fn cost_usd_for_handle(handle: u64) -> Option<f64> {

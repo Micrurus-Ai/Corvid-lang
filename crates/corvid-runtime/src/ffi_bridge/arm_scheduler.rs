@@ -241,7 +241,7 @@ impl<R: 'static> Arm<R> {
             run()
         });
         let context = ArmContext { slots: ArmSlots::inherited(), runtime, gate };
-        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmObservations::fresh())) }
+        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmObservations::within_running())) }
     }
 
     /// Runs the arm until it waits or ends, with its own yielder and context

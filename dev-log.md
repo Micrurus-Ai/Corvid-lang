@@ -1,5 +1,26 @@
 # Corvid dev log
 
+### Native parallel arms, NP-4a: a native binary stops at an `@budget` at run time
+
+Native code only flagged an overspend in an exported agent's observation, which a library host could read; a binary kept calling models. Now a binary stops the moment a spend passes a budget, with the interpreter's message (`corvid: budget exceeded: used $0.6000 over budget $0.5000`).
+
+**How:**
+- Each call to an agent with a `@budget` opens a budget scope, as does a budgeted entry agent in `main`.
+- Model spend is recorded into every open scope. The first budget passed, outermost first, stops the program.
+- A library keeps its old behaviour: its host reads each call's observation.
+- An arm starts with a view of each budget around it, so it is stopped mid-arm. The join checks the arms' combined spend too.
+
+**Found by the tests:** the first version charged arms' spend at the join without checking it, and an arm's own stack held no bound. $0.90 under a $0.50 budget ran to the end until both were fixed.
+
+**Found, and filed, the larger gap:** nothing outside tests gives a model a price, so every live model call costs $0 at run time on both tiers. The stop works and is proved with a test-only price, but it cannot trip against a real provider until models have prices. That is now filed at the front of the fan-out roadmap item.
+
+**Proof:** `tests/parity/budget.rs`, native, on a model the test prices at $0.30 a call:
+- a helper's spend stops a compiled caller with the interpreter's message;
+- an arm's spend counts toward the budget around its block;
+- a call tree within its budget runs.
+
+The native `parallel:` parity tests still pass.
+
 ### A native arm's model spend is the arm's
 
 **Found while planning native budget enforcement.** A model call records its usage (`record_llm_usage`) while its future is polled. Inside a native `parallel:` block, the scheduler's wait polls the arms' calls, with the scheduler's own observation stacks in place. So:

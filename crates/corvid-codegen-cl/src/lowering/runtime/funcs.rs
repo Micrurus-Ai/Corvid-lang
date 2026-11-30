@@ -130,6 +130,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_into_cstr: FuncId,
     pub begin_direct_observation: FuncId,
     pub finish_direct_observation: FuncId,
+    /// `corvid_budget_stops()`, `corvid_budget_scope_begin(bound)` and
+    /// `corvid_budget_scope_end()`: the run-time `@budget` stop (native
+    /// parallel arms NP-4a).
+    pub budget_stops: FuncId,
+    pub budget_scope_begin: FuncId,
+    pub budget_scope_end: FuncId,
+    /// Each agent's `@budget`, for the scope around a call to it.
+    pub agent_budgets: HashMap<DefId, f64>,
     pub grounded_capture_scalar_handle: FuncId,
     pub grounded_capture_string_handle: FuncId,
     pub grounded_attest_int: FuncId,

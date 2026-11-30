@@ -1,5 +1,6 @@
 use super::*;
 
+mod budget_scope;
 mod declare;
 mod destructors;
 mod funcs;
@@ -10,6 +11,7 @@ mod trace;
 mod trace_payload;
 mod type_query;
 mod typeinfo;
+pub(super) use budget_scope::{emit_budget_scope_begin, emit_budget_scope_end};
 pub(super) use declare::declare_runtime_funcs;
 pub(super) use destructors::{
     define_option_destructor, define_result_destructor, define_struct_destructor,
