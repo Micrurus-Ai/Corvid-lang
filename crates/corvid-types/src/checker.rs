@@ -338,6 +338,22 @@ fn typecheck_with_everything(
                 continue;
             }
 
+            let holds_cost = budget_constraints
+                .iter()
+                .find(|constraint| crate::effects::canonical_dimension_name(&constraint.dimension.name) == "cost");
+            if let Some(constraint) = holds_cost {
+                for (prompt, model) in model_prices::unpriced_billed_models(&estimate.tree, file) {
+                    c.errors.push(TypeError::new(
+                        TypeErrorKind::BudgetModelUnpriced {
+                            agent: agent.name.name.clone(),
+                            prompt: prompt.name.name.clone(),
+                            model: model.name.clone(),
+                        },
+                        constraint.span,
+                    ));
+                }
+            }
+
             for constraint in &budget_constraints {
                 let dim = crate::effects::canonical_dimension_name(&constraint.dimension.name);
                 let actual = estimate.dimensions.get(&dim).copied().unwrap_or(0.0);

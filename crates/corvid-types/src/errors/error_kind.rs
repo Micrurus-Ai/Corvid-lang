@@ -453,6 +453,16 @@ pub enum TypeErrorKind {
         reason: String,
     },
 
+    /// `@budget` on an agent that can reach a prompt routed to a declared
+    /// model whose provider bills per token, with no price. Its calls would
+    /// cost an unknown amount, so the budget could not hold them (model
+    /// prices MP-2).
+    BudgetModelUnpriced {
+        agent: String,
+        prompt: String,
+        model: String,
+    },
+
     /// `assert <expr>` inside an eval must typecheck to Bool.
     AssertNotBool { got: String },
 
@@ -868,6 +878,7 @@ impl TypeErrorKind {
             Self::ApprovalReachabilityViolation { .. } => "E0110",
             Self::EffectConstraintViolation { .. } => "E0250",
             Self::BudgetUnbounded { .. } => "E0251",
+            Self::BudgetModelUnpriced { .. } => "E0255",
             Self::AssertNotBool { .. } => "E0230",
             Self::EvalUnknownTool { .. } => "E0906",
             Self::EvalUnknownApproval { .. } => "E0111",
@@ -1286,6 +1297,9 @@ impl TypeErrorKind {
             }
             Self::BudgetUnbounded { agent, reason } => {
                 format!("`@budget` cannot hold for `{agent}`: its worst case has no bound ({reason})")
+            }
+            Self::BudgetModelUnpriced { agent, prompt, model } => {
+                format!("`@budget` cannot hold for `{agent}`: prompt `{prompt}` can call model `{model}`, which has no price")
             }
             Self::AssertNotBool { got } => {
                 format!("eval assertions must be `Bool`, got `{got}`")
@@ -1831,6 +1845,9 @@ impl TypeErrorKind {
             // not have written.
             Self::EffectConstraintViolation { dimension, .. } => Some(format!(
                 "raise the declared `{dimension}` limit, or remove a call on its path"
+            )),
+            Self::BudgetModelUnpriced { model, .. } => Some(format!(
+                "give `{model}` its price per million tokens, as its provider publishes it: `input_cost_per_million: $X` and `output_cost_per_million: $Y` (`$0` for a model that costs nothing)"
             )),
             Self::BudgetUnbounded { .. } => Some(
                 "bound the loop: iterate a list literal, `range(start, end)`, a parameter or field refined with `between`, or a query's `take(n)`; a recursive agent cannot have a budget"
