@@ -202,3 +202,71 @@ async fn a_recorded_fan_out_replays_without_calling_the_tool() {
     assert_eq!(as_ints(out), [10, 2, 8, 4, 6]);
     assert_eq!(replay_counts.calls.load(Ordering::SeqCst), 0, "the replay called the tool");
 }
+
+/// A traced fan-out reads in lineage as one group with a branch per item,
+/// in input order: the item that finished, the one that failed, and the
+/// one the failure kept from starting, each with the steps it took. Each
+/// item that started records its end and what it spent.
+#[tokio::test]
+async fn a_traced_fan_out_is_one_group_with_a_branch_per_item() {
+    use corvid_runtime::{LineageKind, LineageStatus};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let trace_path = dir.path().join("fan_out.jsonl");
+    let ir = ir_of(DOUBLE_SRC);
+    {
+        let counts = Arc::new(Counts::default());
+        let rt = Runtime::builder()
+            .approver(Arc::new(ProgrammaticApprover::always_yes()))
+            .tool("double", move |args| {
+                let counts = counts.clone();
+                async move {
+                    counts.calls.fetch_add(1, Ordering::SeqCst);
+                    let n = args[0].as_i64().unwrap();
+                    if n == 2 {
+                        return Err(RuntimeError::ToolFailed { tool: "double".into(), message: "no double for 2".into() });
+                    }
+                    Ok(json!(n * 2))
+                }
+            })
+            .tracer(Tracer::open_path(&trace_path, "r-fan-out-lineage"))
+            .build();
+        run_agent(&ir, "main", vec![ints(&[1, 2, 3]), Value::Int(1)], &rt).await.expect_err("item 2 fails");
+    }
+    let events = corvid_trace_schema::read_events_from_path(&trace_path).expect("trace");
+    let finished_costs: Vec<f64> = events
+        .iter()
+        .filter_map(|event| match event {
+            corvid_trace_schema::TraceEvent::HostEvent { name, payload, .. } if name == corvid_runtime::PARALLEL_BRANCH_FINISHED => {
+                payload.get("cost").and_then(|c| c.as_f64())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finished_costs.len(), 2, "the two items that started each recorded their end");
+    // What an item spent is what it was charged: model spend. A tool's
+    // declared cost is its worst case for `@budget`, checked before the run,
+    // so these items, which call no model, spent nothing.
+    assert_eq!(finished_costs, [0.0, 0.0]);
+
+    let lineage = corvid_runtime::lineage_from_trace(&events);
+    let parent_name = |span: &corvid_runtime::LineageEvent| {
+        lineage.iter().find(|p| p.span_id == span.parent_span_id).map(|p| p.name.clone()).unwrap_or_default()
+    };
+    let group = lineage.iter().find(|s| s.kind == LineageKind::Parallel).expect("a parallel span");
+    assert_eq!((group.name.as_str(), group.status), ("parallel for n", LineageStatus::Failed));
+    let branches: Vec<_> = lineage
+        .iter()
+        .filter(|s| s.kind == LineageKind::ParallelBranch)
+        .map(|s| (s.name.as_str(), s.status, parent_name(s)))
+        .collect();
+    assert_eq!(
+        branches,
+        vec![
+            ("n[0]", LineageStatus::Ok, "parallel for n".to_string()),
+            ("n[1]", LineageStatus::Failed, "parallel for n".to_string()),
+            ("n[2]", LineageStatus::Cancelled, "parallel for n".to_string()),
+        ]
+    );
+    let calls: Vec<_> = lineage.iter().filter(|s| s.name == "double").map(|s| (s.status, parent_name(s))).collect();
+    assert_eq!(calls, vec![(LineageStatus::Ok, "n[0]".to_string()), (LineageStatus::Failed, "n[1]".to_string())]);
+}

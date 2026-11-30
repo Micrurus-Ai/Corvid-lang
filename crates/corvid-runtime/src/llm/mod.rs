@@ -20,6 +20,7 @@ pub mod providers;
 pub mod quarantine;
 pub mod recorded;
 mod sse;
+pub mod stream_items;
 
 pub use quarantine::QuarantinedLlmAdapter;
 

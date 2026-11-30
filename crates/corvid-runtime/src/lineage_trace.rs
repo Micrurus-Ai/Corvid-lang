@@ -22,13 +22,22 @@
 //!   gets, gives its `Prompt` span its tokens, cost and the model used;
 //! - an HTTP exchange is a child of the tool span it belongs to, and a
 //!   retried attempt is a `Retry` span;
-//! - a run that ended in an error has a failed root and an `Error` child.
+//! - a run that ended in an error has a failed root and an `Error` child;
+//! - arms that ran at once, a `parallel:` block or a fan-out, are one
+//!   `Parallel` span named as the source says (`parallel`, `parallel for
+//!   doc`) with a `ParallelBranch` child per arm, in arm order, each
+//!   holding the steps that arm took. A branch that a failure stopped, or
+//!   kept from starting, is `Cancelled`. A branch's own `cost_usd` stays
+//!   zero, as every span's cost is its own: the model calls under it carry
+//!   theirs, and the trace's `parallel.branch.finished` record holds what
+//!   the whole branch spent (see `crate::parallel_events`).
 //!
 //! A call is paired with the next result of the same name in the same
 //! run. A call whose result never arrives (a trace cut off mid-call) is
 //! kept, with status `Failed`, never dropped.
 
 use crate::lineage::{LineageEvent, LineageKind, LineageStatus};
+use crate::parallel_events::{PARALLEL_BRANCH_FINISHED, PARALLEL_BRANCH_STARTED, PARALLEL_OUTCOMES, PARALLEL_SCHEDULED};
 use corvid_trace_schema::TraceEvent;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -72,9 +81,12 @@ struct RunLineage {
     spans: Vec<LineageEvent>,
     open: HashMap<String, VecDeque<usize>>,
     children: BTreeMap<String, u64>,
-    /// The agent calls open now, innermost last: a step belongs to the
-    /// innermost, and with none open, to the run.
-    agents: Vec<usize>,
+    /// The agent calls, parallel groups and branches open now, innermost
+    /// last: a step belongs to the innermost, and with none open, to the run.
+    scopes: Vec<usize>,
+    /// The parallel groups open now, innermost last, each with the branches
+    /// that started in it.
+    groups: Vec<OpenGroup>,
     last_ms: u64,
 }
 
@@ -105,7 +117,7 @@ impl RunLineage {
         };
         let mut root = LineageEvent::root(run_id, root_kind, root_name, first_ms);
         root.replay_key = run_id.to_string();
-        let mut run = Self { spans: vec![root], open: HashMap::new(), children: BTreeMap::new(), agents: Vec::new(), last_ms: first_ms };
+        let mut run = Self { spans: vec![root], open: HashMap::new(), children: BTreeMap::new(), scopes: Vec::new(), groups: Vec::new(), last_ms: first_ms };
         let mut completed = false;
         for event in events {
             run.last_ms = run.last_ms.max(event.ts_ms());
@@ -134,11 +146,35 @@ impl RunLineage {
                 }
                 TraceEvent::AgentStarted { ts_ms, agent, .. } => {
                     let at = run.open_span(run.current(), LineageKind::Agent, agent, *ts_ms, String::new());
-                    run.agents.push(at);
+                    run.scopes.push(at);
                 }
                 TraceEvent::AgentFinished { ts_ms, ok, .. } => {
-                    if let Some(at) = run.agents.pop() {
+                    if let Some(at) = run.close_innermost(LineageKind::Agent, *ts_ms) {
                         run.finish(at, if *ok { LineageStatus::Ok } else { LineageStatus::Failed }, *ts_ms);
+                    }
+                }
+                TraceEvent::HostEvent { ts_ms, name, payload, .. } if name == PARALLEL_SCHEDULED => {
+                    let label = payload.get("label").and_then(|l| l.as_str()).unwrap_or("parallel");
+                    let at = run.open_span(run.current(), LineageKind::Parallel, label, *ts_ms, String::new());
+                    run.scopes.push(at);
+                    run.groups.push(OpenGroup { at, started: Vec::new() });
+                }
+                TraceEvent::HostEvent { ts_ms, name, payload, .. } if name == PARALLEL_BRANCH_STARTED => {
+                    let branch = payload.get("name").and_then(|n| n.as_str()).unwrap_or_default();
+                    let at = run.open_span(run.current(), LineageKind::ParallelBranch, branch, *ts_ms, String::new());
+                    run.scopes.push(at);
+                    if let Some(group) = run.groups.last_mut() {
+                        group.started.push(branch.to_string());
+                    }
+                }
+                TraceEvent::HostEvent { ts_ms, name, payload, .. } if name == PARALLEL_BRANCH_FINISHED => {
+                    if let Some(at) = run.close_innermost(LineageKind::ParallelBranch, *ts_ms) {
+                        run.finish(at, branch_status(payload), *ts_ms);
+                    }
+                }
+                TraceEvent::HostEvent { ts_ms, name, payload, .. } if name == PARALLEL_OUTCOMES => {
+                    if let Some(group) = run.groups.pop() {
+                        run.close_group(group, payload, *ts_ms);
                     }
                 }
                 // Written just before the result that closes the earliest
@@ -214,7 +250,7 @@ impl RunLineage {
                         run.finish(at, LineageStatus::Failed, *ts_ms);
                     }
                     run.fail_open_spans(*ts_ms);
-                    run.fail_open_agents(*ts_ms);
+                    run.fail_open_scopes(*ts_ms);
                     run.finish(0, status, *ts_ms);
                 }
                 _ => {}
@@ -225,7 +261,7 @@ impl RunLineage {
             // still open failed to finish within the record.
             let last = run.last_ms;
             run.fail_open_spans(last);
-            run.fail_open_agents(last);
+            run.fail_open_scopes(last);
             run.finish(0, LineageStatus::Failed, last);
         }
         run.spans
@@ -268,14 +304,53 @@ impl RunLineage {
         self.spans[at] = span.finish(status, ended_ms);
     }
 
-    /// The innermost open agent call, or the run.
+    /// The innermost open agent call, parallel group or branch, or the run.
     fn current(&self) -> usize {
-        self.agents.last().copied().unwrap_or(0)
+        self.scopes.last().copied().unwrap_or(0)
     }
 
-    /// Agent calls the record never saw finish failed to finish.
-    fn fail_open_agents(&mut self, ended_ms: u64) {
-        while let Some(at) = self.agents.pop() {
+    /// Takes the innermost open scope of `kind` off the stack and returns
+    /// it, for the caller to finish. A scope opened inside it that the record
+    /// never saw finish failed to finish.
+    fn close_innermost(&mut self, kind: LineageKind, ended_ms: u64) -> Option<usize> {
+        let position = self.scopes.iter().rposition(|&at| self.spans[at].kind == kind)?;
+        for at in self.scopes.split_off(position + 1) {
+            self.finish(at, LineageStatus::Failed, ended_ms);
+        }
+        self.scopes.pop()
+    }
+
+    /// Ends a parallel group. Every arm the group's closing record lists
+    /// has a branch: one that never started, because a failure came first,
+    /// gets its branch here. The group failed when an arm did.
+    fn close_group(&mut self, group: OpenGroup, outcomes: &serde_json::Value, ended_ms: u64) {
+        if let Some(position) = self.scopes.iter().rposition(|&at| at == group.at) {
+            for at in self.scopes.split_off(position) {
+                if at != group.at {
+                    self.finish(at, LineageStatus::Failed, ended_ms);
+                }
+            }
+        }
+        let arms = outcomes.get("arms").and_then(|a| a.as_array()).map(Vec::as_slice).unwrap_or_default();
+        let mut started = group.started.iter().peekable();
+        for arm in arms {
+            let name = arm.get("name").and_then(|n| n.as_str()).unwrap_or_default();
+            if started.peek().is_some_and(|first| first.as_str() == name) {
+                started.next();
+                continue;
+            }
+            let at = self.open_span(group.at, LineageKind::ParallelBranch, name, ended_ms, String::new());
+            self.finish(at, branch_status(arm), ended_ms);
+        }
+        let failed = arms.iter().any(|arm| arm.get("outcome").and_then(|o| o.as_str()) == Some("errored"));
+        self.finish(group.at, if failed { LineageStatus::Failed } else { LineageStatus::Ok }, ended_ms);
+    }
+
+    /// Agent calls, groups and branches the record never saw finish failed
+    /// to finish.
+    fn fail_open_scopes(&mut self, ended_ms: u64) {
+        self.groups.clear();
+        while let Some(at) = self.scopes.pop() {
             self.finish(at, LineageStatus::Failed, ended_ms);
         }
     }
@@ -285,6 +360,23 @@ impl RunLineage {
         for at in open {
             self.finish(at, LineageStatus::Failed, ended_ms);
         }
+    }
+}
+
+/// A parallel group open in the record, and the names of the branches that
+/// started in it, in the order they started.
+struct OpenGroup {
+    at: usize,
+    started: Vec<String>,
+}
+
+/// How one arm ended, from its `outcome`: `completed`, `errored` or
+/// `cancelled`.
+fn branch_status(record: &serde_json::Value) -> LineageStatus {
+    match record.get("outcome").and_then(|o| o.as_str()) {
+        Some("completed") => LineageStatus::Ok,
+        Some("cancelled") => LineageStatus::Cancelled,
+        _ => LineageStatus::Failed,
     }
 }
 
@@ -646,6 +738,97 @@ mod tests {
                 (LineageKind::Agent, "main", LineageStatus::Failed, 0, 5),
                 (LineageKind::Tool, "lookup", LineageStatus::Ok, 2, 3),
                 (LineageKind::Tool, "lookup", LineageStatus::Failed, 5, 5),
+            ]
+        );
+    }
+
+    fn host(ts_ms: u64, name: &str, payload: serde_json::Value) -> TraceEvent {
+        TraceEvent::HostEvent { ts_ms, run_id: RUN.into(), name: name.into(), payload }
+    }
+
+    /// A fan-out over three items, at most two at a time: the first
+    /// finishes, the second fails, and the third never starts.
+    #[test]
+    fn a_fan_out_is_one_span_with_a_branch_per_item_in_input_order() {
+        let started = |ts, name: &str| host(ts, PARALLEL_BRANCH_STARTED, json!({"index": 0, "name": name}));
+        let finished =
+            |ts, name: &str, outcome: &str| host(ts, PARALLEL_BRANCH_FINISHED, json!({"name": name, "outcome": outcome, "cost": 0.01}));
+        let lineage = lineage_from_trace(&[
+            self::started(0),
+            host(1, PARALLEL_SCHEDULED, json!({"form": "fan_out", "label": "parallel for doc", "limit": 2})),
+            started(2, "doc[0]"),
+            tool_call(3, "summarize"),
+            tool_result(6, "summarize"),
+            finished(7, "doc[0]", "completed"),
+            started(2, "doc[1]"),
+            tool_call(3, "summarize"),
+            finished(4, "doc[1]", "errored"),
+            host(
+                8,
+                PARALLEL_OUTCOMES,
+                json!({"arms": [
+                    {"name": "doc[0]", "outcome": "completed", "cost": 0.01},
+                    {"name": "doc[1]", "outcome": "errored", "cost": 0.0},
+                    {"name": "doc[2]", "outcome": "cancelled", "cost": 0.0},
+                ]}),
+            ),
+            tool_call(9, "report"),
+            tool_result(10, "report"),
+            completed(11, Some("summarize failed")),
+        ]);
+        assert!(validate_lineage(&lineage).complete, "{:?}", validate_lineage(&lineage).violations);
+        let parent_of = |span: &LineageEvent| lineage.iter().find(|p| p.span_id == span.parent_span_id).map(|p| p.name.clone());
+        let group = lineage.iter().find(|s| s.kind == LineageKind::Parallel).unwrap();
+        assert_eq!(
+            (group.name.as_str(), group.status, group.started_ms, group.ended_ms),
+            ("parallel for doc", LineageStatus::Failed, 1, 8)
+        );
+        let branches: Vec<_> = lineage
+            .iter()
+            .filter(|s| s.kind == LineageKind::ParallelBranch)
+            .map(|s| (s.name.as_str(), s.status, s.started_ms, s.ended_ms, parent_of(s)))
+            .collect();
+        let in_group = Some("parallel for doc".to_string());
+        assert_eq!(
+            branches,
+            vec![
+                ("doc[0]", LineageStatus::Ok, 2, 7, in_group.clone()),
+                ("doc[1]", LineageStatus::Failed, 2, 4, in_group.clone()),
+                ("doc[2]", LineageStatus::Cancelled, 8, 8, in_group),
+            ],
+            "a branch per item, in input order, the one that never started included"
+        );
+        let summaries: Vec<_> = lineage.iter().filter(|s| s.name == "summarize").map(|s| (s.status, parent_of(s))).collect();
+        assert_eq!(
+            summaries,
+            vec![
+                (LineageStatus::Ok, Some("doc[0]".to_string())),
+                (LineageStatus::Failed, Some("doc[1]".to_string())),
+            ],
+            "each item's steps sit under its branch; a call its failure cut short failed"
+        );
+        let report = lineage.iter().find(|s| s.name == "report").unwrap();
+        assert_eq!(parent_of(report).as_deref(), Some("main"), "a step after the join belongs to the caller");
+        assert!(lineage.iter().all(|s| s.kind != LineageKind::ParallelBranch || s.cost_usd == 0.0));
+    }
+
+    /// A trace written before branches were recorded still shows one branch
+    /// per arm, from the group's closing record.
+    #[test]
+    fn a_group_without_branch_records_takes_its_branches_from_the_outcomes() {
+        let lineage = lineage_from_trace(&[
+            started(0),
+            host(1, PARALLEL_SCHEDULED, json!({"arm_count": 2})),
+            host(5, PARALLEL_OUTCOMES, json!({"arms": [{"name": "a", "outcome": "completed"}, {"name": "b", "outcome": "completed"}]})),
+            completed(6, None),
+        ]);
+        let shape: Vec<_> = shape(&lineage)[1..].to_vec();
+        assert_eq!(
+            shape,
+            vec![
+                (LineageKind::Parallel, "parallel", LineageStatus::Ok, 1, 5),
+                (LineageKind::ParallelBranch, "a", LineageStatus::Ok, 5, 5),
+                (LineageKind::ParallelBranch, "b", LineageStatus::Ok, 5, 5),
             ]
         );
     }

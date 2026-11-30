@@ -1,5 +1,34 @@
 # Corvid dev log
 
+### Typed prompt streams, TS-1: the item reader
+
+The first step of [typed prompt streams](docs/proposals/typed-prompt-streams.md), built while the design waits for frontend review (item 16) because nothing uses it yet. `llm::stream_items::StreamItemReader` is fed an answer's text in pieces of any size and returns each element of `{"items": [...]}` the moment its last character arrives: an object or list at its closing bracket, a scalar at the comma or bracket after it. Text holding brackets, commas, escaped quotes and other scripts is read correctly; an answer that ends early, is a bare list, has text after its end, or holds an item that is not JSON fails by name with the item's number. Only the `items` key's elements are items. Tests split the answer at every character boundary and one character at a time, and get the same items.
+
+### A fan-out reads as one span with a branch per item (dynamic fan-out FO-3)
+
+A run's lineage showed a fan-out's calls loose under the agent, with nothing saying which item made which call. It now shows one `parallel for doc` span with a branch per item, in input order. Each branch holds that item's steps.
+- An item that a failure stopped, or kept from starting, is `cancelled`.
+- `parallel:` blocks get the same record.
+
+**The record:**
+- Each item writes a start and an end into its own trace buffer. The end holds the outcome and what the item spent.
+- Buffers flush in input order, so an item's steps sit between its two records, with their real times.
+- The group's opening record now carries its form, its label and its limit. Its closing record carries each item's cost.
+- A trace written before this still shows a branch per item, taken from the closing record.
+- Replay skips host events, so replay is unchanged.
+
+**Decided:**
+- A branch's `cost_usd` stays zero. Lineage cost is per span, and `observe list` adds the spans up, so a branch total would count its model calls twice. The item's total is in its end record.
+- `cancelled` is a new lineage status. `observe explain` never blames it, and OTel leaves its status unset, because the sibling that failed carries the error.
+
+**Found and fixed first:** five places spelled lineage kinds and statuses by hand: the tree renderer, both OTel exporters, and two `observe` helpers. The SDK exporter printed the lowercased `Debug` name, which would have turned the new `parallel_branch` kind into `parallelbranch`. `LineageKind::as_str` and `LineageStatus::as_str` are now the one spelling, held to the JSON names by a test. The four parallel event names live in `corvid_runtime::parallel_events`, shared by the VM, replay and lineage.
+
+**Proof:**
+- `a_traced_fan_out_is_one_group_with_a_branch_per_item` (VM) runs a traced fan-out where item 2 fails, then checks the lineage: the group failed, and `n[0]` is ok, `n[1]` failed and `n[2]` was cancelled, each `double` call under its own item.
+- `lineage_trace`'s tests cover steps nesting, a step after the join, branch cost and an older trace.
+
+**Filed:** FO-3b, progress for the UI ("12 of 40"), with frontend development's progress events. The end record is the backend half.
+
 ### A tour topic says what to try next (first-hour audit, stumble 14)
 
 A tour topic ended at a bare `>>>`, and its card showed the catalog's internal "Roadmap:" and "Test:" paths. The card now shows the title, the pitch, "Learn more:" and "Not yet:". Loading ends with a "Try" line named from the topic's own declarations: `:inspect` a declaration, `:cost` an agent, or an expression. `:help` lists the rest.

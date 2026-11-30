@@ -1281,7 +1281,7 @@ impl<'ir> Interpreter<'ir> {
                         parallel_arms::Arm { name: format!("{var_name}[{i}]"), expr: body, env }
                     })
                     .collect();
-                let outcomes = self.run_arms(arms, Some(at_most), expr.span).await?;
+                let outcomes = self.run_arms(parallel_arms::ArmGroup::FanOut { var: var_name }, arms, Some(at_most), expr.span).await?;
                 // The first real failure, in input order, is the fan-out's; a
                 // cancelled item is the scheduler's sentinel, never the result.
                 let mut values = Vec::with_capacity(outcomes.len());

@@ -1,6 +1,6 @@
 # Dynamic fan-out (B46, launch track step 8)
 
-**Status:** FO-1 and FO-2 built 2026-11-29; FO-3 and FO-4 next. Proposed 2026-11-28. It adds statement grammar shared with the frontend, so it is posted for frontend review (item 11 of [the review brief](frontend-review-2026-11-27.md)) and built after one working day without objection.
+**Status:** FO-1, FO-2 and FO-3 built 2026-11-29; FO-4 and the UI progress slice next. Proposed 2026-11-28. It adds statement grammar shared with the frontend, so it is posted for frontend review (item 11 of [the review brief](frontend-review-2026-11-27.md)) and built after one working day without objection.
 **Owner:** backend and AI (Claude Code, Windows session).
 **Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 8.
 
@@ -54,13 +54,25 @@ agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.0
   ```
 
 - **The interpreter reuses `parallel:`'s runner.** Each item runs as an arm, with its own buffered trace flushed in input order, sequential replay, and cancellation that lets an item past a non-reversible step finish. So a fan-out and a `parallel:` block behave the same way on failure and in replay.
+- **The trace and lineage (FO-3).** The group and each item write their own records, and lineage reads them; nothing is inferred from timing.
+  - The VM records `parallel.scheduled` when a fan-out or `parallel:` block starts. The record says which form it is (`fan_out` or `block`), its label and its limit.
+  - Each item writes `parallel.branch.started` and `parallel.branch.finished` into its own trace buffer. The finished record holds the outcome and what the item spent.
+  - Buffers flush in input order, so an item's steps sit between its two records, with the times they happened.
+  - `parallel.outcomes` closes the group. It now carries each item's cost too.
+  - The four names live in `corvid_runtime::parallel_events`, which the VM, replay and lineage share.
+  - Lineage draws a `parallel` span named as the source reads (`parallel for doc`), with a `parallel_branch` child per item in input order. Each item's steps sit under its branch.
+  - An item that a failure stopped, or kept from starting, is `cancelled`. This is a new status. `corvid observe explain` never names a cancelled item as the cause, and OTel leaves its status unset, because the sibling that failed carries the error.
+  - A trace written before FO-3 still shows a branch per item, taken from `parallel.outcomes`.
+  - `parallel:` blocks get the same record, labelled `parallel`.
+- **Cost on a branch.** A lineage span's `cost_usd` is its own spend, and `corvid observe list` adds them up. So a branch's `cost_usd` stays zero, and the model calls under it carry theirs. What the whole item spent is in its `parallel.branch.finished` record. That figure is model spend. A tool's declared cost is its worst case for `@budget`, checked before the run, never charged as if it were spent.
 - **Order.** Built ahead of launch steps 4 and 7 (the flagship demo and visible agent activity), which wait on their paired frontend work. Frontend development agreed this grammar on 2026-11-28.
 
 ## Slices
 
 - [x] FO-1. Built 2026-11-29. Grammar and checking: the statement, the required limit (1 to 256), the result list's type, refusal inside `atomic:`, and the budget rule.
 - [x] FO-2. Built 2026-11-29, through `parallel:`'s runner (`interp/parallel_arms.rs`), with the limit added. The interpreter: bounded concurrency, input-ordered results, cooperative cancellation, the before-start budget check, per-item recording and replay.
-- [ ] FO-3. The trace and lineage span, and the tour demo.
+- [x] FO-3. Built 2026-11-29. The trace and lineage span, for fan-outs and `parallel:` blocks alike. The tour demo shipped with FO-2.
+- [ ] FO-3b. Progress for the UI: an action that fans out reports "12 of 40" as items finish. It needs frontend development's progress events, so it is filed with them. The `parallel.branch.finished` record is the backend half.
 - [ ] FO-4. Native code, refused by name until then.
 
 ## Non-scope

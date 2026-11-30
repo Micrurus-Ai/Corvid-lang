@@ -366,3 +366,17 @@ Questions:
 2. Is a TypeScript `namespace` acceptable in `types.ts` for `detector.Outputs`, or does your build forbid namespaces (for example with `isolatedModules`)?
 
 Building the TypeScript form waits for an answer or one working day (from 2026-11-30).
+
+## 16. Typed prompt streams that yield each item as it completes
+
+[Proposal](typed-prompt-streams.md), 2026-11-30, Mac session. No grammar changes.
+
+What the frontend would see:
+- A route streaming `Stream<Issue>` from a prompt sends each `Issue` as soon as it is complete, instead of one value after the whole answer. The event shape is what a `Stream<T>` route already sends; only how many arrive, and when, changes.
+- A typed prompt stream may now yield zero or many items, as its type says, where it yielded exactly one.
+
+Questions:
+1. Does any page rely on a typed prompt stream sending exactly one item?
+2. Anything you need in the stream's events to show progress, such as the item's index?
+
+Building waits for an answer or one working day (from 2026-12-01).

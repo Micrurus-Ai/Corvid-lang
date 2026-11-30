@@ -17,7 +17,7 @@ use anyhow::{Context, Result};
 use corvid_runtime::{LineageEvent, LineageKind, LineageStatus};
 
 use super::{
-    is_trace_jsonl, kind_name, read_lineage_events, ObserveListReport, ObservedRun,
+    is_trace_jsonl, read_lineage_events, ObserveListReport, ObservedRun,
 };
 
 pub fn build_observe_list(trace_dir: &Path) -> Result<ObserveListReport> {
@@ -160,7 +160,7 @@ pub(super) fn summarize_run(path: PathBuf, events: &[LineageEvent]) -> ObservedR
             .iter()
             .map(|event| event.tokens_in + event.tokens_out)
             .sum(),
-        hot_spot: format!("{}:{}", kind_name(hot_spot_event.kind), hot_spot_event.name),
+        hot_spot: format!("{}:{}", hot_spot_event.kind.as_str(), hot_spot_event.name),
         hot_spot_latency_ms: hot_spot_event.latency_ms,
     }
 }
