@@ -372,6 +372,7 @@ agent score_all(leads: List<String>) -> List<Int>:
 
 - **At most N, always written.** At most eight items run at once. `at most` is required, from 1 to 256, because how hard to hit a provider and how fast to spend is a choice.
 - **Input order.** The results come back as a `List` in the input's order, whatever order they finished in.
+- **One record.** Lineage shows the fan-out as one `parallel for lead` span with a branch per item, in input order, each holding that item's steps. An item a failure stopped is marked cancelled.
 - **One failure rule.** The first failure in input order is the fan-out's. No item starts after it, and running items stop at their next tool call unless they are past a step that cannot be undone.
 - **Budgets checked before running.** Under `@budget`, the worst case is the most items times one item's, checked when the program is checked. So a budgeted agent fans out over a list literal, a bounded `range` or a query ending in `.take(N)`, never over a list of unknown length.
 - **Exact replay.** Each item's calls are recorded in input order, and a replay serves item 3 its own answers.
@@ -381,7 +382,7 @@ The body is one expression, so items running at once share no local they could a
 Spec: [dynamic fan-out](../proposals/dynamic-fan-out.md), [grammar](./grammar.md)
 Tour: `corvid tour --topic dynamic-fan-out`
 
-Non-scope: native and WebAssembly builds refuse it by name until native fan-out lands; a fan-out span in the trace and progress events for the UI are the next slices.
+Non-scope: native and WebAssembly builds refuse it by name until native fan-out lands; progress events for the UI are a later slice, with frontend development.
 
 #### Replay And Receipts
 

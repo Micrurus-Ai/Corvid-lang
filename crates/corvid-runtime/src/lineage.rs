@@ -38,6 +38,10 @@ pub enum LineageKind {
     Error,
     Eval,
     Review,
+    /// Arms that ran at once: a `parallel:` block or a fan-out.
+    Parallel,
+    /// One arm of a `Parallel` group: a named call or one item.
+    ParallelBranch,
 }
 
 impl LineageKind {
@@ -56,6 +60,8 @@ impl LineageKind {
             LineageKind::Error => "error",
             LineageKind::Eval => "eval",
             LineageKind::Review => "review",
+            LineageKind::Parallel => "parallel",
+            LineageKind::ParallelBranch => "parallel_branch",
         }
     }
 }
@@ -69,6 +75,8 @@ pub enum LineageStatus {
     PendingReview,
     Replayed,
     Redacted,
+    /// Stopped, or never started, because another arm of its group failed.
+    Cancelled,
 }
 
 impl LineageStatus {
@@ -81,6 +89,7 @@ impl LineageStatus {
             LineageStatus::PendingReview => "pending_review",
             LineageStatus::Replayed => "replayed",
             LineageStatus::Redacted => "redacted",
+            LineageStatus::Cancelled => "cancelled",
         }
     }
 }
@@ -323,6 +332,8 @@ mod tests {
             LineageKind::Error,
             LineageKind::Eval,
             LineageKind::Review,
+            LineageKind::Parallel,
+            LineageKind::ParallelBranch,
         ];
         for kind in kinds {
             assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
@@ -334,6 +345,7 @@ mod tests {
             LineageStatus::PendingReview,
             LineageStatus::Replayed,
             LineageStatus::Redacted,
+            LineageStatus::Cancelled,
         ];
         for status in statuses {
             assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());

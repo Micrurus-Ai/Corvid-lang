@@ -430,7 +430,11 @@ fn build_metric_points(events: &[LineageEvent]) -> Vec<MetricPoint> {
                 attrs.clone(),
                 event.ended_ms,
             )),
-            LineageKind::Agent | LineageKind::Eval | LineageKind::Review => {}
+            LineageKind::Agent
+            | LineageKind::Eval
+            | LineageKind::Review
+            | LineageKind::Parallel
+            | LineageKind::ParallelBranch => {}
         }
 
         if !event.guarantee_id.is_empty()
@@ -563,7 +567,8 @@ fn span_status(status: LineageStatus) -> Value {
         LineageStatus::Ok | LineageStatus::Replayed | LineageStatus::Redacted => {
             json!({ "code": "STATUS_CODE_OK" })
         }
-        LineageStatus::PendingReview => json!({ "code": "STATUS_CODE_UNSET" }),
+        // A cancelled arm did not fail; a sibling did, and carries the error.
+        LineageStatus::PendingReview | LineageStatus::Cancelled => json!({ "code": "STATUS_CODE_UNSET" }),
     }
 }
 

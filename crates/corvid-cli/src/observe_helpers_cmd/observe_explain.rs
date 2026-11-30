@@ -62,7 +62,9 @@ pub fn run_observe_explain(args: ObserveExplainArgs) -> Result<IncidentExplanati
     let mut first_failed: Option<&LineageEvent> = None;
     for event in &run {
         sources.push(source_descriptor(event));
-        if !matches!(event.status, LineageStatus::Ok | LineageStatus::Replayed) {
+        // A cancelled branch stopped because a sibling failed: the
+        // sibling is the cause, never the cancellation.
+        if !matches!(event.status, LineageStatus::Ok | LineageStatus::Replayed | LineageStatus::Cancelled) {
             if first_failed.is_none() {
                 first_failed = Some(event);
             }

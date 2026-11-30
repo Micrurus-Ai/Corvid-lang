@@ -15,6 +15,7 @@ use crate::env::Env;
 use crate::errors::{InterpError, InterpErrorKind};
 use corvid_ast::Span;
 use corvid_ir::IrExpr;
+use corvid_runtime::{PARALLEL_BRANCH_FINISHED, PARALLEL_BRANCH_STARTED, PARALLEL_OUTCOMES, PARALLEL_SCHEDULED};
 use std::sync::Arc;
 
 /// One arm: its name in the trace, what it evaluates, and the locals it
@@ -25,7 +26,54 @@ pub(super) struct Arm<'e> {
     pub env: Env,
 }
 
+/// The source form the arms come from, as the trace and lineage name it.
+pub(super) enum ArmGroup<'a> {
+    /// A `parallel:` block: one arm per named call.
+    Block,
+    /// A fan-out, `parallel for <var> in ...`: one arm per item.
+    FanOut { var: &'a str },
+}
+
+impl ArmGroup<'_> {
+    fn form(&self) -> &'static str {
+        match self {
+            ArmGroup::Block => "block",
+            ArmGroup::FanOut { .. } => "fan_out",
+        }
+    }
+
+    /// The group's name in lineage: what the source says.
+    fn label(&self) -> String {
+        match self {
+            ArmGroup::Block => "parallel".to_string(),
+            ArmGroup::FanOut { var } => format!("parallel for {var}"),
+        }
+    }
+}
+
+
+fn outcome_tag(outcome: &Result<ExprFlow, InterpError>) -> &'static str {
+    match outcome {
+        Ok(_) => "completed",
+        Err(e) if matches!(e.kind, InterpErrorKind::ParallelArmCancelled) => "cancelled",
+        Err(_) => "errored",
+    }
+}
+
 impl<'ir> Interpreter<'ir> {
+    /// Records the end of arm `index`: how it ended and what it cost.
+    fn record_branch_finished(&self, index: usize, name: &str, outcome: &Result<ExprFlow, InterpError>) {
+        self.runtime.emit_host_event(
+            PARALLEL_BRANCH_FINISHED,
+            serde_json::json!({
+                "index": index,
+                "name": name,
+                "outcome": outcome_tag(outcome),
+                "cost": self.cost_used,
+            }),
+        );
+    }
+
     /// Runs `arms`, at most `limit` at a time (`None`: all at once), and
     /// returns each one's outcome, in arm order. After a real failure no
     /// further arm starts; one that never started is cancelled.
@@ -33,6 +81,7 @@ impl<'ir> Interpreter<'ir> {
     /// choosing the block's result from the outcomes is the caller's.
     pub(super) async fn run_arms<'e>(
         &mut self,
+        group: ArmGroup<'_>,
         arms: Vec<Arm<'e>>,
         limit: Option<usize>,
         span: Span,
@@ -49,8 +98,11 @@ impl<'ir> Interpreter<'ir> {
         let arm_calls: Vec<&corvid_ir::IrExpr> = arms.iter().map(|a| a.expr).collect();
         let (combined, per_arm) = crate::parallel_profile::block_effect_profile(self.ir, &arm_calls);
         self.runtime.emit_host_event(
-            "parallel.scheduled",
+            PARALLEL_SCHEDULED,
             serde_json::json!({
+                "form": group.form(),
+                "label": group.label(),
+                "limit": limit,
                 "arm_count": arms.len(),
                 "combined_cost": combined.cost,
                 "combined_reversible": combined.reversible,
@@ -118,7 +170,9 @@ impl<'ir> Interpreter<'ir> {
                 if let Some(rec) = &recorded {
                     sub.replay_cancel_after = rec.cancelled_arm_dispatch_count(i, &arm.name);
                 }
+                sub.runtime.emit_host_event(PARALLEL_BRANCH_STARTED, serde_json::json!({ "index": i, "name": arm.name }));
                 let outcome = sub.eval_expr(arm.expr).await;
+                sub.record_branch_finished(i, &arm.name, &outcome);
                 results.push((outcome, sub.cost_used));
             }
             results
@@ -139,6 +193,7 @@ impl<'ir> Interpreter<'ir> {
                 let arm_crossed = crossed_flags[i].clone();
                 let arm_count = count_flags[i].clone();
                 let expr = arm.expr;
+                let name = arm.name.as_str();
                 waiting.push_back(async move {
                     let mut sub = Interpreter::new(ir, arm_rt);
                     sub.env = env;
@@ -147,7 +202,9 @@ impl<'ir> Interpreter<'ir> {
                     sub.irreversible_crossed = Some(arm_crossed);
                     sub.parallel_cancel = Some(arm_cancel);
                     sub.dispatch_count = Some(arm_count);
+                    sub.runtime.emit_host_event(PARALLEL_BRANCH_STARTED, serde_json::json!({ "index": i, "name": name }));
                     let outcome = sub.eval_expr(expr).await;
+                    sub.record_branch_finished(i, name, &outcome);
                     (i, outcome, sub.cost_used)
                 });
             }
@@ -202,22 +259,19 @@ impl<'ir> Interpreter<'ir> {
         //    52d-3 replay reproduces). A HostEvent, which replay
         //    classifies as metadata and skips.
         self.runtime.emit_host_event(
-            "parallel.outcomes",
+            PARALLEL_OUTCOMES,
             serde_json::json!({
                 "guarantee": crate::parallel_profile::GUARANTEE_ID_PARALLEL_CANCELLATION_REVERSIBILITY,
                 "arms": arms
                     .iter()
                     .zip(results.iter())
                     .zip(crossed_flags.iter().zip(count_flags.iter()))
-                    .map(|((arm, (outcome, _)), (crossed, count))| {
-                        let tag = match outcome {
-                            Ok(_) => "completed",
-                            Err(e) if matches!(e.kind, InterpErrorKind::ParallelArmCancelled) => "cancelled",
-                            Err(_) => "errored",
-                        };
+                    .map(|((arm, (outcome, cost)), (crossed, count))| {
                         serde_json::json!({
                             "name": arm.name,
-                            "outcome": tag,
+                            "outcome": outcome_tag(outcome),
+                            // What the arm actually spent, charged above.
+                            "cost": cost,
                             "crossed_irreversible": crossed.load(std::sync::atomic::Ordering::SeqCst),
                             // The tool-dispatch count at which this
                             // arm terminated — the boundary replay

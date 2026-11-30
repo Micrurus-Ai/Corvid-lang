@@ -164,10 +164,10 @@ fn compute_parallel_outcomes(events: &[TraceEvent]) -> Vec<RecordedParallelOutco
         let TraceEvent::HostEvent { name, payload, .. } = ev else {
             continue;
         };
-        if name == "parallel.scheduled" {
+        if name == crate::parallel_events::PARALLEL_SCHEDULED {
             open.push(by_entry.len());
             by_entry.push(RecordedParallelOutcomes::default());
-        } else if name == "parallel.outcomes" {
+        } else if name == crate::parallel_events::PARALLEL_OUTCOMES {
             if let Some(idx) = open.pop() {
                 by_entry[idx] = parse_parallel_outcomes(payload);
             }
