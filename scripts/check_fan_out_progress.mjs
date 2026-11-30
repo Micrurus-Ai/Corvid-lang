@@ -20,11 +20,12 @@ const response = {url: location.href, headers: new Headers({Location: "/runs/r1"
 const status = {};
 const output = {replaceChildren() { this.text = ""; }, append(text) { this.text += text; }};
 let reads = 0;
+let reply;
 globalThis.fetch = async (url, options) => {
     assert.equal(url.pathname, "/runs/r1");
     assert.equal(options.method ?? "GET", "GET");
     reads++;
-    return Response.json({result: [1, 2]});
+    return reply;
 };
 const group = {id: "g1", label: "parallel for doc", parent: null, total: 40,
     completed: 9, running: 6, errored: 1, cancelled: 2, closed: false};
@@ -35,7 +36,12 @@ function snapshot(id, state, groups) {
     source.dispatchEvent(new MessageEvent("progress", {origin: location.origin, lastEventId: id,
         data: JSON.stringify({run: "r1", groups, state})}));
 }
-for (const state of ["failed", "cancelled", "succeeded"]) {
+for (const [state, code, body] of [
+    ["failed", 500, {detail: "Model unavailable"}],
+    ["failed", 200, {err: "Review required"}],
+    ["succeeded", 200, [1, 2]],
+]) {
+    reply = Response.json({run: "r1", state, groups: [], result: {status: code, body}});
     const done = showRunProgress(response, receipt, status, output);
     snapshot("9007199254740992", "running", [group, empty]);
     assert.match(status.textContent, /12 of 40 finished.*22 pending/);
@@ -47,17 +53,25 @@ for (const state of ["failed", "cancelled", "succeeded"]) {
     source.onerror();
     assert.match(status.textContent, /Reconnecting/);
     snapshot("9007199254740993", state, []);
-    assert.equal(await done, "Action " + state + ".");
-    assert.equal(output.text, '{"result":[1,2]}');
+    assert.equal(await done, "Action " + state + " (HTTP " + code + ").");
+    assert.equal(output.text, JSON.stringify(body));
     assert.equal(source.readyState, EventSource.CLOSED);
 }
 const invalid = showRunProgress(response, receipt, status, output);
 snapshot("1", "running", [{...group, total: 1}]);
 assert.equal(await invalid, "Invalid action progress.");
-const revoked = showRunProgress(response, receipt, status, output);
-source.close();
-source.onerror();
-assert.equal(await revoked, "Progress is unavailable.");
+const cancelled = showRunProgress(response, receipt, status, output);
+snapshot("1", "cancelled", []);
+assert.equal(await cancelled, "Invalid action progress.");
+for (const [code, message] of [[401, "Sign in to read this run."], [403, "Permission denied. Check your access."],
+    [404, "Run unavailable or expired."]]) {
+    reply = new Response(null, {status: code});
+    const ended = showRunProgress(response, receipt, status, output);
+    source.close();
+    source.onerror();
+    assert.equal(await ended, message);
+    assert.equal(output.text, "");
+}
 await assert.rejects(showRunProgress(response, {...receipt, progress: "//elsewhere.example/"}, status, output));
-assert.equal(reads, 3);
+assert.equal(reads, 6);
 console.log("Passed snapshot replacement, count, reconnect-state and terminal receipt fixtures.");

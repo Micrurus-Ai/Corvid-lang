@@ -2,7 +2,7 @@
 
 ### Live fan-out progress in enhanced action forms (frontend increment)
 
-The form tracks a numbered snapshot per invocation. Browser reconnects use the progress GET, and a terminal snapshot closes the subscription before the status read. The Node fixtures cover replacement, nested and empty groups, interrupted reads and all three terminal states. The authorized action probe reproduced the backend dependency: the server returned the final list synchronously. The frontend work order tracks capability advertisement, live counts, durable recovery and native execution.
+FP-1 through FP-3 now supply the signed-in action capability and both authorized reads. Enhanced forms ask for the contract preference when the author marks the form region for progress. The earlier reader displayed the whole status envelope and treated branch cancellation as a possible run outcome. The reader now uses the action's result status and body, accepts the two served terminal run states and handles denied and missing reads. The browser check uses a held and a quick model branch, as in `serve_action_runs`. Edge verification is pending.
 
 ### Live fan-out progress, FP-1 to FP-3: a caller sees "1 of 2" while work runs
 

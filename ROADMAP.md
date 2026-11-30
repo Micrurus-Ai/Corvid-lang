@@ -2,6 +2,8 @@
 
 Frontend stream views reuse the existing route stream events and public JSON item encoding. The [frontend work order](docs/frontend-roadmap.md#active-frontend-work-order) tracks browser verification and wider renderer support.
 
+The [live fan-out form](docs/proposals/live-fan-out-progress.md#opt-in-from-a-browser-form) uses the action contract's progress preference so authors can choose which forms display intermediate counts. Its remaining frontend gate is the Edge check in the frontend work order.
+
 ## Releases
 
 The one release plan for every session: each version's theme, the backend and AI tasks and the frontend tasks it needs, and its status. Decided by the owner 2026-11-28.

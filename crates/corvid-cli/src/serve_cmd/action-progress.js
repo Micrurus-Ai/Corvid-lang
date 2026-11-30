@@ -53,12 +53,12 @@ export async function showRunProgress(response, receipt, status, output) {
         window.addEventListener("pagehide", leave);
         source.onerror = () => {
             if (source.readyState === EventSource.CLOSED) {
-                status.textContent = "Progress is unavailable.";
-                stop(null);
+                stop("closed");
             } else {
                 status.textContent = ("Reconnecting to action progress. " + lastSnapshot).trimEnd();
             }
         };
+        source.onopen = () => { status.textContent = lastSnapshot || "Waiting for progress."; };
         source.addEventListener("progress", event => {
             try {
                 if (event.origin !== location.origin || !/^\d+$/.test(event.lastEventId)) throw new Error();
@@ -66,7 +66,7 @@ export async function showRunProgress(response, receipt, status, output) {
                 if (id <= cursor) return;
                 const snapshot = JSON.parse(event.data);
                 if (snapshot.run !== receipt.run || !Array.isArray(snapshot.groups) ||
-                    !["running", "succeeded", "failed", "cancelled"].includes(snapshot.state)) throw new Error();
+                    !["running", "succeeded", "failed"].includes(snapshot.state)) throw new Error();
                 const groups = describeGroups(snapshot.groups);
                 cursor = id;
                 lastSnapshot = ["Action " + snapshot.state + ".", ...groups].join(" ");
@@ -82,11 +82,24 @@ export async function showRunProgress(response, receipt, status, output) {
         try {
             const reply = await fetch(result, {mode: "same-origin", redirect: "error", cache: "no-store",
                 headers: {Accept: "application/json"}});
+            if ([401, 403, 404].includes(reply.status)) {
+                status.textContent = reply.status === 401 ? "Sign in to read this run." :
+                    reply.status === 403 ? "Permission denied. Check your access." : "Run unavailable or expired.";
+                return status.textContent;
+            }
             if (!reply.ok) throw new Error();
             const value = await reply.json();
-            (output ?? status).append(document.createTextNode(JSON.stringify(value)));
+            if (value.run !== receipt.run || !["succeeded", "failed"].includes(value.state) ||
+                (state !== "closed" && value.state !== state) || !Number.isInteger(value.result?.status) ||
+                value.result.status < 100 || value.result.status > 599 || !Object.hasOwn(value.result, "body")) {
+                throw new Error();
+            }
+            status.textContent = ["Action " + value.state + " (HTTP " + value.result.status + ").",
+                ...describeGroups(value.groups)].join(" ");
+            const body = JSON.stringify(value.result.body);
+            (output ?? status).append(document.createTextNode(output ? body : " " + body));
         } catch {
-            status.textContent = "Action " + state + ". The status response is unavailable.";
+            status.textContent = "The action status is unavailable.";
         }
     }
     return status.textContent;

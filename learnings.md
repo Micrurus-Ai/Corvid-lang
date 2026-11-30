@@ -1,6 +1,6 @@
 # Corvid — learnings
 
-When an action fans out, a finished item can have succeeded, errored or been cancelled. Count each group separately, including nested groups. The enhanced browser form can follow a numbered progress receipt until the run ends. Live counts in a served app still depend on the backend issuing that receipt before dispatch. [Live fan-out progress](docs/proposals/live-fan-out-progress.md)
+Wrap the action button and its status and result elements in a region with `data-corvid-form-region data-corvid-form-progress` to follow a signed-in action. Each group reports its own running, completed, errored and cancelled branches. A reconnect reads the same run. After success or failure, the form shows the action's HTTP status and JSON body. [Runnable form](scripts/fan_out_progress.cor) and [Action form reference](docs/reference/cli.md)
 
 Follow an action's fan-out while it runs. Send `Prefer: respond-async` on the action's POST to get `202` with `{"kind":"action_run","run":…,"progress":…}`, then read `GET /runs/<run>/progress` as Server-Sent Events, which carry each group's label and its running, completed, errored and cancelled counts. `GET /runs/<run>` gives the state and, at the end, the result. Only the person who started a run can read it, checked afresh on every read.
 A `live` view can now watch a table with an embedding column: the browser receives each row without its vector. A live `nearest` ranking is not available yet.

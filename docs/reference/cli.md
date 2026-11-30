@@ -12,7 +12,7 @@ overview.
 
 ## Live client transport
 
-The enhanced action form recognizes the proposed JSON `action_run` receipt on HTTP 202. It subscribes to the receipt's same-origin progress URL, shows each group's finished, succeeded, errored, cancelled, running and pending counts, and reads the status URL after a terminal event. Reconnecting reads the same run. The server-side capability and endpoints are pending. [Live fan-out progress protocol](../proposals/live-fan-out-progress.md)
+Add `data-corvid-form-progress` to a `data-corvid-form-region` containing a generated action form, a `role="status" data-corvid-form-status` element and a `data-corvid-form-result` element. When the contract advertises progress, the browser sends its preference on the POST and follows the admitted run's same-origin event stream. Each group shows finished, succeeded, errored, cancelled, running and pending counts. Reconnect uses GET. A terminal snapshot triggers a status GET and the form renders `result.status` and `result.body`. A refused read asks the person to sign in or check access. A missing run is reported as unavailable or expired. Forms without the opt-in or capability keep their existing flow. [Runnable form](../../scripts/fan_out_progress.cor) and [Served protocol](../proposals/live-fan-out-progress.md#backend-as-built-2026-11-30)
 
 `corvid contract app` publishes each live declaration's `server`, `name`,
 `path`, ordered `path_params`, `row_type`, ordered `key_fields` and policy.

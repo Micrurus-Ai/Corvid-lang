@@ -90,11 +90,12 @@ async function submit(form, button, destination, region, status, output, agentIn
         if (disable) button.disabled = true;
         status.textContent = "Submitting action...";
         const action = form.dataset.corvidAction;
-        const call = liveFormActions.has(action) && !agentInvoked && form.hasAttribute("data-corvid-receipt-field")
+        const prefer = !agentInvoked && region.hasAttribute("data-corvid-form-progress") && progressPreferences.get(action);
+        const call = !prefer && liveFormActions.has(action) && !agentInvoked && form.hasAttribute("data-corvid-receipt-field")
             ? callOnLivePage(location.origin, action, { form: body.toString() }) : undefined;
         const response = await (call ?? fetch(destination, {
             method: "POST", mode: "same-origin", redirect: "error", body,
-            headers: withCsrf("POST", {})
+            headers: withCsrf("POST", prefer ? {Prefer: prefer, Accept: "application/json"} : {})
         }));
         if (response.corvidFormError !== undefined) {
             status.textContent = response.corvidFormError;
