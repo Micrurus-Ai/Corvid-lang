@@ -200,6 +200,50 @@ jobs:
       - name: trace replay compatibility (EnsembleVote + adversarial pipeline events)
         run: cargo test -p corvid-repl replay_accepts_routing_trace_events --test replay
 
+  postgres-tables:
+    # The table tests against a real PostgreSQL, with pgvector for embedding
+    # columns (embeddings E3). Every table test runs on SQLite everywhere;
+    # without CORVID_TEST_POSTGRES_URL they skip their Postgres half, so
+    # this job is what proves the Postgres engine, including that
+    # `tls: required` refuses a server offering no TLS.
+    name: Tables on PostgreSQL (with pgvector)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.0-pg17
+        env:
+          POSTGRES_USER: corvid
+          POSTGRES_PASSWORD: corvid
+          POSTGRES_DB: corvid_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U corvid"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CORVID_TEST_POSTGRES_URL: postgres://corvid:corvid@localhost:5432/corvid_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: The database accepts pgvector
+        # Fails the job, rather than letting the tests skip, if the
+        # database or the extension is missing.
+        run: psql "$CORVID_TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector" -c "SELECT '[1,2]'::vector"
+
+      - name: cargo test -p corvid-driver (table tests on PostgreSQL)
+        run: cargo test --locked -p corvid-driver --test tables_aggregates --test tables_atomic --test tables_binary_columns --test tables_e2e --test tables_exact_columns --test tables_list_filters --test tables_multi_column_keys --test tables_query --test tables_sealed_columns --test tables_shared_commits --test tables_timing --test tables_unique_columns --test tables_nearest --test tables_embedding_columns --test text_chunks
+
+      - name: cargo test -p corvid-cli --test tables_migrate (migrations on PostgreSQL)
+        run: cargo test --locked -p corvid-cli --test tables_migrate
+
+      - name: cargo test -p corvid-runtime --lib tables (the connection pool on PostgreSQL)
+        run: cargo test --locked -p corvid-runtime --lib tables
+
   llama-cpp:
     # llama.cpp as an opt-in GGUF backend (Native model inference N5c). It
     # compiles llama.cpp with CMake, which the runner has.

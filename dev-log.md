@@ -1,5 +1,11 @@
 # Corvid dev log
 
+### CI runs the table tests on PostgreSQL with pgvector
+
+The owner chose to add a PostgreSQL database to CI, and pgvector on this Mac, for E3. Until now no CI job set `CORVID_TEST_POSTGRES_URL`, so every table test ran its SQLite half and skipped Postgres. That is how `tls: required` went unenforced unnoticed. The new `postgres-tables` job runs a `pgvector/pgvector:0.8.0-pg17` service. It first checks that the database accepts the `vector` extension, failing rather than letting the tests skip. Then it runs every table test, `corvid migrate`'s and the connection pool's against it.
+
+Locally: pgvector 0.8.7, built from source for the Homebrew PostgreSQL 14, since Homebrew's pgvector is built for 18 and 19 only. PostgreSQL 14 runs as a Homebrew service, with a `corvid_test` database.
+
 ### `tls: required` now refuses a server that offers no TLS (security fix)
 
 Found while setting up a local PostgreSQL for E3. A `database` declared `tls: required` connected to a server with TLS turned off and ran every query in plain text. The Postgres driver's default `sslmode` is `prefer`: given a TLS connector, it still falls back to an unencrypted connection when the server declines TLS. So `tls: required` verified a certificate when the server offered one, but did not insist on encryption. A server misconfigured, or a network attacker answering "no TLS", got the queries and the password in the clear. The existing test only ran against a server with a self-signed certificate, so it never saw the gap.
