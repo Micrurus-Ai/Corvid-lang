@@ -413,7 +413,7 @@ The frontend target is a developer-written Corvid view over any public item type
 [Proposal](model-prices.md), 2026-11-30, backend and AI session. No new grammar productions: two new names in the existing `model_field` form, with its `$ NUMBER` value.
 
 What the frontend would see:
-- A model declaration may carry `input_cost_per_million: $0.15` and `output_cost_per_million: $0.60`, both or neither. A parser that already reads model fields needs no change.
+- A model declaration may carry `input_cost_per_million: $0.15` and `output_cost_per_million: $0.60`, both or neither. A parser that already reads model fields needs no change. These replace the per-token `cost_per_token_in` and `cost_per_token_out`, which the declaration documented but never used. The checker refuses the old names, naming the new fields, so any editor hint or snippet that offers them should change.
 - The application contract lists each model's prices (slice MP-4), so a page can show an action's estimated cost before a person runs it, from the action's worst case.
 - A `@budget` agent that calls a declared hosted model with no prices no longer compiles, so the editor shows that error.
 
