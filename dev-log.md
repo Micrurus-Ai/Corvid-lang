@@ -4,6 +4,8 @@
 
 FP-1 through FP-3 now supply the signed-in action capability and both authorized reads. Enhanced forms ask for the contract preference when the author marks the form region for progress. The earlier reader displayed the whole status envelope and treated branch cancellation as a possible run outcome. The reader now uses the action's result status and body, accepts the two served terminal run states and handles denied and missing reads. The browser check uses a held and a quick model branch, as in `serve_action_runs`. Edge verification is pending.
 
+The first hosted Edge check reached the midway count, then timed out waiting for Playwright to report a request with `Last-Event-ID`. The revised check closes the first HTTP stream after forwarding that event and checks the next GET at the loopback origin. It compares the run path and event ID before releasing the held branch. A hosted pass on this revision is still pending.
+
 ### Hosted transcription, the same transcript as a local model (B1)
 
 A declared model with `transcribes: true` has `transcribe(audio)`, which sends the recording to its provider (OpenAI) and returns the same `Stream<Segment>` a local Whisper folder streams. Switching between local and hosted changes the declaration, not the program. Frontend agreed the design in review item 14.

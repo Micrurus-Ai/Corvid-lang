@@ -6,23 +6,51 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from queue import Queue
 import secrets
 import shutil
 import sqlite3
 from threading import Event, Thread
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
 from check_fan_out_receipt import temporary_project
 from serve_test_session import seed_session, set_role
+from verify_browser_cache import origin
 from verify_reading_list import serve
 
 
 def verify(cli, channel):
     release = Event()
     calls = []
+    progress_reads = Queue()
+    interrupted_cursor = None
+
+    def forward_progress(handler, stream):
+        # End the first HTTP response after its real midway event. Read the
+        # reconnect cursor at the origin, where Edge sends it on the next GET.
+        nonlocal interrupted_cursor
+        progress_reads.put((handler.command, handler.path, handler.headers.get("Last-Event-ID")))
+        handler.send_response(stream.status)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        frame = []
+        for line in stream:
+            handler.wfile.write(line)
+            if interrupted_cursor is not None:
+                continue
+            frame.append(line)
+            if line.strip():
+                continue
+            data = next((json.loads(s[5:]) for s in frame if s.startswith(b"data:")), None)
+            if data and any(g["completed"] == 1 and g["running"] == 1 for g in data["groups"]):
+                interrupted_cursor = next(s[3:].strip().decode() for s in frame if s.startswith(b"id:"))
+                return
+            frame.clear()
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -55,7 +83,10 @@ def verify(cli, channel):
                    CORVID_MODEL=f"openai-compat:http://127.0.0.1:{model.server_port}/v1:local-model")
         env.pop("CORVID_TEST_MOCK_LLM", None)
         service = stack.enter_context(ExitStack())
-        url = service.enter_context(serve(cli, root, env))
+        upstream = service.enter_context(serve(cli, root, env))
+        proxy = stack.enter_context(origin(forward_progress))
+        proxy.upstream = urlsplit(upstream).netloc
+        url = f"http://127.0.0.1:{proxy.server_port}"
         with urlopen(url + "/.well-known/corvid", timeout=10) as response:
             actions = {action["name"]: action for action in json.load(response)["actions"]}
         capability = actions["summarize"]["progress"]
@@ -76,42 +107,28 @@ def verify(cli, channel):
         output = page.locator("[data-corvid-form-result]")
         summarize = page.get_by_role("button", name="Summarize", exact=True)
 
-        # End only the first HTTP stream after forwarding its real midway snapshot.
-        # Edge owns the EventSource and must reconnect with the same run and cursor.
-        def interrupt(route):
-            request = Request(route.request.url, headers={"Cookie": headers["Cookie"], "Accept": "text/event-stream"})
-            with urlopen(request, timeout=15) as stream:
-                frame = []
-                for line in stream:
-                    frame.append(line)
-                    if line.strip():
-                        continue
-                    data = next((json.loads(s[5:]) for s in frame if s.startswith(b"data:")), None)
-                    if data and any(g["completed"] == 1 and g["running"] == 1 for g in data["groups"]):
-                        route.fulfill(content_type="text/event-stream", body=b"".join(frame))
-                        return
-                    frame.clear()
-            raise AssertionError("Stream ended before the held sibling was observed")
-
-        page.route("**/runs/*/progress", interrupt, times=1)
-        with page.expect_request(lambda r: r.url.endswith("/progress") and "last-event-id" in r.headers) as reconnect:
-            with page.expect_response("**/actions/summarize") as admission:
-                summarize.click()
-            expect(status).to_contain_text("1 of 2 finished, 1 succeeded, 0 errored, 0 cancelled, 1 running")
-            expect(summarize).to_be_disabled()
+        with page.expect_response("**/actions/summarize") as admission:
+            summarize.click()
+        expect(status).to_contain_text("1 of 2 finished, 1 succeeded, 0 errored, 0 cancelled, 1 running")
+        expect(summarize).to_be_disabled()
         receipt = admission.value.json()
         assert admission.value.status == 202 and receipt["kind"] == "action_run"
         assert admission.value.request.headers["prefer"] == capability["prefer"]
-        progress = url + receipt["progress"]
         location = url + admission.value.headers["location"]
         assert receipt["progress"] == capability["stream"].format(run=receipt["run"])
         assert admission.value.headers["location"] == capability["status"].format(run=receipt["run"])
-        assert reconnect.value.method == "GET" and reconnect.value.url == progress
+        assert progress_reads.get(timeout=10) == ("GET", receipt["progress"], None)
+        reconnect = progress_reads.get(timeout=10)
+        assert interrupted_cursor is not None
+        assert reconnect == ("GET", receipt["progress"], interrupted_cursor), reconnect
         with page.expect_response(location) as final:
             release.set()
-        result = final.value.json()["result"]
+        ended = final.value.json()
+        assert ended["state"] == "succeeded"
+        result = ended["result"]
         assert result == {"status": 200, "body": "ok ok"}
         expect(status).to_contain_text("Action succeeded (HTTP 200).")
+        expect(status).to_contain_text("2 of 2 finished, 2 succeeded, 0 errored, 0 cancelled, 0 running, 0 pending")
         expect(output).to_have_text('"ok ok"')
         assert len(posts) == 1 and len(calls) == 2
 
@@ -132,8 +149,10 @@ def verify(cli, channel):
         release.clear()
         summarize.click()
         expect(status).to_contain_text("1 of 2 finished")
-        with closing(sqlite3.connect(auth)) as db, db:
-            db.execute("UPDATE auth_sessions SET expires_ms=1 WHERE actor_id='ana'")
+        with page.expect_response(lambda r: "/runs/" in r.url and not r.url.endswith("/progress")) as denied:
+            with closing(sqlite3.connect(auth)) as db, db:
+                db.execute("UPDATE auth_sessions SET expires_ms=1 WHERE actor_id='ana'")
+        assert denied.value.status == 401
         expect(status).to_have_text("Sign in to read this run.", timeout=15000)
         expect(summarize).to_be_enabled()
         expect(output).to_be_empty()
@@ -142,13 +161,15 @@ def verify(cli, channel):
         # A restart discards transient runs. Follow the saved receipt through the
         # shipped reader and both real 404s, without waiting for retention expiry.
         service.close()
-        stack.enter_context(serve(cli, root, env, port=urlsplit(url).port))
+        stack.enter_context(serve(cli, root, env, port=urlsplit(upstream).port))
         message = page.evaluate("""async ([receipt, location]) => {
             const { showRunProgress } = await import('/target/wasm/action-progress.js');
             return showRunProgress({url: document.URL, headers: new Headers({Location: location})}, receipt,
                 document.querySelector('[data-corvid-form-status]'), document.querySelector('[data-corvid-form-result]'));
         }""", [receipt, location])
         assert message == "Run unavailable or expired." and len(posts) == 4
+        missing_paths = {path for path, code, _ in proxy.requests if code == 404}
+        assert {receipt["progress"], admission.value.headers["location"]} <= missing_paths
         print("Verified live counts, GET reconnect, both terminal results, synchronous form, session loss and missing run.")
 
 
