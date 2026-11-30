@@ -164,6 +164,7 @@ struct Lowerer<'a> {
     module_resolution: Option<&'a ModuleResolution>,
     current_module: Option<&'a ResolvedModule>,
     imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
+    stream_views: &'a HashMap<Span, String>,
     imported_calls: &'a HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7b): every value-expression
     /// span the typechecker flagged (`Checked.grounded_coercion_sites`)
@@ -240,6 +241,7 @@ impl<'a> Lowerer<'a> {
             module_resolution,
             current_module,
             imported_def_ids,
+            stream_views: &checked.stream_views,
             imported_calls: &checked.imported_calls,
             grounded_coercion_sites: &checked.grounded_coercion_sites,
             type_refs: &checked.type_refs,
@@ -2856,8 +2858,12 @@ impl<'a> Lowerer<'a> {
         };
         Some(IrExprKind::Call {
             kind,
-            callee_name: field.name.clone(),
-            args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+            callee_name: target.name.clone(),
+            args: if let Some(html) = self.stream_views.get(&callee.span()) {
+                vec![IrExpr { kind: IrExprKind::Literal(IrLiteral::String(html.clone())), ty: Type::String, span: field.span }]
+            } else {
+                args.iter().map(|arg| self.lower_expr(arg)).collect()
+            },
         })
     }
 

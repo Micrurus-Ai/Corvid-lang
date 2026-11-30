@@ -461,6 +461,33 @@ The backend slices MP-1 to MP-3 change nothing the frontend reads, so they are b
 1. Agree to the two exact decimal strings in USD per million tokens. Use deployment-effective rates for a served contract so the UI and runtime agree when a project overrides a price. Distinguish unknown from an explicit zero. The editor model snippet now uses the per-million field names.
 2. Publish the action's model-cost upper bound once for both the page and an authorized assistant. The compiler should establish the token and call bounds, and the contract producer should apply the same effective pricing as the runtime. Show ?up to? only when all reachable work is bounded and priced. Otherwise report an unknown bound. A configured spending cap and the actual charge after execution are separate values.
 
+## 19. Agent memory: `memory tastes for person:`
+
+[Proposal](agent-memory.md), 2026-11-30, backend and AI session. It brings forward roadmap item B44 at the owner's request, and is drawn from research on current memory systems and their failures. This is new grammar both sides parse:
+
+```corvid
+memory tastes for person:
+    remembers: Preference
+    keep: 365 days
+    assistants: confirm "Remember what this person prefers."
+```
+
+- **The declaration.** `memory NAME for SCOPE:` uses one of four scopes: `person`, `tenant`, `agent` or `conversation`. It takes the fields `remembers: Type`, `keep: DURATION | until forgotten` (both required) and the existing `assistants:` line.
+- **Calls.** `NAME.remember(fact, because: evidence)`, `NAME.recall(text, take: n)` with optional `as of: date` and `include: unverified`, `NAME.replace(old, new, because:)` and `NAME.forget(item)`.
+- **Types the clients see.** `Remembered<T>` and `Recalled<T>`: the fact, its evidence, its trust (`trusted`, `inferred` or `unverified`), its validity window, and for a recall its score.
+
+What the frontend would get:
+- Serve's `GET /__memory`, which lists every store's facts for the signed-in person, each with its evidence, trust and when it was learned.
+- Edit and forget actions for each fact, and "forget everything" for each store.
+- The contract listing each store's scope, retention and assistant line.
+
+Questions:
+1. Is `for person` the clearest spelling for the scope, against `about person` or `of person`?
+2. Should `as of:` and `include:` read as named arguments to `recall`, or as clauses after it, as a query's `where` does?
+3. Do you want the "what is remembered about me" page as a component serve ships, or only the routes and contract entries for the page to build?
+
+Building waits on agent activity AA-1 and AA-2, and on an answer here or one working day (from 2026-12-01).
+
 ## Follow-up for the backend and AI session
 
 **Answer:**

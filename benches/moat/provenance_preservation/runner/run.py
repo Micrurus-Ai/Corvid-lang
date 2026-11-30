@@ -9,10 +9,12 @@ Classification heuristics (deliberately conservative — false
 positives would give Corvid an unfair advantage):
 
   Corvid (.cor):
-    The final agent's return type contains the literal substring
-    `Grounded<` AND the file does not redeclare `Grounded` as a
-    user type. The `Grounded<T>` shape carries provenance by
-    construction.
+    The program must compile: the runner runs `corvid check` on it
+    (`--corvid` names the binary), and a program Corvid refuses is
+    `lost`, with its first error as the note. Then the final agent's
+    return type must contain `Grounded<`. The `Grounded<T>` shape
+    carries provenance by construction, and the checker refuses a
+    grounded return that no source proves.
 
   Python (.py):
     The final function's return type annotation is parsed. It is
@@ -35,13 +37,15 @@ provenance after instrumentation.
 Usage:
     python3 benches/moat/provenance_preservation/runner/run.py \\
         --chains-dir benches/moat/provenance_preservation/chains \\
-        --out      benches/moat/provenance_preservation/RESULTS.md
+        --corvid     target/debug/corvid \\
+        --out        benches/moat/provenance_preservation/RESULTS.md
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,10 +79,19 @@ def discover_chains(chains_dir: Path) -> list[Path]:
     return sorted(p for p in chains_dir.iterdir() if p.is_dir())
 
 
-def classify_corvid(corvid_src: Path) -> tuple[str, str]:
+def classify_corvid(corvid_src: Path, corvid_bin: Path) -> tuple[str, str]:
     """Returns (verdict, note)."""
     if not corvid_src.exists():
         return "error", "missing corvid.cor"
+    checked = subprocess.run(
+        [str(corvid_bin), "check", str(corvid_src)],
+        capture_output=True,
+        text=True,
+    )
+    if checked.returncode != 0:
+        errors = [line for line in (checked.stdout + checked.stderr).splitlines() if line.startswith("[E")]
+        first = errors[0] if errors else "corvid check failed"
+        return "lost", f"does not compile: {first}"
     text = corvid_src.read_text(encoding="utf-8")
     # Look at the final agent's signature.
     agent_match = re.findall(
@@ -208,7 +221,7 @@ def classify_typescript(ts_src: Path) -> tuple[str, str]:
     return "lost", f"return type `{ret_ann}` lacks typed provenance field"
 
 
-def run_chain(chain_dir: Path) -> ChainResult:
+def run_chain(chain_dir: Path, corvid_bin: Path) -> ChainResult:
     chain_toml = chain_dir / "chain.toml"
     if not chain_toml.exists():
         raise SystemExit(f"missing chain.toml in {chain_dir}")
@@ -225,7 +238,7 @@ def run_chain(chain_dir: Path) -> ChainResult:
         },
     )
 
-    cor_v, cor_n = classify_corvid(chain_dir / "corvid.cor")
+    cor_v, cor_n = classify_corvid(chain_dir / "corvid.cor", corvid_bin)
     result.observed["corvid"] = cor_v
     if cor_n:
         result.notes.append(f"corvid: {cor_n}")
@@ -311,6 +324,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chains-dir", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--corvid", required=True, type=Path, help="the corvid binary that checks each chain")
     args = parser.parse_args()
 
     chains = discover_chains(args.chains_dir)
@@ -318,7 +332,7 @@ def main() -> int:
         print(f"no chains under {args.chains_dir}", file=sys.stderr)
         return 1
 
-    results = [run_chain(c) for c in chains]
+    results = [run_chain(c, args.corvid) for c in chains]
     args.out.write_text(render_results_md(results), encoding="utf-8")
 
     mismatches = [r for r in results if not r.matches_expected()]

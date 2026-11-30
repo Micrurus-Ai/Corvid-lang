@@ -39,7 +39,7 @@ mod shared_commits;
 pub(crate) mod timing;
 mod transaction;
 pub(crate) use shared_commits::new_instance_id;
-pub use shared_commits::LISTENER_NAME;
+pub use shared_commits::{listener_name, LISTENER_NAME};
 pub use conflict::WriteConflict;
 pub use live::{apply_live_changes, live_changes, LiveChange, LiveChangeKind, LiveMessage, LiveRow, TableCommit, WrittenRows};
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
@@ -48,7 +48,7 @@ pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed
 pub use exact_columns::{parse_zoned_time_column_text, register_sqlite_collations, zoned_time_column_text};
 pub use transaction::TableTransaction;
 pub use migration::{plan_table_change, StoredColumn, TableChange};
-pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
+pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, NearestOrder, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
 pub use nearest::{cosine_similarity, rank_nearest};
 pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableSchema};
 pub use postgres::{connection_config, VerifiedTls};

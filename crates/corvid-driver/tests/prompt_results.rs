@@ -19,7 +19,7 @@ fn prompt_returning(ty: &str) -> String {
 
 #[test]
 fn a_result_no_answer_can_be_read_into_is_refused() {
-    for ty in ["RegexMatch", "List<TextChunk>", "Option<Segment>", "Stream<TextChunk>", "List<Grounded<String>>"] {
+    for ty in ["RegexMatch", "List<TextChunk>", "Option<Segment>", "Stream<TextChunk>", "List<Grounded<RegexMatch>>"] {
         let found = errors(&prompt_returning(ty));
         assert!(
             found.iter().any(|e| e.starts_with("[E0255]") && e.contains("which a model's answer cannot be read into")),
@@ -30,7 +30,18 @@ fn a_result_no_answer_can_be_read_into_is_refused() {
 
 #[test]
 fn a_result_an_answer_can_be_read_into_is_allowed() {
-    for ty in ["String", "Int", "Note", "List<Note>", "Stream<Note>", "Partial<Note>", "Grounded<String>", "Option<Note>", "Result<Note, String>"] {
+    for ty in [
+        "String",
+        "Int",
+        "Note",
+        "List<Note>",
+        "Stream<Note>",
+        "Partial<Note>",
+        "Grounded<String>",
+        "Option<Note>",
+        "Result<Note, String>",
+        "List<Grounded<String>>",
+    ] {
         let found = errors(&prompt_returning(ty));
         assert!(!found.iter().any(|e| e.starts_with("[E0255]")), "{ty}: {found:#?}");
     }

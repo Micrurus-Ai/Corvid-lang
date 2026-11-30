@@ -19,6 +19,7 @@ mod dispatch;
 mod parallel;
 mod budgets;
 mod fan_out;
+mod live_progress;
 mod regex;
 mod decimal;
 mod time;

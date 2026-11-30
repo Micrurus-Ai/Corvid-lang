@@ -18,7 +18,10 @@ use rusqlite::Connection;
 /// never compares them some other way.
 pub fn register_sqlite_collations(connection: &Connection) -> rusqlite::Result<()> {
     connection.create_collation(DECIMAL_COLLATION, |a, b| by_value(a, b, |text| Decimal::parse(text).ok()))?;
-    connection.create_collation(DURATION_COLLATION, |a, b| by_value(a, b, |text| text.parse::<i128>().ok()))
+    connection.create_collation(DURATION_COLLATION, |a, b| by_value(a, b, |text| text.parse::<i128>().ok()))?;
+    // `nearest` ranks in SQLite too (embeddings E2c, bounded): every
+    // connection Corvid opens can score a stored vector.
+    super::nearest::register_sqlite_cosine(connection)
 }
 
 /// Compare two stored texts by the values they name. Corvid only stores

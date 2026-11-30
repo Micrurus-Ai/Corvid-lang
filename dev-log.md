@@ -4,6 +4,96 @@
 
 The form tracks a numbered snapshot per invocation. Browser reconnects use the progress GET, and a terminal snapshot closes the subscription before the status read. The Node fixtures cover replacement, nested and empty groups, interrupted reads and all three terminal states. The authorized action probe reproduced the backend dependency: the server returned the final list synchronously. The frontend work order tracks capability advertisement, live counts, durable recovery and native execution.
 
+### Live fan-out progress, FP-1 to FP-3: a caller sees "1 of 2" while work runs
+
+Frontend development's board was blocked on a live feed for its progress view. Now an action called with `Prefer: respond-async` answers `202` with a run receipt, `GET /runs/<run>` reads its state and result, and `GET /runs/<run>/progress` streams a snapshot each time a branch starts or ends.
+
+**One observer for both tiers:** every `parallel:` block and `parallel for` loop goes through `ArmGroup`'s schedule, branch start, branch end and join, on the interpreter and in native code. A watched run's runtime carries a `RunProgress`, which every branch's runtime is cloned from. So hooking those four points covers both tiers, and nested groups name their parent branch, with no change at the tiers' call sites.
+
+**Live, not at the join:** branch events used to go to per-branch trace buffers, flushed at the join, and nothing at all under `traces: none`. The progress is published outside the trace, through a `watch` channel: a subscriber gets the current snapshot as it subscribes, a slow one skips intermediate snapshots, and publishing never waits.
+
+**Reading never runs the action:** the run is admitted after every check the POST takes, then runs once on its own task. Reconnects and status reads only read it.
+
+**Authorization:** each read checks the action's own `requires` afresh, and must come from the person who started the run. A stream rechecks every second while idle, so a revoked role ends delivery.
+
+**Found while building:**
+- `execute` ran every action synchronously, with no way to hand back a receipt; it is now `run_admitted`, shared by both paths;
+- revoking a role ends the session it was granted under, so a read after revocation is `401`, not `403`.
+
+**Filed:** cancelling a whole run, which today ends `succeeded` or `failed`.
+
+**Proof:**
+- `cargo test -p corvid-cli --test serve_action_runs`, through a real `corvid serve` and a fake model server that holds one prompt:
+  - "1 of 2" before the held branch is released, then `succeeded`;
+  - a reconnect reads the final outcome at once;
+  - exactly two model calls;
+  - a failure's cancelled items counted once;
+  - another person refused;
+  - a revoked role ends an idle stream;
+  - a synchronous caller unchanged;
+- the interpreter: the same held-branch case, cancellation before start, zero items, an unwatched run;
+- native code: `run_group` reports a finished arm before the join.
+### Each commit listener is named for its schema
+
+Desktop reported an intermittent table test failure under a loaded workspace gate. Running the Postgres table tests ten ways at once did not reproduce it, but it found a real cross-test fault. The shared-commits test cut listeners by `application_name = 'corvid commit listener'`, which matched every Corvid listener on the server. A second run disconnected the first, and each counted the other's listeners, so eight of ten parallel runs failed. Each listener now names its schema, `corvid commit listener <schema>`, set as a parameter since a schema name may hold a quote. An operator reading `pg_stat_activity` can tell which application each listener serves and cut one without touching the rest; the test cuts only its own. Receiving was already scoped by schema, so applications never saw each other's commits.
+
+**Proof:** ten parallel runs of `tables_shared_commits` and `tables_e2e` now all pass. The reported `a_missing_table_names_the_migration_commands` did not fail in any of the stress runs; its assertion prints the engine and message, so a recurrence will say why.
+
+### A live view of a table with embeddings
+
+A `live` view of a table with an embedding column was refused, because a live row goes to the browser and a vector never does. The live feed encodes rows with the public JSON encoder every route uses, which already leaves embedding fields out, as the application contract describes the row. So the refusal only stopped a correct program, and it is removed. A live `nearest` stays refused by name: a live ranking that re-scores changed rows needs its own design with frontend review.
+
+**Proof:** `a_live_view_sends_rows_without_vectors_and_refuses_a_live_search`; that a sent row has no vector is checked by `rows_are_ranked_by_closeness_and_a_replay_ranks_them_alike` through the same encoder.
+
+### SQLite ranks `nearest` itself, so a search reads only the best rows
+
+On SQLite, `nearest` read every candidate row into the interpreter and ranked it there. Now `corvid_cosine`, a deterministic SQL function registered on every SQLite connection beside Corvid's collations, scores each stored vector. The query orders by it with the key, `take` as a `LIMIT`, and SQLite keeps only the best rows while it sorts. Both engines now read at most `take` rows.
+
+**Decided:**
+- **The model check moves into the ranking.** Reading every row used to check each vector's model. Now the query carries its model's identity in Corvid's stored form, and `corvid_cosine` refuses any stored vector whose identity differs, so a search is stopped by name even over rows it never returns.
+- **One formula.** The function calls `cosine_similarity`, the one the interpreter scores with, so SQLite orders rows exactly as the scores Corvid shows.
+- **`NearestOrder`** carries the column, the vector and the identity; PostgreSQL ignores the identity, its column holding the model.
+
+**Proof:**
+- `nearest_is_ranked_by_the_database_with_the_take_in_the_query` checks both engines' SQL and the identity-carrying parameter.
+- `a_search_with_another_model_is_refused_without_reading_a_row`, on both engines.
+- The ranking, tie, replay and chunk-table tests pass unchanged.
+
+### Typed stream rows
+
+The proposal verifier previously generated an ordinary function call, so it could pass without a page binding. The frontend checker now looks up the declared GET route at the binding and compiles the reachable row functions, including the view builders they use. The browser reads the existing route events and appends the rendered rows. The [acceptance command](docs/proposals/typed-stream-views.md#acceptance) covers a controlled producer, an incompatible renderer, and a server-only dependency. The public CLI checks passed for the renderer arguments, result type, missing route and server-only call. With the producer held open, the compiled row program rendered escaped text for both item types. The HTTP trial also observed empty completion, failure after a row and provider disconnect. Focus, usable DOM rows and unmount still need the Edge run.
+
+
+### Provenance through collections, and a provenance benchmark that compiles
+
+Fixing the provenance benchmark showed that nine of its ten Corvid programs did not compile, and the commonest retrieval program could not be written: summarise each retrieved document, then answer from all the summaries. Provenance was lost at three layers. The checker's analysis did not follow lists or loops, `cites` refused a list, and the interpreter merged sources only from top-level `Grounded` arguments. The fix is one rule: **a value is grounded if it holds a `Grounded` value anywhere, its sources the union** ([proposal](docs/proposals/provenance-through-collections.md)).
+
+- **P1, checker:**
+  - A list literal holding a grounded item is grounded.
+  - A `for` over grounded items gives a grounded variable.
+  - A local or parameter whose declared type holds `Grounded` is grounded by its type, since nothing but a grounded source makes a `Grounded` value.
+  - `cites p strictly` accepts any parameter that holds `Grounded`.
+- **P2, interpreter:**
+  - Provenance merges from every grounded value inside a prompt's arguments.
+  - A cited collection passes when the answer references at least one item.
+  - **An answer typed `Grounded` with no grounded input, as when retrieval found nothing, fails by name**, never a `Grounded` value with no sources.
+- **P3, grounded items:** a prompt can return `List<Grounded<String>>`. Its answer is read in its plain shape and each item grounded with the prompt's sources (`grounding::plain_shape`, `ground_at`). `E0255` no longer refuses it.
+- **Found and fixed:** a retrieval tool returning `List<Grounded<String>>` could not run. Its JSON answer was refused, and an empty one was grounded whole. The same helpers now ground each item.
+- **P4, the benchmark:**
+  - All ten chains compile, written in the current syntax.
+  - The runner runs `corvid check` on each (`--corvid`) and counts a program Corvid refuses as lost, with its error. CI builds the CLI for it.
+  - Four chains used plain tools that pass `Grounded` values through (dedupe, safety filter, sum, rerank). Such a tool cannot return a grounded value at run time, so those steps are now prompts.
+  - The results are still 10 of 10 preserved, now compiled.
+
+**Proof:**
+- `an_answer_from_a_list_of_grounded_notes_keeps_their_sources`
+- `an_answer_with_no_grounded_input_is_refused_by_name`
+- `a_prompt_returns_grounded_items_each_with_its_sources`
+- `grounded_items_with_no_grounded_input_are_refused_by_name`, all in the interpreter's dispatch tests
+- `prompt_results.rs`, where `List<Grounded<String>>` is now readable and `List<Grounded<RegexMatch>>` is not
+- the runner counting a broken program as lost
+- the book's new "Lists of grounded values" example, compiled by `book_snippets_compile`
+
 ### `searched approximately` (embeddings E3b-3, completing E3)
 
 `meaning: Embedding<text_small> searched approximately` is the shared grammar frontend approved in review item 13: `table_field` gains an optional `'searched' 'approximately'` before `renamed from`, and both words are contextual. On PostgreSQL `corvid migrate plan` builds `Table_near_meaning`, `USING hnsw (meaning vector_cosine_ops)`, the distance `nearest` ranks by, so PostgreSQL searches through it. Like Corvid's other managed indexes it is dropped when the words go, by its `Table_near_` prefix. With `E3b-1` and `E3b-2`, this completes E3.

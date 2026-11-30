@@ -38,3 +38,17 @@ The dev console's separate lineage view uses the canonical group and branch kind
 Backend owns the observer, receipt and authorized reads. Frontend owns the subscription and accessible progress view. Verify intermediate progress before join in the interpreter and native execution, out-of-order finishes, nested/repeated groups, zero inputs, cancellation before start, reconnect across missed updates, revocation while idle, and exactly one execution after reconnect. Check durable-job recovery after closing the page. Streaming partial results and exposing raw traces remain outside this proposal.
 
 The enhanced action form can recognize an admitted run by its JSON receipt. Use the browser's EventSource to reconnect to that receipt with its last event ID. The form keeps the submit button pending until tracking ends and displays the authorized status response after the terminal snapshot. Enable the POST preference when the application contract supplies its per-action capability. Inferring support from the action's name or result type would change the submission path for unrelated actions.
+
+## Backend, as built (2026-11-30)
+
+FP-1 to FP-3 are on `main`. FP-4 (durable jobs) and FP-5 (native fan-out) remain.
+
+- **Contract:** every action that requires a sign-in carries `"progress": {"prefer": "respond-async", "status": "/runs/{run}", "stream": "/runs/{run}/progress"}`. An action that runs without a sign-in has no one to bind a run to, so `Prefer: respond-async` on one answers `400` `respond_async_needs_sign_in`.
+- **Receipt:** `POST /actions/<name>` with `Prefer: respond-async` runs every check as before, then answers `202` with `{"kind":"action_run","run":"r…","progress":"/runs/r…/progress"}`, `Location: /runs/r…` and `Cache-Control: private, no-store`. A run ID is a random URL-safe token after `r`.
+- **Status:** `GET /runs/<run>` answers `{"run","state","groups":[…],"action"}`, and once the run has ended also `"result": {"status": <the reply's HTTP status>, "body": <the reply's JSON>}`.
+- **Stream:** `GET /runs/<run>/progress` sends `event: progress` with a decimal `id:` and the snapshot as `data:`. The current snapshot comes first. The last one carries `succeeded` or `failed`, and the stream then closes.
+- **Authorization:** each read checks the action's own `requires` afresh, through the session or an assistant grant that covers the action, and must come from the person and tenant who started the run. Anyone else gets `404`. A stream rechecks before each event and every second while idle. When access is lost it ends without a final snapshot, and the reads then answer `401` (a revoked role ends its session) or `403`.
+- **Retention:** a run lives in memory, so a restart loses it. A finished run stays readable for 15 minutes.
+- **Not yet:**
+  - A whole run cannot be cancelled, so it ends `succeeded` or `failed`. A branch a sibling's failure cancelled is counted in `cancelled`.
+  - `corvid serve` runs actions on the interpreter. Native code reports through the same group lifecycle, proven by a runtime test, but serve does not yet run native code.

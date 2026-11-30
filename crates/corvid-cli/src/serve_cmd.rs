@@ -67,6 +67,7 @@ use libloading::{Library, Symbol};
 
 use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
+mod action_runs;
 mod actions;
 mod assistant_endpoint;
 mod browser_asset;
@@ -142,6 +143,9 @@ struct ServeState {
     /// handlers on the queued path; drained on either `/approve`
     /// (re-executed) or `/deny` (discarded).
     pending_invocations: Arc<Mutex<HashMap<String, PendingInvocation>>>,
+    /// Action runs a caller follows with `Prefer: respond-async` (live
+    /// fan-out progress FP-2), by run ID.
+    action_runs: action_runs::Runs,
     /// Assistant calls waiting for their person's confirmation (B10-3b).
     confirmations: assistant_endpoint::Confirmations,
     /// Tool handlers registered at startup — typically populated by
@@ -526,6 +530,7 @@ pub(crate) fn cmd_serve(
         runtime,
         approval_queue,
         pending_invocations: Arc::new(Mutex::new(HashMap::new())),
+        action_runs: Arc::default(),
         confirmations: Arc::new(Mutex::new(HashMap::new())),
         host_tools,
         contract_json,
@@ -565,11 +570,15 @@ pub(crate) fn cmd_serve(
         // The live backend advertises its own machine-readable surface
         // (slice 51r): the Application Contract at the well-known path
         // and a standard OpenAPI 3.1 document.
+        // A run an action caller follows (live fan-out progress FP-2, FP-3):
+        // its status, and its progress as Server-Sent Events.
+        .route(action_runs::STATUS_ROUTE, on(MethodFilter::GET, action_runs::status))
+        .route(action_runs::PROGRESS_ROUTE, on(MethodFilter::GET, action_runs::progress))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))
         .route(live::PATH, on(MethodFilter::GET, live::upgrade))
         .route("/.well-known/corvid/stream.js", on(MethodFilter::GET, || async {
             ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                include_str!("serve_cmd/stream.js"))
+                concat!(include_str!("serve_cmd/stream_renderer.js"), "\n", include_str!("serve_cmd/stream.js")))
         }))
         .route("/openapi.json", on(MethodFilter::GET, serve_openapi));
 
@@ -1018,6 +1027,7 @@ fn stub_actor_value() -> Value {
 /// success, or a short-circuit `Response` (`401` unauthenticated, `403`
 /// unauthorized / CSRF failure). The actor is ALWAYS derived from the
 /// verified session — never from anything the request supplies.
+#[derive(Clone)]
 struct EnforcedRouteActor {
     actor: corvid_runtime::AuthActor,
     value: Value,

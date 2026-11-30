@@ -86,7 +86,10 @@ impl<'a> Checker<'a> {
             match p.params.iter().find(|param| param.name.name == *param_name) {
                 Some(param) => {
                     let param_ty = self.type_ref_to_type(&param.ty);
-                    if !matches!(param_ty, Type::Grounded(_) | Type::Unknown) {
+                    // A parameter that holds grounded values, such as
+                    // `List<Grounded<String>>`, may be cited: the answer is
+                    // checked against each (provenance through collections P1).
+                    if !(matches!(param_ty, Type::Unknown) || param_ty.mentions(&|ty| matches!(ty, Type::Grounded(_)))) {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::PromptCitationRequiresGrounded {
                                 prompt: p.name.name.clone(),
@@ -546,10 +549,10 @@ impl<'a> Checker<'a> {
     /// the result must be a type JSON can be read into: the same rule
     /// `T.from_json` follows. A stream's items, a partial record, and a
     /// result that is `Grounded` or `Tainted` as a whole are read as their
-    /// inner type, as the interpreter reads them. A `Grounded` nested deeper,
-    /// such as `List<Grounded<String>>`, is refused: the interpreter cannot
-    /// ground values inside an answer yet (filed on the roadmap). `Ranked`
-    /// is refused on its own by `E0252`.
+    /// inner type, and a `Grounded` inside the answer, as in
+    /// `List<Grounded<String>>`, as its value: the interpreter grounds each
+    /// such item with the prompt's sources (provenance through collections
+    /// P3). `Ranked` is refused on its own by `E0252`.
     fn check_prompt_answer_readable(&mut self, p: &PromptDecl, return_ty: &Type) {
         let mut answer = return_ty;
         while let Type::Stream(inner) | Type::Partial(inner) | Type::Grounded(inner) | Type::Tainted(inner) = answer {
@@ -558,6 +561,15 @@ impl<'a> Checker<'a> {
         if answer.mentions(&|ty| matches!(ty, Type::Ranked(_))) {
             return;
         }
+        let mut plain = answer.clone();
+        plain.replace_within(&mut |ty| match ty {
+            Type::Grounded(inner) => {
+                *ty = (**inner).clone();
+                false
+            }
+            _ => false,
+        });
+        let answer = &plain;
         if let Some(reason) = self.json_wire_problem(answer, false) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::PromptResultUnreadable { prompt: p.name.name.clone(), result: self.type_name(answer), reason },
