@@ -199,7 +199,7 @@ pub enum TypeErrorKind {
     RankedOutsideSearch { place: String },
 
     /// An `Embedding<m>` where a table cannot store it: inside a JSON
-    /// column, or on an engine without vector storage yet (embeddings E2b).
+    /// column, rather than as a column of its own (embeddings E2b).
     EmbeddingColumn { table: String, column: String, reason: String },
 
     /// The project's `corvid.toml` could not be read or parsed. Every
@@ -1679,7 +1679,7 @@ impl TypeErrorKind {
                 "declare the model with its provider, its id and its dimension, as `model text_small:` with `provider: openai`, `name: \"text-embedding-3-small\"` and `embeds: 1536`".into(),
             ),
             Self::EmbeddingColumn { .. } => Some(
-                "declare the embedding as a column of its own, `meaning: Embedding<text_small>`, in a table on SQLite".into(),
+                "declare the embedding as a column of its own, `meaning: Embedding<text_small>`".into(),
             ),
             Self::RankedOutsideSearch { .. } => Some(
                 "rank with `Table.nearest(...)` or a reranker where the results are needed; to keep a result, store its item and its score as fields of a record you declare".into(),

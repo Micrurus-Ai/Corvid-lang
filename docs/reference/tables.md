@@ -468,8 +468,11 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
   describes the row: a vector never leaves the server.
 
 Narrowed for now:
-- **SQLite only.** An embedding column on PostgreSQL is refused (`E0253`)
-  until pgvector, with `searched approximately` for an index, in step E3.
+- **Exact only.** Both engines rank exactly. On PostgreSQL the column is a
+  `corvid_embedding_<dimension>` domain over `bytea`, which the database
+  itself checks for Corvid's stored form and the column's length.
+  pgvector's `vector` type and an approximate index, written
+  `searched approximately`, come in step E3b.
 - **Exact search holds the candidate rows in memory.** That suits tables of
   tens of thousands of rows. A bounded search that keeps only the best
   `take` while it reads, and an index for millions of rows, are planned.

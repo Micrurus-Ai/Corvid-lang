@@ -58,6 +58,10 @@ impl TableEngine {
             Self::Postgres { .. } if kind == ColumnKind::Json || kind.is_exact_text() || kind == ColumnKind::Sealed => {
                 format!("(${n}::text)::{}", postgres_type(kind))
             }
+            // An embedding travels as its bytes and is cast to its domain.
+            Self::Postgres { .. } if matches!(kind, ColumnKind::Embedding { .. }) => {
+                format!("(${n}::bytea)::{}", postgres_type(kind))
+            }
             Self::Postgres { .. } => {
                 let kind = match (kind, value) {
                     (ColumnKind::Integer, DbValue::Float(_)) => ColumnKind::Real,
@@ -135,6 +139,7 @@ impl TableEngine {
                 (true, kind) if *kind == ColumnKind::Json || kind.is_exact_text() || *kind == ColumnKind::Sealed => {
                     format!("{}::text AS {}", quote(column), quote(column))
                 }
+                (true, ColumnKind::Embedding { .. }) => format!("{}::bytea AS {}", quote(column), quote(column)),
                 _ => quote(column),
             })
             .collect::<Vec<_>>()
@@ -157,9 +162,16 @@ impl TableEngine {
     pub fn kind_of(self, sql_type: &str) -> Option<ColumnKind> {
         match self {
             Self::Sqlite => ColumnKind::from_sql_type(sql_type),
-            Self::Postgres { .. } => ColumnKind::ALL
-                .into_iter()
-                .find(|kind| postgres_type(*kind).eq_ignore_ascii_case(sql_type.trim())),
+            Self::Postgres { .. } => {
+                let sql_type = sql_type.trim();
+                ColumnKind::ALL.into_iter().find(|kind| postgres_type(*kind).eq_ignore_ascii_case(sql_type)).or_else(|| {
+                    // Only the digits Corvid writes, so `corvid_embedding_03`
+                    // is not read as 3.
+                    let dimension = sql_type.to_ascii_lowercase().strip_prefix("corvid_embedding_")?.to_string();
+                    let kind = ColumnKind::Embedding { dimension: dimension.parse().ok()? };
+                    (postgres_type(kind) == sql_type.to_ascii_lowercase()).then_some(kind)
+                })
+            }
         }
     }
 
@@ -186,8 +198,8 @@ impl TableEngine {
     }
 }
 
-fn postgres_type(kind: ColumnKind) -> &'static str {
-    match kind {
+fn postgres_type(kind: ColumnKind) -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Borrowed(match kind {
         ColumnKind::Integer => "bigint",
         ColumnKind::Real => "double precision",
         ColumnKind::Text => "text",
@@ -206,12 +218,11 @@ fn postgres_type(kind: ColumnKind) -> &'static str {
         // Encryption at rest (K2): sealed text, so the schema says the
         // column holds a secret and a value that is not sealed is refused.
         ColumnKind::Sealed => "corvid_sealed",
-        // The checker refuses an embedding column on Postgres until
-        // pgvector (embeddings E3). Named so no default decides its
-        // storage: a domain that is never created, so a table that
-        // reached here would fail loudly rather than store bytes.
-        ColumnKind::Embedding { .. } => "corvid_embedding_needs_pgvector",
-    }
+        // Embeddings E3a: a domain per dimension, so the stored schema says
+        // the column holds vectors of that length; see
+        // `postgres_domain_base`.
+        ColumnKind::Embedding { dimension } => return std::borrow::Cow::Owned(format!("corvid_embedding_{dimension}")),
+    })
 }
 
 /// What each money and time domain is on Postgres. A decimal is
@@ -219,8 +230,18 @@ fn postgres_type(kind: ColumnKind) -> &'static str {
 /// count of nanoseconds, which needs 39 digits. The text forms compare in
 /// byte order (`COLLATE "C"`), so a locale's rules never reorder an
 /// instant's fixed-width text, and an instant must have that form.
-fn postgres_domain_base(kind: ColumnKind) -> Option<&'static str> {
-    Some(match kind {
+fn postgres_domain_base(kind: ColumnKind) -> Option<std::borrow::Cow<'static, str>> {
+    // An embedding is the bytes `embedding_column` writes: its tag, its
+    // model's identity, then its numbers, so a value of another length or
+    // not written by Corvid is refused by the database itself.
+    if let ColumnKind::Embedding { dimension } = kind {
+        return Some(std::borrow::Cow::Owned(format!(
+            "bytea CHECK (octet_length(VALUE) = {} AND substring(VALUE from 1 for 4) = '\\x{}'::bytea)",
+            crate::embedding_column::stored_len(dimension),
+            crate::embedding_column::tag_hex()
+        )));
+    }
+    Some(std::borrow::Cow::Borrowed(match kind {
         ColumnKind::Decimal => "numeric",
         ColumnKind::Duration => "numeric(39, 0)",
         ColumnKind::Instant => {
@@ -229,5 +250,29 @@ fn postgres_domain_base(kind: ColumnKind) -> Option<&'static str> {
         ColumnKind::ZonedTime | ColumnKind::TimeZone | ColumnKind::Currency | ColumnKind::Locale => r#"text COLLATE "C""#,
         ColumnKind::Sealed => r#"text CHECK (VALUE LIKE 'corvid:v1:%')"#,
         _ => return None,
-    })
+    }))
+}
+
+#[cfg(test)]
+mod embedding_column_tests {
+    use super::{ColumnKind, TableEngine};
+
+    /// An embedding column is a domain per dimension on Postgres, read back
+    /// from its name for the migration planner, and its values are checked
+    /// by the database against the stored form's length and tag.
+    #[test]
+    fn a_postgres_embedding_column_names_its_dimension() {
+        let postgres = TableEngine::Postgres { tls: false, connections: 1 };
+        let kind = ColumnKind::Embedding { dimension: 3 };
+        assert_eq!(postgres.column_type(kind), "corvid_embedding_3");
+        assert_eq!(postgres.kind_of("corvid_embedding_3"), Some(kind));
+        for name in ["corvid_embedding_03", "corvid_embedding_", "corvid_embedding_x"] {
+            assert_eq!(postgres.kind_of(name), None, "{name}");
+        }
+        let domain = postgres.domain_definition(kind).expect("a domain");
+        assert!(domain.contains("CREATE DOMAIN corvid_embedding_3 AS bytea"), "{domain}");
+        assert!(domain.contains(&format!("octet_length(VALUE) = {}", crate::embedding_column::stored_len(3))), "{domain}");
+        assert!(domain.contains(&format!("'\\x{}'::bytea", crate::embedding_column::tag_hex())), "{domain}");
+        assert_eq!(TableEngine::Sqlite.domain_definition(kind), None);
+    }
 }

@@ -60,6 +60,18 @@ pub fn decode(bytes: &[u8], model: &str, identity: &str, dimension: u32) -> Resu
     Ok(numbers.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect())
 }
 
+/// How many bytes a stored vector of `dimension` numbers takes, header
+/// included. A Postgres embedding column checks each value against it.
+pub fn stored_len(dimension: u32) -> usize {
+    TAG.len() + IDENTITY_BYTES + dimension as usize * 4
+}
+
+/// The bytes every stored vector starts with, as hex, for the check a
+/// Postgres embedding column declares.
+pub fn tag_hex() -> String {
+    TAG.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn identity_prefix(identity: &str) -> Result<[u8; IDENTITY_BYTES], String> {
     let hex = identity.get(..IDENTITY_BYTES * 2).ok_or_else(|| format!("`{identity}` is not a model identity"))?;
     let mut prefix = [0u8; IDENTITY_BYTES];

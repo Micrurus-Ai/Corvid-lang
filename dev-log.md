@@ -1,5 +1,15 @@
 # Corvid dev log
 
+### Embedding columns and `nearest` on PostgreSQL (embeddings E3a)
+
+An `Embedding<m>` column now works on PostgreSQL. It is a domain per dimension, `corvid_embedding_3`, over `bytea`, holding the same stored form as SQLite: the tag, the model's identity, then the numbers. The domain's check makes the database itself refuse bytes that are not Corvid's tag or not the column's length. Each value still carries its model's identity, so a vector from another model is refused by name when read, and `nearest` ranks exactly in the interpreter, as on SQLite. `E0253` no longer refuses the column on PostgreSQL.
+
+**Decided:** the same stored form on both engines first, then pgvector's `vector(N)` and database-side ranking in E3b. The first step keeps the per-value model check and the exact ranking identical across engines. The second moves the identity to the column, because a `vector` value has no room for it. Considered: `vector(N)` straight away, which needed the model check redesigned before anything worked on PostgreSQL.
+
+**Found and fixed while setting up:** `tls: required` did not require TLS (its own entry below), and CI never ran PostgreSQL (the `postgres-tables` job).
+
+**Proof:** `tables_embedding_columns.rs`, `tables_nearest.rs` and `text_chunks.rs` now run on both engines: the stored bytes and the declared domain on each; another model's vector refused; ranking, ties, replay, and the chunk-table pattern. A new test checks PostgreSQL refusing bytes that are not a vector of the column's length. `a_postgres_embedding_column_names_its_dimension` (unit) checks that the domain name reads back for migrations and refuses `corvid_embedding_03`. All ran against the local PostgreSQL 14 with no tests skipped.
+
 ### CI runs the table tests on PostgreSQL with pgvector
 
 The owner chose to add a PostgreSQL database to CI, and pgvector on this Mac, for E3. Until now no CI job set `CORVID_TEST_POSTGRES_URL`, so every table test ran its SQLite half and skipped Postgres. That is how `tls: required` went unenforced unnoticed. The new `postgres-tables` job runs a `pgvector/pgvector:0.8.0-pg17` service. It first checks that the database accepts the `vector` extension, failing rather than letting the tests skip. Then it runs every table test, `corvid migrate`'s and the connection pool's against it.

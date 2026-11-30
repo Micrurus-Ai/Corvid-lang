@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+Embedding columns and `nearest` now work on PostgreSQL too, exactly as on SQLite. pgvector's own index for very large tables comes next.
+
 A PostgreSQL `database` declared `tls: required` now refuses a server that does not offer TLS. Before, it connected unencrypted in that case. If a connection now fails with the `tls: required` hint, turn TLS on for the server, or declare `tls: disabled` for a local database.
 
 Cut a document into pieces to embed with `document.chunks(800)`: each `TextChunk` has its `text` and its `start` and `end` in the original. Store each piece in your own table with `text_small.embed(piece.text)`, and search with `nearest`. See [std/rag](docs/reference/stdlib/rag.md#your-own-retrieval-table).

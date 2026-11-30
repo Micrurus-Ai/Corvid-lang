@@ -84,7 +84,7 @@ fn the_contract_declares_a_chunk_and_native_code_refuses_it_by_name() {
 /// each embedded into the program's own table and searched by meaning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_fills_its_own_embedding_table_from_chunks() {
-    let database = TestDatabase::sqlite();
+    for database in TestDatabase::every_engine().await {
     let source = format!(
         r##"effect embedding_call:
     cost: $0.00002
@@ -134,6 +134,7 @@ agent main() -> String:
     runtime.set_embedder("text_small", "openai", "text-embedding-3-small", 2, Arc::new(embedder));
     let answer = run_ir_with_runtime(&ir, Some("main"), vec![], &runtime).await.expect("runs");
     let chunks = corvid_runtime::rag::chunk_text(TEXT, 40).unwrap().len();
-    assert_eq!(answer, Value::String(format!("{chunks} 2 notes").into()));
+    assert_eq!(answer, Value::String(format!("{chunks} 2 notes").into()), "on {}", database.label());
     database.finish().await;
+    }
 }

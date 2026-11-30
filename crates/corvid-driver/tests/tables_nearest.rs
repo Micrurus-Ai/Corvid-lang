@@ -3,7 +3,8 @@
 //! best first, as `List<Ranked<Row>>`: each result's `item` and `score`.
 //! It composes with `.where(...)` before and `.take(n)` after, is exact
 //! (ties keep key order), and a replay ranks the same rows without the
-//! provider. Searching with another model's embedding is a compile error.
+//! provider. It runs on SQLite and, when `CORVID_TEST_POSTGRES_URL` is set,
+//! on PostgreSQL. Searching with another model's embedding is a compile error.
 
 use corvid_driver::{compile_to_ir, run_ir_with_runtime};
 use corvid_vm::Value;
@@ -95,7 +96,7 @@ const EXPECTED: &str = "north=1.0 northeast=0.7071067811865475 | northeast=0.707
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rows_are_ranked_by_closeness_and_a_replay_ranks_them_alike() {
-    let database = TestDatabase::sqlite();
+    for database in TestDatabase::every_engine().await {
     let source = program(&database.settings());
     database.create_tables(&source).await;
     let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
@@ -103,7 +104,7 @@ async fn rows_are_ranked_by_closeness_and_a_replay_ranks_them_alike() {
     let traces = tempfile::tempdir().unwrap();
     let runtime = runtime_with(&server, Some(traces.path()));
     let answer = run_ir_with_runtime(&ir, Some("main"), vec![], &runtime).await.expect("searches");
-    assert_eq!(answer, Value::String(EXPECTED.into()));
+    assert_eq!(answer, Value::String(EXPECTED.into()), "on {}", database.label());
     // A page receives each result as `{item, score}`, the row without its
     // vector, as the application contract describes it.
     let found = run_ir_with_runtime(&ir, Some("closest"), vec![Value::String("north".into())], &runtime_with(&server, None)).await.expect("searches");
@@ -120,12 +121,14 @@ async fn rows_are_ranked_by_closeness_and_a_replay_ranks_them_alike() {
     let replayed = run_ir_with_runtime(&ir, Some("main"), vec![], &replay).await.expect("replays");
     assert_eq!(replayed, answer, "a replay ranks the same rows");
     assert_eq!(server.received_requests().await.unwrap().len(), calls, "the replay asked no provider");
+    database.finish().await;
+    }
 }
 
 /// Equal scores keep key order, so the ranking is the same on every run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn equal_scores_keep_key_order() {
-    let database = TestDatabase::sqlite();
+    for database in TestDatabase::every_engine().await {
     let source = program(&database.settings()).replace(
         "agent main() -> String:",
         "agent ties() -> String:\n    b = remember(\"b\", \"x\", \"east\")\n    a = remember(\"a\", \"x\", \"east\")\n    c = remember(\"c\", \"x\", \"east\")\n    return described(Passage.nearest(fn (p) -> p.meaning, text_small.embed(\"east\")))\n\nagent unused() -> String:",
@@ -134,7 +137,9 @@ async fn equal_scores_keep_key_order() {
     let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
     let server = embeddings_server().await;
     let answer = run_ir_with_runtime(&ir, Some("ties"), vec![], &runtime_with(&server, None)).await.expect("searches");
-    assert_eq!(answer, Value::String("a=1.0 b=1.0 c=1.0 ".into()));
+    assert_eq!(answer, Value::String("a=1.0 b=1.0 c=1.0 ".into()), "on {}", database.label());
+    database.finish().await;
+    }
 }
 
 fn errors(decls: &str) -> Vec<String> {
