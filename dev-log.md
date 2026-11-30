@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### The live provider check runs on every push to main
+
+The owner added `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` as repository secrets; Gemini is left out for now and skipped. The first run passed: all seven kinds of typed answer came back correctly from both providers, the first proof against the real APIs of today's structured-output fixes. At the owner's choice, the check now runs on every push to main as well as weekly and by hand. A newer push cancels a check still running, so only the latest code is checked.
+
 ### A prompt's result must be readable from JSON (`E0255`)
 
 A prompt returning `RegexMatch`, `TextChunk` or a `Segment` compiled, then failed when the model answered, because the decoder that reads an answer has no form for those types. The checker now refuses such a result by name, reading the JSON-form rule `T.from_json` follows (`json_wire_problem`), so the two never disagree. The checker reads the same parts as the interpreter: a stream's items, a partial record, and a result that is `Grounded` or `Tainted` as a whole.

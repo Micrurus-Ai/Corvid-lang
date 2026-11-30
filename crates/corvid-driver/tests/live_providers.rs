@@ -9,7 +9,8 @@
 //! It calls paid APIs, so it runs only when `CORVID_LIVE_PROVIDERS=1`, and
 //! only for each provider whose key is set. It uses each provider's
 //! smallest model and short answers: about seven calls per provider, a few
-//! cents a run. The `live-providers` workflow runs it weekly.
+//! cents a run. The `live-providers` workflow runs it on every push to main,
+//! weekly, and by hand.
 
 use corvid_driver::{compile_to_ir_with_config_at_path, run_ir_with_runtime};
 

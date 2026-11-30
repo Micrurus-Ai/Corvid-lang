@@ -7,13 +7,18 @@ name: live-providers
 # server, which accepts any schema.
 #
 # It calls paid APIs: each provider's smallest model, short answers, about
-# seven calls per provider, a few cents a run. It reads the keys from the
+# seven calls per provider, a few cents a run, on every push to main. It reads the keys from the
 # repository's secrets (Settings > Secrets and variables > Actions):
 # ANTHROPIC_API_KEY, OPENAI_API_KEY and GEMINI_API_KEY. A provider whose
 # secret is not set is skipped; with none set, the job reports that and
 # passes, so it costs nothing until a key is added.
 
 on:
+  # Every push to main, like the other tests, so a change that breaks a real
+  # provider is caught at once (the owner's choice, 2026-11-30); weekly, to
+  # catch a provider's own API change on a quiet week; and by hand.
+  push:
+    branches: [main]
   schedule:
     - cron: "0 6 * * 1" # Mondays, 06:00 UTC
   workflow_dispatch:
@@ -21,9 +26,11 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels a check still running, so only the latest code is
+# checked and runs never pile up.
 concurrency:
   group: live-providers
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   live:
