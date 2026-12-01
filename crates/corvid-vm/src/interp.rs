@@ -203,6 +203,11 @@ impl<'ir> Interpreter<'ir> {
             if let (Some(alias), Some(corvid_models::LoadedModel::Language(file))) = (&import.alias, &import.model) {
                 runtime.register_local_language_model(alias, file.clone());
             }
+            // An imported embedding model answers `embed` by its name
+            // (embeddings E5).
+            if let (Some(alias), Some(corvid_models::LoadedModel::Embedder(encoder))) = (&import.alias, &import.model) {
+                runtime.register_local_embedding_model(alias, encoder.clone());
+            }
         }
         // A model declared with its provider answers to its name, through
         // that provider, with the provider's id for it (embeddings E1), and

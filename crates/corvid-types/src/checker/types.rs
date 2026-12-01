@@ -229,12 +229,17 @@ impl<'a> Checker<'a> {
             checker.errors.push(TypeError::new(TypeErrorKind::EmbeddingModelInvalid { got: model.name.clone(), reason }, model.span));
             Type::Unknown
         };
+        // An imported sentence-transformers folder says its own length
+        // (embeddings E5).
+        if let Some(crate::LoadedModel::Embedder(encoder)) = self.models.and_then(|models| models.get(&model.name)) {
+            return Type::Embedding(crate::EmbeddingOf { model: model.name.clone(), dimension: encoder.dimension() });
+        }
         let declared = match self.bindings.get(&model.span) {
             Some(corvid_resolve::Binding::Decl(id)) => self.models_by_id.get(id).copied(),
             _ => None,
         };
         let Some(declared) = declared else {
-            return refuse(self, format!("`{}` is not a declared `model`", model.name));
+            return refuse(self, format!("`{}` is not a declared `model` or an imported embedding model", model.name));
         };
         let dimension = declared.fields.iter().find_map(|field| match &field.value {
             corvid_ast::DimensionValue::Number(n) if field.name.name == "embeds" && *n >= 1.0 && n.fract() == 0.0 && *n <= u32::MAX as f64 => Some(*n as u32),

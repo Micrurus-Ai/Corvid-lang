@@ -63,7 +63,10 @@ impl TinyCrossEncoder {
     }
 }
 
-fn tokenizer() -> String {
+/// The word-level tokenizer both tiny text models use: [`WORDS`] in id
+/// order, with `[CLS] A [SEP]` for one text and `[CLS] A [SEP] B [SEP]`
+/// for a pair.
+pub(super) fn tokenizer() -> String {
     let vocab: serde_json::Map<String, serde_json::Value> =
         WORDS.iter().enumerate().map(|(id, (word, _))| (word.to_string(), serde_json::json!(id))).collect();
     let special = |token: &str, type_id: u32| serde_json::json!({ "SpecialToken": { "id": token, "type_id": type_id } });
