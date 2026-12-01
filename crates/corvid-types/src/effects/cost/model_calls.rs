@@ -74,6 +74,7 @@ pub enum UnknownKind {
     ModelChosenAtRunTime,
     Recursion,
     ModuleNotLoaded,
+    ReplySchemaNotMeasured,
     /// The estimate has no bound for a cause the tree does not name: never
     /// expected, kept so a bound is never reported known when it is not.
     Unbounded,
@@ -94,6 +95,7 @@ impl UnknownKind {
             Self::ModelChosenAtRunTime => "model_chosen_at_run_time",
             Self::Recursion => "recursion",
             Self::ModuleNotLoaded => "module_not_loaded",
+            Self::ReplySchemaNotMeasured => "reply_schema_not_measured",
             Self::Unbounded => "unbounded",
         }
     }
@@ -317,8 +319,9 @@ pub trait Pricing {
     /// The model a prompt that names none runs on, when it is known.
     fn default_model(&self) -> Option<String>;
     /// The tokens of the reply schema `prompt` sends, when it asks for a
-    /// structured reply.
-    fn reply_schema_tokens(&self, prompt: &str) -> u64;
+    /// structured reply; `None` when the schema was not measured, which
+    /// leaves the bound unknown rather than counting it as nothing.
+    fn reply_schema_tokens(&self, prompt: &str) -> Option<u64>;
 }
 
 /// The bound of a cost tree's model calls: an exact upper bound, or why
@@ -400,7 +403,17 @@ pub fn cost_bound(estimate: &super::CostEstimate, pricing: &dyn Pricing) -> Cost
 fn bound_of(node: &super::CostTreeNode, pricing: &dyn Pricing, file: Option<&str>) -> CostBound {
     let file = node.file.as_deref().or(file);
     let children = || node.children.iter().map(|child| bound_of(child, pricing, file));
-    let own = node.model_calls.as_ref().map_or_else(CostBound::zero, |calls| prompt_bound(&node.name, calls, pricing, file));
+    let own = match (&node.model_calls, &node.kind) {
+        (Some(calls), _) => prompt_bound(&node.name, calls, pricing, file),
+        // A tool or connector step costs what its effects declare (`cost:
+        // $1.00` for a card charge or a paid API): real money the action can
+        // spend, as `@budget` counts it. A prompt's own declared cost is an
+        // estimate its model's prices replace, so it is not added.
+        (None, super::CostNodeKind::Tool) if node.children.is_empty() => {
+            CostBound::Known(node.costs.get("cost").copied().unwrap_or(Decimal::ZERO).max(Decimal::ZERO))
+        }
+        (None, _) => CostBound::zero(),
+    };
     match &node.kind {
         super::CostNodeKind::Branch => own.and(children().reduce(CostBound::or).unwrap_or_else(CostBound::zero)),
         super::CostNodeKind::Loop { iterations: Some(n) } => own.and(children().fold(CostBound::zero(), CostBound::and).times(*n)),
@@ -441,7 +454,16 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
                 }
             },
         };
-        let input = call.input_tokens.saturating_add(if call.structured_reply { pricing.reply_schema_tokens(prompt) } else { 0 });
+        let schema = if call.structured_reply { pricing.reply_schema_tokens(prompt) } else { Some(0) };
+        let Some(schema) = schema else {
+            reasons.push(UnknownReason {
+                kind: UnknownKind::ReplySchemaNotMeasured,
+                subject: subject.clone(),
+                message: format!("Prompt {subject} asks for a structured reply whose schema was not measured here."),
+            });
+            continue;
+        };
+        let input = call.input_tokens.saturating_add(schema);
         let mut dearest = Decimal::ZERO;
         for model in &models {
             match pricing.price(model) {

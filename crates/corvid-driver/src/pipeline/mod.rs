@@ -31,7 +31,7 @@ mod ir;
 mod local_prompts;
 mod model_imports;
 
-pub use abi::{compile_to_abi_with_config, compile_to_application_contract_with_config};
+pub use abi::{compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config};
 pub(crate) use abi::compile_to_application_contract_with_sources;
 pub use compile::{
     analyze_with_config_at_path, analyze_with_open_sources, compile, compile_with_config,

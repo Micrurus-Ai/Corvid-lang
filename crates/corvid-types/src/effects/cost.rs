@@ -51,6 +51,13 @@ fn worst_case_poll_count(protocol: &corvid_ast::ProviderProtocolDecl) -> u64 {
     protocol.worst_case_poll_count()
 }
 
+/// The cost estimate of one call to `prompt`, for a contract that lists
+/// the prompt as a callable of its own.
+pub fn compute_prompt_cost(prompt: &corvid_ast::PromptDecl, registry: &EffectRegistry) -> CostEstimate {
+    let tree = effect_node_for_prompt(prompt, registry, &|_| None);
+    CostEstimate { dimensions: tree.costs.clone(), tree, warnings: Vec::new(), bounded: true }
+}
+
 pub fn compute_worst_case_cost(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
