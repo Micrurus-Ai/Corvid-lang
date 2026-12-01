@@ -132,4 +132,14 @@ impl Progress {
             }
         }
     }
+
+    /// Events until one satisfies `until`, which is answered.
+    pub fn until(&mut self, until: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let (_, data) = self.next().expect("the stream reaches the expected snapshot");
+            if until(&data) {
+                return data;
+            }
+        }
+    }
 }
