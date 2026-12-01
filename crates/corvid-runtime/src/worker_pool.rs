@@ -60,6 +60,12 @@ pub enum JobOutcome {
         failure_fingerprint: String,
         base_delay_ms: u64,
     },
+    /// Waiting for something outside the program (batch requests BR-2):
+    /// released to run again at `until_ms`, using no attempt.
+    Wait {
+        until_ms: u64,
+        reason: String,
+    },
     Skip,
 }
 
@@ -312,6 +318,9 @@ async fn worker_loop(
                     base_delay_ms,
                 )
                 .map(|_| WorkerOutcome::Failed),
+            Ok(JobOutcome::Wait { until_ms, reason }) => queue_for_finalise
+                .wait_leased(&job_id, &worker_id_for_finalise, until_ms, reason)
+                .map(|_| WorkerOutcome::Skipped),
             Ok(JobOutcome::Skip) => Ok(WorkerOutcome::Skipped),
             Err(err) => Err(err),
         })

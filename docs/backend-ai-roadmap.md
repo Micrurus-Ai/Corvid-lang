@@ -208,7 +208,8 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
     - [ ] B7. `with batch` on prompts from durable agents.
       - [x] BR-1. Every model and tool call in a durable job is journaled and served when the job runs again, so a resumed job (after a failure or an approval) repeats no paid call or side effect. Done 2026-12-01 ([proposal](proposals/batch-requests.md)).
       - [ ] A streamed prompt in a durable job is not journaled, so a resumed job asks the provider again. Stronger: journal the whole streamed answer when the stream ends, and replay its chunks. Filed 2026-12-01 by BR-1.
-      - [ ] BR-2 to BR-4: the waiting state, `with batch`, and the receipt.
+      - [x] BR-2. A waiting job (`provider_wait`) releases its worker, uses no attempt, and runs again at its time with its journal. Done 2026-12-01.
+      - [ ] BR-3 and BR-4: `with batch`, and the receipt.
     - [ ] B8. Docs, tour, invention entry.
 **D. Launch.** **Decided by the owner 2026-11-28:** no beta releases. When the AI part (C) is finished, Corvid launches as `v0.2.0` and building continues in public. `0.x` says the language may still change; 1.0 waits for a stability promise. Before the `v0.2.0` tag: the release pipeline green on all six platforms, CI green on main, and a first-hour audit with no stumbles on Windows, macOS and Linux. These are 33J4 (benchmark page), 33J5 (blog and launch post), 33L (launch GIF and announcement drafts) and 33M (friends-and-family round). Each publishes outside the repository, so the owner approves each before it goes out.
 
