@@ -16,6 +16,7 @@ pub mod local_model;
 pub mod mock;
 pub mod ollama;
 pub mod openai;
+mod openai_batch;
 pub mod openai_compat;
 pub mod providers;
 pub mod quarantine;

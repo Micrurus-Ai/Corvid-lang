@@ -323,10 +323,11 @@ agent overnight(ticket: String) -> String:
 - A batch call is charged at `batch_input_cost_per_million` and
   `batch_output_cost_per_million` when the model declares them (both or
   neither), and at the ordinary prices otherwise, which can only over-count.
+- OpenAI models go through the OpenAI Batch API. Anthropic's Message Batches
+  are being built next; until then a batch prompt to another provider is
+  refused as having no batch API.
 - For now the interpreter runs batch prompts. Native and WebAssembly builds
-  refuse them by name. The OpenAI and Anthropic batch APIs are being built
-  next; until they land, a batch prompt to a real provider is refused as
-  having no batch API.
+  refuse them by name.
 
 ## Budgets
 

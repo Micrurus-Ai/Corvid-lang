@@ -73,7 +73,7 @@ impl BatchApi for TestBatches {
             Ok(self.batches.lock().unwrap().iter().find(|(id, _)| id == custom_id).map(|(_, batch)| batch.clone()))
         })
     }
-    fn check<'a>(&'a self, batch_id: &'a str, _custom_id: &'a str) -> BoxFuture<'a, Result<BatchState, RuntimeError>> {
+    fn check<'a>(&'a self, _req: &'a LlmRequestRef<'a>, batch_id: &'a str, _custom_id: &'a str) -> BoxFuture<'a, Result<BatchState, RuntimeError>> {
         Box::pin(async move {
             assert!(self.batches.lock().unwrap().iter().any(|(_, batch)| batch == batch_id), "a batch that was submitted");
             if self.checks.fetch_add(1, Ordering::SeqCst) < self.running_checks {
