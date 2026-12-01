@@ -1,5 +1,23 @@
 # Corvid dev log
 
+### Reranking with a local cross-encoder (B4)
+
+`ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.
+
+Decisions:
+- **The folder, not a new file type.** A sentence-transformers cross-encoder export is `config.json`, `tokenizer.json` and an ONNX model. Corvid reads it through the `ModelFile` and tokenizer it already has, told from a Whisper folder by its architecture, and pins it by the SHA-256 of the three files.
+- **A function picks the text,** as `nearest` takes one for the column, so any typed record is rerankable.
+- **Search results keep what they carry.** `Ranked` and `Grounded<Ranked>` items come back as the same type with the new score; grounded ones keep their sources and confidence, so citing still works after a rerank. Other items become `Ranked`.
+- **Determinism:** equal scores keep the items' order, and the trace records the scores, not the order, so a replay orders alike.
+- **Only the passage is cut** to the model's length; a query that leaves no room fails by name.
+
+**Proof:** `crates/corvid-models/tests/reranker_folders.rs` (a folder is recognised, scores through pair tokenization with the query's own words counting nothing, a passage is cut to length, a two-label model and a missing file are refused, the identity follows the files) and `crates/corvid-driver/tests/reranker_imports.rs` (records and plain text reranked; traced and replayed; ties keep order; typing and refusals; `@budget`; a grounded `nearest` search reranked keeps its sources). The test model is a tiny cross-encoder written in code; nothing is downloaded.
+
+### The table tests' pgvector setup survives a crowd
+
+Desktop's first loaded gate after the search-path change failed three table tests at the one-time move of pgvector into `corvid_extensions`: another process used the type, or a test's own `CREATE EXTENSION` ran, at that moment, and the setup panicked without the database's words. It now skips the lock and the move once pgvector is in place, which is every run but the first, and retries a failed attempt after rolling it back, showing the database's message and code if every try fails.
+
+**Proof:** eight concurrent runs of six table test files, starting from pgvector in `public`, all pass.
 ### Model prices, MP-3: an unpriced call's cost is unknown, never $0
 
 Outside a budget, a call to a billed provider's model with no price still runs, and it was recorded as costing $0. Totals, `observe` and lineage then reported a complete-looking spend that was not.
@@ -25,6 +43,16 @@ The first pull request through GitHub CI failed seven `stacked_driver` tests. Wh
 Now `--stack` always walks the positional `<base>..<head>`. The CI boundaries are taken only when asked for by name, `--stack=ci`, which is refused outside a CI job and records the range it walked. No workflow or document used the old behaviour.
 
 **Proof:** `stacked_driver` passes with and without the pull-request variables set, and a new test checks that the typed range wins inside a CI environment, that `--stack=ci` reads it, and that it is refused outside one.
+### Agent activity, AA-1b: a waiting request survives a restart; a revoked grant cannot be confirmed
+
+An assistant's request waiting for its person lived in an in-memory map, so a restart of `corvid serve` lost it, though its history entry stayed `pending` forever. The activity store now holds it. A request waits in a `waiting_confirmation` table, with the action, the person, the grant it came under and its inputs, as the action's own input decoder reads them back. Confirming finds it there, and a decision ends it once, so of two deciders at the same moment only one goes on. The map is gone, so one durable store answers both the history and the confirmation.
+
+**B11-4, done with it:** a request made under a grant that the person revoked, or that expired, before they decide is not confirmed. It answers `410` `grant_revoked`, nothing runs, and the history records the confirmation as `revoked`.
+
+**Proof:** `cargo test -p corvid-cli --test serve_activity`:
+- an assistant's request under a grant survives a restart and is confirmed and run;
+- a request whose grant is revoked first is refused with `410` and recorded;
+- the store's own test that a waiting request survives reopening and ends once.
 
 ### Agent activity, AA-2: undo a reversible change, and keep a newer edit
 
@@ -60,6 +88,14 @@ Under the gate's parallel load, the first native build of a test sometimes faile
 - Rebuilds within one process run one at a time, and a stamp check that reads the archive mid-rewrite rebuilds and reads it again, a few times, before the archive is called stale.
 
 **Proof:** a unit test that a checked archive is linked from a settled copy and an older copy is removed; the driver's 44 native tests and the native parity tests through the new path.
+### A source-built CLI deploys with the first nightly that contains it
+
+Nightlies are built once a day now, so the Dockerfile a source-built CLI wrote, pinned to `nightly-<date>-<its commit>`, almost always named a release that does not exist, and `docker build` failed. The pin is now `containing-<date>-<commit>`. When the image is built, the Dockerfile lists the published nightlies on or after that date, oldest first, and asks GitHub's compare API which commit contains the CLI's; the first that does is installed, the closest match. When none contains it yet (the commit is newer than the last nightly, or never reached main), the build stops and says the next nightly comes at 02:37 UTC or a tag can be passed, rather than quietly installing a different Corvid than the one that packaged the app. A hosted release still pins its own tag.
+
+**Found:** the packager's version rule had a second copy in its test, which could drift; both now call `default_corvid_version`.
+
+**Proof:** the Dockerfile test checks the default and that the resolver handles `containing-`; CI runs it (this slice is the first landed through a pull request and GitHub CI).
+
 ### OpenAI holds every variant to its fields
 
 The live-provider run caught OpenAI answering the sum type `Tone` with three fields for `Harsh`, which has one. A variant's fields travel as a tuple, which OpenAI's strict mode cannot say, so every reply type holding a sum type was sent without strict mode: the model was shown the shape, not held to it, and the first live run had passed by luck.

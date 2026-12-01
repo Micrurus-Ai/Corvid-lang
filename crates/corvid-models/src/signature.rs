@@ -15,15 +15,19 @@ pub enum ModelFormat {
     Gguf,
     /// A Whisper speech-to-text model: a Hugging Face model folder.
     Whisper,
+    /// A cross-encoder reranker (AI breadth B4): a Hugging Face model folder
+    /// with an ONNX model and its tokenizer.
+    Reranker,
 }
 
 impl ModelFormat {
     /// The format of the file at `path`, by its extension, or `None` when
     /// it is not a model file Corvid reads.
     pub fn of(path: &Path) -> Option<Self> {
-        // A folder is a Hugging Face model; Whisper is the one Corvid reads.
+        // A folder is a Hugging Face model: a cross-encoder when its
+        // `config.json` says it is a sequence classifier, else Whisper.
         if path.is_dir() {
-            return Some(ModelFormat::Whisper);
+            return Some(if crate::reranker::is_reranker_folder(path) { ModelFormat::Reranker } else { ModelFormat::Whisper });
         }
         let name = path.file_name()?.to_str()?.to_ascii_lowercase();
         if name == "tokenizer.json" || name.ends_with(".tokenizer.json") {
@@ -42,6 +46,7 @@ impl ModelFormat {
             ModelFormat::Tokenizer => "tokenizer",
             ModelFormat::Gguf => "gguf",
             ModelFormat::Whisper => "whisper",
+            ModelFormat::Reranker => "reranker",
         }
     }
 
@@ -52,6 +57,8 @@ impl ModelFormat {
             ModelFormat::Tokenizer => "tokenizer",
             ModelFormat::Gguf => "gguf",
             ModelFormat::Whisper => "whisper",
+            // It runs its ONNX model through tract and its tokenizer.
+            ModelFormat::Reranker => "onnx",
         }
     }
 }

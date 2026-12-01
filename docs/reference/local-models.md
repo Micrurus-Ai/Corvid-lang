@@ -244,6 +244,28 @@ agent picture(idea: String) -> Bytes:
 
 Narrowed for now: OpenAI is the one provider, one image per call, native builds refuse `draw` by name, and a page receives the image as base64 text inside JSON.
 
+## Reranking search results
+
+```corvid
+import model "models/ms-marco-MiniLM-L-6-v2" hash:sha256:"…" as ranker effects: local_inference
+
+agent best(question: String) -> List<Grounded<Ranked<Chunk>>>:
+    found = Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(50)
+    return ranker.rerank(question, found, fn (c) -> c.text)
+```
+
+A reranker is a cross-encoder: it reads the question and a passage together and scores how well the passage answers it, which ranks better than comparing embeddings, at the cost of running once per passage. A common pattern is the one above: a fast `nearest` search for candidates, then a rerank of those.
+
+- **The import is a model folder** as a sentence-transformers cross-encoder is exported: `config.json` naming a `...ForSequenceClassification` architecture with one label, `tokenizer.json`, and the ONNX model as `model.onnx` or `onnx/model.onnx`. The hash pin covers the three files, as for a Whisper folder.
+- **`ranker.rerank(query, items, fn (item) -> text)`** scores each item's text, read by the function, and returns the items best first. Any typed record can be reranked; the function says which text to score.
+- **Search results keep what they carry.** Items that are `Ranked<T>` or `Grounded<Ranked<T>>`, as `nearest` returns, come back as the same type with the reranker's score in place of the search's, and a grounded result keeps its sources, so a prompt can still be required to cite it. Any other item becomes `Ranked<T>`. A reranker's scores are on its own scale, not the search's -1 to 1.
+- **Equal scores keep the items' order**, so a run and its replay order alike.
+- **Long passages are cut, queries never are.** Each pair is cut to the model's length by trimming the passage; a query too long to leave room fails the call by name.
+- **Same as any model:** `@budget` charges each call the import's `effects:`. The call is traced as a `model_call` named `ranker.rerank`, with the folder's SHA-256, the query and the texts, and a replay serves the recorded scores without running the model.
+- **Any other use is refused:** calling the model, or any name but `rerank` on it, is `E0243`.
+
+Narrowed for now: the model runs on the CPU through tract, and native builds refuse `rerank` by name. Hosted rerankers (Cohere and others) are later; they need a provider account.
+
 ## Choosing a faster backend
 
 Every model runs on a pure-Rust backend unless `corvid.toml` names another for it, by the name the program imports it as:

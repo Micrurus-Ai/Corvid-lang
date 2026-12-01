@@ -25,25 +25,44 @@ const EXTENSIONS: &str = "corvid_extensions";
 
 /// Keep pgvector in its own schema, installed or moved there once, under
 /// a transaction's advisory lock because many test processes start at
-/// once; the lock goes with the transaction, even when it fails. Installed
-/// from a test's own schema instead, it would go when that schema is
-/// dropped; left in `public`, every test would search `public` too.
+/// once; the lock goes with the transaction, even when it fails.
+/// Installed from a test's own schema instead, it would go when that
+/// schema is dropped; left in `public`, every test would search `public`
+/// too. Once pgvector is there, the usual case, nothing is locked.
+///
+/// Moving it can still collide with another process using the type at
+/// that moment (a deadlock, or a migration's own `CREATE EXTENSION`), so a
+/// failed attempt is rolled back and tried again, and the last failure is
+/// shown with the database's own words.
 async fn keep_extensions_apart(client: &tokio_postgres::Client) {
-    client
-        .batch_execute(&format!(
-            "BEGIN; SELECT pg_advisory_xact_lock(7303); \
-             CREATE SCHEMA IF NOT EXISTS {EXTENSIONS}; \
-             DO $$ BEGIN \
-               IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN \
-                 CREATE EXTENSION vector SCHEMA {EXTENSIONS}; \
-               ELSIF (SELECT extnamespace::regnamespace::text FROM pg_extension WHERE extname = 'vector') <> '{EXTENSIONS}' THEN \
-                 ALTER EXTENSION vector SET SCHEMA {EXTENSIONS}; \
-               END IF; \
-             END $$; \
-             COMMIT;"
-        ))
-        .await
-        .expect("keep pgvector in its own schema on the test database");
+    let in_place = format!("SELECT 1 FROM pg_extension WHERE extname = 'vector' AND extnamespace::regnamespace::text = '{EXTENSIONS}'");
+    let setup = format!(
+        "BEGIN; SELECT pg_advisory_xact_lock(7303); \
+         CREATE SCHEMA IF NOT EXISTS {EXTENSIONS}; \
+         DO $$ BEGIN \
+           IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN \
+             CREATE EXTENSION vector SCHEMA {EXTENSIONS}; \
+           ELSIF (SELECT extnamespace::regnamespace::text FROM pg_extension WHERE extname = 'vector') <> '{EXTENSIONS}' THEN \
+             ALTER EXTENSION vector SET SCHEMA {EXTENSIONS}; \
+           END IF; \
+         END $$; \
+         COMMIT;"
+    );
+    let mut last = String::new();
+    for attempt in 0..6u64 {
+        if client.query_opt(&in_place, &[]).await.is_ok_and(|row| row.is_some()) {
+            return;
+        }
+        match client.batch_execute(&setup).await {
+            Ok(()) => return,
+            Err(error) => {
+                last = error.as_db_error().map_or_else(|| error.to_string(), |db| format!("{} ({})", db.message(), db.code().code()));
+                let _ = client.batch_execute("ROLLBACK").await;
+                tokio::time::sleep(std::time::Duration::from_millis(100 * (attempt + 1))).await;
+            }
+        }
+    }
+    panic!("keep pgvector in its own schema on the test database: {last}");
 }
 
 pub enum TestDatabase {

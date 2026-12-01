@@ -2293,6 +2293,7 @@ impl<'ir> Interpreter<'ir> {
                 self.call_tokenizer(name, *operation, declared_in.as_deref(), &arg_values, span).await
             }
             IrCallKind::Transcribe { name, declared_in } => self.call_transcribe(name, declared_in.as_deref(), &arg_values, span).await,
+            IrCallKind::Rerank { name, declared_in } => self.call_rerank(name, declared_in.as_deref(), arg_values, span).await,
             IrCallKind::TranscribeHosted { model } => self.call_transcribe_hosted(model, &arg_values, span).await,
             IrCallKind::Draw { model } => {
                 let prompt = match arg_values.as_slice() {

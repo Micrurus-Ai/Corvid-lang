@@ -5,6 +5,8 @@
 mod gguf;
 #[cfg(feature = "onnx")]
 mod onnx;
+#[cfg(all(feature = "onnx", feature = "tokenizer"))]
+mod reranker;
 mod tokenizer;
 mod wav;
 #[cfg(feature = "whisper")]
@@ -14,6 +16,8 @@ mod whisper;
 pub use gguf::{TinyGguf, CONTROL_TOKENS, TINY_CHAT_TEMPLATE};
 #[cfg(feature = "onnx")]
 pub use onnx::*;
+#[cfg(all(feature = "onnx", feature = "tokenizer"))]
+pub use reranker::TinyCrossEncoder;
 pub use tokenizer::WORD_TOKENIZER;
 pub use wav::wav;
 #[cfg(feature = "whisper")]

@@ -152,7 +152,6 @@ struct ServeState {
     /// the data directory.
     activity: Arc<corvid_runtime::activity::ActivityStore>,
     /// Assistant calls waiting for their person's confirmation (B10-3b).
-    confirmations: assistant_endpoint::Confirmations,
     /// Tool handlers registered at startup — typically populated by
     /// the `--with-tools-cdylib <path>` loader, but could also carry
     /// handlers from future loader paths (e.g. 33Q1b's tools.py
@@ -542,7 +541,6 @@ pub(crate) fn cmd_serve(
         pending_invocations: Arc::new(Mutex::new(HashMap::new())),
         action_runs: Arc::default(),
         activity,
-        confirmations: Arc::new(Mutex::new(HashMap::new())),
         host_tools,
         contract_json,
         openapi_json,

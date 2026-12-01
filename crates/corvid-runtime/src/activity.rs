@@ -101,6 +101,26 @@ pub struct ActivityEntry {
     pub tenant_id: String,
 }
 
+/// An assistant's request waiting for its person's confirmation (agent
+/// activity AA-1b), kept in the store so a restart does not lose it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingConfirmation {
+    /// The confirmation's token, which the person's confirm and decline
+    /// routes name.
+    pub id: String,
+    pub action: String,
+    pub tenant_id: String,
+    pub actor_id: String,
+    /// The action's inputs as its own input decoder reads them.
+    pub inputs: serde_json::Value,
+    pub expires_ms: u64,
+    /// The call's activity entry.
+    pub activity: Option<String>,
+    /// The grant the assistant asked under, rechecked when the person
+    /// decides.
+    pub delegation: Option<String>,
+}
+
 /// The most entries one list answers.
 pub const MOST_LISTED: usize = 200;
 
@@ -134,6 +154,19 @@ impl ActivityStore {
                 undo text
              );
              create index if not exists action_activity_person on action_activity (tenant_id, actor_id, seq);",
+        )
+        .map_err(store_error)?;
+        conn.execute_batch(
+            "create table if not exists waiting_confirmation (
+                id text primary key,
+                action text not null,
+                tenant_id text not null,
+                actor_id text not null,
+                inputs text not null,
+                expires_ms integer not null,
+                activity text,
+                delegation text
+             );",
         )
         .map_err(store_error)?;
         // The rows a reversible change wrote (AA-2), kept apart from what a
@@ -199,6 +232,59 @@ impl ActivityStore {
             .map_err(store_error)?
             .flatten();
         Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+    }
+
+    /// Keep an assistant's request until its person decides.
+    pub fn hold_confirmation(&self, waiting: &WaitingConfirmation) -> Result<(), RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "insert into waiting_confirmation (id, action, tenant_id, actor_id, inputs, expires_ms, activity, delegation)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                waiting.id,
+                waiting.action,
+                waiting.tenant_id,
+                waiting.actor_id,
+                waiting.inputs.to_string(),
+                waiting.expires_ms as i64,
+                waiting.activity,
+                waiting.delegation,
+            ],
+        )
+        .map_err(store_error)?;
+        Ok(())
+    }
+
+    /// The waiting request `id`, still waiting.
+    pub fn waiting_confirmation(&self, id: &str) -> Result<Option<WaitingConfirmation>, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "select id, action, tenant_id, actor_id, inputs, expires_ms, activity, delegation from waiting_confirmation where id = ?1",
+            params![id],
+            |row| {
+                let inputs: String = row.get(4)?;
+                Ok(WaitingConfirmation {
+                    id: row.get(0)?,
+                    action: row.get(1)?,
+                    tenant_id: row.get(2)?,
+                    actor_id: row.get(3)?,
+                    inputs: serde_json::from_str(&inputs).unwrap_or(serde_json::Value::Null),
+                    expires_ms: row.get::<_, i64>(5)? as u64,
+                    activity: row.get(6)?,
+                    delegation: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(store_error)
+    }
+
+    /// The request is decided: it waits no more. `true` when this call
+    /// removed it, so of two deciders at once only one goes on.
+    pub fn end_confirmation(&self, id: &str) -> Result<bool, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        let removed = conn.execute("delete from waiting_confirmation where id = ?1", params![id]).map_err(store_error)?;
+        Ok(removed > 0)
     }
 
     /// The entry for the approval queue's `approval_id`, so a reviewer's
@@ -334,6 +420,28 @@ mod tests {
         assert_eq!(ids, [second.clone(), first.clone()]);
         let older: Vec<String> = store.list("public", "ana", 50, Some(&second)).unwrap().into_iter().map(|entry| entry.id).collect();
         assert_eq!(older, [first]);
+    }
+
+    #[test]
+    fn a_waiting_confirmation_survives_reopening_the_store_and_ends_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activity.sqlite");
+        let waiting = WaitingConfirmation {
+            id: "c1".into(),
+            action: "move_card".into(),
+            tenant_id: "public".into(),
+            actor_id: "ana".into(),
+            inputs: serde_json::json!({"card": 7}),
+            expires_ms: 99,
+            activity: Some("a1".into()),
+            delegation: Some("d1".into()),
+        };
+        ActivityStore::open(&path).unwrap().hold_confirmation(&waiting).unwrap();
+        let reopened = ActivityStore::open(&path).unwrap();
+        assert_eq!(reopened.waiting_confirmation("c1").unwrap(), Some(waiting));
+        assert!(reopened.end_confirmation("c1").unwrap());
+        assert!(!reopened.end_confirmation("c1").unwrap(), "a decision ends it once");
+        assert_eq!(reopened.waiting_confirmation("c1").unwrap(), None);
     }
 
     #[test]
