@@ -775,7 +775,7 @@ mod tests {
         runtime.register_model_declaration(&priced_declaration("described", 3.0, 15.0));
 
         let cost = |model: &str| {
-            runtime.model_call_cost(model, crate::llm::TokenUsage { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, ..Default::default() })
+            runtime.model_call_cost(model, crate::llm::TokenUsage { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, ..Default::default() }).unwrap().to_float()
         };
         assert!((cost("fast") - 0.75).abs() < 1e-9, "{}", cost("fast"));
         assert!((cost("configured") - 3.0).abs() < 1e-9, "{}", cost("configured"));

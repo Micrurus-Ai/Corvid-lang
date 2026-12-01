@@ -96,6 +96,35 @@ agent triage(ticket: Ticket) -> Verdict:
   - each action publishes one model-cost upper bound, for the page and an authorized assistant alike. The compiler sets the token and call bounds, and the contract applies the runtime's own pricing. "Up to $X" is shown only when everything the action can reach is bounded and priced; otherwise the bound is unknown;
   - a configured spending cap and the actual charge after a run are separate values from the bound.
 
+## Exact money (EM)
+
+Planned 2026-11-30, from the backend roadmap's "Money is `f64` in the run-time cost path". A call's cost, the ledger and the run-time budget check add floating-point dollars, so a long run can drift and a budget compares with a tolerance, in a language that promises exact `Decimal` and checked arithmetic.
+
+**The design.**
+- **One exact type.** Costs are `corvid_decimal::Decimal`, the type behind the language's own `Decimal`, so there is no second money type.
+- **Amounts enter exactly.** A written amount (`$0.15`, `@budget($0.50)`) is read into the runtime through `Decimal::from_float`, which takes the shortest decimal that reads back as the parsed number, so the amount is exactly what was written. That is why the parser can wait: its `f64` is read back exactly at the boundary.
+- **Exact arithmetic after that.** A call's cost is its tokens times the per-million rate, divided by a million: an exact shift of scale, never rounded. Sums are checked additions; an overflow is an error, never a wrap.
+- **The budget compares exactly.** `used > budget` with no tolerance. The message prints both amounts exactly.
+- **Outside, as today.** Reports and JSON keep `cost_usd` as a number for existing readers, derived from the exact amount, and gain the exact amount as a decimal string where a reader needs it. The contract (MP-4) carries decimal strings, as frontend review item 18 answered.
+
+**Slices.**
+- [x] EM-1. Built 2026-11-30.
+  - **Prices:** `CallPrices` holds exact per-million amounts, built from a declaration's per-million price or a catalog entry's per-token price.
+  - **A call's cost:** `CallPrices::cost` multiplies each rate by its tokens, adds them, and moves the point six places. The result is exact, at the amount's own scale. A price written past 22 decimal places is the one case rounded, at the 28th place.
+  - **Overflow:** `model_call_cost` returns `Result`. A cost past an exact amount is recorded as unknown, never as $0.
+  - **The ledger:** each usage record's `cost_usd`, the totals and the `observe` summary are exact. A call whose cost would carry a total past an exact amount is counted with the unknown-cost calls.
+  - **The interpreter:** budgets, spend, enclosing budgets and each prompt's cost are exact. `charge_cost` compares with no tolerance, and so does the fan-out's up-front check, which had used one of `1e-12`. A spend past an exact amount is an error.
+  - **Outside:** reports, JSON, lineage and `BudgetExceeded` keep their numbers, now read from the exact amount.
+  - **Original plan:** the runtime and the interpreter: `CallPrices` and declared prices as `Decimal` per million, `model_call_cost` exact, the ledger's totals exact, and the interpreter's budgets (`charge_cost`, enclosing budgets) compared exactly.
+- [x] EM-2. Built 2026-11-30.
+  - **Exact spend:** the native observation scopes keep each spend and budget as `Decimal`. `record_llm_usage` takes the exact cost that `model_call_cost` gives, and an arm's `Spend` is exact.
+  - **Overflow stops the run:** a spend past what `Decimal` holds passes every budget, so the program stops rather than wrap. The C interface reads that spend as infinite.
+  - **The C edge:** a budget handed in as a number, from compiled code or a C host, is read exactly. One that is not a finite number holds to nothing. `corvid_observation_cost_usd` and the trace still report a number, now derived from the exact amount.
+  - **Original plan:** native code: the observation scopes' spend and bounds (`observation_handles`) as `Decimal`, so a compiled binary's budget stop is exact too.
+- [ ] EM-3. The compile-time check: the AST's `Cost` and the cost analysis as `Decimal`, so `@budget` adds worst cases exactly.
+
+**Alternatives.** Integer micro-dollars are exact but fix a precision: a price of $0.075 per million is 0.000000075 a token, below a micro-dollar, and an integer of nano-dollars overflows in long runs. Arbitrary-precision rationals are exact but slow, and print awkwardly. `Decimal` is exact to 28 places, with a 38-digit coefficient, is checked, and is already the language's.
+
 ## Non-scope
 
 - Prices that change within a run, tiered or batch pricing, and cached-token discounts beyond the two cache fields the usage already carries. These are later fields on the same declaration.

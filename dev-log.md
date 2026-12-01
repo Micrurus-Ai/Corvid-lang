@@ -1,5 +1,62 @@
 # Corvid dev log
 
+### The installers find the latest release without GitHub's API
+
+The macOS platform-parity job failed on a pull request: no prebuilt archive exists for that machine, so the installer falls back to building from source, and it asked GitHub's API for the latest stable tag. The API rate-limits unauthenticated requests, which a shared CI runner or an office network quickly reaches. It answered 403, and the install failed.
+
+**Now:** both installers (`install.sh` and `install.ps1`) first read the latest tag from where the website's `releases/latest` page redirects (`.../releases/tag/<tag>`). That page is not rate-limited. The API is the second try, and when both fail, the error names both and says to set `CORVID_VERSION`.
+
+**Proof:** `install/test_source_install.py` now installs twice: once through the API, and once with the API refusing and only the redirect answering. The live page redirects to `v0.1.0`.
+
+**Found while checking this PR:** the Windows offline-upgrade test had failed on `main` since 2026-11-29, and it was a real bug. The installer runs with `$ErrorActionPreference = 'Stop'`, and Windows PowerShell 5.1 turns a program's redirected stderr into errors that `Stop` makes fatal. So when GitHub could not be reached, the tag check's `git ls-remote` printed `unable to access` and ended the install with a raw PowerShell error, before the clone could report the network problem. The tag check now runs with `Continue` and reads only git's exit code.
+
+### Exact money, EM-2: a compiled program's budget is exact too
+
+EM-1 made the interpreter's money exact, but a compiled native program still added floating-point dollars in its observation scopes. A $0.30 `@budget` there stopped the third of three $0.10 calls, so the two ways of running a program disagreed on the same source.
+
+**Now:**
+- **Exact spend:** the scopes keep their spend and budgets as `Decimal` and take each call's exact cost from the runtime. Both engines stop at the same amount.
+- **Overflow:** a spend past what `Decimal` holds passes every budget and stops the program, rather than wrap.
+- **The C interface:** it keeps its numbers. A budget a host or compiled code passes in is read exactly, and the spend it reads back comes from the exact amount. A spend past an exact amount reads as infinite, never small.
+
+**Proof:**
+- three $0.10 calls fit a $0.30 budget in a native observation;
+- a spend past `Decimal`'s range passes its budget and reads as infinite;
+- the parallel-arm tests charge exact spends;
+- the runtime's unit tests pass, as do the native budget parity tests and the native prompt and tool tests.
+
+**Still to do:** EM-3, the compile-time cost check.
+
+### Exact money, EM-1: a run's costs and budgets are exact
+
+Before this, a model call's cost, the usage ledger and the run-time budget check all added floating-point dollars. Three calls of $0.10 came to 0.30000000000000004, so a run with a $0.30 budget stopped at its third call although it was within budget. A hundred thousand calls of $0.00045 did not total $45. The fan-out's up-front budget check needed a `1e-12` tolerance to work around the same error.
+
+**Now:**
+- **Prices and a call's cost:** prices are exact `Decimal` amounts per million tokens. A call's cost is the rates times the tokens, with the point moved six places, so it is exact.
+- **Totals:** the usage ledger, its totals and the `observe` summary add exactly.
+- **Budgets:** the interpreter keeps budgets and spend exact, and compares them with no tolerance.
+- **Overflow:** an amount past what `Decimal` holds is an error, or a cost recorded as unknown. It is never wrapped and never recorded as $0.
+
+**Why `Decimal`, not another money type:** it is already the language's exact number, with 28 decimal places and checked arithmetic. Integer micro-dollars cannot hold a price of $0.075 per million tokens.
+
+**How written amounts get in:** `$0.15` is still parsed as a number. The runtime reads it back as the shortest decimal that parses to that number, which is exactly what was written. That is why EM-3, the parser and compile-time side, can come later.
+
+**Found and strengthened:**
+- **Cached calls:** a budget charged a cached call at the full input price, while the ledger charged the cache's own price. They now go through the one formula, so a budget is charged what the ledger records.
+- **The fan-out check's tolerance** is gone.
+- **`Decimal`** gained `Default`, which is zero.
+
+**Proof:**
+- a $0.30 budget runs three $0.10 calls;
+- 100,000 calls of $0.00045 total exactly $45;
+- 10,000 calls priced at $0.15 and $0.60 per million total exactly $4.50;
+- the budget tests now assert exact amounts in place of a tolerance;
+- the runtime, interpreter and decimal crates' 922 tests pass, as do the driver's price and budget tests.
+
+**Still to do:**
+- EM-2: native observation scopes;
+- EM-3: the compile-time cost check.
+
 ### Embeddings from a local model (E5)
 
 `import model "<sentence-transformers folder>" as minilm` gives `Embedding<minilm>` and `minilm.embed(text)`, in-process. With the local reranker (B4), a program embeds, searches and reranks with no provider.
@@ -16,16 +73,6 @@ Decisions:
 **Found and fixed:** the table test harness created tables from a program at a fixed path, so a program importing a model folder could not be set up; `create_tables_at` names the program's place.
 
 **Proof:** `crates/corvid-models/tests/sentence_encoder_folders.rs` and `crates/corvid-driver/tests/local_embeddings.rs`, the latter on SQLite and PostgreSQL.
-
-### The installers find the latest release without GitHub's API
-
-The macOS platform-parity job failed on a pull request: no prebuilt archive exists for that machine, so the installer falls back to building from source, and it asked GitHub's API for the latest stable tag. The API rate-limits unauthenticated requests, which a shared CI runner or an office network quickly reaches. It answered 403, and the install failed.
-
-**Now:** both installers (`install.sh` and `install.ps1`) first read the latest tag from where the website's `releases/latest` page redirects (`.../releases/tag/<tag>`). That page is not rate-limited. The API is the second try, and when both fail, the error names both and says to set `CORVID_VERSION`.
-
-**Proof:** `install/test_source_install.py` now installs twice: once through the API, and once with the API refusing and only the redirect answering. The live page redirects to `v0.1.0`.
-
-**Found while checking this PR:** the Windows offline-upgrade test had failed on `main` since 2026-11-29, and it was a real bug. The installer runs with `$ErrorActionPreference = 'Stop'`, and Windows PowerShell 5.1 turns a program's redirected stderr into errors that `Stop` makes fatal. So when GitHub could not be reached, the tag check's `git ls-remote` printed `unable to access` and ended the install with a raw PowerShell error, before the clone could report the network problem. The tag check now runs with `Continue` and reads only git's exit code.
 
 ### Reranking with a local cross-encoder (B4)
 
