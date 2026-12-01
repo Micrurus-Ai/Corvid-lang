@@ -1,10 +1,13 @@
 # Corvid — learnings
 
+Embed with no provider: `import model "models/<sentence-transformers folder>" as minilm effects: ...`, then `Embedding<minilm>` columns and `minilm.embed(text)`. The vector length comes from the folder. A text too long for the model is refused; split it with `text.chunks(size)`.
+
 The installers no longer fail when GitHub's API rate-limits you. They find the latest release from GitHub's website first, and use the API only as a second try.
 
 Rerank search results with a local cross-encoder: `import model "models/<cross-encoder folder>" as ranker effects: ...`, then `ranker.rerank(question, found, fn (c) -> c.text)`. A grounded search reranked stays grounded, so it can still be cited.
 
 An assistant's request waiting for your confirmation now survives a restart of `corvid serve`. If you revoke the assistant's grant before confirming, the request is refused (`410`) and nothing runs.
+A model call with no price is no longer counted as free. Its usage record says `cost_known: false`, `observe` reports how many calls had unknown cost (`unknown_cost_calls`), and lineage shows `cost=unknown`. Give the model `input_cost_per_million` and `output_cost_per_million` to know its cost.
 
 Undo a change made in your name with `POST /__activity/<id>/undo`, when the entry's `undo` says `{"available": true}`. Corvid offers undo for any action that only writes tables or calls tools declared `reversible: true`, with nothing to write. If someone changed a row since, the undo is refused with `409` `Conflict.Changed` and their edit is kept.
 

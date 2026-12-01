@@ -188,11 +188,12 @@ fn typecheck_imported_modules(
     let mut diagnostics = Vec::new();
     let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
     loaded.sort_by(|a, b| a.path.cmp(&b.path));
-    // Each language model's name and the file that imports it.
+    // Each program-wide model name, a language or an embedding model's,
+    // and the file that imports it.
     let mut language_models: HashMap<String, PathBuf> = root_models
         .models
         .iter()
-        .filter(|(_, model)| matches!(model, corvid_types::LoadedModel::Language(_)))
+        .filter(|(_, model)| named_across_the_program(model).is_some())
         .map(|(alias, _)| (alias.clone(), root_path.to_path_buf()))
         .collect();
 
@@ -212,21 +213,23 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..diagnostic
         }));
-        // A prompt routes to a language model by its name, which is one name
-        // across the whole program, so two imports may not give a language
-        // model the same name; each module's own model is otherwise its own.
+        // A prompt routes to a language model by its name, and an embedding
+        // model's vectors are known by its name (`Embedding<minilm>`), each
+        // one name across the whole program, so two imports may not give
+        // such a model the same name; each module's own model is otherwise
+        // its own.
         for decl in &module.file.decls {
             if let Decl::Import(import) = decl {
                 let Some(alias) = import.alias.as_ref().map(|a| a.name.as_str()) else { continue };
-                if !matches!(module_models.get(alias), Some(corvid_types::LoadedModel::Language(_))) {
+                let Some((kind, why)) = module_models.get(alias).and_then(named_across_the_program) else {
                     continue;
-                }
+                };
                 match language_models.insert(alias.to_string(), module.path.clone()) {
                     Some(first) if first != module.path => diagnostics.push(Diagnostic {
                         origin: Some((module.path.clone(), module.source.clone())),
                         span: import.span,
                         message: format!(
-                            "the language model name `{alias}` is also imported by `{}`; a prompt routes to a language model by its name, which is one name across the program",
+                            "the {kind} name `{alias}` is also imported by `{}`; {why}, which is one name across the program",
                             first.display()
                         ),
                         hint: Some(format!("import one of them under another name, such as `as {alias}_{}`", module.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("module"))),
@@ -430,5 +433,17 @@ fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
             code: "E0338",
         }]
         }
+    }
+}
+
+/// What kind of model is known by one name across the whole program, and
+/// why: a language model, which prompts route to by name, and an embedding
+/// model, whose vectors are named by it (`Embedding<minilm>`). `None` for a
+/// model each module keeps to itself.
+fn named_across_the_program(model: &corvid_types::LoadedModel) -> Option<(&'static str, &'static str)> {
+    match model {
+        corvid_types::LoadedModel::Language(_) => Some(("language model", "a prompt routes to a language model by its name")),
+        corvid_types::LoadedModel::Embedder(_) => Some(("embedding model", "an embedding model's vectors are known by its name")),
+        _ => None,
     }
 }

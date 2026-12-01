@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Embeddings from a local model (E5)
+
+`import model "<sentence-transformers folder>" as minilm` gives `Embedding<minilm>` and `minilm.embed(text)`, in-process. With the local reranker (B4), a program embeds, searches and reranks with no provider.
+
+Built in three commits: the shared folder reading (`text_model`, which the reranker now uses too), the encoder with a tiny test model, then the language and runtime.
+
+Decisions:
+- **The folder says the length** and the pooling; the source repeats neither. Pooling is the model's own (mean under the mask, or the first token, normalized when listed); any other is refused, never approximated.
+- **A text too long is refused, never cut,** pointing to `text.chunks`.
+- **One identity function.** `ir_embedding_identity` gives a declared model's identity and a local folder's (its files' SHA-256 under the `local` provider); the runtime registry and the PostgreSQL column comment both call it, so what a column records is what a search checks. The same files give the same identity on every machine.
+- **Everything after `embed` is shared:** the local embedder plugs into the embedding registry, so tracing, replay, the length check, tables, `nearest` and budgets are the hosted path's.
+- **One name across the program,** as for language models (`E0339`), since vectors are known by the model's name.
+
+**Found and fixed:** the table test harness created tables from a program at a fixed path, so a program importing a model folder could not be set up; `create_tables_at` names the program's place.
+
+**Proof:** `crates/corvid-models/tests/sentence_encoder_folders.rs` and `crates/corvid-driver/tests/local_embeddings.rs`, the latter on SQLite and PostgreSQL.
+
 ### The installers find the latest release without GitHub's API
 
 The macOS platform-parity job failed on a pull request: no prebuilt archive exists for that machine, so the installer falls back to building from source, and it asked GitHub's API for the latest stable tag. The API rate-limits unauthenticated requests, which a shared CI runner or an office network quickly reaches. It answered 403, and the install failed.
@@ -28,6 +45,23 @@ Decisions:
 Desktop's first loaded gate after the search-path change failed three table tests at the one-time move of pgvector into `corvid_extensions`: another process used the type, or a test's own `CREATE EXTENSION` ran, at that moment, and the setup panicked without the database's words. It now skips the lock and the move once pgvector is in place, which is every run but the first, and retries a failed attempt after rolling it back, showing the database's message and code if every try fails.
 
 **Proof:** eight concurrent runs of six table test files, starting from pgvector in `public`, all pass.
+### Model prices, MP-3: an unpriced call's cost is unknown, never $0
+
+Outside a budget, a call to a billed provider's model with no price still runs, and it was recorded as costing $0. Totals, `observe` and lineage then reported a complete-looking spend that was not.
+
+**Now:**
+- Every usage record carries `cost_known`. It is true when the model is priced, or its provider bills nothing (Ollama, a test mock), and false for an unpriced billed call.
+- The `llm.usage` event carries `cost_known` and `prices`, the per-million rates the cost came from, so a replay or an audit recomputes the cost from the event alone.
+- The ledger's totals and the `observe` summary count `unknown_cost_calls` and leave them out of `cost_usd`.
+- Lineage spans carry `cost_known` (left out when true, so lineage written before reads unchanged) and render as `cost=unknown`.
+
+The flag is `cost_known` rather than the design's `priced`, because a free local call is not unpriced: its cost is known to be $0.
+
+**Proof:**
+- the ledger and summary count unknown calls apart;
+- a lineage step of unknown cost renders as unknown, and old lineage reads as known;
+- a call's rates read back per million, cache rates included;
+- the runtime's 603 tests and the CLI's `observe` and lineage tests pass.
 
 ### `trace-diff --stack` walks the range that was typed, even in CI
 

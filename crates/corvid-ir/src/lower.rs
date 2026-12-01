@@ -2160,6 +2160,16 @@ impl<'a> Lowerer<'a> {
         if entry.kind != DeclKind::Import || !self.is_model_import(entry.span) {
             return None;
         }
+        // `minilm.embed(text)` on an imported embedding model (embeddings
+        // E5): the same call a declared model's `embed` is, named by the
+        // import, one name across the program.
+        if field.name == "embed" {
+            return Some(IrExprKind::Call {
+                kind: IrCallKind::Embed { model: name.name.clone() },
+                callee_name: format!("{}.embed", name.name),
+                args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+            });
+        }
         // The checker allowed `rerank` only on a reranker (AI breadth B4).
         if field.name == "rerank" {
             return Some(IrExprKind::Call {

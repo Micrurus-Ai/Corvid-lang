@@ -1184,7 +1184,7 @@ agent board_controls(card: Int) -> String:
         spec: "docs/reference/tables.md#search-by-meaning",
         roadmap: "docs/proposals/embedding-types.md",
         test: "crates/corvid-driver/tests/tables_grounded.rs + crates/corvid-driver/tests/embedding_types.rs + crates/corvid-driver/tests/embedding_calls.rs + crates/corvid-driver/tests/tables_embedding_columns.rs + crates/corvid-driver/tests/tables_nearest.rs + crates/corvid-driver/tests/ranked_type.rs + crates/corvid-driver/tests/text_chunks.rs",
-        non_scope: "The interpreter only: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed; local sentence-embedding models are next. No model is bundled or downloaded.",
+        non_scope: "The interpreter only: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed; No model is bundled or downloaded.",
         source: r#"effect embedding_call:
     cost: $0.00002
 
