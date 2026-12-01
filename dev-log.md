@@ -21,6 +21,16 @@ The compile-time check added each step's worst case as floating-point dollars. S
 
 This completes exact money: prices, costs, totals and budgets are exact from the source to the run, in both engines.
 
+### The installers find the latest release without GitHub's API
+
+The macOS platform-parity job failed on a pull request: no prebuilt archive exists for that machine, so the installer falls back to building from source, and it asked GitHub's API for the latest stable tag. The API rate-limits unauthenticated requests, which a shared CI runner or an office network quickly reaches. It answered 403, and the install failed.
+
+**Now:** both installers (`install.sh` and `install.ps1`) first read the latest tag from where the website's `releases/latest` page redirects (`.../releases/tag/<tag>`). That page is not rate-limited. The API is the second try, and when both fail, the error names both and says to set `CORVID_VERSION`.
+
+**Proof:** `install/test_source_install.py` now installs twice: once through the API, and once with the API refusing and only the redirect answering. The live page redirects to `v0.1.0`.
+
+**Found while checking this PR:** the Windows offline-upgrade test had failed on `main` since 2026-11-29, and it was a real bug. The installer runs with `$ErrorActionPreference = 'Stop'`, and Windows PowerShell 5.1 turns a program's redirected stderr into errors that `Stop` makes fatal. So when GitHub could not be reached, the tag check's `git ls-remote` printed `unable to access` and ended the install with a raw PowerShell error, before the clone could report the network problem. The tag check now runs with `Continue` and reads only git's exit code.
+
 ### Exact money, EM-2: a compiled program's budget is exact too
 
 EM-1 made the interpreter's money exact, but a compiled native program still added floating-point dollars in its observation scopes. A $0.30 `@budget` there stopped the third of three $0.10 calls, so the two ways of running a program disagreed on the same source.

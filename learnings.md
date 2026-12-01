@@ -8,6 +8,8 @@ A compiled native program now holds its `@budget` exactly, as the interpreter do
 
 Money in a run is exact. A model call's cost, the usage totals, `observe` and `@budget` are exact decimal amounts, not floating point. Three $0.10 calls fit a $0.30 budget, and long runs no longer drift by fractions of a cent. A budget is charged the cache-read price for a cached call, as the usage ledger already records it.
 
+The installers no longer fail when GitHub's API rate-limits you. They find the latest release from GitHub's website first, and use the API only as a second try.
+
 Rerank search results with a local cross-encoder: `import model "models/<cross-encoder folder>" as ranker effects: ...`, then `ranker.rerank(question, found, fn (c) -> c.text)`. A grounded search reranked stays grounded, so it can still be cited.
 
 An assistant's request waiting for your confirmation now survives a restart of `corvid serve`. If you revoke the assistant's grant before confirming, the request is refused (`410`) and nothing runs.
