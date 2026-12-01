@@ -140,6 +140,10 @@ pub enum JobCheckpointKind {
     AgentStep,
     ToolResult,
     PartialOutput,
+    /// One model or tool call's result, journaled so a job that runs again
+    /// serves it instead of calling again (batch requests BR-1). Not a
+    /// step: it uses none of a loop's allowance.
+    CallResult,
 }
 
 impl JobCheckpointKind {
@@ -148,6 +152,7 @@ impl JobCheckpointKind {
             Self::AgentStep => "agent_step",
             Self::ToolResult => "tool_result",
             Self::PartialOutput => "partial_output",
+            Self::CallResult => "call_result",
         }
     }
 }

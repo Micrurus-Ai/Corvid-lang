@@ -173,6 +173,7 @@ pub(super) fn parse_missed_policy(policy: &str) -> ScheduleMissedPolicy {
 pub(super) fn parse_checkpoint_kind(kind: &str) -> JobCheckpointKind {
     match kind {
         "tool_result" => JobCheckpointKind::ToolResult,
+        "call_result" => JobCheckpointKind::CallResult,
         "partial_output" => JobCheckpointKind::PartialOutput,
         _ => JobCheckpointKind::AgentStep,
     }

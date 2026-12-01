@@ -96,7 +96,18 @@ impl Runtime {
                 args: args.clone(),
             });
         }
-        let dispatch_result: Result<serde_json::Value, RuntimeError> = if is_stdlib_secret_tool(name)
+        // In a durable job, a result an earlier attempt recorded is served
+        // instead of running the tool again (batch requests BR-1). Values
+        // that are never recorded anywhere, a secret read or a random
+        // token, are never journaled either.
+        let journaled = if is_stdlib_secret_tool(name) || super::crypto_tools::is_random_token_tool(name) {
+            super::job_journal::Journaled::Off
+        } else {
+            self.journal_lookup("tool", serde_json::json!({ "tool": name, "args": args }))?
+        };
+        let dispatch_result: Result<serde_json::Value, RuntimeError> = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+            Ok(recorded.clone())
+        } else if is_stdlib_secret_tool(name)
         {
             // Secrets RE-READ on replay instead of substituting: the
             // trace deliberately never stores the value (the recorded
@@ -177,6 +188,9 @@ impl Runtime {
         } else {
             self.tools.call(name, implementation_args.to_vec()).await
         };
+        if let (super::job_journal::Journaled::Record(label), Ok(value)) = (&journaled, &dispatch_result) {
+            self.journal_record(label, value)?;
+        }
         // Record a FAILING tool's error as a substitutable ToolResult
         // (slice 52d-3) so replay reproduces it — e.g. a failing
         // `parallel` arm that triggers reversibility-guarded
@@ -1491,7 +1505,23 @@ impl Runtime {
         };
         let mut result_trace_model = trace_model.to_string();
         let mut result_trace_model_version = trace_model_version.clone();
-        let resp = if let Some(replay) = replay {
+        // In a durable job, an answer an earlier attempt recorded is served
+        // instead of asking the provider again (batch requests BR-1). A
+        // streamed prompt delivers its answer as it arrives and is not
+        // journaled; a request with a tool turn belongs to a function-calling
+        // prompt, which journals its own turns.
+        let journaled = if !streamed && req.tool_turn.is_none() {
+            self.journal_lookup(
+                "model",
+                serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
+            )?
+        } else {
+            super::job_journal::Journaled::Off
+        };
+        let resp = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+            let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
+            LlmResponse::new(recorded["response"].clone(), usage)
+        } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
             } else {
@@ -1577,6 +1607,9 @@ impl Runtime {
                 }
             }
         };
+        if let super::job_journal::Journaled::Record(label) = &journaled {
+            self.journal_record(label, &serde_json::json!({ "response": resp.value, "usage": resp.usage }))?;
+        }
         if let Some(fingerprint) = cache_fingerprint.as_deref() {
             self.prompt_cache
                 .insert(fingerprint.to_string(), resp.clone());
