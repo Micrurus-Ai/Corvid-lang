@@ -9,6 +9,7 @@
 pub mod decl;
 pub mod effect;
 pub mod expr;
+mod model_methods;
 pub mod model_price;
 pub mod media_formats;
 pub mod replay_expr;

@@ -206,7 +206,7 @@ impl LanguageServerState {
         let result = self
             .documents
             .get(&uri)
-            .map(|text| crate::completion::imported_members_at(&self.documents, &uri, text, position)
+            .map(|text| crate::completion::receiver_members_at(&self.documents, &uri, text, position)
                 .unwrap_or_else(|| completion_at(text, position)))
             .map(serde_json::to_value)
             .transpose()

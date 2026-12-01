@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Editor completion for declared models
+
+The language server resolves the receiver in the open document and uses the same capability list as the checker. A prompt-routing model with no declared methods has an empty completion list after the dot. Prefix completion preserves the existing module-member behavior.
+
 ### Reranking with a local cross-encoder (B4)
 
 `ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.
