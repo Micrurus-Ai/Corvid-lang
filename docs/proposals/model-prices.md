@@ -120,6 +120,17 @@ agent triage(ticket: Ticket) -> Verdict:
     - A provider tokenizer per model: exact, but it would need every provider's tokenizer at compile time, and the byte bound is already sound.
     - Keeping `max_cost_usd` for compatibility: refused, it is wrong. Its one frontend reader, the developer console's cost badge (`crates/corvid-abi/src/dev_console.rs`), moves to `capabilities.cost` when MP-4b lands and shows no estimate for an older contract without it. The `@approval` policy's `max_cost_usd` is a different value, the approved spending limit, and keeps its name and meaning.
     - One `unknown_because` sentence: replaced by the structured list at frontend development's review, so the console and editor need not parse English.
+  - **MP-4a in detail**, written 2026-11-30 after the review:
+    - **Bounds first, prices later.** The compiler records, on each prompt node of the cost tree, the model calls one run of the prompt makes: for each call, the model (a named one, one of several for `route` and `rollout`, or the deployment's default when the prompt names none), an input token bound and an output token bound. A priced bound is then computed from the tree and a price table, which is how the frontend asked for it: the compiler sets the token and call bounds, and the contract applies the runtime's pricing. `corvid serve` prices with the deployment's effective prices and its default model; `corvid build` prices with declared prices only, so a prompt on the default model is unknown there, with that reason.
+    - **The tree's worst case**, as `@budget` computes it: a sequence adds, a branch takes its dearer side, a bounded loop multiplies, an unbounded loop is unknown (`unbounded_loop`). A choice among models takes the dearest.
+    - **The input bound of one call**, in bytes of UTF-8, at one token per byte at most:
+      - the template's fixed text and system messages, exactly;
+      - each `String` argument it renders, at 4 bytes for each character its `where len(x) <= N` allows;
+      - each other argument, in its JSON form: `Int` and `Bool` exactly by their widest value, a `Float` at its longest printed form, and a record or list only when every part is bounded;
+      - the output schema sent with a structured result, exactly;
+      - a fixed allowance per message for the chat framing.
+    - **Unknown inputs.** An argument with no maximum length (`no_max_length`), a conversation history (`unbounded_history`), an image (`image_input`), and a prompt that calls tools, whose results go back to the model (`tool_results`), make the call's input unknown. The output is unknown without `max_tokens` (`no_max_tokens`).
+    - **Reasons** carry the declaration's qualified ID as `subject`, are kept in source order, and are deduplicated.
   - **Slices.** MP-4a: the bound in the cost analysis, with the prompt input bound and the unknown reasons, and tests. MP-4b: the contract fields and `corvid serve`'s effective prices, with the frontend told. MP-4c: `@budget` uses the priced bound, so a budgeted agent's worst case includes its model calls.
   - **Found while designing:** when a provider reports no usage, the interpreter charges a characters-over-four estimate (`effect_compose::estimate_tokens`), which can charge a budget less than the call cost. Filed on the backend roadmap.
 
