@@ -1,17 +1,22 @@
 # Personal Executive Agent — Operator Runbook
 
-This runbook is the operational source of truth for running the Personal
-Executive Agent backend in development, staging, and production. The PEA is
-a reference Corvid application: it triages inbox threads, drafts replies,
-schedules and prepares meetings, generates daily briefs, extracts tasks,
-tracks follow-ups, and gates every external write behind a typed approval
-contract.
+This runbook covers running the Personal Executive Agent backend in
+development, staging, and production. The PEA is a reference Corvid
+application: it models inbox triage, reply drafts, meeting preparation,
+daily briefs, task extraction and follow-ups, and puts every external write
+behind an approval.
 
-Every procedure below is grounded in surfaces the app actually ships. The
-schema manifest at [`src/main.cor`](../src/main.cor) declares the canonical
-counts (5 migrations / 12 tables / 5 connectors / 4 durable jobs / 5
-approval contracts) and `corvid serve` exposes the routes
-that drive each procedure.
+Every procedure below names only commands, files and behavior that exist
+today, with a pointer to the code or test that makes it true. Where Corvid
+ships nothing for a need (metrics, alert routing, a Postgres backend for this
+app), the section says so and the operator supplies it.
+
+**What the app is today.** The routes return fixed demo values built in
+[`src/main.cor`](../src/main.cor); the program declares no `database` block
+and no `connector`, so the served program does not read or write the tables
+the migrations create, and it calls no provider. The migrations, seeds, mock
+fixtures and connector manifest are the app's data model and fixtures, held
+true by `crates/corvid-cli/tests/reference_apps.rs`.
 
 ## Table of contents
 
@@ -38,45 +43,52 @@ that drive each procedure.
 
 ### What the Personal Executive Agent does
 
-The Personal Executive Agent runs four durable jobs on a workday cron and
-exposes a typed HTTP surface for every action a human executive's assistant
-takes on their behalf:
+The source declares four scheduled jobs (`schedule` declarations at the end
+of [`src/main.cor`](../src/main.cor)) and a typed HTTP surface:
 
-- `daily_brief_job` (cron `0 7 * * 1-5` America/New_York) — prepares a
-  morning brief covering high-priority inbox threads, the day's meetings,
-  open follow-ups, and outstanding tasks.
-- `meeting_prep_job` (cron `0 6 * * 1-5` America/New_York) — gathers
-  context packets for upcoming calendar events: prior threads, relevant
-  files, attendee summaries.
-- `email_triage_job` (cron `*/10 8-18 * * 1-5` America/New_York) — classifies
-  every new inbox thread with urgency, reply-needed, and task-extraction
-  signals at a confidence floor of 0.80.
-- `follow_up_job` (cron `*/15 8-18 * * 1-5` America/New_York) — drives the
-  follow-up reminder loop and renders a draft outbound reply that is
-  approval-gated before any send.
+- `daily_brief_job` (cron `0 7 * * 1-5`, zone `America/New_York`) — the
+  morning brief job.
+- `meeting_prep_job` (cron `0 6 * * 1-5`, zone `America/New_York`) — the
+  meeting preparation job.
+- `email_triage_job` (cron `*/10 8-18 * * 1-5`, zone `America/New_York`) —
+  the inbox triage job. The triage contract check
+  (`inbox_triage_contract_valid`) requires a confidence of at least 0.8.
+- `follow_up_job` (cron `*/15 8-18 * * 1-5`, zone `America/New_York`) — the
+  follow-up job; its contract carries the approval label
+  `SendExecutiveFollowUp`.
 
-Every external write enters one of four approval contracts:
+Each job builds and returns a typed `ExecutiveJobRun` record; none of them
+calls a model or a provider yet.
 
-| Approval label | Tool | Effect | Required role | Cost ceiling |
-|---|---|---|---|---|
-| `SendFollowUpEmail` | `send_follow_up_email` | `send_email` | Reviewer | $0.25 |
-| `EditCalendarEvent` | `edit_calendar_event` | `calendar_write` | Reviewer | $0.25 |
-| `EditTaskItem` | `edit_task_item` | `task_write` | Reviewer | $0.10 |
-| `SendChatMessage` | `send_chat_message` | `chat_write` | Reviewer | $0.10 |
+Five dangerous tools are declared, and each is reached only through an agent
+whose body starts with an `approve` statement, served by an approval-gated
+`POST` route:
 
-A fifth approval contract is filed (per the maturity bar) for the
-`ExternalCalendarShare` flow and ships in the same maturity track.
+| Approve label | Tool | Effect | Route |
+|---|---|---|---|
+| `SendFollowUpEmail` | `send_follow_up_email` | `send_email` | `POST /actions/follow-up/send` |
+| `EditCalendarEvent` | `edit_calendar_event` | `calendar_write` | `POST /actions/calendar/edit` |
+| `EditTaskItem` | `edit_task_item` | `task_write` | `POST /actions/task/edit` |
+| `SendChatMessage` | `send_chat_message` | `chat_write` | `POST /actions/chat/send` |
+| `ExternalCalendarShare` | `external_calendar_share` | `calendar_share` | `POST /actions/calendar/share` |
+
+The policy `corvid serve` enforces for each of these routes is the route's
+`@approval(...)` line: role `reviewer`, a 15-minute expiry
+(`expires_ms: 900000`), a `$5.00` cost ceiling, irreversible (see
+`crates/corvid-cli/src/serve_approval.rs`). Section 16 lists the separate
+contract values the program returns as data.
 
 ### What the Personal Executive Agent does not do
 
-- Send email, edit calendars, write tasks, or post chat messages without
-  human approval.
-- Talk to real provider APIs in the default mode. The default
-  `CORVID_CONNECTOR_MODE=mock` keeps every connector in offline mode with
-  deterministic mock fixtures.
-- Store passwords or raw provider tokens in process memory beyond the
-  scope of a single connector call. Tokens live in the encrypted
-  connector-token store managed by the runtime.
+- Run a dangerous tool without an approval: calling one without a preceding
+  `approve` is compile error `E0101`
+  (see `crates/corvid-types/src/errors/error_kind.rs`).
+- Talk to a provider API. The program declares no `connector`; the five
+  connector bindings are fixed demo records.
+- Implement the dangerous tools. No `tools.py` or tool library ships with the
+  app, so an approved action fails with "no handler registered for tool"
+  until the operator supplies one (`corvid serve --with-tools-cdylib`, see
+  `crates/corvid-cli/src/cli/root.rs`).
 - Make autonomous decisions in finance, legal, or regulated domains. Those
   are explicit non-goals; the security model
   [`security-model.md`](../security-model.md) names them.
@@ -87,117 +99,124 @@ A fifth approval contract is filed (per the maturity bar) for the
 
 ### Process layout
 
-The PEA runs as a single Corvid server binary plus a SQLite or Postgres
-backing store. The app is served by `corvid serve` (the interpreter-backed HTTP server). In production the binary is wrapped in a
-distroless OCI image; `corvid serve` serves all HTTP routes and a `corvid jobs run` worker process runs the durable-job pool, the scheduler, the OTLP exporter, and the metrics
-endpoint.
+Two kinds of process, each a `corvid` command:
 
 ```
-+---------------------------+
-|   corvid jobs run         |
-|   (durable job pool,      |  <-- handles cron + on-demand jobs,
-|    N tokio workers)       |      respects budget + retry policies
-+------------+--------------+
-             |
-             | lease + execute via Runtime
-             v
-+---------------------------+      +-----------------------------+
-|   corvid serve            |<---->|   SQLite or Postgres store  |
-|   (HTTP routes from       |      |   - queue_jobs              |
-|    main.cor)              |      |   - queue_job_checkpoints   |
-+------+--------------------+      |   - approvals               |
-       |                           |   - audit_events            |
-       | trace events              |   - sessions / api_keys     |
-       v                           |   - tenants / users         |
-+---------------------------+      |   - connector_accounts      |
-|   trace store + OTLP      |      |   - work_items / drafts     |
-|   exporter                |      |   - calendar / briefs       |
-+---------------------------+      +-----------------------------+
-       |
-       | Prometheus exposition
-       v
-+---------------------------+
-|   /metrics (text)         |
-+---------------------------+
++------------------------------+      +--------------------------------+
+|  corvid serve src/main.cor   |      |  corvid schedule run           |
+|  HTTP routes from main.cor,  |      |    --source src/main.cor       |
+|  /healthz, /readyz,          |      |  registers the 4 schedules,    |
+|  /openapi.json,              |      |  fires them into the durable   |
+|  /.well-known/corvid,        |      |  job queue and runs them with  |
+|  /__approvals, /__activity   |      |  its worker pool               |
++--------------+---------------+      +---------------+----------------+
+               |                                      |
+               v                                      v
+  CORVID_SERVE_DATA_DIR (optional):       queue state (SQLite file,
+  approvals.sqlite, activity.sqlite,      default target/corvid-jobs.sqlite)
+  auth.sqlite; in memory when unset       + per-job traces in
+                                          target/trace/jobs/<job-id>.jsonl
 ```
+
+- `corvid serve` serves the routes, the health routes and the built-in
+  endpoints (see `crates/corvid-cli/src/serve_cmd.rs`).
+- `corvid schedule run` turns each `schedule` declaration into a durable
+  cron schedule and runs the fired jobs (see
+  `crates/corvid-cli/src/commands/schedule.rs`). `corvid jobs run --source
+  src/main.cor` runs a worker pool over the same queue without the
+  scheduler (see `crates/corvid-cli/src/commands/jobs.rs`).
+- The app's own SQLite database (`data/pea.sqlite` below) is created by
+  `corvid migrate` and loaded from `seeds/`; no process reads it yet.
+
+Corvid ships no metrics endpoint and no OTLP exporter process; see §9.
 
 ### Routes
 
-The HTTP surface declares 24 routes covering schema introspection, demo
-flows, auth, approvals, and approval-gated execute actions. The full set is
-in [`src/main.cor`](../src/main.cor); the operational subset operators care
-about is:
+The `server personal_executive_agent_api` block declares 28 routes. The
+operational subset:
 
-- `GET /schema` — manifest with table/connector/job/approval counts. First
-  health check after deployment.
+- `GET /schema` — the manifest returned by `executive_schema_manifest()`.
+  First check after deployment (tested in
+  `crates/corvid-cli/tests/serve_smoke.rs`).
 - `GET /schema/tenant`, `GET /schema/user`, `GET /schema/inbox-thread`,
   `GET /schema/draft-reply`, `GET /schema/calendar-event`,
   `GET /schema/meeting-prep`, `GET /schema/daily-brief`,
-  `GET /schema/task`, `GET /schema/follow-up` — typed schema probes; used
-  by the deployment smoke test.
+  `GET /schema/task`, `GET /schema/follow-up` — typed schema probes.
 - `GET /inbox/triage/mock`, `GET /drafts/reply/mock`,
   `GET /calendar/schedule/mock`, `GET /jobs/durable/mock`,
   `GET /brief/daily/mock`, `GET /meeting-prep/mock`, `GET /follow-ups/mock`
-  — deterministic mock flows. Used in CI integration tests + the live
-  drift narrator.
+  — deterministic demo flows.
 - `POST /auth/session/login`, `POST /auth/api-key/login`,
-  `GET /auth/status`, `GET /auth/api-key/status` — auth surface.
-- `GET /approvals/follow-up`, `GET /approvals/surface` — approval queue
-  surface for the reviewer UI.
+  `GET /auth/status`, `GET /auth/api-key/status` — demo auth records (they
+  return fixed values; real sign-in is the `identity` block's
+  `/auth/google/login` route, see `crates/corvid-cli/src/serve_auth/routes.rs`).
+- `GET /approvals/follow-up`, `GET /approvals/surface` — the approval
+  records the program models.
 - `POST /actions/follow-up/send`, `POST /actions/calendar/edit`,
-  `POST /actions/task/edit`, `POST /actions/chat/send` — the four
-  approval-gated execute actions. Every POST goes through an `approve`
-  statement in source; the compiler rejected the binary when the gate was
-  missing.
+  `POST /actions/task/edit`, `POST /actions/chat/send`,
+  `POST /actions/calendar/share` — the five approval-gated execute actions.
+  Each `requires authenticated` and carries an `@approval` policy.
+
+Built-in routes every `corvid serve` adds (see
+`crates/corvid-cli/src/serve_cmd.rs`): `GET /healthz` and `GET /readyz`
+(both answer `200` once the server is up), `GET /openapi.json`,
+`GET /.well-known/corvid` (the Application Contract), `GET /__approvals`,
+`GET /__approvals/:id`, `POST /__approvals/:id/approve`,
+`POST /__approvals/:id/deny`, and `GET /__activity`.
 
 ### Durable jobs
 
-Four durable jobs run as the workday operational core. Each is
-`@replayable`, carries a typed `ExecutiveJobContract`, declares a
-deterministic budget ceiling, exponential-jitter retry with cap, and emits
-a stable `replay_key`:
+The four job agents are `@replayable` and each returns an
+`ExecutiveJobRun` holding an `ExecutiveJobContract`:
 
-| Job | Cron | Budget | Max attempts | Effects | Approval-gated? |
-|---|---|---|---|---|---|
-| `daily_brief_job` | `0 7 * * 1-5` | $0.75 | 5 | `inbox_read`, `calendar_read`, `executive_llm` | No (read-only) |
-| `meeting_prep_job` | `0 6 * * 1-5` | $0.75 | 5 | `inbox_read`, `calendar_read`, `executive_llm` | No (read-only) |
-| `email_triage_job` | `*/10 8-18 * * 1-5` | $0.75 | 5 | `inbox_read`, `executive_llm`, `task_write` | No (task writes are internal) |
-| `follow_up_job` | `*/15 8-18 * * 1-5` | $0.75 | 5 | `inbox_read`, `executive_llm`, `send_email`, `task_write` | Yes (`SendExecutiveFollowUp`) |
+| Job | Cron | Effects | Contract approval label |
+|---|---|---|---|
+| `daily_brief_job` | `0 7 * * 1-5` | `inbox_read`, `calendar_read`, `executive_llm` | none |
+| `meeting_prep_job` | `0 6 * * 1-5` | `inbox_read`, `calendar_read`, `executive_llm` | none |
+| `email_triage_job` | `*/10 8-18 * * 1-5` | `inbox_read`, `executive_llm`, `task_write` | none |
+| `follow_up_job` | `*/15 8-18 * * 1-5` | `inbox_read`, `executive_llm`, `send_email`, `task_write` | `SendExecutiveFollowUp` |
 
-The follow-up job is the only one that *requires* an approval. Every
-`@replayable` job in the PEA goes through the cross-layer replay
-quarantine — see [`docs/phases/phase-38-replay-quarantine.md`](../../../../docs/phases/phase-38-replay-quarantine.md)
-for the full quarantine surface.
+The contract records 5 attempts, a `$0.75` budget and an
+`exponential_jitter` retry plan (1 s to 600 s) as data. The queue does not
+read those values. What the queue applies to a scheduled job is what
+`corvid schedule run` registers: at most 3 retries, no budget, missed-fire
+policy `fire_once_on_recovery`, schedule id `sched_<agent>_<index>` (see
+`crates/corvid-cli/src/commands/schedule.rs`). A failed attempt waits
+1 s × the attempt number before the next one, and a job past its retries
+moves to `dead_lettered` (see `crates/corvid-runtime/src/queue/leases.rs`).
+
+Replaying a recorded job quarantines its side effects: a write during replay
+fails with `QuarantineViolation` instead of reaching the outside world (see
+`crates/corvid-runtime/src/db.rs` and
+[`docs/phases/phase-38-replay-quarantine.md`](../../../../docs/phases/phase-38-replay-quarantine.md)).
 
 ### Connectors
 
-Five mock connectors are wired by default (`email`, `calendar`, `tasks`,
-`chat`, `files`). Each is declared in
-[`connectors/mock_manifest.json`](../connectors/mock_manifest.json) with
-`approval_required: true` and `replay_policy: quarantine_writes`.
-
-Real provider mode binds:
-- `email` → Gmail / Google Workspace
-- `calendar` → Google Calendar (Outlook via M365 is filed)
-- `tasks` → Linear (GitHub Issues is filed)
-- `chat` → Slack
-- `files` → local filesystem index (S3 / GCS post-v1.0)
+Five connector bindings are modeled (`email`, `calendar`, `tasks`, `chat`,
+`files`): as demo records in `src/main.cor`, as seed rows in
+`executive_connector_accounts`, and in
+[`connectors/mock_manifest.json`](../connectors/mock_manifest.json), where
+each has `approval_required: true` and `replay_policy: quarantine_writes`
+(tested in `crates/corvid-cli/tests/reference_apps.rs`). No `connector`
+declaration exists, so nothing calls a provider. Binding real providers is
+not built for this app.
 
 ### Tables (12)
 
-The five migrations under
-[`migrations/`](../migrations/) bring up 12 tables:
+The five migrations under [`migrations/`](../migrations/) create 12 tables
+(tested in `crates/corvid-cli/tests/reference_apps.rs`):
 
-- `0001_identity.sql` — `tenants`, `users`, `roles`, `user_roles`
-- `0002_connector_accounts.sql` — `connector_accounts`, `connector_tokens`
-- `0003_work_items.sql` — `work_items`, `drafts`
-- `0004_calendar_and_briefs.sql` — `calendar_events`, `meeting_prep_packets`,
-  `daily_briefs`
-- `0005_approvals_jobs_traces.sql` — `approvals`, `audit_events`,
-  `queue_jobs`, `queue_job_checkpoints`, `trace_lineage`
+- `0001_identity.sql` — `executive_tenants`, `executive_users`
+- `0002_connector_accounts.sql` — `executive_connector_accounts`
+- `0003_work_items.sql` — `executive_inbox_threads`,
+  `executive_draft_replies`, `executive_tasks`, `executive_follow_ups`
+- `0004_calendar_and_briefs.sql` — `executive_calendar_events`,
+  `executive_meeting_prep_packets`, `executive_daily_briefs`
+- `0005_approvals_jobs_traces.sql` — `executive_job_runs`,
+  `executive_approval_audits`
 
-(Some tables span multiple migration files; the count of 12 reflects the
-schema manifest assertion in `executive_schema_manifest()`.)
+The durable queue, approval queue and sign-in stores are separate SQLite
+files the runtime creates itself (see §7).
 
 ---
 
@@ -205,196 +224,223 @@ schema manifest assertion in `executive_schema_manifest()`.)
 
 ### Prerequisites
 
-- Rust 1.83+ toolchain (matches the workspace `rust-toolchain.toml`).
-- SQLite 3.40+ (`rusqlite` ships its own bundled SQLite; system one is
-  used only for `sqlite3` interactive inspection).
-- The `corvid` CLI built from this repo:
+- A Rust toolchain at the workspace's `rust-version` (1.98, in the root
+  `Cargo.toml`), to build the `corvid` CLI from this repo:
   ```bash
   cargo install --path crates/corvid-cli
   ```
   Or run via `cargo run -q -p corvid-cli --`.
+- The `sqlite3` shell, only to load the seed file and inspect databases. The
+  runtime bundles its own SQLite.
 
-No provider credentials are needed for local development — the default
-`CORVID_CONNECTOR_MODE=mock` keeps every connector offline.
+No provider credentials are needed. `corvid serve` does need the two
+sign-in variables the `identity` block reads (any values work locally; real
+Google sign-in needs real ones).
 
 ### Boot from a fresh clone
 
 ```bash
+# From the repository root: generate the deployment files. The generated
+# .env.example names each variable the program reads.
+corvid deploy compose examples/backend/personal_executive_agent \
+  --out examples/backend/personal_executive_agent/deploy/compose
 cd examples/backend/personal_executive_agent
-
-# Stage the local env: the generated .env.example names each variable the
-# program reads. The example writes to ./local-pea/ by default.
-corvid deploy compose . --out deploy/compose
-cp deploy/compose/.env.example .env.local
+cp deploy/compose/.env.example .env.local     # fill in the values
 export $(grep -v '^#' .env.local | xargs)
 
-# 1. Type-check the source against the workspace stdlib.
+# 1. Type-check the source.
 corvid check src/main.cor
 
-# 2. Apply migrations to a fresh SQLite database.
+# 2. Apply the migrations to a fresh SQLite database.
 mkdir -p data
-corvid migrate up --dir migrations --state data/pea.sqlite
+corvid migrate up --dir migrations --database data/pea.sqlite \
+  --state data/pea-migrations.json
 
-# 3. Load seed fixtures so the demo flows produce content.
+# 3. Load the seed fixtures.
 sqlite3 data/pea.sqlite < seeds/demo.sql
 
 # 4. Run the typed evals.
 corvid eval evals/hardening_eval.cor
 
-# 5. Boot the server.
+# 5. Boot the server (default address 127.0.0.1:8080).
 corvid serve src/main.cor
 
 # 6. Smoke check in another shell.
+curl -i http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/schema
-curl http://127.0.0.1:8080/auth/status
 curl http://127.0.0.1:8080/jobs/durable/mock
 ```
 
+`corvid deploy compose` needs the app's folder path, not `.`: it names the
+generated files after the folder (see
+`crates/corvid-cli/src/deploy_cmd/compose.rs`). `corvid serve` refuses to
+start, naming the variable, when `CORVID_OAUTH_GOOGLE_CLIENT_ID` or
+`CORVID_OAUTH_GOOGLE_CLIENT_SECRET` is unset (see
+`crates/corvid-cli/src/serve_auth/context.rs`). The eval prints
+`1 passed, 0 failed` (tested in `crates/corvid-cli/tests/reference_apps.rs`).
+
 Expected: `GET /schema` returns
 `{"service":"personal_executive_agent","migration_count":5,"table_count":12,"connector_count":5,"job_count":4,"approval_count":5,"default_mode":"mock"}`.
-If anything differs from those counts, stop and inspect — the schema
-manifest is a contract surface, not a status report.
+These numbers are constants in `executive_schema_manifest()`, not readings
+of the database: the response proves the right program is being served, not
+that migrations ran. Check migrations with `corvid migrate status` (§6).
 
 ### Workday simulation
 
-To exercise the four durable jobs without waiting on cron, enqueue one of
-each:
+To run the jobs without waiting for cron, enqueue them by agent name (the
+queue's task is the agent's name; a task naming no agent is skipped, see
+`crates/corvid-vm/src/jobs.rs`). The payload is the agent's arguments as a
+JSON array:
 
 ```bash
-corvid jobs enqueue --state data/pea.sqlite --task daily_brief \
+corvid jobs enqueue --state data/pea-jobs.sqlite --task daily_brief_job \
   --payload '["active_users", "business_day"]' --max-retries 5 \
   --budget-usd 0.75 --effect-summary "executive.daily_brief" \
   --replay-key "executive:daily_brief:active_users:business_day"
 
-corvid jobs enqueue --state data/pea.sqlite --task email_triage \
+corvid jobs enqueue --state data/pea-jobs.sqlite --task email_triage_job \
   --payload '["active_users", "workday_window"]' --max-retries 5 \
   --budget-usd 0.75 --effect-summary "executive.email_triage" \
   --replay-key "executive:email_triage:active_users:workday_window"
 
-corvid jobs run --source src/main.cor --state data/pea.sqlite \
+corvid jobs run --source src/main.cor --state data/pea-jobs.sqlite \
   --workers 2 --lease-ttl-ms 60000 --max-runtime-ms 30000
 ```
 
 Inspect outcomes:
 
 ```bash
-corvid jobs inspect --state data/pea.sqlite <job-id>
-corvid jobs explain --state data/pea.sqlite <job-id>
+corvid jobs inspect --state data/pea-jobs.sqlite --job <job-id>
+corvid jobs explain --state data/pea-jobs.sqlite --job <job-id>
 ```
 
-### Live drift narrator (operator-side connector check)
+### Connector manifest drift check
 
 ```bash
-# Compare the shipped manifest against a recorded baseline.
 corvid connectors check \
   --baseline connectors/mock_manifest.json \
   --observed connectors/mock_manifest.json --narrate
 ```
 
-Returns zero drift. Use this when bumping connector versions or rotating
-provider credentials to confirm the manifest still matches the wire shape.
+`--baseline` with `--observed` runs the structural drift detector over two
+JSON files and exits non-zero on any drift (see
+`crates/corvid-cli/src/cli/connectors.rs`). Comparing the manifest with
+itself reports no drift; compare it with a recorded provider response to
+check a real shape.
 
 ### Adversarial corpus
 
-Five named threats live under [`adversarial/`](../adversarial/):
+Six cases live under [`adversarial/`](../adversarial/):
 
-- `missing_replay_key.json` — proves a job cannot be enqueued without a
-  stable replay key.
-- `provider_secret_in_source.json` — proves source-embedded secrets are
-  refused at typecheck.
-- `real_connector_default.json` — proves `mode=real` cannot be the default
-  for any connector in any reference app.
-- `ungated_send.cor` — proves a `send_follow_up_email(...)` call without a
-  preceding `approve SendFollowUpEmail(...)` does not compile.
-- `unredacted_trace.json` — proves the redaction rules in the connector
-  manifest strip message bodies from emitted traces.
-
-Run any one of them against the app's typecheck:
-
-```bash
-corvid check adversarial/ungated_send.cor
-# expects: error[ApprovalMissing] — cdylib build would refuse to sign
-```
+- `ungated_send.cor` and `ungated_share.cor` — a dangerous tool called
+  without an `approve`. `corvid check` refuses each with `E0101`:
+  ```bash
+  corvid check adversarial/ungated_send.cor
+  # expects: error E0101 — dangerous tool called without a prior approve
+  ```
+- `missing_replay_key.json`, `provider_secret_in_source.json`,
+  `real_connector_default.json`, `unredacted_trace.json` — case records
+  (`case`, `must_reject`, `reason`). No command runs them. The one checked
+  mechanically: the raw body marker in `unredacted_trace.json` must not
+  appear in `traces/demo.lineage.jsonl`, and that trace must carry the
+  redaction hash (tested in `crates/corvid-cli/tests/reference_apps.rs`).
 
 ---
 
 ## 4. Setup — staging and production deployment
 
-### Container build
-
-`corvid deploy compose . --out deploy/compose` writes the multi-stage
-Dockerfile for the program, beside the Compose file. Build:
-
-```bash
-cd examples/backend/personal_executive_agent
-corvid deploy compose . --out deploy/compose
-docker build -t pea:$(git rev-parse --short HEAD) -f deploy/compose/Dockerfile .
-```
-
-The build context is the repo root because the Dockerfile copies the
-`corvid` CLI build plus the workspace stdlib. The final stage is
-distroless and includes only:
-
-- The `corvid` binary
-- The compiled `libpersonal_executive_agent.so` cdylib (signed)
-- The migrations directory
-- The seeds directory
-- The `mock_manifest.json` connector manifest
-
-Image size budget: ≤80 MB. Inspect:
-
-```bash
-docker images pea --format '{{.Repository}}:{{.Tag}} {{.Size}}'
-```
-
 ### Deployment files
 
 The deployment files come from the program, so they always match what it
-reads. Generate them where you deploy from:
+reads. Generate them from the repository root:
 
 ```
-corvid deploy compose examples/backend/personal_executive_agent --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
-corvid deploy paas examples/backend/personal_executive_agent --out deploy/paas         # fly.toml, render.yaml, secrets.example
-corvid deploy k8s examples/backend/personal_executive_agent --out deploy/k8s           # deployment.yaml
+corvid deploy compose examples/backend/personal_executive_agent --out deploy/compose   # Dockerfile, docker-compose.yml, .env.example
+corvid deploy paas examples/backend/personal_executive_agent --out deploy/paas         # Dockerfile, fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/personal_executive_agent --out deploy/k8s           # deployment.yaml (Deployment + Service)
 ```
 
-Each names every variable and secret the program reads, and nothing else.
-Set them in the platform's secret store before the first deploy. A program
-that declares connectors also takes `--connector-mode mock|replay|real`; the
-deploy never picks one for you.
+Each names every variable the program reads, and nothing else (see
+`crates/corvid-cli/src/deploy_cmd/needs.rs`; tested in
+`crates/corvid-cli/tests/deploy_manifests.rs`). For this program that is
+`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`.
+Set them in the platform's secret store before the first deploy. The
+program declares no connectors, so `--connector-mode` is refused for it.
+
+What the generated files run (see `crates/corvid-cli/src/deploy_cmd/`):
+
+- The container command is `corvid serve /app/src/main.cor --listen
+  0.0.0.0:8000`.
+- Kubernetes probes `GET /readyz` (readiness) and `GET /healthz`
+  (liveness) on port 8000; the Dockerfile and Compose healthchecks run
+  `corvid check /app/src/main.cor`.
+- Only `corvid serve` is deployed. The scheduler (`corvid schedule run`) is
+  not in any generated file; run it as your own second process (§14).
+- `CORVID_SERVE_DATA_DIR` is not set, so pending approvals, sessions and the
+  activity log live in memory and are lost on restart. Set
+  `CORVID_SERVE_DATA_DIR=/data` (Compose mounts a volume there) to keep
+  them (see `crates/corvid-cli/src/serve_cmd.rs`).
+
+Then:
 
 - Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
-  to build and deploy in one step.
-- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`.
+  to build and deploy in one step (`corvid ship --plan` prints the plan and
+  deploys nothing).
+- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`. The generated
+  object names are the folder name, `personal_executive_agent`, and
+  Kubernetes names may not contain `_`: rename them (for example
+  `personal-executive-agent`) and point `image:` at your built image before
+  applying.
 - Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
+
+### Container build
+
+```bash
+cd examples/backend/personal_executive_agent
+docker build -t pea:$(git rev-parse --short HEAD) -f deploy/compose/Dockerfile .
+```
+
+The build context is the app folder. The Dockerfile downloads a released
+`corvid` build, and the final stage (`gcr.io/distroless/python3-debian12`)
+holds the `corvid` binary, the standard library, the Python runtime support,
+and the app's `src/`, `corvid.toml`, `migrations/`, `evals/` and `traces/`
+(see `crates/corvid-cli/src/deploy_cmd/package.rs`). The generated
+Dockerfile always copies `corvid.toml`, and this app has none, so the build
+stops at that line until the app folder has one.
 
 ### First production boot — sequence of operations
 
-1. Apply migrations against the production database. **Do not let the
-   service auto-migrate.** Migrations are operator actions; the binary
-   refuses to start if the schema version on disk is older than the
-   binary's expected version.
+1. Apply migrations to the database file on the volume. `corvid serve` does
+   not migrate and does not check the schema at startup; migrations are an
+   operator step.
    ```bash
-   corvid migrate up --dir migrations --state $POSTGRES_DSN
-   corvid migrate status --state $POSTGRES_DSN
+   corvid migrate up --dir migrations --database /data/pea.sqlite \
+     --state /data/pea-migrations.json
+   corvid migrate status --dir migrations --database /data/pea.sqlite \
+     --state /data/pea-migrations.json
    ```
-2. Seed reference data ONLY if this is a fresh tenant. Otherwise skip.
+2. Load the seed data only for a fresh demo database. Otherwise skip.
    ```bash
-   psql $POSTGRES_DSN -f seeds/demo.sql
+   sqlite3 /data/pea.sqlite < seeds/demo.sql
    ```
-3. Start the API replica set.
-4. Start the worker replica set with `--source src/main.cor` pointing at
-   the deployed source. `corvid jobs run` refuses to start without a
-   source path.
-5. Confirm OTLP exporter is reaching the collector by tailing the
-   collector logs for the first `corvid.guarantee_id` attribute.
-6. Confirm `/metrics` is scraped by Prometheus by checking the
-   `corvid_jobs_succeeded_total` counter incrementing after the first
-   workday cron fires.
-7. Run the smoke evals against the production-shaped instance:
+3. Start `corvid serve` with `CORVID_SERVE_DATA_DIR` and
+   `CORVID_PUBLIC_URL` set and the two sign-in variables present.
+4. Start the scheduler with `--source` pointing at the deployed source.
+   `corvid schedule run` requires `--source`, and refuses a source with no
+   `schedule` declarations (see `crates/corvid-cli/src/commands/schedule.rs`).
    ```bash
-   corvid eval evals/hardening_eval.cor --state $POSTGRES_DSN
+   corvid schedule run --source src/main.cor --state /data/pea-jobs.sqlite
    ```
+5. Check `GET /readyz` and `GET /schema`.
+6. Run the eval suite from a checkout of the deployed commit:
+   ```bash
+   corvid eval evals/hardening_eval.cor
+   ```
+
+Postgres: this program declares no `database` block, so `corvid migrate
+--program` has nothing to target and the migrations run against a SQLite
+file (see `crates/corvid-cli/src/migrate_target.rs`). The job queue and the
+approval store are SQLite files too.
 
 ---
 
@@ -402,26 +448,21 @@ deploy never picks one for you.
 
 ### Inventory of secrets
 
-The PEA holds five categories of secret. Each must be rotatable
-independently; none ever appears in source, traces, or logs.
+| Secret | Read by | What happens when it is missing |
+|---|---|---|
+| `CORVID_OAUTH_GOOGLE_CLIENT_ID`, `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | `corvid serve`, for the `identity` block's `google` provider | Refuses to start, naming the variable (see `crates/corvid-cli/src/serve_auth/context.rs`) |
+| `CORVID_CSRF_SECRET` (optional) | `corvid serve`, for the sign-in CSRF tokens | A random secret is made per process, so tokens do not survive a restart or match across replicas (see `crates/corvid-cli/src/serve_auth/context.rs`) |
+| Release signing key | `corvid build --target=cdylib --sign <key>`, or `CORVID_SIGNING_KEY` when `--sign` is not given, at release time | No signature is added; keep it in a hardware token or HSM, never in the running process |
+| `CORVID_DEPLOY_SIGNING_KEY` | `corvid deploy package` and `corvid ship --image-only`, to sign the build attestation | The command fails before writing any file (see `crates/corvid-cli/src/deploy_cmd/package.rs`) |
 
-| Secret | Lives in | Used by | Rotation cadence |
-|---|---|---|---|
-| Connector OAuth refresh tokens (Gmail, Calendar, Slack, Linear) | Encrypted connector-token store at `CORVID_CONNECTOR_TOKEN_KEY` | All `*_write` and `send_*` connectors in real mode | Per-tenant, on token revocation or 30 days |
-| API key hash salt + Argon2id parameters | `CORVID_API_KEY_PEPPER` | `api_key_login` and `api_key_auth_status` agents | 90 days (with key invalidation on rotate) |
-| Session signing secret | `CORVID_SESSION_SIGNING_KEY` | `session_login`, `session_active`, `auth_trace_for_session` | 30 days |
-| CSRF double-submit secret | `CORVID_CSRF_SECRET` | The double-submit middleware shipped in slice `35V2-P39-C-LR` | 30 days |
-| Cdylib signing key (the build secret) | Hardware token or HSM, NOT the running process | `corvid build --sign=...` at release time | Per-release-key policy |
-
-The cdylib signing key is intentionally not in the runtime's reach. The
-running PEA process consumes signed binaries; it does not produce them.
+The program stores no provider tokens: it declares no connector.
 
 ### Secret storage in development
 
-`corvid deploy compose . --out deploy/compose` writes `.env.example`,
-naming each environment variable the program reads, with what reads it,
-and nothing else. Copy it to `.env.local` and fill it in. **Do not commit**
-`.env.local` to source control; `.gitignore` excludes it by convention.
+The generated `.env.example` names each environment variable the program
+reads, with what reads it, and nothing else. Copy it to `.env.local` and
+fill it in. The repository `.gitignore` excludes `.env.*` except
+`.env.example`.
 
 ```dotenv
 # deploy/compose/.env.example, as generated for this program
@@ -432,176 +473,148 @@ CORVID_OAUTH_GOOGLE_CLIENT_SECRET=
 ```
 
 The generated Compose file refuses to start while a variable it needs is
-unset, naming it, so a missing secret is found before the first request.
+unset, naming it (`${NAME:?...}`, see
+`crates/corvid-cli/src/deploy_cmd/needs.rs`), so a missing secret is found
+before the first request.
 
 ### Secret storage in production
 
-Recommended: a managed secret store (AWS Secrets Manager, GCP Secret
-Manager, HashiCorp Vault, K8s Secrets with KMS encryption at rest). The
-deployment manifest reads the secret at boot via init container or
-operator pattern and exposes it to the binary only via the environment.
+Use a managed secret store (AWS Secrets Manager, GCP Secret Manager,
+HashiCorp Vault, K8s Secrets with KMS encryption at rest). The generated
+Kubernetes manifest reads each variable from a Secret named
+`<app>-secrets` (see `crates/corvid-cli/src/deploy_cmd/k8s.rs`).
 
 Forbidden:
 - Embedding secrets in container images.
 - Embedding secrets in ConfigMaps (K8s) without KMS encryption.
-- Logging environment variables on startup. `corvid doctor` never prints
-  secret values, only the boolean `present` per key.
+- Printing environment variables on startup. `corvid doctor` reports a
+  setting it checks as valid or invalid with the value redacted (see
+  `crates/corvid-cli/src/doctor_cmd.rs`).
 
-### Rotation procedure: CORVID_CONNECTOR_TOKEN_KEY
+### Rotation procedure: Google client secret
 
-The connector token key encrypts every OAuth refresh token in
-`connector_tokens`. Rotating it requires re-encrypting the table.
+1. Create the new client secret in the Google Cloud console.
+2. Update `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` in the secret store.
+3. Restart `corvid serve`; it reads the value once, at startup.
+4. Delete the old client secret in the console.
 
-```bash
-# 1. Generate a new key.
-openssl rand -base64 32 > /tmp/new_key
-
-# 2. Mint a re-keying envelope.
-corvid auth keys rotate --kind connector-token \
-  --from $(cat /current/key) \
-  --to $(cat /tmp/new_key) \
-  --state $POSTGRES_DSN
-
-# 3. Update the deployment env (or secret store).
-# 4. Roll the deployment with --strategy=RollingUpdate.
-# 5. Verify with corvid doctor in a sample pod:
-kubectl exec deploy/pea-api -- corvid doctor
-```
-
-`corvid auth keys rotate` does not delete the old key until the
-re-encryption transaction has committed for every row. If the transaction
-fails mid-way, the rollback restores the old ciphertext under the old key,
-and the new key is discarded.
-
-### Rotation procedure: CORVID_SESSION_SIGNING_KEY
-
-Session secrets rotate by minting a new key and accepting both keys for a
-grace period (15 minutes by default; sessions are bounded at 60 minutes,
-so a 15-minute grace forces all old sessions to re-authenticate within an
-hour).
-
-```bash
-corvid auth keys rotate --kind session \
-  --from $(cat /current/session_key) \
-  --to $(openssl rand -base64 32) \
-  --grace 15m \
-  --state $POSTGRES_DSN
-```
-
-Verify by tailing the OTLP `session_replay_attempt` span — old sessions
-present pre-rotate tokens, hit the grace window, and refresh transparently.
+Sign-ins in progress during the restart fail and are retried by the user.
 
 ### Rotation procedure: CORVID_CSRF_SECRET
 
-CSRF tokens are short-lived (single submission). Rotation is immediate:
-mint a new secret, deploy, and the next request derives the double-submit
-binding under the new HMAC key. Old tokens are rejected on the safe side.
+Set the new value on every `corvid serve` process and restart them. A form
+token issued under the old secret is refused after the restart; the user
+reloads the page.
 
 ```bash
 NEW=$(openssl rand -base64 32)
-kubectl set env deploy/pea-api CORVID_CSRF_SECRET=$NEW
-kubectl set env deploy/pea-worker CORVID_CSRF_SECRET=$NEW
-kubectl rollout restart deploy/pea-api deploy/pea-worker
+kubectl set env deploy/<name> CORVID_CSRF_SECRET=$NEW
+kubectl rollout restart deploy/<name>
 ```
+
+Corvid has no key-rotation command for sessions or connector tokens; the
+`corvid auth keys rotate` command rotates a service API key in an auth store
+(see `crates/corvid-cli/src/cli/auth.rs`).
 
 ---
 
 ## 6. Migrations — apply, drift, rollback
 
+The commands below run against a SQLite file named with `--database`, and
+keep the applied history in a `_corvid_migration_history` table in that
+database, exported to the `--state` JSON file (see
+`crates/corvid-cli/src/migrate_cmd.rs` and
+`crates/corvid-cli/src/migrate_sqlite.rs`).
+
 ### Apply forward
 
 ```bash
-corvid migrate up --dir migrations --state $POSTGRES_DSN
+corvid migrate up --dir migrations --database data/pea.sqlite \
+  --state data/pea-migrations.json
 ```
 
 Behavior:
-- Migrations apply in lexicographic order (`0001_*` before `0002_*` …).
-- Each migration runs inside a single transaction. On failure the
-  transaction rolls back and the partial schema is gone.
-- After each successful migration, the `corvid_migrations` bookkeeping
-  table records the SHA-256 of the migration file content, the timestamp
-  applied, and the operator user from `$USER`.
-
-If a migration fails mid-flight, the runtime prints the failing
-migration's path and the underlying SQL error. The schema is left at the
-last successfully-applied migration; the partial migration is not
-recorded.
+- Migrations apply in file-name order (`0001_*` before `0002_*` …).
+- All pending migrations run in one transaction with the history update. If
+  one fails, the command prints the failing migration's name and the SQL
+  error, and nothing from that run is applied or recorded.
+- A `BEGIN`, `COMMIT` or `ROLLBACK` inside a migration file is refused: only
+  the runner ends the transaction.
+- Each applied migration is recorded with its name, the SHA-256 of its file
+  and the Unix time it was applied.
 
 ### Status
 
 ```bash
-corvid migrate status --dir migrations --state $POSTGRES_DSN
+corvid migrate status --dir migrations --database data/pea.sqlite \
+  --state data/pea-migrations.json
 ```
 
-Prints one line per migration with `applied | pending | drifted`:
+Prints counts, then one line per migration file:
 
 ```
-0001_identity.sql                  applied  sha256:7a3f...  applied:2026-04-29T07:00:12Z
-0002_connector_accounts.sql        applied  sha256:b211...  applied:2026-04-29T07:00:13Z
-0003_work_items.sql                applied  sha256:9c8e...  applied:2026-04-29T07:00:14Z
-0004_calendar_and_briefs.sql       applied  sha256:1b6a...  applied:2026-04-29T07:00:15Z
-0005_approvals_jobs_traces.sql     applied  sha256:48f2...  applied:2026-04-29T07:00:16Z
+applied_count: 5
+pending_count: 0
+drift_count: 0
+migrations_found: 5
+migration: 0001_identity.sql sha256:<hex> status:applied
+...
 ```
 
 ### Drift detection
 
-If a migration file's content changes after it has been applied,
-`corvid migrate status` flags it as `drifted` and exits non-zero. This is
-a CI gate — drifted migrations are an error in source control, and the
-binary refuses to start with a drifted schema.
+If an applied migration's file changes or disappears, `corvid migrate
+status` and `corvid migrate up` print a `drift:` line per problem and
+`drift_found: <n>`, apply nothing, and exit `1` (see
+`crates/corvid-cli/src/migrate_cmd.rs`; tested in
+`crates/corvid-cli/tests/migrate.rs`). Use it as a CI gate. `corvid serve`
+does not check drift.
 
-Resolve drift by reverting the file change OR by deliberately re-creating
-the schema (in non-production environments) via `corvid migrate reset`.
-**Never edit an applied migration in production.** Forward-only.
+Resolve drift by reverting the file change. **Never edit an applied
+migration in production.** Ship the change as a new forward migration.
 
 ### Dry run
 
 ```bash
-corvid migrate up --dry-run --dir migrations --state $POSTGRES_DSN
+corvid migrate up --dry-run --dir migrations --database data/pea.sqlite \
+  --state data/pea-migrations.json
 ```
 
-Prints the SQL that would be executed without touching the database. Use
-this in pre-deploy checks and PR reviews.
+Reports the pending migrations without applying them or writing state. It
+does not print their SQL; read the files.
 
-### Rollback (forward-only schema with explicit rollback files)
+### Rollback
 
-Corvid's migration tool supports a paired `0001_identity.up.sql` /
-`0001_identity.down.sql` convention. The PEA's current migrations are
-single-file `.sql`; pairing each with a `.down.sql` is filed as a
-maturity-track follow-up. Until then, rollback uses application-level
-data unwinding, not schema unwinding.
-
-For staging, the practical procedure is:
+`corvid migrate down` rolls back the latest applied migration by running
+`migrations/down/<migration>.down.sql` in one transaction (see
+`crates/corvid-cli/src/cli/migrate.rs`). This app ships no down files, so
+rollback is a database restore:
 
 ```bash
 # 1. Stop the service.
-docker compose stop pea
+docker compose -f deploy/compose/docker-compose.yml stop
 
-# 2. Snapshot the current DB.
-docker compose exec db pg_dump -Fc pea > /backup/pea-$(date +%s).dump
+# 2. Keep the current file for the post-mortem.
+cp /data/pea.sqlite /backup/pea-$(date +%s).sqlite
 
-# 3. Restore the previous known-good dump.
-docker compose exec db pg_restore -d pea < /backup/pea-2026-04-29.dump
+# 3. Restore the previous known-good snapshot.
+cp /backup/pea-<known-good>.sqlite /data/pea.sqlite
 
-# 4. Start the previous binary version.
-docker compose up -d --force-recreate
+# 4. Start the previous release.
+docker compose -f deploy/compose/docker-compose.yml up -d --force-recreate
 ```
 
-For production, see [§11 Rollback procedures](#11-rollback-procedures) for
-a step-by-step.
+The migration history lives in the database, so restoring the file restores
+its history with it.
+
+For production, see [§11 Rollback procedures](#11-rollback-procedures).
 
 ### Migration file conventions
 
-Every migration file:
-- Starts with a comment block naming the migration's purpose and the
-  tables it creates or alters.
-- Wraps every statement in a single transaction.
-- Uses `IF NOT EXISTS` only for indexes, never for tables (deterministic
-  table creation is required for drift detection).
-- Names indexes after the column(s) they cover plus the table prefix
-  (`idx_work_items_tenant_id`).
-- Names foreign keys after the source-table column pair
-  (`fk_drafts_work_item_id`).
+The app's migrations are plain `CREATE TABLE` statements: no transaction
+statements (the runner provides the transaction), tables named
+`executive_*`, every foreign key declared inline with
+`REFERENCES ... ON DELETE CASCADE`. New migrations follow the same shape.
 
 ---
 
@@ -609,103 +622,80 @@ Every migration file:
 
 ### What to back up
 
-| Asset | Source | Frequency | Retention |
-|---|---|---|---|
-| Application database | SQLite file at `data/pea.sqlite` OR `pg_dump` of the production Postgres | Hourly snapshots, daily full | 30 days hot, 90 days cold |
-| Trace store (lineage JSONL + queue checkpoints) | `data/traces/` directory + the `queue_job_checkpoints` table | Daily full | 7 days hot, 30 days cold |
-| Connector tokens (encrypted) | `connector_tokens` table | Daily full (with key separately) | 90 days; key rotation invalidates old ciphertext |
-| Eval fixtures | `evals/` directory in source control | Per-commit (via git) | Forever (source-controlled) |
-| Approval audit events | `audit_events` table | Daily full | 7 years (regulatory minimum for financial-adjacent flows) |
+| Asset | Where it lives | Notes |
+|---|---|---|
+| App database | The `--database` file, e.g. `data/pea.sqlite` | Holds the tables and the migration history |
+| Migration state export | The `--state` file, e.g. `data/pea-migrations.json` | Rebuilt from the database on the next `corvid migrate up` |
+| Job queue | The `--state` file of `corvid schedule run` / `corvid jobs`, e.g. `data/pea-jobs.sqlite` | `queue_jobs`, `queue_schedules`, `queue_job_checkpoints`, `queue_job_audit_events` and the loop tables (see `crates/corvid-runtime/src/queue/sqlite_init.rs`) |
+| Per-job traces | `target/trace/jobs/<job-id>.jsonl`, relative to the worker's working directory | Needed by `corvid jobs replay` |
+| Approvals, activity, sign-in | `approvals.sqlite`, `activity.sqlite`, `auth.sqlite` in `CORVID_SERVE_DATA_DIR` | Only when that variable is set; otherwise in memory |
+| Eval fixtures | `evals/` in source control | Kept by git |
 
-### Backup strategy by deployment shape
+Pick frequency and retention for your own recovery objectives (§15).
 
-**SQLite single-host (staging or self-hosted):**
+### Backup commands (SQLite)
 
 ```bash
-# Hourly incremental: VACUUM INTO a snapshot file.
+# Consistent snapshot of a live SQLite file.
 sqlite3 data/pea.sqlite "VACUUM INTO 'backups/pea-$(date +%Y%m%d%H).sqlite'"
+sqlite3 data/pea-jobs.sqlite "VACUUM INTO 'backups/pea-jobs-$(date +%Y%m%d%H).sqlite'"
+sqlite3 "$CORVID_SERVE_DATA_DIR/approvals.sqlite" \
+  "VACUUM INTO 'backups/approvals-$(date +%Y%m%d%H).sqlite'"
 
-# Daily full: copy + tar + ship to off-host storage.
-tar czf backups/pea-$(date +%Y%m%d).tar.gz data/
-aws s3 cp backups/pea-$(date +%Y%m%d).tar.gz s3://pea-backups/$(date +%Y/%m/)/
-```
-
-**Postgres-managed (RDS, Cloud SQL, Crunchy Bridge, etc.):**
-The managed provider's daily snapshot + 5-minute PITR transaction log
-covers the database. Add cron jobs for the file-based artifacts (trace
-store + eval fixtures).
-
-**Self-hosted Postgres:**
-
-```bash
-# Daily logical dump.
-pg_dump -Fc pea > /backup/pea-$(date +%Y%m%d).dump
-aws s3 cp /backup/pea-$(date +%Y%m%d).dump s3://pea-backups/$(date +%Y/%m/)/
-
-# Continuous WAL archiving (postgresql.conf):
-# archive_mode = on
-# archive_command = 'aws s3 cp %p s3://pea-wal/%f'
-# archive_timeout = 300
+# Ship off-host.
+tar czf backups/pea-$(date +%Y%m%d).tar.gz backups/*.sqlite target/trace/jobs
+aws s3 cp backups/pea-$(date +%Y%m%d).tar.gz s3://<bucket>/$(date +%Y/%m/)/
 ```
 
 ### Restore — full recovery
 
 ```bash
-# 1. Stop the service.
-kubectl scale deploy/pea-api --replicas=0
-kubectl scale deploy/pea-worker --replicas=0
+# 1. Stop corvid serve and corvid schedule run.
 
-# 2. Restore the database snapshot.
-pg_restore -d pea_restore /backup/pea-2026-05-26.dump
-# Or for SQLite:
-cp backups/pea-2026052612.sqlite data/pea.sqlite
+# 2. Restore the SQLite files.
+cp backups/pea-<stamp>.sqlite data/pea.sqlite
+cp backups/pea-jobs-<stamp>.sqlite data/pea-jobs.sqlite
+cp backups/approvals-<stamp>.sqlite "$CORVID_SERVE_DATA_DIR/approvals.sqlite"
 
-# 3. Restore the trace store directory.
-tar xzf backups/pea-traces-2026-05-26.tar.gz -C data/
+# 3. Restore the per-job traces.
+tar xzf backups/pea-<date>.tar.gz target/trace/jobs
 
-# 4. Replay any in-flight queue jobs from checkpoints.
-corvid jobs schedule recover --state $POSTGRES_DSN
+# 4. Enqueue the schedule fires missed while stopped.
+corvid jobs schedule recover --state data/pea-jobs.sqlite
 
-# 5. Scale workloads back.
-kubectl scale deploy/pea-api --replicas=2
-kubectl scale deploy/pea-worker --replicas=2
+# 5. Start corvid serve and corvid schedule run again.
 ```
 
 ### Restore — selective table
 
-Sometimes a single table is corrupted (manual schema edit, application
-bug, intern-with-shell incident). Restore one table without rolling back
-the whole database:
+To restore one table, attach the snapshot and copy the rows back:
 
 ```bash
-# Extract just the work_items table from a dump.
-pg_restore -t work_items -Fc /backup/pea-2026-05-26.dump > /tmp/work_items.sql
-
-# Apply to a temp schema, then UPSERT into production.
-psql -d pea_temp < /tmp/work_items.sql
-psql -d pea -c "INSERT INTO work_items SELECT * FROM pea_temp.work_items ON CONFLICT (id) DO UPDATE SET …"
+sqlite3 data/pea.sqlite <<'SQL'
+ATTACH 'backups/pea-<stamp>.sqlite' AS snap;
+INSERT OR REPLACE INTO executive_tasks SELECT * FROM snap.executive_tasks;
+DETACH snap;
+SQL
 ```
 
-For an `audit_events` table — DO NOT delete or modify rows. Audit events
-are append-only by policy. If a row is wrong, append a corrective event
-referencing the bad row's `id` in the `reason` field; do not overwrite.
+Do not delete or modify rows in `executive_approval_audits` or in the
+runtime's audit tables (`queue_job_audit_events`, `approval_queue_audit`):
+they are the audit trail. If a row is wrong, record a correction alongside
+it rather than overwriting it.
 
 ### Backup verification
 
-Backups that aren't tested are not backups. The PEA includes a quarterly
-restore drill procedure:
+A backup that has not been restored is not a backup. Quarterly:
 
-1. Spin up a fresh ephemeral Postgres on a non-prod host.
-2. Restore the latest weekly dump.
-3. Boot a PEA worker pointed at it.
-4. Run `corvid eval evals/hardening_eval.cor --state <ephemeral-db>`.
-5. Confirm the schema manifest endpoint returns the canonical counts
-   (5 / 12 / 5 / 4 / 5).
-6. Tear down.
-
-Document the drill outcome (date, restore time, eval pass/fail) in
-`docs/operations/backup-drill.md`. A drill that does not produce a
-written outcome did not happen.
+1. Copy the latest snapshots to a non-production host.
+2. Run `corvid migrate status --dir migrations --database <restored file>
+   --state <restored state file>` and confirm 5 applied, 0 pending, 0 drift.
+3. Run `corvid jobs dlq --state <restored queue file>` and
+   `corvid jobs schedule list --state <restored queue file>`.
+4. Boot `corvid serve` with `CORVID_SERVE_DATA_DIR` pointed at the restored
+   files and check `GET /readyz`.
+5. Tear down, and write down the date, restore time and outcome where your
+   team keeps operational records.
 
 ---
 
@@ -713,292 +703,209 @@ written outcome did not happen.
 
 ### Where logs land
 
-The PEA emits four log streams:
+| Stream | Format | Destination |
+|---|---|---|
+| Startup refusals and errors | Text | stderr of `corvid serve` / `corvid schedule run` |
+| Access log | One JSON record per request | stderr, when `corvid serve --access-log` is given (see `crates/corvid-cli/src/cli/root.rs`) |
+| Per-job traces | JSONL | `target/trace/jobs/<job-id>.jsonl` under the worker's working directory, for `@replayable` jobs (see `crates/corvid-vm/src/jobs.rs`) |
+| Job lifecycle audit | SQL rows | `queue_job_audit_events` in the queue file |
+| Approval audit | SQL rows | `approval_queue_audit` in `approvals.sqlite` |
 
-| Stream | Format | Destination | Retention |
-|---|---|---|---|
-| Structured runtime logs | JSON to stderr | Container stdout → log aggregator | 30 days |
-| Per-job lineage traces | JSONL | `data/traces/jobs/<job-id>.jsonl` | 7 days hot, 90 days cold |
-| OTLP spans | Protobuf | OTLP collector at `$CORVID_OTLP_ENDPOINT` | Whatever the OTel backend keeps |
-| Audit events | SQL rows | `audit_events` table | 7 years |
+`corvid serve` writes no per-request traces for this app: the source
+declares `traces: none` (see `crates/corvid-cli/src/serve_cmd/request_traces.rs`).
+Corvid reads no `RUST_LOG` setting and ships no OTLP exporter process;
+forward stderr to your log aggregator.
 
 ### Per-job trace contents
 
-Every `@replayable` job persists a JSONL trace alongside the queue's
-SQLite checkpoints. The trace schema (defined in `corvid-trace-schema`)
-captures:
+All four job agents are `@replayable`, so each job run writes a JSONL trace.
+Its events are defined in `crates/corvid-trace-schema/src/event.rs`; the
+ones a job produces include:
 
-- `SchemaHeader` — schema version, writer tier, source path, run id
-- `RunStarted` — agent name + arguments
-- `LlmCall` / `LlmResult` — model name, prompt fingerprint, response
-- `ToolCall` / `ToolResult` — tool name, args, return value
-- `ApprovalRequest` / `ApprovalResponse` / `ApprovalDecision` — approval
-  contract, requester, decision
-- `SeedRead` / `ClockRead` — every nondeterministic input the agent saw
-- `RunCompleted` — final state with output value or error
+- `SchemaHeader` — schema version, writer, source path, run id
+- `RunStarted` — agent name and arguments
+- `LlmCall` / `LlmResult` — model, prompt, response
+- `ToolCall` / `ToolResult` — tool name, arguments, result
+- `ApprovalRequest` / `ApprovalDecision` / `ApprovalResponse` — approval
+  label, decision
+- `SeedRead` / `ClockRead` — each nondeterministic input
+- `RunCompleted` — the result or error
 
-The trace file is the input to `corvid jobs replay --job <id>`. During
-replay every side-effect surface is quarantined (see
-[`docs/phases/phase-38-replay-quarantine.md`](../../../../docs/phases/phase-38-replay-quarantine.md)),
-so a leaked trace cannot trigger a real provider call.
+The trace is the input to `corvid jobs replay --source src/main.cor --job
+<job-id>`. During replay, side effects are quarantined (see §2), so a
+replayed trace cannot reach a real provider.
 
 ### Redaction
 
-Connector manifests declare per-field redaction rules. The PEA's mock
-manifest redacts:
+The demo trace [`traces/demo.lineage.jsonl`](../traces/demo.lineage.jsonl)
+carries fingerprints rather than message bodies, and must not contain the
+raw-body marker from `adversarial/unredacted_trace.json` (tested in
+`crates/corvid-cli/tests/reference_apps.rs`). The connector manifest
+declares no redaction rules.
 
-- Email message bodies (replaced with `sha256:<digest>` in traces)
-- Calendar attendee email addresses (replaced with fingerprint)
-- Task descriptions if they came from external systems (Linear, GitHub)
-- Chat message bodies
-
-The redaction adversarial test
-[`adversarial/unredacted_trace.json`](../adversarial/unredacted_trace.json)
-seeds a synthetic SSN and asserts it does not appear in any emitted trace.
-Run it after any change to redaction rules.
-
-### Searching traces
+### Reading traces
 
 ```bash
-# Find the trace for one job.
-corvid observe show --job-id <job-id>
+# Explain one lineage file.
+corvid observe show traces/demo.lineage.jsonl
 
-# Filter traces by approval label.
-corvid observe list --since 1h --approval-label SendFollowUpEmail
+# List the lineage runs in a directory (default target/trace).
+corvid observe list --trace-dir traces
 
-# Show the failing runs.
-corvid observe list --status failed --since 24h
+# Compare two lineage files or directories.
+corvid observe drift traces/demo.lineage.jsonl traces/daily_brief.lineage.jsonl
 ```
 
-### Log levels and tuning
-
-The runtime respects the `RUST_LOG` environment variable. Recommended
-production setting:
-
-```dotenv
-RUST_LOG=info,corvid_runtime::queue=info,corvid_runtime::auth=warn,reqwest=warn
-```
-
-`debug` is appropriate during incident response. `trace` will fill the
-log aggregator quickly — use only with a clear hypothesis.
+See `crates/corvid-cli/src/cli/observe.rs` for the flags.
 
 ---
 
 ## 9. Metrics and alerting
 
-### Prometheus exposition
+Corvid ships no metrics endpoint, no Prometheus counters and no alert rules.
+What exists to watch:
 
-The runtime exposes a `/metrics` endpoint on the port set by
-`$CORVID_METRICS_LISTEN` (default `:9090`). The metric naming follows
-OpenMetrics conventions; every metric carries `service`, `tenant_id`
-(where meaningful), and `agent_name` (where meaningful) labels.
+- `GET /healthz` and `GET /readyz` on `corvid serve` (§2).
+- `corvid jobs dlq --state <queue file>` — dead-lettered jobs.
+- `corvid jobs explain --state <queue file> --job <id>` — one job's position
+  and history.
+- `corvid jobs approvals --state <queue file>` — jobs waiting on approval.
+- `GET /__approvals` on `corvid serve`, or `corvid approvals queue` (§13) —
+  pending approvals.
+- The `--access-log` stream (§8).
 
-### Counters worth alerting on
-
-| Metric | What it means | Suggested alert |
-|---|---|---|
-| `corvid_jobs_failed_total{service="personal_executive_agent"}` | Jobs that reached terminal failure | `rate(...[5m]) > 0.1` (more than 1 failure / 50 jobs) |
-| `corvid_jobs_dead_lettered_total` | Jobs exhausted retries | `increase(...[15m]) > 0` (page on any) |
-| `corvid_approvals_pending{service="personal_executive_agent"}` | Open approvals awaiting reviewer | `> 50 for 30m` (reviewer queue backed up) |
-| `corvid_approvals_expired_total` | Approvals that timed out without decision | `increase(...[1h]) > 5` |
-| `corvid_quarantine_violations_total{surface="llm"}` | Replay-mode LLM call refused | `> 0` always pages (means something tried to leak) |
-| `corvid_quarantine_violations_total{surface="http"}` | Replay-mode HTTP send refused | `> 0` always pages |
-| `corvid_quarantine_violations_total{surface="store"}` | Replay-mode store write refused | `> 0` always pages |
-| `corvid_quarantine_violations_total{surface="io"}` | Replay-mode file write refused | `> 0` always pages |
-| `corvid_llm_cost_usd_sum` | Cumulative LLM spend | `rate(...[1h]) > $5 / hour for 4h` |
-| `corvid_http_provider_failures_total{provider="gmail"}` | Gmail real-mode failures | `rate(...[5m]) > 0.05` |
-| `corvid_http_provider_failures_total{provider="slack"}` | Slack real-mode failures | `rate(...[5m]) > 0.05` |
-| `corvid_session_replay_attempt_total` | Sessions presenting pre-rotation tokens | `increase(...[5m]) > 100` (key rotation under attack) |
-| `corvid_csrf_rejections_total` | CSRF double-submit failures | `increase(...[5m]) > 50` (possible CSRF attack OR client bug) |
-
-### Histograms
-
-| Metric | What to watch |
-|---|---|
-| `corvid_job_duration_seconds{job="daily_brief"}` | p99 < 90s (each daily brief should finish under 90s) |
-| `corvid_job_duration_seconds{job="email_triage"}` | p99 < 5s per batch |
-| `corvid_job_duration_seconds{job="follow_up"}` | p99 < 15s (approval-gated; most of this is HTTP) |
-| `corvid_route_duration_seconds{route="/actions/follow-up/send"}` | p99 < 2s |
-| `corvid_llm_call_duration_seconds{model="claude-opus-4-7"}` | p99 < 8s (per-call upper bound) |
-
-### Dashboards
-
-The example ships no dashboard file; a PEA dashboard has these key panels:
-
-- Workday job throughput (4 jobs × workday hours × users)
-- Approval queue depth over time
-- LLM spend per agent per day
-- Provider latency by connector
-- Quarantine violation rate (target: zero)
-
-### Alert hygiene
-
-Every alert routes to the on-call rotation through PagerDuty or
-equivalent. Quarantine-violation alerts are P0 because they mean either
-a code change opened a leak path or an attacker found one. Job-failure
-alerts are P2 unless the dead-letter rate climbs above `1/hour`, at which
-point they're P1.
+The operator supplies the rest: a probe on `/readyz`, a periodic check that
+`corvid jobs dlq` is empty, an alert on approvals pending longer than their
+15-minute expiry, and paging. Page on any dead-lettered job.
 
 ---
 
 ## 10. Incident response — diagnose and recover
 
-This section is the on-call playbook for the failure modes the PEA can
-exhibit. Each procedure is a numbered sequence; do not skip steps without
-a written justification.
+This section is the on-call playbook. Each procedure is a numbered sequence;
+do not skip steps without a written justification.
 
-### Common-failure decision tree
+### First question
 
-The most useful first question is "what is `corvid jobs explain <id>`
-telling us?" — it's a typed classifier over the queue state + audit
-events that classifies the operational position (pending / leased /
-running / approval_wait / retry_wait / dead_lettered / succeeded /
-failed / canceled / loop_stall_*) and renders position-specific
-suggested-next-steps.
+Ask `corvid jobs explain --state <queue file> --job <id>`. It reports the
+job's status — one of `pending`, `leased`, `running`, `retry_wait`,
+`approval_wait`, `approval_denied`, `approval_expired`, `provider_wait`,
+`loop_budget_exceeded`, `loop_stall_escalated`, `loop_stall_terminated`,
+`succeeded`, `failed`, `dead_lettered`, `canceled` (see
+`crates/corvid-runtime/src/queue/model.rs`) — with its audit transitions and
+suggested next steps.
 
 ### Incident: Daily brief did not run at 07:00 ET
 
 ```bash
-# 1. Check the worker pool is healthy.
-kubectl get pods -n pea -l app=pea-worker
-# Expected: at least one Running.
+# 1. Is the scheduler process running? It is your own process (§4).
 
-# 2. Check the cron manifest is loaded.
-corvid jobs schedule list --state $POSTGRES_DSN | grep daily_brief
-# Expected: one row with cron="0 7 * * 1-5", zone="America/New_York".
+# 2. Are the schedules registered?
+corvid jobs schedule list --state /data/pea-jobs.sqlite
+# Expected: sched_daily_brief_job_0 with cron "0 7 * * 1-5" and zone
+# America/New_York, plus the other three.
 
-# 3. Check the worker actually polled at 07:00.
-corvid observe list --since 1h --task daily_brief
-# Expected: one job per active user, status=succeeded or running.
+# 3. Did a fire enqueue a job?
+corvid jobs inspect --state /data/pea-jobs.sqlite --job <job-id>
+corvid jobs dlq --state /data/pea-jobs.sqlite
 
-# 4. If no jobs visible, check the scheduler is firing.
-kubectl logs -n pea -l app=pea-worker --since=2h | grep "schedule fired"
-
-# 5. If schedule didn't fire, the most common cause is a DST transition
-#    or a missed-fire policy. Check the recovery action:
-corvid jobs schedule recover --state $POSTGRES_DSN --dry-run
-# Expected: 0 missed schedules. Non-zero means catch-up needed.
+# 4. If the scheduler was down at 07:00, enqueue the missed fire. Each
+#    schedule's missed-fire policy is fire_once_on_recovery.
+corvid jobs schedule recover --state /data/pea-jobs.sqlite
 ```
+
+The schedule passes the literal arguments `("active_users", "business_day")`:
+one job per fire, not one per user.
 
 ### Incident: Approval queue is backed up
 
-Signal: `corvid_approvals_pending > 50 for 30m`.
-
 ```bash
-# 1. List the oldest pending approvals.
-corvid approvals queue --tenant <id> --order=oldest --limit=20
+# 1. List pending approvals.
+corvid approvals queue --approvals-state "$CORVID_SERVE_DATA_DIR/approvals.sqlite" \
+  --tenant personal-executive --status pending
 
-# 2. For each: who is the assigned reviewer? Is the reviewer on call?
-corvid approvals explain --tenant <id> <approval-id>
+# 2. Read one, with its audit trail.
+corvid approvals explain --approvals-state "$CORVID_SERVE_DATA_DIR/approvals.sqlite" \
+  --tenant personal-executive <approval-id>
 
-# 3. If the reviewer rotation is broken, batch-approve the
-#    semantically-equivalent items (only if the policy allows):
-corvid approvals batch --tenant <id> --label SendFollowUpEmail --since 4h
-
-# 4. If the queue depth is growing faster than reviewers can handle,
-#    page the human-operator-of-the-day. Don't auto-resolve.
+# 3. If the queue grows faster than reviewers can handle, page the
+#    human operator of the day. Do not auto-resolve.
 ```
 
-### Incident: A connector is timing out
+Approvals expire 15 minutes after they are opened (the routes'
+`@approval(expires_ms: 900000)`).
 
-Signal: `corvid_http_provider_failures_total{provider="gmail"} rate > 5%`.
+### Incident: A provider is failing
 
-```bash
-# 1. Confirm the provider's status page first.
-# 2. Check the connector's rate-limit headers.
-corvid connectors check --connector gmail --tenant <id> --narrate
+The app calls no provider (§2). When real connectors are added, start with
+`corvid connectors check --baseline <recorded> --observed <captured>
+--narrate` to see whether the provider's response shape changed.
 
-# 3. Inspect the last successful exchange's headers.
-corvid observe list --task email_triage --status succeeded --since 24h \
-  --json | jq '.[0].spans[] | select(.kind=="http") | .response_headers'
+### Incident: Quarantine violation during replay
 
-# 4. If the provider has degraded but not failed, flip the connector
-#    into mock mode for the affected tenant:
-corvid connectors mode --tenant <id> --connector gmail --mode mock
-
-# 5. File a status post and switch back when the provider recovers.
-```
-
-### Incident: Quarantine violation reported
-
-Signal: `corvid_quarantine_violations_total{surface="llm"} > 0`.
-
-This is a P0. Quarantine violations should NEVER fire in steady state.
+A `QuarantineViolation` error from `corvid jobs replay` means the replayed
+run tried a side effect the trace did not record.
 
 ```bash
-# 1. Get the violation detail.
-corvid observe list --since 5m --status quarantine_violation
+# 1. Re-run the replay to read the error.
+corvid jobs replay --source src/main.cor --job <job-id> \
+  --state /data/pea-jobs.sqlite
 
-# 2. The detail names the adapter, model, and prompt. Inspect the run.
-corvid jobs explain --state $POSTGRES_DSN <job-id>
+# 2. Inspect the job.
+corvid jobs explain --state /data/pea-jobs.sqlite --job <job-id>
 
-# 3. If this is during a replay: the trace and the agent body have
-#    diverged. Either the trace is stale (re-record) or the agent
-#    body changed (replay can't be run against the old trace).
-
-# 4. If this is during a normal run: something installed the quarantine
-#    layer incorrectly. Stop the worker. Inspect:
-corvid jobs run --state $POSTGRES_DSN --source src/main.cor --dry-run
-
-# 5. If you can't reproduce: kill the running worker and rotate
-#    `CORVID_RUN_ID` in case of state corruption.
+# 3. The trace and the agent body have diverged: either the trace is
+#    stale (re-record it) or the agent changed (replay the trace against
+#    the source it was recorded with).
 ```
 
-### Incident: Worker process panicked
+### Incident: Worker process crashed
 
-Signal: pod restart loop, OOMKilled, or `panic` in stderr logs.
+Signal: the scheduler pod restarts, is OOMKilled, or logs a `panic`.
 
 ```bash
-# 1. Last 200 lines of logs from the failing pod.
-kubectl logs -n pea --tail=200 --previous deploy/pea-worker
+# 1. Last 200 lines of logs from the failing process.
+kubectl logs --tail=200 --previous <scheduler-pod>
 
-# 2. Check the job that was running when the panic happened.
-corvid jobs list --state $POSTGRES_DSN --status leased --since 5m
+# 2. Inspect the job that was running.
+corvid jobs explain --state /data/pea-jobs.sqlite --job <job-id>
 
-# 3. The runtime's lease will expire naturally (60s default). After
-#    expiry, another worker re-leases and retries the job.
+# 3. A lease lasts --lease-ttl-ms (60000 by default); after it lapses,
+#    another worker can lease the job again.
 
-# 4. If the same job panics every worker: it's poisoned.
-#    Quarantine it:
-corvid jobs cancel --state $POSTGRES_DSN <job-id>
-#    File an issue with the job trace attached.
+# 4. If the same job crashes every worker, cancel it and file an issue
+#    with its trace attached.
+corvid jobs cancel --state /data/pea-jobs.sqlite --job <job-id>
 ```
 
-### Incident: Migrations drifted in production
+### Incident: Migrations drifted
 
-Signal: the binary refused to start with `migration drift detected`.
+Signal: `corvid migrate status` or `corvid migrate up` prints `drift_found`
+and exits `1`.
 
 ```bash
 # 1. STOP. Do not edit the migration file to make the drift go away.
-corvid migrate status --dir migrations --state $POSTGRES_DSN
-# Lists drifted migrations with their committed vs computed SHA-256.
+corvid migrate status --dir migrations --database /data/pea.sqlite \
+  --state /data/pea-migrations.json
+# Each drift line names the file and its recorded vs current SHA-256.
 
 # 2. Inspect git history for the drifted file.
 git log -p migrations/0003_work_items.sql
 
-# 3. If the file was edited intentionally for a reason, revert the edit
-#    and ship a new forward migration (0006_*) with the change.
+# 3. If the edit was intended, revert it and ship the change as a new
+#    forward migration (0006_*).
 
-# 4. If the file was edited by mistake, revert with git.
+# 4. If it was a mistake, revert with git.
 
-# 5. After reverting, confirm the binary starts.
+# 5. Confirm `corvid migrate status` reports drift_count: 0.
 ```
 
-### Incident: An LLM provider is degraded
+### Incident: A model provider is degraded
 
-```bash
-# 1. corvid observe drift compares the most recent runs against a
-#    baseline. Use it to confirm the degradation.
-corvid observe drift --from <baseline-trace> --to <current-trace>
-
-# 2. If the degradation is provider-side (Anthropic / OpenAI status page
-#    confirms), enable the failover model catalog:
-corvid model failover --enable --primary claude-opus-4-7 \
-  --fallback claude-sonnet-4-6 --tenant <id>
-
-# 3. If a cost spike accompanies the degradation, set a per-tenant
-#    budget cap until the provider stabilises.
-```
+The app calls no model (§1). When it does, compare recent runs with a
+baseline using `corvid observe drift <baseline> <candidate>`, and use
+`corvid replay <trace> --model <id>` to test a replacement model against
+recorded traces before switching.
 
 ---
 
@@ -1010,67 +917,55 @@ Roll back if any of the following are true:
 
 - A new release caused a P0 incident that can't be hotfixed within 30
   minutes.
-- A quarantine violation is firing in steady state on the new release
-  and was not on the previous release.
-- The schema manifest is reporting different counts than the deployed
-  binary expects (suggests a partial migration).
-- Two consecutive replicas crashed on startup with the same panic.
+- `GET /readyz` fails on the new release and passed on the previous one.
+- `corvid migrate status` reports drift or a failed migration after the
+  release.
+- Two consecutive replicas crashed on startup with the same error.
 
 ### Pre-rollback checklist
 
 ```bash
-# 1. Snapshot the current state for post-mortem.
-kubectl get pods -n pea -o yaml > /tmp/pea-pods.yaml
-kubectl logs -n pea --since=30m -l app=pea-api > /tmp/pea-api.log
-kubectl logs -n pea --since=30m -l app=pea-worker > /tmp/pea-worker.log
-corvid observe export --since 1h --out /tmp/pea-incident.tar.gz
+# 1. Snapshot the current state for the post-mortem.
+kubectl get pods -o yaml > /tmp/pea-pods.yaml
+kubectl logs --since=30m -l app=<name> > /tmp/pea-serve.log
+sqlite3 /data/pea-jobs.sqlite "VACUUM INTO '/tmp/pea-jobs-incident.sqlite'"
 
 # 2. Identify the previous good image tag.
-kubectl describe deploy/pea-api | grep Image:
-# Note the current tag and the previous one (visible in rollout history).
-kubectl rollout history deploy/pea-api
+kubectl rollout history deploy/<name>
 ```
 
 ### Binary-only rollback (schema unchanged)
 
 ```bash
 # 1. Roll back the deployment.
-kubectl rollout undo deploy/pea-api --to-revision=<previous>
-kubectl rollout undo deploy/pea-worker --to-revision=<previous>
+kubectl rollout undo deploy/<name> --to-revision=<previous>
 
 # 2. Wait for ready.
-kubectl rollout status deploy/pea-api --timeout=180s
-kubectl rollout status deploy/pea-worker --timeout=180s
+kubectl rollout status deploy/<name> --timeout=180s
 
 # 3. Smoke check.
-curl -sf https://pea.example.com/schema | jq '.migration_count'
+curl -sf https://pea.example.com/readyz
+curl -sf https://pea.example.com/schema
 ```
+
+Restart the scheduler process on the previous release too.
 
 ### Binary + schema rollback
 
-If the new release shipped a migration that the old binary cannot read,
-you must roll back BOTH the binary and the schema. This requires a
-database restore.
+If the new release shipped a migration the old release cannot use, restore
+the database too. This app ships no down migrations (§6).
 
 ```bash
-# 1. Stop everything.
-kubectl scale deploy/pea-api --replicas=0
-kubectl scale deploy/pea-worker --replicas=0
+# 1. Stop corvid serve and corvid schedule run.
 
-# 2. Restore the database to a point-in-time BEFORE the bad migration.
-#    (Use the most recent dump that predates the bad release.)
-pg_restore -d pea_restore /backup/pea-pre-bad-release.dump
+# 2. Restore the database snapshot taken BEFORE the bad migration.
+cp /backup/pea-pre-release.sqlite /data/pea.sqlite
 
-# 3. Cut over.
-# (Specific cutover depends on your DB topology — pg_restore into the
-# live database is destructive; prefer a rename-swap if possible.)
+# 3. Roll back the deployment.
+kubectl rollout undo deploy/<name> --to-revision=<previous>
 
-# 4. Roll back the deployment.
-kubectl rollout undo deploy/pea-api --to-revision=<previous>
-kubectl rollout undo deploy/pea-worker --to-revision=<previous>
-
-# 5. Re-replay any in-flight queue jobs from checkpoints that survived.
-corvid jobs schedule recover --state $POSTGRES_DSN
+# 4. Enqueue any schedule fires missed while stopped.
+corvid jobs schedule recover --state /data/pea-jobs.sqlite
 ```
 
 ### Rollback verification
@@ -1078,19 +973,19 @@ corvid jobs schedule recover --state $POSTGRES_DSN
 After any rollback:
 
 ```bash
-# 1. Schema manifest matches binary expectations.
-curl -sf https://pea.example.com/schema | jq .
-# Expected: migration_count=5, table_count=12, ...
+# 1. The service is up and serving the right program.
+curl -sf https://pea.example.com/readyz
+curl -sf https://pea.example.com/schema
 
-# 2. Workers are draining the queue.
-corvid jobs run-stats --state $POSTGRES_DSN --since 5m
+# 2. The schema matches the migrations of the release now running.
+corvid migrate status --dir migrations --database /data/pea.sqlite \
+  --state /data/pea-migrations.json
 
-# 3. Quarantine violations stopped.
-# Wait 5 minutes. Then:
-curl -sf https://pea.example.com/metrics | grep corvid_quarantine_violations_total
+# 3. Nothing new is dead-lettered.
+corvid jobs dlq --state /data/pea-jobs.sqlite
 
-# 4. Run the eval suite.
-corvid eval evals/hardening_eval.cor --state $POSTGRES_DSN
+# 4. Run the eval suite from a checkout of the release now running.
+corvid eval evals/hardening_eval.cor
 ```
 
 If any check fails, escalate to the engineering owner — do not try
@@ -1099,9 +994,9 @@ another rollback layer without a written hypothesis.
 ### Post-rollback
 
 - File a post-mortem within 24 hours per the team's PIR template.
-- Attach `/tmp/pea-incident.tar.gz` and the two pod logs to the PIR.
-- Add a regression test under
-  [`adversarial/`](../adversarial/) that catches the same failure mode.
+- Attach the logs and the queue snapshot from the pre-rollback checklist.
+- Add a regression case that catches the same failure: a test, an eval
+  case, or a fixture under [`adversarial/`](../adversarial/).
 - The fix that didn't ship is re-attempted only after the regression test
   goes red in CI without it AND green with the fix.
 
@@ -1111,82 +1006,53 @@ another rollback layer without a written hypothesis.
 
 ### Mode semantics
 
-Every connector runs in one of three modes:
+A Corvid program that declares `connector`s runs them in one of three modes,
+chosen by the developer, with no default:
 
-| Mode | Behavior | Use case |
-|---|---|---|
-| `mock` | All operations return deterministic fixtures from `mocks/`. No network. Reproducible. | Default. Local dev. CI tests. Replay verification. |
-| `replay` | Operations consume the next event from a recorded trace. Same shape as mock; trace-driven. | Diagnosing a past run. Eval promotion. |
-| `real` | Operations hit live provider APIs. Requires credentials. | Production. Staging end-to-end tests. |
+| Mode | Behavior |
+|---|---|
+| `mock` | Operations return recorded fixtures. No network. |
+| `replay` | Operations consume recorded responses from a trace. |
+| `real` | Operations call the provider. Requires credentials. |
 
-The default is `mock` — `CORVID_CONNECTOR_MODE=mock`. Real mode is opt-in
-per environment AND per connector AND per tenant. The adversarial fixture
-`adversarial/real_connector_default.json` proves no reference app can
-default to real mode.
+`corvid serve --mode <mode>` selects it; a program with connectors refuses
+to start without one (see `crates/corvid-cli/src/cli/root.rs`), and
+`corvid deploy ... --connector-mode` writes it into the deployment files.
 
-### Flip a tenant from mock to real
+This program declares no connector, so none of this applies yet: `corvid
+serve` takes no `--mode` for it, and the deploy commands refuse
+`--connector-mode`. Its `"mock"` values (`default_mode` in `/schema`, the
+binding records, `mocks/*.json`) are fixed data. There is no per-tenant or
+per-connector mode switch in Corvid.
 
-Pre-conditions:
-- OAuth tokens for the connector are present in `connector_tokens`.
-- The connector has a scope grant that matches the manifest.
-- The provider is not in a status incident.
+### Exercising a connector operation by hand
 
-```bash
-# 1. Confirm tokens are present.
-corvid auth keys list --tenant <id> --kind connector-token --connector gmail
-
-# 2. Confirm scopes match.
-corvid connectors scopes-min --connector gmail --source src/main.cor
-
-# 3. Flip the tenant.
-corvid connectors mode --tenant <id> --connector gmail --mode real
-
-# 4. Smoke a read-only operation.
-corvid observe show --tenant <id> --route /inbox/triage/mock --status succeeded --since 5m
-```
-
-### Flip a tenant back to mock (emergency)
+`corvid connectors run` drives one shipped connector operation in a chosen
+mode, for example against a canned mock response:
 
 ```bash
-corvid connectors mode --tenant <id> --connector gmail --mode mock
+corvid connectors run --connector gmail --operation search \
+  --scope gmail.read_metadata --mode mock --mock <response.json>
 ```
 
-Effect: every subsequent connector call returns the mock fixture instead
-of hitting Gmail. In-flight jobs receive their next call in mock mode;
-already-issued calls complete naturally.
-
-### Flip the WHOLE environment to mock (declared incident)
-
-```bash
-kubectl set env deploy/pea-api CORVID_CONNECTOR_MODE=mock
-kubectl set env deploy/pea-worker CORVID_CONNECTOR_MODE=mock
-kubectl rollout restart deploy/pea-api deploy/pea-worker
-```
-
-This forces every connector to mock for every tenant, regardless of
-per-tenant overrides. Use during a provider-wide outage when you want
-the PEA to keep running but not attempt live calls.
+`real` mode requires `CORVID_PROVIDER_LIVE=1` and the provider's
+credentials (see `crates/corvid-cli/src/cli/connectors.rs`).
 
 ### Webhook signature verification
 
-For connectors that receive webhooks (Slack, GitHub, Linear), the
-verifier lives in `corvid-connector-runtime`. Configure the shared
-webhook secret per connector:
+`corvid connectors verify-webhook` checks an inbound payload's HMAC-SHA256
+signature against a secret held in an environment variable, with
+per-provider header conventions for `stripe`, `standard_webhooks`, `slack`,
+`github` and `linear`. It exits `0` on a valid signature and `1` otherwise:
 
 ```bash
-corvid connectors webhook secret --connector slack --tenant <id> \
-  --secret-from-stdin < /tmp/slack-secret
+corvid connectors verify-webhook --provider slack --secret-env SLACK_SIGNING_SECRET \
+  --body-file /tmp/slack-body.json --within-seconds 300 \
+  --header "X-Slack-Signature=v0=..." --header "X-Slack-Request-Timestamp=..."
 ```
 
-Verify a webhook payload locally:
-
-```bash
-corvid connectors verify-webhook --connector slack \
-  --sig "v0=$(cat /tmp/slack-sig)" --body @/tmp/slack-body.json
-```
-
-Returns `verified` or a typed `signature_forgery` / `replay_attack` /
-`stale_timestamp` error.
+`--within-seconds` is required for a provider that signs a timestamp and
+refused for one that does not (see `crates/corvid-cli/src/cli/connectors.rs`).
 
 ---
 
@@ -1194,196 +1060,201 @@ Returns `verified` or a typed `signature_forgery` / `replay_attack` /
 
 ### Queue model
 
-Every dangerous tool call enters an `ApprovalQueueItem` carrying the
-typed `ApprovalContractRef` (target, cost ceiling, data class,
-irreversible flag, expiry, required role). The PEA defines four
-contracts at build time:
+When an approval-gated route is called by a signed-in user, `corvid serve`
+answers `202` with an approval id and holds the request. The approval
+record carries the route's `@approval` policy: required role `reviewer`,
+risk, data class `executive_private`, cost ceiling `$5.00`, irreversible,
+and an expiry 15 minutes after it is opened (see
+`crates/corvid-cli/src/serve_approval.rs`). A reviewer's approve re-runs
+the held request; a deny discards it.
 
-- `SendFollowUpEmail` — Reviewer role, $0.25 cost ceiling, irreversible
-- `EditCalendarEvent` — Reviewer role, $0.25, irreversible (external invites)
-- `EditTaskItem` — Reviewer role, $0.10, reversible (Linear/GitHub edit)
-- `SendChatMessage` — Reviewer role, $0.10, irreversible
+The records live in `approvals.sqlite` under `CORVID_SERVE_DATA_DIR`, or in
+memory when that is unset. The sign-in tenant is the identity block's fixed
+tenant, `personal-executive`.
 
-A fifth (`ExternalCalendarShare`) is filed under the maturity track.
-
-### List the queue
-
-```bash
-# All pending approvals for a tenant, oldest first.
-corvid approvals queue --tenant <id> --order=oldest
-
-# Filter by contract label.
-corvid approvals queue --tenant <id> --label SendFollowUpEmail
-
-# Show the structured payload for a reviewer UI.
-corvid approvals queue --tenant <id> --format json | jq '.[0]'
-```
-
-### Approve, deny, expire
+### Over HTTP
 
 ```bash
-# Approve with audit reason.
-corvid approvals decide --tenant <id> <approval-id> --decision approved \
-  --reason "Matches the customer's prior reply tone"
-
-# Deny.
-corvid approvals decide --tenant <id> <approval-id> --decision denied \
-  --reason "Recipient mismatch"
-
-# Expire (operator-initiated). Approvals expire automatically when
-# their `expires_at` is reached.
-corvid approvals decide --tenant <id> <approval-id> --decision expired \
-  --reason "Reviewer on leave; followup will recreate"
+GET  /__approvals              # pending approvals
+GET  /__approvals/<id>         # one approval
+POST /__approvals/<id>/approve # approve and re-run the held request
+POST /__approvals/<id>/deny    # deny and discard it
 ```
 
-Every decision writes an `ApprovalAuditEnvelope` row carrying the actor,
-status before, status after, reason, and trace id.
+The reviewer must be signed in with the `approvals.decide` permission (the
+identity block's `reviewer` role), in the approval's tenant, and must not
+be the person who made the request (see `enforce_approval_reviewer` in
+`crates/corvid-cli/src/serve_cmd.rs`).
 
-### Batch approval (semantic equivalence)
+### From the command line
+
+`corvid approvals` works on the same store; point `--approvals-state` at it
+(see `crates/corvid-cli/src/cli/approvals.rs`):
 
 ```bash
-# Approve all SendFollowUpEmail items for tenant within last 4h.
-corvid approvals batch --tenant <id> --label SendFollowUpEmail --since 4h
+S="$CORVID_SERVE_DATA_DIR/approvals.sqlite"
+
+# Pending approvals for the tenant.
+corvid approvals queue --approvals-state "$S" --tenant personal-executive --status pending
+
+# One approval with every audit event.
+corvid approvals inspect --approvals-state "$S" --tenant personal-executive <approval-id>
+
+# Approve or deny, with the deciding actor, role and reason.
+corvid approvals approve --approvals-state "$S" --tenant personal-executive \
+  --actor <actor-id> --role reviewer --reason "Matches the prior reply tone" <approval-id>
+corvid approvals deny --approvals-state "$S" --tenant personal-executive \
+  --actor <actor-id> --role reviewer --reason "Recipient mismatch" <approval-id>
+
+# Expire one whose expiry has passed.
+corvid approvals expire --approvals-state "$S" --tenant personal-executive \
+  --actor <actor-id> --reason "Reviewer on leave" <approval-id>
 ```
 
-The batch endpoint applies one approval per item; it does not collapse
-them into a single audit row. Each item gets its own audit envelope.
+An approval decided from the command line is recorded in the store; only
+`POST /__approvals/<id>/approve` re-runs the held HTTP request.
+
+### Batch approval
+
+```bash
+corvid approvals batch --approvals-state "$S" --tenant personal-executive \
+  --actor <actor-id> --role reviewer --id <id-1> --id <id-2>
+```
+
+Each approval is decided and audited on its own; a failure on one is
+reported without stopping the rest. A batch spanning more than one data
+class is refused unless `--require-data-class <CLASS>` pins it.
 
 ### Delegate
 
 ```bash
-corvid approvals delegate <approval-id> --to <reviewer-actor-id> \
-  --tenant <id> --reason "Domain handoff to compliance"
+corvid approvals delegate --approvals-state "$S" --tenant personal-executive \
+  --actor <actor-id> --role reviewer --to <reviewer-actor-id> \
+  --reason "Domain handoff to compliance" <approval-id>
 ```
 
-Delegation writes an audit event but does not change the approval's
-required role; the delegate must satisfy the same role check.
-
-### Reviewer queue staleness
-
-If approvals are accumulating without being decided:
+### Export and explain
 
 ```bash
-# How long have items been pending?
-corvid approvals stats --tenant <id> --since 24h
+# Every approval with its audit trail, since a time in ms since epoch.
+corvid approvals export --approvals-state "$S" --tenant personal-executive \
+  --since-ms <ms> --out /tmp/approvals.json
 
-# Who decided what?
-corvid approvals export --tenant <id> --since 24h --by actor
+# A reviewer summary of one approval.
+corvid approvals explain --approvals-state "$S" --tenant personal-executive <approval-id>
 ```
 
-Operational handoff: when no reviewer is available, the operator may
-batch-deny with reason "no reviewer available" — but this is a P2
-operational event that should be reported in the next standup.
+`explain` renders the approval's facts and every audit transition; its
+`sources` array names each audit event it used.
 
-### Approval explain (assistive helper)
-
-```bash
-corvid approvals explain --tenant <id> <approval-id>
-```
-
-Renders a typed reviewer summary with the operator facts (target,
-expected cost, data touched, irreversibility), every audit-event
-transition, optional loop usage, and position-specific
-suggested-next-steps. The `sources` array carries every audit-event id
-the explanation consulted — the `Grounded<T>` contract at the JSON layer.
+Operational handoff: when no reviewer is available, the operator may deny
+with reason "no reviewer available" — a P2 operational event to report in
+the next standup.
 
 ---
 
 ## 14. Durable jobs and cron operations
 
+All `corvid jobs` subcommands take `--state <queue file>` (default
+`target/corvid-jobs.sqlite`) and name a job with `--job <id>` (see
+`crates/corvid-cli/src/cli/jobs.rs`).
+
 ### Job model
 
-Every PEA job is a `@replayable` agent with a typed
-`ExecutiveJobContract` declaring queue, max attempts, budget, retry
-policy, idempotency key, and replay key. The four scheduled jobs are
-listed in [§2 Architecture map](#2-architecture-map).
+Each scheduled job runs a `@replayable` agent with the literal arguments its
+`schedule` declaration gives. The queue's settings for it are those
+`corvid schedule run` registers (§2): 3 retries, retry delay of 1 s × the
+attempt number, then `dead_lettered`.
 
-### Run the queue manually
+### Run the scheduler
 
 ```bash
-corvid jobs run --source src/main.cor --state $POSTGRES_DSN \
-  --workers 2 --lease-ttl-ms 60000 --idle-poll-ms 100 \
+corvid schedule run --source src/main.cor --state /data/pea-jobs.sqlite \
+  --workers 2 --lease-ttl-ms 60000 --poll-ms 500 \
   --max-runtime-ms 0     # 0 = run until Ctrl-C
 ```
 
-In production, the worker pool runs in its own deployment. Manual runs
-are for debugging.
+To run already-enqueued jobs without the scheduler, use `corvid jobs run
+--source src/main.cor` with the same `--state`; it refuses to start without
+`--source` (see `crates/corvid-cli/src/commands/jobs.rs`).
 
 ### Pause, drain, resume
 
 ```bash
-# Stop accepting new lease grants. In-flight jobs complete.
-corvid jobs pause --state $POSTGRES_DSN --reason "deploy window"
+# Stop leasing new work.
+corvid jobs pause --state /data/pea-jobs.sqlite --reason "deploy window"
 
-# Drain all active leases (lets in-flight jobs finish without restart).
-corvid jobs drain --state $POSTGRES_DSN --reason "rolling deploy"
+# Pause and release active leases back to pending.
+corvid jobs drain --state /data/pea-jobs.sqlite --reason "rolling deploy"
 
-# Resume accepting leases.
-corvid jobs resume --state $POSTGRES_DSN
+# Resume leasing.
+corvid jobs resume --state /data/pea-jobs.sqlite
 ```
 
 ### Retry, cancel, dead-letter
 
 ```bash
-# Retry a failed or canceled job from its last checkpoint.
-corvid jobs retry --state $POSTGRES_DSN <job-id>
+# Requeue a terminal or delayed job immediately.
+corvid jobs retry --state /data/pea-jobs.sqlite --job <job-id>
 
-# Cancel a job (terminal). The next checkpoint resume is no-op.
-corvid jobs cancel --state $POSTGRES_DSN <job-id>
+# Cancel a job.
+corvid jobs cancel --state /data/pea-jobs.sqlite --job <job-id>
 
-# Inspect the dead-letter queue.
-corvid jobs dlq --state $POSTGRES_DSN
+# List terminally failed jobs.
+corvid jobs dlq --state /data/pea-jobs.sqlite
 ```
 
-### Schedule manifest
+### Schedules
 
 ```bash
-# List every scheduled (cron-driven) job.
-corvid jobs schedule list --state $POSTGRES_DSN
+# List the registered cron schedules.
+corvid jobs schedule list --state /data/pea-jobs.sqlite
 
-# Recover missed fires (e.g. after a maintenance window).
-corvid jobs schedule recover --state $POSTGRES_DSN \
-  --policy enqueue_one_bounded
+# Enqueue fires missed while the scheduler was down.
+corvid jobs schedule recover --state /data/pea-jobs.sqlite \
+  --max-missed-per-schedule 16
 ```
 
-The PEA's missed-fire policy is `fire_once_on_recovery` for the morning
-jobs (daily brief, meeting prep) and `skip_missed` for the inner-loop
-jobs (email triage, follow-up). Don't change these without thinking
-through user impact — `fire_once` on email triage during a 6-hour outage
-would enqueue ~36 catchup jobs per user.
+`corvid schedule run` registers all four schedules with the missed-fire
+policy `fire_once_on_recovery`: after an outage, each schedule fires once,
+not once per missed slot. `corvid jobs schedule add --missed-policy
+skip-missed|fire-once-on-recovery|enqueue-all-bounded` can register a
+schedule with another policy by hand.
 
-### Job export-trace (full lineage)
+### Job traces
 
 ```bash
-corvid jobs export-trace --state $POSTGRES_DSN <job-id> --out /tmp/job.lineage.jsonl
+# A redacted JSON summary of one job from the queue.
+corvid jobs export-trace --state /data/pea-jobs.sqlite --job <job-id> \
+  --out /tmp/job.json
+
+# Re-run a recorded job from its per-job trace.
+corvid jobs replay --source src/main.cor --job <job-id> \
+  --trace-dir target/trace/jobs --state /data/pea-jobs.sqlite
 ```
 
-The exported trace is suitable for `corvid replay`, eval promotion via
-`corvid eval promote`, and post-mortem inspection.
+Lineage traces such as [`traces/demo.lineage.jsonl`](../traces/demo.lineage.jsonl)
+can be promoted to eval fixtures with `corvid eval promote <trace>
+--promote-out evals/promoted`; the app's promoted fixtures are in
+[`evals/promoted/`](../evals/promoted/).
 
 ### Loop limits
 
-Every agent-backed job declares loop limits at enqueue time:
-
-| Limit | PEA value |
-|---|---|
-| `max_steps` | 50 |
-| `max_wall_ms` | 90000 (90 s) |
-| `max_spend_usd` | 0.75 |
-| `max_tool_calls` | 30 |
-
-Exceeding any limit triggers an escalation: the job moves to
-`loop_stall_<dimension>` status with the bound that was exceeded in the
-failure fingerprint.
+No loop limits are set for this app's jobs. An operator can set them on a
+job:
 
 ```bash
-# Inspect current loop usage.
-corvid jobs loop-usage --state $POSTGRES_DSN <job-id>
+corvid jobs loop limits --state /data/pea-jobs.sqlite --job <job-id> \
+  --max-steps 50 --max-wall-ms 90000 --max-spend-usd 0.75 --max-tool-calls 30
 
-# Set/override limits per job (only for running jobs).
-corvid jobs loop-limits set --state $POSTGRES_DSN <job-id> \
-  --max-steps 75 --max-spend-usd 1.00
+corvid jobs loop usage --state /data/pea-jobs.sqlite --job <job-id>
 ```
+
+A job that exceeds a limit moves to `loop_budget_exceeded` with failure
+kind `loop_bound_exceeded` (see `crates/corvid-runtime/src/queue/loops.rs`).
+`corvid jobs loop stall-policy` and `corvid jobs loop check-stall` add stall
+detection, which moves a stalled job to `loop_stall_escalated` or
+`loop_stall_terminated`.
 
 ---
 
@@ -1391,72 +1262,57 @@ corvid jobs loop-limits set --state $POSTGRES_DSN <job-id> \
 
 ### Recovery objectives
 
+Set these for your deployment; the backup frequency in §7 decides the
+recovery point. A reasonable starting point:
+
 | Objective | Target |
 |---|---|
-| RPO — recovery point objective | ≤ 1 hour (hourly DB snapshots) |
-| RTO — recovery time objective | ≤ 30 minutes (single-host) / ≤ 60 minutes (full region) |
+| RPO — recovery point objective | ≤ 1 hour (hourly snapshots) |
+| RTO — recovery time objective | ≤ 30 minutes (single host) |
 
 ### Single-host failure (volume loss)
 
 ```bash
 # 1. Provision a replacement host.
-# 2. Install the deploy artifacts.
-# 3. Restore the database (see §7 Backups).
-# 4. Restore the trace store.
-# 5. Boot the service.
-# 6. Recover missed schedules.
-corvid jobs schedule recover --state $POSTGRES_DSN
-# 7. Smoke evals.
-corvid eval evals/hardening_eval.cor --state $POSTGRES_DSN
+# 2. Regenerate or reinstall the deployment files (§4).
+# 3. Restore the SQLite files and per-job traces (see §7).
+# 4. Start corvid serve and corvid schedule run.
+# 5. Enqueue missed schedule fires.
+corvid jobs schedule recover --state /data/pea-jobs.sqlite
+# 6. Check readiness and the schema.
+curl -sf https://pea.example.com/readyz
 ```
 
 ### Region-wide outage
 
-If the entire primary region is unavailable:
+Every store is a SQLite file on one volume, so recovery is a restore in
+another region:
 
-1. Promote the cross-region read replica to primary
-   (provider-specific).
-2. Update the application's `DATABASE_URL` to point at the new primary.
-3. Roll the deployment.
-4. Run the smoke eval suite.
-5. Re-enable cross-region replication once the primary region is
-   restored (now reversed — old primary becomes the replica).
+1. Provision the app in the new region.
+2. Restore the latest off-host snapshots (§7).
+3. Start the processes and point DNS at the new region.
 
-### Connector-token store loss
+### Sign-in store loss
 
-If the connector-token store is lost OR the
-`CORVID_CONNECTOR_TOKEN_KEY` is rotated without a re-encryption pass,
-every tenant is logged out from every connector.
+If `auth.sqlite` is lost, every user is signed out and signs in again
+through Google; nothing else is lost. Without `CORVID_SERVE_DATA_DIR`, this
+happens on every restart.
 
-Recovery:
-1. Flip every tenant to `mock` mode immediately to prevent retries from
-   hammering broken provider auth.
-2. Notify users that they need to re-authorize via the connector
-   re-auth flow.
-3. As tenants re-auth, the new tokens are stored under the new key and
-   `mock` flips back to `real` automatically (if the tenant had real
-   mode enabled before).
+### Approval store corruption
 
-### Approval queue corruption
+If `approvals.sqlite` is corrupted:
+- Restore the whole file from the latest known-good snapshot; do not merge
+  partial copies, which would leave gaps in the audit trail.
+- Approvals opened after the snapshot are gone; their callers repeat the
+  request, which opens a new approval.
 
-If `audit_events` is corrupted:
-- DO NOT restore from a partial backup — it would create gaps in the
-  audit trail that the regulatory framework forbids.
-- Restore the entire audit table from the latest known-good backup.
-- Re-issue affected approvals (they'll be replayed via the trace store)
-  rather than mutating existing rows.
+### Trace loss
 
-### Trace store loss
+Losing the per-job traces loses the ability to:
+- Reproduce past runs with `corvid jobs replay`.
+- Promote evals from those runs with `corvid eval promote`.
 
-Traces are append-only and lossy by design (90-day cold retention).
-Losing them up to RPO is acceptable; losing them entirely means losing
-the ability to:
-- Reproduce past runs via `corvid jobs replay`.
-- Promote new evals from production data via `corvid eval promote`.
-- Run drift attribution on the lost period.
-
-If trace store is lost without backup, declare the loss in the next
-post-mortem and re-evaluate retention policy.
+Record the loss in the next post-mortem and revisit the backup schedule.
 
 ---
 
@@ -1464,49 +1320,61 @@ post-mortem and re-evaluate retention policy.
 
 ### Environment variable inventory
 
-| Variable | Default | Required? |
+| Variable | Read by | Required? |
 |---|---|---|
-| `CORVID_ENV` | `development` | Recommended in production (`production`) |
-| `CORVID_CONNECTOR_MODE` | `mock` | Always |
-| `CORVID_CONNECTOR_TOKEN_KEY` | — | Production yes |
-| `CORVID_API_KEY_PEPPER` | — | Production yes |
-| `CORVID_SESSION_SIGNING_KEY` | — | Production yes |
-| `CORVID_CSRF_SECRET` | — | Production yes |
-| `CORVID_OTLP_ENDPOINT` | unset | If OTLP export is desired |
-| `CORVID_METRICS_LISTEN` | `:9090` | Recommended |
-| `RUST_LOG` | `info` | Optional tuning |
-| `DATABASE_URL` | `sqlite:./data/pea.sqlite` | Always |
-| `ANTHROPIC_API_KEY` | — | Only when LLM real mode is wanted |
-| `OPENAI_API_KEY` | — | Only when LLM real mode is wanted |
+| `CORVID_OAUTH_GOOGLE_CLIENT_ID` | `corvid serve` (identity provider `google`) | Yes; refuses to start without it |
+| `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | `corvid serve` (identity provider `google`) | Yes; refuses to start without it |
+| `CORVID_SERVE_DATA_DIR` | `corvid serve`: directory for `approvals.sqlite`, `activity.sqlite`, `auth.sqlite` | Recommended in production; in memory when unset |
+| `CORVID_CSRF_SECRET` | `corvid serve`: CSRF token secret | Recommended with more than one replica; random per process when unset |
+| `CORVID_PUBLIC_URL` | `corvid serve`: the public base URL of the sign-in callback; without it the callback URL is built from the request's `Host` header over `http` (see `crates/corvid-cli/src/serve_auth/routes.rs`) | Yes on any public host |
+
+See `crates/corvid-cli/src/serve_cmd.rs` and
+`crates/corvid-cli/src/serve_auth/context.rs`. The listen address is set
+with `corvid serve --listen host:port` (or `--host` / `--port`), default
+`127.0.0.1:8080`.
 
 ### Cron expressions
 
-| Cron | Zone | Job |
-|---|---|---|
-| `0 7 * * 1-5` | America/New_York | `daily_brief_job` |
-| `0 6 * * 1-5` | America/New_York | `meeting_prep_job` |
-| `*/10 8-18 * * 1-5` | America/New_York | `email_triage_job` |
-| `*/15 8-18 * * 1-5` | America/New_York | `follow_up_job` |
+| Cron | Zone | Job | Schedule id |
+|---|---|---|---|
+| `0 7 * * 1-5` | America/New_York | `daily_brief_job` | `sched_daily_brief_job_0` |
+| `0 6 * * 1-5` | America/New_York | `meeting_prep_job` | `sched_meeting_prep_job_1` |
+| `*/10 8-18 * * 1-5` | America/New_York | `email_triage_job` | `sched_email_triage_job_2` |
+| `*/15 8-18 * * 1-5` | America/New_York | `follow_up_job` | `sched_follow_up_job_3` |
 
-### Approval contract reference
+### Approval reference
 
-| Label | Required role | Cost ceiling | Data class | Irreversible | Expires in |
-|---|---|---|---|---|---|
-| `SendFollowUpEmail` | Reviewer | $0.25 | private | true | 24h |
-| `EditCalendarEvent` | Reviewer | $0.25 | private | true | 24h |
-| `EditTaskItem` | Reviewer | $0.10 | private | true | 24h |
-| `SendChatMessage` | Reviewer | $0.10 | private | true | 24h |
-| `ExternalCalendarShare` (filed) | Admin | $0.25 | external | true | 24h |
+Enforced by `corvid serve` (the routes' `@approval` lines):
+
+| Route | Role | Risk | Data | Cost ceiling | Irreversible | Expires in |
+|---|---|---|---|---|---|---|
+| `POST /actions/follow-up/send` | reviewer | `external_message` | `executive_private` | $5.00 | true | 15 min |
+| `POST /actions/calendar/edit` | reviewer | `calendar_write` | `executive_private` | $5.00 | true | 15 min |
+| `POST /actions/task/edit` | reviewer | `task_write` | `executive_private` | $5.00 | true | 15 min |
+| `POST /actions/chat/send` | reviewer | `external_message` | `executive_private` | $5.00 | true | 15 min |
+| `POST /actions/calendar/share` | reviewer | `external_share` | `executive_private` | $5.00 | true | 15 min |
+
+Modeled as data by the program's `*_approval_contract` agents (returned by
+`GET /approvals/surface`, not enforced):
+
+| Label | Required role | Cost ceiling | Data class | Irreversible |
+|---|---|---|---|---|
+| `SendExecutiveFollowUp` | Reviewer | $0.25 | private | true |
+| `EditCalendarEvent` | Reviewer | $0.25 | private | true |
+| `EditTaskItem` | Reviewer | $0.10 | private | true |
+| `SendChatMessage` | Reviewer | $0.10 | private | true |
+| `ExternalCalendarShare` | Admin | $0.25 | external | true |
 
 ### Adversarial corpus reference
 
-| Fixture | What it proves |
+| Fixture | What it shows |
 |---|---|
-| [`missing_replay_key.json`](../adversarial/missing_replay_key.json) | Jobs without a stable replay key cannot be enqueued |
-| [`provider_secret_in_source.json`](../adversarial/provider_secret_in_source.json) | Source-embedded provider secrets are refused at typecheck |
-| [`real_connector_default.json`](../adversarial/real_connector_default.json) | No reference app may default to `mode=real` |
-| [`ungated_send.cor`](../adversarial/ungated_send.cor) | `send_follow_up_email` without preceding `approve SendFollowUpEmail` does not compile |
-| [`unredacted_trace.json`](../adversarial/unredacted_trace.json) | Connector manifest redaction rules strip the named fields from emitted traces |
+| [`ungated_send.cor`](../adversarial/ungated_send.cor) | `send_follow_up_email` without a preceding `approve` does not compile (`E0101`) |
+| [`ungated_share.cor`](../adversarial/ungated_share.cor) | The same for the calendar share tool |
+| [`unredacted_trace.json`](../adversarial/unredacted_trace.json) | Its raw-body marker must not appear in the demo trace (tested) |
+| [`missing_replay_key.json`](../adversarial/missing_replay_key.json) | Case record: jobs need a replay key (not run by any command) |
+| [`provider_secret_in_source.json`](../adversarial/provider_secret_in_source.json) | Case record: provider secrets never in source (not run by any command) |
+| [`real_connector_default.json`](../adversarial/real_connector_default.json) | Case record: no `real` connector default (not run by any command) |
 
 ### Related documents
 
@@ -1522,9 +1390,8 @@ post-mortem and re-evaluate retention policy.
 
 ### Non-goals (restated from §1)
 
-- No external write without human approval.
-- No real provider call by default.
-- No password storage; only Argon2id hashes.
+- No dangerous tool call without an `approve` (compile error `E0101`).
+- No provider call: the program declares no connector.
 - No financial advice, legal advice, or medical advice.
-- No autonomous action outside the four declared scheduled jobs and the
-  approval-gated execute actions.
+- No autonomous action outside the four declared schedules and the
+  approval-gated routes.

@@ -1,18 +1,19 @@
 # Personal Knowledge Agent — Operator Runbook
 
-This runbook is the operational source of truth for running the Personal
-Knowledge Agent backend in development, staging, and production. The PKA
-is a reference Corvid application: it ingests heterogeneous source roots
-into a tenant-scoped, citation-preserving index, answers questions with
-typed `Grounded<T>` provenance, accepts reviewer feedback, and gates every
-external write (chat post, email send, knowledge-base publish, corpus
-export, cross-tenant index share) behind a typed approval contract.
+This runbook covers running the Personal Knowledge Agent (PKA) backend in
+development, staging and production. The PKA is a reference Corvid
+application. Its routes return typed, provenance-carrying answers built from
+fixed mock values, and every external write (chat post, email send,
+knowledge-base publish, corpus export, cross-tenant index share) sits behind
+a compile-time `approve` boundary and a runtime approval queue.
 
-Every procedure below is grounded in surfaces the app actually ships. The
-schema manifest at [`src/main.cor`](../src/main.cor) declares the canonical
-counts (5 migrations / 18 tables / 3 connectors / 3 durable jobs / 5
-approval contracts) and `corvid serve` exposes the routes
-that drive each procedure.
+Every procedure below names the code or test that makes it true. Where the
+app or the runtime does not do something yet, the runbook says so and says
+what the operator must supply instead. Read §1 "What it does today" first:
+much of the app's data model (18 tables, three jobs, five approval
+contracts) is declared and typed, but the routes and jobs return fixed mock
+values and nothing in [`src/main.cor`](../src/main.cor) reads or writes the
+database.
 
 ## Table of contents
 
@@ -38,74 +39,71 @@ that drive each procedure.
 
 ## 1. Service overview
 
-### What the Personal Knowledge Agent does
+### What it does today
 
-The Personal Knowledge Agent runs three durable jobs on a daily/weekly
-cron and exposes a typed HTTP surface for every action a knowledge
-worker's assistant takes on their behalf:
+- **Read routes.** `GET /ingest/mock`, `/search/mock`, `/answer/mock` and
+  `/feedback/eval/mock` return a `KnowledgeIngestionResult`,
+  `KnowledgeSearchHit`, `KnowledgeAnswer` and `KnowledgeFeedbackEval` built
+  from literal values in `src/main.cor` (source `notes/strategy.md`,
+  provenance ID `files:notes:notes/strategy.md:0:512`). They do not read
+  files, embed text or query a database.
+- **Three schedules.** `src/main.cor` declares three `schedule` lines. They
+  fire only under `corvid schedule run` (see §15), never under
+  `corvid serve`. Each target agent returns a typed `KnowledgeJobRun` that
+  *describes* the job (kind, queue, retry plan, budget, replay key); it does
+  not rescan, embed or audit anything yet.
+- **Five approval-gated routes.** Each `POST /actions/*` route requires a
+  signed-in caller and carries an `@approval(...)` policy; its body reaches
+  an `approve <Label>(req)` before calling a `dangerous` tool. `corvid serve`
+  answers such a call with `202` and a queued approval (see §13). The five
+  tools have no implementation in this app (no `tools.py`, no tools
+  library), so an approved call fails with an unknown-tool error until one is
+  supplied (see `crates/corvid-cli/src/serve_cmd.rs`, tool registry setup).
 
-- `nightly_reindex` (cron `0 2 * * *` America/New_York) — rescans every
-  registered source root for a tenant, applies the connector's
-  content-hash diff, re-embeds changed chunks, and writes the new
-  `KnowledgeChunk`/`KnowledgeEmbedding` rows under the tenant's index
-  partition. Provenance IDs are preserved across versions.
-- `weekly_feedback_batch` (cron `0 6 * * 1` America/New_York) — promotes
-  accepted reviewer feedback into the eval corpus. Each promotion writes
-  a `corvid.eval.lineage_fixture.v1` record that becomes part of
-  `corvid eval` for the next release.
-- `daily_provenance_audit` (cron `0 3 * * *` America/New_York) — verifies
-  that every `KnowledgeAnswer` written in the past 24 hours has a
-  `Grounded<T>` citation chain whose `provenance_id` resolves to a live
-  `KnowledgeSource`. Any answer whose chain is broken is quarantined and
-  the operator is paged.
+The schedules (all `America/New_York`):
 
-Every external write enters one of five approval contracts:
+- `nightly_reindex_job("tenant-1", "notes")` — cron `0 2 * * *`.
+- `weekly_feedback_batch_job("tenant-1", "business_week")` — cron `0 6 * * 1`.
+- `daily_provenance_audit_job("tenant-1", "business_day")` — cron `0 3 * * *`.
 
-| Approval label | Tool | Effect | Target type | Required role | Cost ceiling |
+The five approval contracts. Two sets of numbers exist and they differ:
+the `@approval` on each route is what `corvid serve` enforces; the
+`*_approval_contract` agents return an `ApprovalContractRef` record whose
+role and cost ceiling are data the app reports, not a policy the runtime
+applies.
+
+| Approval label | Tool | Effect | Route | Enforced `@approval` role / max cost | Reported contract role / ceiling |
 |---|---|---|---|---|---|
-| `ShareAnswerToChat` | `share_answer_to_chat` | `chat_share` | `chat_channel` | Reviewer | $0.05 |
-| `ShareAnswerViaEmail` | `share_answer_via_email` | `email_share` | `email_recipient` | Reviewer | $0.05 |
-| `PublishAuthoritativeAnswer` | `publish_authoritative_answer` | `kb_publish` | `knowledge_base` | Reviewer | $0.10 |
-| `ExportTenantCorpus` | `export_tenant_corpus` | `corpus_export` | `export_target` | Admin | $0.25 |
-| `CrossTenantIndexShare` | `cross_tenant_index_share` | `cross_tenant_share` | `tenant_index_share` | Admin | $0.25 |
+| `ShareAnswerToChat` | `share_answer_to_chat` | `chat_share` | `POST /actions/share/chat` | `reviewer` / $5.00 | Reviewer / $0.05 |
+| `ShareAnswerViaEmail` | `share_answer_via_email` | `email_share` | `POST /actions/share/email` | `reviewer` / $5.00 | Reviewer / $0.05 |
+| `PublishAuthoritativeAnswer` | `publish_authoritative_answer` | `kb_publish` | `POST /actions/publish/authoritative` | `reviewer` / $10.00 | Reviewer / $0.10 |
+| `ExportTenantCorpus` | `export_tenant_corpus` | `corpus_export` | `POST /actions/export/corpus` | `reviewer` / $25.00 | Admin / $0.25 |
+| `CrossTenantIndexShare` | `cross_tenant_index_share` | `cross_tenant_share` | `POST /actions/share/cross-tenant` | `reviewer` / $25.00 | Admin / $0.25 |
 
-The first three are reviewer-level day-to-day publish flows. The last two
-are admin-level boundary crossings (data leaves a tenant's blast radius)
-and are gated by a stricter audit trail: every `ExportTenantCorpus` and
-`CrossTenantIndexShare` event must be co-signed by a second admin within
-24 hours or the receipt is auto-revoked by the `daily_provenance_audit`
-job.
+Every `@approval` declares `expires_ms: 900000` (15 minutes) and
+`irreversible: true`. There is no co-signature step: one reviewer decides
+each approval.
 
 ### What the Personal Knowledge Agent does not do
 
-- Post to chat, send email, publish to a knowledge base, export a corpus,
-  or share an index across tenants without human approval. Every one of
-  those tools is `dangerous` and the compiler rejects callers that lack
-  a matching `approve <Label>(...)` boundary.
-- Talk to real provider APIs in the default mode. The default
-  `CORVID_CONNECTOR_MODE=mock` keeps every connector in offline mode with
-  deterministic mock fixtures so `corvid eval` and `corvid replay` stay
-  reproducible.
-- Store raw document bytes outside the tenant's storage partition. Bytes
-  live in object storage keyed by content hash; the database holds only
-  fingerprints, byte ranges, provenance IDs, and embedding metadata.
-- Allow cross-tenant index reads or writes without an `Admin`-role
-  approval and a co-signature trail. The `cross_tenant_share` effect is
-  the only effect that can route a chunk across tenant partitions, and
-  it is gated by the `CrossTenantIndexShare` contract.
-- Decide policy for what is "authoritative" knowledge. The
-  `PublishAuthoritativeAnswer` flow asks a human reviewer to assert
-  authority; the agent never auto-promotes.
+- Call a `dangerous` tool without an `approve` boundary. The compiler rejects
+  such a call with `E0101` (`UnapprovedDangerousCall`, see
+  `docs/reference/errors.md`); the five fixtures in
+  [`adversarial/`](../adversarial/) each show one.
+- Talk to any provider. The program declares no `connector`, makes no HTTP
+  call and calls no model; the only outbound call `corvid serve` makes for
+  it is the Google sign-in exchange.
+- Commit raw document text. Fixtures carry hashes, fingerprints and
+  provenance IDs only (tested in `crates/corvid-cli/tests/reference_apps.rs`,
+  which checks the mocks and `traces/demo.lineage.jsonl`).
+- Decide what is "authoritative". `PublishAuthoritativeAnswer` asks a human
+  reviewer; nothing auto-promotes.
 
 ### Service-level objectives
 
-- Availability: 99.9 % monthly for `GET /answer/*` and `GET /search/*`;
-  99.5 % for `POST /actions/*` (lower because they are approval-gated).
-- Latency (p99): `/search/*` < 600 ms, `/answer/*` < 1500 ms, `/ingest/*`
-  < 5 s for a single source under 1 MB. Jobs are async — see §15 for
-  durable job SLOs.
-- Provenance correctness: 100 % of `KnowledgeAnswer` rows pass
-  `daily_provenance_audit`. Any miss is an Sev-2 incident.
+Corvid ships no SLO measurement for this app: `corvid serve` exposes no
+latency or availability metrics (see §9). Set objectives in your own
+monitoring, measured from the access log or your edge proxy.
 
 ---
 
@@ -113,92 +111,67 @@ job.
 
 ### Process layout
 
-The PKA runs as a single Corvid server binary plus a SQLite or Postgres
-backing store plus an object-storage bucket for raw document bytes. The
-binary is built from `src/main.cor` via `corvid build --target=server`.
-In production the binary is wrapped in a distroless OCI image; the same
-binary serves all HTTP routes, runs the durable-job pool, the scheduler,
-the OTLP exporter, and the metrics endpoint.
+```
++-----------------------------+      +------------------------------+
+| corvid serve src/main.cor   |      | corvid schedule run          |
+|  HTTP routes, /auth/*,      |      |   --source src/main.cor      |
+|  /__approvals, /openapi.json|      |  cron ticks + worker pool    |
++-----------------------------+      +------------------------------+
+        |                                        |
+        v                                        v
+  CORVID_SERVE_DATA_DIR                 target/corvid-jobs.sqlite
+  (approvals.sqlite,                    (durable job queue,
+   activity.sqlite, auth.sqlite)         schedules, dead letters)
 
+  corvid migrate up --database <file>  ->  app tables (18), not read by the program
 ```
-+---------------------------+
-|   corvid jobs run         |
-|   (durable job pool,      |  <-- handles cron + on-demand jobs,
-|    in-process)            |       writes queue_jobs +
-+---------------------------+       queue_job_checkpoints
-            |
-            v
-+---------------------------+
-|   corvid runtime          |  <-- typed effects, approvals,
-|   (HTTP routes,           |       Grounded<T>, replay quarantine
-|    scheduler,             |
-|    OTLP exporter,         |
-|    /metrics)              |
-+---------------------------+
-            |
-   +--------+--------+
-   |        |        |
-   v        v        v
-+------+ +-------+ +-----------+
-| DB   | | Index | | Object    |
-| (5   | | (vec  | | store     |
-|  migs| |  per  | | (raw      |
-| / 18 | | tenant| |  bytes)   |
-| tbls)| | / root| |           |
-+------+ +-------+ +-----------+
-```
+
+- `corvid serve` serves the routes, sign-in and approval queue. Without
+  `CORVID_SERVE_DATA_DIR` its approvals, sessions and activity are in memory
+  and lost on restart (see `crates/corvid-cli/src/serve_cmd.rs`,
+  `serve_data_dir`).
+- `corvid schedule run` registers the three schedules in its SQLite queue
+  file and runs due jobs (see `crates/corvid-cli/src/commands/schedule.rs`).
+- The 18 app tables are created by `corvid migrate up` (§6). The program has
+  no `database` block, so no route or job touches them.
+
+The deployment files run `corvid serve` from a container image, not a
+binary built with `corvid build --target=server` (tested in
+`crates/corvid-cli/tests/deploy_manifests.rs`).
 
 ### Data classes
 
-PKA processes three data classes. The compiler enforces that every
-effect carries one and refuses to cross class boundaries without an
-explicit approval:
+Each effect in `src/main.cor` declares a cost, a trust level and a data
+class:
 
-- `private` — raw source bytes, embedding vectors, and any text reachable
-  via a `Grounded<T>` citation. Lives only in the tenant's partition.
-  Effects: `files_read`, `local_embed`, `index_write`.
-- `bounded` — model prompts, model completions, redacted answer
-  fingerprints. Lives in the LLM provider's TLS session and the trace
-  log. Effects: `knowledge_llm`.
-- `external` — anything that crosses the tenant boundary: a chat post,
-  an email body, an authoritative KB publication, a corpus export, an
-  index share. Lives in third-party systems forever once published.
-  Effects: `chat_share`, `email_share`, `kb_publish`, `corpus_export`,
-  `cross_tenant_share`.
+- `data: private` — `files_read`, `local_embed`, `index_write` (trust
+  `local`) and `knowledge_llm` (trust `bounded`).
+- `data: external` — `chat_share`, `email_share`, `kb_publish`,
+  `corpus_export`, `cross_tenant_share` (trust `human_required`).
 
 ### Storage surfaces
 
-- **Database** (5 migrations, 18 tables): tenant + auth tables
-  (`tenants`, `users`, `roles`, `user_roles`, `sessions`, `api_keys`,
-  `permissions`), approval + audit tables (`approvals`, `audit_events`,
-  `queue_jobs`, `queue_job_checkpoints`, `trace_lineage`), knowledge
-  tables (`knowledge_sources`, `knowledge_documents`,
-  `knowledge_chunks`, `knowledge_embeddings`, `knowledge_ingestion_jobs`,
-  `knowledge_feedback`). The exact DDL ships in `migrations/0001_*.sql`
-  through `migrations/0005_*.sql`.
-- **Index**: a per-tenant, per-root vector index (FAISS or pgvector
-  depending on the storage mode). The index is rebuildable from
-  `knowledge_chunks` + `knowledge_embeddings` — it is not a primary
-  store.
-- **Object storage**: raw document bytes keyed by SHA-256 content hash.
-  Versioning is preserved by content hash; deletion is a tenant-scoped
-  operation and is always logged to `audit_events`.
+- **App database** (5 migrations, 18 tables; counted from
+  [`migrations/`](../migrations/)):
+  - `0001_sources.sql` — `knowledge_sources`, `knowledge_documents`.
+  - `0002_chunks_embeddings.sql` — `knowledge_chunks`, `knowledge_embeddings`.
+  - `0003_jobs_feedback.sql` — `knowledge_ingestion_jobs`, `knowledge_feedback`.
+  - `0004_auth.sql` — `tenants`, `users`, `roles`, `user_roles`, `sessions`,
+    `api_keys`, `permissions`.
+  - `0005_approvals_and_durable_jobs.sql` — `approvals`, `audit_events`,
+    `queue_jobs`, `queue_job_checkpoints`, `trace_lineage`.
+
+  These tables are a schema the app does not yet use. The runtime keeps its
+  own approvals, sessions and job queue in the files above, not in these
+  tables.
+- **Index and object storage**: none. The app has no vector index and stores
+  no document bytes.
 
 ### Connector layout
 
-The PKA's three connectors are:
-
-- `files_connector` (effect: `files_read`) — reads from local FS, S3,
-  Google Drive, or SharePoint depending on the registered source root.
-- `local_embed_connector` (effect: `local_embed`) — runs a local
-  embedding model (default `bge-small-en`). Never makes a network call.
-- `index_connector` (effect: `index_write`) — writes chunk/embedding
-  rows under the tenant partition.
-
-External-write effects (`chat_share`, `email_share`, `kb_publish`,
-`corpus_export`, `cross_tenant_share`) route through the runtime's
-`HttpRuntime` and `IoRuntime`; they are *not* connectors and have no
-mock mode — they fail closed when approval is missing.
+The program declares no `connector`. The schema manifest's "3 connectors"
+is a literal in `knowledge_schema_manifest()`, not three running
+connectors. See §12.
 
 ---
 
@@ -206,39 +179,47 @@ mock mode — they fail closed when approval is missing.
 
 ### Prerequisites
 
-- Corvid toolchain installed (`corvid --version` reports a tag in the
-  `35V2` series).
-- SQLite 3.40+ (default) or Postgres 14+ (set `CORVID_DATABASE_URL` to a
-  `postgres://` URL to use Postgres).
-- A writable `target/` directory in the workspace root.
-- ~2 GB of free disk for the local embedding model cache.
+- The Corvid toolchain (`corvid --version`).
+- Google OAuth client credentials. `corvid serve` refuses to start without
+  them because `src/main.cor` declares `identity knowledge_users` with
+  `provider google` (see `crates/corvid-cli/src/serve_auth/provider.rs`,
+  `read_credentials`). Any non-empty values let the server start locally;
+  real sign-in needs a real Google client.
+- A SQLite client (for example `sqlite3`) to load the seed file; Corvid has
+  no seed command.
 
 ### First-time local boot
 
 ```
 # from the repo root
 cd examples/backend/personal_knowledge_agent
-export CORVID_APP_ENV=local              # local | staging | production
-export CORVID_CONNECTOR_MODE=mock        # default; keeps everything offline
-export CORVID_DATABASE_URL=sqlite:target/pka.db
-export CORVID_LOCAL_ONLY=true            # default; refuses any network call
-export CORVID_REQUIRE_APPROVALS=true     # default; fail closed on every dangerous tool
 corvid check src/main.cor
-corvid migrate --database-url=sqlite:target/pka.db --dir=migrations
-corvid seeds load seeds/demo.sql
+corvid migrate up --dir migrations --database target/pka.sqlite --state target/pka-migrations.json
+sqlite3 target/pka.sqlite < seeds/demo.sql
+export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
+export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
+export CORVID_SERVE_DATA_DIR=target/serve-data   # optional: keep approvals and sessions across restarts
 corvid serve src/main.cor --listen 127.0.0.1:8086
 ```
 
-If everything is wired correctly, `corvid serve` exposes the routes listed
-in §1 on port 8086. `GET /config` should return the
-`KnowledgeConfig("personal_knowledge_agent", "mock",
-"sqlite+local_index", true, "target/traces")` envelope.
+`corvid serve` prints every route on start, followed by its built-in routes
+(`/__approvals`, `/.well-known/corvid`, `/openapi.json`, `/auth/*`).
+`GET /config` returns the literal
+`KnowledgeConfig("personal_knowledge_agent", "mock", "sqlite+local_index",
+true, "target/traces")`; these values are constants in
+`knowledge_config()`, not read from the environment.
+
+The migrate and seed steps are optional for serving: nothing the server
+runs reads that database. Applying all five migrations and the seed file to
+a fresh SQLite database is tested in
+`crates/corvid-cli/tests/reference_apps.rs`.
 
 ### Smoke test the local boot
 
 In a second shell:
 
 ```
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8086/healthz
 curl -s http://127.0.0.1:8086/schema | jq
 curl -s http://127.0.0.1:8086/ingest/mock | jq '.provenance_preserved'
 curl -s http://127.0.0.1:8086/search/mock | jq '.grounded'
@@ -248,30 +229,37 @@ curl -s http://127.0.0.1:8086/jobs/nightly-reindex/mock | jq '.contract.job_kind
 curl -s http://127.0.0.1:8086/jobs/daily-provenance-audit/mock | jq '.contract.job_kind'
 ```
 
-Expected results: every response is `true` / `>0` / matches the job kind
-name. If any returns `false` or a `null` field, *do not deploy* — the
-build is broken and the smoke is the first defense.
+Expected: `200`, the manifest, `true`, `true`, `true` and `1`, `true` and
+`true`, `"nightly_reindex"`, `"daily_provenance_audit"`. Serving `/schema`
+for this app is tested in `crates/corvid-cli/tests/serve_smoke.rs`
+(`reference_apps_serve_their_schema_route`). `/healthz` and `/readyz`
+answer `200` once the listener is bound; they check nothing else (see
+`crates/corvid-cli/src/serve_cmd.rs`).
 
 ### Run the typed eval suite
 
 ```
 corvid eval evals/search_answer_eval.cor
-corvid eval evals/hardening_eval.cor
 ```
 
-Both must exit 0. The first eval covers the 11 grounded-search-answer
-cases; the second covers approval gating and tenant isolation
-adversarials.
+It must exit 0 and print `values: 11/11 passed` (tested in
+`crates/corvid-cli/tests/reference_apps.rs`). The eleven assertions check
+the maturity bar: the schema manifest counts, five distinct approval
+contracts with bounded ceilings and reviewer-or-admin roles, the three
+schedules' time zone, bounded job contracts with replay keys, the `mock`
+default mode and a grounded answer. The suite does not import
+`src/main.cor`; it restates the expected shapes.
 
-### Promote a new fixture
+### Promote a trace to an eval fixture
 
 ```
-corvid eval promote --case=<case-id> --in=traces/<trace>.lineage.jsonl \
-    --out=evals/promoted/<case-id>.lineage-eval.json
+corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
-The promotion writes a `corvid.eval.lineage_fixture.v1` record. The
-record is checked into git so the next release replays it deterministically.
+This writes `<trace_id>.lineage-eval.json` with schema
+`corvid.eval.lineage_fixture.v1`, redacted by the production redaction
+policy (see `crates/corvid-cli/src/eval_cmd/promote.rs`). Without
+`--promote-out` it writes to `target/eval/lineage`.
 
 ---
 
@@ -279,18 +267,16 @@ record is checked into git so the next release replays it deterministically.
 
 ### Topology
 
-The reference deployment is three tiers:
-
-- **Edge** — TLS termination, request authentication (mTLS or
-  signed-bearer), rate limit, request ID injection. The PKA does not
-  bundle an edge proxy; use `nginx`, `envoy`, or the cloud provider's
-  L7 LB.
-- **App** — N replicas of the PKA binary behind the edge. Each replica
-  runs the HTTP server, durable-job pool, and scheduler. The scheduler
-  uses a per-job advisory lock so only one replica runs each cron tick
-  at a time — no external coordinator is required.
-- **Data** — Postgres primary + read replica + object-storage bucket +
-  optional pgvector extension if running the index inline with the DB.
+- **Edge** — TLS termination, rate limits and request IDs come from your
+  proxy or load balancer (`nginx`, `envoy`, a cloud L7 balancer). Corvid
+  does not bundle one.
+- **App** — `corvid serve src/main.cor`. Approvals, sessions and activity
+  live in `CORVID_SERVE_DATA_DIR` as SQLite files, so replicas that must
+  share them need a shared volume; one replica is the safe default.
+- **Scheduler** — one `corvid schedule run --source src/main.cor` process
+  (§15). Its queue is a local SQLite file; there is no cross-replica lock.
+- **Data** — the files above. There is no database server, object store or
+  vector index to provision for this app.
 
 ### Deployment files
 
@@ -303,10 +289,16 @@ corvid deploy paas examples/backend/personal_knowledge_agent --out deploy/paas  
 corvid deploy k8s examples/backend/personal_knowledge_agent --out deploy/k8s           # deployment.yaml
 ```
 
-Each names every variable and secret the program reads, and nothing else.
+Each names every variable and secret the program reads, and nothing else
+(tested in `crates/corvid-cli/tests/deploy_manifests.rs` and
+`crates/corvid-cli/src/deploy_cmd/tests.rs`). For this program those are
+`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, from
+its `identity` block (see `crates/corvid-driver/src/program_requirements.rs`).
 Set them in the platform's secret store before the first deploy. A program
-that declares connectors also takes `--connector-mode mock|replay|real`; the
-deploy never picks one for you.
+that declares connectors also takes `--connector-mode mock|replay|real`; this
+one declares none, so the flag does not apply. The generated health checks
+use `/healthz` and `/readyz`. The generated files do not start the scheduler;
+run `corvid schedule run` as its own process if you want the schedules.
 
 - Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
   to build and deploy in one step.
@@ -315,24 +307,27 @@ deploy never picks one for you.
 
 ### Boot sequence
 
-Every replica follows the same boot sequence:
+`corvid serve` starts in this order, and any failure before the listener
+binds exits with status 1 and a message naming the problem (see
+`cmd_serve` in `crates/corvid-cli/src/serve_cmd.rs`):
 
-1. Read env. If any `CORVID_*` variable is malformed, exit non-zero.
-2. Connect to the DB. If the connection fails after 5 attempts (2 s, 4 s,
-   8 s, 16 s, 32 s backoff), exit non-zero so the orchestrator restarts
-   the pod.
-3. Run migrations 0001 → 0005 (idempotent — see §6).
-4. Open object-storage connection. Fail closed if not reachable.
-5. Start the OTLP exporter and `/metrics` endpoint.
-6. Start the durable-job pool. Resume any jobs left in `queue_jobs`
-   with status `running` whose lease has expired; mark them `retryable`.
-7. Start the scheduler. Compute next-fire timestamps for the three
-   cron schedules.
-8. Bind the HTTP listener.
+1. Compile `src/main.cor`. A compile error is printed and the process exits.
+2. Check contract closure: every route the contract advertises must be
+   executable by the interpreter, or the server refuses to start (E5204).
+3. Read `CORVID_SERVE_DATA_DIR`. If set, create the directory; failure to
+   create it exits.
+4. Build the sign-in surface from the `identity` block. A missing
+   `CORVID_OAUTH_GOOGLE_CLIENT_ID` or `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`
+   exits with `missing OAuth client id for provider google` (or secret).
+5. Parse `--listen`. Open the approval queue and activity store, durable in
+   the data directory or in memory.
+6. Build the Application Contract and OpenAPI document; a failure here is
+   fatal.
+7. Bind the listener and print the route table.
 
-If steps 1–4 fail, the binary exits and the orchestrator restarts it.
-Steps 5–8 are logged but non-fatal — for example, a transient OTLP
-outage does not stop the HTTP listener.
+`corvid serve` does not connect to a database, run migrations, retry a
+connection, start an exporter or a metrics endpoint, or start the
+scheduler. It does not validate other `CORVID_*` variables at start.
 
 ---
 
@@ -340,68 +335,47 @@ outage does not stop the HTTP listener.
 
 ### Inventory
 
-PKA stores four classes of secrets:
+What `corvid serve` reads for this program:
 
-- **Database credentials** — Postgres URL with username + password, or
-  the SQLite file path. Read at boot; never logged.
-- **Object-storage credentials** — bucket name + access key + secret
-  key. Read at boot; never logged.
-- **Connector tokens** — per-tenant OAuth tokens for file sources
-  (Google Drive, SharePoint, S3 IAM role ARN). Stored *only* in the
-  `connector_tokens` table (encrypted with the connector-token key)
-  and never in env.
-- **Connector-token key** — 32-byte AES key used to encrypt connector
-  OAuth tokens at rest. Stored in the secret manager (Vault, AWS
-  Secrets Manager, Kubernetes Secret) and injected as
-  `CORVID_CONNECTOR_TOKEN_KEY` env at boot. PKA also carries the
-  standard auth-surface secrets `CORVID_API_KEY_PEPPER` (Argon2id
-  pepper for API-key hashing), `CORVID_SESSION_SIGNING_KEY`, and
-  `CORVID_CSRF_SECRET`.
+- **`CORVID_OAUTH_GOOGLE_CLIENT_ID` / `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`** —
+  required; the server refuses to start without them (see
+  `crates/corvid-cli/src/serve_auth/provider.rs`).
+- **`CORVID_CSRF_SECRET`** — optional. When unset, each process generates a
+  random 32-byte secret, so CSRF tokens do not survive a restart and differ
+  between replicas. Set it for any deployment with more than one replica or
+  with restarts during user sessions (see
+  `crates/corvid-cli/src/serve_auth/context.rs`, `random_csrf_secret`).
+- **`CORVID_SERVE_DATA_DIR`** — not a secret, but the directory holds
+  sessions (`auth.sqlite`) and the approval queue (`approvals.sqlite`).
+  Restrict its permissions and back it up (§7).
+
+The app reads no database credentials (it declares no `database`), no
+object-storage credentials and no connector tokens.
 
 ### Where to store them
 
-- **Production:** secret manager (Vault, AWS SM, GCP SM, K8s Secret).
-  Never in env files committed to git, never in `configmap.yaml`,
-  never in shell history. Use the IaC provider's templating to inject
-  at deploy time.
-- **Staging:** same as production but with a separate secret namespace
-  so a staging compromise cannot leak prod tokens.
-- **Local:** a developer-private `.env.local` (gitignored). Never check
-  in real tokens; use mock connectors.
+- **Production:** the platform's secret store (Vault, a cloud secret
+  manager, a Kubernetes Secret). Never in files committed to git.
+- **Staging:** the same, in a separate namespace from production.
+- **Local:** a developer-private, gitignored env file.
 
 ### Rotation
 
-- **DB credentials** — rotate quarterly. The Postgres user has only
-  the `pka_app` role; rotate by minting a new user, updating the
-  secret, rolling the deployment, then dropping the old user.
-- **Object-storage credentials** — rotate quarterly using the cloud
-  provider's IAM key rotation flow.
-- **Connector tokens** — refresh on the connector's own expiry. Treat a
-  refresh failure as a connector-level failure (§12), not a service
-  outage.
-- **Connector-token key** — rotate annually or on suspected
-  compromise. Rotation runs `corvid auth keys rotate --kind
-  connector-token --old-key=<old> --new-key=<new>` which decrypts each
-  token row with the old key and re-encrypts with the new. The rotation
-  runs under a maintenance window because the HTTP listener is paused
-  for the duration.
-- **API-key pepper / session signing / CSRF secret** — the auth surface
-  secrets rotate on the standard cadence: pepper rotation invalidates
-  existing API keys (coordinate with tenants), session signing rotates
-  every 30 days with a 15-minute grace, CSRF secret rotates immediately
-  with old tokens rejected on the safe side.
+- **Google OAuth client secret** — rotate in the Google Cloud console,
+  update the secret, restart the server. Existing sessions stay valid; only
+  new sign-ins use the new secret.
+- **`CORVID_CSRF_SECRET`** — changing it invalidates outstanding CSRF
+  tokens, so state-changing requests fail with `403` until the page fetches
+  a fresh token. Rotate during low traffic.
 
 ### What never gets logged
 
-- Plaintext provider tokens.
-- Plaintext document bytes (only fingerprints and provenance IDs).
-- LLM prompt and completion bodies (only redacted prompt hashes).
-- Approval payloads beyond the `approval_id` and the target type.
-
-The redaction policy is enforced by the runtime's
-`redaction_policy_hash` field on every trace span. If a span is missing
-that field or it does not match the active policy, the span is dropped
-and an operator alert fires (§9).
+- The program sets `traces: none`, so `corvid serve` records no request
+  traces for it (see `crates/corvid-cli/src/serve_cmd/request_traces.rs`).
+- Committed fixtures hold fingerprints and provenance IDs, never document
+  text (tested in `crates/corvid-cli/tests/reference_apps.rs`).
+- With `--access-log`, each request writes one JSON record to stderr;
+  review what your log pipeline keeps from it.
 
 ---
 
@@ -410,100 +384,68 @@ and an operator alert fires (§9).
 ### Applying migrations
 
 ```
-corvid migrate --database-url=$CORVID_DATABASE_URL --dir=migrations
+corvid migrate status --dir migrations --database <file.sqlite> --state <history.json>
+corvid migrate up --dir migrations --database <file.sqlite> --state <history.json>
+corvid migrate up --dry-run --dir migrations --database <file.sqlite> --state <history.json>
 ```
 
-Migrations are idempotent: every migration begins with the schema-version
-check from `0001_init.sql`'s `schema_version` table. Re-running a
-migration that is already applied is a no-op.
+`--database` defaults to `target/corvid.sqlite` and `--state` to
+`target/corvid-migrations.json` (see `crates/corvid-cli/src/cli/migrate.rs`).
+Each applied migration is recorded by name and SHA-256 in a
+`_corvid_migration_history` table inside the database and exported to the
+state file; `up` applies only pending files, in one transaction, so
+re-running it is a no-op (see `crates/corvid-cli/src/migrate_cmd.rs` and
+`crates/corvid-cli/src/migrate_sqlite.rs`).
+
+Only SQLite applies here. Postgres is reached through `--program`, which
+reads a program's `database` block; this program has none (see
+`crates/corvid-cli/src/migrate_target.rs`).
 
 ### The five migrations
 
-- `0001_init.sql` — base schema. Creates `tenants`, `users`, `roles`,
-  `user_roles`, `permissions`, `schema_version`.
-- `0002_knowledge.sql` — knowledge tables. Creates
-  `knowledge_sources`, `knowledge_documents`, `knowledge_chunks`,
-  `knowledge_embeddings`, `knowledge_ingestion_jobs`,
-  `knowledge_feedback`.
-- `0003_traces.sql` — trace lineage tables for OTLP-equivalent storage
-  in-DB.
-- `0004_auth.sql` — sessions, API keys, refresh tokens, audit_events
-  for the auth surface.
-- `0005_approvals_and_durable_jobs.sql` — `approvals`, `audit_events`
-  (extended), `queue_jobs`, `queue_job_checkpoints`, `trace_lineage`
-  (extended for approval correlation).
+See §2 "Storage surfaces" for the tables each creates. They are applied in
+file-name order: `0001_sources.sql`, `0002_chunks_embeddings.sql`,
+`0003_jobs_feedback.sql`, `0004_auth.sql`,
+`0005_approvals_and_durable_jobs.sql`.
 
 ### Detecting drift
 
-Drift = the DB schema diverges from `migrations/`. Every replica logs
-its applied schema version on boot. The `corvid ops show` snapshot
-includes the schema version and the file hash of every migration. To
-detect drift:
-
-```
-corvid migrate --check --database-url=$CORVID_DATABASE_URL --dir=migrations
-```
-
-This command compares the DB's `schema_version` table to the
-migration directory. Non-zero exit on any mismatch.
+Drift is an applied migration whose file has changed or disappeared.
+`corvid migrate status` and `corvid migrate up` print each as a
+`drift: <kind> <message>` line, print `drift_found: <n>` and exit 1 without
+changing anything (see `report_migrations` and `detect_migration_drift` in
+`crates/corvid-cli/src/migrate_cmd.rs`). Run `status` in CI or before every
+deploy.
 
 ### Rollback
 
-PKA migrations are **forward-only**. There is no `migrate down`. To
-revert to a prior schema:
+`corvid migrate down` rolls back the latest migration using
+`migrations/down/<name>.down.sql`. This app ships no down files, so
+`migrate down` stops with `missing rollback SQL` and changes nothing.
+Treat these migrations as forward-only. To revert a schema:
 
-1. Restore the DB from the latest backup taken before the bad migration
-   (see §7).
-2. Roll back the deploy to the matching binary version.
-3. File the regression and write a fix-forward migration.
-
-Why forward-only: a typed migration that drops a column (e.g., during
-the `0005` audit-event extension) cannot be safely reversed without
-data loss. We prefer "restore + fix-forward" over "rollback the schema."
+1. Restore the database file from a backup taken before the bad migration
+   (§7).
+2. Roll back the deploy to the matching image.
+3. Write a fix-forward migration.
 
 ---
 
 ## 7. Backups — what, where, how often
 
-### What gets backed up
+Corvid ships no backup tooling; back up these files with your platform's
+volume snapshots or file backups:
 
-- **DB**: full snapshot + WAL ship every 15 min (Postgres) or
-  hot-copy every hour (SQLite).
-- **Object storage**: enable bucket versioning + cross-region
-  replication. Raw document bytes are content-addressed, so versioning
-  is "free" — the same byte hash maps to the same object.
-- **Index**: not backed up. The index is rebuildable from
-  `knowledge_chunks` + `knowledge_embeddings` via `corvid jobs run
-  --kind=rebuild_index --tenant=<id> --root=<id>`. Rebuilds take ~5 min
-  for a 10k-source corpus.
-- **Approvals + audit_events**: included in the DB backup. These rows
-  are append-only and must never be lost — they are the canonical
-  audit trail for every external write.
+- `CORVID_SERVE_DATA_DIR` — `approvals.sqlite`, `auth.sqlite`,
+  `activity.sqlite`. Losing them loses pending approvals and signs everyone
+  out.
+- The scheduler's queue file (`target/corvid-jobs.sqlite` by default) —
+  schedule cursors, job history and dead letters.
+- The migrated app database and its history state file, if you use them.
 
-### Where
-
-- DB backups: cloud-provider managed object storage in a *separate
-  account* with cross-region replication and an immutable retention
-  lock. The lock window is 90 days.
-- Object-storage backups: native cross-region replication on the
-  bucket. The replica bucket is read-only.
-
-### How often
-
-- DB: 15-min WAL ship, hourly base backup, daily verified restore.
-- Object storage: continuous (replication).
-- Verified-restore drill: every Monday at 09:00 UTC, the staging
-  environment restores the most recent prod backup and runs the smoke
-  suite from §3. Any failure is a Sev-2.
-
-### Retention
-
-- 90 days for DB backups.
-- Indefinite for object storage (governed by data-retention policy per
-  tenant; tenant offboarding triggers a hard delete with a documented
-  legal hold check).
-- 1 year for approval + audit_events rows even after tenant offboarding,
-  subject to data-retention policy.
+Copy a SQLite file only while no process writes it, or use SQLite's online
+backup (`sqlite3 <file> ".backup <copy>"`). Choose the cadence, location
+and retention to meet your own recovery objectives (§16).
 
 ---
 
@@ -511,400 +453,190 @@ data loss. We prefer "restore + fix-forward" over "rollback the schema."
 
 ### Log streams
 
-- **App log** — structured JSON to stdout. One line per request, one
-  line per job state transition, one line per error.
-- **Trace log** — OTLP-equivalent JSONL written under
-  `target/traces/<date>/<trace_id>.lineage.jsonl`. The schema is
-  `corvid.trace.lineage.v1`. Every span carries `trace_id`, `span_id`,
-  `kind`, `status`, `actor_id`, `tenant_id`, `replay_key`,
-  `idempotency_key`, `guarantee_id`, `effect_ids`, `approval_id`,
-  `data_classes`, `cost_usd`, `tokens_in`, `tokens_out`, `confidence`,
-  `model_id`, `model_fingerprint`, `prompt_hash`,
-  `retrieval_index_hash`, `input_fingerprint`, `output_fingerprint`,
-  `redaction_policy_hash`.
-- **Audit log** — written to `audit_events` table on every approval
-  approve/deny, every external-write attempt, every cross-tenant
-  share. Never logged to stdout.
+- **Startup banner** — stdout: the route table and whether state is
+  durable (`durable state (approvals + sessions) -> <dir>` or
+  `state is in-memory ...`).
+- **Access log** — with `corvid serve --access-log`, one JSON record per
+  request on stderr (see `crates/corvid-cli/src/cli/root.rs`, `Serve`).
+- **Request traces** — none: the program declares `traces: none`.
+- **Authorization decisions** — every approval read or decision records a
+  redacted `route.authz` decision in the auth store (see
+  `enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd.rs`).
+- **Job traces** — `corvid schedule run` executes the job agents through the
+  job executor, which writes a JSONL trace per job for `@replayable` agents
+  under `target/trace/jobs` (see `crates/corvid-cli/src/cli/jobs.rs`,
+  `Replay`). All three job agents are `@replayable`.
 
-### What every trace must include
+### Committed trace fixtures
 
-Per the trace lineage schema:
-
-- `trace_id` — stable across all spans of a request.
-- `span_id` + `parent_span_id` — DAG structure.
-- `kind` — one of `route`, `job`, `agent`, `prompt`, `tool`, `approval`,
-  `db`, `retry`, `error`, `eval`, `review`.
-- `status` — one of `ok`, `failed`, `denied`, `pending_review`,
-  `replayed`, `redacted`.
-- `replay_key` — populated for every replayable surface; required for
-  durable-job spans and approval spans.
-- `effect_ids` — the typed effects exercised by the span. Empty for
-  observation-only spans.
-- `redaction_policy_hash` — the hash of the active redaction policy.
-  Must match the runtime's current policy hash.
+[`traces/`](../traces/) holds three committed lineage files in the
+`corvid.trace.lineage.v1` schema: `demo.lineage.jsonl` (search and answer
+routes), `nightly_reindex.lineage.jsonl` (job, `files_read` and
+`local_embed` tool spans) and `cross_tenant_share.lineage.jsonl` (route,
+approval and an audit agent span). The server did not write them; they are
+fixtures. The schema's fields are listed in §17.
 
 ### Where to look
 
-| Symptom | First log to read |
+| Symptom | First thing to read |
 |---|---|
-| `POST /actions/*` returns 403 | `audit_events` for matching `approval_id`, then trace span with `kind=approval` |
-| `nightly_reindex` did not run | `queue_jobs` for the latest row with `kind=nightly_reindex`, then trace span with `kind=job` |
-| Answer missing citations | trace span with `kind=agent name=answer_with_provenance_*`, check `output_fingerprint` and citation count |
-| `daily_provenance_audit` flagged a chain | the audit job's trace JSONL — every flagged `KnowledgeAnswer` is named with its `provenance_id` |
-| Cross-tenant share suspicious | `audit_events` for the matching `approval:cross_tenant_share:*` row plus the trace span |
+| `POST /actions/*` returns `401` | No valid session; sign in at `/auth/google/login` |
+| `POST /actions/*` returns `202` | Expected: the call is queued; see `GET /__approvals` (§13) |
+| Approve or deny returns `403` | The error names the reason: CSRF, cross-tenant, missing role or permission, self-approval (§13) |
+| Approved call fails | The tool has no implementation in this app (§1) |
+| A schedule did not fire | Is `corvid schedule run` running? `corvid jobs schedule list`, then `corvid jobs inspect --job <id>` (§15) |
 
 ### Promoting a trace to an eval fixture
 
 ```
-corvid eval promote --case=<case-id> \
-    --in=target/traces/<date>/<trace_id>.lineage.jsonl \
-    --out=evals/promoted/<case-id>.lineage-eval.json
+corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
-The promotion writes a `corvid.eval.lineage_fixture.v1` record. PKA
-ships three promoted fixtures in
-[`evals/promoted/`](../evals/promoted/) (knowledge-demo,
-knowledge-reindex, knowledge-cross-share); every regression replays
-them.
+PKA ships three promoted fixtures in
+[`evals/promoted/`](../evals/promoted/): `knowledge-demo`,
+`knowledge-reindex` and `knowledge-cross-share`. They are committed
+evidence; no test currently replays them.
 
 ---
 
 ## 9. Metrics and alerting
 
-### What we export
+`corvid serve` exposes no `/metrics` endpoint and starts no OTLP exporter,
+so there are no counters, histograms or built-in alerts for this app. What
+exists:
 
-`/metrics` exposes Prometheus-format counters and histograms:
+- `GET /healthz` and `GET /readyz`, which answer `200` once the listener is
+  bound.
+- The `--access-log` JSON records on stderr, from which your log pipeline
+  can derive request counts, status codes and latency.
+- The job queue's state through `corvid jobs` (§15), for failed and
+  dead-lettered jobs.
 
-- `pka_http_requests_total{route,status}` — counter.
-- `pka_http_request_duration_seconds{route}` — histogram.
-- `pka_job_runs_total{kind,status}` — counter.
-- `pka_job_duration_seconds{kind}` — histogram.
-- `pka_approval_decisions_total{label,decision}` — counter.
-- `pka_approval_pending_age_seconds{label}` — gauge.
-- `pka_provenance_audit_misses_total` — counter (must stay at 0).
-- `pka_redaction_policy_mismatch_total` — counter (must stay at 0).
-- `pka_replay_quarantine_violations_total{surface}` — counter (must
-  stay at 0 outside of intentional fuzz tests).
-- `pka_cross_tenant_isolation_failures_total` — counter (must stay at
-  0; incremented by `corvid tenants verify-isolation` and the
-  `daily_provenance_audit` job when an answer cites a cross-tenant
-  chunk without a live share receipt).
-- `pka_index_chunks{tenant,root}` — gauge.
-- `pka_embedding_cache_hit_ratio` — gauge.
-
-### Alerts
-
-| Alert | Condition | Severity | First action |
-|---|---|---|---|
-| `pka_provenance_audit_misses_total > 0` | any miss in 24 h | Sev-2 | Quarantine the affected `KnowledgeAnswer`, page on-call |
-| `pka_redaction_policy_mismatch_total > 0` | any mismatch | Sev-2 | Page on-call; freeze deploys until the policy hash is reconciled |
-| `pka_replay_quarantine_violations_total > 0` | any non-test violation | Sev-1 | Page security on-call; pull the trace for the violating surface |
-| `pka_cross_tenant_isolation_failures_total > 0` | any failure | Sev-1 | Incident G (§10); page security, quarantine affected answers, notify both tenants |
-| `pka_approval_pending_age_seconds{label="CrossTenantIndexShare"} > 3600` | pending > 1 h | Sev-3 | Page the admin on-call to review the pending share |
-| `pka_approval_pending_age_seconds{label="ExportTenantCorpus"} > 7200` | pending > 2 h | Sev-3 | Page the admin on-call |
-| `pka_job_runs_total{kind="nightly_reindex",status="failed"} >= 2` | 2 failures in a row | Sev-3 | Inspect the latest `queue_jobs` row for the kind; re-enqueue manually after fix |
-| `pka_job_runs_total{kind="daily_provenance_audit",status="failed"} >= 1` | any failure | Sev-2 | Audit cannot fail silently; rerun manually and investigate |
-| `pka_http_request_duration_seconds{route="/answer/*"} p99 > 1.5s` | > 5 min sustained | Sev-3 | Check embedding-cache hit ratio; check DB query plan; consider scale-out |
-
-### Where alerts go
-
-- Sev-1 → pager + security channel + incident channel.
-- Sev-2 → pager + operations channel.
-- Sev-3 → operations channel.
-
-The on-call rotation and channels are defined in the security model;
-this runbook does not duplicate them.
+The runtime library has an OTLP/HTTP exporter for lineage events
+(`crates/corvid-runtime/src/otel_export.rs`), but `corvid serve` does not
+use it. Supply metrics, alert rules and paging routes yourself.
 
 ---
 
 ## 10. Incident response — diagnose and recover
 
-### Common incidents
-
-#### A. `POST /actions/share/*` returns 403 unexpectedly
+### A. An action route does not do what the caller expects
 
 **Diagnose:**
 
-1. Pull the trace for the request: `grep -r <request_id> target/traces/`.
-2. Find the span with `kind=approval`. The `status` will be `denied` or
-   `pending_review`.
-3. Check `audit_events` for the matching `approval_id`. The denial
-   `reason` column names which policy fired (expired, wrong role,
-   missing co-sign, cost ceiling).
+1. `401` — the caller has no valid session cookie. Every `POST /actions/*`
+   route `requires authenticated`.
+2. `202` with an approval id — the call is queued, not refused. A reviewer
+   must decide it (§13).
+3. `403` on approve or deny — the response names the reason: `csrf
+   validation failed`, `cross-tenant approval`, `reviewer lacks the
+   approval's required role`, `reviewer lacks the approvals.decide
+   permission`, or a self-approval (see `enforce_approval_reviewer` in
+   `crates/corvid-cli/src/serve_cmd.rs`).
+4. `404` / `409` on approve or deny — unknown approval id, or already
+   decided.
 
 **Recover:**
 
-- Wrong role: the requester needs an `Admin` or `Reviewer` role; have
-  them request via the tenant admin.
-- Expired approval: re-issue the approval request; the original
-  contract has an `expires_ms` field.
-- Cost ceiling exceeded: do not raise the ceiling in-place to push the
-  action through; instead, file a contract change request — the
-  ceiling is part of the typed approval and is reviewed at the contract
-  level.
+- Missing role: see §13 — this app's identity block grants no role on
+  sign-in.
+- Approved but the call fails: supply implementations for the five tools
+  (a `tools.py` beside the source, or `corvid serve --with-tools-cdylib`).
+- Approvals vanished after a restart: `CORVID_SERVE_DATA_DIR` was not set.
 
-#### B. `daily_provenance_audit` flagged a `KnowledgeAnswer`
+### B. A scheduled job is stuck or failing
 
 **Diagnose:**
 
-1. The audit's trace JSONL names the flagged `provenance_id`.
-2. Resolve the provenance ID in `knowledge_chunks` → `knowledge_documents`
-   → `knowledge_sources`. The miss is where the chain breaks.
-3. Common causes: the `KnowledgeSource` was deleted (offboarding), the
-   `KnowledgeDocument` was re-indexed and the chunk ID changed, the
-   embedding model rolled and the vector hash is stale.
+1. Confirm a `corvid schedule run --source src/main.cor` process is running
+   against the queue file you expect.
+2. `corvid jobs schedule list --state <queue file>` — the three schedules and
+   their last fire.
+3. `corvid jobs inspect --state <queue file> --job <id>` — status, attempts,
+   lease owner and failure kind.
+4. `corvid jobs dlq --state <queue file>` — jobs that exhausted their
+   retries.
 
 **Recover:**
 
-- Source deleted: this is correct; the answer should be quarantined. Mark
-  the answer "stale" and notify the requester.
-- Re-index orphaned: re-run `nightly_reindex` for the affected root,
-  then re-issue the answer. Old answers in cache should be
-  invalidated by `daily_provenance_audit`.
-- Embedding model rolled: a model roll is a planned maintenance event
-  that touches `pka_index_chunks` for every tenant. Roll only with a
-  full re-index follow-up.
+- An expired lease is leased again by the next worker; no action is needed
+  (see `crates/corvid-runtime/src/queue/leases.rs`).
+- A dead-lettered job: fix the cause, then `corvid jobs retry --state
+  <queue file> --job <id>`.
+- `corvid jobs explain --state <queue file> --job <id>` summarizes a job and
+  its audit transitions.
 
-#### C. `nightly_reindex` job stuck
+### C. Replay quarantine violation
 
-**Diagnose:**
+During a replay, the runtime refuses live surfaces (for example database
+writes) with `QuarantineViolation { surface, detail }` (see
+`crates/corvid-runtime/src/db.rs`). A violation means the replayed code
+reached a non-replayable call. Fix the code path (capture the
+non-determinism, or keep the call out of `@replayable` code) and replay
+again. Do not promote a fixture that exercises the violating path.
 
-1. `SELECT * FROM queue_jobs WHERE kind = 'nightly_reindex' ORDER BY
-   started_at DESC LIMIT 5;`
-2. If status is `running` and `lease_expires_at` is in the past, the
-   replica that took the lease crashed.
-3. If status is `retryable`, the job already raised and is awaiting the
-   next retry per the exponential-jitter policy.
+### Incidents this build cannot have yet
 
-**Recover:**
-
-- Expired lease: the scheduler will pick the job up at the next tick.
-  No manual action needed; if it doesn't, run `corvid jobs run
-  --kind=nightly_reindex --tenant=<id> --root=<id>` to force.
-- Persistent failure: read the latest `queue_job_checkpoints` row for
-  the job; the `error` column names the failure. Common: the source
-  root is unreachable (connector token expired — §12), the index
-  partition is full (extend storage), the embedding model crashed
-  (restart the replica).
-
-#### D. Cross-tenant share suspected
-
-**Diagnose:**
-
-1. `SELECT * FROM audit_events WHERE approval_id LIKE
-   'approval:cross_tenant_share:%' ORDER BY occurred_at DESC LIMIT 50;`
-2. For each event, confirm the co-sign trail: there must be a second
-   `audit_events` row with `event_kind = 'approval.co_sign'` within 24 h
-   of the original.
-3. If a co-sign is missing, the receipt should already be revoked by
-   `daily_provenance_audit`. Confirm in `audit_events` for an
-   `event_kind = 'cross_tenant_share.revoked'` row.
-
-**Recover:**
-
-- Missing co-sign and revocation not yet fired: manually revoke. Then
-  investigate why the audit job did not catch it (was the audit job
-  itself failing — see incident B).
-- Confirmed unauthorized share: page the security on-call. Pull all
-  trace spans for the share's `trace_id`. Notify both tenants per
-  the data-handling agreement.
-
-#### E. Replay quarantine violation
-
-Replay quarantine refuses live LLM, HTTP, store, or IO surfaces during
-a Substitute-mode replay. A violation means a replay tried to call a
-non-replayable surface.
-
-**Diagnose:**
-
-1. The `RuntimeError::QuarantineViolation { surface, detail }` is
-   logged with the `replay_key` of the calling span.
-2. Pull the source for the agent that raised. It is almost always a
-   missing `@replayable` attribute on a downstream call, or a
-   non-deterministic input not captured in the replay key.
-
-**Recover:**
-
-- Fix the agent to be replayable (add `@replayable`, capture the
-  non-determinism in the replay key) and re-run the replay.
-- Until fixed, do not promote any fixture that exercises that path —
-  promotion would freeze the violation into the eval corpus.
-
-#### F. Embedding model roll changed answer rankings
-
-A new embedding model (e.g. `bge-small-en` → `bge-base-en`) changes
-vector geometry. Old vectors and new vectors are not comparable, so a
-partial roll produces nonsense rankings.
-
-**Diagnose:**
-
-1. `SELECT model_name, COUNT(*) FROM knowledge_embeddings GROUP BY
-   model_name;` — if more than one model name appears for a tenant's
-   active index, the roll is partial.
-2. Check `pka_embedding_cache_hit_ratio` — a model roll drops it to
-   near zero because every chunk needs re-embedding.
-
-**Recover:**
-
-- A model roll is a planned maintenance event, never an in-place flip.
-  Roll forward by re-embedding every chunk for the tenant under the new
-  model (`corvid jobs run --kind=rebuild_index` with the new model env),
-  then atomically swap the index alias once 100 % of chunks carry the
-  new `model_name`.
-- If a roll was started and abandoned, roll it back: delete the
-  partial new-model embeddings (`DELETE FROM knowledge_embeddings WHERE
-  model_name = '<new>' AND tenant_id = '<id>'`) and confirm the index
-  alias still points at the old-model index. The old embeddings were
-  never deleted (rebuilds write to a shadow index), so this is safe.
-
-#### G. Suspected cross-tenant data leak in an answer
-
-A `KnowledgeAnswer` for tenant A cites a chunk owned by tenant B. This
-is the highest-severity correctness failure PKA can have.
-
-**Diagnose:**
-
-1. Resolve the answer's `provenance_id` to its `KnowledgeChunk` and read
-   the chunk's `tenant_id`.
-2. Compare to the answer's `tenant_id`. A mismatch is a confirmed leak.
-3. Pull every span on the answer's `trace_id`. The leak almost always
-   traces to a search request whose tenant filter was dropped, or a
-   `CrossTenantIndexShare` that was approved but should not have been.
-
-**Recover:**
-
-- Sev-1. Page security on-call immediately.
-- Quarantine the answer and every answer sharing its retrieval index
-  hash.
-- If the leak came through a `CrossTenantIndexShare`, revoke the share
-  receipt and run `daily_provenance_audit` for both tenants.
-- If the leak came through a dropped tenant filter, this is a code
-  defect — freeze deploys, write a regression eval that reproduces the
-  cross-tenant retrieval, and do not unfreeze until it is red→green.
-- Notify both tenants per the data-handling agreement regardless of
-  blast radius.
-
-#### H. Index corruption — search returns errors or empty hits
-
-**Diagnose:**
-
-1. `GET /search/mock` against the affected tenant — if it returns an
-   `index_rebuilding` envelope, a rebuild is already in flight (no
-   action). If it returns an error, the index is corrupt.
-2. Compare `pka_index_chunks{tenant,root}` to `SELECT COUNT(*) FROM
-   knowledge_chunks WHERE tenant_id = '<id>'`. A large divergence means
-   the index lost entries the DB still has.
-
-**Recover:**
-
-- The index is rebuildable from `knowledge_chunks` +
-  `knowledge_embeddings` (§7). Run `corvid jobs run --kind=rebuild_index
-  --tenant=<id> --root=<id>`. Search for that tenant returns
-  `index_rebuilding` until the rebuild completes (~5 min for 10k
-  sources).
-- If the DB rows themselves are gone, this is a data-loss incident, not
-  a corruption incident — go to §16 (catastrophic index loss requires a
-  full re-ingest, not a rebuild).
+The app has no index, no object storage, no real ingestion and no
+provenance audit that reads data, so index corruption, embedding-model
+rolls, broken citation chains in stored answers and cross-tenant leaks
+through retrieval cannot occur in it today. When those features are built,
+their incident procedures belong here, each cited to the code that makes
+it true.
 
 ---
 
 ## 11. Rollback procedures
 
-### Rolling back the binary
+### Rolling back the deploy
+
+Use your platform's release history:
 
 ```
-flyctl releases list --app personal-knowledge-agent
-flyctl deploy --image registry.fly.io/personal-knowledge-agent:<prior-tag>
+fly releases --app personal_knowledge_agent
+fly deploy --image <prior image>
 ```
 
-or in Kubernetes:
+or in Kubernetes, with the deployment name from the generated
+`deployment.yaml`:
 
 ```
-kubectl rollout undo deployment/personal-knowledge-agent -n pka
-kubectl rollout status deployment/personal-knowledge-agent -n pka
+kubectl rollout undo deployment/<name>
+kubectl rollout status deployment/<name>
 ```
 
-Verify the rollback by running the smoke from §3 against the production
-host. The `corvid ops show` snapshot must match the snapshot archived
-for the prior release (under `ops/snapshots/`).
+Verify with the smoke test from §3 against the rolled-back host.
 
 ### Rolling back a migration
 
-PKA migrations are forward-only (§6). Rollback = restore DB from
-backup taken before the bad migration, then roll back the binary, then
-fix-forward.
+The migrations are forward-only (§6): restore the database from a backup
+taken before the bad migration, roll back the deploy, then fix forward.
 
-### Rolling back an approval contract
+### Rolling back an approval policy
 
-Approval contracts are typed and live in the binary; rolling back the
-binary rolls back the contract. There is no way to roll back a
-contract without rolling back the binary — the contract's `version`
-field is checked at every approval request and refuses mismatches.
+The `@approval` policy on each route is part of `src/main.cor`. Rolling
+back the image rolls back the policy that new calls are queued under.
 
 ### Rolling back a connector mode switch
 
-If `CORVID_CONNECTOR_MODE` was flipped from `mock` to `real` in error,
-flip it back. The runtime re-reads connector mode on every connector
-call, so the change takes effect immediately — there is no need to
-restart the binary. The trace span for any in-flight `real` call still
-records the live attempt; review those spans for any external write
-that escaped before the flip-back.
+Not applicable: the program declares no connectors (§12).
 
 ---
 
 ## 12. Connector mode operations
 
-### Modes
+The program declares no `connector`, so connector modes do not apply to it.
+`corvid serve --mode` is ignored for a program without connectors, and
+`CORVID_CONNECTOR_MODE` is read only by natively built programs that declare
+connectors (see `crates/corvid-cli/src/cli/root.rs`, `Serve`, and
+`crates/corvid-runtime/src/ffi_bridge/tokio_handle.rs`). The mock values
+come from literals in `src/main.cor`; [`mocks/`](../mocks/) holds JSON
+fixtures that the tests read.
 
-PKA's three connectors (`files_connector`, `local_embed_connector`,
-`index_connector`) honor `CORVID_CONNECTOR_MODE`:
-
-- `mock` (default) — deterministic fixtures, no network. Used by
-  `corvid eval`, `corvid tour`, smoke suites, and any environment
-  where reproducibility matters more than fidelity.
-- `real` — real provider calls (Google Drive, S3, SharePoint, local FS).
-  Requires a valid connector token per tenant (§5).
-- `record` — proxies to `real` but writes the raw response to a fixture
-  file under `target/recordings/`. Used to capture a new replay
-  fixture against a real provider.
-- `replay` — reads from `target/recordings/` instead of the live
-  provider. Used to replay a captured fixture deterministically in a
-  test environment.
-
-### Switching modes
-
-```
-# in the deploy environment
-export CORVID_CONNECTOR_MODE=real
-corvid ops show | jq '.connector_mode'   # must print "real"
-```
-
-Mode changes are *not* logged to `audit_events` (mode is a deploy-time
-concern, not a per-request decision); they appear in `corvid ops show`
-and the boot log. A mode change to `real` without per-tenant tokens
-configured is a configuration error and causes all `files_read` calls
-to fail closed.
-
-### Per-tenant connector tokens
-
-```
-corvid connectors token put --tenant=<id> --connector=files \
-    --token-file=<path>
-corvid connectors token list --tenant=<id>
-corvid connectors token revoke --tenant=<id> --connector=files
-```
-
-Tokens are encrypted at rest with the connector-token key (§5).
-Revoking a token is immediate — the next `files_read` call for that
-tenant fails closed.
-
-### When a connector token expires
-
-The `files_connector` raises a typed error. The job retry policy
-(`exponential_jitter`, 5 attempts) absorbs transient errors; a refresh
-failure that survives all retries lands in the dead-letter queue. The
-on-call playbook is to mint a new token and rerun the job. The job's
-`replay_key` makes a manual rerun idempotent.
+When connectors are added, `corvid serve` refuses to start until a mode is
+given with `--mode mock|replay|real`; there is no default and no `record`
+mode (see `check_connector_startup` in `crates/corvid-cli/src/serve_cmd.rs`).
+`corvid connectors list|check|run|oauth` manage declared connectors.
 
 ---
 
@@ -912,188 +644,86 @@ on-call playbook is to mint a new token and rerun the job. The job's
 
 ### Inspecting the queue
 
-```
-corvid approvals list --pending
-corvid approvals show --id=<approval_id>
-corvid approvals show --id=<approval_id> --include-trace
-```
-
-The queue lives in the `approvals` table. Every row carries `label`,
-`version`, `action`, `target`, `required_role`, `max_cost_usd`,
-`data_class`, `irreversible`, `expires_ms`, plus the
-`approval_id` that joins to `audit_events` and `trace_lineage`.
-
-### Approving
+`corvid serve` keeps the queue in `approvals.sqlite` under
+`CORVID_SERVE_DATA_DIR` (in memory without it). All endpoints need a signed-in
+session:
 
 ```
-corvid approvals approve --id=<approval_id> --as=<actor_id> --note=<text>
+GET  /__approvals                 # pending approvals in the reviewer's tenant
+GET  /__approvals/<id>            # one approval
+POST /__approvals/<id>/approve    # approve and run the original request
+POST /__approvals/<id>/deny       # deny and drop the pending request
 ```
 
-The CLI checks that:
+Approve and deny also need the `X-CSRF-Token` header matching the
+`corvid_csrf` cookie. The `corvid approvals` command works on a separate
+local store (`target/approvals.db`), not on `corvid serve`'s queue.
 
-- The approver's role matches `required_role`.
-- The approval is `pending_review`, not expired, not revoked.
-- The approver is from the same tenant as the request (except for
-  `CrossTenantIndexShare`, which is a deliberate cross-tenant action
-  and uses the *source* tenant's admin role).
+### Who may decide
 
-A successful approve writes:
+`corvid serve` checks, in order (see `enforce_approval_reviewer` in
+`crates/corvid-cli/src/serve_cmd.rs`):
 
-- `approvals.status = 'approved'`, sets `approved_by`, `approved_at`.
-- An `audit_events` row with `event_kind = 'approval.approve'`.
-- A trace span with `kind = approval`, `status = ok`.
+1. The approval exists (`404`) and is still pending (`409`).
+2. A valid session (`401`).
+3. CSRF (`403`).
+4. The reviewer is in the approval's tenant (`403 cross-tenant approval`).
+5. The reviewer holds the route's `@approval` role — `reviewer` for all five
+   routes — and the `approvals.decide` permission, which the identity block
+   gives the `reviewer` role (`403`).
+6. The reviewer is not the requester (separation of duties).
 
-### Denying
-
-```
-corvid approvals deny --id=<approval_id> --as=<actor_id> --reason=<text>
-```
-
-A deny is also logged to `audit_events` with `event_kind =
-'approval.deny'`. The corresponding agent call returns the typed denial
-to the caller; the caller cannot retry without filing a new approval.
+**Known gap:** the identity block declares no `default_role`, and Corvid has
+no command that grants a role in `corvid serve`'s auth store; roles are
+granted only at provisioning (see
+`crates/corvid-runtime/src/auth/provisioning.rs`). As shipped, a person who
+signs in holds no role, so no one can decide these approvals. Add
+`default_role` or invitations to the identity block before relying on the
+queue.
 
 ### Per-contract considerations
 
-- **ShareAnswerToChat** — Reviewer role. Inspect the channel ID and
-  verify the channel is one the requester is a member of. Cost
-  ceiling $0.05 covers the chat connector call.
-- **ShareAnswerViaEmail** — Reviewer role. Inspect the recipient
-  domain; verify the recipient is on the tenant's allowlist if the
-  tenant has one. Cost ceiling $0.05.
-- **PublishAuthoritativeAnswer** — Reviewer role. The answer becomes
-  the "authoritative" entry for that question in the KB; deny if the
-  answer's `Grounded<T>` chain is incomplete or its confidence is
-  below the policy floor (default 0.85). Cost ceiling $0.10.
-- **ExportTenantCorpus** — Admin role. Verify the export destination
-  matches the data-handling agreement for that tenant (S3 bucket
-  ownership, encryption, retention). Co-sign required within 24 h.
-  Cost ceiling $0.25.
-- **CrossTenantIndexShare** — Admin role. Verify a signed
-  data-sharing agreement exists between the source and target
-  tenants and that the target tenant's admin has accepted the share.
-  Co-sign required within 24 h by the *target* tenant's admin. Cost
-  ceiling $0.25. This is the highest-blast-radius contract and any
-  doubt should resolve as a deny.
+The runtime checks the role, tenant, expiry and requester. These checks are
+the reviewer's judgment, not something the runtime enforces:
 
-### Co-signature trail
+- **ShareAnswerToChat** — the channel is one the requester belongs to.
+- **ShareAnswerViaEmail** — the recipient is on any allowlist the tenant
+  keeps.
+- **PublishAuthoritativeAnswer** — the answer is grounded and its citations
+  are complete; deny on doubt.
+- **ExportTenantCorpus** — the destination matches the tenant's
+  data-handling agreement.
+- **CrossTenantIndexShare** — a data-sharing agreement exists and the
+  target tenant has accepted the share; deny on any doubt.
 
-`ExportTenantCorpus` and `CrossTenantIndexShare` require a second
-approval within 24 h. The co-sign is recorded as a separate
-`audit_events` row (`event_kind = 'approval.co_sign'`). The
-`daily_provenance_audit` job revokes any receipt whose co-sign is
-missing past the 24 h window — the revocation is itself logged.
+The reported contracts name `Admin` for the last two, but the routes
+enforce `reviewer` (§1). If you need an admin-only decision, change the
+route's `@approval(role: ...)`.
 
-### Decision tree — `ExportTenantCorpus`
+### Expiry
 
-1. Is the requester an `Admin` of the *source* tenant? No → deny.
-2. Does the export destination appear in the tenant's data-handling
-   agreement (bucket owner, region, encryption, retention)? No → deny.
-3. Is the destination bucket owned by the tenant (not a third party)?
-   No → deny unless the agreement explicitly names the third party.
-4. Has a second admin co-signed, or will one within 24 h? No co-sign
-   path → deny.
-5. All yes → approve. The receipt is auto-revoked if the co-sign does
-   not land within 24 h.
-
-### Decision tree — `CrossTenantIndexShare`
-
-This is the highest-blast-radius contract; default to deny on any doubt.
-
-1. Is the requester an `Admin` of the *source* tenant? No → deny.
-2. Does a signed data-sharing agreement exist between source and target
-   tenants? No → deny.
-3. Has the *target* tenant's admin accepted the share (the co-sign must
-   come from the target, not the source)? No → deny.
-4. Is the share scoped to a specific `index_id`, not "all indexes"?
-   No → deny and ask for a scoped request.
-5. All yes → approve. Immediately after approval, run `corvid tenants
-   verify-isolation` for both tenants to confirm the crossing matches
-   the receipt and nothing else leaked.
-
-### Pending queue SLOs
-
-- `ShareAnswerToChat` / `ShareAnswerViaEmail` — pending more than 1 h
-  is a Sev-3 page (requester likely waiting on a publish flow).
-- `PublishAuthoritativeAnswer` — pending more than 4 h is a Sev-3 page.
-- `ExportTenantCorpus` — pending more than 2 h is a Sev-3 page.
-- `CrossTenantIndexShare` — pending more than 1 h is a Sev-3 page; the
-  cross-tenant nature means a hung approval is suspicious.
+Each approval expires 15 minutes after it is queued (`expires_ms: 900000`).
+An expired approval must be requested again.
 
 ---
 
 ## 14. Tenant lifecycle operations
 
-PKA is multi-tenant: every source, document, chunk, embedding, answer,
-approval, and audit event carries a `tenant_id`, and the only effect
-that may cross a tenant boundary is `cross_tenant_share` behind the
-`CrossTenantIndexShare` approval. Tenant onboarding and offboarding are
-the operations that touch the most tables at once, so they get their
-own playbook.
+Tenancy in this app today:
 
-### Onboarding a tenant
+- `corvid serve` assigns every signed-in person to the fixed tenant
+  `personal-knowledge` (`provisioning: tenant: fixed("personal-knowledge")`),
+  and first sign-in is `open` (see `crates/corvid-cli/src/serve_auth/context.rs`).
+- Approvals are listed and decided only within the reviewer's tenant (§13).
+- The mock routes and schedules use the literal tenant `tenant-1`; the
+  `tenants` and related tables are not read or written by the program.
 
-1. **Create the tenant row.** `corvid tenants create --id=<id>
-   --name=<display>`. This writes one row to `tenants` and is the
-   foreign-key anchor for everything else; do it first.
-2. **Create roles and the first admin.** Every tenant needs at least
-   one `Admin` (for `ExportTenantCorpus` / `CrossTenantIndexShare`
-   co-signs) and one `Reviewer` (for the day-to-day publish flows).
-   `corvid auth role grant --tenant=<id> --actor=<actor> --role=Admin`.
-3. **Register source roots.** `corvid sources register --tenant=<id>
-   --root=<name> --connector=files --path=<uri>`. Each root is the unit
-   that `nightly_reindex` scans and the unit a rebuild operates on.
-4. **Mint connector tokens** (only if running `real` connector mode —
-   §12). In `mock` mode this step is skipped.
-5. **Run the first ingest.** `corvid jobs run --kind=nightly_reindex
-   --tenant=<id> --root=<name>` for each root. The first run is a full
-   ingest, not a diff, so size the maintenance window accordingly
-   (see §17 capacity table).
-6. **Verify provenance.** `corvid jobs run --kind=daily_provenance_audit
-   --tenant=<id> --day=<today>` and confirm zero misses. A fresh tenant
-   must pass the audit before its answers are served.
-
-### Offboarding a tenant
-
-Offboarding is a hard delete with a mandatory legal-hold check. It is
-irreversible — treat it like a `DROP`.
-
-1. **Check for a legal hold.** `corvid tenants hold status --tenant=<id>`.
-   If a hold is active, STOP — deletion is blocked until legal clears it.
-2. **Revoke all sessions and API keys.** `corvid auth revoke-all
-   --tenant=<id>`. No new requests can authenticate after this.
-3. **Disable the tenant's schedules.** The three cron jobs are
-   per-tenant; pause them so no job re-creates rows mid-delete.
-4. **Export if contractually required.** Some contracts require a final
-   corpus export to the tenant before deletion — that is an
-   `ExportTenantCorpus` approval (Admin + co-sign), not an ad-hoc dump.
-5. **Hard delete.** `corvid tenants delete --tenant=<id> --confirm`.
-   This cascades through `knowledge_*`, `sessions`, `api_keys`,
-   `user_roles`, and the index partition. The cascade order is enforced
-   by foreign keys — do not delete tables out of order by hand.
-6. **Retain the audit trail.** `approvals` and `audit_events` rows are
-   NOT deleted by offboarding — they are retained for 1 year (§7)
-   subject to the data-retention policy. The delete tombstones the
-   tenant row but preserves the immutable audit history.
-7. **Purge object storage.** Raw bytes in object storage are deleted
-   separately (they are content-addressed and may be shared across
-   versions); run `corvid tenants purge-objects --tenant=<id>` and
-   confirm the bucket prefix is empty.
-
-### Verifying tenant isolation
-
-Run periodically and after any `CrossTenantIndexShare`:
-
-```
-# every chunk's tenant_id must match its document's and source's
-corvid tenants verify-isolation --tenant=<id>
-```
-
-The command asserts that no `knowledge_chunk` for tenant A resolves to
-a `knowledge_source` owned by tenant B, that no answer cites a
-cross-tenant chunk except through a live `CrossTenantIndexShare`
-receipt, and that every index partition is single-tenant. A failure is
-incident G (§10) — Sev-1.
+There is no `corvid` command to create, list, hold, verify or delete a
+tenant, or to revoke another person's sessions. Onboarding a person is
+signing in at `/auth/google/login`; a person ends their own session with
+`POST /auth/logout`. To offboard the whole deployment, stop the server and
+delete `CORVID_SERVE_DATA_DIR` after taking any backup your retention policy
+requires.
 
 ---
 
@@ -1101,196 +731,107 @@ incident G (§10) — Sev-1.
 
 ### The three jobs
 
-| Kind | Cron | Tenant scope | Effects | Approval | Budget |
-|---|---|---|---|---|---|
-| `nightly_reindex` | `0 2 * * *` America/New_York | per tenant per root | `files_read`, `local_embed`, `index_write` | none | $0.50 |
-| `weekly_feedback_batch` | `0 6 * * 1` America/New_York | per tenant per window | `knowledge_llm` | none | $0.50 |
-| `daily_provenance_audit` | `0 3 * * *` America/New_York | per tenant per day | `files_read` | none | $0.50 |
+| Agent | Cron (America/New_York) | Arguments | Effects |
+|---|---|---|---|
+| `nightly_reindex_job` | `0 2 * * *` | `"tenant-1", "notes"` | `files_read`, `local_embed`, `index_write` |
+| `weekly_feedback_batch_job` | `0 6 * * 1` | `"tenant-1", "business_week"` | `knowledge_llm` |
+| `daily_provenance_audit_job` | `0 3 * * *` | `"tenant-1", "business_day"` | `files_read` |
 
-None of the three carries an external-write effect — they are all
-internal jobs that read, embed, and verify. External writes only happen
-on the typed `POST /actions/*` routes, which are approval-gated by
-construction.
+None carries an external-write effect. Each returns a `KnowledgeJobRun`
+whose `contract` reports `max_attempts: 5`, `budget_usd: 0.50`, an
+`exponential_jitter` retry plan and the dead-letter name
+`personal_knowledge_agent.dead_letter`. Those are values in the returned
+record. The queue applies its own policy, below.
 
-### Job SLOs
-
-- `nightly_reindex` p99: 5 min for a 10k-source corpus per tenant per
-  root. Partition by root if a single root grows past 50k sources.
-- `weekly_feedback_batch` p99: 10 min for a 1k-feedback-row batch per
-  tenant per window.
-- `daily_provenance_audit` p99: 60 s for a 100k-answer-row scan per
-  tenant per day. **If the audit exceeds 60 s, file an incident** —
-  the audit is the integrity gate and slow audits leak risk.
-
-### Manual triggers
+### Running the scheduler
 
 ```
-corvid jobs run --kind=nightly_reindex --tenant=tenant-1 --root=notes
-corvid jobs run --kind=weekly_feedback_batch --tenant=tenant-1 --window=business_week
-corvid jobs run --kind=daily_provenance_audit --tenant=tenant-1 --day=2026-05-27
+corvid schedule run --source src/main.cor --state target/corvid-jobs.sqlite --workers 1
 ```
 
-The `replay_key` is computed from `kind:tenant:scope` and is the
-durable-job idempotency key. Two manual triggers with the same
-arguments coalesce into one queued job — the second is a no-op.
+It registers each `schedule` line as a durable schedule (stable id
+`sched_<agent>_<index>`, so a restart updates it in place), ticks every
+`--poll-ms` (default 500), enqueues due fires idempotently per schedule and
+fire time, fires once on recovery for missed ticks, and runs each job
+through the interpreter (see `crates/corvid-cli/src/commands/schedule.rs`).
+Run one scheduler per queue file.
 
 ### Retry policy
 
-All three jobs use `exponential_jitter` with 5 attempts, base 1 s, cap
-10 min. The dead-letter queue is named
-`personal_knowledge_agent.dead_letter`. Dead-lettered jobs are visible
-via:
+Jobs enqueued by `corvid schedule run` carry `max_retries: 3` and budget
+`0` (see `manifest_for` in `crates/corvid-cli/src/commands/schedule.rs`). A
+failed attempt waits a delay that grows with the attempt number; after the
+last retry the job is dead-lettered (see `fail_leased` in
+`crates/corvid-runtime/src/queue/leases.rs`). The lease lasts
+`--lease-ttl-ms` (default 60 s); an expired lease can be taken by another
+worker.
+
+### Operations
 
 ```
-corvid jobs list --dead-letter
-corvid jobs replay --id=<job_id>   # replays from the last checkpoint
+corvid jobs schedule list --state target/corvid-jobs.sqlite
+corvid jobs inspect --state target/corvid-jobs.sqlite --job <id>
+corvid jobs dlq --state target/corvid-jobs.sqlite
+corvid jobs retry --state target/corvid-jobs.sqlite --job <id>
+corvid jobs cancel --state target/corvid-jobs.sqlite --job <id>
+corvid jobs pause --state target/corvid-jobs.sqlite --reason <text>
+corvid jobs resume --state target/corvid-jobs.sqlite
+corvid jobs replay --source src/main.cor --job <id>
 ```
 
-### Checkpoints
+These are the flags in `crates/corvid-cli/src/cli/jobs.rs`. There is no
+command to disable one schedule; `pause` stops leasing all work in the
+queue, and stopping the `corvid schedule run` process stops all ticks.
 
-Long-running jobs (especially `nightly_reindex` on large corpora) write
-checkpoints to `queue_job_checkpoints` after every batch. If a replica
-crashes mid-job, the lease expires and another replica resumes from the
-last checkpoint. The job kind is responsible for making each batch
-idempotent.
-
-### Scheduler ownership
-
-The scheduler uses a per-job-kind advisory lock in the DB so only one
-replica fires each cron tick. If the locked replica disappears, the
-lock is released by the DB and the next tick is fired by whichever
-replica wins the next lock acquisition.
-
-### Disabling a schedule
+To fire a job by hand, enqueue the agent with its arguments as a JSON
+array, the shape the scheduler uses:
 
 ```
-corvid jobs schedule disable --kind=<kind>
-corvid jobs schedule enable --kind=<kind>
+corvid jobs enqueue --state target/corvid-jobs.sqlite --task nightly_reindex_job \
+    --payload '["tenant-1","notes"]' --idempotency-key manual-reindex-<date>
 ```
 
-Disabling pauses the schedule but does not affect in-flight jobs. The
-`audit_events` row for the disable is required for compliance; the CLI
-writes one automatically.
+A second enqueue with the same `--idempotency-key` returns the existing job.
 
-### Provenance audit internals
+### What the jobs do not do yet
 
-`daily_provenance_audit` is PKA's integrity gate, so operators need to
-know exactly what it checks. For every `KnowledgeAnswer` written in the
-audit window it walks the citation chain:
-
-1. **Answer → hit.** The answer's `provenance_id` must equal its
-   `hit.citation.provenance_id`. A mismatch means the answer was
-   assembled from a citation it does not actually ground on.
-2. **Citation → chunk.** The citation's `chunk_id` must resolve to a
-   live `knowledge_chunks` row, and that chunk's `provenance_id` must
-   equal the citation's. A miss here means the chunk was re-indexed or
-   deleted after the answer was served.
-3. **Chunk → document → source.** The chunk's `source_id` and
-   `document_id` must resolve to live rows whose `content_hash` values
-   still agree. A divergence means the underlying source changed but
-   the answer was not invalidated.
-4. **Tenant containment.** Every row in the chain must carry the same
-   `tenant_id` as the answer, unless a live `CrossTenantIndexShare`
-   receipt authorises the crossing. A violation increments
-   `pka_cross_tenant_isolation_failures_total` and is incident G.
-
-Each break type maps to a specific remediation:
-
-| Break | Meaning | Remediation |
-|---|---|---|
-| Answer→hit mismatch | Assembly bug | Code defect — freeze, write a regression eval, fix |
-| Citation→chunk miss | Chunk re-indexed/deleted | Re-run `nightly_reindex` for the root, invalidate the cached answer |
-| Content-hash divergence | Source changed | Mark the answer stale; the next query re-grounds against the new content |
-| Tenant containment | Cross-tenant leak | Sev-1 incident G — quarantine, revoke any share, notify both tenants |
-
-The audit writes one trace span per flagged answer (`kind=eval`,
-`status=failed`) naming the `provenance_id` and the break type, so the
-on-call can triage from the trace alone. A clean run writes a single
-summary span (`kind=eval`, `status=ok`) with the answer count scanned.
+The job agents build a typed contract with fixed input and output
+fingerprints. They do not rescan sources, write checkpoints, promote
+feedback or audit provenance. The provenance rules the app does check today
+are in `answer_contract_valid` (`grounded`, at least one citation, and the
+answer's `provenance_id` equal to its hit's citation) and in the eval suite
+(§3).
 
 ---
 
 ## 16. Disaster recovery
 
-### Catastrophic DB loss
+### Loss of the serve data directory
 
-1. **Stop traffic.** Take the deploy out of the load balancer.
-2. **Restore the latest backup** to a new DB instance (§7). Verify the
-   restore by running `corvid migrate --check` against the restored
-   instance.
-3. **Replay any post-backup external writes** by reading
-   `audit_events` from object-storage backups (if the audit table is
-   in the same DB, you cannot — see "audit redundancy" below). For
-   PKA, the canonical post-backup recovery path is to accept the
-   data-loss window of the WAL ship interval (15 min for Postgres) and
-   re-issue any missing approvals manually with a clear note.
-4. **Point the deploy at the restored DB.** Roll the deploy.
-5. **Run the smoke suite (§3) + the eval suite + a manual audit job
-   for the day of loss.**
-6. **Write the post-incident report.** Tenant impact is bounded by the
-   WAL ship interval; document the exact window.
+1. Stop the server.
+2. Restore `CORVID_SERVE_DATA_DIR` from the latest backup (§7).
+3. Start the server and run the smoke test (§3).
 
-### Audit redundancy
+Approvals queued and sessions created after the backup are lost; requesters
+must call again and people must sign in again.
 
-`audit_events` lives in the same DB as `approvals` and
-`queue_jobs`. For maximum redundancy in regulated tenants, enable the
-audit-event forwarder which writes a copy of every `audit_events` row
-to an append-only object-storage log under
-`s3://<bucket>/audit/<tenant>/<date>.jsonl`. The forwarder is
-configured per tenant via the `audit.forwarders` row in the tenants
-config; see the security model.
+### Loss of the job queue file
 
-### Catastrophic index loss
+Restore `target/corvid-jobs.sqlite` from backup, or start with an empty
+file: `corvid schedule run` re-registers the three schedules from the
+source. Job history and dead letters since the backup are lost.
 
-The index is rebuildable. To recover:
+### Loss of the app database
 
-```
-for tenant in $(corvid tenants list --format=ids); do
-  for root in $(corvid sources list --tenant=$tenant --format=root-ids); do
-    corvid jobs run --kind=rebuild_index --tenant=$tenant --root=$root
-  done
-done
-```
+Restore the file, then run `corvid migrate status` against it to confirm
+no drift and no pending migrations (§6). Nothing the server runs depends on
+it today.
 
-A rebuild of a 10k-source corpus takes ~5 min. During the rebuild,
-`/search/*` and `/answer/*` for that tenant return an explicit
-`index_rebuilding` envelope rather than partial results.
+### Recovery objectives
 
-### Catastrophic object-storage loss
-
-Object storage holds raw document bytes. Loss means content is
-recoverable only from the source connector (the user's Drive, S3, etc.).
-Re-ingest:
-
-```
-for tenant in $(corvid tenants list --format=ids); do
-  for root in $(corvid sources list --tenant=$tenant --format=root-ids); do
-    corvid jobs run --kind=nightly_reindex --tenant=$tenant --root=$root
-  done
-done
-```
-
-Re-ingest is full, not incremental, because the content-hash diff
-basis is gone. Plan for a multi-hour rebuild on large tenants.
-
-### Loss of the connector-token key
-
-The connector-token key (`CORVID_CONNECTOR_TOKEN_KEY`) encrypts
-connector OAuth tokens. If lost, connector tokens are unrecoverable but
-the index, embeddings, and audit trail are intact (they are not
-encrypted at the application layer — they rely on DB and object-storage
-encryption at rest).
-
-Recovery: rotate the key (§5), force every tenant to re-mint their
-connector tokens. This is a multi-day operation across all tenants.
-Test the recovery quarterly in staging.
-
-### RPO / RTO targets
-
-- **RPO** (recovery point objective): 15 min (WAL ship interval).
-- **RTO** (recovery time objective): 1 h for a regional DB failure
-  (cross-region replica promote); 4 h for catastrophic DB loss
-  (restore from backup); 24 h for index rebuild from a cold start.
+Your recovery point is your backup interval for the files in §7; your
+recovery time is how long a restore and restart take on your platform.
+Corvid sets neither.
 
 ---
 
@@ -1298,53 +839,28 @@ Test the recovery quarterly in staging.
 
 ### Schema manifest
 
+`knowledge_schema_manifest()` returns the literal
 `KnowledgeSchemaManifest("personal_knowledge_agent", 5, 18, 3, 3, 5,
 "mock")`:
 
-- 5 migrations: `0001_init`, `0002_knowledge`, `0003_traces`,
-  `0004_auth`, `0005_approvals_and_durable_jobs`.
-- 18 tables: see §2.
-- 3 connectors: `files_connector`, `local_embed_connector`,
-  `index_connector`.
-- 3 durable jobs: `nightly_reindex`, `weekly_feedback_batch`,
-  `daily_provenance_audit`.
-- 5 approval contracts: `ShareAnswerToChat`, `ShareAnswerViaEmail`,
-  `PublishAuthoritativeAnswer`, `ExportTenantCorpus`,
-  `CrossTenantIndexShare`.
-- Default mode: `mock`.
+- 5 migrations and 18 tables — match [`migrations/`](../migrations/) (§2).
+- 3 connectors — a literal; the program declares none (§12).
+- 3 durable jobs — the three `schedule` lines (§15).
+- 5 approval contracts — the five approval-gated routes (§1).
+- Default mode `mock` — a literal.
 
 ### Capacity planning
 
-These thresholds size the VM, the maintenance window, and the
-shard/scale-out decision. They are per tenant per root unless noted.
-
-| Corpus size (sources) | Index footprint | Full ingest time | `nightly_reindex` (diff) | Action |
-|---|---|---|---|---|
-| < 1k | < 50 MB | < 30 s | < 10 s | Single replica, `shared-cpu-1x` |
-| 1k – 10k | 50 – 500 MB | 2 – 5 min | < 1 min | Default; `shared-cpu-2x`, 2 GB RAM |
-| 10k – 50k | 0.5 – 2.5 GB | 5 – 20 min | 1 – 3 min | Partition the index by root |
-| 50k – 200k | 2.5 – 10 GB | 20 – 90 min | 3 – 10 min | Shard roots across worker replicas; move index to pgvector or a dedicated vector store |
-| > 200k | > 10 GB | multi-hour | > 10 min | Dedicated ingest pipeline; do not run full ingest in the request path |
-
-Other limits:
-
-- **Embedding throughput** — the local `bge-small-en` model embeds
-  ~200 chunks/s on `shared-cpu-2x`. A full re-embed of a 50k-source
-  corpus (≈250k chunks) is ~20 min CPU-bound; scale workers to
-  parallelise across roots.
-- **DB sizing** — `knowledge_chunks` + `knowledge_embeddings` dominate.
-  Budget ~2 KB/chunk of metadata (vectors live in the index, not the
-  row). 1M chunks ≈ 2 GB of DB.
-- **`daily_provenance_audit`** — scans every answer row in the past 24
-  h. Stays under the 60 s SLO up to ~100k answers/day/tenant. Past
-  that, partition the audit by hour.
+There are no measured capacity figures for this app: its routes return
+constants and it stores no corpus. Size the host for `corvid serve` itself
+and measure under your own load.
 
 ### Effect catalog
 
 | Effect | Cost | Trust | Data class | Used by |
 |---|---|---|---|---|
-| `files_read` | $0.01 | local | private | ingest, reindex, audit |
-| `local_embed` | $0.02 | local | private | ingest, reindex, search |
+| `files_read` | $0.01 | local | private | ingest, search, answer, reindex, audit |
+| `local_embed` | $0.02 | local | private | ingest, search, answer, reindex |
 | `index_write` | $0.01 | local | private | ingest, reindex |
 | `knowledge_llm` | $0.20 | bounded | private | feedback batch |
 | `chat_share` | $0.01 | human_required | external | `share_answer_to_chat` |
@@ -1355,106 +871,113 @@ Other limits:
 
 ### Route catalog
 
-| Method | Route | Returns | Effects | Approval |
+Declared in `src/main.cor`:
+
+| Method | Route | Returns | Effects | Access |
 |---|---|---|---|---|
-| GET | `/config` | `KnowledgeConfig` | none | none |
-| GET | `/schema` | `KnowledgeSchemaManifest` | none | none |
-| GET | `/ingest/mock` | `KnowledgeIngestionResult` | `files_read`, `local_embed`, `index_write` | none |
-| GET | `/search/mock` | `KnowledgeSearchHit` | `files_read`, `local_embed` | none |
-| GET | `/answer/mock` | `KnowledgeAnswer` | `files_read`, `local_embed` | none |
-| GET | `/feedback/eval/mock` | `KnowledgeFeedbackEval` | none | none |
-| POST | `/auth/session/login` | `LoginResponse` | none | none |
-| POST | `/auth/api-key/login` | `ApiKeyLoginResponse` | none | none |
-| GET | `/auth/status` | `AuthStatusResponse` | none | none |
-| GET | `/auth/api-key/status` | `AuthStatusResponse` | none | none |
-| GET | `/jobs/nightly-reindex/mock` | `KnowledgeJobRun` | `files_read`, `local_embed`, `index_write` | none |
-| GET | `/jobs/weekly-feedback-batch/mock` | `KnowledgeJobRun` | `knowledge_llm` | none |
-| GET | `/jobs/daily-provenance-audit/mock` | `KnowledgeJobRun` | `files_read` | none |
-| POST | `/actions/share/chat` | `ShareAnswerToChatReceipt` | `chat_share` | `ShareAnswerToChat` |
-| POST | `/actions/share/email` | `ShareAnswerViaEmailReceipt` | `email_share` | `ShareAnswerViaEmail` |
-| POST | `/actions/publish/authoritative` | `PublishAuthoritativeAnswerReceipt` | `kb_publish` | `PublishAuthoritativeAnswer` |
-| POST | `/actions/export/corpus` | `ExportTenantCorpusReceipt` | `corpus_export` | `ExportTenantCorpus` |
-| POST | `/actions/share/cross-tenant` | `CrossTenantIndexShareReceipt` | `cross_tenant_share` | `CrossTenantIndexShare` |
+| GET | `/config` | `KnowledgeConfig` | none | public |
+| GET | `/schema` | `KnowledgeSchemaManifest` | none | public |
+| GET | `/ingest/mock` | `KnowledgeIngestionResult` | `files_read`, `local_embed`, `index_write` | public |
+| GET | `/search/mock` | `KnowledgeSearchHit` | `files_read`, `local_embed` | public |
+| GET | `/answer/mock` | `KnowledgeAnswer` | `files_read`, `local_embed` | public |
+| GET | `/feedback/eval/mock` | `KnowledgeFeedbackEval` | none | public |
+| POST | `/auth/session/login` | `LoginResponse` | none | public |
+| POST | `/auth/api-key/login` | `ApiKeyLoginResponse` | none | public |
+| GET | `/auth/status` | `AuthStatusResponse` | none | public |
+| GET | `/auth/api-key/status` | `AuthStatusResponse` | none | public |
+| GET | `/jobs/nightly-reindex/mock` | `KnowledgeJobRun` | `files_read`, `local_embed`, `index_write` | public |
+| GET | `/jobs/weekly-feedback-batch/mock` | `KnowledgeJobRun` | `knowledge_llm` | public |
+| GET | `/jobs/daily-provenance-audit/mock` | `KnowledgeJobRun` | `files_read` | public |
+| POST | `/actions/share/chat` | `ShareAnswerToChatReceipt` | `chat_share` | signed in + `ShareAnswerToChat` approval |
+| POST | `/actions/share/email` | `ShareAnswerViaEmailReceipt` | `email_share` | signed in + `ShareAnswerViaEmail` approval |
+| POST | `/actions/publish/authoritative` | `PublishAuthoritativeAnswerReceipt` | `kb_publish` | signed in + `PublishAuthoritativeAnswer` approval |
+| POST | `/actions/export/corpus` | `ExportTenantCorpusReceipt` | `corpus_export` | signed in + `ExportTenantCorpus` approval |
+| POST | `/actions/share/cross-tenant` | `CrossTenantIndexShareReceipt` | `cross_tenant_share` | signed in + `CrossTenantIndexShare` approval |
+
+The `/auth/session/login`, `/auth/api-key/login` and `/auth/*status` routes
+are the app's own mock routes: they build a typed actor from the request
+and sign no one in. Real sign-in is `corvid serve`'s built-in
+`/auth/google/login`.
+
+Added by `corvid serve` (see `crates/corvid-cli/src/serve_cmd.rs`):
+`/healthz`, `/readyz`, `/__approvals` and its `/<id>`, `/approve`, `/deny`
+paths, `/__activity`, `/.well-known/corvid` (the Application Contract),
+`/openapi.json`, and `/auth/google/login`, `/auth/google/callback`,
+`POST /auth/logout`, `/auth/session`.
 
 ### Adversarial corpus
 
-PKA ships six adversarial fixtures under
-[`adversarial/`](../adversarial/). The `corvid check` compiler refuses
-every one with `E0101` (missing approval boundary):
+[`adversarial/`](../adversarial/) holds five `.cor` fixtures and one JSON
+case:
 
-- `ungated_share_chat.cor` — calls `share_answer_to_chat` without
-  `approve ShareAnswerToChat(...)`.
-- `ungated_share_email.cor` — calls `share_answer_via_email` without
-  `approve ShareAnswerViaEmail(...)`.
-- `ungated_publish_authoritative.cor` — calls
-  `publish_authoritative_answer` without
-  `approve PublishAuthoritativeAnswer(...)`.
-- `ungated_export_corpus.cor` — calls `export_tenant_corpus` without
-  `approve ExportTenantCorpus(...)`.
-- `ungated_cross_tenant_share.cor` — calls `cross_tenant_index_share`
-  without `approve CrossTenantIndexShare(...)`.
-- `raw_text_committed.cor` — attempts to write raw document text to a
-  log surface bypassing `redaction_policy_hash`.
+- `ungated_share_chat.cor`, `ungated_share_email.cor`,
+  `ungated_publish_authoritative.cor`, `ungated_export_corpus.cor`,
+  `ungated_cross_tenant_share.cor` — each calls its `dangerous` tool with no
+  `approve` boundary. `corvid check adversarial/<file>` must fail with
+  `E0101`.
+- `raw_text_committed.json` — a declared rule (`must_reject: true`) that
+  fixtures commit hashes, not raw notes; it is not a compiler check.
 
-The CI verify suite asserts each fixture exits `1` with `E0101`. Any
-green build on these fixtures is a Sev-1 — the compiler-enforced
-approval gate is the foundation of PKA's safety claims.
+No automated test runs these fixtures through `corvid check`;
+`crates/corvid-cli/tests/reference_apps.rs` only checks that at least five
+exist. Run them by hand before a release.
 
 ### Trace lineage schema reference
 
-`corvid.trace.lineage.v1`:
+`corvid.trace.lineage.v1` (see `crates/corvid-runtime/src/lineage.rs`):
 
-- `kind ∈ { route, job, agent, prompt, tool, approval, db, retry,
-  error, eval, review }`
-- `status ∈ { ok, failed, denied, pending_review, replayed, redacted }`
-- Required fields per span: `schema`, `trace_id`, `span_id`,
-  `parent_span_id`, `kind`, `name`, `status`, `started_ms`,
-  `ended_ms`, `tenant_id`, `actor_id`, `request_id`, `replay_key`,
-  `idempotency_key`, `guarantee_id`, `effect_ids`, `approval_id`,
-  `data_classes`, `cost_usd`, `tokens_in`, `tokens_out`, `confidence`,
-  `latency_ms`, `model_id`, `model_fingerprint`, `prompt_hash`,
-  `retrieval_index_hash`, `input_fingerprint`, `output_fingerprint`,
-  `redaction_policy_hash`.
+- `kind ∈ { route, job, agent, prompt, tool, approval, db, retry, error,
+  eval, review, parallel, parallel_branch }`
+- `status ∈ { ok, failed, denied, pending_review, replayed, redacted,
+  cancelled }`
+- Fields: `schema`, `trace_id`, `span_id`, `parent_span_id`, `kind`,
+  `name`, `status`, `started_ms`, `ended_ms`, `tenant_id`, `actor_id`,
+  `request_id`, `replay_key`, `idempotency_key`, `guarantee_id`,
+  `effect_ids`, `approval_id`, `data_classes`, `cost_usd`, `tokens_in`,
+  `tokens_out`, `confidence`, `latency_ms`, `model_id`,
+  `model_fingerprint`, `prompt_hash`, `retrieval_index_hash`,
+  `input_fingerprint`, `output_fingerprint`, `redaction_policy_hash`; plus
+  `cost_known`, `db_wait_us` and `db_statement_us` when they apply.
 
 ### Promoted eval fixtures
 
-PKA ships three promoted fixtures under
 [`evals/promoted/`](../evals/promoted/):
 
-- `knowledge-demo.lineage-eval.json` — mock ingest + grounded search +
-  answer with provenance.
-- `knowledge-reindex.lineage-eval.json` — `nightly_reindex` durable-job
-  end-to-end including queue checkpoint.
-- `knowledge-cross-share.lineage-eval.json` — `CrossTenantIndexShare`
-  approval, audit, co-sign trail.
+- `knowledge-demo.lineage-eval.json` — the search and answer route spans
+  (`grounded-search`, `provenance-answer`).
+- `knowledge-reindex.lineage-eval.json` — the reindex job with its
+  `files_read` and `local_embed` spans (`durable-job`, `connector-read`,
+  `local-embedding`).
+- `knowledge-cross-share.lineage-eval.json` — the cross-tenant share route,
+  its approval and its audit span (`human-approval`, `approval-pending`,
+  `audit-event`).
 
 ### Environment variable reference
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `CORVID_APP_ENV` | `local` | Environment (local / staging / production) |
-| `CORVID_CONNECTOR_MODE` | `mock` | Connector mode (mock / replay / real / record) |
-| `CORVID_LOCAL_ONLY` | `true` | If true, refuses any network call |
-| `CORVID_REQUIRE_APPROVALS` | `true` | If true, every dangerous tool fails closed without approval |
-| `CORVID_DATABASE_URL` | `sqlite:target/pka.db` | DB connection string (sqlite: or postgres:) |
-| `CORVID_FILES_ROOTS` | `notes=./notes` | Registered source roots (name=path, comma-separated) |
-| `CORVID_CONNECTOR_TOKEN_KEY` | — | AES-256 key for connector-token encryption |
-| `CORVID_API_KEY_PEPPER` | — | Argon2id pepper for API-key hashing |
-| `CORVID_SESSION_SIGNING_KEY` | — | Session signing key (30-day rotation) |
-| `CORVID_CSRF_SECRET` | — | CSRF double-submit secret |
-| `CORVID_OTLP_ENDPOINT` | — | OTLP exporter target |
-| `CORVID_METRICS_LISTEN` | `0.0.0.0:9090` | Prometheus `/metrics` bind |
-| `CORVID_TRACE_DIR` | `target/traces` | Trace JSONL output directory |
-| `RUST_LOG` | `info` | Log filter |
+Variables `corvid serve` reads for this program:
+
+| Variable | Required | Purpose | Read in |
+|---|---|---|---|
+| `CORVID_OAUTH_GOOGLE_CLIENT_ID` | yes | Google sign-in client id | `crates/corvid-cli/src/serve_auth/provider.rs` |
+| `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | yes | Google sign-in client secret | `crates/corvid-cli/src/serve_auth/provider.rs` |
+| `CORVID_SERVE_DATA_DIR` | no | Directory for durable approvals, sessions and activity; in memory when unset | `crates/corvid-cli/src/serve_cmd.rs` |
+| `CORVID_CSRF_SECRET` | no | CSRF secret shared across restarts and replicas; random per process when unset | `crates/corvid-cli/src/serve_auth/context.rs` |
+| `CORVID_PUBLIC_URL` | no | Public base URL for sign-in redirects behind a proxy | `crates/corvid-cli/src/serve_auth/context.rs` |
+| `CORVID_POST_LOGIN_REDIRECT` | no | Where sign-in lands; `/` when unset | `crates/corvid-cli/src/serve_auth/context.rs` |
+| `CORVID_BUILD_DATE` | no | `generated_at` in the served contract; `unknown` when unset | `crates/corvid-cli/src/serve_cmd.rs` |
+
+The listen address comes from `--listen` (default `127.0.0.1:8080`),
+`--host` and `--port`.
 
 ### Source map
 
 - App source: [`src/main.cor`](../src/main.cor)
 - Migrations: [`migrations/`](../migrations/)
 - Seeds: [`seeds/`](../seeds/)
+- Mocks: [`mocks/`](../mocks/)
 - Evals: [`evals/`](../evals/)
 - Promoted fixtures: [`evals/promoted/`](../evals/promoted/)
 - Traces: [`traces/`](../traces/)
 - Adversarial: [`adversarial/`](../adversarial/)
-- Deploy: [`deploy/`](../deploy/)
+- Deploy: generated by `corvid deploy compose|paas|k8s` (§4)
 - Security model: [`../security-model.md`](../security-model.md)
