@@ -9,7 +9,11 @@ pub struct RuntimeObservationSummary {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
+    /// The known spend of the calls whose cost is known.
     pub cost_usd: f64,
+    /// Calls whose cost is unknown, which `cost_usd` leaves out (model
+    /// prices MP-3), so a total never reads as complete when it is not.
+    pub unknown_cost_calls: u64,
     pub provider_count: u64,
     pub degraded_provider_count: u64,
 }
@@ -60,9 +64,11 @@ pub fn runtime_observation_summary(
         total_tokens: usage.iter().map(|record| record.total_tokens).sum(),
         cost_usd: usage
             .iter()
+            .filter(|record| record.cost_known)
             .map(|record| record.cost_usd)
             .filter(|cost| cost.is_finite() && *cost > 0.0)
             .sum(),
+        unknown_cost_calls: usage.iter().filter(|record| !record.cost_known).count() as u64,
         provider_count: health.len() as u64,
         degraded_provider_count: health.iter().filter(|provider| provider.degraded).count() as u64,
     }
@@ -161,6 +167,7 @@ mod tests {
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
                 cost_usd: 0.30,
+                cost_known: true,
                 local: false,
             },
             LlmUsageRecord {
@@ -176,6 +183,7 @@ mod tests {
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
                 cost_usd: 0.0,
+                cost_known: true,
                 local: true,
             },
         ];

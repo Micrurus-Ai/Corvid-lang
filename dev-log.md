@@ -1,5 +1,23 @@
 # Corvid dev log
 
+### Model prices, MP-3: an unpriced call's cost is unknown, never $0
+
+Outside a budget, a call to a billed provider's model with no price still runs, and it was recorded as costing $0. Totals, `observe` and lineage then reported a complete-looking spend that was not.
+
+**Now:**
+- Every usage record carries `cost_known`. It is true when the model is priced, or its provider bills nothing (Ollama, a test mock), and false for an unpriced billed call.
+- The `llm.usage` event carries `cost_known` and `prices`, the per-million rates the cost came from, so a replay or an audit recomputes the cost from the event alone.
+- The ledger's totals and the `observe` summary count `unknown_cost_calls` and leave them out of `cost_usd`.
+- Lineage spans carry `cost_known` (left out when true, so lineage written before reads unchanged) and render as `cost=unknown`.
+
+The flag is `cost_known` rather than the design's `priced`, because a free local call is not unpriced: its cost is known to be $0.
+
+**Proof:**
+- the ledger and summary count unknown calls apart;
+- a lineage step of unknown cost renders as unknown, and old lineage reads as known;
+- a call's rates read back per million, cache rates included;
+- the runtime's 603 tests and the CLI's `observe` and lineage tests pass.
+
 ### `trace-diff --stack` walks the range that was typed, even in CI
 
 The first pull request through GitHub CI failed seven `stacked_driver` tests. When `GITHUB_BASE_REF` and `GITHUB_HEAD_REF` were set, as on every pull-request job, `corvid trace-diff --stack` replaced the commits the caller typed with the job's branch names, and the test's own repository has no such branches. That was a hidden default, not only a test problem: a developer passing explicit commits in CI was silently given another range.

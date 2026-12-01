@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A model call with no price is no longer counted as free. Its usage record says `cost_known: false`, `observe` reports how many calls had unknown cost (`unknown_cost_calls`), and lineage shows `cost=unknown`. Give the model `input_cost_per_million` and `output_cost_per_million` to know its cost.
+
 Undo a change made in your name with `POST /__activity/<id>/undo`, when the entry's `undo` says `{"available": true}`. Corvid offers undo for any action that only writes tables or calls tools declared `reversible: true`, with nothing to write. If someone changed a row since, the undo is refused with `409` `Conflict.Changed` and their edit is kept.
 
 Draw an image by declaring a model that `draws: png` (or `jpeg`, `webp`) with a `size: "1024x1024"`: `painter.draw(idea)` returns the image as `Bytes`, checked to be in that format, traced and replayed like any model call. A transcript's words reach it only through `trusted(...)`, as they reach any prompt.
