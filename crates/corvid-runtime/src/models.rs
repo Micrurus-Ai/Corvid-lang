@@ -1,4 +1,8 @@
 use crate::errors::RuntimeError;
+use corvid_decimal::{Decimal, DecimalError};
+
+/// A million, the tokens a price is quoted for, as an exact amount.
+const TOKENS_PER_PRICE_EXACT: i64 = 1_000_000;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -31,14 +35,16 @@ pub struct RegisteredModel {
     pub cost_per_cache_write_token: Option<f64>,
 }
 
-/// A model's prices per token, from its declaration or its catalog entry,
-/// and the one formula that prices a call with them (AI breadth B6c).
+/// A model's prices per million tokens, as exact amounts, from its
+/// declaration or its catalog entry, and the one formula that prices a call
+/// with them (AI breadth B6c; exact money EM-1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CallPrices {
-    pub per_token_in: f64,
-    pub per_token_out: f64,
-    pub per_cache_read_token: Option<f64>,
-    pub per_cache_write_token: Option<f64>,
+    pub input_per_million: Decimal,
+    pub output_per_million: Decimal,
+    /// `None` prices a cache read at the input price.
+    pub cache_read_per_million: Option<Decimal>,
+    pub cache_write_per_million: Option<Decimal>,
 }
 
 #[cfg(test)]
@@ -49,7 +55,7 @@ mod per_million_tests {
     /// replay or an audit recomputes the cost from the event alone.
     #[test]
     fn a_calls_rates_read_back_per_million() {
-        let prices = CallPrices { per_token_in: 0.00000015, per_token_out: 0.0000006, per_cache_read_token: None, per_cache_write_token: Some(0.0000001875) };
+        let prices = CallPrices::per_token(0.00000015, 0.0000006, None, Some(0.0000001875)).unwrap();
         let json = prices.per_million_json();
         let rate = |field: &str| json[field].as_f64().unwrap();
         assert!((rate(corvid_ast::MODEL_INPUT_PRICE_FIELD) - 0.15).abs() < 1e-9);
@@ -57,19 +63,76 @@ mod per_million_tests {
         assert!(json[corvid_ast::MODEL_CACHE_READ_PRICE_FIELD].is_null());
         assert!((rate(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD) - 0.1875).abs() < 1e-9);
     }
+
+    fn exact(text: &str) -> Decimal {
+        Decimal::parse(text).unwrap()
+    }
+
+    /// A call's cost is exact: the written prices, times the tokens, over a
+    /// million, with nothing rounded (exact money EM-1).
+    #[test]
+    fn a_calls_cost_is_exact() {
+        let prices = CallPrices::per_million(0.15, 0.60, None, None).unwrap();
+        let usage = crate::llm::TokenUsage { prompt_tokens: 1000, completion_tokens: 500, ..Default::default() };
+        assert_eq!(prices.cost(usage).unwrap(), exact("0.00045"));
+        // Ten thousand such calls add up to exactly $4.50: no drift.
+        let mut total = Decimal::ZERO;
+        for _ in 0..10_000 {
+            total = total.checked_add(&prices.cost(usage).unwrap()).unwrap();
+        }
+        assert_eq!(total, exact("4.5"));
+    }
+
+    /// A per-token price, as a catalog entry keeps it, reads back as the
+    /// written per-million amount.
+    #[test]
+    fn a_per_token_price_reads_back_as_the_written_amount() {
+        let prices = CallPrices::per_token(0.00000015, 0.0000006, Some(0.000000075), None).unwrap();
+        assert_eq!(prices.input_per_million, exact("0.15"));
+        assert_eq!(prices.output_per_million, exact("0.6"));
+        assert_eq!(prices.cache_read_per_million, Some(exact("0.075")));
+        assert!(CallPrices::per_million(f64::NAN, 0.0, None, None).is_none(), "an amount that is not a number prices nothing");
+    }
 }
 
 impl CallPrices {
+    /// Prices written per million tokens. Each amount is read as the
+    /// shortest decimal that reads back as it, so `$0.15` is exactly 0.15.
+    /// `None` when an amount is not a finite number.
+    pub fn per_million(input: f64, output: f64, cache_read: Option<f64>, cache_write: Option<f64>) -> Option<Self> {
+        Self::scaled(input, output, cache_read, cache_write, &Decimal::from_int(1))
+    }
+
+    /// Prices held per token, as a catalog entry keeps them, scaled to a
+    /// million tokens exactly.
+    pub fn per_token(input: f64, output: f64, cache_read: Option<f64>, cache_write: Option<f64>) -> Option<Self> {
+        Self::scaled(input, output, cache_read, cache_write, &Decimal::from_int(TOKENS_PER_PRICE_EXACT))
+    }
+
+    fn scaled(input: f64, output: f64, cache_read: Option<f64>, cache_write: Option<f64>, by: &Decimal) -> Option<Self> {
+        let exact = |amount: f64| Decimal::from_float(amount).ok()?.checked_mul(by).ok();
+        let optional = |amount: Option<f64>| match amount {
+            Some(amount) => exact(amount).map(Some),
+            None => Some(None),
+        };
+        Some(Self {
+            input_per_million: exact(input)?,
+            output_per_million: exact(output)?,
+            cache_read_per_million: optional(cache_read)?,
+            cache_write_per_million: optional(cache_write)?,
+        })
+    }
+
     /// The rates as a model declaration writes them, in dollars per million
     /// tokens, for the `llm.usage` record (model prices MP-3): a replay or
     /// an audit recomputes a call's cost from the event alone.
     pub fn per_million_json(&self) -> serde_json::Value {
-        let per_million = |per_token: f64| per_token * corvid_ast::TOKENS_PER_PRICE;
+        let number = |rate: &Decimal| rate.to_float();
         let mut rates = serde_json::Map::new();
-        rates.insert(corvid_ast::MODEL_INPUT_PRICE_FIELD.into(), per_million(self.per_token_in).into());
-        rates.insert(corvid_ast::MODEL_OUTPUT_PRICE_FIELD.into(), per_million(self.per_token_out).into());
-        rates.insert(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD.into(), self.per_cache_read_token.map(per_million).into());
-        rates.insert(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD.into(), self.per_cache_write_token.map(per_million).into());
+        rates.insert(corvid_ast::MODEL_INPUT_PRICE_FIELD.into(), number(&self.input_per_million).into());
+        rates.insert(corvid_ast::MODEL_OUTPUT_PRICE_FIELD.into(), number(&self.output_per_million).into());
+        rates.insert(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD.into(), self.cache_read_per_million.as_ref().map(number).into());
+        rates.insert(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD.into(), self.cache_write_per_million.as_ref().map(number).into());
         serde_json::Value::Object(rates)
     }
 
@@ -81,14 +144,33 @@ impl CallPrices {
     /// write with no declared price is priced at the input price too, but a
     /// priced model is never asked to cache without one (the checker and
     /// `Runtime::require_cache_write_price` refuse it).
-    pub fn cost(&self, usage: crate::llm::TokenUsage) -> f64 {
-        let read = u64::from(usage.cache_read_tokens);
-        let write = u64::from(usage.cache_write_tokens);
-        let fresh = u64::from(usage.prompt_tokens).saturating_sub(read).saturating_sub(write);
-        self.per_token_in * fresh as f64
-            + self.per_cache_read_token.unwrap_or(self.per_token_in) * read as f64
-            + self.per_cache_write_token.unwrap_or(self.per_token_in) * write as f64
-            + self.per_token_out * f64::from(usage.completion_tokens)
+    ///
+    /// Exact (exact money EM-1): each rate times its tokens, summed, then
+    /// divided by a million once, with nothing rounded for any realistic
+    /// price. An amount past what `Decimal` holds is an error, never a
+    /// wrap or a silent $0.
+    pub fn cost(&self, usage: crate::llm::TokenUsage) -> Result<Decimal, DecimalError> {
+        let read = i64::from(usage.cache_read_tokens);
+        let write = i64::from(usage.cache_write_tokens);
+        let fresh = (i64::from(usage.prompt_tokens) - read - write).max(0);
+        let term = |rate: &Decimal, tokens: i64| rate.checked_mul(&Decimal::from_int(tokens));
+        let input = &self.input_per_million;
+        let total = term(input, fresh)?
+            .checked_add(&term(self.cache_read_per_million.as_ref().unwrap_or(input), read)?)?
+            .checked_add(&term(self.cache_write_per_million.as_ref().unwrap_or(input), write)?)?
+            .checked_add(&term(&self.output_per_million, i64::from(usage.completion_tokens))?)?;
+        // Over a million is the point moved six places: exact, at the
+        // amount's own scale, so totals keep their full range. Only a price
+        // written past 22 decimal places needs more than `Decimal`'s 28, and
+        // is rounded there, at a ten-octillionth of a dollar.
+        match Decimal::from_parts(total.coefficient(), total.scale() + 6) {
+            Err(DecimalError::TooManyFractionalDigits { .. }) => total.divide(
+                &Decimal::from_int(TOKENS_PER_PRICE_EXACT),
+                i64::from(corvid_decimal::MAX_SCALE),
+                corvid_decimal::RoundingMode::HalfEven,
+            ),
+            exact => exact,
+        }
     }
 }
 
@@ -204,22 +286,21 @@ impl RegisteredModel {
         self
     }
 
+    /// The cost of a call of this size, for ranking candidates: an
+    /// estimate, so a price that does not read as an amount ranks at $0.
     pub fn estimated_cost(&self, prompt_tokens: u64, completion_tokens: u64) -> f64 {
-        self.prices().cost(crate::llm::TokenUsage {
+        let usage = crate::llm::TokenUsage {
             prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
             completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
             ..Default::default()
-        })
+        };
+        self.prices().and_then(|prices| prices.cost(usage).ok()).map_or(0.0, |cost| cost.to_float())
     }
 
     /// The entry's prices, for [`CallPrices::cost`].
-    pub fn prices(&self) -> CallPrices {
-        CallPrices {
-            per_token_in: self.cost_per_token_in,
-            per_token_out: self.cost_per_token_out,
-            per_cache_read_token: self.cost_per_cache_read_token,
-            per_cache_write_token: self.cost_per_cache_write_token,
-        }
+    /// `None` when a price is not a finite number.
+    pub fn prices(&self) -> Option<CallPrices> {
+        CallPrices::per_token(self.cost_per_token_in, self.cost_per_token_out, self.cost_per_cache_read_token, self.cost_per_cache_write_token)
     }
 }
 

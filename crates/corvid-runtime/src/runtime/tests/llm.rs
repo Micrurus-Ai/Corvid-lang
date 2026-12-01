@@ -146,12 +146,12 @@ async fn call_llm_records_normalized_usage_by_provider() {
     assert_eq!(records[0].adapter.as_deref(), Some("gpt"));
     assert_eq!(records[0].total_tokens, 14);
     assert_eq!((records[0].cache_read_tokens, records[0].cache_write_tokens), (6, 2));
-    assert!((records[0].cost_usd - 0.18).abs() < 1e-12);
+    assert_eq!(records[0].cost_usd, corvid_decimal::Decimal::parse("0.18").unwrap(), "exactly");
 
     let totals = r.llm_usage_totals_by_provider();
     assert_eq!(totals["openai"].calls, 1);
     assert_eq!(totals["openai"].total_tokens, 14);
-    assert!((totals["openai"].cost_usd - 0.18).abs() < 1e-12);
+    assert_eq!(totals["openai"].cost_usd, corvid_decimal::Decimal::parse("0.18").unwrap());
 
     let events = corvid_trace_schema::read_events_from_path(&trace_path).unwrap();
     assert!(events.iter().any(|event| matches!(
@@ -174,7 +174,7 @@ async fn call_llm_records_normalized_usage_by_provider() {
         .expect("the model call is a prompt span");
     assert_eq!(prompt.name, "greet");
     assert_eq!((prompt.tokens_in, prompt.tokens_out), (10, 4));
-    assert!((prompt.cost_usd - records[0].cost_usd).abs() < 1e-12, "lineage cost matches the ledger");
+    assert_eq!(prompt.cost_usd, records[0].cost_usd.to_float(), "lineage cost matches the ledger");
     assert_eq!(prompt.model_id, "gpt");
 }
 
@@ -220,7 +220,7 @@ async fn a_streamed_call_records_its_usage_when_the_stream_ends() {
     let records = r.llm_usage_records();
     assert_eq!(records.len(), 1, "a streamed call is in the usage ledger");
     assert_eq!((records[0].prompt_tokens, records[0].completion_tokens, records[0].total_tokens), (12, 30, 42));
-    assert!((records[0].cost_usd - 0.72).abs() < 1e-12, "priced like a whole call: {}", records[0].cost_usd);
+    assert_eq!(records[0].cost_usd, corvid_decimal::Decimal::parse("0.72").unwrap(), "priced like a whole call, exactly");
     assert_eq!(records[0].adapter.as_deref(), Some("gpt"));
 
     drop(r);
@@ -280,7 +280,7 @@ async fn observation_summary_aggregates_usage_and_provider_health() {
     assert_eq!(summary.llm_calls, 1);
     assert_eq!(summary.local_llm_calls, 0);
     assert_eq!(summary.total_tokens, 12);
-    assert_eq!(summary.cost_usd, 0.016);
+    assert_eq!(summary.cost_usd, corvid_decimal::Decimal::parse("0.016").unwrap());
     assert_eq!(summary.provider_count, 1);
     assert_eq!(summary.degraded_provider_count, 0);
 

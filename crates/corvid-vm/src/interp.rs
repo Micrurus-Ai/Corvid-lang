@@ -117,8 +117,30 @@ impl ExprFlow {
 /// that agent began.
 #[derive(Debug, Clone, Copy)]
 struct EnclosingBudget {
-    budget: f64,
-    spent_before: f64,
+    budget: Decimal,
+    spent_before: Decimal,
+}
+
+/// Money in the interpreter is exact (exact money EM-1): a budget and its
+/// spend are `Decimal`, so ten thousand calls at $0.00045 are exactly
+/// $4.50, and a budget of $0.10 stops at $0.10, not a float's neighbor.
+type Decimal = corvid_decimal::Decimal;
+
+/// `spent + cost`, exactly. A spend past what `Decimal` holds is an error,
+/// never a wrap or a rounded total.
+fn add_spend(spent: Decimal, cost: Decimal, span: Span) -> Result<Decimal, InterpError> {
+    spent.checked_add(&cost).map_err(|error| {
+        InterpError::new(InterpErrorKind::Other(format!("the run's spend is past an exact amount: {error}")), span)
+    })
+}
+
+/// A dollar amount the IR still carries as a number (a `@budget`, a
+/// declared effect cost), read exactly: the shortest decimal that reads
+/// back as it, so `$0.10` is exactly 0.10.
+fn exact_amount(amount: f64, span: Span) -> Result<Decimal, InterpError> {
+    Decimal::from_float(amount).map_err(|error| {
+        InterpError::new(InterpErrorKind::Other(format!("the amount `{amount}` is not an exact dollar amount: {error}")), span)
+    })
 }
 
 struct Interpreter<'ir> {
@@ -147,15 +169,15 @@ struct Interpreter<'ir> {
     stepper: Option<StepController>,
     stream_sender: Option<StreamSender>,
     stream_locals: HashMap<LocalId, StreamChunk>,
-    cost_budget: Option<f64>,
-    cost_used: f64,
+    cost_budget: Option<Decimal>,
+    cost_used: Decimal,
     /// The budgets this agent runs inside, outermost first: each enclosing
     /// `@budget` with what had been spent under it when this agent began.
     /// A budget covers its whole call tree, so every charge here is checked
     /// against each of them as well as against `cost_budget`.
     enclosing_budgets: Vec<EnclosingBudget>,
-    stream_cost_budget: Option<f64>,
-    stream_cost_used: f64,
+    stream_cost_budget: Option<Decimal>,
+    stream_cost_used: Decimal,
     /// This arm's view of its `parallel:` block or fan-out, when this
     /// interpreter runs one arm (slice 52d), shared with the sub-interpreters
     /// of the agents the arm calls. Asked at every tool dispatch: it stops
@@ -217,10 +239,10 @@ impl<'ir> Interpreter<'ir> {
             stream_sender: None,
             stream_locals: HashMap::new(),
             cost_budget: None,
-            cost_used: 0.0,
+            cost_used: Decimal::ZERO,
             enclosing_budgets: Vec::new(),
             stream_cost_budget: None,
-            stream_cost_used: 0.0,
+            stream_cost_used: Decimal::ZERO,
             arm_gate: None,
             table_transaction: None,
             written_keys: None,
@@ -1258,9 +1280,13 @@ impl<'ir> Interpreter<'ir> {
                 // item starts that the money left could not finish.
                 if let Some(remaining) = self.budget_left() {
                     let per_item = crate::parallel_profile::arm_effect_profile(self.ir, body).cost;
-                    if per_item * items.len() as f64 > remaining + 1e-12 {
+                    let count = i64::try_from(items.len()).unwrap_or(i64::MAX);
+                    // Exact, so a fan-out that fits to the cent is let through
+                    // without a tolerance, and one a cent over is not.
+                    let worst = exact_amount(per_item, expr.span)?.checked_mul(&Decimal::from_int(count));
+                    if worst.map_or(true, |worst| worst > remaining) {
                         return Err(InterpError::new(
-                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item, remaining },
+                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item, remaining: remaining.to_float() },
                             expr.span,
                         ));
                     }
@@ -2378,7 +2404,7 @@ impl<'ir> Interpreter<'ir> {
                 // What the callee spent was spent by this agent's call tree.
                 // Each budget was already held to it as it was spent, so this
                 // only records it.
-                self.cost_used += sub.cost_used;
+                self.cost_used = add_spend(self.cost_used, sub.cost_used, span)?;
 
                 if self.should_yield_boundary() {
                     let result_json = match &result {

@@ -50,7 +50,7 @@ impl<'ir> Interpreter<'ir> {
                     tokens: super::super::effect_compose::estimate_tokens(
                         &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
-                    cost: prompt.effect_cost,
+                    cost: super::super::exact_amount(prompt.effect_cost, span)?,
                     value,
                     cost_charged: false,
                 });
@@ -141,7 +141,7 @@ impl<'ir> Interpreter<'ir> {
                     tokens: super::super::effect_compose::estimate_tokens(
                         &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
-                    cost: proposed.cost + challenge.cost + verdict.cost,
+                    cost: super::super::add_spend(super::super::add_spend(proposed.cost, challenge.cost, span)?, verdict.cost, span)?,
                     value,
                     cost_charged: true,
                 });
@@ -150,7 +150,7 @@ impl<'ir> Interpreter<'ir> {
 
         Ok(PromptCallResult {
             value: verdict.value,
-            cost: proposed.cost + challenge.cost + verdict.cost,
+            cost: super::super::add_spend(super::super::add_spend(proposed.cost, challenge.cost, span)?, verdict.cost, span)?,
             confidence: proposed
                 .confidence
                 .min(challenge.confidence)

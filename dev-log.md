@@ -1,5 +1,35 @@
 # Corvid dev log
 
+### Exact money, EM-1: a run's costs and budgets are exact
+
+Before this, a model call's cost, the usage ledger and the run-time budget check all added floating-point dollars. Three calls of $0.10 came to 0.30000000000000004, so a run with a $0.30 budget stopped at its third call although it was within budget. A hundred thousand calls of $0.00045 did not total $45. The fan-out's up-front budget check needed a `1e-12` tolerance to work around the same error.
+
+**Now:**
+- **Prices and a call's cost:** prices are exact `Decimal` amounts per million tokens. A call's cost is the rates times the tokens, with the point moved six places, so it is exact.
+- **Totals:** the usage ledger, its totals and the `observe` summary add exactly.
+- **Budgets:** the interpreter keeps budgets and spend exact, and compares them with no tolerance.
+- **Overflow:** an amount past what `Decimal` holds is an error, or a cost recorded as unknown. It is never wrapped and never recorded as $0.
+
+**Why `Decimal`, not another money type:** it is already the language's exact number, with 28 decimal places and checked arithmetic. Integer micro-dollars cannot hold a price of $0.075 per million tokens.
+
+**How written amounts get in:** `$0.15` is still parsed as a number. The runtime reads it back as the shortest decimal that parses to that number, which is exactly what was written. That is why EM-3, the parser and compile-time side, can come later.
+
+**Found and strengthened:**
+- **Cached calls:** a budget charged a cached call at the full input price, while the ledger charged the cache's own price. They now go through the one formula, so a budget is charged what the ledger records.
+- **The fan-out check's tolerance** is gone.
+- **`Decimal`** gained `Default`, which is zero.
+
+**Proof:**
+- a $0.30 budget runs three $0.10 calls;
+- 100,000 calls of $0.00045 total exactly $45;
+- 10,000 calls priced at $0.15 and $0.60 per million total exactly $4.50;
+- the budget tests now assert exact amounts in place of a tolerance;
+- the runtime, interpreter and decimal crates' 922 tests pass, as do the driver's price and budget tests.
+
+**Still to do:**
+- EM-2: native observation scopes;
+- EM-3: the compile-time cost check.
+
 ### Reranking with a local cross-encoder (B4)
 
 `ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.

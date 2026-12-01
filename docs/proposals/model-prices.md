@@ -98,7 +98,7 @@ agent triage(ticket: Ticket) -> Verdict:
 
 ## Exact money (EM)
 
-Planned 2026-12-01, from the backend roadmap's "Money is `f64` in the run-time cost path". A call's cost, the ledger and the run-time budget check add floating-point dollars, so a long run can drift and a budget compares with a tolerance, in a language that promises exact `Decimal` and checked arithmetic.
+Planned 2026-11-30, from the backend roadmap's "Money is `f64` in the run-time cost path". A call's cost, the ledger and the run-time budget check add floating-point dollars, so a long run can drift and a budget compares with a tolerance, in a language that promises exact `Decimal` and checked arithmetic.
 
 **The design.**
 - **One exact type.** Costs are `corvid_decimal::Decimal`, the type behind the language's own `Decimal`, so there is no second money type.
@@ -108,7 +108,14 @@ Planned 2026-12-01, from the backend roadmap's "Money is `f64` in the run-time c
 - **Outside, as today.** Reports and JSON keep `cost_usd` as a number for existing readers, derived from the exact amount, and gain the exact amount as a decimal string where a reader needs it. The contract (MP-4) carries decimal strings, as frontend review item 18 answered.
 
 **Slices.**
-- [ ] EM-1. The runtime and the interpreter: `CallPrices` and declared prices as `Decimal` per million, `model_call_cost` exact, the ledger's totals exact, and the interpreter's budgets (`charge_cost`, enclosing budgets) compared exactly.
+- [x] EM-1. Built 2026-11-30.
+  - **Prices:** `CallPrices` holds exact per-million amounts, built from a declaration's per-million price or a catalog entry's per-token price.
+  - **A call's cost:** `CallPrices::cost` multiplies each rate by its tokens, adds them, and moves the point six places. The result is exact, at the amount's own scale. A price written past 22 decimal places is the one case rounded, at the 28th place.
+  - **Overflow:** `model_call_cost` returns `Result`. A cost past an exact amount is recorded as unknown, never as $0.
+  - **The ledger:** each usage record's `cost_usd`, the totals and the `observe` summary are exact. A call whose cost would carry a total past an exact amount is counted with the unknown-cost calls.
+  - **The interpreter:** budgets, spend, enclosing budgets and each prompt's cost are exact. `charge_cost` compares with no tolerance, and so does the fan-out's up-front check, which had used one of `1e-12`. A spend past an exact amount is an error.
+  - **Outside:** reports, JSON, lineage and `BudgetExceeded` keep their numbers, now read from the exact amount.
+  - **Original plan:** the runtime and the interpreter: `CallPrices` and declared prices as `Decimal` per million, `model_call_cost` exact, the ledger's totals exact, and the interpreter's budgets (`charge_cost`, enclosing budgets) compared exactly.
 - [ ] EM-2. Native code: the observation scopes' spend and bounds (`observation_handles`) as `Decimal`, so a compiled binary's budget stop is exact too.
 - [ ] EM-3. The compile-time check: the AST's `Cost` and the cost analysis as `Decimal`, so `@budget` adds worst cases exactly.
 
