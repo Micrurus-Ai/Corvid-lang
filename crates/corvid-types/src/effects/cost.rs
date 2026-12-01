@@ -185,6 +185,11 @@ impl<'a> CostAnalyzer<'a> {
             // recursive agent that can spend without limit.
             let mut estimate = zero_estimate(agent_name, CostNodeKind::Agent, agent.span);
             estimate.bounded = false;
+            estimate.tree.model_calls = Some(PromptCalls::unknown(
+                UnknownKind::Recursion,
+                agent_name,
+                format!("Agent {agent_name} calls itself, and nothing bounds how deep it goes."),
+            ));
             return Some(estimate);
         }
 
@@ -1200,7 +1205,13 @@ impl<'a> CostAnalyzer<'a> {
         let Some((module, name, kind)) = target else {
             // The module did not load, so what the call can cost is
             // unknown: it is never charged as free.
-            return Some(Some((zero_estimate(&label, CostNodeKind::Tool, span).tree, false)));
+            let mut node = zero_estimate(&label, CostNodeKind::Tool, span).tree;
+            node.model_calls = Some(PromptCalls::unknown(
+                UnknownKind::ModuleNotLoaded,
+                &label,
+                format!("The call to {label} is into a module that was not loaded here, so what it costs is not known."),
+            ));
+            return Some(Some((node, false)));
         };
         if !matches!(
             kind,

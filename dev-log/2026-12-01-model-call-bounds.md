@@ -22,6 +22,7 @@ The application contract is to publish one upper bound on each action's model co
   - `tool_results`;
   - `reply_fed_back`;
   - `model_chosen_at_run_time`.
+  - `recursion` and `module_not_loaded`: the analysis marks both estimates unbounded but leaves only a zero-cost node in the tree, so a reader of the tree alone would have reported a known, too small bound. They now carry their reason, and `cost_bound` takes the whole estimate, reporting `unbounded` if an estimate with no bound ever yields a known figure.
 - **The list** is in tree order, with repeated causes removed.
 
 **Decided:**

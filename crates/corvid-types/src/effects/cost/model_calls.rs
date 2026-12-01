@@ -72,6 +72,11 @@ pub enum UnknownKind {
     ToolResults,
     ReplyFedBack,
     ModelChosenAtRunTime,
+    Recursion,
+    ModuleNotLoaded,
+    /// The estimate has no bound for a cause the tree does not name: never
+    /// expected, kept so a bound is never reported known when it is not.
+    Unbounded,
 }
 
 impl UnknownKind {
@@ -87,6 +92,9 @@ impl UnknownKind {
             Self::ToolResults => "tool_results",
             Self::ReplyFedBack => "reply_fed_back",
             Self::ModelChosenAtRunTime => "model_chosen_at_run_time",
+            Self::Recursion => "recursion",
+            Self::ModuleNotLoaded => "module_not_loaded",
+            Self::Unbounded => "unbounded",
         }
     }
 }
@@ -113,6 +121,13 @@ impl UnknownReason {
 pub struct PromptCalls {
     pub calls: Vec<ModelCall>,
     pub unknown: Vec<UnknownReason>,
+}
+
+impl PromptCalls {
+    /// No calls that can be bounded, for `reason`: a step whose cost is not known.
+    pub fn unknown(kind: UnknownKind, subject: &str, message: String) -> Self {
+        Self { calls: Vec::new(), unknown: vec![UnknownReason::new(kind, subject, message)] }
+    }
 }
 
 /// The model calls one run of `prompt` makes, with their token bounds.
@@ -366,11 +381,20 @@ impl CostBound {
     }
 }
 
-/// The bound of `tree`'s model calls under `pricing`, worst case as
+/// The bound of `estimate`'s model calls under `pricing`, worst case as
 /// `@budget` takes it: a sequence adds, a branch takes its dearer side, a
-/// bounded loop multiplies, and an unbounded loop is unknown.
-pub fn cost_bound(tree: &super::CostTreeNode, pricing: &dyn Pricing) -> CostBound {
-    bound_of(tree, pricing, None).deduplicated()
+/// bounded loop multiplies, and an unbounded loop, recursion or a module
+/// not loaded is unknown. An estimate with no bound is never reported
+/// known, even if its tree names no cause.
+pub fn cost_bound(estimate: &super::CostEstimate, pricing: &dyn Pricing) -> CostBound {
+    match bound_of(&estimate.tree, pricing, None).deduplicated() {
+        CostBound::Known(_) if !estimate.bounded => CostBound::Unknown(vec![UnknownReason::new(
+            UnknownKind::Unbounded,
+            &estimate.tree.name,
+            format!("What {} can cost has no bound.", estimate.tree.name),
+        )]),
+        bound => bound,
+    }
 }
 
 fn bound_of(node: &super::CostTreeNode, pricing: &dyn Pricing, file: Option<&str>) -> CostBound {

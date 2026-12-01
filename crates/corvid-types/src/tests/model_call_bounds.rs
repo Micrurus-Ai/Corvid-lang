@@ -47,7 +47,7 @@ fn bound(src: &str, agent: &str, pricing: &Prices) -> CostBound {
         .collect();
     let registry = crate::effects::EffectRegistry::from_decls(&effects);
     let estimate = crate::effects::compute_worst_case_cost(&file, &resolved, &registry, agent).expect("the agent");
-    cost_bound(&estimate.tree, pricing)
+    cost_bound(&estimate, pricing)
 }
 
 fn known(bound: CostBound) -> Decimal {
@@ -132,6 +132,17 @@ fn an_unbounded_loop_is_unknown_and_reasons_are_not_repeated() {
     assert!(reasons.iter().any(|(kind, _)| *kind == UnknownKind::UnboundedLoop), "{reasons:?}");
     let no_max_tokens = reasons.iter().filter(|(kind, _)| *kind == UnknownKind::NoMaxTokens).count();
     assert_eq!(no_max_tokens, 1, "one reason for one cause, however often it is reached: {reasons:?}");
+}
+
+/// An agent that calls itself has no bound, and says so: before, its
+/// zero-cost node would have read as a known, too small bound.
+#[test]
+fn recursion_is_unknown_never_a_smaller_known_bound() {
+    let src = format!(
+        "{SUMMARIZE}agent main(text: String where len_between(1, 100), n: Int) -> String:\n    first = summarize(text)\n    if n > 0:\n        again = main(text, n - 1)\n    return first\n"
+    );
+    let reasons = kinds(bound(&src, "main", &PRICED));
+    assert!(reasons.contains(&(UnknownKind::Recursion, "main".into())), "{reasons:?}");
 }
 
 /// A structured reply sends its schema, which the pricer counts.
