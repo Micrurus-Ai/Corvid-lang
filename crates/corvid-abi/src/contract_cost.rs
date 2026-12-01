@@ -104,6 +104,9 @@ pub struct ContractPricing {
     models: BTreeMap<String, PricedModel>,
     default_model: Option<String>,
     reply_schema_tokens: HashMap<String, u64>,
+    /// Whether the reply schemas were measured: until they are, a
+    /// structured reply's bound is unknown, never counted as nothing.
+    schemas_measured: bool,
 }
 
 impl ContractPricing {
@@ -159,6 +162,7 @@ impl ContractPricing {
     /// the runtime sends, as `corvid_prompt_format::reply_schema` builds it,
     /// at one token per byte at most.
     pub fn count_reply_schemas(&mut self, ir: &corvid_ir::IrFile) {
+        self.schemas_measured = true;
         let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
         for prompt in &ir.prompts {
             let reply = match &prompt.return_ty {
@@ -228,8 +232,9 @@ impl Pricing for ContractPricing {
         self.default_model.clone()
     }
 
-    fn reply_schema_tokens(&self, prompt: &str) -> u64 {
-        self.reply_schema_tokens.get(prompt).copied().unwrap_or(0)
+    fn reply_schema_tokens(&self, prompt: &str) -> Option<u64> {
+        // A measured program's prompt with no entry asks for a text reply.
+        self.schemas_measured.then(|| self.reply_schema_tokens.get(prompt).copied().unwrap_or(0))
     }
 }
 

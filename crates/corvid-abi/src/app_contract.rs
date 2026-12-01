@@ -862,10 +862,11 @@ pub fn emit_application_contract(
         .collect();
 
     // Each callable's model-cost bound and budget (model prices MP-4b),
-    // priced with the deployment's prices when given, else the declared
-    // ones, with each reply schema counted as the runtime builds it.
-    let mut pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file));
-    pricing.count_reply_schemas(&corvid_ir::lower(file, resolved, checked));
+    // priced with the given prices, else the declared ones. The caller
+    // measures the reply schemas from the program's own IR (the driver
+    // does, lowering with its modules); unmeasured, a structured reply's
+    // bound is unknown.
+    let pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file));
     let costs = CallableCosts { file, resolved, checked, registry, pricing: &pricing, imports: opts.cost_imports };
     for agent in &mut agents {
         costs.fill(agent);

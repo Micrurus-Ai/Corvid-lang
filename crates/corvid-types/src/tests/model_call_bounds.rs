@@ -27,8 +27,8 @@ impl Pricing for Prices {
         self.default_model.map(str::to_string)
     }
 
-    fn reply_schema_tokens(&self, _prompt: &str) -> u64 {
-        self.schema_tokens
+    fn reply_schema_tokens(&self, _prompt: &str) -> Option<u64> {
+        Some(self.schema_tokens)
     }
 }
 

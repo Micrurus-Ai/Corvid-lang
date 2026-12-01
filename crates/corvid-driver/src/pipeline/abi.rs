@@ -134,7 +134,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
         open_source,
     );
     diagnostics.extend(outcome.diagnostics);
-    let checked = outcome.result.checked;
+    let checked = &outcome.result.checked;
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
     if !diagnostics.is_empty() {
         return Err(diagnostics);
@@ -149,6 +149,9 @@ pub(crate) fn compile_to_application_contract_with_sources(
         .collect::<Vec<_>>();
     let effect_registry =
         corvid_types::EffectRegistry::from_decls_with_config(&effect_decls, config);
+    // The reply schemas are measured from the program lowered as a build
+    // lowers it, with its modules, before the contract adds imported types.
+    let ir = super::lower_driver_file(&file, &resolved, &outcome.result)?;
     let mut file = file;
     super::contract_types::include_exchange_types(
         &mut file,
@@ -157,6 +160,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     );
     let cost_imports = outcome.result.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config));
     let mut pricing = corvid_abi::contract_cost::ContractPricing::declared(&file);
+    pricing.count_reply_schemas(&ir);
     price(&mut pricing);
     Ok(corvid_abi::app_contract::emit_application_contract(
         &file,

@@ -74,6 +74,7 @@ pub enum UnknownKind {
     ModelChosenAtRunTime,
     Recursion,
     ModuleNotLoaded,
+    ReplySchemaNotMeasured,
     /// The estimate has no bound for a cause the tree does not name: never
     /// expected, kept so a bound is never reported known when it is not.
     Unbounded,
@@ -94,6 +95,7 @@ impl UnknownKind {
             Self::ModelChosenAtRunTime => "model_chosen_at_run_time",
             Self::Recursion => "recursion",
             Self::ModuleNotLoaded => "module_not_loaded",
+            Self::ReplySchemaNotMeasured => "reply_schema_not_measured",
             Self::Unbounded => "unbounded",
         }
     }
@@ -317,8 +319,9 @@ pub trait Pricing {
     /// The model a prompt that names none runs on, when it is known.
     fn default_model(&self) -> Option<String>;
     /// The tokens of the reply schema `prompt` sends, when it asks for a
-    /// structured reply.
-    fn reply_schema_tokens(&self, prompt: &str) -> u64;
+    /// structured reply; `None` when the schema was not measured, which
+    /// leaves the bound unknown rather than counting it as nothing.
+    fn reply_schema_tokens(&self, prompt: &str) -> Option<u64>;
 }
 
 /// The bound of a cost tree's model calls: an exact upper bound, or why
@@ -451,7 +454,16 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
                 }
             },
         };
-        let input = call.input_tokens.saturating_add(if call.structured_reply { pricing.reply_schema_tokens(prompt) } else { 0 });
+        let schema = if call.structured_reply { pricing.reply_schema_tokens(prompt) } else { Some(0) };
+        let Some(schema) = schema else {
+            reasons.push(UnknownReason {
+                kind: UnknownKind::ReplySchemaNotMeasured,
+                subject: subject.clone(),
+                message: format!("Prompt {subject} asks for a structured reply whose schema was not measured here."),
+            });
+            continue;
+        };
+        let input = call.input_tokens.saturating_add(schema);
         let mut dearest = Decimal::ZERO;
         for model in &models {
             match pricing.price(model) {

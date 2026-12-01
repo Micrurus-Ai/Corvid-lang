@@ -18,6 +18,8 @@ The contract's `capabilities.max_cost_usd` claimed to be the worst case the chec
 - **Each reply schema** is counted from the IR with `corvid_prompt_format::reply_schema`, the schema the runtime sends.
 - **The contract analysis gets the program's imported modules,** so a call into one is costed there instead of being unknown.
 
+**Found by CI before merging:** the first version measured reply schemas by lowering the IR inside the contract builder, with the single-file lowering, on a file the driver had already augmented with imported types. A program that imports a module made the compiler panic, so `corvid serve` failed to start for it. Now the driver measures the schemas from the program lowered as a build lowers it (`lower_driver_file`, with its modules), before the contract adds imported types. Where nobody has measured them, a structured reply's bound is unknown (`reply_schema_not_measured`), never counted as nothing.
+
 **Decided:**
 - **Tool costs:** a tool's declared cost is part of the bound. Leaving it out would understate an action that charges a card or calls a paid API.
 - **The agent's own effect row is not part of the bound:** it says what the agent may use, not what it spends. The test that expected an agent's `uses ask` row to show $0.05 now calls a $0.05 tool.
