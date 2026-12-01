@@ -1,0 +1,88 @@
+//! The compile-time `@budget` check, priced (model prices MP-4c).
+//!
+//! The type checker holds a budgeted agent to the costs its effects declare.
+//! Once the program is lowered, this also holds it to the bound the
+//! contract publishes for it: its model calls priced at their declared
+//! prices, with each reply schema measured from the IR, plus its tools'
+//! declared costs (`ContractPricing`, the one pricing). An agent whose
+//! known bound is over its `@budget` does not compile, so a budget a run
+//! would pass is caught before the run. Where the bound is not known (a
+//! prompt with no `max_tokens`, the deployment's default model), the run's
+//! own budget check still holds it.
+
+use super::{Diagnostic, DriverTypecheck};
+use corvid_abi::contract_cost::ContractPricing;
+use corvid_ast::{Decl, File};
+use corvid_ir::IrFile;
+use corvid_resolve::Resolved;
+use corvid_types::effects::{canonical_dimension_name, cost_bound, numeric_constraint_value, CostBound, CostNodeKind, CostTreeNode};
+use corvid_types::{TypeError, TypeErrorKind};
+
+pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typechecked: &DriverTypecheck, ir: &IrFile) -> Vec<Diagnostic> {
+    let config = typechecked.config.as_ref();
+    let budgeted: Vec<_> = file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Agent(agent) => agent
+                .constraints
+                .iter()
+                .filter(|constraint| canonical_dimension_name(&constraint.dimension.name) == "cost")
+                .filter_map(|constraint| numeric_constraint_value(constraint).map(|budget| (budget, constraint.span)))
+                .min_by_key(|(budget, _)| *budget)
+                .map(|(budget, span)| (agent, budget, span)),
+            _ => None,
+        })
+        .collect();
+    if budgeted.is_empty() {
+        return Vec::new();
+    }
+    let registry = corvid_types::effect_registry_for(file, typechecked.modules.as_ref(), config);
+    let imports = typechecked.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config));
+    let mut pricing = ContractPricing::declared(file);
+    pricing.count_reply_schemas(ir);
+    let mut diagnostics = Vec::new();
+    for (agent, budget, span) in budgeted {
+        let name = agent.name.name.as_str();
+        let Some(estimate) = corvid_types::compute_worst_case_cost_with_types(
+            file,
+            resolved,
+            &registry,
+            name,
+            &typechecked.checked.types,
+            imports.as_ref(),
+        ) else {
+            continue;
+        };
+        let CostBound::Known(bound) = cost_bound(&estimate, &pricing) else {
+            continue;
+        };
+        if bound <= budget {
+            continue;
+        }
+        let mut prompts = Vec::new();
+        priced_prompts(&estimate.tree, &mut prompts);
+        let message = format!(
+            "cost: {} > {} budget, with its model calls priced at their declared prices ({})",
+            corvid_types::effects::format_numeric_dimension("cost", bound),
+            corvid_types::effects::format_numeric_dimension("cost", budget),
+            if prompts.is_empty() { "its tools' declared costs".to_string() } else { format!("prompts: {}", prompts.join(", ")) },
+        );
+        diagnostics.push(Diagnostic::from(TypeError::with_guarantee(
+            TypeErrorKind::EffectConstraintViolation { agent: name.to_string(), dimension: "cost".to_string(), message },
+            span,
+            "budget.compile_time_ceiling",
+        )));
+    }
+    diagnostics
+}
+
+/// The prompts a bound priced, once each, in the order the tree reaches them.
+fn priced_prompts(node: &CostTreeNode, out: &mut Vec<String>) {
+    if node.kind == CostNodeKind::Prompt && !out.contains(&node.name) {
+        out.push(node.name.clone());
+    }
+    for child in &node.children {
+        priced_prompts(child, out);
+    }
+}
