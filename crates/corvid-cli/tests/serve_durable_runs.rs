@@ -3,7 +3,8 @@
 //! it `durable`, a plain POST to it is refused with `409
 //! respond_async_required`, and the server refuses to start without
 //! somewhere durable to keep its runs, a declared retention, or a sign-in
-//! for the action to run as.
+//! for the action to run as. DR-2 and DR-3 below run the durable run whole:
+//! waiting, a restart, the result, and the progress stream.
 
 mod serve_support;
 
@@ -293,4 +294,40 @@ fn a_run_whose_starter_lost_access_while_waiting_stops() {
         assert!(Instant::now() < deadline, "the run never stopped");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// DR-3: a durable run's progress stream. The current snapshot comes first,
+/// event IDs keep increasing across a restart, and the final snapshot
+/// carries `succeeded`, after which the stream closes and the result is
+/// read from the status URL.
+#[test]
+fn a_durable_runs_stream_keeps_increasing_ids_across_a_restart_and_closes_at_the_end() {
+    let mut app = App::start();
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let run = app.start_run(&ana);
+    app.status_until(&run, &ana, |s| s["state"] == "waiting");
+
+    let path = format!("/runs/{run}/progress");
+    let (status, mut stream) = serve_support::Progress::open(app.port, &path, &ana);
+    assert_eq!(status, 200);
+    let (before, snapshot) = stream.next().expect("the current snapshot first");
+    assert_eq!(snapshot["state"], "waiting", "{snapshot}");
+    drop(stream);
+
+    app.restart();
+    let (_, mut stream) = serve_support::Progress::open(app.port, &path, &ana);
+    let (after, reopened) = stream.next().expect("the current snapshot on reconnect");
+    assert!(after >= before, "IDs never go back across a restart: {before} then {after}");
+    assert_eq!(reopened["state"], "waiting");
+
+    app.check_now();
+    std::thread::sleep(Duration::from_millis(1500));
+    app.check_now();
+    let mut last = (after, reopened);
+    while let Some(event) = stream.next() {
+        assert!(event.0 > last.0, "each event's ID is higher: {} then {}", last.0, event.0);
+        last = event;
+    }
+    assert_eq!(last.1["state"], "succeeded", "the final snapshot, then the stream closes: {}", last.1);
+    assert!(last.1.get("result").is_none(), "the stream carries no result; the status URL does");
 }
