@@ -1,5 +1,6 @@
 //! Interactive Corvid REPL.
 
+mod carried_function;
 mod file_watch;
 mod replay;
 mod session_source;
@@ -668,11 +669,8 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         };
         let result_name = expression.then_some(session_source::TURN_VALUE_NAME);
         let (result, not_kept) = self.commit_turn_locals(&program, &env, result_name);
-        for (name, ty) in not_kept {
-            writeln!(
-                output,
-                "`{name}` is not kept for later turns: a `{ty}` cannot be written as a parameter yet"
-            )?;
+        for (name, reason) in not_kept {
+            writeln!(output, "`{name}` is not kept for later turns: {reason}")?;
         }
         if let Some(value) = result {
             writeln!(output, "{}", render_value(&value))?;
@@ -1711,8 +1709,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
 
     /// Keep the turn's locals for the next turn: its parameters and every
     /// binding it made. A local whose type cannot be written as a
-    /// parameter is not kept, and is returned with its type so the person
-    /// is told. Returns the expression's value too, when there is one.
+    /// parameter, or a function that uses more than built-in operations
+    /// (`carried_function`), is not kept, and is returned with the reason
+    /// so the person is told. Returns the expression's value too, when there is one.
     fn commit_turn_locals(
         &mut self,
         program: &CompiledProgram,
@@ -1756,15 +1755,22 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         let mut not_kept = Vec::new();
         self.locals = committed
             .into_iter()
-            .filter_map(|mut local| match corvid_types::type_source(&local.ty, symbols, &imported) {
-                Some(source) => {
-                    local.ty_source = source;
-                    Some(local)
-                }
-                None => {
-                    not_kept.push((local.name, local.ty.display_name()));
-                    None
-                }
+            .filter_map(|mut local| {
+                let reason = match corvid_types::type_source(&local.ty, symbols, &imported) {
+                    None if local.ty.mentions(&|ty| matches!(ty, Type::Function { .. })) => {
+                        "annotate the lambda's parameters, as in `fn (x: Int) -> x * 2`".to_string()
+                    }
+                    None => format!("a `{}` cannot be written as a parameter yet", local.ty.display_name()),
+                    Some(source) => match carried_function::why_not_carried(&local.value) {
+                        Some(reason) => format!("{reason}, and a function carried to a later turn may use only built-in operations yet"),
+                        None => {
+                            local.ty_source = source;
+                            return Some(local);
+                        }
+                    },
+                };
+                not_kept.push((local.name, reason));
+                None
             })
             .collect();
         (result, not_kept)
@@ -2374,6 +2380,67 @@ p.x\n",
         let text = String::from_utf8(output).unwrap();
         assert!(text.trim_end().ends_with("42"), "{text}");
         assert_eq!(repl.locals.iter().map(|l| l.ty_source.as_str()).collect::<Vec<_>>(), ["Int", "Int"]);
+    }
+
+    fn turns(lines: &[&str]) -> (Repl, String) {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        for line in lines {
+            repl.process_source(line, &mut output, false).unwrap();
+        }
+        (repl, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn a_lambda_bound_at_the_prompt_is_called_on_a_later_turn() {
+        let (repl, text) = turns(&["step = 10", "add_step = fn (x: Int) -> x + step", "add_step(32)"]);
+        assert!(text.trim_end().ends_with("42"), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        let kept = repl.locals.iter().find(|l| l.name == "add_step").expect("kept");
+        assert_eq!(kept.ty_source, "(Int) -> Int");
+    }
+
+    #[test]
+    fn a_function_built_from_a_carried_function_is_carried_too() {
+        let (_, text) = turns(&[
+            "double = fn (x: Int) -> x * 2",
+            "twice = fn (x: Int) -> double(double(x))",
+            "[1, 2].map(twice)",
+        ]);
+        assert!(text.trim_end().ends_with("[4, 8]"), "{text}");
+    }
+
+    /// A later turn checks its own body, not a carried function's, so a
+    /// function that calls a declaration would run that call unchecked.
+    #[test]
+    fn a_lambda_that_calls_a_declaration_is_not_carried_and_says_why() {
+        let (repl, text) = turns(&[
+            "tool send(to: String) -> String",
+            "notify = fn (to: String) -> send(to)",
+        ]);
+        assert!(
+            text.contains("`notify` is not kept for later turns: it calls `send`, and a function carried to a later turn may use only built-in operations yet"),
+            "{text}"
+        );
+        assert!(repl.locals.iter().all(|l| l.name != "notify"));
+    }
+
+    #[test]
+    fn a_lambda_capturing_a_function_that_calls_a_declaration_is_not_carried() {
+        let (repl, text) = turns(&[
+            "fn shout(s: String) -> String:\n    return s + \"!\"\n",
+            "with_echo = fn (f: (String) -> String) -> fn (s: String) -> f(s) + s",
+            "both = with_echo(fn (s: String) -> shout(s))",
+        ]);
+        assert!(text.contains("`both` is not kept for later turns: it calls `shout`"), "{text}");
+        assert!(repl.locals.iter().all(|l| l.name != "both"));
+        assert!(repl.locals.iter().any(|l| l.name == "with_echo"), "a function that calls only its parameter is kept: {text}");
+    }
+
+    #[test]
+    fn a_lambda_with_unannotated_parameters_asks_for_annotations() {
+        let (_, text) = turns(&["double = fn (x) -> x * 2"]);
+        assert!(text.contains("`double` is not kept for later turns: annotate the lambda's parameters"), "{text}");
     }
 
     #[test]
