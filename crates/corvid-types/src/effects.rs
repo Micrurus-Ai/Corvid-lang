@@ -600,6 +600,24 @@ impl EffectRegistry {
         result
     }
 
+    /// Layer the effects `names`, as `from` declares them, onto `profile`
+    /// with this registry's composition rules: how a call into another
+    /// module adds the callee's effects, read in the module that declares
+    /// them, to its caller's profile.
+    pub fn layer_effects(&self, profile: &mut ComposedProfile, from: &EffectRegistry, names: &[&str]) {
+        for &effect_name in names {
+            let Some(effect) = from.effects.get(effect_name) else { continue };
+            for (dim_name, value) in &effect.dimensions {
+                let Some(schema) = self.dimensions.get(dim_name).or_else(|| from.dimensions.get(dim_name)) else {
+                    continue;
+                };
+                let current = profile.dimensions.entry(dim_name.clone()).or_insert_with(|| schema.default.clone());
+                *current = compose_dimension(schema.composition, current, value, dim_name);
+            }
+            profile.effect_names.push(effect_name.to_string());
+        }
+    }
+
     /// Check a composed profile against a set of constraints. Returns
     /// a list of violations.
     pub fn check_constraints(
@@ -667,7 +685,7 @@ mod grounded;
 mod trust;
 
 pub(crate) use analyze::python_call_target;
-pub use analyze::{analyze_effects, AgentEffectSummary};
+pub use analyze::{analyze_effects, analyze_effects_with_imports, AgentEffectSummary};
 pub use compose::{canonical_dimension_name, compose_dimension_public};
 use compose::{
     compose_dimension, default_for_dimension, dimension_satisfies, format_dim_value,

@@ -1227,18 +1227,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             format_typeref(&agent.return_ty)
         )?;
 
-        let effect_decls: Vec<_> = turn
-            .file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Effect(effect) => Some(effect.clone()),
-                _ => None,
-            })
-            .collect();
-        let registry = corvid_types::EffectRegistry::from_decls(&effect_decls);
-        let summaries = corvid_types::analyze_effects(&turn.file, &turn.resolved, &registry);
-        if let Some(summary) = summaries.iter().find(|summary| summary.agent_name == name) {
+        // From the session compiled as a turn is, so an imported tool's
+        // effects are listed, as the checker counts them.
+        if let Some(summary) = session_source::agent_effects(&self.session, name) {
             if summary.composed.dimensions.is_empty() {
                 writeln!(output, "  effects: none")?;
             } else {
