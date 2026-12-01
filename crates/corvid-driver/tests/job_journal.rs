@@ -99,3 +99,66 @@ async fn outside_a_job_nothing_is_journaled() {
     assert_eq!(counters.visits.load(Ordering::SeqCst), 4, "each run visits for real");
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
+
+/// BR-2: a job that waits for something outside the program, such as a
+/// provider's batch, is released, not failed: it uses no attempt, is not
+/// leased again before its time, and when it runs again its journal serves
+/// every call it already made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_job_is_released_and_runs_again_at_its_time() {
+    const WAITING: &str = "tool record_visit(name: String) -> Int\n\n\
+                           tool batch_answer() -> Int\n\n\
+                           agent main() -> Int:\n    visits = record_visit(\"ana\")\n    answer = batch_answer()\n    return visits + answer\n";
+    let ir = Arc::new(corvid_driver::compile_to_ir(WAITING).unwrap_or_else(|d| panic!("{d:#?}")));
+    let queue = Arc::new(DurableQueueRuntime::open_in_memory().expect("queue"));
+    let job = queue.enqueue("main", json!([]), 3, 0.0, None, None).expect("enqueue");
+    let visits = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let until = corvid_runtime::now_ms() + 60_000;
+    let runtime = {
+        let (visits, asked) = (visits.clone(), asked.clone());
+        corvid_runtime::Runtime::builder()
+            .tool("record_visit", move |_| {
+                let visits = visits.clone();
+                async move { Ok(json!(visits.fetch_add(1, Ordering::SeqCst) + 1)) }
+            })
+            .tool("batch_answer", move |_| {
+                let asked = asked.clone();
+                async move {
+                    if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                        Err(corvid_runtime::RuntimeError::JobWaiting { until_ms: until, reason: "the batch is still running".into() })
+                    } else {
+                        Ok(json!(41))
+                    }
+                }
+            })
+            .build()
+    };
+    let executor = Arc::new(corvid_vm::DefaultJobRuntimeExecutor::new(ir).with_durable_queue(queue.clone()));
+    let run = |leased: corvid_runtime::queue::QueueJob| {
+        let (executor, runtime) = (executor.clone(), runtime.clone());
+        async move {
+            tokio::task::spawn_blocking(move || corvid_vm::JobRuntimeExecutor::execute(executor.as_ref(), &runtime, &leased))
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+
+    let now = corvid_runtime::now_ms();
+    let leased = queue.lease_next_at("first", 60_000, now).unwrap().expect("the job is leased");
+    let outcome = run(leased).await;
+    let corvid_runtime::worker_pool::JobOutcome::Wait { until_ms, reason } = outcome else { panic!("the job waits: {outcome:?}") };
+    assert_eq!((until_ms, reason.as_str()), (until, "the batch is still running"));
+    let waiting = queue.wait_leased(&job.id, "first", until_ms, reason).unwrap();
+    assert_eq!(waiting.status, corvid_runtime::queue::QueueJobStatus::ProviderWait);
+    assert_eq!(waiting.attempts, 0, "waiting is not failing");
+    assert!(waiting.lease_owner.is_none(), "the worker is free");
+    assert!(queue.lease_next_at("second", 60_000, now + 1_000).unwrap().is_none(), "not before its time");
+
+    let leased = queue.lease_next_at("second", 60_000, until + 1).unwrap().expect("leased at its time");
+    let outcome = run(leased).await;
+    assert!(matches!(outcome, corvid_runtime::worker_pool::JobOutcome::Success { .. }), "{outcome:?}");
+    assert_eq!(visits.load(Ordering::SeqCst), 1, "the visit before the wait is not repeated");
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+}

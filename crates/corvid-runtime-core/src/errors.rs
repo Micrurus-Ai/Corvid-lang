@@ -82,6 +82,12 @@ pub enum RuntimeError {
     /// approval queue store rather than in this RuntimeError.
     ApprovalQueued { approval_id: String },
 
+    /// A durable job waits for something outside the program, such as a
+    /// provider's batch (batch requests BR-2): not a failure, so the job
+    /// is not retried as one. The worker releases it to run again at
+    /// `until_ms`, when its journal serves every call it already made.
+    JobWaiting { until_ms: u64, reason: String },
+
     /// Approval flow failed for a non-deny reason (timeout, IO).
     ApprovalFailed(String),
 
@@ -224,6 +230,7 @@ impl RuntimeError {
             | Self::PythonPolicyDenied { .. }
             | Self::ApprovalDenied { .. }
             | Self::ApprovalQueued { .. }
+            | Self::JobWaiting { .. }
             | Self::ApprovalFailed(_)
             | Self::Marshal(_)
             | Self::StoreConflict { .. }
@@ -303,6 +310,7 @@ impl fmt::Display for RuntimeError {
             Self::ApprovalQueued { approval_id } => {
                 write!(f, "approval queued for review (id `{approval_id}`)")
             }
+            Self::JobWaiting { reason, .. } => write!(f, "the job is waiting: {reason}"),
             Self::ApprovalFailed(msg) => write!(f, "approval flow failed: {msg}"),
             Self::Marshal(msg) => write!(f, "value marshalling failed: {msg}"),
             Self::StoreConflict {

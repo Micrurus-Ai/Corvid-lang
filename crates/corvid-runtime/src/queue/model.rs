@@ -20,6 +20,10 @@ pub enum QueueJobStatus {
     LoopStallEscalated,
     LoopStallTerminated,
     RetryWait,
+    /// Waiting for something outside the program, such as a provider's
+    /// batch (batch requests BR-2), until `next_run_ms`; not a failure, so
+    /// it uses no attempt.
+    ProviderWait,
     Running,
     Succeeded,
     Failed,
@@ -38,6 +42,7 @@ impl QueueJobStatus {
             Self::LoopBudgetExceeded => "loop_budget_exceeded",
             Self::LoopStallEscalated => "loop_stall_escalated",
             Self::LoopStallTerminated => "loop_stall_terminated",
+            Self::ProviderWait => "provider_wait",
             Self::RetryWait => "retry_wait",
             Self::Running => "running",
             Self::Succeeded => "succeeded",

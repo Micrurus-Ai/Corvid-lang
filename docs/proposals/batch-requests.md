@@ -34,7 +34,7 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
 
 - **Every model and tool call in a durable job is journaled** by its identity and occurrence, the label the function-calling journal already uses. Running the job again serves each recorded result instead of calling again, so a resumed job never repeats a paid call or a side effect. This is the foundation, and it makes resuming after an approval safe too.
 - **A batch call is a recorded intent before it is a request.** The job records the intent, submits with the intent's key as the provider's custom id, records the provider's batch id, then waits. If the job stops between the intent and the batch id, the next run finds the batch by its custom id instead of submitting again: a batch is never paid for twice.
-- **The job waits in a new state, `BatchWait`,** with its lease released and `next_run_ms` set to the next poll. The worker that leases it next polls the provider: still running, it waits again; answered, the answer is journaled and the job runs on; failed, the prompt fails as any prompt does, with the provider's reason.
+- **The job waits in a new state, `provider_wait`,** with its lease released and `next_run_ms` set to the next poll. The worker that leases it next polls the provider: still running, it waits again; answered, the answer is journaled and the job runs on; failed, the prompt fails as any prompt does, with the provider's reason.
 - **Outside a durable job, `with batch` is refused by name** when the prompt is called: an interactive run cannot wait hours. The checker cannot know where an agent will run, so this is a run-time refusal, worded with the fix (`corvid jobs enqueue`).
 - **The price is the batch price.** A model's declaration can say what a batch token costs (`batch_input_cost_per_million`, `batch_output_cost_per_million`, as cache prices are); without them a batch call is charged the ordinary price, which can only over-count. `@budget` covers it as any prompt.
 - **The receipt (frontend's answer to item 14):** a route that enqueues the job answers promptly with its receipt; the job's status reads `queued`, `running`, `waiting on the provider` (with the provider's count when it reports one), `succeeded` or `failed`; reopening the receipt reads the job, never submits again; the same status is offered to an authorized assistant.
@@ -58,7 +58,10 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
   - In the runtime, at the one place each model call and each tool call passes, beside the replay check: `call/<kind>/<fingerprint>/<occurrence>`, recorded as a `call_result` checkpoint, which uses none of a loop's allowance.
   - One layer per call: a function-calling prompt journals its own turns and functions, so its requests (which carry a tool turn) and the calls inside its functions (run inside `already_journaled`) are left out.
   - Never journaled: secret reads and random tokens, streamed prompts (filed), and replays.
-- [ ] BR-2. `BatchWait`: a job waits with its lease released and is woken by `next_run_ms`.
+- [x] BR-2 (2026-12-01). A job waits with its lease released and runs again at its time.
+  - The state is `provider_wait`, named for what the job waits on, not for batches alone: any call that answers later can use it. A call ends the run with `RuntimeError::JobWaiting { until_ms, reason }`; the worker releases the lease (`wait_leased`), sets `next_run_ms`, and leaves the attempt count unchanged, because waiting is not failing.
+  - When it runs again, its journal serves every call it already made, so the calls before the wait are not repeated.
+  - `corvid jobs explain` reads the waiting job's reason and time.
 - [ ] BR-3. `with batch`: the intent, the provider submit and poll (OpenAI, Anthropic), the refusal outside a job, the batch price.
 - [ ] BR-4. The receipt and status through `corvid serve`, for a page and an assistant.
 
