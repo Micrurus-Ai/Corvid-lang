@@ -37,6 +37,23 @@ pub struct ModelDeclaration {
     pub quality: Option<String>,
     /// What a million tokens cost on it, in dollars.
     pub price: Option<DeclaredPrice>,
+    /// What it declares for capability routing (declared model routing
+    /// DM-1).
+    #[serde(default)]
+    pub routing: DeclaredRouting,
+    /// The longest prompt it takes, in tokens, when declared.
+    #[serde(default)]
+    pub context_window: Option<u64>,
+}
+
+/// A declared model's routing fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclaredRouting {
+    pub capability: Option<String>,
+    pub output_format: Option<String>,
+    pub privacy_tier: Option<String>,
+    pub jurisdiction: Option<String>,
+    pub latency_tier: Option<String>,
 }
 
 /// A declared price per million tokens.
@@ -87,6 +104,14 @@ impl ModelDeclaration {
             draws: model.draws.clone(),
             size: model.size.clone(),
             quality: model.quality.clone(),
+            routing: DeclaredRouting {
+                capability: model.routing.capability.clone(),
+                output_format: model.routing.output_format.clone(),
+                privacy_tier: model.routing.privacy_tier.clone(),
+                jurisdiction: model.routing.jurisdiction.clone(),
+                latency_tier: model.routing.latency_tier.clone(),
+            },
+            context_window: model.context_window,
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
@@ -138,6 +163,8 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: Some(DeclaredPrice {
                 input_per_million: 0.15,
                 output_per_million: 0.6,

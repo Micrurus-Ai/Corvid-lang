@@ -158,6 +158,43 @@ fn collect_prompts(node: &CostTreeNode, out: &mut Vec<String>) {
 /// A model served by a provider that bills per token, with no price. A model
 /// with no `provider:` is served by whatever adapter answers to its name,
 /// which the checker cannot see; the runtime holds its calls to a price.
+/// The prompts that route by `requires:` and the declared models they could
+/// choose that a billed provider serves with no price (declared model
+/// routing DM-1). Routing picks the cheapest candidate, and an unpriced one
+/// would rank as free, so each pair is refused rather than assumed to cost
+/// nothing. A candidate is a declared language model with a provider and the
+/// provider's id for it, whose capability meets the requirement.
+pub(crate) fn unpriced_routing_candidates(file: &corvid_ast::File) -> Vec<(&corvid_ast::PromptDecl, &ModelDecl)> {
+    let has = |model: &ModelDecl, field: &str| model.fields.iter().any(|f| f.name.name == field);
+    let capability = |model: &ModelDecl| {
+        model.fields.iter().find_map(|f| match &f.value {
+            DimensionValue::Name(value) if f.name.name == "capability" => Some(value.clone()),
+            _ => None,
+        })
+    };
+    let candidates: Vec<&ModelDecl> = file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            corvid_ast::Decl::Model(model) => Some(model),
+            _ => None,
+        })
+        .filter(|model| has(model, "provider") && has(model, "name"))
+        .filter(|model| ["embeds", "transcribes", "speaks", "draws"].iter().all(|field| !has(model, field)))
+        .collect();
+    let mut found = Vec::new();
+    for decl in &file.decls {
+        let corvid_ast::Decl::Prompt(prompt) = decl else { continue };
+        let Some(required) = &prompt.capability_required else { continue };
+        for model in &candidates {
+            if corvid_ast::capability_satisfies(capability(model).as_deref(), &required.name) && bills_without_a_price(model) {
+                found.push((prompt, *model));
+            }
+        }
+    }
+    found
+}
+
 fn bills_without_a_price(model: &ModelDecl) -> bool {
     let provider = model.fields.iter().find_map(|field| match &field.value {
         DimensionValue::Name(provider) if field.name.name == "provider" => Some(provider.as_str()),

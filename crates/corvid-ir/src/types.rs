@@ -497,8 +497,22 @@ pub struct IrModel {
     /// The model's price, from `input_cost_per_million` and
     /// `output_cost_per_million` (model prices MP-1). The checker holds the
     /// two to both or neither.
+    /// What the model declares for capability routing (declared model
+    /// routing DM-1): its capability, output format, privacy tier,
+    /// jurisdiction and latency tier, as written.
+    pub routing: IrModelRouting,
     pub price: Option<IrModelPrice>,
     pub span: Span,
+}
+
+/// A model's routing fields, as its declaration writes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IrModelRouting {
+    pub capability: Option<String>,
+    pub output_format: Option<String>,
+    pub privacy_tier: Option<String>,
+    pub jurisdiction: Option<String>,
+    pub latency_tier: Option<String>,
 }
 
 /// What a million tokens cost on a model, in dollars, as providers publish it.

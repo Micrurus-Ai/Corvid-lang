@@ -127,6 +127,9 @@ pub struct Runtime {
     /// failover read, so declaring a price changes what a call costs and
     /// never which model a call reaches.
     declared_prices: Arc<std::sync::RwLock<std::collections::HashMap<String, crate::model_declarations::DeclaredPrice>>>,
+    /// The program's declared language models as routing candidates
+    /// (declared model routing DM-1), beneath the `corvid.toml` catalog.
+    declared_routing: Arc<std::sync::RwLock<ModelCatalog>>,
     rollout_state: Arc<AtomicU64>,
     calibration: CalibrationStore,
     prompt_cache: PromptCache,
@@ -704,6 +707,8 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: Some(crate::model_declarations::DeclaredPrice {
                 input_per_million: input,
                 output_per_million: output,
@@ -751,6 +756,8 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: None,
         };
         runtime.register_model_declaration(&declared);
@@ -766,6 +773,8 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: None,
         };
         runtime.register_model_declaration(&local);

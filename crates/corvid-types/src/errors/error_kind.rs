@@ -483,6 +483,15 @@ pub enum TypeErrorKind {
         model: String,
     },
 
+    /// A prompt routes by `requires:` and could choose a declared model a
+    /// billed provider serves with no price: routing picks the cheapest, and
+    /// an unknown price would rank as free (declared model routing DM-1).
+    RoutingCandidateUnpriced {
+        prompt: String,
+        model: String,
+        capability: String,
+    },
+
     /// `assert <expr>` inside an eval must typecheck to Bool.
     AssertNotBool { got: String },
 
@@ -907,6 +916,7 @@ impl TypeErrorKind {
             Self::EffectConstraintViolation { .. } => "E0250",
             Self::BudgetUnbounded { .. } => "E0251",
             Self::BudgetModelUnpriced { .. } => "E0256",
+            Self::RoutingCandidateUnpriced { .. } => "E0261",
             Self::AssertNotBool { .. } => "E0230",
             Self::EvalUnknownTool { .. } => "E0906",
             Self::EvalUnknownApproval { .. } => "E0111",
@@ -1142,6 +1152,9 @@ impl TypeErrorKind {
             Self::RunRetentionInvalid { server, message } => {
                 format!("server `{server}`'s `runs kept:` is not a retention: {message}")
             }
+            Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
+                "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
+            ),
             Self::BatchPromptUnusable { prompt, reason } => {
                 format!("`with batch` on the prompt `{prompt}` cannot be sent as a batch: {reason}")
             }
@@ -1760,6 +1773,11 @@ impl TypeErrorKind {
             Self::RunRetentionInvalid { .. } => Some(
                 "write how long a finished durable run stays readable as a fixed duration, such as `runs kept: 168 hours`".into(),
             ),
+            Self::RoutingCandidateUnpriced { .. } => Some(format!(
+                "declare the model's `{}` and `{}`, as its provider publishes them",
+                corvid_ast::MODEL_INPUT_PRICE_FIELD,
+                corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+            )),
             Self::BatchPromptUnusable { .. } => Some(
                 "a batch answers one whole request, hours later, from a provider's batch API: remove `with batch`, or make the prompt a single call to a hosted model that answers whole".into(),
             ),

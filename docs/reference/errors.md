@@ -112,6 +112,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0258` | `TypeErrorKind::GroundedTableNotSearchable` | `table T grounded:` with no embedding column: only a `nearest` search grounds its results, so the word would change nothing (embeddings E4c-1). |
 | `E0259` | `TypeErrorKind::MediaRouteFormatMismatch` | A route answering `-> audio mp3` returns a `speak` or `draw` call of a model whose declared format differs (routes with media MR-1). |
 | `E0260` | `TypeErrorKind::BatchPromptUnusable` | `with batch` on a prompt a batch API cannot answer: one that streams, calls functions, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is routed to a local model (batch requests BR-3). |
+| `E0261` | `TypeErrorKind::RoutingCandidateUnpriced` | A prompt routes by `requires:` and could choose a declared model a billed provider serves with no price: routing picks the cheapest, and an unknown price would rank as free (declared model routing DM-1). |
 
 ## E03xx: Names and imports
 
