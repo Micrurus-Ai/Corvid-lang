@@ -131,6 +131,7 @@ agent triage(ticket: Ticket) -> Verdict:
       - a fixed allowance per message for the chat framing.
     - **Unknown inputs.** An argument with no maximum length (`no_max_length`), a conversation history (`unbounded_history`), an image (`image_input`), and a prompt that calls tools, whose results go back to the model (`tool_results`), make the call's input unknown. The output is unknown without `max_tokens` (`no_max_tokens`).
     - **Reasons** carry the declaration's qualified ID as `subject`, are kept in source order, and are deduplicated.
+  - **MP-4a built 2026-12-01**, as detailed above, with two more unknown kinds: `reply_fed_back` (repair and the judged guard send the model's reply back, and a reply has no byte bound) and `model_chosen_at_run_time` (capability routing, and the default model when the pricer does not know it). The reply schema's tokens are counted by the pricer, where the IR builds the schema.
   - **Slices.** MP-4a: the bound in the cost analysis, with the prompt input bound and the unknown reasons, and tests. MP-4b: the contract fields and `corvid serve`'s effective prices, with the frontend told. MP-4c: `@budget` uses the priced bound, so a budgeted agent's worst case includes its model calls.
   - **Found while designing:** when a provider reports no usage, the interpreter charges a characters-over-four estimate (`effect_compose::estimate_tokens`), which can charge a budget less than the call cost. Filed on the backend roadmap.
 

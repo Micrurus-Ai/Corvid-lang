@@ -23,8 +23,12 @@ use super::amount::{self, Decimal};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+mod model_calls;
 mod query;
 mod render;
+pub use model_calls::{
+    cost_bound, prompt_calls, CallModel, CostBound, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
+};
 pub use query::{cost_path_for_dimension, numeric_constraint_value};
 pub use render::{format_numeric_dimension, render_cost_tree};
 
@@ -127,6 +131,7 @@ pub fn compute_route_cost_with_types(
             span: route.span,
             dangerous: false,
             file: None,
+            model_calls: None,
         },
         warnings: body.warnings,
         bounded: body.bounded,
@@ -196,6 +201,7 @@ impl<'a> CostAnalyzer<'a> {
                 span: agent.span,
                 dangerous: false,
                 file: None,
+                model_calls: None,
             },
             warnings: body_estimate.warnings,
             bounded: body_estimate.bounded,
@@ -594,6 +600,7 @@ impl<'a> CostAnalyzer<'a> {
                         span: *span,
                         dangerous: false,
                         file: None,
+                        model_calls: None,
                     });
                 }
                 let tree = sequence_tree("call", CostNodeKind::Sequence, children, *span);
@@ -1247,6 +1254,7 @@ fn zero_estimate(name: &str, kind: CostNodeKind, span: corvid_ast::Span) -> Cost
             span,
             dangerous: false,
             file: None,
+            model_calls: None,
         },
         warnings: Vec::new(),
         bounded: true,
@@ -1279,6 +1287,7 @@ fn sequence_tree(
         span,
         dangerous: false,
         file: None,
+        model_calls: None,
     }
 }
 
@@ -1302,6 +1311,7 @@ fn branch_tree(
         span,
         dangerous: false,
         file: None,
+        model_calls: None,
     }
 }
 
@@ -1361,6 +1371,7 @@ fn unbounded_loop_tree(name: &str, body: CostTreeNode, span: corvid_ast::Span) -
         span,
         dangerous: false,
         file: None,
+        model_calls: None,
     }
 }
 
@@ -1381,6 +1392,7 @@ fn scale_tree(tree: CostTreeNode, iterations: u64, span: corvid_ast::Span) -> Co
         span,
         dangerous: false,
         file: None,
+        model_calls: None,
     }
 }
 
@@ -1418,6 +1430,7 @@ fn effect_node_for_decl(
         span,
         dangerous: matches!(legacy_effect, Effect::Dangerous),
         file: None,
+        model_calls: None,
     }
 }
 
@@ -1496,6 +1509,7 @@ fn effect_node_for_prompt(
         span: prompt.span,
         dangerous: false,
         file: None,
+        model_calls: Some(prompt_calls(prompt)),
     }
 }
 
