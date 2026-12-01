@@ -83,10 +83,13 @@ Each annotation produces a compile-time or runtime guarantee:
   value derives the durable job's idempotency key. The checker
   verifies the name matches a declared String or Int parameter.
 
-Both compile into the agent's IR metadata; the durable job queue's
-enqueue surface (`corvid jobs enqueue`) reads its values from flags
-today — annotation-derived defaults at enqueue time are the queue's
-follow-up (tracked in ROADMAP).
+Both compile into the agent's IR metadata. A durable action run in
+`corvid serve` follows `@retry`: a run that does not finish (a provider
+down, a runtime error) is tried again after its backoff, up to
+`max_attempts` in all, its journal sparing every call an earlier attempt
+made. A declared error result is the action's answer and is not retried.
+`corvid jobs enqueue` still reads its retries from flags; defaults from
+the annotation there are the queue's follow-up (tracked in ROADMAP).
 
 ### Retiring a declaration
 

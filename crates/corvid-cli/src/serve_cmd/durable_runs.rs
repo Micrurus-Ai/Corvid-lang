@@ -207,7 +207,10 @@ pub(super) fn start(
         Some(id) => Some(id.to_string()),
         None => super::activity_log::begin(state, endpoint, enforced, &inputs, super::activity_log::requested_by(trace)),
     };
-    let job = match runs.queue.enqueue(endpoint.name.clone(), payload, 0, 0.0, None, None) {
+    // The agent's declared `@retry(max_attempts: N)`: N attempts, so N - 1
+    // retries; none declared, none made.
+    let retries = retry_policy(state, endpoint).map_or(0, |(attempts, _)| attempts.saturating_sub(1));
+    let job = match runs.queue.enqueue(endpoint.name.clone(), payload, retries, 0.0, None, None) {
         Ok(job) => job,
         Err(error) => return refusal(StatusCode::SERVICE_UNAVAILABLE, "durable_queue_unavailable", error.to_string()),
     };
@@ -397,7 +400,22 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
             }
             runs.changed(&run.run);
         }
-        super::actions::JobRun::Ended { response, ended } => {
+        super::actions::JobRun::Ended { failed_to_run: true, .. } if job.attempts < job.max_retries => {
+            // It did not finish, and the agent's `@retry` allows another
+            // attempt: the job waits its backoff, and its journal spares
+            // every call the failed attempt made.
+            let backoff = retry_policy(state, &endpoint).and_then(|(_, backoff)| backoff);
+            let delay = |attempts: u64| match backoff {
+                Some((true, base)) => base.saturating_mul(1u64.checked_shl(attempts.saturating_sub(1).min(32) as u32).unwrap_or(u64::MAX)),
+                Some((false, base)) => base.saturating_mul(attempts),
+                None => 0,
+            };
+            if let Err(error) = runs.queue.fail_leased_with(&job.id, &worker, "durable_run_failed", "the run did not finish; retrying as its @retry says", &delay) {
+                eprintln!("durable runs: cannot schedule a retry: {error}");
+            }
+            runs.changed(&run.run);
+        }
+        super::actions::JobRun::Ended { response, ended, .. } => {
             let status = response.status().as_u16();
             let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
             let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
@@ -422,4 +440,11 @@ fn refusal(status: StatusCode, error: &str, detail: String) -> Response {
     let mut response = (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response();
     super::action_runs::private(response.headers_mut());
     response
+}
+
+/// The agent's declared `@retry`: its attempts, and its backoff as
+/// (exponential, base milliseconds).
+fn retry_policy(state: &Arc<ServeState>, endpoint: &ActionEndpoint) -> Option<(u64, Option<(bool, u64)>)> {
+    let agent = state.ir.agents.iter().find(|agent| agent.name == endpoint.agent)?;
+    agent.retry_max_attempts.map(|attempts| (attempts, agent.retry_backoff_ms))
 }

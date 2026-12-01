@@ -190,6 +190,20 @@ impl DurableQueueRuntime {
         failure_fingerprint: impl Into<String>,
         base_delay_ms: u64,
     ) -> Result<QueueJob, RuntimeError> {
+        self.fail_leased_with(id, worker_id, failure_kind, failure_fingerprint, &|attempts| base_delay_ms.saturating_mul(attempts))
+    }
+
+    /// [`Self::fail_leased`], with the wait before the next attempt given by
+    /// `delay` from the number of attempts made, as an agent's declared
+    /// `@retry(backoff: ...)` says (durable action runs).
+    pub fn fail_leased_with(
+        &self,
+        id: &str,
+        worker_id: &str,
+        failure_kind: impl Into<String>,
+        failure_fingerprint: impl Into<String>,
+        delay: &dyn Fn(u64) -> u64,
+    ) -> Result<QueueJob, RuntimeError> {
         let mut job = self
             .get(id)?
             .ok_or_else(|| RuntimeError::Other(format!("std.queue job `{id}` not found")))?;
@@ -204,7 +218,7 @@ impl DurableQueueRuntime {
         job.failure_fingerprint = Some(failure_fingerprint.into());
         if job.attempts <= job.max_retries {
             job.status = QueueJobStatus::RetryWait;
-            job.next_run_ms = Some(now.saturating_add(base_delay_ms.saturating_mul(job.attempts)));
+            job.next_run_ms = Some(now.saturating_add(delay(job.attempts)));
         } else {
             job.status = QueueJobStatus::DeadLettered;
             job.next_run_ms = None;
