@@ -10,6 +10,7 @@ pub mod decl;
 pub mod effect;
 pub mod expr;
 pub mod model_price;
+pub mod prompt_template;
 pub mod media_formats;
 pub mod replay_expr;
 pub mod span;
