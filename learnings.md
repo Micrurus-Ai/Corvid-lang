@@ -1,5 +1,7 @@
 # Corvid — learnings
 
+A compiled native program now holds its `@budget` exactly, as the interpreter does: both stop at the same amount, to the cent.
+
 Money in a run is exact. A model call's cost, the usage totals, `observe` and `@budget` are exact decimal amounts, not floating point. Three $0.10 calls fit a $0.30 budget, and long runs no longer drift by fractions of a cent. A budget is charged the cache-read price for a cached call, as the usage ledger already records it.
 
 Rerank search results with a local cross-encoder: `import model "models/<cross-encoder folder>" as ranker effects: ...`, then `ranker.rerank(question, found, fn (c) -> c.text)`. A grounded search reranked stays grounded, so it can still be cited.

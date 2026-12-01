@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Exact money, EM-2: a compiled program's budget is exact too
+
+EM-1 made the interpreter's money exact, but a compiled native program still added floating-point dollars in its observation scopes. A $0.30 `@budget` there stopped the third of three $0.10 calls, so the two ways of running a program disagreed on the same source.
+
+**Now:**
+- **Exact spend:** the scopes keep their spend and budgets as `Decimal` and take each call's exact cost from the runtime. Both engines stop at the same amount.
+- **Overflow:** a spend past what `Decimal` holds passes every budget and stops the program, rather than wrap.
+- **The C interface:** it keeps its numbers. A budget a host or compiled code passes in is read exactly, and the spend it reads back comes from the exact amount. A spend past an exact amount reads as infinite, never small.
+
+**Proof:**
+- three $0.10 calls fit a $0.30 budget in a native observation;
+- a spend past `Decimal`'s range passes its budget and reads as infinite;
+- the parallel-arm tests charge exact spends;
+- the runtime's unit tests pass, as do the native budget parity tests and the native prompt and tool tests.
+
+**Still to do:** EM-3, the compile-time cost check.
+
 ### Exact money, EM-1: a run's costs and budgets are exact
 
 Before this, a model call's cost, the usage ledger and the run-time budget check all added floating-point dollars. Three calls of $0.10 came to 0.30000000000000004, so a run with a $0.30 budget stopped at its third call although it was within budget. A hundred thousand calls of $0.00045 did not total $45. The fan-out's up-front budget check needed a `1e-12` tolerance to work around the same error.

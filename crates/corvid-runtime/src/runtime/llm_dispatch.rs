@@ -1138,7 +1138,7 @@ impl Runtime {
                 "local": usage_record.local,
             }),
         );
-        crate::observation_handles::record_llm_usage(usage, cost_usd.to_float());
+        crate::observation_handles::record_llm_usage(usage, cost_usd);
         cost_usd
     }
 

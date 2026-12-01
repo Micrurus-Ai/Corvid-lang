@@ -68,7 +68,7 @@ pub fn run_group<R: 'static>(
     let at_once = if replay { 1 } else { limit.unwrap_or(arms.len()) };
     let ended = run_arms(handle, arms, at_once, |index, ended| {
         let outcome = outcome_of(ended);
-        group.branch_finished(&arm_runtimes[index], index, outcome, ended.spend.cost_usd);
+        group.branch_finished(&arm_runtimes[index], index, outcome, ended.spend.cost_usd());
         if replay {
             // Every arm replays to its recorded terminal.
             return true;
@@ -87,7 +87,7 @@ pub fn run_group<R: 'static>(
             Some(ended) => {
                 charge_spend(ended.spend);
                 outcomes.push(outcome_of(ended));
-                costs.push((outcome_of(ended), ended.spend.cost_usd));
+                costs.push((outcome_of(ended), ended.spend.cost_usd()));
             }
             // An arm a failure kept from starting is cancelled and cost
             // nothing.
@@ -361,7 +361,7 @@ mod tests {
             let handle = handle.clone();
             Box::new(move || {
                 wait(&handle, async move { tokio::time::sleep(Duration::from_millis(ms)).await });
-                record_llm_usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 }, cost);
+                record_llm_usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 }, corvid_decimal::Decimal::from_float(cost).unwrap());
                 super::super::state::current_arm_runtime()
                     .expect("an arm runs with its own runtime")
                     .emit_host_event("step", serde_json::json!({ "arm": arm }));
@@ -415,7 +415,7 @@ mod tests {
                     // As `llm_dispatch` does, inside the call's future.
                     record_llm_usage(
                         TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 },
-                        cost,
+                        corvid_decimal::Decimal::from_float(cost).unwrap(),
                     );
                 });
                 0i64
@@ -432,7 +432,7 @@ mod tests {
             |_| ArmOutcome::Completed,
         );
         let charged = cost_usd_for_handle(outer.finish()).expect("the outer observation");
-        let spends: Vec<f64> = run.arms.iter().map(|arm| arm.as_ref().unwrap().spend.cost_usd).collect();
+        let spends: Vec<f64> = run.arms.iter().map(|arm| arm.as_ref().unwrap().spend.cost_usd()).collect();
         assert_eq!(spends, [0.25, 0.5], "each arm's spend is its own");
         assert_eq!(charged, 0.75, "the code around the group is charged the sum, once");
     }

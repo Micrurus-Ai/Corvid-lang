@@ -116,7 +116,11 @@ Planned 2026-11-30, from the backend roadmap's "Money is `f64` in the run-time c
   - **The interpreter:** budgets, spend, enclosing budgets and each prompt's cost are exact. `charge_cost` compares with no tolerance, and so does the fan-out's up-front check, which had used one of `1e-12`. A spend past an exact amount is an error.
   - **Outside:** reports, JSON, lineage and `BudgetExceeded` keep their numbers, now read from the exact amount.
   - **Original plan:** the runtime and the interpreter: `CallPrices` and declared prices as `Decimal` per million, `model_call_cost` exact, the ledger's totals exact, and the interpreter's budgets (`charge_cost`, enclosing budgets) compared exactly.
-- [ ] EM-2. Native code: the observation scopes' spend and bounds (`observation_handles`) as `Decimal`, so a compiled binary's budget stop is exact too.
+- [x] EM-2. Built 2026-11-30.
+  - **Exact spend:** the native observation scopes keep each spend and budget as `Decimal`. `record_llm_usage` takes the exact cost that `model_call_cost` gives, and an arm's `Spend` is exact.
+  - **Overflow stops the run:** a spend past what `Decimal` holds passes every budget, so the program stops rather than wrap. The C interface reads that spend as infinite.
+  - **The C edge:** a budget handed in as a number, from compiled code or a C host, is read exactly. One that is not a finite number holds to nothing. `corvid_observation_cost_usd` and the trace still report a number, now derived from the exact amount.
+  - **Original plan:** native code: the observation scopes' spend and bounds (`observation_handles`) as `Decimal`, so a compiled binary's budget stop is exact too.
 - [ ] EM-3. The compile-time check: the AST's `Cost` and the cost analysis as `Decimal`, so `@budget` adds worst cases exactly.
 
 **Alternatives.** Integer micro-dollars are exact but fix a precision: a price of $0.075 per million is 0.000000075 a token, below a micro-dollar, and an integer of nano-dollars overflows in long runs. Arbitrary-precision rationals are exact but slow, and print awkwardly. `Decimal` is exact to 28 places, with a 38-digit coefficient, is checked, and is already the language's.
