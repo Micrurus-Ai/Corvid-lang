@@ -56,7 +56,7 @@ fn models() -> String {
         &resolved,
         &checked,
         &registry,
-        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
+        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now", pricing: None, cost_imports: None },
     );
     emit_sdk(&contract, SdkLanguage::Python).unwrap().remove(0).contents
 }
@@ -147,7 +147,7 @@ fn tensor_models() -> String {
         &resolved,
         &checked,
         &registry,
-        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
+        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now", pricing: None, cost_imports: None },
     );
     // A model's outputs record, as the contract declares one.
     contract.types.push(corvid_abi::app_contract::ContractType {
@@ -272,7 +272,7 @@ fn python_models_round_trip_ranked_results() {
         &resolved,
         &checked,
         &registry,
-        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
+        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now", pricing: None, cost_imports: None },
     );
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("models.py"), emit_sdk(&contract, SdkLanguage::Python).unwrap().remove(0).contents)

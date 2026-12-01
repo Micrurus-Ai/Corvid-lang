@@ -400,7 +400,17 @@ pub fn cost_bound(estimate: &super::CostEstimate, pricing: &dyn Pricing) -> Cost
 fn bound_of(node: &super::CostTreeNode, pricing: &dyn Pricing, file: Option<&str>) -> CostBound {
     let file = node.file.as_deref().or(file);
     let children = || node.children.iter().map(|child| bound_of(child, pricing, file));
-    let own = node.model_calls.as_ref().map_or_else(CostBound::zero, |calls| prompt_bound(&node.name, calls, pricing, file));
+    let own = match (&node.model_calls, &node.kind) {
+        (Some(calls), _) => prompt_bound(&node.name, calls, pricing, file),
+        // A tool or connector step costs what its effects declare (`cost:
+        // $1.00` for a card charge or a paid API): real money the action can
+        // spend, as `@budget` counts it. A prompt's own declared cost is an
+        // estimate its model's prices replace, so it is not added.
+        (None, super::CostNodeKind::Tool) if node.children.is_empty() => {
+            CostBound::Known(node.costs.get("cost").copied().unwrap_or(Decimal::ZERO).max(Decimal::ZERO))
+        }
+        (None, _) => CostBound::zero(),
+    };
     match &node.kind {
         super::CostNodeKind::Branch => own.and(children().reduce(CostBound::or).unwrap_or_else(CostBound::zero)),
         super::CostNodeKind::Loop { iterations: Some(n) } => own.and(children().fold(CostBound::zero(), CostBound::and).times(*n)),

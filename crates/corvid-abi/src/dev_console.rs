@@ -198,6 +198,8 @@ mod tests {
                 source_path: "app.cor",
                 compiler_version: "test",
                 generated_at: "now",
+                pricing: None,
+                cost_imports: None,
             },
         );
         let ai = emit_corvid_ai(&contract);

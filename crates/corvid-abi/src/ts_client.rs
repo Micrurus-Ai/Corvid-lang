@@ -653,6 +653,8 @@ mod tests {
                 source_path: "app.cor",
                 compiler_version: "test",
                 generated_at: "now",
+                pricing: None,
+                cost_imports: None,
             },
         )
     }
@@ -844,6 +846,8 @@ mod protocol_ts_tests {
                 source_path: "app.cor",
                 compiler_version: "test",
                 generated_at: "now",
+                pricing: None,
+                cost_imports: None,
             },
         )
     }

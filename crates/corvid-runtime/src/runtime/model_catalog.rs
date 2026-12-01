@@ -77,10 +77,22 @@ impl Runtime {
         if model.is_empty() {
             return None;
         }
-        if let Some(configured) = self.model_catalog.get(model).filter(|entry| entry.priced) {
-            return configured.prices();
+        if self.model_price_is_configured(model) {
+            return self.model_catalog.get(model).and_then(|configured| configured.prices());
         }
         self.declared_prices.read().unwrap().get(model).and_then(|price| price.prices())
+    }
+
+    /// Whether [`Self::model_prices`] takes `model`'s price from the
+    /// deployment's `corvid.toml`, over the program's declaration: what a
+    /// served contract reports as `configured` (model prices MP-4b).
+    pub fn model_price_is_configured(&self, model: &str) -> bool {
+        self.model_catalog.get(model).is_some_and(|entry| entry.priced)
+    }
+
+    /// The provider that serves `model` here, by its provider-table name.
+    pub fn model_provider_name(&self, model: &str) -> Option<&'static str> {
+        self.llms.serving_provider(model).map(|provider| provider.name)
     }
 
     pub fn provider_health(&self) -> Vec<ProviderHealth> {
