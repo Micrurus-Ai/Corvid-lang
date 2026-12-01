@@ -80,8 +80,10 @@ impl Place<'_> {
     }
 }
 
+/// The line `span` starts on, by the one offset-to-line reading
+/// (`corvid_ast::line_column`), which never slices inside a character.
 fn line_of(source: &str, span: corvid_ast::Span) -> usize {
-    source[..span.start.min(source.len())].matches('\n').count() + 1
+    corvid_ast::line_column(source, span.start).0
 }
 
 /// An entry point's heading: `agent refund_bot` or `action move_card`.
