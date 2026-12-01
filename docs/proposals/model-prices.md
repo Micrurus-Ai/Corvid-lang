@@ -88,7 +88,7 @@ agent triage(ticket: Ticket) -> Verdict:
   - **Totals say what they do not know.** `LlmUsageTotals` and the `corvid observe` summary gain `unpriced_calls`. A total reads "$0.42, plus 3 calls of unknown cost", never "$0.42" alone, and a lineage group sums its known spend and counts its unpriced calls.
   - **Old traces still read.** `priced` and `prices` are read with defaults: a trace recorded before MP-3 has neither, and reads as priced at its recorded `cost_usd`, as it was.
   - **Not here:** exact decimal money (filed on the backend roadmap), and the contract's estimate (MP-4).
-- [ ] MP-4. The contract and the frontend's cost estimate, with frontend development.
+- [x] MP-4. The contract and the frontend's cost estimate, with frontend development. Built 2026-12-01 as MP-4a to MP-4c, below.
   Frontend development answered review item 18 on 2026-11-30, so MP-4 is built to it:
   - each model's prices are two exact decimal strings, in dollars per million tokens;
   - a served contract carries the deployment's effective rates, the `corvid.toml` override included, so the page and the runtime price a call the same way;
@@ -133,6 +133,7 @@ agent triage(ticket: Ticket) -> Verdict:
     - **Reasons** carry the declaration's qualified ID as `subject`, are kept in source order, and are deduplicated.
   - **MP-4a built 2026-12-01**, as detailed above, with two more unknown kinds: `reply_fed_back` (repair and the judged guard send the model's reply back, and a reply has no byte bound) and `model_chosen_at_run_time` (capability routing, and the default model when the pricer does not know it). The reply schema's tokens are counted by the pricer, where the IR builds the schema.
   - **MP-4b built 2026-12-01.** `capabilities.cost`, `capabilities.budget_usd` and the contract's `models`, priced by `corvid serve` with the runtime's effective prices and default model. The bound also counts each tool and connector step's declared `cost:`, which is money the action spends as `@budget` counts it, and takes the dearest of the input and cache prices for input tokens.
+  - **MP-4c built 2026-12-01.** After lowering, a budgeted agent whose priced bound (`ContractPricing`, declared prices, schemas measured from the IR) is known and over its `@budget` does not compile, with the effect-cost check's code and guarantee. An unknown bound is left to the run. The source-only compile path now runs the post-lowering checks too.
   - **Slices.** MP-4a: the bound in the cost analysis, with the prompt input bound and the unknown reasons, and tests. MP-4b: the contract fields and `corvid serve`'s effective prices, with the frontend told. MP-4c: `@budget` uses the priced bound, so a budgeted agent's worst case includes its model calls.
   - **Found while designing:** when a provider reports no usage, the interpreter charges a characters-over-four estimate (`effect_compose::estimate_tokens`), which can charge a budget less than the call cost. Filed on the backend roadmap.
 

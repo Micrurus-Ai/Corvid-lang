@@ -29,6 +29,7 @@ mod contract_types;
 mod compile;
 mod ir;
 mod local_prompts;
+mod priced_budgets;
 mod model_imports;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config};
@@ -52,6 +53,9 @@ pub(crate) struct DriverTypecheck {
     pub(crate) models: ModelTable,
     /// The model files each imported module imports, by the module's path.
     pub(crate) module_models: HashMap<PathBuf, ModelTable>,
+    /// The project's `corvid.toml`, for the checks that run after lowering
+    /// with the same effects and imports the checker used.
+    pub(crate) config: Option<CorvidConfig>,
 }
 
 pub(crate) struct DriverTypecheckOutcome {
@@ -107,6 +111,7 @@ pub(crate) fn typecheck_with_sources(
                 schema_imports,
                 models,
                 module_models,
+                config: config.cloned(),
             },
             diagnostics,
         }
@@ -120,6 +125,7 @@ pub(crate) fn typecheck_with_sources(
                 module_checked: HashMap::new(),
                 models,
                 module_models: HashMap::new(),
+                config: config.cloned(),
             },
             diagnostics: model_diagnostics,
         }
@@ -168,6 +174,7 @@ pub(crate) fn lower_driver_file(
             );
         }
     }
+    diagnostics.extend(priced_budgets::priced_budget_diagnostics(file, resolved, typechecked, &ir));
     if diagnostics.is_empty() {
         Ok(ir)
     } else {
