@@ -1,0 +1,1 @@
+The compiler now knows the most each action's model calls can cost: give each prompt `with max_tokens N`, each argument it places a maximum length (`where len_between(1, N)`), and each model its prices. Where one of those is missing, it can say which, so the contract (coming next) shows "Up to $X" or why the cost is unknown.

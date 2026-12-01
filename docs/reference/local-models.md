@@ -217,7 +217,16 @@ agent read_aloud(text: String) -> Bytes:
 - **Same as every model call.** The trace has a `model_call` named `narrator.speak` with the text and the model's identity (its provider, id, voice and format hashed, since each changes what is heard), then the audio with its media type and SHA-256. A replay gives back the recorded audio without calling the provider. `@budget` charges each call the model's effects. A model has only the methods it declares.
 - **A transcript's words may be spoken.** `narrator.speak(segment.text)` needs no `trusted(...)`, because reading words aloud is not acting on them.
 
-Narrowed for now: OpenAI is the one provider; native builds refuse `speak` by name; and a route returns the audio as `Bytes`, which a page receives as base64 text, not yet as an audio file it can play directly.
+**Serving it to a page.** A route that answers `-> audio <format>` sends the raw bytes with the format's media type, so an `<audio>` element can play a GET route directly, or a page can keep the `Blob` a POST returns:
+
+```corvid
+route post "/notes/read" body Note -> audio mp3 requires authenticated:
+    return narrator.speak(body.text)
+```
+
+The route's format must be the model's: `speaks: wav` behind `-> audio mp3` is a compile error (`E0259`), and bytes of any other format are refused when the route answers, never sent. The application contract names the exact media type (`audio/mpeg`).
+
+Narrowed for now: OpenAI is the one provider, and native builds refuse `speak` by name.
 
 ### Drawing with a hosted model
 
@@ -242,7 +251,35 @@ agent picture(idea: String) -> Bytes:
 - **A prompt instructs a model**, so text someone else wrote, such as a transcript's words, reaches `draw` only through `trusted(...)`, as it reaches any prompt.
 - **Same as every model call.** Traced as `painter.draw` with the prompt and the model's identity (its provider, id, size and format hashed), then the image with its media type and SHA-256; a replay gives back the recorded image without calling the provider; `@budget` charges each call the model's effects.
 
-Narrowed for now: OpenAI is the one provider, one image per call, native builds refuse `draw` by name, and a page receives the image as base64 text inside JSON.
+A route serves the image to a page as `-> image <format>`, raw with its media type, held to the model's `draws:` format as speech is.
+
+Narrowed for now: OpenAI is the one provider, one image per call, and native builds refuse `draw` by name.
+
+## Embedding with a local model
+
+```corvid
+import model "models/all-MiniLM-L6-v2" hash:sha256:"…" as minilm effects: local_inference
+
+table Passage:
+    key id: String
+    text: String
+    meaning: Embedding<minilm>
+
+agent remember(id: String, text: String) -> Result<Passage, Conflict<Passage>>:
+    return Passage.insert(Passage(id, text, minilm.embed(text)))
+```
+
+A sentence-transformers model makes embeddings in-process: no key, no bill, and no text leaving the machine. With a local reranker, a program embeds, searches and reranks with no provider at all.
+
+- **The import is a sentence-transformers folder**, as published: `modules.json` (naming a pooling module), `config.json`, `tokenizer.json`, `1_Pooling/config.json` and the ONNX model (`model.onnx` or `onnx/model.onnx`), with `sentence_bert_config.json` when the export has it. The hash pin covers those files.
+- **`Embedding<minilm>` is as long as the folder says** (`word_embedding_dimension`); the source does not repeat it, and every vector is checked against it.
+- **Pooling is the folder's,** as the model was trained: the mean of the token vectors under the attention mask, or the first token's, normalized when `modules.json` lists `Normalize`. Any other pooling is refused when the program is checked.
+- **A text longer than the model reads is refused,** naming both lengths and pointing to `text.chunks(size)`; it is never cut, because half a text's embedding means something else.
+- **Its identity is the folder's files:** the same files give the same identity on every machine, so vectors stored by one are searchable on another, and a changed folder's vectors are refused as another model's.
+- **Everything after `embed` is an embedding's:** table columns, `nearest`, `searched approximately` on PostgreSQL, trace and replay (a replay serves the recorded vector without running the model), and `@budget` charging the import's effects.
+- **One name across the program.** Two modules may not import embedding models under the same name, since vectors are known by it (`E0339`).
+
+Narrowed for now: CPU only, through tract; native builds refuse `embed` on an import by name.
 
 ## Reranking search results
 

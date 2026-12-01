@@ -142,7 +142,7 @@ fn compare_contracts(entry: &Path, entry_source: &str, base: &dyn Fn(&Path) -> O
         return ContractComparison::No { reason: format!("`{}` is not in the base", entry.display()) };
     };
     let open_base = |file: &Path| base(file).map(String::into_bytes);
-    let before = crate::pipeline::compile_to_application_contract_with_sources(&base_source, &path, "", config.as_ref(), &open_base);
+    let before = crate::pipeline::compile_to_application_contract_with_sources(&base_source, &path, "", config.as_ref(), &open_base, &|_| {});
     let now = crate::compile_to_application_contract_with_config(entry_source, &path, "", config.as_ref());
     match (before, now) {
         (Ok(before), Ok(now)) => ContractComparison::Yes { changes: corvid_abi::action_changes::action_changes(&before, &now) },

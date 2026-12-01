@@ -51,7 +51,7 @@ impl<'ir> Interpreter<'ir> {
                     tokens: super::super::effect_compose::estimate_tokens(
                         &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
-                    cost: prompt.effect_cost,
+                    cost: super::super::exact_amount(prompt.effect_cost, span)?,
                     value,
                     cost_charged: false,
                 });
@@ -169,7 +169,9 @@ impl<'ir> Interpreter<'ir> {
         } else {
             majority_vote(&results)
         };
-        let mut total_cost: f64 = member_results.iter().map(|(_, result)| result.cost).sum();
+        let mut total_cost = member_results
+            .iter()
+            .try_fold(super::super::Decimal::ZERO, |total, (_, result)| super::super::add_spend(total, result.cost, span))?;
         let mut total_tokens: u64 = member_results.iter().map(|(_, result)| result.tokens).sum();
         let min_confidence = member_results
             .iter()
@@ -219,7 +221,7 @@ impl<'ir> Interpreter<'ir> {
                     response.calibration.map(|c| c.actual_correct),
                     span,
                 )?;
-                total_cost += result.cost;
+                total_cost = super::super::add_spend(total_cost, result.cost, span)?;
                 total_tokens += result.tokens;
                 escalated_to = Some(selected_model);
                 (result.value, result.confidence)

@@ -110,6 +110,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them (model prices MP-2). |
 | `E0257` | `TypeErrorKind::ApproximateSearchUnavailable` | `searched approximately` where no approximate index can serve it: not an embedding column, or not on PostgreSQL (embeddings E3b-3). |
 | `E0258` | `TypeErrorKind::GroundedTableNotSearchable` | `table T grounded:` with no embedding column: only a `nearest` search grounds its results, so the word would change nothing (embeddings E4c-1). |
+| `E0259` | `TypeErrorKind::MediaRouteFormatMismatch` | A route answering `-> audio mp3` returns a `speak` or `draw` call of a model whose declared format differs (routes with media MR-1). |
 
 ## E03xx: Names and imports
 
@@ -142,6 +143,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0338` | `ModuleLoadError::Cycle` | Modules import each other in a cycle. |
 | `E0339` | `model import` | An imported model file could not be opened: it is missing, not a model Corvid reads, invalid, or its backend was not built into this corvid. |
 | `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
+| `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. |
 
 ## E04xx: JSON and records
 
@@ -282,6 +284,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `W0201` | `TypeWarningKind::UnsafePythonImport` | `effects: unsafe` on a Python import is explicit but should be reviewed. |
 | `W0202` | `TypeWarningKind::InferenceNeedsAnnotation` | An unannotated binding whose initializer cannot determine its full type (slice 45q): `x = []` (element type Unknown) or `x = None` (payload type Unknown). Downstream checking weakens to Unknown-accepts-everything; an annotation restores full checking. |
+| `W0210` | `TypeWarningKind::RetiredCall` | A call to a declaration marked `@retired("…")` (retired declarations RD-1). It still works; the warning names the reason, so the program learns where to change and to what. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
 
 ## W03xx: Warnings: names

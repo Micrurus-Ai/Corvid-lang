@@ -315,6 +315,23 @@ impl<'a> Parser<'a> {
         let (format, response_start) = self.expect_ident()?;
         let (kind, response_ty) = match format.as_str() {
             "json" => (RouteResponseKind::Json, self.parse_type_ref()?),
+            // `-> audio mp3` or `-> image png`: raw bytes with the format's
+            // media type (routes with media MR-1).
+            "audio" | "image" => {
+                let kind = if format == "audio" { corvid_ast::MediaKind::Audio } else { corvid_ast::MediaKind::Image };
+                let (name, name_span) = self.expect_ident()?;
+                let Some(media) = corvid_ast::MediaName::named(kind, &name) else {
+                    let formats: Vec<&str> = kind.formats().iter().map(|f| f.name).collect();
+                    return Err(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: format!("`{name}`"),
+                            expected: format!("an {} format after `{}`: {}", kind.word(), kind.word(), formats.join(", ")),
+                        },
+                        span: name_span,
+                    });
+                };
+                (RouteResponseKind::Media(media), TypeRef::Named { name: Ident::new("Bytes", response_start), span: response_start })
+            }
             "html" => (
                 RouteResponseKind::Html,
                 TypeRef::Named {
@@ -326,7 +343,7 @@ impl<'a> Parser<'a> {
                 return Err(ParseError {
                     kind: ParseErrorKind::UnexpectedToken {
                         got: format,
-                        expected: "`json Type` or `html` after `->`".into(),
+                        expected: "`json Type`, `html`, `audio <format>` or `image <format>` after `->`".into(),
                     },
                     span: response_start,
                 });

@@ -211,7 +211,12 @@ through registered-tool dispatch (executing stdlib, Rust FFI cdylib,
 or Python host tools) — there is no tool body form.
 
 ```ebnf
-tool_decl         ::= 'tool' IDENT params '->' type_ref ownership? 'dangerous'? uses_clause? NEWLINE
+# Retired declarations RD-1: `@retired("why, and what to use instead")`
+# keeps a declaration working and makes each call a warning (W0210). A
+# tool or a prompt takes it alone; an agent or an action takes it among
+# its annotations. `retired` stays an ordinary name elsewhere.
+retired_annotation ::= '@' 'retired' '(' STRING ')' NEWLINE
+tool_decl         ::= retired_annotation? 'tool' IDENT params '->' type_ref ownership? 'dangerous'? uses_clause? NEWLINE
 
 params            ::= '(' (param (',' param)*)? ')'
 
@@ -240,7 +245,7 @@ field may be `null` or absent, and undeclared fields are ignored. A
 "value": …}` or `{"tag": "streaming"}`, with the value in the public form.
 
 ```ebnf
-prompt_decl       ::= 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT
+prompt_decl       ::= retired_annotation? 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT
 
 # A prompt body is EITHER one or more role blocks (46b) OR a single
 # template line — mixing them is a parse error (give the final
@@ -380,7 +385,12 @@ route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?
                       'route' http_method route_path
                       (route_query route_payload? | route_payload route_query?)? route_verified?
-                      '->' ('json' type_ref | 'html') uses_clause? route_policy? ':' INDENT block DEDENT
+                      '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT block DEDENT
+
+# Routes with media MR-1: the body returns `Bytes`, answered raw with the
+# format's media type. The formats are those a model may declare.
+# `audio` and `image` are contextual: ordinary names elsewhere.
+media_response    ::= 'audio' ('mp3' | 'wav' | 'flac') | 'image' ('png' | 'jpeg' | 'webp')
 
 # B14: a `live` names one table query; a subscriber receives the rows it
 # matches, then each committed change. `live` is contextual: an ordinary

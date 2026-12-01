@@ -88,6 +88,42 @@ enqueue surface (`corvid jobs enqueue`) reads its values from flags
 today — annotation-derived defaults at enqueue time are the queue's
 follow-up (tracked in ROADMAP).
 
+### Retiring a declaration
+
+When a tool, prompt, agent or action is replaced but must keep working
+while its callers move, mark it `@retired` with why and what to use
+instead:
+
+```corvid
+tool fetch_card(id: Int) -> String
+
+@retired("call `fetch_card` instead, which reads the card by its id")
+tool fetch(id: Int) -> String
+
+agent show(id: Int) -> String:
+    return fetch(id)
+```
+
+Checking this program warns at `fetch(id)`: `fetch` is retired, with the
+reason.
+
+- Each call is a warning, `W0210`, at the call, naming the declaration
+  and the reason. It never stops a build: a retired declaration still
+  works until someone removes it.
+- The reason is required. A retirement without one leaves the reader
+  stuck.
+- A tool or a prompt takes `@retired` alone; an agent or an action takes
+  it among its other annotations.
+- A retired declaration calling another retired one is not warned, so a
+  library can retire a whole family at once.
+- Calls through an import are warned the same way, so a package can tell
+  every program that uses it what changed.
+- A retired action's reason reaches every tier from that one line: the
+  application contract carries it as the action's `retired` string, the
+  generated TypeScript client marks the action's method `@deprecated`, so
+  an editor strikes through each call, and an assistant offered the action
+  reads the reason in its description.
+
 ## Parallel arms
 
 `parallel:` runs two or more calls CONCURRENTLY and joins when all
@@ -161,6 +197,15 @@ Agents tagged `@replayable` and run via the durable job runner survive
 process restart. Their step checkpoints, tool-call results, and
 approval-wait state persist. See **[Jobs](/docs/jobs)** for the
 runner story.
+
+Every model and tool call in a durable job is journaled. When a job runs
+again, as a job resumed after a failure or an approval does, from the
+start, each call it already made is answered from its journal: no paid
+model call and no tool with a side effect is repeated. A call is matched
+by what it is and how many identical calls came before it, so the same
+tool called twice with the same arguments gets its own two results back.
+A secret read or a random token is never journaled, and a streamed
+prompt is not journaled yet.
 
 ## Examples in the wild
 

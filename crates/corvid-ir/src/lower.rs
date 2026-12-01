@@ -72,6 +72,15 @@ pub fn lower_with_modules(
         // A module's model imports travel with its agents, each marked with
         // the module that declares it, so its calls find their own file.
         ir.imports.extend(module_ir.imports.into_iter().filter(|import| import.source == IrImportSource::Model));
+        // So do its declared models, so the runtime knows each one its
+        // agents call. A model is one name across the program: the driver
+        // refuses two different declarations under one name (E0339), so a
+        // name already here is the same declaration, kept once.
+        for model in module_ir.models {
+            if !ir.models.iter().any(|known| known.name == model.name) {
+                ir.models.push(model);
+            }
+        }
     }
 
     ir
@@ -389,6 +398,7 @@ impl<'a> Lowerer<'a> {
                 let name = format!("python:{}.{}", import.module, function.name.name);
                 let declaration = ToolDecl {
                     name: Ident::new(name.clone(), function.name.span),
+                    retired: None,
                     params: function.params.clone(),
                     return_ty: function.return_ty.clone(),
                     return_ownership: None,
@@ -464,7 +474,9 @@ impl<'a> Lowerer<'a> {
                     };
                     let cost = |key: &str| {
                         m.fields.iter().find_map(|f| match &f.value {
-                            corvid_ast::DimensionValue::Cost(amount) if f.name.name == key => Some(*amount),
+                            // The IR carries the amount as a number; the runtime reads it back
+                            // exactly, since it is the shortest float of an exact amount.
+                            corvid_ast::DimensionValue::Cost(amount) if f.name.name == key => Some(amount.to_float()),
                             _ => None,
                         })
                     };
@@ -2160,6 +2172,16 @@ impl<'a> Lowerer<'a> {
         if entry.kind != DeclKind::Import || !self.is_model_import(entry.span) {
             return None;
         }
+        // `minilm.embed(text)` on an imported embedding model (embeddings
+        // E5): the same call a declared model's `embed` is, named by the
+        // import, one name across the program.
+        if field.name == "embed" {
+            return Some(IrExprKind::Call {
+                kind: IrCallKind::Embed { model: name.name.clone() },
+                callee_name: format!("{}.embed", name.name),
+                args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+            });
+        }
         // The checker allowed `rerank` only on a reranker (AI breadth B4).
         if field.name == "rerank" {
             return Some(IrExprKind::Call {
@@ -3005,7 +3027,7 @@ fn lower_connector_auth(auth: &ConnectorAuth) -> IrConnectorAuth {
 
 fn numeric_profile_dimension(profile: &corvid_types::effects::ComposedProfile, dim: &str) -> f64 {
     match profile.dimensions.get(dim) {
-        Some(corvid_ast::DimensionValue::Cost(value)) => *value,
+        Some(corvid_ast::DimensionValue::Cost(value)) => value.to_float(),
         Some(corvid_ast::DimensionValue::Number(value)) => *value,
         _ => 0.0,
     }
@@ -3035,7 +3057,8 @@ fn agent_cost_budget(agent: &AgentDecl) -> Option<f64> {
         .iter()
         .filter(|constraint| canonical_dimension_name(&constraint.dimension.name) == "cost")
         .filter_map(numeric_constraint_value)
-        .reduce(f64::min)
+        .min()
+        .map(|budget| budget.to_float())
 }
 
 fn is_wrapping_int_binop(op: BinaryOp, ty: Option<&Type>) -> bool {

@@ -6,6 +6,15 @@ path-confined indexes, effect-tagged calls, honest `Result`
 returns, provenance on every retrieved chunk, and trace/replay
 substitution like every other executing tool.
 
+> **Retired.** `rag_ingest`, `rag_search` and `rag_search_keywords` are
+> `@retired`: each call is a warning (`W0210`) naming its replacement. Use
+> a typed table instead, `table Chunk grounded:` with an
+> `Embedding<model>` column, filled with `text.chunks(size)` and searched
+> with `nearest` (see [search by meaning](../tables.md#search-by-meaning)).
+> The model is then in the type, each result keeps its sources, and the
+> `[rag]` setting is not needed. They will be removed one release after
+> this one.
+
 ## Tools
 
 ```corvid-fragment

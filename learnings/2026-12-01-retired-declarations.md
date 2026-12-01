@@ -1,0 +1,1 @@
+Mark a tool, prompt, agent or action you are replacing with `@retired("use X instead")`. It keeps working, and every call shows warning `W0210` with your reason. `std/rag`'s index tools are retired this way; use a typed table with `nearest` instead.

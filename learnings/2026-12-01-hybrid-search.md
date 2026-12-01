@@ -1,0 +1,1 @@
+Search by keywords and meaning at once: `Passage.where(fn (p) -> p.text.contains(word)).nearest(fn (p) -> p.meaning, model.embed(question))`, then `ranker.rerank(question, found, fn (p) -> p.text)` to reorder the best by how well each answers.

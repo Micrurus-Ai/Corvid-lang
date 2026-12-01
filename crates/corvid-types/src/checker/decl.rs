@@ -172,6 +172,9 @@ impl<'a> Checker<'a> {
         let mut seen = HashSet::new();
         let mut live_names = HashSet::new();
         for route in &server.routes {
+            if let corvid_ast::RouteResponseKind::Media(media) = route.response.kind {
+                self.check_media_route(route, media);
+            }
             if route.is_live() {
                 self.check_http_route(server, route);
                 self.check_live(route, &mut live_names);

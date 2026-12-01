@@ -96,7 +96,18 @@ impl Runtime {
                 args: args.clone(),
             });
         }
-        let dispatch_result: Result<serde_json::Value, RuntimeError> = if is_stdlib_secret_tool(name)
+        // In a durable job, a result an earlier attempt recorded is served
+        // instead of running the tool again (batch requests BR-1). Values
+        // that are never recorded anywhere, a secret read or a random
+        // token, are never journaled either.
+        let journaled = if is_stdlib_secret_tool(name) || super::crypto_tools::is_random_token_tool(name) {
+            super::job_journal::Journaled::Off
+        } else {
+            self.journal_lookup("tool", serde_json::json!({ "tool": name, "args": args }))?
+        };
+        let dispatch_result: Result<serde_json::Value, RuntimeError> = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+            Ok(recorded.clone())
+        } else if is_stdlib_secret_tool(name)
         {
             // Secrets RE-READ on replay instead of substituting: the
             // trace deliberately never stores the value (the recorded
@@ -177,6 +188,9 @@ impl Runtime {
         } else {
             self.tools.call(name, implementation_args.to_vec()).await
         };
+        if let (super::job_journal::Journaled::Record(label), Ok(value)) = (&journaled, &dispatch_result) {
+            self.journal_record(label, value)?;
+        }
         // Record a FAILING tool's error as a substitutable ToolResult
         // (slice 52d-3) so replay reproduces it — e.g. a failing
         // `parallel` arm that triggers reversibility-guarded
@@ -1087,8 +1101,15 @@ impl Runtime {
         actual_model: &str,
         adapter: Option<String>,
         usage: crate::llm::TokenUsage,
-    ) -> f64 {
-        let cost_usd = self.model_call_cost(actual_model, usage);
+    ) -> corvid_decimal::Decimal {
+        let cost = self.model_call_cost(actual_model, usage);
+        let cost_usd = cost.as_ref().map_or(corvid_decimal::Decimal::ZERO, |cost| *cost);
+        // A call's cost is known when its model is priced or its provider
+        // bills nothing; otherwise it is unknown, never $0 (model prices
+        // MP-3), and the event names the rates a known cost came from. A
+        // cost past an exact amount is unknown too (exact money EM-1).
+        let prices = self.model_prices(actual_model);
+        let cost_known = cost.is_ok() && (prices.is_some() || !self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed));
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());
@@ -1106,6 +1127,7 @@ impl Runtime {
             cache_read_tokens: usage.cache_read_tokens as u64,
             cache_write_tokens: usage.cache_write_tokens as u64,
             cost_usd,
+            cost_known,
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
         self.usage_ledger.record(usage_record.clone());
@@ -1122,7 +1144,9 @@ impl Runtime {
                 "total_tokens": usage_record.total_tokens,
                 "cache_read_tokens": usage_record.cache_read_tokens,
                 "cache_write_tokens": usage_record.cache_write_tokens,
-                "cost_usd": usage_record.cost_usd,
+                "cost_usd": usage_record.cost_usd.to_float(),
+                "cost_known": usage_record.cost_known,
+                "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",
                 "unit": "token",
                 "local": usage_record.local,
@@ -1172,7 +1196,7 @@ impl Runtime {
 
     fn require_cache_write_price(&self, model: &str) -> Result<(), RuntimeError> {
         match self.model_prices(model) {
-            Some(prices) if prices.per_cache_write_token.is_none() => Err(RuntimeError::Other(format!(
+            Some(prices) if prices.cache_write_per_million.is_none() => Err(RuntimeError::Other(format!(
                 "the prompt asks `{model}`'s provider to cache its fixed text, but `{model}` is priced without `{}`; a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget: declare the provider's cache write price",
                 corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
             ))),
@@ -1481,7 +1505,23 @@ impl Runtime {
         };
         let mut result_trace_model = trace_model.to_string();
         let mut result_trace_model_version = trace_model_version.clone();
-        let resp = if let Some(replay) = replay {
+        // In a durable job, an answer an earlier attempt recorded is served
+        // instead of asking the provider again (batch requests BR-1). A
+        // streamed prompt delivers its answer as it arrives and is not
+        // journaled; a request with a tool turn belongs to a function-calling
+        // prompt, which journals its own turns.
+        let journaled = if !streamed && req.tool_turn.is_none() {
+            self.journal_lookup(
+                "model",
+                serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
+            )?
+        } else {
+            super::job_journal::Journaled::Off
+        };
+        let resp = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+            let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
+            LlmResponse::new(recorded["response"].clone(), usage)
+        } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
             } else {
@@ -1567,6 +1607,9 @@ impl Runtime {
                 }
             }
         };
+        if let super::job_journal::Journaled::Record(label) = &journaled {
+            self.journal_record(label, &serde_json::json!({ "response": resp.value, "usage": resp.usage }))?;
+        }
         if let Some(fingerprint) = cache_fingerprint.as_deref() {
             self.prompt_cache
                 .insert(fingerprint.to_string(), resp.clone());

@@ -1,0 +1,3 @@
+### Hybrid search needed no new syntax (B5)
+
+B5 asked for a keyword condition and a ranking by meaning in one query, then a rerank. Every piece already composes: `where` with `contains` and `nearest` are one query the database runs, on SQLite through the `corvid_cosine` ordering and on PostgreSQL through pgvector, and `rerank` (B4) reorders the result. Adding a `hybrid` form would have been a second way to say the same thing, which the simplicity rule refuses. So B5 is a test on both engines (`a_keyword_condition_and_a_ranking_by_meaning_run_as_one_query`) and the documented pattern in the tables reference.

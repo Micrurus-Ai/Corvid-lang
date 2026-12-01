@@ -1256,13 +1256,10 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         if let Some(estimate) =
             corvid_types::compute_worst_case_cost_with_types(&turn.file, &turn.resolved, &registry, name, &corvid_types::typecheck(&turn.file, &turn.resolved).types, None)
         {
-            let cost = estimate.dimensions.get("cost").copied().unwrap_or(0.0);
-            let tokens = estimate.dimensions.get("tokens").copied().unwrap_or(0.0);
-            let latency = estimate
-                .dimensions
-                .get("latency_ms")
-                .copied()
-                .unwrap_or(0.0);
+            let dimension = |name: &str| estimate.dimensions.get(name).map_or(0.0, |value| value.to_float());
+            let cost = dimension("cost");
+            let tokens = dimension("tokens");
+            let latency = dimension("latency_ms");
             writeln!(
                 output,
                 "  cost: ${cost:.4}, tokens: {tokens:.0}, latency_ms: {latency:.0}"

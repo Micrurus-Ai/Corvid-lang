@@ -63,7 +63,8 @@ pub struct ComposedProfile {
 
 #[derive(Debug, Clone)]
 pub struct CostEstimate {
-    pub dimensions: HashMap<String, f64>,
+    /// Each dimension's worst case, exactly (exact money EM-3).
+    pub dimensions: HashMap<String, amount::Decimal>,
     pub tree: CostTreeNode,
     pub warnings: Vec<CostWarning>,
     pub bounded: bool,
@@ -73,7 +74,8 @@ pub struct CostEstimate {
 pub struct CostTreeNode {
     pub name: String,
     pub kind: CostNodeKind,
-    pub costs: HashMap<String, f64>,
+    /// Each dimension's worst case at this step, exactly.
+    pub costs: HashMap<String, amount::Decimal>,
     pub children: Vec<CostTreeNode>,
     /// Where the step is in the source: the call, the statement, or the
     /// agent's declaration. `corvid graph` shows it.
@@ -83,6 +85,9 @@ pub struct CostTreeNode {
     /// The module the step is in, by path, when it is not the file being
     /// analyzed: an imported agent's steps are in its own file.
     pub file: Option<String>,
+    /// For a prompt step, the model calls one run of it makes, with their
+    /// token bounds (model prices MP-4a); `None` for any other step.
+    pub model_calls: Option<cost::PromptCalls>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,7 +215,7 @@ impl EffectRegistry {
             DimensionSchema {
                 name: "cost".into(),
                 composition: CompositionRule::Sum,
-                default: DimensionValue::Cost(0.0),
+                default: DimensionValue::Cost(amount::Decimal::ZERO),
             },
         );
         self.dimensions.insert(
@@ -644,6 +649,7 @@ impl std::fmt::Display for ConstraintViolation {
     }
 }
 
+pub mod amount;
 mod analyze;
 mod compose;
 mod cost;
@@ -660,6 +666,7 @@ use compose::{
 pub use cost::{
     compute_worst_case_cost, compute_route_cost_with_types, compute_worst_case_cost_with_types, CostImports, cost_path_for_dimension, format_numeric_dimension,
     numeric_constraint_value, render_cost_tree,
+    compute_prompt_cost, cost_bound, prompt_calls, CallModel, CostBound, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
 pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,

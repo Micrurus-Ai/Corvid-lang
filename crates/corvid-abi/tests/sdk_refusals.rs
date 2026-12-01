@@ -22,7 +22,7 @@ fn contract(src: &str) -> ApplicationContract {
         &resolved,
         &checked,
         &registry,
-        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
+        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now", pricing: None, cost_imports: None },
     )
 }
 

@@ -219,6 +219,10 @@ pub enum TypeErrorKind {
     /// (embeddings E4c-1).
     GroundedTableNotSearchable { table: String },
 
+    /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
+    /// a model whose declared format differs (routes with media MR-1).
+    MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -842,6 +846,7 @@ impl TypeErrorKind {
             Self::PromptResultUnreadable { .. } => "E0255",
             Self::ApproximateSearchUnavailable { .. } => "E0257",
             Self::GroundedTableNotSearchable { .. } => "E0258",
+            Self::MediaRouteFormatMismatch { .. } => "E0259",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1105,6 +1110,9 @@ impl TypeErrorKind {
             Self::ApproximateSearchUnavailable { table, column, reason } => {
                 format!("column `{column}` of table `{table}` cannot be searched approximately: {reason}")
             }
+            Self::MediaRouteFormatMismatch { route, promised, model, gives } => format!(
+                "the route `{route}` answers `{promised}`, and `{model}` gives {gives}"
+            ),
             Self::GroundedTableNotSearchable { table } => format!(
                 "table `{table}` is declared `grounded`, but it has no embedding column, and only a `nearest` search of one makes its results grounded"
             ),
@@ -1732,6 +1740,9 @@ impl TypeErrorKind {
             ),
             Self::ApproximateSearchUnavailable { .. } => Some(
                 "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
+            ),
+            Self::MediaRouteFormatMismatch { .. } => Some(
+                "declare the route with the model's format, or declare the model with the route's".into(),
             ),
             Self::GroundedTableNotSearchable { .. } => Some(
                 "add an `Embedding<model>` column for the table to be searched by, or remove `grounded`".into(),

@@ -1,0 +1,1 @@
+An embedding keeps its model when it crosses a module: a vector from one module's model can't be used as another model's in the file that imports it. Two names for the same provider model are treated as one model.

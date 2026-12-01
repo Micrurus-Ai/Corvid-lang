@@ -1,0 +1,508 @@
+//! The model calls a prompt makes, with their token bounds, and the bound
+//! of a whole cost tree under a pricing table (model prices MP-4a).
+//!
+//! The compiler sets the token and call bounds; the price comes later, from
+//! whoever prices the tree: `corvid serve` with the deployment's effective
+//! prices and default model, a build with the declared prices. So the page,
+//! an assistant and the runtime price a call the same way.
+//!
+//! A bound is an upper bound: the real cost never exceeds it. Where no sound
+//! bound exists, the bound is unknown, with each reason, never guessed:
+//! - **output tokens** are bounded by the prompt's `max_tokens`, which the
+//!   runtime sends to the provider;
+//! - **input tokens** by bytes of UTF-8, since every supported tokenizer
+//!   makes at most one token per byte: the template's fixed text exactly,
+//!   each argument it places by its widest JSON form, and a fixed allowance
+//!   for the chat framing.
+
+use super::super::amount::{self, Decimal};
+use corvid_ast::prompt_template::{template_parts, TemplatePart};
+use corvid_ast::{PromptDecl, Refinement, TypeRef};
+
+/// Tokens allowed for the chat framing of each message (its role and the
+/// provider's markers around it), and for a request as a whole.
+pub const MESSAGE_FRAMING_TOKENS: u64 = 16;
+pub const REQUEST_FRAMING_TOKENS: u64 = 64;
+
+/// The widest JSON forms of the scalars a template can place: an `Int`'s
+/// is `-9223372036854775808`, a `Float`'s longest shortest form is 24
+/// characters (`-2.2250738585072014e-308`), a `Bool`'s is `false`, and an
+/// absent `Option` is `null`.
+const INT_JSON_BYTES: u64 = 20;
+const FLOAT_JSON_BYTES: u64 = 24;
+const BOOL_JSON_BYTES: u64 = 5;
+const NULL_JSON_BYTES: u64 = 4;
+/// A character of a `String` in its JSON form: at most 6 bytes (`\u0000`),
+/// with 2 more for the quotes.
+const STRING_JSON_BYTES_PER_CHAR: u64 = 6;
+const STRING_JSON_QUOTES: u64 = 2;
+
+/// Which model a call is made to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallModel {
+    Named(String),
+    /// One of these, chosen per call (`route`, `rollout`): the dearest
+    /// bounds it.
+    DearestOf(Vec<String>),
+    /// The deployment's default model: the prompt names none.
+    DeploymentDefault,
+}
+
+/// One model call a run of a prompt makes, `times` times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelCall {
+    pub model: CallModel,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// The call asks for a structured reply, so its schema is sent too; the
+    /// pricer adds the schema's tokens, which it can count exactly.
+    pub structured_reply: bool,
+    pub times: u64,
+}
+
+/// Why a bound is unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum UnknownKind {
+    NoMaxTokens,
+    NoMaxLength,
+    UnpricedModel,
+    UnboundedLoop,
+    UnboundedHistory,
+    ImageInput,
+    ToolResults,
+    ReplyFedBack,
+    ModelChosenAtRunTime,
+    Recursion,
+    ModuleNotLoaded,
+    ReplySchemaNotMeasured,
+    /// The estimate has no bound for a cause the tree does not name: never
+    /// expected, kept so a bound is never reported known when it is not.
+    Unbounded,
+}
+
+impl UnknownKind {
+    /// The name the contract carries.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoMaxTokens => "no_max_tokens",
+            Self::NoMaxLength => "no_max_length",
+            Self::UnpricedModel => "unpriced_model",
+            Self::UnboundedLoop => "unbounded_loop",
+            Self::UnboundedHistory => "unbounded_history",
+            Self::ImageInput => "image_input",
+            Self::ToolResults => "tool_results",
+            Self::ReplyFedBack => "reply_fed_back",
+            Self::ModelChosenAtRunTime => "model_chosen_at_run_time",
+            Self::Recursion => "recursion",
+            Self::ModuleNotLoaded => "module_not_loaded",
+            Self::ReplySchemaNotMeasured => "reply_schema_not_measured",
+            Self::Unbounded => "unbounded",
+        }
+    }
+}
+
+/// One reason a bound is unknown: what kind, which declaration, and a
+/// sentence for a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownReason {
+    pub kind: UnknownKind,
+    /// The declaration: its name, qualified by its module's path when it is
+    /// imported (`billing.cor::summarize`).
+    pub subject: String,
+    pub message: String,
+}
+
+impl UnknownReason {
+    fn new(kind: UnknownKind, subject: &str, message: String) -> Self {
+        Self { kind, subject: subject.to_string(), message }
+    }
+}
+
+/// The model calls one run of a prompt makes, or why they cannot be bounded.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PromptCalls {
+    pub calls: Vec<ModelCall>,
+    pub unknown: Vec<UnknownReason>,
+}
+
+impl PromptCalls {
+    /// No calls that can be bounded, for `reason`: a step whose cost is not known.
+    pub fn unknown(kind: UnknownKind, subject: &str, message: String) -> Self {
+        Self { calls: Vec::new(), unknown: vec![UnknownReason::new(kind, subject, message)] }
+    }
+}
+
+/// The model calls one run of `prompt` makes, with their token bounds.
+pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
+    let name = prompt.name.name.as_str();
+    let mut unknown = Vec::new();
+    let output_tokens = match prompt.stream.max_tokens {
+        Some(max) => max,
+        None => {
+            unknown.push(UnknownReason::new(
+                UnknownKind::NoMaxTokens,
+                name,
+                format!("Prompt {name} has no max_tokens, so its reply has no length bound."),
+            ));
+            0
+        }
+    };
+    let input_tokens = input_bound(prompt, &mut unknown);
+    if prompt.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. })) {
+        unknown.push(UnknownReason::new(
+            UnknownKind::ToolResults,
+            name,
+            format!("Prompt {name} calls tools, and their results go back to the model with no length bound."),
+        ));
+    }
+    if prompt.stream.repair.is_some() || prompt.stream.judged.is_some() {
+        unknown.push(UnknownReason::new(
+            UnknownKind::ReplyFedBack,
+            name,
+            format!("Prompt {name} sends the model's reply back to a model (repair or a judge), and a reply's bytes have no bound."),
+        ));
+    }
+    if prompt.capability_required.is_some() && prompt.named_models().is_empty() {
+        unknown.push(UnknownReason::new(
+            UnknownKind::ModelChosenAtRunTime,
+            name,
+            format!("Prompt {name} picks a model by capability when it runs, so its price is not known before."),
+        ));
+    }
+    let call = |model: CallModel| ModelCall {
+        model,
+        input_tokens,
+        output_tokens,
+        structured_reply: !is_text_reply(&prompt.return_ty),
+        times: 1,
+    };
+    let mut calls = Vec::new();
+    if let Some(ensemble) = &prompt.ensemble {
+        calls.extend(ensemble.models.iter().map(|model| call(CallModel::Named(model.name.clone()))));
+        calls.extend(ensemble.disagreement_escalation.iter().map(|model| call(CallModel::Named(model.name.clone()))));
+    } else if let Some(progressive) = &prompt.progressive {
+        calls.extend(progressive.stages.iter().map(|stage| call(CallModel::Named(stage.model.name.clone()))));
+    } else if let Some(adversarial) = &prompt.adversarial {
+        for role in [&adversarial.proposer, &adversarial.challenger, &adversarial.adjudicator] {
+            calls.push(call(CallModel::Named(role.name.clone())));
+        }
+    } else if let Some(route) = &prompt.route {
+        calls.push(call(CallModel::DearestOf(route.arms.iter().map(|arm| arm.model.name.clone()).collect())));
+    } else if let Some(rollout) = &prompt.rollout {
+        calls.push(call(CallModel::DearestOf(vec![rollout.variant.name.clone(), rollout.baseline.name.clone()])));
+    } else {
+        calls.push(call(CallModel::DeploymentDefault));
+    }
+    // A reply below the confidence floor escalates to one more model.
+    if let Some(model) = &prompt.stream.escalate_to {
+        calls.push(call(CallModel::Named(model.name.clone())));
+    }
+    PromptCalls { calls, unknown }
+}
+
+/// A `String` reply is text; any other is asked for with a schema.
+fn is_text_reply(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::Named { name, .. } => name.name == "String",
+        TypeRef::Generic { name, args, .. } if name.name == "Stream" || name.name == "Grounded" => {
+            args.first().is_some_and(is_text_reply)
+        }
+        _ => false,
+    }
+}
+
+/// The input tokens of one call: the templates' bytes with each placed
+/// argument at its widest, and the framing.
+fn input_bound(prompt: &PromptDecl, unknown: &mut Vec<UnknownReason>) -> u64 {
+    let name = prompt.name.name.as_str();
+    let names: Vec<&str> = prompt.params.iter().map(|param| param.name.name.as_str()).collect();
+    let templates: Vec<&str> = if prompt.messages.is_empty() {
+        vec![prompt.template.as_str()]
+    } else {
+        prompt.messages.iter().map(|message| message.template.as_str()).collect()
+    };
+    let mut bytes: u64 = 0;
+    let mut reported = std::collections::HashSet::new();
+    for template in &templates {
+        for part in template_parts(template, &names) {
+            match part {
+                TemplatePart::Text(text) => bytes = bytes.saturating_add(text.len() as u64),
+                TemplatePart::Param(index) => {
+                    let param = &prompt.params[index];
+                    match placed_bytes(&param.ty, param.refinement) {
+                        Some(widest) => bytes = bytes.saturating_add(widest),
+                        None if reported.insert(index) => unknown.push(unplaceable(name, &param.name.name, &param.ty)),
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+    for param in &prompt.params {
+        if is_history(&param.ty) {
+            unknown.push(UnknownReason::new(
+                UnknownKind::UnboundedHistory,
+                name,
+                format!("Prompt {name} sends the conversation history {}, which no length bounds.", param.name.name),
+            ));
+        } else if is_image(&param.ty) {
+            unknown.push(UnknownReason::new(
+                UnknownKind::ImageInput,
+                name,
+                format!("Prompt {name} sends the image {}, whose tokens depend on its size.", param.name.name),
+            ));
+        }
+    }
+    let messages = templates.len() as u64;
+    bytes
+        .saturating_add(messages.saturating_mul(MESSAGE_FRAMING_TOKENS))
+        .saturating_add(REQUEST_FRAMING_TOKENS)
+}
+
+/// The most bytes an argument of type `ty` takes in its JSON form, when
+/// something bounds it.
+fn placed_bytes(ty: &TypeRef, refinement: Option<Refinement>) -> Option<u64> {
+    match ty {
+        TypeRef::Named { name, .. } => match name.name.as_str() {
+            "String" => match refinement {
+                Some(Refinement::LenBetween { max, .. }) => {
+                    Some(max.saturating_mul(STRING_JSON_BYTES_PER_CHAR).saturating_add(STRING_JSON_QUOTES))
+                }
+                _ => None,
+            },
+            "Int" => Some(INT_JSON_BYTES),
+            "Float" => Some(FLOAT_JSON_BYTES),
+            "Bool" => Some(BOOL_JSON_BYTES),
+            _ => None,
+        },
+        TypeRef::Generic { name, args, .. } if name.name == "Option" && args.len() == 1 => {
+            placed_bytes(&args[0], refinement).map(|inner| inner.max(NULL_JSON_BYTES))
+        }
+        _ => None,
+    }
+}
+
+fn unplaceable(prompt: &str, param: &str, ty: &TypeRef) -> UnknownReason {
+    let message = match ty {
+        TypeRef::Named { name, .. } if name.name == "String" => format!(
+            "Prompt {prompt} places the argument {param} with no maximum length; declare one with `where len_between(1, N)`."
+        ),
+        _ => format!("Prompt {prompt} places the argument {param}, a {} with no maximum length.", ty.source_text()),
+    };
+    UnknownReason::new(UnknownKind::NoMaxLength, prompt, message)
+}
+
+fn is_history(ty: &TypeRef) -> bool {
+    matches!(ty, TypeRef::Generic { name, args, .. }
+        if name.name == "List" && matches!(args.as_slice(), [TypeRef::Named { name, .. }] if name.name == "AiMessage"))
+}
+
+fn is_image(ty: &TypeRef) -> bool {
+    match ty {
+        TypeRef::Named { name, .. } | TypeRef::Qualified { name, .. } => name.name == "PromptImage",
+        _ => false,
+    }
+}
+
+/// A model's price, as whoever prices the tree knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelPrice {
+    Priced { input_per_million: Decimal, output_per_million: Decimal },
+    /// Its provider bills nothing (a local model): a known $0.
+    Free,
+    Unpriced,
+}
+
+/// What pricing a cost tree needs beyond the compiler's bounds.
+pub trait Pricing {
+    fn price(&self, model: &str) -> ModelPrice;
+    /// The model a prompt that names none runs on, when it is known.
+    fn default_model(&self) -> Option<String>;
+    /// The tokens of the reply schema `prompt` sends, when it asks for a
+    /// structured reply; `None` when the schema was not measured, which
+    /// leaves the bound unknown rather than counting it as nothing.
+    fn reply_schema_tokens(&self, prompt: &str) -> Option<u64>;
+}
+
+/// The bound of a cost tree's model calls: an exact upper bound, or why
+/// there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CostBound {
+    Known(Decimal),
+    Unknown(Vec<UnknownReason>),
+}
+
+impl CostBound {
+    fn zero() -> Self {
+        Self::Known(Decimal::ZERO)
+    }
+
+    /// Both bounds together: the sum when both are known, else every reason.
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Known(a), Self::Known(b)) => Self::Known(amount::add(a, b)),
+            (a, b) => Self::Unknown([a.reasons(), b.reasons()].concat()),
+        }
+    }
+
+    /// The dearer of two alternatives.
+    fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Known(a), Self::Known(b)) => Self::Known(a.max(b)),
+            (a, b) => Self::Unknown([a.reasons(), b.reasons()].concat()),
+        }
+    }
+
+    fn times(self, n: u64) -> Self {
+        match self {
+            Self::Known(a) => Self::Known(amount::times(a, n)),
+            unknown => unknown,
+        }
+    }
+
+    fn reasons(self) -> Vec<UnknownReason> {
+        match self {
+            Self::Known(_) => Vec::new(),
+            Self::Unknown(reasons) => reasons,
+        }
+    }
+
+    /// Repeated reasons removed, the first of each kept, in order.
+    fn deduplicated(self) -> Self {
+        match self {
+            Self::Unknown(reasons) => {
+                let mut seen = std::collections::HashSet::new();
+                Self::Unknown(
+                    reasons
+                        .into_iter()
+                        .filter(|reason| seen.insert((reason.kind, reason.subject.clone(), reason.message.clone())))
+                        .collect(),
+                )
+            }
+            known => known,
+        }
+    }
+}
+
+/// The bound of `estimate`'s model calls under `pricing`, worst case as
+/// `@budget` takes it: a sequence adds, a branch takes its dearer side, a
+/// bounded loop multiplies, and an unbounded loop, recursion or a module
+/// not loaded is unknown. An estimate with no bound is never reported
+/// known, even if its tree names no cause.
+pub fn cost_bound(estimate: &super::CostEstimate, pricing: &dyn Pricing) -> CostBound {
+    match bound_of(&estimate.tree, pricing, None).deduplicated() {
+        CostBound::Known(_) if !estimate.bounded => CostBound::Unknown(vec![UnknownReason::new(
+            UnknownKind::Unbounded,
+            &estimate.tree.name,
+            format!("What {} can cost has no bound.", estimate.tree.name),
+        )]),
+        bound => bound,
+    }
+}
+
+fn bound_of(node: &super::CostTreeNode, pricing: &dyn Pricing, file: Option<&str>) -> CostBound {
+    let file = node.file.as_deref().or(file);
+    let children = || node.children.iter().map(|child| bound_of(child, pricing, file));
+    let own = match (&node.model_calls, &node.kind) {
+        (Some(calls), _) => prompt_bound(&node.name, calls, pricing, file),
+        // A tool or connector step costs what its effects declare (`cost:
+        // $1.00` for a card charge or a paid API): real money the action can
+        // spend, as `@budget` counts it. A prompt's own declared cost is an
+        // estimate its model's prices replace, so it is not added.
+        (None, super::CostNodeKind::Tool) if node.children.is_empty() => {
+            CostBound::Known(node.costs.get("cost").copied().unwrap_or(Decimal::ZERO).max(Decimal::ZERO))
+        }
+        (None, _) => CostBound::zero(),
+    };
+    match &node.kind {
+        super::CostNodeKind::Branch => own.and(children().reduce(CostBound::or).unwrap_or_else(CostBound::zero)),
+        super::CostNodeKind::Loop { iterations: Some(n) } => own.and(children().fold(CostBound::zero(), CostBound::and).times(*n)),
+        super::CostNodeKind::Loop { iterations: None } => {
+            let subject = qualified(file, &node.name);
+            CostBound::Unknown(vec![UnknownReason {
+                kind: UnknownKind::UnboundedLoop,
+                message: format!("A loop in {subject} runs a number of times nothing bounds."),
+                subject,
+            }])
+            .and(children().fold(CostBound::zero(), CostBound::and))
+        }
+        _ => own.and(children().fold(CostBound::zero(), CostBound::and)),
+    }
+}
+
+fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: Option<&str>) -> CostBound {
+    let mut reasons: Vec<UnknownReason> = calls
+        .unknown
+        .iter()
+        .map(|reason| UnknownReason { subject: qualified(file, &reason.subject), ..reason.clone() })
+        .collect();
+    let subject = qualified(file, prompt);
+    let mut total = Decimal::ZERO;
+    for call in &calls.calls {
+        let models: Vec<String> = match &call.model {
+            CallModel::Named(model) => vec![model.clone()],
+            CallModel::DearestOf(models) => models.clone(),
+            CallModel::DeploymentDefault => match pricing.default_model() {
+                Some(model) => vec![model],
+                None => {
+                    reasons.push(UnknownReason {
+                        kind: UnknownKind::ModelChosenAtRunTime,
+                        subject: subject.clone(),
+                        message: format!("Prompt {subject} names no model, so it runs on the deployment's default, which is not known here."),
+                    });
+                    continue;
+                }
+            },
+        };
+        let schema = if call.structured_reply { pricing.reply_schema_tokens(prompt) } else { Some(0) };
+        let Some(schema) = schema else {
+            reasons.push(UnknownReason {
+                kind: UnknownKind::ReplySchemaNotMeasured,
+                subject: subject.clone(),
+                message: format!("Prompt {subject} asks for a structured reply whose schema was not measured here."),
+            });
+            continue;
+        };
+        let input = call.input_tokens.saturating_add(schema);
+        let mut dearest = Decimal::ZERO;
+        for model in &models {
+            match pricing.price(model) {
+                ModelPrice::Free => {}
+                ModelPrice::Unpriced => reasons.push(UnknownReason {
+                    kind: UnknownKind::UnpricedModel,
+                    subject: model.clone(),
+                    message: format!("Model {model} has no price, so a call to it costs an unknown amount."),
+                }),
+                ModelPrice::Priced { input_per_million, output_per_million } => {
+                    dearest = dearest.max(call_cost(input, call.output_tokens, input_per_million, output_per_million));
+                }
+            }
+        }
+        total = amount::add(total, amount::times(dearest, call.times));
+    }
+    if reasons.is_empty() { CostBound::Known(total) } else { CostBound::Unknown(reasons) }
+}
+
+/// Tokens at a per-million price, exactly: the point moved six places, as
+/// the runtime prices a call (`CallPrices::cost`). Only an amount past 28
+/// decimal places is rounded, and up, so the bound is never below the cost.
+fn call_cost(input: u64, output: u64, input_per_million: Decimal, output_per_million: Decimal) -> Decimal {
+    let per = |tokens: u64, rate: Decimal| {
+        let scaled = amount::times(rate, tokens);
+        match Decimal::from_parts(scaled.coefficient(), scaled.scale() + 6) {
+            Ok(exact) => exact,
+            Err(corvid_decimal::DecimalError::TooManyFractionalDigits { .. }) => scaled
+                .divide(&Decimal::from_int(1_000_000), i64::from(corvid_decimal::MAX_SCALE), corvid_decimal::RoundingMode::Ceiling)
+                .unwrap_or_else(|_| amount::largest()),
+            Err(_) => amount::largest(),
+        }
+    };
+    amount::add(per(input, input_per_million), per(output, output_per_million))
+}
+
+fn qualified(file: Option<&str>, name: &str) -> String {
+    match file {
+        Some(path) => format!("{path}::{name}"),
+        None => name.to_string(),
+    }
+}

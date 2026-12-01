@@ -119,7 +119,7 @@ impl DurableQueueRuntime {
                      set status = 'leased', lease_owner = ?2, lease_expires_ms = ?3, updated_ms = ?4
                      where id = ?1
                        and (
-                         status in ('pending', 'retry_wait')
+                         status in ('pending', 'retry_wait', 'provider_wait')
                          or (status = 'leased' and coalesce(lease_expires_ms, 0) <= ?4)
                        )",
                     params![candidate.id, worker_id, lease_expires as i64, now as i64],
@@ -242,6 +242,32 @@ impl DurableQueueRuntime {
     }
 }
 
+impl DurableQueueRuntime {
+    /// Release a leased job that is waiting for something outside the
+    /// program (batch requests BR-2): it runs again at `until_ms`, and its
+    /// attempts are unchanged, because waiting is not failing.
+    pub fn wait_leased(&self, id: &str, worker_id: &str, until_ms: u64, reason: impl Into<String>) -> Result<QueueJob, RuntimeError> {
+        let now = now_ms();
+        let reason = reason.into();
+        let updated = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "update queue_jobs
+                 set status = ?3, next_run_ms = ?4, failure_kind = 'provider_wait', failure_fingerprint = ?5,
+                     lease_owner = null, lease_expires_ms = null, updated_ms = ?6
+                 where id = ?1 and status = 'leased' and lease_owner = ?2",
+                params![id, worker_id, QueueJobStatus::ProviderWait.as_str(), until_ms as i64, reason, now as i64],
+            )
+            .map_err(|err| RuntimeError::Other(format!("failed to release a waiting queue job: {err}")))?;
+        if updated == 0 {
+            return Err(RuntimeError::Other(format!("std.queue job `{id}` is not leased by `{worker_id}`")));
+        }
+        self.get(id)?.ok_or_else(|| RuntimeError::Other(format!("std.queue job `{id}` not found")))
+    }
+}
+
 fn read_concurrency_limit(conn: &Connection, scope: &str) -> Result<Option<u64>, RuntimeError> {
     let mut stmt = conn
         .prepare("select max_leased from queue_concurrency_limits where scope = ?1")
@@ -284,7 +310,7 @@ fn count_active_leases(
 
 fn eligible_to_lease(job: &QueueJob, now: u64) -> bool {
     match job.status {
-        QueueJobStatus::Pending | QueueJobStatus::RetryWait => {
+        QueueJobStatus::Pending | QueueJobStatus::RetryWait | QueueJobStatus::ProviderWait => {
             job.next_run_ms.map(|next| next <= now).unwrap_or(true)
         }
         QueueJobStatus::Leased => job

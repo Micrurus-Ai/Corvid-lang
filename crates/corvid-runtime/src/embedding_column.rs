@@ -18,7 +18,28 @@ const IDENTITY_BYTES: usize = 16;
 /// stored vector carries it, so a changed model diverges on replay and is
 /// refused on read.
 pub fn model_identity(provider: &str, model_id: &str) -> String {
-    corvid_models::sha256_hex(format!("{provider}:{model_id}").as_bytes())
+    corvid_models::embedding_model_identity(provider, model_id)
+}
+
+/// The provider name a local embedding model's identity is made under
+/// (embeddings E5), with its folder's SHA-256 as the model's id: the same
+/// files give the same identity on every machine.
+pub const LOCAL_PROVIDER: &str = corvid_models::LOCAL_EMBEDDING_PROVIDER;
+
+/// The identity of the embedding model the program names `model`, a
+/// declared model or an imported folder, as its stored vectors carry it.
+/// The runtime's registry and the PostgreSQL column comment both read it
+/// here, so the identity a column records is the one a search checks.
+pub fn ir_embedding_identity(ir: &corvid_ir::IrFile, model: &str) -> Option<String> {
+    if let Some(declared) = ir.models.iter().find(|declared| declared.name == model) {
+        return Some(model_identity(declared.provider.as_deref()?, declared.provider_model.as_deref()?));
+    }
+    ir.imports.iter().find_map(|import| match (&import.alias, &import.model) {
+        (Some(alias), Some(corvid_models::LoadedModel::Embedder(encoder))) if alias == model => {
+            Some(model_identity(LOCAL_PROVIDER, &encoder.identity().sha256))
+        }
+        _ => None,
+    })
 }
 
 /// The bytes a column stores for `values`, made by the model whose

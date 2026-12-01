@@ -49,6 +49,7 @@ pub(crate) fn ev(
         approval_id: String::new(),
         data_classes: vec![],
         cost_usd: cost,
+        cost_known: true,
         tokens_in: 0,
         tokens_out: 0,
         confidence: 0.0,
