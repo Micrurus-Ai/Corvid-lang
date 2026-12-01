@@ -44,6 +44,16 @@ struct DeploymentPlan<'a> {
     port: u16,
 }
 
+/// The name a deployment of the app at `app` goes by: its directory's
+/// name. Every deploy target and `corvid ship` read it here.
+pub(crate) fn app_name_of(app: &Path) -> Result<String> {
+    Ok(app
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("app path must end in a valid directory name")?
+        .to_string())
+}
+
 impl<'a> DeploymentPlan<'a> {
     fn new(app_name: &'a str, needs: &'a DeployNeeds) -> Self {
         Self {
