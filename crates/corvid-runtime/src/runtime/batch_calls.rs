@@ -98,7 +98,7 @@ impl Runtime {
         };
 
         let checks = step.as_ref().and_then(|step| step["checks"].as_u64()).unwrap_or(0) + 1;
-        match api.check(&batch_id, &custom_id).await? {
+        match api.check(req, &batch_id, &custom_id).await? {
             BatchState::Answered(response) => {
                 self.emit_host_event("llm.batch_answered", json!({ "prompt": req.prompt, "model": req.model, "batch_id": batch_id, "checks": checks }));
                 Ok(response)

@@ -36,7 +36,7 @@ pub trait BatchApi: Send + Sync {
     /// for twice.
     fn find<'a>(&'a self, custom_id: &'a str) -> BoxFuture<'a, Result<Option<String>, RuntimeError>>;
 
-    /// Where the batch `batch_id` is, and its answer to `custom_id` when it
-    /// has one.
-    fn check<'a>(&'a self, batch_id: &'a str, custom_id: &'a str) -> BoxFuture<'a, Result<BatchState, RuntimeError>>;
+    /// Where the batch `batch_id` is, and its answer to `custom_id`, read as
+    /// an answer to `req`, when it has one.
+    fn check<'a>(&'a self, req: &'a LlmRequestRef<'a>, batch_id: &'a str, custom_id: &'a str) -> BoxFuture<'a, Result<BatchState, RuntimeError>>;
 }

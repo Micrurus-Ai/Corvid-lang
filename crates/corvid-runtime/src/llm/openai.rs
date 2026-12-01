@@ -8,8 +8,8 @@
 //!
 //! Auth: `Authorization: Bearer <key>`.
 //!
-//! SSE streaming shipped in slice 46d. Out of scope (deferred):
-//! function calling, vision, batch,
+//! SSE streaming shipped in slice 46d; the Batch API is in
+//! `openai_batch.rs` (batch requests BR-3b). Out of scope (deferred):
 //! reasoning-effort knobs for o-series.
 
 use crate::errors::RuntimeError;
@@ -21,9 +21,9 @@ use std::time::Duration;
 pub const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com";
 
 pub struct OpenAiAdapter {
-    api_key: String,
-    base_url: String,
-    client: reqwest::Client,
+    pub(super) api_key: String,
+    pub(super) base_url: String,
+    pub(super) client: reqwest::Client,
 }
 
 impl OpenAiAdapter {
@@ -129,14 +129,24 @@ impl LlmAdapter for OpenAiAdapter {
                     return Ok(LlmResponse::new(message, super::openai::extract_usage(&parsed)));
                 }
             }
-            let mut response = extract_response(&parsed, req.output_schema.is_some())?;
-            if let Some(schema) = &req.output_schema {
-                response.value = super::openai_strict::answer_from_openai(schema, response.value)
-                    .map_err(|message| RuntimeError::AdapterFailed { adapter: "openai".into(), message })?;
-            }
-            Ok(response)
+            answer_from_completion(req, &parsed)
         })
     }
+
+    fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
+        Some(self)
+    }
+}
+
+/// A chat completion's answer to `req`, read back through the strict-mode
+/// schema: one reading for an ordinary call and a batch's answer alike.
+pub(super) fn answer_from_completion(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
+    let mut response = extract_response(parsed, req.output_schema.is_some())?;
+    if let Some(schema) = &req.output_schema {
+        response.value = super::openai_strict::answer_from_openai(schema, response.value)
+            .map_err(|message| RuntimeError::AdapterFailed { adapter: "openai".into(), message })?;
+    }
+    Ok(response)
 }
 
 pub(super) async fn stream_chat(

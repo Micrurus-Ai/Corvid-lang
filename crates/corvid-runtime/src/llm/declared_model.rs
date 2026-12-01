@@ -105,11 +105,12 @@ impl crate::llm::batch::BatchApi for DeclaredModel {
         })
     }
 
-    fn check<'a>(&'a self, batch_id: &'a str, custom_id: &'a str) -> BoxFuture<'a, Result<crate::llm::batch::BatchState, RuntimeError>> {
+    fn check<'a>(&'a self, req: &'a LlmRequestRef<'a>, batch_id: &'a str, custom_id: &'a str) -> BoxFuture<'a, Result<crate::llm::batch::BatchState, RuntimeError>> {
         Box::pin(async move {
+            let forwarded = req.with_model(&self.model_id);
             let target = self.target()?;
             let api = target.batch().ok_or_else(|| RuntimeError::Other(format!("`{}` has no batch API", self.provider.name)))?;
-            api.check(batch_id, custom_id).await
+            api.check(&forwarded, batch_id, custom_id).await
         })
     }
 }
