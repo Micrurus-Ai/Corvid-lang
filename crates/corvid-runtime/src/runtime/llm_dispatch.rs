@@ -1087,13 +1087,15 @@ impl Runtime {
         actual_model: &str,
         adapter: Option<String>,
         usage: crate::llm::TokenUsage,
-    ) -> f64 {
-        let cost_usd = self.model_call_cost(actual_model, usage);
+    ) -> corvid_decimal::Decimal {
+        let cost = self.model_call_cost(actual_model, usage);
+        let cost_usd = cost.as_ref().map_or(corvid_decimal::Decimal::ZERO, |cost| *cost);
         // A call's cost is known when its model is priced or its provider
         // bills nothing; otherwise it is unknown, never $0 (model prices
-        // MP-3), and the event names the rates a known cost came from.
+        // MP-3), and the event names the rates a known cost came from. A
+        // cost past an exact amount is unknown too (exact money EM-1).
         let prices = self.model_prices(actual_model);
-        let cost_known = prices.is_some() || !self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed);
+        let cost_known = cost.is_ok() && (prices.is_some() || !self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed));
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());
@@ -1128,7 +1130,7 @@ impl Runtime {
                 "total_tokens": usage_record.total_tokens,
                 "cache_read_tokens": usage_record.cache_read_tokens,
                 "cache_write_tokens": usage_record.cache_write_tokens,
-                "cost_usd": usage_record.cost_usd,
+                "cost_usd": usage_record.cost_usd.to_float(),
                 "cost_known": usage_record.cost_known,
                 "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",
@@ -1180,7 +1182,7 @@ impl Runtime {
 
     fn require_cache_write_price(&self, model: &str) -> Result<(), RuntimeError> {
         match self.model_prices(model) {
-            Some(prices) if prices.per_cache_write_token.is_none() => Err(RuntimeError::Other(format!(
+            Some(prices) if prices.cache_write_per_million.is_none() => Err(RuntimeError::Other(format!(
                 "the prompt asks `{model}`'s provider to cache its fixed text, but `{model}` is priced without `{}`; a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget: declare the provider's cache write price",
                 corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
             ))),

@@ -24,7 +24,8 @@ pub(super) const DEFAULT_COMPLETION_TOKEN_ESTIMATE: u64 = 256;
 
 struct PromptCallResult {
     value: Value,
-    cost: f64,
+    /// Exact (exact money EM-1).
+    cost: super::Decimal,
     confidence: f64,
     tokens: u64,
     cost_charged: bool,
@@ -94,7 +95,7 @@ impl<'ir> Interpreter<'ir> {
         if matches!(&prompt.return_ty, Type::Stream(_)) {
             let chunk = StreamChunk::with_metrics(
                 result.value,
-                result.cost,
+                result.cost.to_float(),
                 result.confidence,
                 result.tokens,
             );
@@ -224,7 +225,7 @@ impl<'ir> Interpreter<'ir> {
                 span,
             )
             .await?;
-        upgraded.cost += result.cost;
+        upgraded.cost = super::add_spend(upgraded.cost, result.cost, span)?;
         upgraded.tokens += result.tokens;
         Ok(upgraded)
     }
