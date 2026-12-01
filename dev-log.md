@@ -8,6 +8,8 @@ The macOS platform-parity job failed on a pull request: no prebuilt archive exis
 
 **Proof:** `install/test_source_install.py` now installs twice: once through the API, and once with the API refusing and only the redirect answering. The live page redirects to `v0.1.0`.
 
+**Found while checking this PR:** the Windows offline-upgrade test had failed on `main` since 2026-11-29, and it was a real bug. The installer runs with `$ErrorActionPreference = 'Stop'`, and Windows PowerShell 5.1 turns a program's redirected stderr into errors that `Stop` makes fatal. So when GitHub could not be reached, the tag check's `git ls-remote` printed `unable to access` and ended the install with a raw PowerShell error, before the clone could report the network problem. The tag check now runs with `Continue` and reads only git's exit code.
+
 ### Reranking with a local cross-encoder (B4)
 
 `ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.

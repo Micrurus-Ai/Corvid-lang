@@ -285,8 +285,19 @@ try {
         # --exit-code exits 2 only when GitHub answered and has no such tag;
         # any other failure means it could not be reached, which is not the
         # version's fault, and the clone below reports that itself.
-        & git ls-remote --exit-code --tags "https://github.com/$Repo.git" "refs/tags/$tag" *> $null
-        if ($LASTEXITCODE -eq 2) {
+        # Windows PowerShell 5.1 turns a program's redirected stderr into
+        # errors, which 'Stop' makes fatal, so git's "unable to access"
+        # offline would end the install here, before the clone could say
+        # what is wrong. The lookup's exit code is the only answer read.
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & git ls-remote --exit-code --tags "https://github.com/$Repo.git" "refs/tags/$tag" *> $null
+            $tagLookup = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $savedPreference
+        }
+        if ($tagLookup -eq 2) {
             throw "$Repo has no release or tag named '$tag'; check CORVID_VERSION, or use 'latest' or 'nightly'"
         }
         & git clone --depth 1 --branch $tag "https://github.com/$Repo.git" $src
