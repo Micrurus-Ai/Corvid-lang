@@ -177,6 +177,14 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
+        if let Some(declared) = &server.runs_at_once {
+            if !(1..=super::fan_out::FAN_OUT_MAX_LIMIT).contains(&declared.count) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RunsAtOnceInvalid { server: server.name.name.clone(), count: declared.count },
+                    declared.span,
+                ));
+            }
+        }
         let mut seen = HashSet::new();
         let mut live_names = HashSet::new();
         for route in &server.routes {

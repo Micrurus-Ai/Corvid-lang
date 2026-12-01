@@ -217,6 +217,8 @@ pub struct IrServer {
     pub routes: Vec<IrRoute>,
     /// `runs kept:` in milliseconds (durable action runs DR-1).
     pub runs_kept_ms: Option<u64>,
+    /// `runs at once:` (durable run concurrency DC-1), checked to 1..=256.
+    pub runs_at_once: Option<u32>,
     pub span: Span,
 }
 

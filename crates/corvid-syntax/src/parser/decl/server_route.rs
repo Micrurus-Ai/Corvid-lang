@@ -93,6 +93,7 @@ impl<'a> Parser<'a> {
 
         let mut routes = Vec::new();
         let mut runs_kept: Option<corvid_ast::RunRetention> = None;
+        let mut runs_at_once: Option<corvid_ast::RunsAtOnce> = None;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
@@ -110,6 +111,28 @@ impl<'a> Parser<'a> {
                         span: retention.span,
                     }),
                     Ok(retention) => runs_kept = Some(retention),
+                    Err(error) => {
+                        self.errors.push(error);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
+            }
+            // `runs at once: 4` (durable run concurrency DC-1). `at` and
+            // `once` are contextual too.
+            if self.peek_ident_is("runs")
+                && matches!(self.peek_ahead(1), TokKind::Ident(word) if word == "at")
+                && matches!(self.peek_ahead(2), TokKind::Ident(word) if word == "once")
+            {
+                match self.parse_runs_at_once() {
+                    Ok(declared) if runs_at_once.is_some() => self.errors.push(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `runs at once:`".into(),
+                            expected: "at most one `runs at once:` in a server".into(),
+                        },
+                        span: declared.span,
+                    }),
+                    Ok(declared) => runs_at_once = Some(declared),
                     Err(error) => {
                         self.errors.push(error);
                         self.sync_to_statement_boundary();
@@ -198,6 +221,7 @@ impl<'a> Parser<'a> {
             name: Ident::new(name, name_span),
             routes,
             runs_kept,
+            runs_at_once,
             span: start.merge(end),
         })
     }
@@ -233,6 +257,34 @@ impl<'a> Parser<'a> {
         let span = start.merge(self.prev_span());
         self.expect_newline()?;
         Ok(corvid_ast::RunRetention { count, unit, span })
+    }
+
+    /// `runs at once: 4`: a whole number, held to its range by the checker,
+    /// as `parallel for`'s `at most` is.
+    fn parse_runs_at_once(&mut self) -> Result<corvid_ast::RunsAtOnce, ParseError> {
+        let start = self.peek_span();
+        self.bump(); // runs
+        self.bump(); // at
+        self.bump(); // once
+        self.expect(TokKind::Colon, "`:` after `runs at once`")?;
+        let count = match self.peek().clone() {
+            TokKind::Int(n) => {
+                self.bump();
+                n
+            }
+            other => {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: describe_token(&other),
+                        expected: "how many runs may be busy at once, as in `runs at once: 4`".into(),
+                    },
+                    span: self.peek_span(),
+                })
+            }
+        };
+        let span = start.merge(self.prev_span());
+        self.expect_newline()?;
+        Ok(corvid_ast::RunsAtOnce { count, span })
     }
 
     /// `live "/boards/{board}/cards" -> Card requires permission("board.view"):`

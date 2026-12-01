@@ -676,6 +676,10 @@ pub enum TypeErrorKind {
     /// action runs DR-1).
     RunRetentionInvalid { server: String, message: String },
 
+    /// A server's `runs at once:` (durable run concurrency DC-1) is not a
+    /// whole number from 1 to 256.
+    RunsAtOnceInvalid { server: String, count: i64 },
+
     /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
     /// that cannot be served: an unknown scheme, a missing or misplaced
     /// replay window, a window outside 30 seconds to 1 hour, or a route
@@ -957,6 +961,7 @@ impl TypeErrorKind {
             Self::GetRouteBody { .. } => "E0721",
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
             Self::RunRetentionInvalid { .. } => "E0730",
+            Self::RunsAtOnceInvalid { .. } => "E0731",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::ResponseOutsideCaller { .. } => "E0802",
@@ -1151,6 +1156,9 @@ impl TypeErrorKind {
             }
             Self::RunRetentionInvalid { server, message } => {
                 format!("server `{server}`'s `runs kept:` is not a retention: {message}")
+            }
+            Self::RunsAtOnceInvalid { server, count } => {
+                format!("server `{server}`'s `runs at once: {count}` is not from 1 to 256")
             }
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
@@ -1772,6 +1780,9 @@ impl TypeErrorKind {
             ),
             Self::RunRetentionInvalid { .. } => Some(
                 "write how long a finished durable run stays readable as a fixed duration, such as `runs kept: 168 hours`".into(),
+            ),
+            Self::RunsAtOnceInvalid { .. } => Some(
+                "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),
             ),
             Self::RoutingCandidateUnpriced { .. } => Some(format!(
                 "declare the model's `{}` and `{}`, as its provider publishes them",

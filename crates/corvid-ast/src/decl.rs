@@ -437,6 +437,20 @@ pub struct ServerDecl {
     /// the result can hold a person's data.
     #[serde(default)]
     pub runs_kept: Option<RunRetention>,
+    /// `runs at once: 4` (durable run concurrency DC-1): how many durable
+    /// runs may be busy at once. Declared, never assumed, because it is a
+    /// load and cost choice.
+    #[serde(default)]
+    pub runs_at_once: Option<RunsAtOnce>,
+    pub span: Span,
+}
+
+/// How many durable runs may be busy at once: `runs at once: 4`, as
+/// written. The checker holds it to 1 through 256, as `parallel for`'s
+/// `at most` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsAtOnce {
+    pub count: i64,
     pub span: Span,
 }
 

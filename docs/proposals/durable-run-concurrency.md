@@ -1,6 +1,6 @@
 # How many durable runs work at once
 
-**Status:** proposed 2026-12-01. It adds one server field to the grammar (`runs at once:`), so it is posted for frontend review and built after one working day without objection.
+**Status:** built 2026-12-02. Frontend agreed 2026-12-02 that `runs at once: <INT>` is safe for the shared parser: `at` and `once` are recognized only after `runs` in a `server` block, and a run waiting for a slot reads `queued`.
 **Owner:** backend and AI (Mac session).
 **Roadmap:** filed by [durable action runs](durable-action-runs.md) DR-2.
 
@@ -42,7 +42,7 @@ server app:
 
 ## Slices
 
-- [ ] DC-1. The grammar, the range check and the startup refusal. The worker leases up to N runs at once, each renewing its own lease. A test shows N busy runs working at once and the next one queued.
+- [x] DC-1 (2026-12-02). The grammar, the range check and the startup refusal. The worker leases up to N runs at once, each renewing its own lease. A test shows N busy runs working at once and the next one queued.
 
 ## Not in scope
 
