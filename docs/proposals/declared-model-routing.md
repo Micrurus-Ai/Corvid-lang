@@ -1,6 +1,6 @@
 # Declared models in capability routing
 
-**Status:** proposed 2026-12-01.
+**Status:** built 2026-12-01.
 **Owner:** backend and AI (Mac session).
 **Roadmap:** filed by model prices MP-1 in the [backend-ai-roadmap](../backend-ai-roadmap.md), unblocked by [declared failover](declared-failover.md).
 
@@ -46,7 +46,7 @@ But the runtime chooses only from the `corvid.toml` catalog. A declared model's 
 
 ## Slices
 
-- [ ] DM-1. The IR and the model declaration carry the routing fields. Declared language models with a provider join capability selection, `corvid.toml` overriding them. The compile error refuses an unpriced billed candidate.
+- [x] DM-1 (2026-12-01). The IR and the model declaration carry the routing fields. Declared language models with a provider join capability selection, `corvid.toml` overriding them. The compile error refuses an unpriced billed candidate.
 
 ## Not in scope
 

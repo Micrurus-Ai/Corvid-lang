@@ -483,6 +483,7 @@ impl RuntimeBuilder {
             run_progress: None,
             change_log: None,
             declared_prices: Default::default(),
+            declared_routing: Default::default(),
             rollout_state: Arc::new(AtomicU64::new(rollout_seed)),
             calibration: CalibrationStore::default(),
             prompt_cache: PromptCache::default(),

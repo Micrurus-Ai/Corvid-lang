@@ -508,6 +508,13 @@ impl<'a> Lowerer<'a> {
                         size: name_of("size"),
                         quality: name_of("quality"),
                         transcribes: m.fields.iter().any(|f| f.name.name == "transcribes" && matches!(f.value, corvid_ast::DimensionValue::Bool(true))),
+                        routing: crate::types::IrModelRouting {
+                            capability: name_of("capability"),
+                            output_format: name_of("output_format"),
+                            privacy_tier: name_of("privacy_tier"),
+                            jurisdiction: name_of("jurisdiction"),
+                            latency_tier: name_of("latency_tier"),
+                        },
                         price,
                         span: m.span,
                     });

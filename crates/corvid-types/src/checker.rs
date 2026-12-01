@@ -283,6 +283,17 @@ fn typecheck_with_everything(
         }
     }
 
+    // Capability routing ranks candidates by price, so a declared candidate
+    // with no price is refused rather than ranked as free (declared model
+    // routing DM-1).
+    for (prompt, model) in model_prices::unpriced_routing_candidates(file) {
+        let required = prompt.capability_required.as_ref().expect("a routing prompt names its capability");
+        c.errors.push(TypeError::new(
+            TypeErrorKind::RoutingCandidateUnpriced { prompt: prompt.name.name.clone(), model: model.name.name.clone(), capability: required.name.clone() },
+            required.span,
+        ));
+    }
+
     // A call into another `.cor` module is costed in that module.
     let cost_imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
     for decl in &file.decls {
