@@ -526,6 +526,13 @@ pub struct ContractAction {
     /// is bound to the person who starts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<ContractActionProgress>,
+    /// `@retired("…")` (retired declarations RD-2): the action still works,
+    /// and this says why it is retired and what to use instead, for a page
+    /// to show, a client to mark deprecated and an assistant to read.
+    /// A reason, not a replacement's name, since moving off an action can
+    /// mean a query or several calls (frontend's choice, review item 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<String>,
 }
 
 /// How a caller follows a run of an action: the `Prefer` token that asks
@@ -809,6 +816,7 @@ pub fn emit_application_contract(
                         description: line.description.clone(),
                     }),
                     progress: contract_policy(&spec.policy).is_some().then(ContractActionProgress::served),
+                    retired: a.retired.as_ref().map(|retired| retired.reason.clone()),
                 }
             }),
             _ => None,

@@ -907,6 +907,8 @@ Non-scope: No JSON Path / JSONata / JMESPath query language (nested access via `
 
 #### Governed Retrieval
 
+> **Retired in favour of typed tables.** `rag_ingest`, `rag_search` and `rag_search_keywords` are `@retired`, and each call names its replacement. Every guarantee below now holds for a typed table with an embedding column (see [Embeddings That Know Their Model](#embeddings-that-know-their-model)), with the model in the type and each result's sources kept by a `grounded` table. They are removed one release after this one.
+
 `std/rag`'s `rag_ingest` / `rag_search` are retrieval **with the moat attached** — the part every RAG framework leaves to convention, Corvid enforces:
 
 1. **Path confinement**: index paths resolve through the same `[io] root` policy as file I/O — fails closed when unconfigured, rejects traversal and absolute escapes.
