@@ -1,0 +1,75 @@
+# Durable action runs: the receipt for an action that waits
+
+**Status:** proposed 2026-12-01. It changes the run receipt protocol that frontend development designed in [live fan-out progress](live-fan-out-progress.md), and it adds one server field to the grammar (`runs kept:`). So it is posted for frontend review, and built after one working day without objection.
+**Owner:** backend and AI (Mac session).
+**Roadmap:** batch requests BR-4 in [batch requests](batch-requests.md), which is live fan-out progress FP-4.
+
+## The problem
+
+`with batch` (BR-3) lets a prompt wait hours for a provider's batch, from a durable job. A person or an assistant starts that work from an action, and today an action runs in the request that called it, or as an in-memory run that a restart loses. Neither can wait hours. Frontend development asked, in review item 14, for a receipt a page can reopen. Its run protocol already says what that receipt is: "A durable job uses its persisted handle and existing retention policy… Reopening a page reads the same handle."
+
+## The design
+
+No new syntax. An action whose calls can reach a `with batch` prompt runs as a durable job, and the compiler knows which actions those are:
+
+```corvid
+prompt classify(ticket: Ticket) -> Category:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket: {ticket.text}"
+
+public action sort_tickets(day: String) -> Int requires permission("tickets.sort"):
+    sorted = 0
+    for ticket in Ticket.where(fn (t) -> t.opened_on == day):
+        saved = Ticket.save(Ticket { category: Some(classify(ticket)), ..ticket })
+        sorted = sorted + 1
+    return sorted
+```
+
+- **The contract says so.** The action's `progress` entry gains `"durable": true`. The generated client then always asks for a receipt for this action.
+- **A receipt is the only way in.** `POST /actions/sort_tickets` with `Prefer: respond-async` takes every check it takes today (input, CSRF, permissions, confirmations, approvals). It then enqueues the run as a durable job and answers `202` with the same receipt as now: `{"kind":"action_run","run","progress"}` and `Location: /runs/<run>`. A POST without `Prefer: respond-async` is `409` `respond_async_required`, because nobody can wait hours on a request.
+- **The handle is persisted.** The run's ID, its job, its action, and the person and tenant who started it are stored with the job. So `GET /runs/<run>` and `/runs/<run>/progress` read the same run after a restart, under the same authorization as today: the action's own `requires` rechecked, and only the person and tenant who started it.
+- **What a waiting run reads as.** The status and the stream gain two states:
+  - `queued`: admitted, not yet started.
+  - `waiting`: the job is waiting on the provider, with `"waiting": {"reason", "finished", "total", "next_check_ms"}`. `finished` and `total` are the provider's counts when it reports them.
+
+  `running`, `succeeded` and `failed` keep their meanings. A fan-out inside the action still reports its groups' counts while the job runs.
+- **Authority is checked on every run.** The job runs as the person who started it. Before each run, the action's `requires` is checked again for them. If they have lost it while the job waited, the run ends `failed` with `access_revoked`, and nothing more is sent on their behalf. This removes the failure mode of an agent acting for someone who may no longer act.
+- **Serve needs somewhere durable to keep it.** A program with a durable action refuses to start without `CORVID_SERVE_DATA_DIR`, naming the action and the setting. It never falls back to a queue in memory that a restart would lose, together with a batch already paid for.
+- **Serve runs the jobs.** `corvid serve` runs a worker for its own queue in the same process. A deployment can also run `corvid jobs run` beside it. The lease (BR-2) keeps the two from running one job twice.
+- **Retention is declared.** A finished durable run's result is the action's reply, which can hold a person's data, and the queue has no retention today: it keeps a job until it is removed. How long to keep that result is a privacy choice with more than one reasonable answer. So a program with a durable action must declare it, and omitting it refuses to start, naming the setting (no hidden defaults). The proposed form is a server field, `runs kept: 7 days`, beside the server's other settings. A transient run keeps today's 15 minutes.
+
+## Across the tiers
+
+- **Backend:** a long AI job is an ordinary action. The author writes no queue code, no status table and no polling.
+- **Frontend:** the generated client knows from the contract which actions are durable. It gets a receipt and a status that survives a restart, through the protocol it already speaks, plus two states to show: "queued" and "waiting on the provider, 3 of 10 answered".
+- **AI:** an authorized assistant starts the action through its declared grant, gets the same receipt, and reads the same status. It cannot start the work twice by retrying, because a receipt is never retried automatically, as the protocol already says.
+
+## Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| A new `start agent(args)` expression returning `Job<T>` | A second way to start work, beside actions, with its own authorization and contract. The action already carries the inputs, permissions and approvals; making it durable adds nothing to learn. |
+| Mark durable actions by hand (`@durable`) | The compiler knows for certain which actions can reach a batch prompt, so the source would only repeat it (the simplicity rule). A hand mark can be added later for actions that should be durable for other reasons. |
+| Answer a plain POST to a durable action with `202` anyway | A caller that did not ask for a receipt would get one it does not expect. Refusing by name tells the caller exactly what to send. |
+| Keep running when the starter loses access | The job would act for someone who may no longer act. |
+
+## Questions for frontend development
+
+1. Two new run states, `queued` and `waiting` (with `reason`, `finished`, `total` and `next_check_ms`), in `GET /runs/<run>` and in the progress stream: can your side show them?
+2. `"durable": true` in an action's `progress` entry, with a plain POST answered `409` `respond_async_required`: will the generated client send `Prefer: respond-async` for those actions every time?
+3. How long a finished durable run stays readable is declared in source (`runs kept: 7 days` on the server). Does a fixed, declared retention work for your pages, and should the status read say when a run will expire?
+
+## Slices
+
+- [ ] DR-1. The compiler marks every action whose calls can reach a `with batch` prompt, and the contract carries `"durable": true`. Serve refuses a plain POST to one (`respond_async_required`), and refuses to start without `CORVID_SERVE_DATA_DIR` or without a declared retention.
+- [ ] DR-2. Serve enqueues an admitted durable run, stores its binding with the job, and runs its own worker. Status reads come from the persisted job, with `queued` and `waiting`. Authority is rechecked on every run.
+- [ ] DR-3. The progress stream for a durable run, and a restart test: the run started before the restart is read, and finishes, after it.
+- [ ] DR-4. The tour demo, the invention entry and the proof row for `with batch` and durable runs (B8).
+
+## Not in scope
+
+- Cancelling a run (filed under live fan-out progress).
+- Making an action durable for reasons other than a batch prompt.
+- Native code, which serve does not run yet.
