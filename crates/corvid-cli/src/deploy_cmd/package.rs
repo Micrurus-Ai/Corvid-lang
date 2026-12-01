@@ -297,7 +297,11 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     // root.
     let mut copy_lines = String::new();
     copy_lines.push_str("COPY src ./src\n");
-    copy_lines.push_str("COPY corvid.toml ./corvid.toml\n");
+    // `corvid.toml` is optional too: an app that declares its models and
+    // prices in source has none, and copying a missing file fails the build.
+    if app_root.join("corvid.toml").is_file() {
+        copy_lines.push_str("COPY corvid.toml ./corvid.toml\n");
+    }
     if app_root.join("tools.py").is_file() {
         copy_lines.push_str("COPY tools.py ./tools.py\n");
     }
@@ -414,11 +418,10 @@ WORKDIR /app
 COPY --from=corvid-distribution /opt/corvid/bin/corvid /usr/local/bin/corvid
 COPY --from=corvid-distribution /opt/corvid/std /opt/corvid/std
 
-# User app sources. `src/` and `corvid.toml` are always emitted
-# because they are the structural minimum a `corvid new` app
-# produces. `tools.py`, `migrations/`, `evals/`, and `traces/`
-# are emitted ONLY when present at render time — see slice 33Q4
-# in the function's doc comment for the rationale.
+# User app sources. `src/` is always emitted; `corvid.toml`,
+# `tools.py`, `migrations/`, `evals/`, and `traces/` are emitted ONLY
+# when present at render time — see slice 33Q4 in the function's doc
+# comment for the rationale.
 {copy_block}
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \

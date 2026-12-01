@@ -53,7 +53,7 @@ fn generated_deploy_files_serve_each_reference_app() {
         assert!(compose.contains("services:") && compose.contains("healthcheck:"), "{app}: {compose}");
         let fly: toml::Value = toml::from_str(&fs::read_to_string(out.path().join("paas").join("fly.toml")).unwrap())
             .unwrap_or_else(|e| panic!("{app}: fly.toml parses: {e}"));
-        assert_eq!(fly["app"].as_str(), Some(app), "{app}: fly.toml names the app");
+        assert_eq!(fly["app"].as_str(), Some(app.replace('_', "-").as_str()), "{app}: fly.toml names the app as a DNS label");
         let k8s = fs::read_to_string(out.path().join("k8s").join("deployment.yaml")).unwrap();
         assert!(k8s.contains(r#"args: ["serve", "/app/src/main.cor""#), "{app}: the deployment serves the app: {k8s}");
         for text in [&dockerfile, &compose, &k8s] {

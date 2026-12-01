@@ -403,10 +403,10 @@ docker build -t pea:$(git rev-parse --short HEAD) -f deploy/compose/Dockerfile .
 The build context is the app folder. The Dockerfile downloads a released
 `corvid` build, and the final stage (`gcr.io/distroless/python3-debian12`)
 holds the `corvid` binary, the standard library, the Python runtime support,
-and the app's `src/`, `corvid.toml`, `migrations/`, `evals/` and `traces/`
-(see `crates/corvid-cli/src/deploy_cmd/package.rs`). The generated
-Dockerfile always copies `corvid.toml`, and this app has none, so the build
-stops at that line until the app folder has one.
+and the app's `src/`, plus whichever of `corvid.toml`, `tools.py`,
+`migrations/`, `evals/` and `traces/` the app folder has (see
+`crates/corvid-cli/src/deploy_cmd/package.rs`). This app has no
+`corvid.toml`, so none is copied.
 
 ### First production boot — sequence of operations
 

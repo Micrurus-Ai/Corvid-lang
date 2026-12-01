@@ -45,13 +45,59 @@ struct DeploymentPlan<'a> {
 }
 
 /// The name a deployment of the app at `app` goes by: its directory's
-/// name. Every deploy target and `corvid ship` read it here.
+/// name, written as a DNS label, because Kubernetes objects, Fly apps and
+/// Compose projects all refuse anything else. `customer_support_agent`
+/// deploys as `customer-support-agent`, and `.` is the directory it names.
+/// Every deploy target and `corvid ship` read it here.
 pub(crate) fn app_name_of(app: &Path) -> Result<String> {
-    Ok(app
+    let resolved = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
+    let directory = resolved
         .file_name()
         .and_then(|name| name.to_str())
-        .context("app path must end in a valid directory name")?
-        .to_string())
+        .context("app path must end in a valid directory name")?;
+    let name = dns_label(directory);
+    anyhow::ensure!(
+        !name.is_empty(),
+        "the app directory `{directory}` has no letter or digit to name a deployment by; rename it"
+    );
+    Ok(name)
+}
+
+/// `name` as a DNS-1123 label: lowercase letters, digits and `-`, starting
+/// and ending with a letter or digit, at most 63 characters.
+fn dns_label(name: &str) -> String {
+    let mut label = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            label.push(c.to_ascii_lowercase());
+        } else if !label.ends_with('-') {
+            label.push('-');
+        }
+    }
+    let label = label.trim_matches('-');
+    label[..label.len().min(63)].trim_end_matches('-').to_string()
+}
+
+#[cfg(test)]
+mod app_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_deploy_name_is_a_dns_label() {
+        assert_eq!(dns_label("customer_support_agent"), "customer-support-agent");
+        assert_eq!(dns_label("My App!!"), "my-app");
+        assert_eq!(dns_label("__x__"), "x");
+        assert_eq!(dns_label(&"a".repeat(80)).len(), 63);
+        assert_eq!(dns_label("___"), "");
+    }
+
+    #[test]
+    fn a_dot_names_the_directory_it_stands_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("notes_app");
+        std::fs::create_dir(&app).unwrap();
+        assert_eq!(app_name_of(&app.join(".")).unwrap(), "notes-app");
+    }
 }
 
 impl<'a> DeploymentPlan<'a> {
