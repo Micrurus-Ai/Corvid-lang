@@ -192,7 +192,7 @@ impl<'a> Checker<'a> {
                 if member.name != "embed" {
                     return refuse(self, format!("an embedding model has no `{}`; it has `embed(text)`", member.name));
                 }
-                let embedding = Type::Embedding(crate::EmbeddingOf { model: model.to_string(), dimension: encoder.dimension() });
+                let embedding = Type::Embedding(super::types::local_embedding(model, &encoder));
                 let [(given, arg_span)] = arg_types.as_slice() else {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::ArityMismatch { callee: format!("{model}.embed"), expected: 1, got: arg_types.len() },

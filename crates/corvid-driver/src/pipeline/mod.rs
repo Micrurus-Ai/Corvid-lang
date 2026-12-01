@@ -96,7 +96,7 @@ pub(crate) fn typecheck_with_sources(
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
         let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
         let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(&modules, source_path, &models, config, open_source);
+            typecheck_imported_modules(file, &modules, source_path, &models, config, open_source);
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
             result: DriverTypecheck {
@@ -176,6 +176,7 @@ pub(crate) fn lower_driver_file(
 }
 
 fn typecheck_imported_modules(
+    root_file: &corvid_ast::File,
     modules: &ModuleResolution,
     root_path: &Path,
     root_models: &ModelTable,
@@ -188,6 +189,9 @@ fn typecheck_imported_modules(
     let mut diagnostics = Vec::new();
     let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
     loaded.sort_by(|a, b| a.path.cmp(&b.path));
+    // Each declared model's name, the file that declares it and what it
+    // declares, starting with the root file's.
+    let mut declared_models: HashMap<String, (PathBuf, String)> = root_file_models(root_file, root_path);
     // Each program-wide model name, a language or an embedding model's,
     // and the file that imports it.
     let mut language_models: HashMap<String, PathBuf> = root_models
@@ -213,6 +217,31 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..diagnostic
         }));
+        // A declared model is known by its name across the program too: its
+        // agents call it, prompts route to it and its vectors are typed by
+        // it, so two files may declare one name only as the same model.
+        for decl in &module.file.decls {
+            if let Decl::Model(model) = decl {
+                let shape = model_shape(model);
+                match declared_models.get(&model.name.name) {
+                    Some((first, first_shape)) if *first_shape != shape && *first != module.path => diagnostics.push(Diagnostic {
+                        origin: Some((module.path.clone(), module.source.clone())),
+                        span: model.name.span,
+                        message: format!(
+                            "the model name `{}` is also declared, differently, by `{}`; a model is known by its name across the program",
+                            model.name.name,
+                            first.display()
+                        ),
+                        hint: Some("declare it once and import it, or give one of them another name".into()),
+                        code: "E0341",
+                    }),
+                    Some(_) => {}
+                    None => {
+                        declared_models.insert(model.name.name.clone(), (module.path.clone(), shape));
+                    }
+                }
+            }
+        }
         // A prompt routes to a language model by its name, and an embedding
         // model's vectors are known by its name (`Embedding<minilm>`), each
         // one name across the whole program, so two imports may not give
@@ -446,4 +475,22 @@ fn named_across_the_program(model: &corvid_types::LoadedModel) -> Option<(&'stat
         corvid_types::LoadedModel::Embedder(_) => Some(("embedding model", "an embedding model's vectors are known by its name")),
         _ => None,
     }
+}
+
+/// What a model declaration says, without where it says it, so two files
+/// declaring one model are told apart from two declaring different ones.
+fn model_shape(model: &corvid_ast::ModelDecl) -> String {
+    let mut fields: Vec<String> = model.fields.iter().map(|field| format!("{}={:?}", field.name.name, field.value)).collect();
+    fields.sort();
+    fields.join(";")
+}
+
+fn root_file_models(file: &corvid_ast::File, path: &Path) -> HashMap<String, (PathBuf, String)> {
+    file.decls
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Model(model) => Some((model.name.name.clone(), (path.to_path_buf(), model_shape(model)))),
+            _ => None,
+        })
+        .collect()
 }

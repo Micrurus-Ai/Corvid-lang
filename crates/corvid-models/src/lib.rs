@@ -37,7 +37,7 @@ pub use gguf::{Architecture, GgufEngine, GgufFile, LanguageModelInfo};
 pub use gguf::{GenerationSettings, Generated, StopReason};
 #[cfg(any(feature = "gguf", feature = "whisper"))]
 pub use device::ComputeDevice;
-pub use identity::{sha256_hex, sha256_of_file, ModelIdentity};
+pub use identity::{embedding_model_identity, sha256_hex, sha256_of_file, ModelIdentity, LOCAL_EMBEDDING_PROVIDER};
 pub use loaded::LoadedModel;
 pub use model_file::{ExecutionProvider, ModelBackend, ModelFile};
 #[cfg(feature = "onnxruntime")]

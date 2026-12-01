@@ -20,6 +20,18 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     corvid_hex::encode(&Sha256::digest(bytes))
 }
 
+/// The provider name a local embedding model's identity is made under,
+/// with its folder's SHA-256 as the model's id (embeddings E5).
+pub const LOCAL_EMBEDDING_PROVIDER: &str = "local";
+
+/// The identity of an embedding model: its provider and the provider's id
+/// for it, hashed. Every stored vector carries it, the runtime checks it,
+/// and the checker compares `Embedding<m>` types by it, so the one function
+/// decides what "the same model" means everywhere.
+pub fn embedding_model_identity(provider: &str, model_id: &str) -> String {
+    sha256_hex(format!("{provider}:{model_id}").as_bytes())
+}
+
 /// The SHA-256 of the file at `path`, read a piece at a time, so a model
 /// of several gigabytes is never held in memory to name it.
 pub fn sha256_of_file(path: &std::path::Path) -> std::io::Result<String> {
