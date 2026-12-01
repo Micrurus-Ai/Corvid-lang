@@ -1709,6 +1709,13 @@ pub enum IrCallKind {
     /// breadth B3): the prompt goes to the model's provider. It answers
     /// `Bytes` in the declared format.
     Draw { model: String },
+    /// `ranker.rerank(query, items, fn (item) -> text)` on an imported
+    /// cross-encoder (AI breadth B4): `name` is the import's alias. It
+    /// answers the items best first, each with the reranker's score.
+    Rerank {
+        name: String,
+        declared_in: Option<std::path::PathBuf>,
+    },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,
 }

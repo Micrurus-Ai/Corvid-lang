@@ -566,7 +566,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             match kind {
                 IrCallKind::Model { name, .. }
                 | IrCallKind::Tokenizer { name, .. }
-                | IrCallKind::Transcribe { name, .. }
+                | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. }
                 | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => {
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
                 }

@@ -65,6 +65,7 @@ mod speech_calls;
 mod image_generation;
 mod media_generation;
 mod media_kind;
+mod rerank_calls;
 mod speech_synthesis;
 mod transcription_calls;
 mod tokenizer_calls;
