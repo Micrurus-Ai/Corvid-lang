@@ -178,7 +178,7 @@ pub(super) async fn run_admitted(
     progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
 ) -> (Response, corvid_runtime::run_progress::RunState) {
     match run_with(state, endpoint, enforced, inputs, trace, progress, None).await {
-        JobRun::Ended { response, ended } => (response, ended),
+        JobRun::Ended { response, ended, .. } => (response, ended),
         // Only a run in a durable job waits; `run_with` reports none here.
         JobRun::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
     }
@@ -188,7 +188,10 @@ pub(super) async fn run_admitted(
 /// its reply, or it is waiting for a provider until a time (durable action
 /// runs DR-2).
 pub(super) enum JobRun {
-    Ended { response: Response, ended: corvid_runtime::run_progress::RunState },
+    /// `failed_to_run`: the run did not finish (a provider down, a runtime
+    /// error), as against an action that answered, its declared error
+    /// result included. Only a run that failed to run is retried.
+    Ended { response: Response, ended: corvid_runtime::run_progress::RunState, failed_to_run: bool },
     Waiting { until_ms: u64, reason: String },
 }
 
@@ -270,6 +273,7 @@ async fn run_with(
         }
     }
     let ended = super::action_runs::ended_state(&outcome);
+    let failed_to_run = outcome.is_err();
     super::activity_log::ran(state, activity.as_deref(), &endpoint.agent, &outcome);
     if let (Some(id), Some(log)) = (activity.as_deref(), &change_log) {
         super::activity_log::changed(state, id, &outcome, log);
@@ -280,7 +284,7 @@ async fn run_with(
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
-    JobRun::Ended { response: with_run_header(state, &runtime, response), ended }
+    JobRun::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }
 
 /// The action's arguments, in declaration order, from a JSON or form body.

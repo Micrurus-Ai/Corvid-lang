@@ -166,8 +166,12 @@ impl App {
     }
 
     fn start() -> Self {
+        Self::start_source(&program(KEPT))
+    }
+
+    fn start_source(source: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("main.cor"), program(KEPT)).unwrap();
+        std::fs::write(dir.path().join("main.cor"), source).unwrap();
         std::fs::create_dir_all(dir.path().join("state")).unwrap();
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         let mut app = Self { dir, port, served: None };
@@ -330,4 +334,30 @@ fn a_durable_runs_stream_keeps_increasing_ids_across_a_restart_and_closes_at_the
     }
     assert_eq!(last.1["state"], "succeeded", "the final snapshot, then the stream closes: {}", last.1);
     assert!(last.1.get("result").is_none(), "the stream carries no result; the status URL does");
+}
+
+/// A durable run that does not finish (here, a division by zero) is tried
+/// again as its agent's `@retry` says, then ends `failed`. Without `@retry`
+/// it is tried once. Every attempt is one more run of the same job.
+#[test]
+fn a_durable_run_that_fails_to_run_is_retried_as_its_retry_says() {
+    let risky = |retry: &str| {
+        program(KEPT).replace(
+            "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n    return classify(text)",
+            &format!("{retry}action sort_ticket(text: String, divisor: Int) -> String requires permission(\"tickets.sort\"):\n    ratio = 10 / divisor\n    return classify(text + ratio.to_string())"),
+        )
+    };
+    for (retry, attempts) in [("@retry(max_attempts: 3, backoff: linear 10)\n", 3), ("", 1)] {
+        let app = App::start_source(&risky(retry));
+        let ana = seed_actor(&app.data(), "ana", "sorter");
+        let body = json!({ "text": "late", "divisor": 0 }).to_string();
+        let (status, _, receipt) = request(app.port, "POST", "/actions/sort_ticket", &body, &with(&ana, ("Prefer", "respond-async"))).unwrap();
+        assert_eq!(status, 202, "{receipt}");
+        let run = receipt["run"].as_str().unwrap().to_string();
+        let ended = app.status_until(&run, &ana, |s| s["state"] == "failed");
+        assert!(ended["result"]["status"].as_u64().unwrap() >= 400, "{ended}");
+        let queue = rusqlite::Connection::open(app.data().join("durable_runs").join("durable_jobs.sqlite")).unwrap();
+        let made: i64 = queue.query_row("select attempts from queue_jobs", [], |row| row.get(0)).unwrap();
+        assert_eq!(made as u64, attempts, "{retry:?}: {ended}");
+    }
 }
