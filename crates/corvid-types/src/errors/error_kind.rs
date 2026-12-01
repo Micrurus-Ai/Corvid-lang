@@ -663,6 +663,9 @@ pub enum TypeErrorKind {
     /// A route declared with `HEAD` or `OPTIONS`, which the server
     /// answers itself (B05: the methods exist for connector operations).
     RouteMethodAnsweredByServer { server: String, method: String, path: String },
+    /// `runs kept:` on a server is not a fixed, positive duration (durable
+    /// action runs DR-1).
+    RunRetentionInvalid { server: String, message: String },
 
     /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
     /// that cannot be served: an unknown scheme, a missing or misplaced
@@ -943,6 +946,7 @@ impl TypeErrorKind {
             Self::DuplicateServerRoute { .. } => "E0720",
             Self::GetRouteBody { .. } => "E0721",
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
+            Self::RunRetentionInvalid { .. } => "E0730",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::ResponseOutsideCaller { .. } => "E0802",
@@ -1134,6 +1138,9 @@ impl TypeErrorKind {
             }
             Self::RankedOutsideSearch { place } => {
                 format!("`Ranked` cannot be {place}: a score is measured by a search or a reranker, never claimed or read back")
+            }
+            Self::RunRetentionInvalid { server, message } => {
+                format!("server `{server}`'s `runs kept:` is not a retention: {message}")
             }
             Self::BatchPromptUnusable { prompt, reason } => {
                 format!("`with batch` on the prompt `{prompt}` cannot be sent as a batch: {reason}")
@@ -1749,6 +1756,9 @@ impl TypeErrorKind {
             ),
             Self::ApproximateSearchUnavailable { .. } => Some(
                 "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
+            ),
+            Self::RunRetentionInvalid { .. } => Some(
+                "write how long a finished durable run stays readable as a fixed duration, such as `runs kept: 168 hours`".into(),
             ),
             Self::BatchPromptUnusable { .. } => Some(
                 "a batch answers one whole request, hours later, from a provider's batch API: remove `with batch`, or make the prompt a single call to a hosted model that answers whole".into(),

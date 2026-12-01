@@ -527,6 +527,7 @@ extend Customer:
 traces: none
 
 server api:
+    runs kept: 168 hours
     route GET "/health" -> json HealthStatus:
         return HealthStatus(true)
     @approval(role: "reviewer", risk: "status_update", data: "internal", expires_ms: 600000, max_cost_usd: $0, irreversible: false)
@@ -855,6 +856,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("server_decl", "server_and_schedule"),
     ("route_decl", "server_and_schedule"),
     ("media_response", "server_and_schedule"),
+    ("runs_kept", "server_and_schedule"),
     ("route_query", "server_and_schedule"),
     ("live_decl", "server_and_schedule"),
     ("approval_arg", "server_and_schedule"),

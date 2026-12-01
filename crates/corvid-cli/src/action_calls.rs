@@ -41,10 +41,20 @@ pub(crate) struct ActionEndpoint {
     /// tool it can reach is reversible, and nothing it reaches is a call the
     /// strict walk cannot see (agent activity AA-2).
     pub(crate) reversible: bool,
+    /// The action can reach a `with batch` prompt, so it runs as a durable
+    /// job and is called only for a run receipt (durable action runs
+    /// DR-1). Read from the contract, which decides it.
+    pub(crate) durable: bool,
 }
 
 /// Every declared action.
 pub(crate) fn catalog(ir: &corvid_ir::IrFile) -> anyhow::Result<Vec<Arc<ActionEndpoint>>> {
+    catalog_marking_durable(ir, &|_| false)
+}
+
+/// Every declared action, each marked durable when `durable` says so: the
+/// served contract's `progress.durable`.
+pub(crate) fn catalog_marking_durable(ir: &corvid_ir::IrFile, durable: &dyn Fn(&str) -> bool) -> anyhow::Result<Vec<Arc<ActionEndpoint>>> {
     let mut catalog = Vec::new();
     for action in &ir.actions {
         let agent = ir
@@ -73,6 +83,7 @@ pub(crate) fn catalog(ir: &corvid_ir::IrFile) -> anyhow::Result<Vec<Arc<ActionEn
             params,
             callers,
             reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
+            durable: durable(&action.name),
         }));
     }
     Ok(catalog)

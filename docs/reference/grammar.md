@@ -383,7 +383,15 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept)+ DEDENT
+
+# Durable action runs DR-1: how long a finished durable run's result stays
+# readable, at most once per server. A program with an action that can reach
+# a `with batch` prompt must declare it to be served. `runs` and `kept` are
+# contextual: ordinary names elsewhere.
+# The duration is the language's duration literal, so a day (no fixed
+# length) is refused (E0730).
+runs_kept         ::= 'runs' 'kept' ':' INT duration_unit
 
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?

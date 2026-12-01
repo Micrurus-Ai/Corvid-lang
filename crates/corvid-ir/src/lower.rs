@@ -739,6 +739,8 @@ impl<'a> Lowerer<'a> {
             id: self.remap_def_id(id),
             name: s.name.name.clone(),
             routes: s.routes.iter().map(|r| self.lower_route(r)).collect(),
+            // Checked by the checker, so a lowered retention reads.
+            runs_kept_ms: s.runs_kept.as_ref().and_then(|retention| corvid_types::run_retention::kept_millis(retention).ok()),
             span: s.span,
         }
     }

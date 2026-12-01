@@ -315,6 +315,7 @@ mod tests {
                 id: DefId(1),
                 name: "api".to_string(),
                 routes: vec![route],
+                runs_kept_ms: None,
                 span: span(),
             }],
             models: vec![],
