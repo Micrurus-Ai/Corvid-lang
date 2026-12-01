@@ -66,6 +66,15 @@ impl Place<'_> {
         }
     }
 
+    /// Where a form or button naming an action is: in an imported module
+    /// when the search found it there.
+    fn of_site(&self, site: &corvid_driver::agent_graph::ActionUseSite) -> String {
+        match site.module.as_deref() {
+            Some(path) => format!("{}:{}", self.modules.get(path).map_or(path, |module| module.label.as_str()), site.line),
+            None => format!("{}:{}", self.file_name(), site.line),
+        }
+    }
+
     fn file_name(&self) -> String {
         self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
@@ -102,8 +111,8 @@ fn surface_line(name: &str, surface: &ActionSurface, place: &Place<'_>) -> Strin
             None => "not offered to assistants".to_string(),
         },
     ];
-    for (builder, container, span) in &surface.used_by {
-        parts.push(format!("{builder} in {container} ({})", place.at(*span)));
+    for site in &surface.used_by {
+        parts.push(format!("{} in {} ({})", site.builder, site.container, place.of_site(site)));
     }
     parts.join(", ")
 }

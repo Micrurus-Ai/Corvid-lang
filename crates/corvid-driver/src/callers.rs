@@ -41,6 +41,12 @@ pub struct Caller {
     pub file: PathBuf,
     pub line: usize,
     pub column: usize,
+    /// The holder's id in `corvid graph` (an agent's or action's name, or
+    /// a route's `server:METHOD path`), so the graph lists the forms that
+    /// call an action from this one search. `None` for a function, test or
+    /// eval, which the graph does not draw.
+    #[serde(skip)]
+    pub graph_id: Option<String>,
 }
 
 /// One module as the search sees it.
@@ -55,35 +61,65 @@ struct ModuleView<'a> {
 /// Every use of the declaration `name` in the program at `source_path`.
 /// An unknown name is refused with the declarations it could have meant.
 pub fn callers_of(source: &str, source_path: &Path, name: &str) -> Result<Vec<Caller>, String> {
-    let tokens = corvid_syntax::lex(source).map_err(|_| "the program does not lex; call `check`".to_string())?;
-    let (file, _) = corvid_syntax::parse_file(&tokens);
-    let resolved = corvid_resolve::resolve(&file);
-    let (modules, _, _) = crate::modules::resolve_module_graph(&file, source_path, &|_| None);
-    let root_path = source_path.canonicalize().unwrap_or_else(|_| source_path.to_path_buf());
-    let mut views = vec![ModuleView {
-        path: root_path,
-        source,
-        file: &file,
-        resolved: &resolved,
-        imports: modules.root_import_map(),
-    }];
-    let mut loaded: Vec<_> = modules.all_modules.values().collect();
-    loaded.sort_by(|a, b| a.path.cmp(&b.path));
-    for module in loaded {
-        views.push(ModuleView {
-            path: module.path.clone(),
-            source: module.source.as_str(),
-            file: module.file.as_ref(),
-            resolved: module.resolved.as_ref(),
-            imports: module.imports.clone(),
-        });
+    UseSearch::new(source, source_path)?.uses_of(name)
+}
+
+/// The program read once, to find the uses of any number of declarations:
+/// `corvid graph` asks it for every action's forms and buttons.
+pub struct UseSearch<'s> {
+    source: &'s str,
+    root_path: PathBuf,
+    file: File,
+    resolved: Resolved,
+    modules: corvid_resolve::ModuleResolution,
+}
+
+impl<'s> UseSearch<'s> {
+    pub fn new(source: &'s str, source_path: &Path) -> Result<Self, String> {
+        let tokens = corvid_syntax::lex(source).map_err(|_| "the program does not lex; call `check`".to_string())?;
+        let (file, _) = corvid_syntax::parse_file(&tokens);
+        let resolved = corvid_resolve::resolve(&file);
+        let (modules, _, _) = crate::modules::resolve_module_graph(&file, source_path, &|_| None);
+        let root_path = source_path.canonicalize().unwrap_or_else(|_| source_path.to_path_buf());
+        Ok(Self { source, root_path, file, resolved, modules })
     }
 
+    /// The canonical path of the program's own file, as a use in it names.
+    pub fn root_path(&self) -> &Path {
+        &self.root_path
+    }
+
+    /// Every use of the declaration `name`. An unknown name is refused
+    /// with the declarations it could have meant.
+    pub fn uses_of(&self, name: &str) -> Result<Vec<Caller>, String> {
+        let mut views = vec![ModuleView {
+            path: self.root_path.clone(),
+            source: self.source,
+            file: &self.file,
+            resolved: &self.resolved,
+            imports: self.modules.root_import_map(),
+        }];
+        let mut loaded: Vec<_> = self.modules.all_modules.values().collect();
+        loaded.sort_by(|a, b| a.path.cmp(&b.path));
+        for module in loaded {
+            views.push(ModuleView {
+                path: module.path.clone(),
+                source: module.source.as_str(),
+                file: module.file.as_ref(),
+                resolved: module.resolved.as_ref(),
+                imports: module.imports.clone(),
+            });
+        }
+        uses_in(&views, name)
+    }
+}
+
+fn uses_in(views: &[ModuleView<'_>], name: &str) -> Result<Vec<Caller>, String> {
     // The module that declares `name` (not one that imports it).
     let declaring = views
         .iter()
         .position(|view| declared_here(view.resolved, name).is_some())
-        .ok_or_else(|| unknown_name(&views, name))?;
+        .ok_or_else(|| unknown_name(views, name))?;
     let declaring_path = views[declaring].path.clone();
 
     let mut found = Vec::new();
@@ -123,6 +159,7 @@ pub fn callers_of(source: &str, source_path: &Path, name: &str) -> Result<Vec<Ca
             file: view.path.clone(),
             line,
             column,
+            graph_id: Some(name.to_string()),
         });
     }
     found.sort_by(|a, b| (&a.file, a.line, a.column).cmp(&(&b.file, b.line, b.column)));
@@ -166,6 +203,7 @@ fn unknown_name(views: &[ModuleView<'_>], name: &str) -> String {
 /// expressions outside the body (a test's or eval's assertions).
 struct Holder<'a> {
     label: String,
+    graph_id: Option<String>,
     body: &'a corvid_ast::Block,
     extra: Vec<&'a Expr>,
 }
@@ -193,16 +231,28 @@ fn holders(file: &File) -> Vec<Holder<'_>> {
         match decl {
             Decl::Agent(agent) => {
                 let kind = if agent.action.is_some() { "action" } else { "agent" };
-                found.push(Holder { label: format!("{kind} {}", agent.name.name), body: &agent.body, extra: Vec::new() });
+                found.push(Holder {
+                    label: format!("{kind} {}", agent.name.name),
+                    graph_id: Some(agent.name.name.clone()),
+                    body: &agent.body,
+                    extra: Vec::new(),
+                });
             }
-            Decl::Fn(function) => found.push(Holder { label: format!("fn {}", function.name.name), body: &function.body, extra: Vec::new() }),
+            Decl::Fn(function) => found.push(Holder {
+                label: format!("fn {}", function.name.name),
+                graph_id: None,
+                body: &function.body,
+                extra: Vec::new(),
+            }),
             Decl::Test(test) => found.push(Holder {
                 label: format!("test {}", test.name.name),
+                graph_id: None,
                 body: &test.body,
                 extra: assertion_exprs(&test.assertions),
             }),
             Decl::Eval(eval) => found.push(Holder {
                 label: format!("eval {}", eval.name.name),
+                graph_id: None,
                 body: &eval.body,
                 extra: assertion_exprs(&eval.assertions),
             }),
@@ -210,6 +260,7 @@ fn holders(file: &File) -> Vec<Holder<'_>> {
                 for route in &server.routes {
                     found.push(Holder {
                         label: format!("route {} {}", route.method.as_str(), route.path),
+                        graph_id: Some(crate::agent_graph::route_id(server, route)),
                         body: &route.body,
                         extra: Vec::new(),
                     });
@@ -233,7 +284,7 @@ fn collect_uses(view: &ModuleView<'_>, name: &str, target: Option<DefId>, aliase
             _ => false,
         }
     };
-    for Holder { label: holder, body, extra } in holders(view.file) {
+    for Holder { label: holder, graph_id, body, extra } in holders(view.file) {
         let mut classified: Vec<(usize, UseKind)> = Vec::new();
         let mut mentions: Vec<usize> = Vec::new();
         let mut on_expr = |expr: &Expr| {
@@ -265,7 +316,7 @@ fn collect_uses(view: &ModuleView<'_>, name: &str, target: Option<DefId>, aliase
         for start in mentions {
             let use_kind = classified.iter().find(|(at, _)| *at == start).map(|(_, kind)| *kind).unwrap_or(UseKind::Reference);
             let (line, column) = corvid_ast::line_column(view.source, start);
-            found.push(Caller { use_kind, holder: holder.clone(), file: view.path.clone(), line, column });
+            found.push(Caller { use_kind, holder: holder.clone(), file: view.path.clone(), line, column, graph_id: graph_id.clone() });
         }
     }
 }
