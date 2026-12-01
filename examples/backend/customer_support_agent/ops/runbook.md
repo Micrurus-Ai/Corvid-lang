@@ -332,60 +332,26 @@ The reference deployment is three tiers:
   lock so only one replica runs each cron tick.
 - **Data** — Postgres primary + read replica + the policy corpus index.
 
-### Fly.io reference
+### Deployment files
 
-`deploy/fly.toml` defines the canonical Fly.io deployment. Key
-parameters:
-
-- `app = "customer-support-agent"`
-- Primary region: `iad`.
-- VM size: `shared-cpu-1x`, 512 MB.
-- Auto-scaling: 1 to 3 replicas; HTTP service on internal port `8080`.
-- `[env]`: `CORVID_CONNECTOR_MODE = "mock"` by default. Production unsets
-  this to `real` only after the operator has verified the ticketing +
-  billing provider credentials are configured (§5) AND the
-  policy-grounding posture has been re-confirmed in the release
-  checklist.
-
-Deploy:
+The deployment files come from the program, so they always match what it
+reads. Generate them where you deploy from:
 
 ```
-flyctl deploy --config deploy/fly.toml
-flyctl logs --app customer-support-agent
-flyctl ssh console --app customer-support-agent --command "corvid ops show"
+corvid deploy compose examples/backend/customer_support_agent --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
+corvid deploy paas examples/backend/customer_support_agent --out deploy/paas         # fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/customer_support_agent --out deploy/k8s           # deployment.yaml
 ```
 
-Archive each production `corvid ops show` snapshot under
-`ops/snapshots/<YYYY-MM-DD>.json` so audits can diff a release against
-the deployed surface.
+Each names every variable and secret the program reads, and nothing else.
+Set them in the platform's secret store before the first deploy. A program
+that declares connectors also takes `--connector-mode mock|replay|real`; the
+deploy never picks one for you.
 
-### Kubernetes reference
-
-`deploy/k8s/` defines the canonical Kubernetes deployment in six files:
-`namespace.yaml`, `configmap.yaml`, `secret.example.yaml` (template),
-`service.yaml` (ClusterIP API + headless worker metrics + PVC),
-`deployment-api.yaml` (2 replicas, RollingUpdate, `/schema` probes),
-`deployment-worker.yaml` (durable job pool).
-
-Deploy:
-
-```
-kubectl apply -f deploy/k8s/namespace.yaml
-kubectl apply -f deploy/k8s/configmap.yaml
-kubectl apply -f deploy/k8s/secret.example.yaml   # after editing real values
-kubectl apply -f deploy/k8s/service.yaml
-kubectl apply -f deploy/k8s/deployment-api.yaml
-kubectl apply -f deploy/k8s/deployment-worker.yaml
-kubectl -n support rollout status deploy/support-api
-```
-
-### Docker Compose (single-host)
-
-```
-cd examples/backend/customer_support_agent
-docker compose -f deploy/docker-compose.yml up -d
-docker compose -f deploy/docker-compose.yml exec support corvid ops show
-```
+- Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
+  to build and deploy in one step.
+- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`.
+- Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
 
 ### Boot sequence
 

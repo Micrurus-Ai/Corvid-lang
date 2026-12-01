@@ -109,12 +109,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      # The example apps keep no hand-written deploy folder: one went stale
+      # with variables no runtime reads. This validates what `corvid deploy`
+      # generates for each app, which is what a reader gets.
+      - name: Build corvid
+        run: cargo build -p corvid-cli --bin corvid
+
+      - name: Generate each app's deploy files
+        run: |
+          set -euo pipefail
+          for a in personal_executive_agent personal_knowledge_agent finance_operations_agent customer_support_agent code_maintenance_agent shared_app_template; do
+            mode=()
+            if grep -q '^connector ' "examples/backend/$a/src/main.cor"; then mode=(--connector-mode mock); fi
+            for k in compose paas k8s; do
+              target/debug/corvid deploy "$k" "examples/backend/$a" --out "generated-deploy/$a/$k" "${mode[@]}"
+            done
+          done
+
       - name: docker compose config (each app)
         run: |
           set -euo pipefail
-          for a in personal_executive_agent personal_knowledge_agent finance_operations_agent customer_support_agent code_maintenance_agent; do
-            echo "== $a =="
-            docker compose -f "examples/backend/$a/deploy/docker-compose.yml" config -q
+          for d in generated-deploy/*/compose; do
+            echo "== $d =="
+            # Each generated file requires the secrets it names; any value parses.
+            env_file="$(mktemp)"
+            if [ -f "$d/.env.example" ]; then
+              grep -E '^[A-Z][A-Z0-9_]*=' "$d/.env.example" | sed -E 's/=.*/=placeholder/' > "$env_file" || true
+            fi
+            docker compose --env-file "$env_file" -f "$d/docker-compose.yml" config -q
           done
 
       - name: fly.toml well-formed
@@ -122,10 +157,13 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import glob, tomllib
-          for f in sorted(glob.glob("examples/backend/*/deploy/fly.toml")):
+          files = sorted(glob.glob("generated-deploy/*/paas/fly.toml"))
+          assert len(files) == 6, f"one fly.toml per app, got {files}"
+          for f in files:
               with open(f, "rb") as fh:
                   cfg = tomllib.load(fh)
-              api = cfg["processes"]["api"]
-              assert "corvid serve" in api, f"{f}: api process is not `corvid serve`: {api}"
+              assert cfg.get("app"), f"{f}: no app name"
+              checks = [c for s in cfg.get("services", []) for c in s.get("http_checks", [])]
+              assert any(c.get("path") == "/healthz" for c in checks), f"{f}: no /healthz check"
               print("ok", f)
           PY

@@ -222,8 +222,10 @@ No provider credentials are needed for local development — the default
 ```bash
 cd examples/backend/personal_executive_agent
 
-# Stage the local env. The example writes to ./local-pea/ by default.
-cp deploy/env.example .env.local
+# Stage the local env: the generated .env.example names each variable the
+# program reads. The example writes to ./local-pea/ by default.
+corvid deploy compose . --out deploy/compose
+cp deploy/compose/.env.example .env.local
 export $(grep -v '^#' .env.local | xargs)
 
 # 1. Type-check the source against the workspace stdlib.
@@ -320,12 +322,13 @@ corvid check adversarial/ungated_send.cor
 
 ### Container build
 
-The app ships a multi-stage Dockerfile in
-[`deploy/Dockerfile`](../deploy/Dockerfile). Build:
+`corvid deploy compose . --out deploy/compose` writes the multi-stage
+Dockerfile for the program, beside the Compose file. Build:
 
 ```bash
 cd examples/backend/personal_executive_agent
-docker build -t pea:$(git rev-parse --short HEAD) -f deploy/Dockerfile ../../..
+corvid deploy compose . --out deploy/compose
+docker build -t pea:$(git rev-parse --short HEAD) -f deploy/compose/Dockerfile .
 ```
 
 The build context is the repo root because the Dockerfile copies the
@@ -344,94 +347,26 @@ Image size budget: ≤80 MB. Inspect:
 docker images pea --format '{{.Repository}}:{{.Tag}} {{.Size}}'
 ```
 
-### Docker Compose (single-host staging)
+### Deployment files
 
-[`deploy/docker-compose.yml`](../deploy/docker-compose.yml) starts:
+The deployment files come from the program, so they always match what it
+reads. Generate them where you deploy from:
 
-- The PEA service on port 8080
-- An OTLP collector receiving `corvid.*` spans on port 4317
-- A Prometheus scraper polling `/metrics` every 15s
-- A Grafana instance pre-provisioned with the PEA dashboard
-
-Bring up:
-
-```bash
-docker compose -f deploy/docker-compose.yml up -d
+```
+corvid deploy compose examples/backend/personal_executive_agent --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
+corvid deploy paas examples/backend/personal_executive_agent --out deploy/paas         # fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/personal_executive_agent --out deploy/k8s           # deployment.yaml
 ```
 
-Bring down without losing state:
+Each names every variable and secret the program reads, and nothing else.
+Set them in the platform's secret store before the first deploy. A program
+that declares connectors also takes `--connector-mode mock|replay|real`; the
+deploy never picks one for you.
 
-```bash
-docker compose -f deploy/docker-compose.yml stop
-```
-
-Bring down and wipe state:
-
-```bash
-docker compose -f deploy/docker-compose.yml down -v
-```
-
-### Kubernetes (production)
-
-The reference Kubernetes manifest set ships in
-[`deploy/k8s/`](../deploy/k8s/) — six files:
-
-- `namespace.yaml` — `pea` namespace with managed-by labels.
-- `configmap.yaml` — non-secret env vars (`CORVID_ENV`,
-  `CORVID_CONNECTOR_MODE`, `CORVID_METRICS_LISTEN`, `RUST_LOG`,
-  `CORVID_OTLP_ENDPOINT`).
-- `secret.example.yaml` — template for the four runtime secrets
-  (connector-token key, API-key pepper, session signing key, CSRF
-  secret) plus `DATABASE_URL` and the optional provider keys. DO NOT
-  commit with real values — use sealed-secrets or your platform's
-  KMS-backed mechanism.
-- `deployment-api.yaml` — 2-replica Deployment for the HTTP service
-  (port 8080) with `/schema` liveness + readiness probes.
-- `deployment-worker.yaml` — 2-replica Deployment for the durable
-  job pool with 1Gi memory limit and the `--source src/main.cor`
-  argument that `corvid jobs run` requires.
-- `service.yaml` — `ClusterIP` Service for the API + headless
-  Service for worker-pool metrics scraping + PersistentVolumeClaim
-  for the shared `/data` mount.
-
-Smoke deploy from a clean cluster:
-
-```bash
-kubectl apply -f deploy/k8s/namespace.yaml
-kubectl apply -f deploy/k8s/configmap.yaml
-kubectl apply -f deploy/k8s/secret.example.yaml  # template; fill before applying
-kubectl apply -f deploy/k8s/deployment-api.yaml
-kubectl apply -f deploy/k8s/deployment-worker.yaml
-kubectl apply -f deploy/k8s/service.yaml
-
-kubectl -n pea wait --for=condition=available deployment/pea-api --timeout=120s
-kubectl -n pea wait --for=condition=available deployment/pea-worker --timeout=120s
-kubectl -n pea exec deploy/pea-api -- curl -sf http://localhost:8080/schema
-```
-
-### Fly.io / Render (managed PaaS)
-
-The Fly.io manifest at [`deploy/fly.toml`](../deploy/fly.toml) ships:
-
-- Two process groups: `api` (HTTP, autoscale 1-3 with `min_machines_running
-  = 1`) and `worker` (durable job pool, fixed count).
-- A shared `pea_data` volume mounted at `/data` for the SQLite queue +
-  trace store.
-- `auto_start_machines = true`, force-HTTPS, request-concurrency
-  hard limit 200 / soft limit 100.
-- HTTP healthcheck against `/schema` every 10s.
-- Prometheus metrics scraped from port 9090.
-- Secrets via `fly secrets set` (never in this manifest).
-
-Deploy:
-
-```bash
-fly deploy --config deploy/fly.toml
-```
-
-Render follows the same shape with a `render.yaml` blueprint. The contract
-both PaaS targets satisfy is: two services backed by one binary, shared
-state on a persistent volume, secrets injected via the platform.
+- Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
+  to build and deploy in one step.
+- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`.
+- Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
 
 ### First production boot — sequence of operations
 
@@ -483,25 +418,21 @@ running PEA process consumes signed binaries; it does not produce them.
 
 ### Secret storage in development
 
-A `deploy/env.example` template enumerates every environment variable the
-binary reads. Copy to `.env.local` and edit. **Do not commit** `.env.local`
-to source control — `.gitignore` excludes it by convention.
+`corvid deploy compose . --out deploy/compose` writes `.env.example`,
+naming each environment variable the program reads, with what reads it,
+and nothing else. Copy it to `.env.local` and fill it in. **Do not commit**
+`.env.local` to source control; `.gitignore` excludes it by convention.
 
 ```dotenv
-# deploy/env.example (excerpt)
-CORVID_CONNECTOR_MODE=mock
-CORVID_CONNECTOR_TOKEN_KEY=base64:dev-only-do-not-use-in-prod
-CORVID_API_KEY_PEPPER=dev-only-do-not-use-in-prod
-CORVID_SESSION_SIGNING_KEY=dev-only-do-not-use-in-prod
-CORVID_CSRF_SECRET=dev-only-do-not-use-in-prod
-CORVID_OTLP_ENDPOINT=http://localhost:4317
-CORVID_METRICS_LISTEN=:9090
+# deploy/compose/.env.example, as generated for this program
+# sign-in provider `google` client id
+CORVID_OAUTH_GOOGLE_CLIENT_ID=
+# sign-in provider `google` client secret
+CORVID_OAUTH_GOOGLE_CLIENT_SECRET=
 ```
 
-`corvid doctor` validates that every required key is set and rejects the
-literal string `dev-only-do-not-use-in-prod` in any environment other than
-`CORVID_ENV=development`. Running `corvid doctor` should be the first
-thing CI does in any production deployment.
+The generated Compose file refuses to start while a variable it needs is
+unset, naming it, so a missing secret is found before the first request.
 
 ### Secret storage in production
 
@@ -892,8 +823,7 @@ OpenMetrics conventions; every metric carries `service`, `tenant_id`
 
 ### Dashboards
 
-The Grafana provisioning bundle in `deploy/docker-compose.yml` includes
-the PEA dashboard at `deploy/grafana/dashboards/pea.json`. Key panels:
+The example ships no dashboard file; a PEA dashboard has these key panels:
 
 - Workday job throughput (4 jobs × workday hours × users)
 - Approval queue depth over time

@@ -8,17 +8,19 @@ eval promotion, approval-gated writes, and deployable local packaging.
 
 ## Local Boot
 
-1. Copy `deploy/env.example` into the shell environment.
+1. Generate the deployment files with `corvid deploy compose examples/backend/shared_app_template --out deploy/compose`, and set each variable its `.env.example` names.
 2. Run `corvid check examples/backend/shared_app_template/src/main.cor`.
 3. Run `corvid migrate status --dir examples/backend/shared_app_template/migrations --state examples/backend/shared_app_template/target/migrations.json`.
-4. Run `corvid build examples/backend/shared_app_template/src/main.cor --target=server`.
-5. Start the generated server and verify `GET /healthz`, `GET /readyz`, and `GET /routes`.
+4. Run `corvid serve examples/backend/shared_app_template/src/main.cor`.
+5. Verify `GET /healthz`, `GET /readyz`, and `GET /routes`.
 
 ## Deployment
 
-1. Build the container from `deploy/docker-compose.yml`.
-2. Keep `CORVID_CONNECTOR_MODE=mock` until provider credentials, rate limits,
-   replay policies, and approval sinks are configured.
+1. Generate and build: `corvid deploy compose`, `corvid deploy paas` or
+   `corvid deploy k8s` writes the files for the program as it is. A program
+   with connectors states `--connector-mode`; the deploy never picks one.
+2. Keep connectors in `mock` or `replay` until provider credentials, rate
+   limits, replay policies, and approval sinks are configured.
 3. Mount persistent storage at `/data` for database state and traces.
 4. Expose only the HTTP port required by the runtime environment.
 
