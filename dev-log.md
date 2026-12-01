@@ -1,5 +1,22 @@
 # Corvid dev log
 
+### Embeddings from a local model (E5)
+
+`import model "<sentence-transformers folder>" as minilm` gives `Embedding<minilm>` and `minilm.embed(text)`, in-process. With the local reranker (B4), a program embeds, searches and reranks with no provider.
+
+Built in three commits: the shared folder reading (`text_model`, which the reranker now uses too), the encoder with a tiny test model, then the language and runtime.
+
+Decisions:
+- **The folder says the length** and the pooling; the source repeats neither. Pooling is the model's own (mean under the mask, or the first token, normalized when listed); any other is refused, never approximated.
+- **A text too long is refused, never cut,** pointing to `text.chunks`.
+- **One identity function.** `ir_embedding_identity` gives a declared model's identity and a local folder's (its files' SHA-256 under the `local` provider); the runtime registry and the PostgreSQL column comment both call it, so what a column records is what a search checks. The same files give the same identity on every machine.
+- **Everything after `embed` is shared:** the local embedder plugs into the embedding registry, so tracing, replay, the length check, tables, `nearest` and budgets are the hosted path's.
+- **One name across the program,** as for language models (`E0339`), since vectors are known by the model's name.
+
+**Found and fixed:** the table test harness created tables from a program at a fixed path, so a program importing a model folder could not be set up; `create_tables_at` names the program's place.
+
+**Proof:** `crates/corvid-models/tests/sentence_encoder_folders.rs` and `crates/corvid-driver/tests/local_embeddings.rs`, the latter on SQLite and PostgreSQL.
+
 ### Reranking with a local cross-encoder (B4)
 
 `ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.

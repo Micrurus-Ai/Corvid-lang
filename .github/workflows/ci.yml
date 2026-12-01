@@ -315,7 +315,7 @@ jobs:
         run: cargo test --locked -p corvid-runtime --features local-models --test model_calls --test tokenizer_calls
 
       - name: cargo test -p corvid-driver --features local-models (model, tokenizer, language, speech and reranker model imports)
-        run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports --test output_constraints --test speech_model_imports --test reranker_imports --test model_backends
+        run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports --test output_constraints --test speech_model_imports --test reranker_imports --test local_embeddings --test model_backends
 
       # The Python tests load the `corvid_python` plugin beside the test
       # binary, so it is built first.

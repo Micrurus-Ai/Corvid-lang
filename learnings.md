@@ -1,5 +1,6 @@
 # Corvid — learnings
 
+Embed with no provider: `import model "models/<sentence-transformers folder>" as minilm effects: ...`, then `Embedding<minilm>` columns and `minilm.embed(text)`. The vector length comes from the folder. A text too long for the model is refused; split it with `text.chunks(size)`.
 Rerank search results with a local cross-encoder: `import model "models/<cross-encoder folder>" as ranker effects: ...`, then `ranker.rerank(question, found, fn (c) -> c.text)`. A grounded search reranked stays grounded, so it can still be cited.
 
 An assistant's request waiting for your confirmation now survives a restart of `corvid serve`. If you revoke the assistant's grant before confirming, the request is refused (`410`) and nothing runs.
