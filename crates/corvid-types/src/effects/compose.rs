@@ -205,14 +205,8 @@ fn compose_capability_dimension(
     }
 }
 
-fn capability_rank(s: &str) -> u8 {
-    match s {
-        "basic" => 0,
-        "standard" => 1,
-        "expert" => 2,
-        _ => 3,
-    }
-}
+use corvid_ast::capability_rank;
+
 
 pub(super) fn capability_max<'a>(a: &'a str, b: &'a str) -> &'a str {
     let ra = capability_rank(a);
