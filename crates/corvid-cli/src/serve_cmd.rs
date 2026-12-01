@@ -439,6 +439,7 @@ pub(crate) fn cmd_serve(
                     output_per_million: prices.output_per_million,
                     cache_read_per_million: prices.cache_read_per_million,
                     cache_write_per_million: prices.cache_write_per_million,
+                    batch_per_million: prices.batch_per_million,
                 };
                 pricing.configure(&model, runtime.model_provider_name(&model).map(str::to_string), prices, priced_by);
             }

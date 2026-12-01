@@ -88,6 +88,9 @@ pub struct ModelPrices {
     pub output_per_million: Decimal,
     pub cache_read_per_million: Option<Decimal>,
     pub cache_write_per_million: Option<Decimal>,
+    /// The input and output prices through the provider's batch API (batch
+    /// requests BR-3), declared together or not at all.
+    pub batch_per_million: Option<(Decimal, Decimal)>,
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +231,21 @@ impl Pricing for ContractPricing {
         }
     }
 
+    fn batch_price(&self, model: &str) -> ModelPrice {
+        match (self.price(model), self.models.get(model).and_then(|priced| priced.prices).and_then(|prices| prices.batch_per_million)) {
+            // A batch input token may still be a cache read or write, so the
+            // bound takes the dearest of those and the batch input price.
+            (ModelPrice::Priced { .. }, Some((input, output))) => {
+                let prices = self.models[model].prices.expect("priced");
+                ModelPrice::Priced {
+                    input_per_million: [prices.cache_read_per_million, prices.cache_write_per_million].into_iter().flatten().fold(input, Decimal::max),
+                    output_per_million: output,
+                }
+            }
+            (price, _) => price,
+        }
+    }
+
     fn default_model(&self) -> Option<String> {
         self.default_model.clone()
     }
@@ -250,6 +268,7 @@ fn declared_prices(model: &ModelDecl) -> Option<ModelPrices> {
         output_per_million: cost(corvid_ast::MODEL_OUTPUT_PRICE_FIELD)?,
         cache_read_per_million: cost(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD),
         cache_write_per_million: cost(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD),
+        batch_per_million: cost(corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD).zip(cost(corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)),
     })
 }
 
