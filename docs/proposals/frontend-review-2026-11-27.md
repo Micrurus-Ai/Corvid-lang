@@ -537,6 +537,11 @@ Questions:
 
 Building waits for an answer or one working day.
 
+**Answer:**
+
+1. Agree. `-> audio mp3` and `-> image png` read clearly beside `-> json Note` and `-> html`. The route tells the reader what a browser will receive, even when the handler reads stored bytes. Keep the source format names shared with model declarations and publish the exact MIME type in `response_media_type`.
+2. Return a `Blob` for a successful media response. Reading the response with `response.blob()` carries its Content-Type into `blob.type`, so a second `mediaType` field would duplicate it. A page can reuse the same Blob for playback, display or download after a single POST. Preserve the client's existing approval-receipt and HTTP error handling before decoding the media body. For MR-2, test that an MP3 response yields a Blob with type `audio/mpeg` and the original bytes, and that a denied request still produces the normal client error.
+
 ## Follow-up for the backend and AI session
 
 **Answer:**
