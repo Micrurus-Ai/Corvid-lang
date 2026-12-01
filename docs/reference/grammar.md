@@ -385,7 +385,12 @@ route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?
                       'route' http_method route_path
                       (route_query route_payload? | route_payload route_query?)? route_verified?
-                      '->' ('json' type_ref | 'html') uses_clause? route_policy? ':' INDENT block DEDENT
+                      '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT block DEDENT
+
+# Routes with media MR-1: the body returns `Bytes`, answered raw with the
+# format's media type. The formats are those a model may declare.
+# `audio` and `image` are contextual: ordinary names elsewhere.
+media_response    ::= 'audio' ('mp3' | 'wav' | 'flac') | 'image' ('png' | 'jpeg' | 'webp')
 
 # B14: a `live` names one table query; a subscriber receives the rows it
 # matches, then each committed change. `live` is contextual: an ordinary

@@ -1225,6 +1225,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod call;
+mod media_routes;
 mod retired;
 mod model_call;
 mod model_decl_call;

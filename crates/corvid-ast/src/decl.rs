@@ -1234,6 +1234,9 @@ pub enum RouteResponseKind {
     /// `List<Row>`, the snapshot, so the body is checked as a route's
     /// is, and [`RouteResponse::live_row`] gives the declared `Row`.
     Live,
+    /// `-> audio mp3` or `-> image png` (routes with media MR-1): the body
+    /// returns `Bytes`, answered raw with the format's media type.
+    Media(crate::MediaName),
 }
 
 impl RouteResponse {

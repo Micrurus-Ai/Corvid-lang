@@ -534,6 +534,12 @@ server api:
         return body
     route POST "/form" query HealthStatus form HealthStatus -> json HealthStatus:
         return body
+
+    route GET "/badge" -> image png:
+        return "".utf8()
+
+    route GET "/chime" -> audio mp3:
+        return "".utf8()
     @upload(max_mb: 2, retention_days: 1, mime: "text/csv", disk_over_mb: 1)
     route POST "/import" body Upload<Csv> -> json HealthStatus:
         return HealthStatus(true)
@@ -848,6 +854,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("extend_method", "extend_blocks"),
     ("server_decl", "server_and_schedule"),
     ("route_decl", "server_and_schedule"),
+    ("media_response", "server_and_schedule"),
     ("route_query", "server_and_schedule"),
     ("live_decl", "server_and_schedule"),
     ("approval_arg", "server_and_schedule"),
