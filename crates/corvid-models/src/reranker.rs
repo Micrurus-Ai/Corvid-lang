@@ -19,12 +19,8 @@ use crate::error::ModelError;
 use crate::identity::ModelIdentity;
 use crate::model_file::ModelFile;
 use crate::signature::ModelFormat;
-use sha2::{Digest, Sha256};
+use crate::text_model::{self, TextInput};
 use std::path::{Path, PathBuf};
-
-/// The model file's place in the folder: at its root, or where
-/// sentence-transformers' ONNX export puts it.
-const MODEL_PLACES: [&str; 2] = ["model.onnx", "onnx/model.onnx"];
 
 /// Whether the folder's `config.json` describes a cross-encoder: a
 /// sequence classifier. Read by [`ModelFormat::of`] to tell the folder
@@ -47,15 +43,7 @@ pub struct RerankerModel {
     #[cfg(feature = "tokenizer")]
     tokenizer: tokenizers::Tokenizer,
     /// Each input the model takes, in its order.
-    inputs: Vec<PairInput>,
-}
-
-/// What a model input carries for each pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PairInput {
-    Ids,
-    Mask,
-    Segments,
+    inputs: Vec<TextInput>,
 }
 
 impl RerankerModel {
@@ -66,27 +54,11 @@ impl RerankerModel {
         if !folder.is_dir() {
             return Err(ModelError::WrongKind { path: named.to_string(), reason: "a reranker is a model folder".to_string() });
         }
-        let model_place = MODEL_PLACES
-            .iter()
-            .find(|place| folder.join(place).is_file())
+        let model_place = text_model::model_place(folder)
             .ok_or_else(|| invalid("a reranker folder holds its ONNX model as `model.onnx` or `onnx/model.onnx`".to_string()))?;
-        let files = ["config.json", "tokenizer.json", model_place];
-        let mut manifest = String::new();
-        for file in files {
-            let path = folder.join(file);
-            if !path.is_file() {
-                return Err(invalid(format!("a reranker folder holds `config.json`, `tokenizer.json` and its ONNX model, and `{file}` is missing")));
-            }
-            let sha = crate::identity::sha256_of_file(&path)
-                .map_err(|error| ModelError::Unreadable { path: format!("{named}/{file}"), reason: error.to_string() })?;
-            manifest.push_str(&format!("{sha}  {file}\n"));
-        }
-        let identity = ModelIdentity { path: named.to_string(), format: ModelFormat::Reranker, sha256: corvid_hex::encode(&Sha256::digest(manifest.as_bytes())) };
-
-        let config: serde_json::Value = std::fs::read_to_string(folder.join("config.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .ok_or_else(|| invalid("its `config.json` is not readable JSON".to_string()))?;
+        let sha256 = text_model::folder_sha256(folder, &["config.json", "tokenizer.json", model_place], named, "reranker")?;
+        let identity = ModelIdentity { path: named.to_string(), format: ModelFormat::Reranker, sha256 };
+        let config = text_model::read_json(folder, "config.json", named)?;
         if !is_reranker_folder(folder) {
             return Err(invalid("its `config.json` names no `...ForSequenceClassification` architecture, so it is not a cross-encoder".to_string()));
         }
@@ -102,27 +74,12 @@ impl RerankerModel {
         let max_length = config.get("max_position_embeddings").and_then(serde_json::Value::as_u64).unwrap_or(512) as usize;
 
         let model = ModelFile::open(&folder.join(model_place), named)?;
-        let inputs = model
-            .signature()
-            .inputs
-            .iter()
-            .map(|input| match input.name.as_str() {
-                "input_ids" => Ok(PairInput::Ids),
-                "attention_mask" => Ok(PairInput::Mask),
-                "token_type_ids" => Ok(PairInput::Segments),
-                other => Err(invalid(format!(
-                    "its model takes `{other}`, and a cross-encoder takes `input_ids`, `attention_mask` and `token_type_ids`"
-                ))),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if !inputs.contains(&PairInput::Ids) {
-            return Err(invalid("its model takes no `input_ids`".to_string()));
-        }
+        let inputs = text_model::text_inputs(&model, named, "cross-encoder")?;
         Self::with_tokenizer(folder, identity, model, inputs, max_length)
     }
 
     #[cfg(feature = "tokenizer")]
-    fn with_tokenizer(folder: &Path, identity: ModelIdentity, model: ModelFile, inputs: Vec<PairInput>, max_length: usize) -> Result<Self, ModelError> {
+    fn with_tokenizer(folder: &Path, identity: ModelIdentity, model: ModelFile, inputs: Vec<TextInput>, max_length: usize) -> Result<Self, ModelError> {
         let invalid = |reason: String| ModelError::Invalid { path: identity.path.clone(), reason };
         let mut tokenizer = tokenizers::Tokenizer::from_file(folder.join("tokenizer.json"))
             .map_err(|error| invalid(format!("its `tokenizer.json` cannot be read: {error}")))?;
@@ -139,7 +96,7 @@ impl RerankerModel {
     }
 
     #[cfg(not(feature = "tokenizer"))]
-    fn with_tokenizer(_folder: &Path, identity: ModelIdentity, _model: ModelFile, _inputs: Vec<PairInput>, _max_length: usize) -> Result<Self, ModelError> {
+    fn with_tokenizer(_folder: &Path, identity: ModelIdentity, _model: ModelFile, _inputs: Vec<TextInput>, _max_length: usize) -> Result<Self, ModelError> {
         Err(ModelError::BackendNotBuilt { path: identity.path, format: ModelFormat::Reranker.name(), feature: ModelFormat::Reranker.feature() })
     }
 
@@ -156,7 +113,6 @@ impl RerankerModel {
     /// batch, each padded to the longest.
     #[cfg(feature = "tokenizer")]
     pub fn score(&self, query: &str, passages: &[String]) -> Result<Vec<f32>, ModelError> {
-        use crate::tensor::{TensorData, TensorValue};
         if passages.is_empty() {
             return Ok(Vec::new());
         }
@@ -166,32 +122,10 @@ impl RerankerModel {
             .map(|passage| self.tokenizer.encode((query, passage.as_str()), true))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| failed(format!("a pair cannot be tokenized: {error}")))?;
-        let length = encodings.iter().map(|encoding| encoding.get_ids().len()).max().unwrap_or(0);
-        let (mut ids, mut mask, mut segments) = (Vec::new(), Vec::new(), Vec::new());
-        for encoding in &encodings {
-            let padding = length - encoding.get_ids().len();
-            ids.extend(encoding.get_ids().iter().map(|id| i64::from(*id)).chain(std::iter::repeat_n(0, padding)));
-            mask.extend(encoding.get_attention_mask().iter().map(|m| i64::from(*m)).chain(std::iter::repeat_n(0, padding)));
-            segments.extend(encoding.get_type_ids().iter().map(|t| i64::from(*t)).chain(std::iter::repeat_n(0, padding)));
-        }
-        let shape = vec![passages.len() as u64, length as u64];
-        let tensor = |values: &Vec<i64>| TensorValue::new(shape.clone(), TensorData::Int64(values.clone())).map_err(&failed);
-        let inputs = self
-            .inputs
-            .iter()
-            .map(|input| match input {
-                PairInput::Ids => tensor(&ids),
-                PairInput::Mask => tensor(&mask),
-                PairInput::Segments => tensor(&segments),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let (inputs, _, _) = text_model::batch(&encodings, &self.inputs).map_err(&failed)?;
         let outputs = self.model.run(&inputs)?;
         let logits = outputs.first().ok_or_else(|| failed("the model gave no output".to_string()))?;
-        let scores: Vec<f32> = match &logits.data {
-            TensorData::Float32(values) => values.clone(),
-            TensorData::Float64(values) => values.iter().map(|v| *v as f32).collect(),
-            _ => return Err(failed("the model's score is not a number".to_string())),
-        };
+        let scores = text_model::floats(logits).map_err(&failed)?;
         if scores.len() != passages.len() {
             return Err(failed(format!("the model gave {} scores for {} passages", scores.len(), passages.len())));
         }
