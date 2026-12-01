@@ -23,7 +23,7 @@ async fn call_llm_uses_default_model_when_request_blank() {
 }
 
 #[tokio::test]
-async fn call_llm_fails_over_to_compatible_model_and_traces_provider_events() {
+async fn call_llm_fails_over_to_its_declared_fallback_and_traces_provider_events() {
     let dir = tempfile::tempdir().unwrap();
     let trace_path = dir.path().join("failover.jsonl");
     let r = Runtime::builder()
@@ -35,6 +35,7 @@ async fn call_llm_fails_over_to_compatible_model_and_traces_provider_events() {
         .default_model("primary")
         .model(
             RegisteredModel::new("primary")
+                .fall_back_to(["fallback"])
                 .provider("openai")
                 .capability("standard")
                 .output_format("strict_json")
