@@ -208,6 +208,14 @@ pub(super) async fn status(State(state): State<Arc<ServeState>>, Path(run): Path
 /// `GET /runs/<run>/progress`: the run's snapshots as Server-Sent Events,
 /// current first, final last.
 pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Path<String>, headers: HeaderMap) -> Response {
+    if !state.action_runs.lock().unwrap().contains_key(&run) {
+        if let Some(readable) = super::durable_runs::readable(&state, &run, &headers) {
+            return match readable {
+                Ok(_) => super::durable_runs::progress(state, run, headers),
+                Err(refused) => refused,
+            };
+        }
+    }
     let run = match authorized_run(&state, &run, &headers) {
         Ok(run) => run,
         Err(refused) => return refused,

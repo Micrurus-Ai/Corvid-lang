@@ -50,6 +50,9 @@ const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 /// One durable run, as it is stored.
 #[derive(Debug, Clone)]
 pub(super) struct DurableRun {
+    /// Raised each time what a reader sees changes: the stream's event ID,
+    /// increasing across restarts because it is stored.
+    revision: u64,
     pub(super) run: String,
     pub(super) job: String,
     pub(super) action: String,
@@ -95,7 +98,8 @@ impl DurableRuns {
                     ended_state text,
                     result_status integer,
                     result_body text,
-                    expires_at_ms integer
+                    expires_at_ms integer,
+                    revision integer not null default 1
                 )",
             )
             .map_err(|e| e.to_string())?;
@@ -122,7 +126,7 @@ impl DurableRuns {
     fn find(&self, column: &str, value: &str) -> Option<DurableRun> {
         let store = self.store.lock().unwrap();
         let sql = format!(
-            "select run, job, action, actor_id, tenant_id, activity, ended_state, result_status, result_body, expires_at_ms from durable_runs where {column} = ?1"
+            "select run, job, action, actor_id, tenant_id, activity, ended_state, result_status, result_body, expires_at_ms, revision from durable_runs where {column} = ?1"
         );
         let found = store
             .query_row(&sql, params![value], |row| {
@@ -136,6 +140,7 @@ impl DurableRuns {
                     None => None,
                 };
                 Ok(DurableRun {
+                    revision: row.get::<_, i64>(10)? as u64,
                     run: row.get(0)?,
                     job: row.get(1)?,
                     action: row.get(2)?,
@@ -169,9 +174,15 @@ impl DurableRuns {
     fn end(&self, run: &str, state: &'static str, status: u16, body: &serde_json::Value) {
         let expires = super::epoch_ms().saturating_add(self.kept_ms);
         let _ = self.store.lock().unwrap().execute(
-            "update durable_runs set ended_state = ?2, result_status = ?3, result_body = ?4, expires_at_ms = ?5 where run = ?1 and ended_state is null",
+            "update durable_runs set ended_state = ?2, result_status = ?3, result_body = ?4, expires_at_ms = ?5, revision = revision + 1 where run = ?1 and ended_state is null",
             params![run, state, status as i64, body.to_string(), expires as i64],
         );
+    }
+
+    /// What a reader sees of the run changed: it started running, or it
+    /// waits again.
+    fn changed(&self, run: &str) {
+        let _ = self.store.lock().unwrap().execute("update durable_runs set revision = revision + 1 where run = ?1", params![run]);
     }
 }
 
@@ -201,6 +212,7 @@ pub(super) fn start(
         Err(error) => return refusal(StatusCode::SERVICE_UNAVAILABLE, "durable_queue_unavailable", error.to_string()),
     };
     let run = DurableRun {
+        revision: 1,
         run: format!("r{}", crate::serve_auth::pkce::random_token()),
         job: job.id,
         action: endpoint.name.clone(),
@@ -217,12 +229,22 @@ pub(super) fn start(
 
 /// `GET /runs/<run>` for a durable run the caller may read.
 pub(super) fn status(runs: &DurableRuns, run: &DurableRun) -> Response {
+    let mut response = Json(read(runs, run, true)).into_response();
+    super::action_runs::private(response.headers_mut());
+    response
+}
+
+/// What a reader sees of the run: its state, what it waits on, and, for the
+/// status read (`with_result`), its result and expiry once it ended.
+fn read(runs: &DurableRuns, run: &DurableRun, with_result: bool) -> serde_json::Value {
     let mut body = serde_json::json!({ "run": run.run, "action": run.action, "groups": [] });
     match &run.ended {
         Some(ended) => {
             body["state"] = ended.state.into();
-            body["result"] = serde_json::json!({ "status": ended.status, "body": ended.body });
-            body["expires_at_ms"] = ended.expires_at_ms.into();
+            if with_result {
+                body["result"] = serde_json::json!({ "status": ended.status, "body": ended.body });
+                body["expires_at_ms"] = ended.expires_at_ms.into();
+            }
         }
         None => {
             match runs.queue.get(&run.job).ok().flatten() {
@@ -235,7 +257,44 @@ pub(super) fn status(runs: &DurableRuns, run: &DurableRun) -> Response {
             }
         }
     }
-    let mut response = Json(body).into_response();
+    body
+}
+
+/// `GET /runs/<run>/progress` for a durable run: its snapshots as
+/// Server-Sent Events, the current one first, one each time its stored
+/// revision rises, the final one carrying `succeeded` or `failed`, then the
+/// stream closes. The revision is the event ID, so IDs keep increasing
+/// across restarts and a page that reconnects accepts the next snapshot.
+/// Access is checked again before every event and every second while idle.
+pub(super) fn progress(state: Arc<ServeState>, run: String, headers: HeaderMap) -> Response {
+    struct Feed {
+        state: Arc<ServeState>,
+        run: String,
+        headers: HeaderMap,
+        sent: Option<u64>,
+        done: bool,
+    }
+    let feed = Feed { state, run, headers, sent: None, done: false };
+    let events = futures::stream::unfold(feed, |mut feed| async move {
+        loop {
+            if feed.done {
+                return None;
+            }
+            let (runs, run) = match readable(&feed.state, &feed.run, &feed.headers) {
+                Some(Ok(found)) => found,
+                _ => return None,
+            };
+            if feed.sent.map_or(true, |sent| run.revision > sent) {
+                feed.sent = Some(run.revision);
+                feed.done = run.ended.is_some();
+                let snapshot = read(&runs, &run, false);
+                let event = axum::response::sse::Event::default().id(run.revision.to_string()).event("progress").json_data(&snapshot);
+                return event.ok().map(|event| (event, feed));
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    let mut response = axum::response::Sse::new(futures::StreamExt::map(events, Ok::<_, std::convert::Infallible>)).into_response();
     super::action_runs::private(response.headers_mut());
     response
 }
@@ -315,6 +374,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
             return release("the stored input no longer reads as the action's input".into());
         }
     };
+    runs.changed(&run.run);
     // Renew the lease while the run is busy, so no other worker takes it.
     let heartbeat = {
         let (queue, id, worker) = (runs.queue.clone(), job.id.clone(), worker.clone());
@@ -335,6 +395,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
             if let Err(error) = runs.queue.wait_leased(&job.id, &worker, until_ms, reason) {
                 eprintln!("durable runs: cannot release a waiting run: {error}");
             }
+            runs.changed(&run.run);
         }
         super::actions::JobRun::Ended { response, ended } => {
             let status = response.status().as_u16();

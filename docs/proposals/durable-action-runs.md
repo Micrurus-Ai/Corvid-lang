@@ -75,7 +75,7 @@ Acceptance: start a durable action once, observe it waiting with provider counts
 
 - [x] DR-1 (2026-12-01). The compiler marks every action whose calls can reach a `with batch` prompt, and the contract carries `"durable": true`. Serve refuses a plain POST to one (`respond_async_required`), and refuses to start without `CORVID_SERVE_DATA_DIR` or without a declared retention.
 - [x] DR-2 (2026-12-01). Serve enqueues an admitted durable run, stores its binding with the job, and runs its own worker. Status reads come from the persisted job, with `queued` and `waiting`. Authority is rechecked on every run.
-- [ ] DR-3. The progress stream for a durable run, and a restart test: the run started before the restart is read, and finishes, after it.
+- [x] DR-3 (2026-12-01). The progress stream for a durable run, and a restart test: the run started before the restart is read, and finishes, after it.
 - [ ] DR-4. The tour demo, the invention entry and the proof row for `with batch` and durable runs (B8).
 
 ## Not in scope
@@ -101,3 +101,7 @@ Acceptance: start a durable action once, observe it waiting with provider counts
   - The queue's lease is now renewed while a run is busy (`renew_lease`), so no other worker takes it.
   - The worker takes one run at a time. A waiting run releases it.
   - A run's failure is final, since an action's failure is its reply. Retrying a durable run is filed, to follow the agent's declared `@retry`.
+- **As built in DR-3:**
+  - Each run stores a revision, raised when it starts running, waits again or ends. The revision is the stream's event ID, so IDs keep increasing across restarts.
+  - The stream sends the current snapshot first, then one per new revision. Access is checked before every event and every second while idle. The final snapshot carries `succeeded` or `failed`, then the stream closes.
+  - A snapshot carries the state and what the run waits on, never the result, which the status URL carries.

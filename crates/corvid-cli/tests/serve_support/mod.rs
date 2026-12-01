@@ -78,3 +78,58 @@ pub fn with(headers: &[(String, String)], extra: (&str, &str)) -> Vec<(String, S
     all.push((extra.0.to_string(), extra.1.to_string()));
     all
 }
+
+/// A live `GET /runs/<run>/progress`, read one event at a time.
+pub struct Progress {
+    lines: std::io::BufReader<TcpStream>,
+}
+
+impl Progress {
+    pub fn open(port: u16, path: &str, headers: &[(String, String)]) -> (u16, Self) {
+        use std::io::BufRead;
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut head = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n");
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        write!(stream, "{head}\r\n").unwrap();
+        let mut lines = std::io::BufReader::new(stream);
+        let mut status_line = String::new();
+        lines.read_line(&mut status_line).unwrap();
+        let status = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        loop {
+            let mut line = String::new();
+            lines.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        (status, Self { lines })
+    }
+
+    /// The next `progress` event's ID and data, or `None` once the stream
+    /// ends. Chunked framing lines are skipped.
+    pub fn next(&mut self) -> Option<(u64, Value)> {
+        use std::io::BufRead;
+        let (mut id, mut data) = (None, None);
+        loop {
+            let mut line = String::new();
+            if self.lines.read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            let line = line.trim_end();
+            if let Some(value) = line.strip_prefix("id:") {
+                id = value.trim().parse().ok();
+            } else if let Some(value) = line.strip_prefix("data:") {
+                data = serde_json::from_str(value.trim()).ok();
+            } else if line.is_empty() {
+                if let (Some(id), Some(data)) = (id, data.take()) {
+                    return Some((id, data));
+                }
+            } else if line == "0" {
+                return None;
+            }
+        }
+    }
+}
