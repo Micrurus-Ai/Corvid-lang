@@ -372,7 +372,7 @@ mod tests {
     /// the pgvector extension and records the column's model in its comment.
     #[test]
     fn adding_an_embedding_column_on_postgres_records_its_model() {
-        let embedding = Type::Option(Box::new(Type::Embedding(corvid_types::EmbeddingOf { model: "m".into(), dimension: 3 })));
+        let embedding = Type::Option(Box::new(Type::Embedding(corvid_types::EmbeddingOf { model: "m".into(), dimension: 3, identity: "m".into() })));
         let mut wider = table(vec![("id", Type::Int), ("meaning", embedding), ("revision", Type::Int)], &[], &[]);
         wider.engine = super::super::TableEngine::Postgres { tls: false, connections: 1 };
         wider.embedding_models = vec![("meaning".into(), "abc".into())];
@@ -392,7 +392,7 @@ mod tests {
     /// embedding's dimension is refused with the way to re-embed.
     #[test]
     fn changing_an_embeddings_dimension_is_refused() {
-        let embedding = |dimension| Type::Embedding(corvid_types::EmbeddingOf { model: "m".into(), dimension });
+        let embedding = |dimension| Type::Embedding(corvid_types::EmbeddingOf { model: "m".into(), dimension, identity: "m".into() });
         let stored = vec![column("id", "INTEGER", true, true), column("meaning", "EMBEDDING BLOB(3)", true, false), column("revision", "INTEGER", true, false)];
         let same = table(vec![("id", Type::Int), ("meaning", embedding(3)), ("revision", Type::Int)], &[], &[]);
         assert!(plan_table_change(&same, &stored).unwrap().is_none(), "the same dimension needs no change");

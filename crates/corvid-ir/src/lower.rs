@@ -72,6 +72,15 @@ pub fn lower_with_modules(
         // A module's model imports travel with its agents, each marked with
         // the module that declares it, so its calls find their own file.
         ir.imports.extend(module_ir.imports.into_iter().filter(|import| import.source == IrImportSource::Model));
+        // So do its declared models, so the runtime knows each one its
+        // agents call. A model is one name across the program: the driver
+        // refuses two different declarations under one name (E0339), so a
+        // name already here is the same declaration, kept once.
+        for model in module_ir.models {
+            if !ir.models.iter().any(|known| known.name == model.name) {
+                ir.models.push(model);
+            }
+        }
     }
 
     ir
