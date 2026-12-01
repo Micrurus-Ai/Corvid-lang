@@ -383,7 +383,7 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once)+ DEDENT
 
 # Durable action runs DR-1: how long a finished durable run's result stays
 # readable, at most once per server. A program with an action that can reach
@@ -392,6 +392,12 @@ server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_k
 # The duration is the language's duration literal, so a day (no fixed
 # length) is refused (E0730).
 runs_kept         ::= 'runs' 'kept' ':' INT duration_unit
+
+# Durable run concurrency DC-1: how many durable runs may be busy at once,
+# from 1 to 256 (E0731), at most once per server. Required beside
+# `runs kept:` for a program with a durable action; there is no default.
+# `at` and `once` are contextual, as `runs` and `kept` are.
+runs_at_once      ::= 'runs' 'at' 'once' ':' INT
 
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?

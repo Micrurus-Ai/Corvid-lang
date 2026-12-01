@@ -473,15 +473,15 @@ pub(crate) fn cmd_serve(
         .filter(|action| action.progress.as_ref().is_some_and(|progress| progress.durable))
         .map(|action| action.callable.name.clone())
         .collect();
-    let runs_kept_ms = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
-        Ok(kept) => kept,
+    let durable_settings = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
+        Ok(settings) => settings,
         Err(problem) => {
             eprintln!("error: {} {problem}", file.display());
             return Ok(1);
         }
     };
-    let durable_runs = match (runs_kept_ms, &data_dir) {
-        (Some(kept), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), kept) {
+    let durable_runs = match (durable_settings, &data_dir) {
+        (Some((kept, at_once)), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), kept, at_once) {
             Ok(runs) => Some(Arc::new(runs)),
             Err(problem) => {
                 eprintln!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
@@ -962,7 +962,7 @@ fn durable_run_settings(
     contract: &corvid_abi::app_contract::ApplicationContract,
     ir: &corvid_ir::IrFile,
     has_data_dir: bool,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<(u64, u32)>, String> {
     let Some(first) = durable_actions.first() else { return Ok(None) };
     if let Some(open) = contract
         .actions
@@ -979,14 +979,27 @@ fn durable_run_settings(
             "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: set `CORVID_SERVE_DATA_DIR` to where its runs are kept, so a restart loses no run and no batch already paid for"
         ));
     }
-    let declared: Vec<u64> = ir.servers.iter().filter_map(|server| server.runs_kept_ms).collect();
-    match declared.as_slice() {
-        [] => Err(format!(
-            "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: declare how long a finished run's result stays readable, as `runs kept: 168 hours` in a `server` block. Its result can hold a person's data, so it is never kept by default"
-        )),
-        [kept] => Ok(Some(*kept)),
-        [kept, rest @ ..] if rest.iter().all(|other| other == kept) => Ok(Some(*kept)),
-        _ => Err("declares `runs kept:` differently in more than one server; durable runs are kept once for the whole program, so declare it once".to_string()),
+    let kept = declared_once(ir.servers.iter().filter_map(|server| server.runs_kept_ms), "runs kept:").ok_or_else(|| format!(
+        "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: declare how long a finished run's result stays readable, as `runs kept: 168 hours` in a `server` block. Its result can hold a person's data, so it is never kept by default"
+    ))??;
+    // Durable run concurrency DC-1: how many runs may be busy at once is a
+    // load and cost choice, so it is declared, never assumed.
+    let at_once = declared_once(ir.servers.iter().filter_map(|server| server.runs_at_once), "runs at once:").ok_or_else(|| format!(
+        "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: declare how many of its runs may be busy at once, as `runs at once: 4` in a `server` block, beside `runs kept:`. It is a load and cost choice, so there is no default"
+    ))??;
+    Ok(Some((kept, at_once)))
+}
+
+/// A durable-run setting declared once for the whole program: `None` when
+/// no server declares it, an error when two declare it differently.
+fn declared_once<T: PartialEq + Copy>(mut declared: impl Iterator<Item = T>, field: &str) -> Option<Result<T, String>> {
+    let first = declared.next()?;
+    if declared.all(|other| other == first) {
+        Some(Ok(first))
+    } else {
+        Some(Err(format!(
+            "declares `{field}` differently in more than one server; it holds once for the whole program's durable runs, so declare it once"
+        )))
     }
 }
 

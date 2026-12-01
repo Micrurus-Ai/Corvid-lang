@@ -4,7 +4,8 @@
 //! respond_async_required`, and the server refuses to start without
 //! somewhere durable to keep its runs, a declared retention, or a sign-in
 //! for the action to run as. DR-2 and DR-3 below run the durable run whole:
-//! waiting, a restart, the result, and the progress stream.
+//! waiting, a restart, the result, and the progress stream. DC-1 runs up to
+//! the declared `runs at once:` beside each other.
 
 mod serve_support;
 
@@ -50,7 +51,7 @@ fn program(server: &str) -> String {
     format!("{MODEL_AND_PROMPT}\n{server}")
 }
 
-const KEPT: &str = "server app:\n    runs kept: 168 hours\n";
+const KEPT: &str = "server app:\n    runs kept: 168 hours\n    runs at once: 4\n";
 
 fn serve_command(dir: &Path, data: Option<&Path>, port: u16) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
@@ -91,6 +92,14 @@ fn a_durable_action_needs_a_data_dir_a_retention_and_a_sign_in() {
     let said = String::from_utf8_lossy(&no_retention.stderr);
     assert!(said.contains("runs kept: 168 hours") && said.contains("never kept by default"), "{said}");
 
+    let no_count = refused_to_start(&program("server app:\n    runs kept: 168 hours\n"), true);
+    let said = String::from_utf8_lossy(&no_count.stderr);
+    assert!(said.contains("runs at once: 4") && said.contains("no default"), "{said}");
+
+    let two_counts = refused_to_start(&program(&format!("{KEPT}\nserver other:\n    runs at once: 8\n")), true);
+    let said = String::from_utf8_lossy(&two_counts.stderr);
+    assert!(said.contains("`runs at once:` differently"), "{said}");
+
     let open = program(KEPT).replace("action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):", "action sort_ticket(text: String) -> String requires anyone:");
     let said = String::from_utf8_lossy(&refused_to_start(&open, true).stderr).to_string();
     assert!(said.contains("sort_ticket") && said.contains("requires no sign-in"), "{said}");
@@ -117,6 +126,18 @@ fn a_retention_is_a_fixed_duration() {
         Err(diagnostics) => diagnostics.into_iter().map(|d| format!("[{}] {}", d.code, d.message)).collect(),
     };
     assert!(errors.iter().any(|e| e.starts_with("[E0730]") && e.contains("no fixed length")), "{errors:#?}");
+}
+
+#[test]
+fn runs_at_once_is_from_1_to_256() {
+    for count in ["0", "257"] {
+        let errors = match corvid_driver::compile_to_ir(&program(&format!("server app:\n    runs kept: 168 hours\n    runs at once: {count}\n"))) {
+            Ok(_) => Vec::new(),
+            Err(diagnostics) => diagnostics.into_iter().map(|d| format!("[{}] {}", d.code, d.message)).collect(),
+        };
+        assert!(errors.iter().any(|e| e.starts_with("[E0731]") && e.contains("from 1 to 256")), "{count}: {errors:#?}");
+    }
+    assert!(corvid_driver::compile_to_ir(&program("server app:\n    runs kept: 168 hours\n    runs at once: 256\n")).is_ok());
 }
 
 struct Served(Child);
@@ -158,6 +179,9 @@ struct App {
     dir: tempfile::TempDir,
     port: u16,
     served: Option<Served>,
+    /// `CORVID_TEST_MOCK_LLM_LATENCY_MS`: how long the stand-in model takes
+    /// to answer each prompt, to keep a run busy.
+    latency: serde_json::Value,
 }
 
 impl App {
@@ -170,11 +194,15 @@ impl App {
     }
 
     fn start_source(source: &str) -> Self {
+        Self::start_with(source, json!({}))
+    }
+
+    fn start_with(source: &str, latency: serde_json::Value) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("main.cor"), source).unwrap();
         std::fs::create_dir_all(dir.path().join("state")).unwrap();
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        let mut app = Self { dir, port, served: None };
+        let mut app = Self { dir, port, served: None, latency };
         app.restart();
         app
     }
@@ -185,6 +213,7 @@ impl App {
         let child = serve_command(self.dir.path(), Some(&self.data()), self.port)
             .env("CORVID_TEST_MOCK_LLM", "1")
             .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
+            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", self.latency.to_string())
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
@@ -360,4 +389,35 @@ fn a_durable_run_that_fails_to_run_is_retried_as_its_retry_says() {
         let made: i64 = queue.query_row("select attempts from queue_jobs", [], |row| row.get(0)).unwrap();
         assert_eq!(made as u64, attempts, "{retry:?}: {ended}");
     }
+}
+
+/// DC-1: with `runs at once: 2`, two busy runs work beside each other and
+/// the third waits `queued` for a slot. Each run is kept busy by an ordinary
+/// prompt the stand-in model takes seconds to answer, before its batch.
+#[test]
+fn runs_at_once_runs_that_many_beside_each_other_and_queues_the_next() {
+    let source = program("server app:\n    runs kept: 168 hours\n    runs at once: 2\n")
+        .replace("    return classify(text)", "    return classify(greet(text))");
+    let app = App::start_with(&source, json!({ "greet": [6000, 6000, 6000] }));
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let runs: Vec<String> = (0..3).map(|_| app.start_run(&ana)).collect();
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let states = loop {
+        let states: Vec<String> = runs
+            .iter()
+            .map(|run| request(app.port, "GET", &format!("/runs/{run}"), "", &ana).unwrap().2["state"].as_str().unwrap().to_string())
+            .collect();
+        assert!(states.iter().filter(|state| *state == "running").count() <= 2, "never more than declared: {states:?}");
+        if states.iter().filter(|state| *state == "running").count() == 2 {
+            break states;
+        }
+        assert!(Instant::now() < deadline, "two runs never worked at once: {states:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(states.iter().filter(|state| *state == "queued").count(), 1, "the third waits for a slot: {states:?}");
+
+    // Once a busy run reaches its batch and waits, it frees its slot, and
+    // the third runs.
+    app.status_until(&runs[2], &ana, |s| s["state"] == "running" || s["state"] == "waiting");
 }

@@ -22,9 +22,10 @@
 //!   with the result and `expires_at_ms`. That deadline is fixed when the
 //!   run ends, from the program's `runs kept:`, and no read extends it.
 //!
-//! The worker takes one run at a time. A run that waits releases it, so
-//! waiting runs never hold it; how many runs may be busy at once is a load
-//! choice, declared in a later slice, never assumed.
+//! The worker keeps at most the program's `runs at once:` runs busy
+//! (durable run concurrency DC-1), leasing ready runs in the queue's order
+//! whenever one of its slots is free. A run that waits releases its slot,
+//! so waiting runs never hold one.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -75,13 +76,15 @@ pub(super) struct DurableRuns {
     store: Mutex<Connection>,
     pub(super) queue: Arc<DurableQueueRuntime>,
     kept_ms: u64,
+    /// `runs at once:`: how many runs may be busy at once.
+    at_once: u32,
     worker_id: String,
 }
 
 impl DurableRuns {
     /// Open the run store and queue under `dir`, keeping finished runs for
-    /// `kept_ms`.
-    pub(super) fn open(dir: &Path, kept_ms: u64) -> Result<Self, String> {
+    /// `kept_ms` and running at most `at_once` of them at a time.
+    pub(super) fn open(dir: &Path, kept_ms: u64, at_once: u32) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
         let queue = DurableQueueRuntime::open(dir.join("durable_jobs.sqlite")).map_err(|e| e.to_string())?;
         let store = Connection::open(dir.join("durable_runs.sqlite")).map_err(|e| e.to_string())?;
@@ -107,6 +110,7 @@ impl DurableRuns {
             store: Mutex::new(store),
             queue: Arc::new(queue),
             kept_ms,
+            at_once: at_once.max(1),
             worker_id: format!("serve-{}", crate::serve_auth::pkce::random_token()),
         })
     }
@@ -327,15 +331,28 @@ fn waiting(runs: &DurableRuns, job: &QueueJob) -> serde_json::Value {
     })
 }
 
-/// Serve's worker for its durable runs: lease a ready run, run it, repeat.
+/// Serve's worker for its durable runs: whenever fewer than `runs at once:`
+/// runs are busy, lease the next ready run and run it beside the others.
 pub(super) fn spawn_worker(state: Arc<ServeState>) {
     tokio::spawn(async move {
         let Some(runs) = state.durable_runs.clone() else { return };
+        let slots = Arc::new(tokio::sync::Semaphore::new(runs.at_once as usize));
         loop {
+            let Ok(slot) = slots.clone().acquire_owned().await else { return };
             match runs.queue.lease_next(runs.worker_id.clone(), LEASE_TTL_MS) {
-                Ok(Some(job)) => run_one(&state, &runs, job).await,
-                Ok(None) => tokio::time::sleep(IDLE).await,
+                Ok(Some(job)) => {
+                    let (state, runs) = (state.clone(), runs.clone());
+                    tokio::spawn(async move {
+                        run_one(&state, &runs, job).await;
+                        drop(slot);
+                    });
+                }
+                Ok(None) => {
+                    drop(slot);
+                    tokio::time::sleep(IDLE).await;
+                }
                 Err(error) => {
+                    drop(slot);
                     eprintln!("durable runs: cannot lease a run: {error}");
                     tokio::time::sleep(IDLE * 10).await;
                 }

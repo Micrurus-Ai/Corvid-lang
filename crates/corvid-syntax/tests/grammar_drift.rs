@@ -857,6 +857,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("route_decl", "server_and_schedule"),
     ("media_response", "server_and_schedule"),
     ("runs_kept", "server_and_schedule"),
+    ("runs_at_once", "server_and_schedule"),
     ("route_query", "server_and_schedule"),
     ("live_decl", "server_and_schedule"),
     ("approval_arg", "server_and_schedule"),

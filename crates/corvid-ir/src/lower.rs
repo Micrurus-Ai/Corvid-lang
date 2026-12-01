@@ -748,6 +748,7 @@ impl<'a> Lowerer<'a> {
             routes: s.routes.iter().map(|r| self.lower_route(r)).collect(),
             // Checked by the checker, so a lowered retention reads.
             runs_kept_ms: s.runs_kept.as_ref().and_then(|retention| corvid_types::run_retention::kept_millis(retention).ok()),
+            runs_at_once: s.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
             span: s.span,
         }
     }
