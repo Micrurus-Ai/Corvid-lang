@@ -68,17 +68,8 @@ fn generated_deploy_files_serve_each_reference_app() {
 #[test]
 fn committed_examples_set_no_variable_the_runtime_does_not_read() {
     let root = repo_root();
-    let mut read = String::new();
-    // Source the runtime runs, not tests: a test names a variable to prove
-    // it is absent, which is not reading it.
-    collect(&root.join("crates"), &mut |path| {
-        let test = path.components().any(|part| part.as_os_str() == "tests")
-            || path.file_name().is_some_and(|name| name == "tests.rs");
-        if path.extension().is_some_and(|ext| ext == "rs") && !test {
-            read.push_str(&fs::read_to_string(path).unwrap_or_default());
-        }
-    });
-    let reads = |variable: &str| read.contains(&format!("\"{variable}\"")) || read.contains(&format!("\"{variable}_"));
+    let read = runtime_source(&root);
+    let reads = |variable: &str| reads_variable(&read, variable);
     for invented in ["CORVID_DATABASE_URL", "CORVID_REQUIRE_APPROVALS"] {
         assert!(!reads(invented), "the guard must see {invented}, which no runtime reads, as unread");
     }
@@ -102,6 +93,75 @@ fn committed_examples_set_no_variable_the_runtime_does_not_read() {
     unread.dedup();
     assert!(unread.is_empty(), "examples set variables no runtime reads:
 {}", unread.join("
+"));
+}
+
+/// The source the runtime runs, not tests: a test names a variable to prove
+/// it is absent, which is not reading it.
+fn runtime_source(root: &Path) -> String {
+    let mut read = String::new();
+    collect(&root.join("crates"), &mut |path| {
+        let test = path.components().any(|part| part.as_os_str() == "tests")
+            || path.file_name().is_some_and(|name| name == "tests.rs");
+        if path.extension().is_some_and(|ext| ext == "rs") && !test {
+            read.push_str(&fs::read_to_string(path).unwrap_or_default());
+        }
+    });
+    read
+}
+
+fn reads_variable(source: &str, variable: &str) -> bool {
+    source.contains(&format!("\"{variable}\"")) || source.contains(&format!("\"{variable}_"))
+}
+
+/// The `CORVID_` names in `text`.
+fn variables_in(text: &str) -> Vec<String> {
+    text.match_indices("CORVID_")
+        .map(|(at, _)| text[at..].chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect::<String>())
+        .filter(|variable| variable.len() > "CORVID_".len())
+        .collect()
+}
+
+/// An operator's runbook names only variables some runtime reads and
+/// `corvid` commands that exist, so an operator never sets a variable that
+/// does nothing or types a command that is not there (found 2026-12-01: a
+/// runbook listed five variables no runtime reads).
+#[test]
+fn runbooks_name_only_variables_the_runtime_reads_and_commands_that_exist() {
+    let root = repo_root();
+    let read = runtime_source(&root);
+    let mut wrong = Vec::new();
+    let mut commands = std::collections::BTreeMap::<String, String>::new();
+    collect(&root.join("examples/backend"), &mut |path| {
+        let runbook = path.parent().is_some_and(|dir| dir.ends_with("ops")) && path.extension().is_some_and(|ext| ext == "md");
+        if !runbook {
+            return;
+        }
+        let shown = path.strip_prefix(&root).unwrap_or(path).display().to_string();
+        let text = fs::read_to_string(path).unwrap_or_default();
+        for variable in variables_in(&text) {
+            if !reads_variable(&read, &variable) {
+                wrong.push(format!("{shown}: {variable} is read by no runtime"));
+            }
+        }
+        for (at, _) in text.match_indices("`corvid ") {
+            let command: String = text[at + "`corvid ".len()..].chars().take_while(|c| c.is_ascii_lowercase() || *c == '-').collect();
+            if !command.is_empty() {
+                commands.entry(command).or_insert(shown.clone());
+            }
+        }
+    });
+    for (command, shown) in &commands {
+        let help = std::process::Command::new(env!("CARGO_BIN_EXE_corvid")).args([command.as_str(), "--help"]).output().unwrap();
+        if !help.status.success() {
+            wrong.push(format!("{shown}: `corvid {command}` is not a command"));
+        }
+    }
+    wrong.sort();
+    wrong.dedup();
+    assert!(!commands.is_empty(), "the guard must find the runbooks' commands");
+    assert!(wrong.is_empty(), "runbooks name what does not exist:
+{}", wrong.join("
 "));
 }
 

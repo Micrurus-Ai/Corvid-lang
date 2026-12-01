@@ -12,7 +12,7 @@ eval promotion, approval-gated writes, and deployable local packaging.
 2. Run `corvid check examples/backend/shared_app_template/src/main.cor`.
 3. Run `corvid migrate status --dir examples/backend/shared_app_template/migrations --state examples/backend/shared_app_template/target/migrations.json`.
 4. Run `corvid serve examples/backend/shared_app_template/src/main.cor`.
-5. Verify `GET /healthz`, `GET /readyz`, and `GET /routes`.
+5. Verify `GET /healthz` and `GET /readyz` answer `200`, and `GET /openapi.json` lists the routes (see `crates/corvid-cli/src/serve_cmd.rs`).
 
 ## Deployment
 
@@ -26,16 +26,22 @@ eval promotion, approval-gated writes, and deployable local packaging.
 
 ## Operational Checks
 
-- Health: `GET /healthz` returns `status = ok`.
-- Readiness: `GET /readyz` returns database, connector, and migration status.
-- Route manifest: `GET /routes` shows all public backend routes and effects.
+- Health and readiness: `GET /healthz` and `GET /readyz` answer `200` with an
+  empty body once the server is listening; they do not report database,
+  connector or migration state (see `crates/corvid-cli/src/serve_cmd.rs`).
+  Check migrations with `corvid migrate status`.
+- Route manifest: `GET /openapi.json` lists the routes and actions, and
+  `GET /.well-known/corvid` serves the application contract with each route's
+  and action's effects.
 - Eval: `corvid eval examples/backend/shared_app_template/evals/template_eval.cor`.
 - Trace fixture: `examples/backend/shared_app_template/traces/demo.lineage.jsonl`
   stays redacted and deterministic.
 
 ## Incident Response
 
-1. Freeze external writes by setting `CORVID_CONNECTOR_MODE=mock`.
+1. Freeze external writes by restarting `corvid serve` with `--mode mock`; a
+   program with connectors must state its mode, and serve has no default
+   (see `crates/corvid-cli/src/cli/root.rs`, `serve --mode`).
 2. Preserve the trace directory before restart.
 3. Run evals against the last known-good trace bundle.
 4. Inspect approval records before replaying any operation with side effects.

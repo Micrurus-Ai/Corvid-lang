@@ -2213,6 +2213,14 @@ async fn approve_approval(
             Err(resp) => return resp,
         };
 
+    // The queue's own authorization runs BEFORE the held request does: the
+    // request's side effect cannot be undone, so an approval past its
+    // expiry, or one delegated to someone else, must never run it. The
+    // transition below checks the same rule again, but only after the run.
+    if let Some(refused) = refuse_before_running(&state, &id, &reviewer, &record) {
+        return refused;
+    }
+
     // 33Q2 — peek the pending invocation BEFORE transitioning the
     // queue. If the handler errors, the approval stays at `pending`
     // so the reviewer can retry without re-granting; the invocation
@@ -2421,6 +2429,48 @@ async fn deny_approval(
 /// depth on the reviewer's real id + tenant, and its `required_role`
 /// check is satisfied by construction (there is no anonymous reviewer and
 /// no magic role gate).
+/// Refuse an approval the queue would refuse to record, before its held
+/// request runs: `410 approval_expired` (and the approval is marked
+/// expired) past its expiry, `403 approval_refused` for any other rule the
+/// queue holds, such as a delegation to someone else.
+fn refuse_before_running(
+    state: &ServeState,
+    id: &str,
+    reviewer: &corvid_runtime::AuthActor,
+    record: &corvid_runtime::approval_queue::ApprovalQueueRecord,
+) -> Option<Response> {
+    let now = corvid_runtime::tracing::now_ms();
+    let actor = reviewer_context(reviewer, record);
+    if now >= record.expires_ms {
+        let _ = state.approval_queue.expire(id, &record.tenant_id, &actor.actor_id, Some("expired before approval"), now);
+        return Some(
+            (
+                StatusCode::GONE,
+                Json(serde_json::json!({
+                    "error": "approval_expired",
+                    "id": id,
+                    "detail": "the approval expired before it was approved, so its request did not run; send the request again for a new approval",
+                })),
+            )
+                .into_response(),
+        );
+    }
+    let refused = corvid_runtime::authorize_approval_transition(
+        record,
+        &actor,
+        corvid_runtime::ApprovalTransitionKind::Approve,
+        now,
+    )
+    .err()?;
+    Some(
+        (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "approval_refused", "id": id, "detail": refused.to_string() })),
+        )
+            .into_response(),
+    )
+}
+
 fn reviewer_context(
     reviewer: &corvid_runtime::AuthActor,
     record: &corvid_runtime::approval_queue::ApprovalQueueRecord,
