@@ -993,7 +993,7 @@ fn durable_run_settings(
 /// Resolve the durable serve data directory from `CORVID_SERVE_DATA_DIR`
 /// (slice 52f). Returns `None` for the in-memory default, or `Some(dir)`
 /// after creating the directory. An empty value is treated as unset.
-fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
+pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
     match std::env::var("CORVID_SERVE_DATA_DIR") {
         Ok(value) if !value.trim().is_empty() => {
             let dir = std::path::PathBuf::from(value.trim());
@@ -1012,7 +1012,7 @@ fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
 /// lowered into IR (slice 51g), so `corvid serve` reads it straight from
 /// the AST to build its login surface (slice 52e). The source already
 /// compiled to IR above, so a parse here does not re-surface errors.
-fn declared_identity(source: &str) -> Option<corvid_ast::IdentityDecl> {
+pub(crate) fn declared_identity(source: &str) -> Option<corvid_ast::IdentityDecl> {
     let tokens = corvid_syntax::lex(source).ok()?;
     let (file, _perr) = corvid_syntax::parse_file(&tokens);
     file.decls.iter().find_map(|decl| match decl {

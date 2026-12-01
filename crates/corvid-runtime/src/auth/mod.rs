@@ -133,6 +133,22 @@ impl SessionAuthRuntime {
             .map_err(|err| RuntimeError::Other(format!("failed to read actor: {err}")))
     }
 
+    /// Every actor in the store, ordered by id: what an operator reads to
+    /// find the actor a grant names (`corvid auth actors`).
+    pub fn list_actors(&self) -> Result<Vec<AuthActor>, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn
+            .prepare(
+                "select id, tenant_id, display_name, actor_kind, auth_method, assurance_level, role_fingerprint, permission_fingerprint, created_ms, updated_ms
+                 from auth_actors order by id asc",
+            )
+            .map_err(|err| RuntimeError::Other(format!("failed to list actors: {err}")))?;
+        let rows = statement
+            .query_map([], read_actor_row)
+            .map_err(|err| RuntimeError::Other(format!("failed to list actors: {err}")))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|err| RuntimeError::Other(format!("failed to list actors: {err}")))
+    }
+
     fn init(&self) -> Result<(), RuntimeError> {
         self.conn
             .lock()
