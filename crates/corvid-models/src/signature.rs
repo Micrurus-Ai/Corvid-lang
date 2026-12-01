@@ -18,6 +18,9 @@ pub enum ModelFormat {
     /// A cross-encoder reranker (AI breadth B4): a Hugging Face model folder
     /// with an ONNX model and its tokenizer.
     Reranker,
+    /// A sentence-transformers embedding model (embeddings E5): a Hugging
+    /// Face model folder with an ONNX model, its tokenizer and its pooling.
+    SentenceEncoder,
 }
 
 impl ModelFormat {
@@ -27,7 +30,13 @@ impl ModelFormat {
         // A folder is a Hugging Face model: a cross-encoder when its
         // `config.json` says it is a sequence classifier, else Whisper.
         if path.is_dir() {
-            return Some(if crate::reranker::is_reranker_folder(path) { ModelFormat::Reranker } else { ModelFormat::Whisper });
+            return Some(if crate::reranker::is_reranker_folder(path) {
+                ModelFormat::Reranker
+            } else if crate::sentence_encoder::is_sentence_encoder_folder(path) {
+                ModelFormat::SentenceEncoder
+            } else {
+                ModelFormat::Whisper
+            });
         }
         let name = path.file_name()?.to_str()?.to_ascii_lowercase();
         if name == "tokenizer.json" || name.ends_with(".tokenizer.json") {
@@ -47,6 +56,7 @@ impl ModelFormat {
             ModelFormat::Gguf => "gguf",
             ModelFormat::Whisper => "whisper",
             ModelFormat::Reranker => "reranker",
+            ModelFormat::SentenceEncoder => "sentence-encoder",
         }
     }
 
@@ -58,7 +68,7 @@ impl ModelFormat {
             ModelFormat::Gguf => "gguf",
             ModelFormat::Whisper => "whisper",
             // It runs its ONNX model through tract and its tokenizer.
-            ModelFormat::Reranker => "onnx",
+            ModelFormat::Reranker | ModelFormat::SentenceEncoder => "onnx",
         }
     }
 }

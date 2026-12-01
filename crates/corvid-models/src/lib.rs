@@ -18,6 +18,7 @@ mod identity;
 mod loaded;
 mod model_file;
 mod reranker;
+mod sentence_encoder;
 mod text_model;
 #[cfg(feature = "onnx")]
 mod onnx;
@@ -45,6 +46,7 @@ pub use signature::{tensor_fits, tensor_type_text, Dim, ElementType, ModelFormat
 pub use tensor::{TensorData, TensorValue};
 pub use tokenizer::{TokenizerFile, TokenizerOperation};
 pub use reranker::{is_reranker_folder, RerankerModel};
+pub use sentence_encoder::{is_sentence_encoder_folder, Pooling, SentenceEncoder};
 pub use whisper::{SpeechModelInfo, WhisperModel};
 
 /// The ONNX protobuf types, for building a model in a test without a file
