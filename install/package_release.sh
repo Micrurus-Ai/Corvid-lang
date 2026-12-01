@@ -1,0 +1,66 @@
+#!/bin/bash
+# Package the built release for TARGET as dist/corvid-TARGET.FORMAT, where
+# FORMAT is tar.gz or zip. Run after the release binaries are built under
+# target/TARGET/release and their notices are in target/corvid-rust-notices.txt.
+#
+# The release workflow and the pull-request release archive check both call
+# this script, so the archive a pull request checks is laid out exactly as
+# the one a release publishes.
+set -euo pipefail
+target="$1"
+format="$2"
+name="corvid-$target"
+stage="dist/$name"
+release="target/$target/release"
+
+# Bundle the editor grammar with the compiler release rather than requiring
+# a separately published Marketplace version. The installer feeds this VSIX
+# to every supported editor CLI it finds, so highlighting is automatic and
+# version-matched with Corvid.
+mkdir -p dist
+# Node on Windows needs the Windows form of the path, which Git Bash's
+# `pwd -W` gives; elsewhere `pwd -W` fails and the plain path is right.
+root="$(pwd -W 2>/dev/null || pwd)"
+npm ci --prefix extensions/vscode-corvid
+(
+  cd extensions/vscode-corvid
+  npx --yes @vscode/vsce@3.6.2 package --out "$root/dist/corvid.vsix"
+)
+
+rm -rf "$stage"
+mkdir -p "$stage/bin" "$stage/lib" "$stage/extensions"
+case "$target" in
+  *windows*) exe=.exe ;;
+  *)         exe= ;;
+esac
+cp "$release/corvid$exe" "$release/corvid-lsp$exe" "$stage/bin/"
+cp target/corvid-rust-notices.txt "$stage/lib/"
+cp LICENSE "$stage/"
+cp dist/corvid.vsix "$stage/extensions/"
+# The runtime staticlib sits under `lib/` beside `bin/`, where
+# `staticlib_discovery::SiblingLibDir` finds it after install
+# (`$CORVID_HOME/lib/<name>`) with no environment setup.
+case "$target" in
+  *windows-msvc*) cp "$release/corvid_runtime.lib" "$stage/lib/" ;;
+  *)              cp "$release/libcorvid_runtime.a" "$stage/lib/" ;;
+esac
+# Python on demand: the plugin the runtime opens on the first Python call.
+case "$target" in
+  *windows-msvc*) cp "$release/corvid_python.dll" "$stage/lib/" ;;
+  *apple-darwin*) cp "$release/libcorvid_python.dylib" "$stage/lib/" ;;
+  *)              cp "$release/libcorvid_python.so" "$stage/lib/" ;;
+esac
+cp -R std "$stage/std"
+# The `corvid_runtime` Python package ships beside the binary, so the
+# `corvid serve` tools.py autoloader finds it at `$CORVID_HOME/runtime-py/`
+# with no PYTHONPATH or `pip install` (the package is not on PyPI).
+cp -R runtime/python "$stage/runtime-py"
+for file in LICENSE-MIT LICENSE-APACHE README.md; do
+  if [ -f "$file" ]; then cp "$file" "$stage/$file"; fi
+done
+
+case "$format" in
+  tar.gz) (cd dist && tar -czf "$name.tar.gz" "$name") ;;
+  zip)    pwsh -NoProfile -Command "Compress-Archive -Path 'dist/$name' -DestinationPath 'dist/$name.zip' -Force" ;;
+  *)      echo "Unknown archive format $format; expected tar.gz or zip" >&2; exit 1 ;;
+esac

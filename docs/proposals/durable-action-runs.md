@@ -100,7 +100,7 @@ Acceptance: start a durable action once, observe it waiting with provider counts
   - Before each run, the person is loaded by id and their roles are read fresh through `authorize_actor`, the step a session or a grant takes.
   - The queue's lease is now renewed while a run is busy (`renew_lease`), so no other worker takes it.
   - The worker takes one run at a time. A waiting run releases it.
-  - A run's failure is final, since an action's failure is its reply. Retrying a durable run is filed, to follow the agent's declared `@retry`.
+  - A run that does not finish is retried as the agent's declared `@retry` says (2026-12-01); a declared error result is final.
 - **As built in DR-3:**
   - Each run stores a revision, raised when it starts running, waits again or ends. The revision is the stream's event ID, so IDs keep increasing across restarts.
   - The stream sends the current snapshot first, then one per new revision. Access is checked before every event and every second while idle. The final snapshot carries `succeeded` or `failed`, then the stream closes.

@@ -364,6 +364,8 @@ mod tests {
 
     #[test]
     fn arms_wait_at_once_and_end_in_arm_order() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         // Smaller values wait longer, so the arms finish in reverse.
@@ -381,6 +383,8 @@ mod tests {
     /// overlap.
     #[test]
     fn calls_through_the_bridge_overlap_on_arms() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         let call = |handle: &tokio::runtime::Handle, value: i64| {
@@ -402,6 +406,8 @@ mod tests {
 
     #[test]
     fn no_more_than_the_limit_wait_at_once() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         let running = Arc::new(AtomicUsize::new(0));
@@ -425,6 +431,8 @@ mod tests {
 
     #[test]
     fn once_settle_says_stop_no_further_arm_starts() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         let bodies = (0..4).map(|n| waits(&handle, 5, 1, n)).collect();
@@ -434,6 +442,8 @@ mod tests {
 
     #[test]
     fn a_group_nested_in_an_arm_lets_the_arms_outside_run() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         let nested = |handle: &tokio::runtime::Handle| {
