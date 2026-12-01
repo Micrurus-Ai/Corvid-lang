@@ -115,6 +115,12 @@ pub struct LineageEvent {
     pub approval_id: String,
     pub data_classes: Vec<String>,
     pub cost_usd: f64,
+    /// Whether `cost_usd` is the span's whole cost: false for a model call
+    /// to a billed provider's model with no price, whose cost is unknown
+    /// (model prices MP-3). Left out when true, so lineage written before it
+    /// reads and serializes unchanged.
+    #[serde(default = "known", skip_serializing_if = "is_known")]
+    pub cost_known: bool,
     pub tokens_in: u64,
     pub tokens_out: u64,
     #[serde(default)]
@@ -139,6 +145,14 @@ pub struct LineageEvent {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
+}
+
+fn known() -> bool {
+    true
+}
+
+fn is_known(value: &bool) -> bool {
+    *value
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +226,7 @@ impl LineageEvent {
             approval_id: String::new(),
             data_classes: Vec::new(),
             cost_usd: 0.0,
+            cost_known: true,
             tokens_in: 0,
             tokens_out: 0,
             confidence: 0.0,

@@ -18,6 +18,23 @@ Decisions:
 Desktop's first loaded gate after the search-path change failed three table tests at the one-time move of pgvector into `corvid_extensions`: another process used the type, or a test's own `CREATE EXTENSION` ran, at that moment, and the setup panicked without the database's words. It now skips the lock and the move once pgvector is in place, which is every run but the first, and retries a failed attempt after rolling it back, showing the database's message and code if every try fails.
 
 **Proof:** eight concurrent runs of six table test files, starting from pgvector in `public`, all pass.
+### Model prices, MP-3: an unpriced call's cost is unknown, never $0
+
+Outside a budget, a call to a billed provider's model with no price still runs, and it was recorded as costing $0. Totals, `observe` and lineage then reported a complete-looking spend that was not.
+
+**Now:**
+- Every usage record carries `cost_known`. It is true when the model is priced, or its provider bills nothing (Ollama, a test mock), and false for an unpriced billed call.
+- The `llm.usage` event carries `cost_known` and `prices`, the per-million rates the cost came from, so a replay or an audit recomputes the cost from the event alone.
+- The ledger's totals and the `observe` summary count `unknown_cost_calls` and leave them out of `cost_usd`.
+- Lineage spans carry `cost_known` (left out when true, so lineage written before reads unchanged) and render as `cost=unknown`.
+
+The flag is `cost_known` rather than the design's `priced`, because a free local call is not unpriced: its cost is known to be $0.
+
+**Proof:**
+- the ledger and summary count unknown calls apart;
+- a lineage step of unknown cost renders as unknown, and old lineage reads as known;
+- a call's rates read back per million, cache rates included;
+- the runtime's 603 tests and the CLI's `observe` and lineage tests pass.
 
 ### `trace-diff --stack` walks the range that was typed, even in CI
 

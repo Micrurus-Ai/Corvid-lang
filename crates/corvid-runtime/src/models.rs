@@ -41,7 +41,38 @@ pub struct CallPrices {
     pub per_cache_write_token: Option<f64>,
 }
 
+#[cfg(test)]
+mod per_million_tests {
+    use super::*;
+
+    /// The record carries the rates as a declaration writes them, so a
+    /// replay or an audit recomputes the cost from the event alone.
+    #[test]
+    fn a_calls_rates_read_back_per_million() {
+        let prices = CallPrices { per_token_in: 0.00000015, per_token_out: 0.0000006, per_cache_read_token: None, per_cache_write_token: Some(0.0000001875) };
+        let json = prices.per_million_json();
+        let rate = |field: &str| json[field].as_f64().unwrap();
+        assert!((rate(corvid_ast::MODEL_INPUT_PRICE_FIELD) - 0.15).abs() < 1e-9);
+        assert!((rate(corvid_ast::MODEL_OUTPUT_PRICE_FIELD) - 0.6).abs() < 1e-9);
+        assert!(json[corvid_ast::MODEL_CACHE_READ_PRICE_FIELD].is_null());
+        assert!((rate(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD) - 0.1875).abs() < 1e-9);
+    }
+}
+
 impl CallPrices {
+    /// The rates as a model declaration writes them, in dollars per million
+    /// tokens, for the `llm.usage` record (model prices MP-3): a replay or
+    /// an audit recomputes a call's cost from the event alone.
+    pub fn per_million_json(&self) -> serde_json::Value {
+        let per_million = |per_token: f64| per_token * corvid_ast::TOKENS_PER_PRICE;
+        let mut rates = serde_json::Map::new();
+        rates.insert(corvid_ast::MODEL_INPUT_PRICE_FIELD.into(), per_million(self.per_token_in).into());
+        rates.insert(corvid_ast::MODEL_OUTPUT_PRICE_FIELD.into(), per_million(self.per_token_out).into());
+        rates.insert(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD.into(), self.per_cache_read_token.map(per_million).into());
+        rates.insert(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD.into(), self.per_cache_write_token.map(per_million).into());
+        serde_json::Value::Object(rates)
+    }
+
     /// What a call with `usage` costs: cache reads and writes at their own
     /// prices and the rest of the prompt at the input price. The cache
     /// counts are part of `prompt_tokens`, as every adapter reports them. A

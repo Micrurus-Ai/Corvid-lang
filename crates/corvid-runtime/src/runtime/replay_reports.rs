@@ -186,6 +186,7 @@ impl Runtime {
                 "completion_tokens": summary.completion_tokens,
                 "total_tokens": summary.total_tokens,
                 "cost_usd": summary.cost_usd,
+                "unknown_cost_calls": summary.unknown_cost_calls,
                 "currency": "USD",
                 "provider_count": summary.provider_count,
                 "degraded_provider_count": summary.degraded_provider_count,

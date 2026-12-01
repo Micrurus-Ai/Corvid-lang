@@ -1089,6 +1089,11 @@ impl Runtime {
         usage: crate::llm::TokenUsage,
     ) -> f64 {
         let cost_usd = self.model_call_cost(actual_model, usage);
+        // A call's cost is known when its model is priced or its provider
+        // bills nothing; otherwise it is unknown, never $0 (model prices
+        // MP-3), and the event names the rates a known cost came from.
+        let prices = self.model_prices(actual_model);
+        let cost_known = prices.is_some() || !self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed);
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());
@@ -1106,6 +1111,7 @@ impl Runtime {
             cache_read_tokens: usage.cache_read_tokens as u64,
             cache_write_tokens: usage.cache_write_tokens as u64,
             cost_usd,
+            cost_known,
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
         self.usage_ledger.record(usage_record.clone());
@@ -1123,6 +1129,8 @@ impl Runtime {
                 "cache_read_tokens": usage_record.cache_read_tokens,
                 "cache_write_tokens": usage_record.cache_write_tokens,
                 "cost_usd": usage_record.cost_usd,
+                "cost_known": usage_record.cost_known,
+                "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",
                 "unit": "token",
                 "local": usage_record.local,

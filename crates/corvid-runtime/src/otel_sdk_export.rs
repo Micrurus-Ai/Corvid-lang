@@ -323,6 +323,7 @@ mod tests {
             effect_ids: vec!["network.read".to_string()],
             data_classes: vec!["public".to_string()],
             cost_usd: cost.unwrap_or(0.0),
+            cost_known: true,
             tokens_in: 0,
             tokens_out: 0,
             confidence: 0.0,
