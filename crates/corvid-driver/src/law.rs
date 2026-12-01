@@ -153,7 +153,7 @@ fn builtin_dimensions_under_test() -> Vec<DimensionUnderTest> {
         DimensionUnderTest::from_schema(AstDimensionSchema {
             name: "cost".into(),
             composition: AstCompositionRule::Sum,
-            default: AstDimensionValue::Cost(0.0),
+            default: AstDimensionValue::Cost(corvid_types::effects::amount::Decimal::ZERO),
         }),
         DimensionUnderTest::from_schema(AstDimensionSchema {
             name: "tokens".into(),

@@ -19,6 +19,7 @@ use super::{
     EffectRegistry,
 };
 use corvid_ast::{DimensionValue, Effect, EffectConstraint};
+use super::amount::{self, Decimal};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -1124,7 +1125,7 @@ impl<'a> CostAnalyzer<'a> {
     /// it is a model file the program imports (B51 N3): its import's
     /// `effects:`. `None` for a declared model, whose cost the prompt's own
     /// effects carry.
-    fn local_model_costs(&self, name: &str) -> Option<HashMap<String, f64>> {
+    fn local_model_costs(&self, name: &str) -> Option<HashMap<String, Decimal>> {
         let import = self.file.decls.iter().find_map(|decl| match decl {
             corvid_ast::Decl::Import(import)
                 if import.source == corvid_ast::ImportSource::Model
@@ -1252,10 +1253,10 @@ fn zero_estimate(name: &str, kind: CostNodeKind, span: corvid_ast::Span) -> Cost
     }
 }
 
-fn zero_costs() -> HashMap<String, f64> {
+fn zero_costs() -> HashMap<String, Decimal> {
     COST_DIMENSIONS
         .iter()
-        .map(|dim| ((*dim).to_string(), 0.0))
+        .map(|dim| ((*dim).to_string(), Decimal::ZERO))
         .collect()
 }
 
@@ -1289,8 +1290,8 @@ fn branch_tree(
 ) -> CostTreeNode {
     let mut costs = zero_costs();
     for dim in COST_DIMENSIONS {
-        let then_cost = then_tree.costs.get(dim).copied().unwrap_or(0.0);
-        let else_cost = else_tree.costs.get(dim).copied().unwrap_or(0.0);
+        let then_cost = then_tree.costs.get(dim).copied().unwrap_or(Decimal::ZERO);
+        let else_cost = else_tree.costs.get(dim).copied().unwrap_or(Decimal::ZERO);
         costs.insert(dim.to_string(), then_cost.max(else_cost));
     }
     CostTreeNode {
@@ -1318,7 +1319,7 @@ fn wrap_if_needed(name: &str, tree: CostTreeNode, span: corvid_ast::Span) -> Cos
 /// graph shows it.
 fn tree_is_zero(tree: &CostTreeNode) -> bool {
     matches!(tree.kind, CostNodeKind::Sequence | CostNodeKind::Condition)
-        && tree.costs.values().all(|value| *value <= f64::EPSILON)
+        && tree.costs.values().all(|value| *value <= Decimal::ZERO)
         && tree.children.is_empty()
 }
 
@@ -1329,10 +1330,12 @@ fn prune_children(children: Vec<CostTreeNode>) -> Vec<CostTreeNode> {
         .collect()
 }
 
-fn add_costs(target: &mut HashMap<String, f64>, source: &HashMap<String, f64>) {
+fn add_costs(target: &mut HashMap<String, Decimal>, source: &HashMap<String, Decimal>) {
     for dim in COST_DIMENSIONS {
-        let next =
-            target.get(dim).copied().unwrap_or(0.0) + source.get(dim).copied().unwrap_or(0.0);
+        let next = amount::add(
+            target.get(dim).copied().unwrap_or(Decimal::ZERO),
+            source.get(dim).copied().unwrap_or(Decimal::ZERO),
+        );
         target.insert(dim.to_string(), next);
     }
 }
@@ -1366,7 +1369,7 @@ fn scale_tree(tree: CostTreeNode, iterations: u64, span: corvid_ast::Span) -> Co
     let costs = tree
         .costs
         .iter()
-        .map(|(dim, value)| (dim.clone(), value * iterations as f64))
+        .map(|(dim, value)| (dim.clone(), amount::times(*value, iterations)))
         .collect();
     CostTreeNode {
         name,
@@ -1421,7 +1424,7 @@ fn effect_node_for_decl(
 fn effect_node_for_prompt(
     prompt: &corvid_ast::PromptDecl,
     registry: &EffectRegistry,
-    local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, f64>>,
+    local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, Decimal>>,
 ) -> CostTreeNode {
     let effect_names: Vec<&str> = prompt
         .effect_row
@@ -1435,12 +1438,13 @@ fn effect_node_for_prompt(
     // declares on each call. The worst case is the dearest one it can
     // reach; the multipliers below then count the calls.
     for (dimension, value) in dearest_local_model(prompt, local_model_costs) {
-        *costs.entry(dimension).or_insert(0.0) += value;
+        let slot = costs.entry(dimension).or_insert(Decimal::ZERO);
+        *slot = amount::add(*slot, value);
     }
     if prompt.params.iter().any(|p| matches!(p.ty, corvid_ast::TypeRef::Function { .. })) {
         // Each tool call can require another provider turn before the final response.
         for value in costs.values_mut() {
-            *value *= (1 + corvid_ast::MAX_PROMPT_TOOL_CALLS) as f64;
+            *value = amount::times(*value, 1 + corvid_ast::MAX_PROMPT_TOOL_CALLS as u64);
         }
     }
     // Structured-output auto-repair (`with repair N`) may re-ask
@@ -1450,9 +1454,8 @@ fn effect_node_for_prompt(
     // match, or `@budget` verifies a bound the runtime can exceed:
     // a $0.30 prompt with `repair 2` is a $0.90 worst case.
     if let Some(repair) = prompt.stream.repair {
-        let multiplier = 1.0 + repair as f64;
         for value in costs.values_mut() {
-            *value *= multiplier;
+            *value = amount::times(*value, 1 + repair as u64);
         }
     }
     // Multi-dispatch clauses spend per MODEL CALL, and the runtime
@@ -1463,18 +1466,18 @@ fn effect_node_for_prompt(
     //   - progressive: worst case every stage runs;
     //   - adversarial: propose + challenge + adjudicate = 3 calls.
     // `route` and `rollout` pick ONE model per call: 1x.
-    let dispatch_calls: f64 = if let Some(ensemble) = &prompt.ensemble {
-        (ensemble.models.len() + usize::from(ensemble.disagreement_escalation.is_some())) as f64
+    let dispatch_calls: u64 = if let Some(ensemble) = &prompt.ensemble {
+        (ensemble.models.len() + usize::from(ensemble.disagreement_escalation.is_some())) as u64
     } else if let Some(progressive) = &prompt.progressive {
-        progressive.stages.len() as f64
+        progressive.stages.len() as u64
     } else if prompt.adversarial.is_some() {
-        3.0
+        3
     } else {
-        1.0
+        1
     };
-    if dispatch_calls > 1.0 {
+    if dispatch_calls > 1 {
         for value in costs.values_mut() {
-            *value *= dispatch_calls;
+            *value = amount::times(*value, dispatch_calls);
         }
     }
     // A judged output guard (slice 50l) runs an LLM judge after
@@ -1482,7 +1485,7 @@ fn effect_node_for_prompt(
     // approximated at the prompt's own per-call cost.
     if prompt.stream.judged.is_some() {
         for value in costs.values_mut() {
-            *value *= 2.0;
+            *value = amount::times(*value, 2);
         }
     }
     CostTreeNode {
@@ -1500,27 +1503,27 @@ fn effect_node_for_prompt(
 /// per call, over every model its dispatch clauses name.
 fn dearest_local_model(
     prompt: &corvid_ast::PromptDecl,
-    local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, f64>>,
-) -> HashMap<String, f64> {
+    local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, Decimal>>,
+) -> HashMap<String, Decimal> {
     let models = prompt.named_models();
-    let mut dearest: HashMap<String, f64> = HashMap::new();
+    let mut dearest: HashMap<String, Decimal> = HashMap::new();
     for costs in models.iter().filter_map(|model| local_model_costs(&model.name)) {
         for (dimension, value) in costs {
-            let slot = dearest.entry(dimension).or_insert(0.0);
-            *slot = slot.max(value);
+            let slot = dearest.entry(dimension).or_insert(Decimal::ZERO);
+            *slot = (*slot).max(value);
         }
     }
     dearest
 }
 
 
-fn numeric_dimensions_from_profile(profile: &ComposedProfile) -> HashMap<String, f64> {
+fn numeric_dimensions_from_profile(profile: &ComposedProfile) -> HashMap<String, Decimal> {
     let mut costs = zero_costs();
     for dim in COST_DIMENSIONS {
         let value = match profile.dimensions.get(dim) {
             Some(DimensionValue::Cost(value)) => *value,
-            Some(DimensionValue::Number(value)) => *value,
-            _ => 0.0,
+            Some(DimensionValue::Number(value)) => amount::from_number(*value),
+            _ => Decimal::ZERO,
         };
         costs.insert(dim.to_string(), value);
     }

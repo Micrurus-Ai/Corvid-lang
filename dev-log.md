@@ -1,5 +1,26 @@
 # Corvid dev log
 
+### Exact money, EM-3: `@budget` adds worst cases exactly at compile time
+
+The compile-time check added each step's worst case as floating-point dollars. So `@budget($0.30)` refused a program making three $0.10 calls, because the sum was 0.30000000000000004. A budget error also rounded to four decimal places, so a $0.00002 cost read as `$0.0000`, which looks free.
+
+**Now:**
+- **Read as written:** `$0.15` is read from its digits into `Decimal`, never through a float. The AST's cost, the config defaults and the whole cost analysis are exact.
+- **Worst cases:** a worst case too large for `Decimal` is held at the largest amount it holds. That over-estimate fails every budget, rather than wrapping or under-estimating.
+- **No tolerances left:** the budget comparison and the composition-law checks drop their `1e-9` tolerances.
+- **One money format:** budget errors use the same formatter as `corvid cost` and `corvid graph`, which shows every digit with at least three decimals. The old form was `constraint requires $0.5000`; it is now `$0.500`.
+
+**What stays a number:** the AST's JSON keeps costs as numbers whenever the number reads back as exactly the same amount, and writes decimal text otherwise, so existing readers see no change. The IR, the ABI and the graph document still carry floats derived from the exact amounts. Every written amount survives that conversion. Carrying `Decimal` there too is filed on the roadmap.
+
+**Proof:**
+- at compile time, three $0.10 calls fit `@budget($0.30)` and a fourth is refused, with `$0.300` and `$0.400` in the error;
+- a $0.00000015 cost keeps every digit;
+- worst cases add, scale and saturate exactly;
+- the JSON adapter round-trips both forms;
+- the type checker's and driver's 780 tests pass, along with the AST, parser, ABI, IR and differential-verify crates.
+
+This completes exact money: prices, costs, totals and budgets are exact from the source to the run, in both engines.
+
 ### Exact money, EM-2: a compiled program's budget is exact too
 
 EM-1 made the interpreter's money exact, but a compiled native program still added floating-point dollars in its observation scopes. A $0.30 `@budget` there stopped the third of three $0.10 calls, so the two ways of running a program disagreed on the same source.

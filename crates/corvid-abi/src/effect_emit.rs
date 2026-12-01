@@ -34,7 +34,7 @@ pub fn emit_effects_from_effect_names(
 fn apply_dimension(out: &mut AbiEffects, name: &str, value: &DimensionValue) {
     match (name, value) {
         ("cost", DimensionValue::Cost(v)) => {
-            out.cost = Some(AbiProjectedUsd { projected_usd: *v });
+            out.cost = Some(AbiProjectedUsd { projected_usd: v.to_float() });
         }
         ("trust", DimensionValue::Name(v)) => {
             out.trust_tier = Some(v.clone());
@@ -74,7 +74,8 @@ pub(crate) fn dim_to_json(value: &DimensionValue) -> Value {
     match value {
         DimensionValue::Bool(v) => Value::Bool(*v),
         DimensionValue::Name(v) => Value::String(v.clone()),
-        DimensionValue::Cost(v) | DimensionValue::Number(v) => {
+        DimensionValue::Cost(v) => Value::Number(Number::from_f64(v.to_float()).unwrap_or_else(|| Number::from(0))),
+        DimensionValue::Number(v) => {
             Value::Number(Number::from_f64(*v).unwrap_or_else(|| Number::from(0)))
         }
         DimensionValue::Streaming { backpressure } => {

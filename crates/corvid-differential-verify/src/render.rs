@@ -1036,7 +1036,7 @@ fn render_dimension_value(value: &DimensionValue) -> String {
     match value {
         DimensionValue::Bool(value) => value.to_string(),
         DimensionValue::Name(name) => name.clone(),
-        DimensionValue::Cost(value) => format!("${}", render_float(*value)),
+        DimensionValue::Cost(value) => format!("${value}"),
         DimensionValue::Number(value) => render_float(*value),
         DimensionValue::Streaming { backpressure } => {
             format!("streaming({})", render_backpressure(backpressure))

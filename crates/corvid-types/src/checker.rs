@@ -358,7 +358,9 @@ fn typecheck_with_everything(
 
             for constraint in &budget_constraints {
                 let dim = crate::effects::canonical_dimension_name(&constraint.dimension.name);
-                let actual = estimate.dimensions.get(&dim).copied().unwrap_or(0.0);
+                // Exact (exact money EM-3): `@budget($0.30)` admits three
+                // $0.10 calls and refuses a fourth, with no float error.
+                let actual = estimate.dimensions.get(&dim).copied().unwrap_or(crate::effects::amount::Decimal::ZERO);
                 let Some(limit) = crate::effects::numeric_constraint_value(constraint) else {
                     continue;
                 };
