@@ -1,15 +1,15 @@
-//! Deploy-manifest shape guard — slice `35V2-P42-E-LR-app-deploy-smoke-ci`.
-//!
-//! Companion to `serve_smoke.rs`: that test proves `corvid serve` works;
-//! this one proves the deploy manifests actually invoke it (and with the
-//! full in-container source path, so std imports resolve). It guards
-//! against regressing the E0-serve-3 reconciliation — e.g. a stray
-//! `corvid run --target=server` or a relative `src/main.cor` creeping
-//! back in. Pure file/TOML parsing, no Docker, runs in the normal
-//! `cargo test` job.
+//! The deploy files each reference app gets, as `corvid deploy compose`,
+//! `corvid deploy paas` and `corvid deploy k8s` generate them. The apps keep
+//! no hand-written `deploy/` folder: one went stale with variables no
+//! runtime reads (`CORVID_CONNECTOR_MODE=mock`, `CORVID_DATABASE_URL`,
+//! `CORVID_REQUIRE_APPROVALS`), and a reader copying it got the old
+//! mock-mode production setup. So these tests generate the files and check
+//! them, and a committed example may set no `CORVID_` variable the runtime
+//! does not read.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -23,65 +23,100 @@ const APPS: [&str; 5] = [
     "code_maintenance_agent",
 ];
 
+/// Generates `kind` (`compose`, `paas` or `k8s`) for `app` into `out`,
+/// as a reader would, with the connector mode only an app with connectors
+/// takes.
+fn generate(app: &str, kind: &str, out: &Path) {
+    let dir = repo_root().join("examples").join("backend").join(app);
+    let source = fs::read_to_string(dir.join("src").join("main.cor")).unwrap_or_else(|e| panic!("{app}: read main.cor: {e}"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.arg("deploy").arg(kind).arg(&dir).arg("--out").arg(out).current_dir(repo_root());
+    if source.lines().any(|line| line.starts_with("connector ")) {
+        command.args(["--connector-mode", "mock"]);
+    }
+    let output = command.output().unwrap_or_else(|e| panic!("{app}: spawn corvid deploy {kind}: {e}"));
+    assert!(output.status.success(), "{app}: corvid deploy {kind} failed: {}", String::from_utf8_lossy(&output.stderr));
+}
+
+/// Every reference app's generated Compose, Fly and Kubernetes files run
+/// `corvid serve` on its entry point, and parse.
 #[test]
-fn deploy_manifests_invoke_corvid_serve_with_full_path() {
+fn generated_deploy_files_serve_each_reference_app() {
     for app in APPS {
-        let deploy = repo_root().join("examples").join("backend").join(app).join("deploy");
-        let full_path = format!("examples/backend/{app}/src/main.cor");
+        let out = tempfile::tempdir().unwrap();
+        for kind in ["compose", "paas", "k8s"] {
+            generate(app, kind, &out.path().join(kind));
+        }
+        let dockerfile = fs::read_to_string(out.path().join("compose").join("Dockerfile")).unwrap();
+        assert!(dockerfile.contains(r#"CMD ["serve", "/app/src/main.cor""#), "{app}: the image serves the app: {dockerfile}");
+        let compose = fs::read_to_string(out.path().join("compose").join("docker-compose.yml")).unwrap();
+        assert!(compose.contains("services:") && compose.contains("healthcheck:"), "{app}: {compose}");
+        let fly: toml::Value = toml::from_str(&fs::read_to_string(out.path().join("paas").join("fly.toml")).unwrap())
+            .unwrap_or_else(|e| panic!("{app}: fly.toml parses: {e}"));
+        assert_eq!(fly["app"].as_str(), Some(app), "{app}: fly.toml names the app");
+        let k8s = fs::read_to_string(out.path().join("k8s").join("deployment.yaml")).unwrap();
+        assert!(k8s.contains(r#"args: ["serve", "/app/src/main.cor""#), "{app}: the deployment serves the app: {k8s}");
+        for text in [&dockerfile, &compose, &k8s] {
+            assert!(!text.contains("--target=server"), "{app}: no stale run command");
+        }
+    }
+}
 
-        // fly.toml: the `api` process must run `corvid serve <full path>`.
-        let fly_text = fs::read_to_string(deploy.join("fly.toml"))
-            .unwrap_or_else(|e| panic!("{app}: read fly.toml: {e}"));
-        let fly: toml::Value = toml::from_str(&fly_text)
-            .unwrap_or_else(|e| panic!("{app}: parse fly.toml: {e}"));
-        let api = fly
-            .get("processes")
-            .and_then(|p| p.get("api"))
-            .and_then(|v| v.as_str())
-            .unwrap_or_else(|| panic!("{app}: fly.toml missing [processes] api"));
-        assert!(
-            api.contains("corvid serve") && api.contains(&full_path),
-            "{app}: fly api process should run `corvid serve {full_path}`, got `{api}`"
-        );
-        assert!(
-            !api.contains("--target=server"),
-            "{app}: fly api process still references the non-existent --target=server"
-        );
+/// A committed example sets no `CORVID_` variable that no runtime code
+/// reads: each name in an example's environment, Compose, Fly, Kubernetes
+/// or Docker file is one the source of some crate names.
+#[test]
+fn committed_examples_set_no_variable_the_runtime_does_not_read() {
+    let root = repo_root();
+    let mut read = String::new();
+    // Source the runtime runs, not tests: a test names a variable to prove
+    // it is absent, which is not reading it.
+    collect(&root.join("crates"), &mut |path| {
+        let test = path.components().any(|part| part.as_os_str() == "tests")
+            || path.file_name().is_some_and(|name| name == "tests.rs");
+        if path.extension().is_some_and(|ext| ext == "rs") && !test {
+            read.push_str(&fs::read_to_string(path).unwrap_or_default());
+        }
+    });
+    let reads = |variable: &str| read.contains(&format!("\"{variable}\"")) || read.contains(&format!("\"{variable}_"));
+    for invented in ["CORVID_DATABASE_URL", "CORVID_REQUIRE_APPROVALS"] {
+        assert!(!reads(invented), "the guard must see {invented}, which no runtime reads, as unread");
+    }
+    let mut unread = Vec::new();
+    collect(&root.join("examples"), &mut |path| {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let config = name.starts_with(".env") || name.starts_with("env.") || name == "Dockerfile"
+            || [".toml", ".yml", ".yaml"].iter().any(|ext| name.ends_with(ext));
+        if !config {
+            return;
+        }
+        let text = fs::read_to_string(path).unwrap_or_default();
+        for (at, _) in text.match_indices("CORVID_") {
+            let variable: String = text[at..].chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+            if variable.len() > "CORVID_".len() && !reads(&variable) {
+                unread.push(format!("{}: {variable}", path.strip_prefix(&root).unwrap_or(path).display()));
+            }
+        }
+    });
+    unread.sort();
+    unread.dedup();
+    assert!(unread.is_empty(), "examples set variables no runtime reads:
+{}", unread.join("
+"));
+}
 
-        // Dockerfile CMD + docker-compose command: corvid serve, full path.
-        let dockerfile = fs::read_to_string(deploy.join("Dockerfile"))
-            .unwrap_or_else(|e| panic!("{app}: read Dockerfile: {e}"));
-        assert!(
-            dockerfile.contains("\"serve\"") && dockerfile.contains(&full_path),
-            "{app}: Dockerfile CMD should `corvid serve {full_path}`"
-        );
-
-        let compose = fs::read_to_string(deploy.join("docker-compose.yml"))
-            .unwrap_or_else(|e| panic!("{app}: read docker-compose.yml: {e}"));
-        assert!(
-            compose.contains("- serve") && compose.contains(&full_path),
-            "{app}: docker-compose command should `corvid serve {full_path}`"
-        );
-
-        // k8s api deployment: serve, full path, no stale --target=server.
-        let k8s_api = fs::read_to_string(deploy.join("k8s").join("deployment-api.yaml"))
-            .unwrap_or_else(|e| panic!("{app}: read k8s deployment-api.yaml: {e}"));
-        assert!(
-            k8s_api.contains("- serve") && k8s_api.contains(&full_path),
-            "{app}: k8s api command should `corvid serve {full_path}`"
-        );
-        assert!(
-            !k8s_api.contains("--target=server"),
-            "{app}: k8s api command still references --target=server"
-        );
-
-        // The whole deploy/ tree must be free of the bogus serve command.
-        for entry in ["fly.toml", "docker-compose.yml", "Dockerfile"] {
-            let text = fs::read_to_string(deploy.join(entry)).unwrap();
-            assert!(
-                !text.contains("run --target=server"),
-                "{app}: {entry} still contains `run --target=server`"
-            );
+fn collect(dir: &Path, visit: &mut dyn FnMut(&Path)) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if name == "target" || name == "node_modules" || name == ".git" {
+            continue;
+        }
+        if path.is_dir() {
+            collect(&path, visit);
+        } else {
+            visit(&path);
         }
     }
 }
@@ -140,8 +175,6 @@ fn each_reference_app_has_a_benchmark_comparison_file() {
 /// this gate closes the packager-side of the deploy story.
 #[test]
 fn every_reference_app_produces_a_complete_deploy_package() {
-    use std::process::Command;
-
     let corvid = PathBuf::from(env!("CARGO_BIN_EXE_corvid"));
 
     for app in APPS {

@@ -292,72 +292,26 @@ The reference deployment is three tiers:
 - **Data** — Postgres primary + read replica + object-storage bucket +
   optional pgvector extension if running the index inline with the DB.
 
-### Fly.io reference
+### Deployment files
 
-`deploy/fly.toml` defines the canonical Fly.io deployment. Key
-parameters:
-
-- `app = "personal-knowledge-agent"`
-- Primary region: `iad` (us-east); fallback: `sjc`.
-- VM size: `shared-cpu-2x`, 2 GB RAM (enough for the local embedding
-  model + a small index).
-- Auto-scaling: 1 to 3 replicas; HTTP service on internal port `8086`,
-  exposed on `443`.
-- `[env]`: `CORVID_CONNECTOR_MODE = "mock"` by default. Production
-  unsets this only after the operator has verified per-connector token
-  storage is configured (see §5).
-
-Deploy:
+The deployment files come from the program, so they always match what it
+reads. Generate them where you deploy from:
 
 ```
-flyctl deploy --config deploy/fly.toml
-flyctl logs --app personal-knowledge-agent
-flyctl ssh console --app personal-knowledge-agent --command "corvid ops show"
+corvid deploy compose examples/backend/personal_knowledge_agent --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
+corvid deploy paas examples/backend/personal_knowledge_agent --out deploy/paas         # fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/personal_knowledge_agent --out deploy/k8s           # deployment.yaml
 ```
 
-The `corvid ops show` snapshot is signed and dated; archive each
-production snapshot under `ops/snapshots/<YYYY-MM-DD>.json` so audits can
-diff a release against the deployed surface.
+Each names every variable and secret the program reads, and nothing else.
+Set them in the platform's secret store before the first deploy. A program
+that declares connectors also takes `--connector-mode mock|replay|real`; the
+deploy never picks one for you.
 
-### Kubernetes reference
-
-`deploy/k8s/` defines the canonical Kubernetes deployment in 6 files:
-
-- `deployment.yaml` — 2-replica `Deployment` with the PKA image,
-  liveness and readiness probes on `GET /schema` (a no-effect route
-  that returns the schema manifest).
-- `service.yaml` — `ClusterIP` service exposing port `8086`.
-- `ingress.yaml` — ingress class agnostic; TLS host required.
-- `configmap.yaml` — non-secret env (mode, log level, OTLP endpoint).
-- `secret.yaml` — placeholder Secret (do not check real secrets in).
-- `hpa.yaml` — `HorizontalPodAutoscaler` keyed on CPU and request rate.
-
-Deploy:
-
-```
-kubectl apply -f deploy/k8s/configmap.yaml
-kubectl apply -f deploy/k8s/secret.yaml          # after editing real values
-kubectl apply -f deploy/k8s/service.yaml
-kubectl apply -f deploy/k8s/deployment.yaml
-kubectl apply -f deploy/k8s/ingress.yaml
-kubectl apply -f deploy/k8s/hpa.yaml
-kubectl -n pka rollout status deploy/personal-knowledge-agent
-```
-
-### Docker Compose (single-host)
-
-For staging or evaluation hosts:
-
-```
-cd examples/backend/personal_knowledge_agent
-docker compose -f deploy/docker-compose.yml up -d
-docker compose -f deploy/docker-compose.yml exec pka corvid ops show
-```
-
-The compose file boots three containers: `pka` (the app), `postgres`
-(the DB), `minio` (object storage). The `pka` container's entrypoint
-runs migrations before binding the HTTP listener; a non-zero migration
-exit fails the boot loudly.
+- Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
+  to build and deploy in one step.
+- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`.
+- Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
 
 ### Boot sequence
 
