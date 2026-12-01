@@ -196,7 +196,8 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
     - [x] B2. `speak(text) -> Bytes` (OpenAI), the format and voice declared. Done 2026-11-30.
       - [ ] B2b. Serve speech and images to a page as files with their media types, not as base64 text inside JSON, so an ordinary `<audio>` element plays it (frontend's answer to review item 14). Today a route returning the `Bytes` sends base64. Stronger: a typed media result the contract describes with its media type. Needs a proposal and frontend review. Filed 2026-11-30 by B2.
     - [x] B3. `draw(prompt) -> Bytes` (OpenAI), the format and size declared. Done 2026-11-30.
-    - [ ] B4. `rerank(query, documents)` (Cohere, and a local cross-encoder).
+    - [x] B4. `rerank(query, items, fn (item) -> text)` with a local cross-encoder folder. Done 2026-12-01.
+      - [ ] Hosted rerankers (Cohere, Voyage, Jina): each is a billed account the owner chooses to add. Filed 2026-12-01 by B4.
     - [ ] B5. Hybrid search on embedding columns (after E2, E3).
     - [ ] B6. `with provider_cache` (Anthropic, OpenAI). B6a done 2026-11-30: every provider's prompt-cache reads and writes are recorded in the usage ledger and the trace's `llm.usage` event. B6b done 2026-11-30: the declaration marks Anthropic's cache point after the prompt's fixed text. B6c done 2026-11-30: `cache_read_cost_per_million` and `cache_write_cost_per_million` price cache reads and writes through `model_call_cost`; a read with no price is charged the input price; `with provider_cache` on a model priced without a write price is `E0254`, and a `corvid.toml`-only price is checked before the request is sent.
     - [ ] B7. `with batch` on prompts from durable agents.

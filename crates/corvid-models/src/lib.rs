@@ -17,6 +17,7 @@ mod gguf;
 mod identity;
 mod loaded;
 mod model_file;
+mod reranker;
 #[cfg(feature = "onnx")]
 mod onnx;
 #[cfg(feature = "onnxruntime")]
@@ -42,6 +43,7 @@ pub use onnx_runtime::load_onnx_runtime;
 pub use signature::{tensor_fits, tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
 pub use tensor::{TensorData, TensorValue};
 pub use tokenizer::{TokenizerFile, TokenizerOperation};
+pub use reranker::{is_reranker_folder, RerankerModel};
 pub use whisper::{SpeechModelInfo, WhisperModel};
 
 /// The ONNX protobuf types, for building a model in a test without a file

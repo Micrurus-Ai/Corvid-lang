@@ -80,7 +80,12 @@ agent briefing(call: Upload<Audio>) -> Bytes:
   - Speech and images share one path (`generate_media`): the trace, replay and the check that the answer is in the declared format, read from its bytes. Built first, as its own commit, so the second kind of media did not copy the first.
   - Unlike `speak`, `draw` refuses `Tainted` text without `trusted(...)`: a drawing prompt instructs a model.
   - A provider answering with a link instead of the image is refused: the program holds the image itself, and a replay can give it back.
-- [ ] B4. `rerank(query, documents)` (Cohere and a local cross-encoder through `import model`).
+- [x] B4. `rerank(query, items, fn (item) -> text)` with a local cross-encoder through `import model`. Done 2026-12-01. The owner chose the local model first: no reranking API exists at OpenAI, Anthropic or Gemini, and a hosted reranker is a new billed account.
+  - The import is a cross-encoder folder (`config.json`, `tokenizer.json`, the ONNX model), told from a Whisper folder by its `...ForSequenceClassification` architecture; it runs through the existing `ModelFile` and tokenizer, with pair tokenization and inputs matched by name.
+  - A function reads each item's text, so any typed record can be reranked, not only strings.
+  - Search results (`Ranked`, `Grounded<Ranked>`) keep their type and sources with the new score; other items become `Ranked`. Grounded confidence is kept too.
+  - Equal scores keep the items' order; only the passage is cut to the model's length, never the query.
+  - [ ] B4b. Hosted rerankers (Cohere, Voyage, Jina), when the owner adds an account.
 - [ ] B5. Hybrid search on embedding columns (after E2 and E3).
 - [ ] B6. `with provider_cache` (Anthropic, OpenAI).
   - [x] B6a. Every provider's prompt-cache reads and writes are recorded: `TokenUsage` and the usage ledger hold them, and the trace's `llm.usage` event carries them (OpenAI's `cached_tokens`, Anthropic's cache reads and writes, Gemini's `cachedContentTokenCount`). OpenAI and Gemini 2.5 cache long prompts on their own, so this is what was already happening, now visible. 2026-11-30.

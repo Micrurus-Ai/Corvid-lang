@@ -2160,6 +2160,14 @@ impl<'a> Lowerer<'a> {
         if entry.kind != DeclKind::Import || !self.is_model_import(entry.span) {
             return None;
         }
+        // The checker allowed `rerank` only on a reranker (AI breadth B4).
+        if field.name == "rerank" {
+            return Some(IrExprKind::Call {
+                kind: IrCallKind::Rerank { name: name.name.clone(), declared_in: self.current_module.map(|module| module.path.clone()) },
+                callee_name: format!("{}.rerank", name.name),
+                args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
+            });
+        }
         // The checker allowed `transcribe` only on a speech model.
         if field.name == "transcribe" {
             return Some(IrExprKind::Call {

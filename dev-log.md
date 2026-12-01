@@ -1,5 +1,18 @@
 # Corvid dev log
 
+### Reranking with a local cross-encoder (B4)
+
+`ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.
+
+Decisions:
+- **The folder, not a new file type.** A sentence-transformers cross-encoder export is `config.json`, `tokenizer.json` and an ONNX model. Corvid reads it through the `ModelFile` and tokenizer it already has, told from a Whisper folder by its architecture, and pins it by the SHA-256 of the three files.
+- **A function picks the text,** as `nearest` takes one for the column, so any typed record is rerankable.
+- **Search results keep what they carry.** `Ranked` and `Grounded<Ranked>` items come back as the same type with the new score; grounded ones keep their sources and confidence, so citing still works after a rerank. Other items become `Ranked`.
+- **Determinism:** equal scores keep the items' order, and the trace records the scores, not the order, so a replay orders alike.
+- **Only the passage is cut** to the model's length; a query that leaves no room fails by name.
+
+**Proof:** `crates/corvid-models/tests/reranker_folders.rs` (a folder is recognised, scores through pair tokenization with the query's own words counting nothing, a passage is cut to length, a two-label model and a missing file are refused, the identity follows the files) and `crates/corvid-driver/tests/reranker_imports.rs` (records and plain text reranked; traced and replayed; ties keep order; typing and refusals; `@budget`; a grounded `nearest` search reranked keeps its sources). The test model is a tiny cross-encoder written in code; nothing is downloaded.
+
 ### The table tests' pgvector setup survives a crowd
 
 Desktop's first loaded gate after the search-path change failed three table tests at the one-time move of pgvector into `corvid_extensions`: another process used the type, or a test's own `CREATE EXTENSION` ran, at that moment, and the setup panicked without the database's words. It now skips the lock and the move once pgvector is in place, which is every run but the first, and retries a failed attempt after rolling it back, showing the database's message and code if every try fails.
