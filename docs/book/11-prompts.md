@@ -387,6 +387,27 @@ agent brief(text: String) -> String:
   binary carries its declared prices, and for now reads an override
   from the directory it starts in.
 
+## Failover
+
+A call to a model whose provider fails moves to another model only when the
+model's `corvid.toml` entry says so, in order:
+
+```toml
+[llm.models.openai_fast]
+provider = "openai"
+privacy_tier = "hosted"
+fall_back_to = ["anthropic_deep"]
+```
+
+- Without `fall_back_to`, a failed call fails. Where a person's prompt goes
+  and what it costs is the author's choice, so it never moves on its own.
+- A fallback must keep what the model declares it needs: its capability,
+  output format, privacy tier, jurisdiction, features and context. One that
+  does not, or that names no model, is refused when `corvid.toml` is read,
+  naming what it breaks.
+- Each move is traced as `llm.provider_failover`, and the call is priced
+  as the model that answered.
+
 ## Replay
 
 Every prompt invocation is recorded with input, output, model,

@@ -16,6 +16,9 @@ context_window = 128000
 structured_output = true
 input_cost_per_million = "$0.40"
 output_cost_per_million = "$1.60"
+# A failed call moves only where the entry says, in order, and only to a
+# model that keeps what this one declares it needs.
+fall_back_to = ["anthropic_deep"]
 
 [llm.models.anthropic_deep]
 provider = "anthropic"
