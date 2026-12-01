@@ -19,7 +19,7 @@ How to apply:
 1. **For commodity features** (strings, lists, maps, bindings), "inventive" means picking the best known semantics and removing every papercut other languages kept — not exotic syntax. The ease bar dominates; coherence with the Python-flavored, effect-typed surface is what makes Corvid easiest. (Precedents: `x = 42` bindings with optional `x: Int = 42` annotation and no `let` keyword; `m[k] -> Option<V>` instead of KeyError/zero-values; `split("")` traps with a hint; Float→String always shows the decimal point.)
 2. **The invention budget goes to what lets a developer build the whole application**: shared typed actions across UI, backend and agents first, then the guarantees that make agent access safe — effects, provenance, approval, replay, budgets. Judge every proposal by what it lets a developer build. Every feature must **compose** with those guarantees — e.g. cost analysis covers assignment-target index expressions so `@budget` stays sound; builtin methods are pure so replay stays deterministic; no method path may silently launder `Grounded<T>`.
 3. **Safety choices that remove failure modes count as both "powerful" and "easier"** — checked arithmetic everywhere, compile-time gates over runtime surprises.
-4. Record the rationale per slice in `ROADMAP.md` and `dev-log.md`. No per-decision escalation needed; decide against these criteria and write it down.
+4. Record the rationale per slice in `ROADMAP.md` and a [`dev-log/`](dev-log/README.md) entry. No per-decision escalation needed; decide against these criteria and write it down.
 
 ## Built for the hardest work on earth
 
@@ -57,7 +57,7 @@ How to apply:
 3. **One obvious way.** Do not add a second spelling for something the language can already say. A new form must replace or clearly beat the old one.
 4. **The common case is the shortest.** What most programs write most often takes the least code; rarer needs may take more.
 5. **Check it in context.** Write the new syntax in a realistic program next to existing code before settling it. If it looks foreign, noisy or needs a comment to explain, it is not done.
-6. Record which simpler alternatives were considered and why the shipped form won, in the slice's proposal or `dev-log.md` entry.
+6. Record which simpler alternatives were considered and why the shipped form won, in the slice's proposal or [`dev-log/`](dev-log/README.md) entry.
 
 ## File responsibility discipline
 
@@ -102,7 +102,7 @@ How to apply:
 1. **Fix it properly.** Repair the cause, not the symptom, and hold it to the [hardest-work bar](#built-for-the-hardest-work-on-earth): a test that would have caught it, and the fix generalized to every place the same weakness lives.
 2. **Small and in reach: fix it now,** in its own commit on the current branch, before or after the slice's commit, named for what it fixes. A refactor commit stays a pure move (see [File responsibility discipline](#file-responsibility-discipline)); the fix goes in a commit of its own.
 3. **Too large for the current slice: put it on the roadmap where it belongs**, as a `- [ ]` item saying what is weak, why it matters and what stronger looks like, and take it up as soon as the roadmap order allows. Where it blocks or misleads users, amend the order to bring it forward and record why. Never leave it only in a chat or a commit message.
-4. **Say what you found.** Name it in the slice's `dev-log.md` entry and in the report to the owner, including what you strengthened and what you filed.
+4. **Say what you found.** Name it in the slice's [`dev-log/`](dev-log/README.md) entry and in the report to the owner, including what you strengthened and what you filed.
 5. A finding that touches another session's area is fixed there only after telling that session, or filed for it, so two sessions never change the same thing at once.
 
 ## No hidden defaults for consequential policy
@@ -157,7 +157,7 @@ Do not ship hidden inventions. If the feature is important enough to make Corvid
 How to apply:
 
 1. **Write the scope down before the code.** For a new phase or a slice with design choices, write the proposal in `docs/proposals/` first: the design in a realistic program, the alternatives considered and why the chosen one wins under these laws, the slices and the non-scope. This applies to refactor slices too: the decomposition plan is written before any file moves. Then build it.
-2. **Record each decision where the next reader looks.** Put the rationale in the proposal and the slice's `dev-log.md` entry, and the slices on the roadmap.
+2. **Record each decision where the next reader looks.** Put the rationale in the proposal and the slice's [`dev-log/`](dev-log/README.md) entry, and the slices on the roadmap.
 3. **Grammar shared with the frontend: propose, then build.** Both sides parse it, so frontend development sees it first. Post the proposal in `docs/proposals/` and ask the owner to pass it on. If frontend development has not objected within one working day, build it. Frontend development can still object afterwards, and the grammar is then revised on both sides. `docs/reference/grammar.md`, held by the grammar drift test, stays the one copy both sides parse from. (Amended by the owner 2026-11-26: a proposal no longer waits indefinitely for agreement.)
 4. **Still ask the owner** before destructive git operations, publishing anything outside the repository, and owner business decisions: hosting, telemetry, billed services, bundled models.
 
@@ -183,9 +183,13 @@ Follow the [professional naming rule](CONTRIBUTING.md#professional-naming) throu
 
 In-progress phases carry slice-by-slice `- [ ]` checklists so deferred work never falls through the cracks.
 
-## Update `learnings.md` per user-visible slice
+## Update the learnings per user-visible slice
 
 Doc-and-feature land together. No drift between shipped behavior and the learnings record.
+
+## One file per log entry
+
+**Each dev-log and learnings entry is its own file**, in [`dev-log/`](dev-log/README.md) and [`learnings/`](learnings/README.md), named `YYYY-MM-DD-short-name.md`. Set by the owner 2026-12-01: every pull request used to add its entry at the top of `dev-log.md` and `learnings.md`, so each merge put every other open pull request in conflict and cost a rebase and a full CI run. Separate files never conflict. The two old files stay as the archive before 2026-12-01; do not add to them.
 
 ## Follow ROADMAP order by default
 
