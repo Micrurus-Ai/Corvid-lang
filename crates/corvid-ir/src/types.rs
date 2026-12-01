@@ -508,6 +508,9 @@ pub struct IrModelPrice {
     pub cache_read_per_million: Option<f64>,
     /// A million prompt tokens written to the provider's cache.
     pub cache_write_per_million: Option<f64>,
+    /// A million prompt and completion tokens through the provider's batch
+    /// API (batch requests BR-3), declared together or not at all.
+    pub batch_per_million: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -553,6 +556,9 @@ pub struct IrPrompt {
     /// `with provider_cache` (AI breadth B6b): the provider may cache the
     /// prompt's fixed text.
     pub provider_cache: bool,
+    /// `with batch` (batch requests BR-3): sent to the provider's batch
+    /// API from a durable job, which waits for the answer.
+    pub batch: bool,
     /// Judged output guard (slice 50l): (criteria, min score).
     pub judged_guard: Option<(String, f64)>,
     pub backpressure: Option<BackpressurePolicy>,

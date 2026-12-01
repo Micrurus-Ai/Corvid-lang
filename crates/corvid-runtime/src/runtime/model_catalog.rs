@@ -58,7 +58,14 @@ impl Runtime {
     /// Exact (exact money EM-1). An amount past what `Decimal` holds is an
     /// error naming the model, so it is never charged as $0.
     pub fn model_call_cost(&self, model: &str, usage: crate::llm::TokenUsage) -> Result<corvid_decimal::Decimal, RuntimeError> {
-        match self.model_prices(model) {
+        self.model_call_cost_for(model, usage, false)
+    }
+
+    /// [`Self::model_call_cost`] for a call sent ordinarily or, with
+    /// `batch`, through the provider's batch API, at the batch prices when
+    /// the model declares them (batch requests BR-3).
+    pub fn model_call_cost_for(&self, model: &str, usage: crate::llm::TokenUsage, batch: bool) -> Result<corvid_decimal::Decimal, RuntimeError> {
+        match self.model_prices(model).map(|prices| if batch { prices.for_batch() } else { prices }) {
             None => Ok(corvid_decimal::Decimal::ZERO),
             Some(prices) => prices
                 .cost(usage)

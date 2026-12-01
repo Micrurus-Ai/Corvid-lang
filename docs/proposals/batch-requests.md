@@ -64,7 +64,7 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
   - When it runs again, its journal serves every call it already made, so the calls before the wait are not repeated.
   - `corvid jobs explain` reads the waiting job's reason and time.
 - [ ] BR-3. `with batch`: the intent, the provider submit and poll (OpenAI, Anthropic), the refusal outside a job, the batch price. Built in three parts:
-  - [ ] BR-3a. The language and the runtime's steps, with a test provider.
+  - [x] BR-3a (2026-12-01). The language and the runtime's steps, with a test provider. Native and WebAssembly builds refuse `with batch` by name for now (filed); the contract's cost bound still uses the ordinary prices, which over-counts (filed).
     - `with batch` is parsed beside `with provider_cache` and lowered onto the prompt.
     - The checker refuses it, by name, on a prompt that streams (a batch answers whole, hours later) or that calls functions (each function turn would be another batch; filed as a widening).
     - The model fields `batch_input_cost_per_million` and `batch_output_cost_per_million` are declared together or not at all. Without them a batch call is charged the ordinary price, which can only over-count; the contract's cost bound uses the batch price when declared.

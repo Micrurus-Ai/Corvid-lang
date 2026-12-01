@@ -1816,6 +1816,12 @@ pub struct PromptStreamSettings {
     /// changes what the provider retains.
     #[serde(default)]
     pub provider_cache: Option<Span>,
+    /// `with batch` (batch requests BR-3): the prompt is sent to the
+    /// provider's batch API, which answers within hours at a lower price.
+    /// It runs only in a durable job, which waits for the answer without
+    /// holding a worker.
+    #[serde(default)]
+    pub batch: Option<Span>,
 }
 
 /// A prompt declaration:

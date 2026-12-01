@@ -487,6 +487,8 @@ impl<'a> Lowerer<'a> {
                                 output_per_million,
                                 cache_read_per_million: cost(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD),
                                 cache_write_per_million: cost(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD),
+                                batch_per_million: cost(corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)
+                                    .zip(cost(corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)),
                             })
                         }
                         _ => None,
@@ -1229,6 +1231,7 @@ impl<'a> Lowerer<'a> {
             top_p: p.stream.top_p,
             repair_attempts: p.stream.repair,
             provider_cache: p.stream.provider_cache.is_some(),
+            batch: p.stream.batch.is_some(),
             judged_guard: p
                 .stream
                 .judged

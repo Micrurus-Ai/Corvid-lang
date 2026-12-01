@@ -222,6 +222,11 @@ pub enum TypeErrorKind {
     /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
     /// a model whose declared format differs (routes with media MR-1).
     MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
+    /// `with batch` on a prompt a batch API cannot answer: one that streams,
+    /// calls functions, makes several model calls per call (`progressive`,
+    /// `ensemble`, `adversarial`), or is routed to a local model (batch
+    /// requests BR-3).
+    BatchPromptUnusable { prompt: String, reason: String },
 
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
@@ -847,6 +852,7 @@ impl TypeErrorKind {
             Self::ApproximateSearchUnavailable { .. } => "E0257",
             Self::GroundedTableNotSearchable { .. } => "E0258",
             Self::MediaRouteFormatMismatch { .. } => "E0259",
+            Self::BatchPromptUnusable { .. } => "E0260",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1128,6 +1134,9 @@ impl TypeErrorKind {
             }
             Self::RankedOutsideSearch { place } => {
                 format!("`Ranked` cannot be {place}: a score is measured by a search or a reranker, never claimed or read back")
+            }
+            Self::BatchPromptUnusable { prompt, reason } => {
+                format!("`with batch` on the prompt `{prompt}` cannot be sent as a batch: {reason}")
             }
             Self::ProviderCacheUnusable { prompt, reason } => {
                 format!("`with provider_cache` on the prompt `{prompt}` caches nothing: {reason}")
@@ -1740,6 +1749,9 @@ impl TypeErrorKind {
             ),
             Self::ApproximateSearchUnavailable { .. } => Some(
                 "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
+            ),
+            Self::BatchPromptUnusable { .. } => Some(
+                "a batch answers one whole request, hours later, from a provider's batch API: remove `with batch`, or make the prompt a single call to a hosted model that answers whole".into(),
             ),
             Self::MediaRouteFormatMismatch { .. } => Some(
                 "declare the route with the model's format, or declare the model with the route's".into(),

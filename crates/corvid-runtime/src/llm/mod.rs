@@ -80,6 +80,7 @@ pub struct LlmMessage {
     pub images: Vec<PromptImage>,
 }
 
+pub mod batch;
 mod image;
 mod object_root;
 mod openai_strict;
@@ -333,6 +334,10 @@ pub trait LlmAdapter: Send + Sync {
     /// The runtime reads the provider's billing from it (model prices MP-2).
     fn serving_adapter_name(&self) -> &str { self.name() }
 
+    /// The provider's batch API (batch requests BR-3), or `None` when it has
+    /// none, so a `with batch` call is refused rather than sent ordinarily.
+    fn batch(&self) -> Option<&dyn batch::BatchApi> { None }
+
     /// Perform the call. Implementations may take however long they need;
     /// the interpreter awaits.
     fn call<'a>(
@@ -468,6 +473,15 @@ impl LlmRegistry {
             return Some(adapter.clone());
         }
         self.adapters.iter().find(|a| !a.precedes_local_models() && a.handles(model)).cloned()
+    }
+
+    /// The adapter that answers `model`, for its batch API (batch requests
+    /// BR-3).
+    pub fn adapter_for_model(&self, model: &str) -> Result<Arc<dyn LlmAdapter>, RuntimeError> {
+        if model.is_empty() {
+            return Err(RuntimeError::NoModelConfigured);
+        }
+        self.adapter_for(model).ok_or_else(|| no_adapter_error(model))
     }
 
     /// Dispatch `req` to the first adapter whose `handles` returns true.

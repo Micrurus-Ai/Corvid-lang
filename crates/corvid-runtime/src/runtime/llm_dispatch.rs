@@ -1102,13 +1102,26 @@ impl Runtime {
         adapter: Option<String>,
         usage: crate::llm::TokenUsage,
     ) -> corvid_decimal::Decimal {
-        let cost = self.model_call_cost(actual_model, usage);
+        self.record_model_usage_for(prompt, actual_model, adapter, usage, false)
+    }
+
+    /// [`Self::record_model_usage`] for a call sent ordinarily or, with
+    /// `batch`, through the provider's batch API, priced at its batch prices.
+    pub(crate) fn record_model_usage_for(
+        &self,
+        prompt: &str,
+        actual_model: &str,
+        adapter: Option<String>,
+        usage: crate::llm::TokenUsage,
+        batch: bool,
+    ) -> corvid_decimal::Decimal {
+        let cost = self.model_call_cost_for(actual_model, usage, batch);
         let cost_usd = cost.as_ref().map_or(corvid_decimal::Decimal::ZERO, |cost| *cost);
         // A call's cost is known when its model is priced or its provider
         // bills nothing; otherwise it is unknown, never $0 (model prices
         // MP-3), and the event names the rates a known cost came from. A
         // cost past an exact amount is unknown too (exact money EM-1).
-        let prices = self.model_prices(actual_model);
+        let prices = self.model_prices(actual_model).map(|prices| if batch { prices.for_batch() } else { prices });
         let cost_known = cost.is_ok() && (prices.is_some() || !self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed));
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
@@ -1150,6 +1163,7 @@ impl Runtime {
                 "currency": "USD",
                 "unit": "token",
                 "local": usage_record.local,
+                "batch": batch,
             }),
         );
         crate::observation_handles::record_llm_usage(usage, cost_usd);
@@ -1222,7 +1236,7 @@ impl Runtime {
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
             // re-chunk at the recorded boundaries.
-            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true).await?;
+            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true, false).await?;
             let text = match resp.value {
                 serde_json::Value::String(s) => s,
                 other => other.to_string(),
@@ -1426,7 +1440,19 @@ impl Runtime {
         trace_rendered_override: Option<&str>,
         cacheable: bool,
     ) -> Result<LlmResponse, RuntimeError> {
-        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false).await
+        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false, false).await
+    }
+
+    /// Call an LLM through the provider's batch API (`with batch`, batch
+    /// requests BR-3), from a durable job: the answer, or
+    /// [`RuntimeError::JobWaiting`] while the batch runs. Refused outside a
+    /// durable job and for a provider with no batch API, never sent as an
+    /// ordinary call. A replay serves the recorded answer.
+    pub async fn call_llm_batch(&self, mut req: LlmRequest) -> Result<LlmResponse, RuntimeError> {
+        if req.model.is_empty() {
+            req.model = self.default_model().to_owned();
+        }
+        self.call_llm_ref_streamed(req.as_ref(), None, false, false, true).await
     }
 
     /// `call_llm_ref_impl`, told whether the call is a streamed prompt's,
@@ -1437,6 +1463,7 @@ impl Runtime {
         trace_rendered_override: Option<&str>,
         cacheable: bool,
         streamed: bool,
+        batch: bool,
     ) -> Result<LlmResponse, RuntimeError> {
         let req = if req.model.is_empty() {
             req.with_model(self.default_model())
@@ -1451,6 +1478,9 @@ impl Runtime {
         if replay.is_none() && crate::observation_handles::budget_open() {
             self.require_billed_price(req.model)?;
         }
+        // A batch call is refused before it is traced or sent when it
+        // cannot be sent as a batch (batch requests BR-3).
+        let batch_adapter = if batch && replay.is_none() { Some(self.batch_adapter(&req)?) } else { None };
         let live_model_override = replay
             .and_then(|source| source.live_model_override())
             .map(str::to_owned);
@@ -1562,6 +1592,17 @@ impl Runtime {
                     streamed,
                 )
                 .await?
+        } else if let Some(adapter) = &batch_adapter {
+            // A batch call has no fallback: another model would be an
+            // ordinary call at the ordinary price.
+            let super::job_journal::Journaled::Record(label) = &journaled else {
+                return Err(RuntimeError::Other(format!(
+                    "the prompt `{}` is sent `with batch` from inside a function-calling prompt's function, whose calls that prompt journals itself; call it from the agent instead",
+                    req.prompt
+                )));
+            };
+            actual_adapter = Some(adapter.serving_adapter_name().to_string());
+            self.batch_answer(&req, label, adapter.as_ref()).await?
         } else {
             match self.llms.call_with_adapter_name(&req).await {
                 Ok(outcome) => {
@@ -1648,7 +1689,7 @@ impl Runtime {
                 });
             }
         }
-        self.record_model_usage(req.prompt, &actual_model, actual_adapter.clone(), resp.usage);
+        self.record_model_usage_for(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
         if self.tracer.is_enabled() {
             self.tracer.emit(TraceEvent::LlmResult {
                 ts_ms: now_ms(),

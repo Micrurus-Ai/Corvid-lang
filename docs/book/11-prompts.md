@@ -282,6 +282,52 @@ prompt brief(notes: String) -> String:
   `cache_write_cost_per_million` is a compile error (`E0254`), and a price
   only `corvid.toml` gives is checked the same way before the call.
 
+## Batch requests
+
+Work that can wait can be sent to a provider's batch API, which answers within
+hours at about half the price:
+
+```corvid
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+    batch_input_cost_per_million: $0.075
+    batch_output_cost_per_million: $0.30
+
+prompt classify(ticket: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket: {ticket}"
+
+agent overnight(ticket: String) -> String:
+    return classify(ticket)
+```
+
+- A batch prompt runs in a durable job (`corvid jobs enqueue overnight`). The
+  job records that it is about to submit, submits, records the provider's
+  batch id, and waits without holding a worker. Each later run checks the
+  batch, and the run that finds the answer carries on past the prompt. Every
+  call the job made before is served from its journal, not made again.
+- A batch is never paid for twice. A job that stopped after submitting finds
+  its batch again by the custom id it submitted under, and does not submit
+  again.
+- Called outside a durable job, a batch prompt is refused by name, because
+  only a job can wait hours for it. A provider with no batch API is refused
+  too. Neither is ever sent as an ordinary call at the ordinary price.
+- A prompt that streams, calls functions, makes several model calls per call
+  (`progressive`, `ensemble`, `adversarial`), or is routed to a local model is a
+  compile error (`E0260`).
+- A batch call is charged at `batch_input_cost_per_million` and
+  `batch_output_cost_per_million` when the model declares them (both or
+  neither), and at the ordinary prices otherwise, which can only over-count.
+- For now the interpreter runs batch prompts. Native and WebAssembly builds
+  refuse them by name. The OpenAI and Anthropic batch APIs are being built
+  next; until they land, a batch prompt to a real provider is refused as
+  having no batch API.
+
 ## Budgets
 
 A prompt's `cost` dimension flows into the enclosing agent's budget.

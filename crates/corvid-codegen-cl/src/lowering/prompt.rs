@@ -277,6 +277,14 @@ pub(super) fn lower_prompt_call(
         ));
     }
 
+    // `with batch` runs in the interpreter's durable jobs for now (batch
+    // requests BR-3); refused here, never sent as an ordinary call.
+    if prompt.batch {
+        return Err(CodegenError::not_supported(
+            format!("prompt `{}` is sent `with batch`, which runs on the interpreter tier for now; native batch calls are planned", prompt.name),
+            span,
+        ));
+    }
     let pinned_locals = runtime.prompt_pins.get(&span);
     let mut arg_vals: Vec<ClValue> = Vec::with_capacity(args.len());
     let outer_temporaries = runtime.return_temporaries.borrow().len();
