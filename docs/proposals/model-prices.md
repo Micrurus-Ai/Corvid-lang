@@ -95,6 +95,28 @@ agent triage(ticket: Ticket) -> Verdict:
   - unknown is told apart from an explicit zero;
   - each action publishes one model-cost upper bound, for the page and an authorized assistant alike. The compiler sets the token and call bounds, and the contract applies the runtime's own pricing. "Up to $X" is shown only when everything the action can reach is bounded and priced; otherwise the bound is unknown;
   - a configured spending cap and the actual charge after a run are separate values from the bound.
+  Design, written 2026-11-30 before building:
+  - **What is wrong today.** `capabilities.max_cost_usd` is documented as the worst case the checker proved, but it is only the callable's own declared effect row. It leaves out every prompt the action reaches and every model's price. A page that shows it understates the cost. MP-4 replaces it; it is not kept beside the new bound, because two cost figures that disagree are worse than one.
+  - **The bound of one prompt call.** Input tokens times the input price, plus output tokens times the output price, with the cost analysis's own multipliers for repair, tool turns, ensembles, progressive stages, adversarial roles and judges (`effect_node_for_prompt`, one place).
+    - **Output tokens:** the prompt's `max_tokens`, which the runtime sends to the provider, so the provider cannot exceed it.
+    - **Input tokens:** bounded by bytes. Every tokenizer of the supported providers produces at most one token per byte of UTF-8, so the rendered prompt's byte length is a sound bound where a characters-over-four estimate is not. The fixed text is counted exactly; each argument rendered into it needs a declared maximum length (`where len(x) <= N`, at most 4 bytes a character); a fixed per-message allowance covers the chat framing.
+    - **The price:** the model's declared per-million prices, as exact decimals (EM-3). A prompt that can reach several models is bounded by the dearest one.
+  - **Known or unknown, never guessed.** An action's bound is the sum over its worst-case path, as `@budget` computes it, and is known only when every prompt on that path is bounded and priced and every loop is bounded. Otherwise it is unknown, and the contract says why: the first prompt with no `max_tokens`, the argument with no maximum length, the model with no price, or the loop with no bound. A billed model with no price is unknown, never $0; a model whose provider bills nothing (Ollama) costs a known $0.
+  - **The contract fields.**
+    - `capabilities.cost`: `{ "bound_usd": "0.0123" }` when known, or `{ "bound_usd": null, "unknown_because": "prompt summarize has no max_tokens" }`. Amounts are decimal strings, as frontend review item 18 asked.
+    - `models`: one entry per declared model: `name`, `provider`, the four per-million prices as decimal strings or `null`, and `priced_by`: `declared`, `configured` (`corvid.toml`) or `unpriced`.
+    - `corvid serve` publishes the contract with the deployment's effective prices, the `corvid.toml` override included, and the bound recomputed from them, so the page, an assistant and the runtime price a call the same way.
+    - A spending cap (`@budget`) and a run's actual charge stay separate values: the cap is `capabilities.budget_usd`, and the charge is on the run's status (FP-2) and the activity log (AA-1).
+  - **The three tiers.**
+    - **Backend:** the compiler already holds the cost tree, the models and the bounds; MP-4 adds prices and the input bound to it, and `@budget` gains the same numbers.
+    - **Frontend:** the page shows "Up to $0.012" beside an action's button, or "Cost unknown" with the reason, with no code of its own.
+    - **AI:** an authorized assistant sees the same bound on each declared action, so it can choose a cheaper action or ask the person first.
+  - **Alternatives considered.**
+    - Estimating input tokens as characters over four: refused, it under-estimates, and an "up to" figure must never be exceeded.
+    - A provider tokenizer per model: exact, but it would need every provider's tokenizer at compile time, and the byte bound is already sound.
+    - Keeping `max_cost_usd` for compatibility: refused, it is wrong; frontend development is told in the same change.
+  - **Slices.** MP-4a: the bound in the cost analysis, with the prompt input bound and the unknown reasons, and tests. MP-4b: the contract fields and `corvid serve`'s effective prices, with the frontend told. MP-4c: `@budget` uses the priced bound, so a budgeted agent's worst case includes its model calls.
+  - **Found while designing:** when a provider reports no usage, the interpreter charges a characters-over-four estimate (`effect_compose::estimate_tokens`), which can charge a budget less than the call cost. Filed on the backend roadmap.
 
 ## Exact money (EM)
 
