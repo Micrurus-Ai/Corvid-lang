@@ -505,19 +505,25 @@ fn action_method(action: &crate::app_contract::ContractAction) -> String {
     let name = sanitize_ident(&c.name);
     let params = params.join(", ");
     let orig = &c.name;
+    // A retired action is marked so an editor strikes through each call
+    // (retired declarations RD-2); `*/` in the reason cannot end the comment.
+    let deprecated = match &action.retired {
+        Some(reason) => format!("\n   * @deprecated {}\n   ", reason.replace("*/", "*\\/")),
+        None => " ".to_string(),
+    };
     if c.capabilities.streaming {
         // The server answers a streaming action with the route stream
         // protocol.
         let item = generic_inner(&c.output_type).unwrap_or_else(|| "unknown".to_string());
         return format!(
-            "  /** Calls the `{orig}` action and reads its stream. */\n  {name}({params}): RouteStream<{item}> {{\n    return this.client.actionStream<{item}>(\"{orig}\", {input});\n  }}\n\n"
+            "  /** Calls the `{orig}` action and reads its stream.{deprecated}*/\n  {name}({params}): RouteStream<{item}> {{\n    return this.client.actionStream<{item}>(\"{orig}\", {input});\n  }}\n\n"
         );
     }
     let result = ts_type(&c.output_type);
     let ret = if action.approval.is_some() { format!("{result} | ApprovalPending") } else { result.clone() };
     let cast = if action.approval.is_some() { String::new() } else { format!(" as Promise<{result}>") };
     format!(
-        "  /** Calls the `{orig}` action. */\n  {name}({params}): Promise<{ret}> {{\n    return this.client.action<{result}>(\"{orig}\", {input}){cast};\n  }}\n\n"
+        "  /** Calls the `{orig}` action.{deprecated}*/\n  {name}({params}): Promise<{ret}> {{\n    return this.client.action<{result}>(\"{orig}\", {input}){cast};\n  }}\n\n"
     )
 }
 

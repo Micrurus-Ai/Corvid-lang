@@ -252,6 +252,7 @@ impl<'a> Parser<'a> {
 
         Ok(PromptDecl {
             name: Ident::new(name, name_span),
+            retired: None,
             params,
             return_ty,
             return_ownership,

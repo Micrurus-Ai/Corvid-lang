@@ -282,6 +282,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `W0201` | `TypeWarningKind::UnsafePythonImport` | `effects: unsafe` on a Python import is explicit but should be reviewed. |
 | `W0202` | `TypeWarningKind::InferenceNeedsAnnotation` | An unannotated binding whose initializer cannot determine its full type (slice 45q): `x = []` (element type Unknown) or `x = None` (payload type Unknown). Downstream checking weakens to Unknown-accepts-everything; an annotation restores full checking. |
+| `W0210` | `TypeWarningKind::RetiredCall` | A call to a declaration marked `@retired("…")` (retired declarations RD-1). It still works; the warning names the reason, so the program learns where to change and to what. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
 
 ## W03xx: Warnings: names

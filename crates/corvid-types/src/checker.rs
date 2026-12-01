@@ -439,6 +439,10 @@ struct Checker<'a> {
     types: HashMap<Span, Type>,
     errors: Vec<TypeError>,
     warnings: Vec<TypeWarning>,
+    /// Whether the declaration being checked is itself `@retired`, so its
+    /// calls to other retired declarations are not warned (RD-1): a library
+    /// retires a family at once.
+    inside_retired: bool,
     stream_views: HashMap<Span, String>,
     imported_calls: HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7): every value-expression
@@ -888,6 +892,7 @@ impl<'a> Checker<'a> {
             types: HashMap::new(),
             errors: Vec::new(),
             warnings: Vec::new(),
+            inside_retired: false,
             stream_views: HashMap::new(),
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
@@ -1008,7 +1013,11 @@ impl<'a> Checker<'a> {
         }
         for decl in &file.decls {
             match decl {
-                Decl::Agent(a) => self.check_agent(a),
+                Decl::Agent(a) => {
+                    self.inside_retired = a.retired.is_some();
+                    self.check_agent(a);
+                    self.inside_retired = false;
+                }
                 Decl::Fn(f) => self.check_fn(f),
                 Decl::Eval(e) => self.check_eval(e),
                 Decl::Test(t) => self.check_test(t),
@@ -1216,6 +1225,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod call;
+mod retired;
 mod model_call;
 mod model_decl_call;
 mod model_prices;

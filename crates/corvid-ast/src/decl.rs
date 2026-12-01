@@ -1739,6 +1739,18 @@ pub struct ToolDecl {
     /// (file-scoped). Marked `public` to be visible to importers.
     #[serde(default)]
     pub visibility: Visibility,
+    /// `@retired("…")` (retired declarations RD-1): the declaration still
+    /// works, and each call is a warning naming it and the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<Retirement>,
+    pub span: Span,
+}
+
+/// `@retired("reason")` on a tool, prompt, agent or action (retired
+/// declarations RD-1): why it is retired and what to use instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Retirement {
+    pub reason: String,
     pub span: Span,
 }
 
@@ -1889,6 +1901,10 @@ pub struct PromptDecl {
     /// (file-scoped). Marked `public` to be visible to importers.
     #[serde(default)]
     pub visibility: Visibility,
+    /// `@retired("…")` (retired declarations RD-1): the declaration still
+    /// works, and each call is a warning naming it and the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<Retirement>,
     pub span: Span,
 }
 
@@ -2105,6 +2121,10 @@ pub struct AgentDecl {
     /// program.
     #[serde(default)]
     pub action: Option<ActionSpec>,
+    /// `@retired("…")` (retired declarations RD-1): the declaration still
+    /// works, and each call is a warning naming it and the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<Retirement>,
     pub span: Span,
 }
 

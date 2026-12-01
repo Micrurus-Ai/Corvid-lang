@@ -187,8 +187,18 @@ impl<'a> Parser<'a> {
                 let mut attributes = Vec::new();
                 let mut constraints = Vec::new();
                 let mut approval: Option<corvid_ast::ApprovalSpec> = None;
+                let mut retired: Option<corvid_ast::Retirement> = None;
                 while matches!(self.peek(), TokKind::At) {
-                    if matches!(self.peek_ahead(1), TokKind::Ident(name) if name == "approval") {
+                    if matches!(self.peek_ahead(1), TokKind::Ident(name) if name == "retired") {
+                        if retired.is_some() {
+                            return Err(ParseError {
+                                kind: ParseErrorKind::UnexpectedToken { got: "a second `@retired`".into(), expected: "at most one `@retired(\"…\")`".into() },
+                                span: self.peek_span(),
+                            });
+                        }
+                        retired = Some(self.parse_retirement()?);
+                        self.skip_newlines();
+                    } else if matches!(self.peek_ahead(1), TokKind::Ident(name) if name == "approval") {
                         if approval.is_some() {
                             return Err(ParseError {
                                 kind: ParseErrorKind::UnexpectedToken {
@@ -206,6 +216,30 @@ impl<'a> Parser<'a> {
                         constraints.extend(more_constraints);
                     }
                 }
+                // `@retired("…")` may stand above `public tool …`, so the
+                // visibility may follow the annotations.
+                let visibility = if matches!(visibility, Visibility::Private) { self.parse_optional_visibility()? } else { visibility };
+                // A tool or a prompt takes `@retired` alone (RD-1).
+                if matches!(self.peek(), TokKind::KwTool | TokKind::KwPrompt) {
+                    let annotated = !attributes.is_empty() || !constraints.is_empty() || approval.is_some();
+                    if annotated || retired.is_none() {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: describe_token(self.peek()),
+                                expected: "only `@retired(\"…\")` before a `tool` or a `prompt`; the other annotations are an agent's".into(),
+                            },
+                            span: self.peek_span(),
+                        });
+                    }
+                    if matches!(self.peek(), TokKind::KwTool) {
+                        let mut tool = self.parse_tool_decl(visibility)?;
+                        tool.retired = retired;
+                        return Ok(Decl::Tool(tool));
+                    }
+                    let mut prompt = self.parse_prompt_decl(visibility)?;
+                    prompt.retired = retired;
+                    return Ok(Decl::Prompt(prompt));
+                }
                 if matches!(self.peek(), TokKind::Ident(word) if word == "action")
                     && matches!(self.peek_ahead(1), TokKind::Ident(_))
                     && matches!(self.peek_ahead(2), TokKind::LParen)
@@ -213,6 +247,7 @@ impl<'a> Parser<'a> {
                     let mut action = self.parse_action_decl(visibility)?;
                     action.constraints = constraints;
                     action.attributes = attributes;
+                    action.retired = retired.clone();
                     if let Some(spec) = action.action.as_mut() {
                         spec.approval = approval;
                     }
@@ -255,6 +290,7 @@ impl<'a> Parser<'a> {
                 agent.extern_abi = extern_abi;
                 agent.constraints = constraints;
                 agent.attributes = attributes;
+                agent.retired = retired;
                 Ok(Decl::Agent(agent))
             }
             other => Err(ParseError {
@@ -265,6 +301,34 @@ impl<'a> Parser<'a> {
                 span: self.peek_span(),
             }),
         }
+    }
+
+    /// `@retired("why, and what to use instead")` and its line (RD-1). The
+    /// reason is required: a retirement without one leaves the reader stuck.
+    fn parse_retirement(&mut self) -> Result<corvid_ast::Retirement, ParseError> {
+        let start = self.peek_span();
+        self.bump(); // @
+        self.bump(); // retired
+        self.expect(TokKind::LParen, "`(` after `@retired`")?;
+        let reason = match self.peek().clone() {
+            TokKind::StringLit(reason) if !reason.trim().is_empty() => {
+                self.bump();
+                reason
+            }
+            other => {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: describe_token(&other),
+                        expected: "the reason, as `@retired(\"use X instead\")`: why it is retired and what to use instead".into(),
+                    },
+                    span: self.peek_span(),
+                })
+            }
+        };
+        self.expect(TokKind::RParen, "`)` after the `@retired` reason")?;
+        let span = start.merge(self.prev_span());
+        self.expect_newline()?;
+        Ok(corvid_ast::Retirement { reason, span })
     }
 
     // -- tool ----------------------------------------------------
@@ -301,6 +365,7 @@ impl<'a> Parser<'a> {
         self.expect_newline()?;
         Ok(ToolDecl {
             name: Ident::new(name, name_span),
+            retired: None,
             params,
             return_ty,
             return_ownership,
@@ -494,6 +559,7 @@ impl<'a> Parser<'a> {
 
         Ok(AgentDecl {
             name: Ident::new(name, name_span),
+            retired: None,
             extern_abi: None,
             params,
             return_ty,
@@ -547,6 +613,7 @@ impl<'a> Parser<'a> {
         let spec = ActionSpec { policy, approval: None, assistants, span: start.merge(name_span) };
         Ok(AgentDecl {
             name: Ident::new(name, name_span),
+            retired: None,
             extern_abi: None,
             params,
             return_ty,

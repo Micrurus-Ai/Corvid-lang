@@ -202,7 +202,7 @@ hits a live LLM for record-vs-live comparison; the default is the closed one.
 
 ### Governed Retrieval
 
-- **Status**: shipped (slice 46g, 2026-07-12)
+- **Status**: shipped (slice 46g, 2026-07-12); retired 2026-12-01 (E4c-2) in favour of typed tables, which keep every guarantee below with the model in the type (see Embeddings That Know Their Model). Each call to the old tools warns (`W0210`) with its replacement.
 - **Run it**: `corvid tour --topic governed-retrieval`
 - **Tests**: `crates/corvid-driver/tests/executing_rag_through_driver.rs`
 - **Spec**: `docs/reference/stdlib/rag.md`
