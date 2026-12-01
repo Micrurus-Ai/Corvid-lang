@@ -86,7 +86,7 @@ agent briefing(call: Upload<Audio>) -> Bytes:
   - Search results (`Ranked`, `Grounded<Ranked>`) keep their type and sources with the new score; other items become `Ranked`. Grounded confidence is kept too.
   - Equal scores keep the items' order; only the passage is cut to the model's length, never the query.
   - [ ] B4b. Hosted rerankers (Cohere, Voyage, Jina), when the owner adds an account.
-- [ ] B5. Hybrid search on embedding columns (after E2 and E3).
+- [x] B5. Hybrid search on embedding columns. Done 2026-12-01 with no new syntax: a keyword `where` and `nearest` already compose as one query run by the database on both engines, and `rerank` (B4) reorders the result, so B5 is the proof (`a_keyword_condition_and_a_ranking_by_meaning_run_as_one_query`) and the documented pattern.
 - [ ] B6. `with provider_cache` (Anthropic, OpenAI).
   - [x] B6a. Every provider's prompt-cache reads and writes are recorded: `TokenUsage` and the usage ledger hold them, and the trace's `llm.usage` event carries them (OpenAI's `cached_tokens`, Anthropic's cache reads and writes, Gemini's `cachedContentTokenCount`). OpenAI and Gemini 2.5 cache long prompts on their own, so this is what was already happening, now visible. 2026-11-30.
   - [x] B6b. `with provider_cache`: the prompt's fixed text, its `system:` messages or the template before its first placeholder, is marked for Anthropic's cache (`CachePoint`); a prompt with no fixed text, or routed to a local model, is `E0248`. OpenAI and Gemini cache on their own, so their requests are unchanged. 2026-11-30.
