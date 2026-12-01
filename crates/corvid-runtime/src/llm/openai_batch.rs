@@ -40,6 +40,22 @@ impl OpenAiAdapter {
         Ok(body)
     }
 
+    /// [`Self::read_json`] for the request that submits a batch: a client
+    /// error there certainly submitted nothing (batch requests BR-3).
+    async fn submit_json(&self, request: reqwest::RequestBuilder, what: &str) -> Result<Value, RuntimeError> {
+        let request = request.bearer_auth(&self.api_key).build().map_err(|e| failed(format!("{what}: building the request failed: {e}")))?;
+        let response = self.client.execute(request).await.map_err(|e| failed(format!("{what}: HTTP send failed: {e}")))?;
+        let status = response.status();
+        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {e}")))?;
+        if super::batch::certainly_refused(status.as_u16()) {
+            return Err(RuntimeError::BatchNotSubmitted { provider: "openai".into(), reason: format!("{what}: HTTP {status}: {body}") });
+        }
+        if !status.is_success() {
+            return Err(failed(format!("{what}: HTTP {status}: {body}")));
+        }
+        serde_json::from_str(&body).map_err(|e| failed(format!("{what}: the response is not JSON: {e}")))
+    }
+
     async fn read_json(&self, request: reqwest::RequestBuilder, what: &str) -> Result<Value, RuntimeError> {
         let body = self.read(request, what).await?;
         serde_json::from_str(&body).map_err(|e| failed(format!("{what}: the response is not JSON: {e}")))
@@ -81,10 +97,17 @@ impl BatchApi for OpenAiAdapter {
                 .mime_str("application/jsonl")
                 .map_err(|e| failed(format!("building the batch file failed: {e}")))?;
             let form = reqwest::multipart::Form::new().text("purpose", "batch").part("file", file);
-            let uploaded = self.read_json(self.client.post(self.url("/v1/files")).multipart(form), "uploading the batch file").await?;
+            // The upload creates no batch, so any failure here submitted nothing.
+            let uploaded = self
+                .read_json(self.client.post(self.url("/v1/files")).multipart(form), "uploading the batch file")
+                .await
+                .map_err(|error| match error {
+                    refused @ RuntimeError::BatchNotSubmitted { .. } => refused,
+                    other => RuntimeError::BatchNotSubmitted { provider: "openai".into(), reason: other.to_string() },
+                })?;
             let file_id = uploaded["id"].as_str().ok_or_else(|| failed(format!("the uploaded batch file has no id: {uploaded}")))?;
             let batch = self
-                .read_json(
+                .submit_json(
                     self.client.post(self.url("/v1/batches")).json(&json!({
                         "input_file_id": file_id,
                         "endpoint": "/v1/chat/completions",

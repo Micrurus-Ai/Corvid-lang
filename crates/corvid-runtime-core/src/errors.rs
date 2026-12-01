@@ -100,6 +100,12 @@ pub enum RuntimeError {
     /// The provider's batch finished without an answer to this call.
     BatchFailed { prompt: String, batch_id: String, reason: String },
 
+    /// The provider certainly refused a batch submission (a client error such
+    /// as a rate limit or a bad request), so nothing was submitted and the
+    /// next run may submit again. A failure that leaves it unknown whether
+    /// the batch exists is any other error.
+    BatchNotSubmitted { provider: String, reason: String },
+
     /// Approval flow failed for a non-deny reason (timeout, IO).
     ApprovalFailed(String),
 
@@ -246,6 +252,7 @@ impl RuntimeError {
             | Self::BatchOutsideDurableJob { .. }
             | Self::BatchUnsupported { .. }
             | Self::BatchFailed { .. }
+            | Self::BatchNotSubmitted { .. }
             | Self::ApprovalFailed(_)
             | Self::Marshal(_)
             | Self::StoreConflict { .. }
@@ -334,6 +341,7 @@ impl fmt::Display for RuntimeError {
                 f,
                 "the prompt `{prompt}` is sent `with batch`, but `{model}` is served by `{provider}`, which has no batch API here: route it to a provider with one (OpenAI, Anthropic), or remove `with batch`"
             ),
+            Self::BatchNotSubmitted { provider, reason } => write!(f, "`{provider}` refused the batch, so nothing was submitted: {reason}"),
             Self::BatchFailed { prompt, batch_id, reason } => {
                 write!(f, "the provider's batch `{batch_id}` for the prompt `{prompt}` finished without an answer: {reason}")
             }

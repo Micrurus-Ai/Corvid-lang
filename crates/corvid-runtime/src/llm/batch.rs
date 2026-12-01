@@ -9,6 +9,13 @@ use futures::future::BoxFuture;
 use crate::errors::RuntimeError;
 use crate::llm::{LlmRequestRef, LlmResponse};
 
+/// Whether an HTTP status certainly means the provider took nothing: a
+/// client error other than a timeout (408) or a conflict (409), which may
+/// come after the request was accepted.
+pub fn certainly_refused(status: u16) -> bool {
+    (400..500).contains(&status) && status != 408 && status != 409
+}
+
 /// Where a submitted batch is.
 #[derive(Debug, Clone)]
 pub enum BatchState {
@@ -26,7 +33,10 @@ pub enum BatchState {
 /// call to it is refused by name.
 pub trait BatchApi: Send + Sync {
     /// Submit `req` as a batch of one, under `custom_id`; the provider's
-    /// batch id.
+    /// batch id. A provider's certain refusal is
+    /// [`RuntimeError::BatchNotSubmitted`], after which the runtime may
+    /// submit again; any other error leaves it unknown whether the batch
+    /// exists, and the runtime finds it before submitting again.
     fn submit<'a>(&'a self, req: &'a LlmRequestRef<'a>, custom_id: &'a str) -> BoxFuture<'a, Result<String, RuntimeError>>;
 
     /// The batch submitted under `custom_id`, if any: how a job that stopped

@@ -10,7 +10,8 @@
 //! 2. A run that finds an intent without a batch id stopped after
 //!    submitting, or before: it finds the batch by its custom id, and
 //!    submits only when the provider has none. A batch is never paid for
-//!    twice.
+//!    twice. An intent the provider certainly refused (a rate limit, a bad
+//!    request) submitted nothing, and the next run submits again.
 //! 3. A run with a batch id checks it: still running, the job waits again;
 //!    answered, the answer is returned, and the caller journals it as any
 //!    model call; failed, the prompt fails with the provider's reason.
@@ -78,16 +79,26 @@ impl Runtime {
         };
 
         let Some(batch_id) = step.as_ref().and_then(|step| step["batch_id"].as_str()).map(str::to_owned) else {
+            // An intent the provider certainly refused submitted nothing; any
+            // other intent may have been submitted, so its batch is found
+            // first.
             let found = match step {
-                Some(_) => api.find(&custom_id).await?,
-                None => {
+                Some(step) if step["refused"] != json!(true) => api.find(&custom_id).await?,
+                _ => {
                     job.record(&step_label, &json!({ "custom_id": custom_id, "checks": 0 }))?;
                     None
                 }
             };
             let batch_id = match found {
                 Some(batch_id) => batch_id,
-                None => api.submit(req, &custom_id).await?,
+                None => match api.submit(req, &custom_id).await {
+                    Ok(batch_id) => batch_id,
+                    Err(error @ RuntimeError::BatchNotSubmitted { .. }) => {
+                        job.record(&step_label, &json!({ "custom_id": custom_id, "checks": 0, "refused": true }))?;
+                        return Err(error);
+                    }
+                    Err(error) => return Err(error),
+                },
             };
             job.record(&step_label, &json!({ "custom_id": custom_id, "batch_id": batch_id, "checks": 0 }))?;
             self.emit_host_event(
