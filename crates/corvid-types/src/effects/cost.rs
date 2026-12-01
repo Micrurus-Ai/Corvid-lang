@@ -107,7 +107,7 @@ impl<'a> CostImports<'a> {
         CostImports { all_modules: &modules.all_modules, here: modules.root_import_map(), config }
     }
 
-    fn module(&self, path: &std::path::Path) -> Option<&'a corvid_resolve::ResolvedModule> {
+    pub(crate) fn module(&self, path: &std::path::Path) -> Option<&'a corvid_resolve::ResolvedModule> {
         self.all_modules.get(path).or_else(|| self.all_modules.values().find(|module| module.path == path))
     }
 }

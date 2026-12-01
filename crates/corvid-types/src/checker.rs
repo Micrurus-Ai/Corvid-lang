@@ -245,7 +245,10 @@ fn typecheck_with_everything(
             .iter()
             .any(|d| matches!(d, Decl::Agent(a) if !a.constraints.is_empty()))
     {
-        let summaries = crate::effects::analyze_effects(file, resolved, &registry);
+        // Through the program's imports, so a tool called in another module
+        // counts toward this agent's constraints.
+        let imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
+        let summaries = crate::effects::analyze_effects_with_imports(file, resolved, &registry, imports.as_ref());
         for summary in &summaries {
             for violation in &summary.violations {
                 if matches!(
