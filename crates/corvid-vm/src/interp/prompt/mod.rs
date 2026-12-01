@@ -484,7 +484,10 @@ pub(crate) fn cache_point_for(prompt: &IrPrompt) -> Option<corvid_runtime::llm::
     if prompt.messages.iter().any(|message| message.role == "system") {
         return Some(corvid_runtime::llm::CachePoint::AfterSystem);
     }
-    let bytes = prompt.template.find('{').unwrap_or(prompt.template.len());
+    // The checker's rule for whether there is a prefix to cache, read the
+    // same way.
+    let names: Vec<&str> = prompt.params.iter().map(|param| param.name.as_str()).collect();
+    let bytes = corvid_ast::prompt_template::fixed_prefix_len(&prompt.template, &names);
     (bytes > 0).then_some(corvid_runtime::llm::CachePoint::AfterPrefix { bytes })
 }
 
@@ -613,17 +616,29 @@ fn is_prompt_image(value: &Value) -> bool {
 /// Fill each `{param}` with the argument's JSON form, as the model is
 /// shown it ([`to_model_text`]). An argument with no JSON form is an
 /// error naming the parameter, never a fallback.
+/// The template with each placeholder replaced by its argument, read once
+/// through `corvid_ast::prompt_template`, as native code reads it. An
+/// argument's text is placed as it is and never read again for
+/// placeholders, so a person's input containing `{other}` stays those
+/// characters.
 fn render_template(template: &str, prompt: &IrPrompt, args: &[Value], types: &TypesById) -> Result<String, String> {
-    let mut out = template.to_string();
-    for (param, value) in prompt.params.iter().zip(args) {
-        let needle = format!("{{{}}}", param.name);
-        if out.contains(&needle) {
-            let replacement = if is_prompt_image(value) {
-                "[image]".to_string()
-            } else {
-                to_model_text(value, &param.ty, types).map_err(|e| format!("prompt argument `{}`: {e}", param.name))?
-            };
-            out = out.replace(&needle, &replacement);
+    let names: Vec<&str> = prompt.params.iter().map(|param| param.name.as_str()).collect();
+    let mut out = String::with_capacity(template.len());
+    for part in corvid_ast::prompt_template::template_parts(template, &names) {
+        match part {
+            corvid_ast::prompt_template::TemplatePart::Text(text) => out.push_str(text),
+            corvid_ast::prompt_template::TemplatePart::Param(index) => {
+                let (Some(param), Some(value)) = (prompt.params.get(index), args.get(index)) else {
+                    return Err(format!("prompt `{}` was given too few arguments", prompt.name));
+                };
+                if is_prompt_image(value) {
+                    out.push_str("[image]");
+                } else {
+                    let text = to_model_text(value, &param.ty, types)
+                        .map_err(|e| format!("prompt argument `{}`: {e}", param.name))?;
+                    out.push_str(&text);
+                }
+            }
         }
     }
     Ok(out)

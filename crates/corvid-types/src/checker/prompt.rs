@@ -583,7 +583,7 @@ impl<'a> Checker<'a> {
     /// first placeholder, as the runtime's cache point reads them.
     fn check_provider_cache(&mut self, p: &PromptDecl, span: corvid_ast::Span) {
         let has_system = p.messages.iter().any(|message| message.role == "system");
-        let has_prefix = p.messages.is_empty() && !p.template.starts_with('{') && !p.template.is_empty();
+        let has_prefix = p.messages.is_empty() && corvid_ast::prompt_template::fixed_prefix_len(&p.template, &param_names(p)) > 0;
         if !has_system && !has_prefix {
             let reason = if p.messages.is_empty() {
                 "its template begins with a placeholder, so no text is the same on every call".to_string()
@@ -610,10 +610,16 @@ impl<'a> Checker<'a> {
                 span,
             ));
         }
+        let names = param_names(prompt);
         let fixed_words: String = if prompt.messages.is_empty() {
-            without_placeholders(&prompt.template)
+            corvid_ast::prompt_template::fixed_text(&prompt.template, &names)
         } else {
-            prompt.messages.iter().map(|message| without_placeholders(&message.template)).collect::<Vec<_>>().join("\n")
+            prompt
+                .messages
+                .iter()
+                .map(|message| corvid_ast::prompt_template::fixed_text(&message.template, &names))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
         self.local_prompts.push(crate::LocalPrompt {
             prompt: prompt.name.name.clone(),
@@ -695,9 +701,18 @@ impl<'a> Checker<'a> {
         // History splices structurally; `{history}` in a template is
         // almost always a bug.
         let needle = format!("{{{}}}", history.name.name);
+        let names = param_names(p);
+        let history_part = p
+            .params
+            .iter()
+            .position(|param| std::ptr::eq(param, *history))
+            .map(corvid_ast::prompt_template::TemplatePart::Param);
         let mut templates: Vec<&str> = vec![&p.template];
         templates.extend(p.messages.iter().map(|m| m.template.as_str()));
-        if templates.iter().any(|t| t.contains(&needle)) {
+        let places_history = |template: &&str| {
+            corvid_ast::prompt_template::template_parts(template, &names).into_iter().any(|part| Some(part) == history_part)
+        };
+        if templates.iter().any(places_history) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::PromptHistoryInvalid {
                     prompt: p.name.name.clone(),
@@ -725,18 +740,8 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// A prompt's text with each `{placeholder}` taken out: the words it says
-/// whatever its arguments are.
-fn without_placeholders(template: &str) -> String {
-    let mut words = String::with_capacity(template.len());
-    let mut depth = 0usize;
-    for ch in template.chars() {
-        match ch {
-            '{' => depth += 1,
-            '}' if depth > 0 => depth -= 1,
-            _ if depth == 0 => words.push(ch),
-            _ => {}
-        }
-    }
-    words
+/// The prompt's parameter names, in order, as
+/// `corvid_ast::prompt_template` reads a template against them.
+fn param_names(prompt: &PromptDecl) -> Vec<&str> {
+    prompt.params.iter().map(|param| param.name.name.as_str()).collect()
 }
