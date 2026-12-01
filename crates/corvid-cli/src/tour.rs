@@ -8,7 +8,7 @@
 
 use anyhow::{anyhow, Result};
 
-use corvid_tour_catalog::{find_topic, TourTopic, TOPICS};
+use corvid_tour_catalog::{find_topic, TourTopic, TryThis, TOPICS};
 
 pub fn cmd_tour(list: bool, topic: Option<&str>) -> Result<u8> {
     if list || topic.is_none() {
@@ -19,7 +19,8 @@ pub fn cmd_tour(list: bool, topic: Option<&str>) -> Result<u8> {
     let topic = find_topic(topic_name)
         .ok_or_else(|| anyhow!("unknown tour topic `{topic_name}`; run `corvid tour --list`"))?;
     print!("{}", render_topic_card(topic));
-    corvid_repl::Repl::run_tour_stdio(topic.title, topic.source)?;
+    let next_step = topic.try_this.as_ref().map(render_try_this);
+    corvid_repl::Repl::run_tour_stdio(topic.title, topic.source, next_step.as_deref())?;
     Ok(0)
 }
 
@@ -48,6 +49,21 @@ pub fn render_topic_card(topic: &TourTopic) -> String {
         pitch = topic.pitch,
         spec = topic.spec,
         non_scope = topic.non_scope,
+    )
+}
+
+/// A topic's own next step, printed after its demo loads. The input is
+/// shown as it is typed, unindented, so it can be pasted at the prompt.
+pub fn render_try_this(step: &TryThis) -> String {
+    format!(
+        "
+Try this. {says}
+
+{input}
+`:help` lists every command; Ctrl-D leaves.
+",
+        says = step.says,
+        input = step.input,
     )
 }
 

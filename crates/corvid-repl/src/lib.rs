@@ -128,7 +128,9 @@ impl Repl {
         }
     }
 
-    pub fn run_tour_stdio(title: &str, source: &str) -> io::Result<()> {
+    /// Play a tour topic: load its demo, then say what to try next, the
+    /// topic's own `next_step` when it has one.
+    pub fn run_tour_stdio(title: &str, source: &str, next_step: Option<&str>) -> io::Result<()> {
         let mut repl = Self::new()?;
         {
             let stdout = io::stdout();
@@ -136,7 +138,7 @@ impl Repl {
             writeln!(writer, "Corvid tour: {title}")?;
             writeln!(writer, "Loading demo into the REPL:\n")?;
             writeln!(writer, "{source}")?;
-            repl.load_source(source, &mut writer)?;
+            repl.load_source(source, next_step, &mut writer)?;
             let failed = repl.failed_turns.get();
             if failed > 0 {
                 writeln!(
@@ -167,8 +169,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     }
 
     /// Load a demo the way a file is compiled: all its declarations at
-    /// once, so one may use a name declared below it.
-    fn load_source<W: Write>(&mut self, source: &str, output: &mut W) -> io::Result<()> {
+    /// once, so one may use a name declared below it. Then say what to try:
+    /// `next_step` when the demo has its own, else [`Self::what_to_try`].
+    fn load_source<W: Write>(&mut self, source: &str, next_step: Option<&str>, output: &mut W) -> io::Result<()> {
         let parsed = match source_import::parse_text(source.to_string(), &session_source::session_path()) {
             Ok(parsed) => parsed,
             Err(message) => {
@@ -180,7 +183,10 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         let result = source_import::import_all(&parsed);
         if let Some(names) = self.accept_decls(result.decls, output)? {
             writeln!(output, "loaded: {}", names.join(", "))?;
-            write!(output, "{}", self.what_to_try())?;
+            match next_step {
+                Some(step) => write!(output, "{step}")?,
+                None => write!(output, "{}", self.what_to_try())?,
+            }
         }
         output.flush()
     }
