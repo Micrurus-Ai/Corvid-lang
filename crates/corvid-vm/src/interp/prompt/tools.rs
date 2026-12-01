@@ -164,7 +164,10 @@ impl<'ir> Interpreter<'ir> {
                         continue;
                     }
                 }
-                let value = self.apply_closure(function, inputs, span).await?;
+                // This prompt journals each function's result itself, so the
+                // calls inside the function are left out of the job's call
+                // journal: one layer records each call (batch requests BR-1).
+                let value = corvid_runtime::runtime::already_journaled(self.apply_closure(function, inputs, span)).await?;
                 let content = super::to_model_text(&value, ret, &self.types_by_id).map_err(error)?;
                 let result = json!({"role":"tool","tool_call_id":id,"content":content});
                 if let Some(j) = journal.as_mut() {
