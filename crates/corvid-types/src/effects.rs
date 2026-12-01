@@ -63,7 +63,8 @@ pub struct ComposedProfile {
 
 #[derive(Debug, Clone)]
 pub struct CostEstimate {
-    pub dimensions: HashMap<String, f64>,
+    /// Each dimension's worst case, exactly (exact money EM-3).
+    pub dimensions: HashMap<String, amount::Decimal>,
     pub tree: CostTreeNode,
     pub warnings: Vec<CostWarning>,
     pub bounded: bool,
@@ -73,7 +74,8 @@ pub struct CostEstimate {
 pub struct CostTreeNode {
     pub name: String,
     pub kind: CostNodeKind,
-    pub costs: HashMap<String, f64>,
+    /// Each dimension's worst case at this step, exactly.
+    pub costs: HashMap<String, amount::Decimal>,
     pub children: Vec<CostTreeNode>,
     /// Where the step is in the source: the call, the statement, or the
     /// agent's declaration. `corvid graph` shows it.
@@ -210,7 +212,7 @@ impl EffectRegistry {
             DimensionSchema {
                 name: "cost".into(),
                 composition: CompositionRule::Sum,
-                default: DimensionValue::Cost(0.0),
+                default: DimensionValue::Cost(amount::Decimal::ZERO),
             },
         );
         self.dimensions.insert(
@@ -644,6 +646,7 @@ impl std::fmt::Display for ConstraintViolation {
     }
 }
 
+pub mod amount;
 mod analyze;
 mod compose;
 mod cost;

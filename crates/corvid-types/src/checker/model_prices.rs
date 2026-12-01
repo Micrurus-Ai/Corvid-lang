@@ -26,7 +26,8 @@ impl<'a> Checker<'a> {
             let name = field.name.name.as_str();
             if corvid_ast::retired_model_price_field(name).is_some() {
                 let per_token = match field.value {
-                    DimensionValue::Cost(amount) | DimensionValue::Number(amount) => Some(amount),
+                    DimensionValue::Cost(amount) => Some(amount.to_float()),
+                    DimensionValue::Number(amount) => Some(amount),
                     _ => None,
                 };
                 let hint = corvid_ast::retired_model_price_hint(name, per_token).unwrap_or_default();
@@ -43,7 +44,7 @@ impl<'a> Checker<'a> {
                 Some(slot) => prices[slot] = Some(field),
                 None => cache_prices.push(field),
             }
-            if !matches!(field.value, DimensionValue::Cost(amount) if amount.is_finite() && amount >= 0.0) {
+            if !matches!(field.value, DimensionValue::Cost(amount) if amount >= corvid_decimal::Decimal::ZERO) {
                 self.errors.push(invalid(
                     field,
                     format!("`{name}` is a dollar amount for a million tokens, such as `$0.15`"),

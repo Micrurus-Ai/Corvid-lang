@@ -525,7 +525,7 @@ agent main() -> String:
         assert!(
             diagnostics.iter().any(|diagnostic| diagnostic
                 .message
-                .contains("dimension `cost`: constraint requires $0.5000, but composed value is $1.0000")),
+                .contains("dimension `cost`: constraint requires $0.500, but composed value is $1.000")),
             "diagnostics: {diagnostics:?}"
         );
     }

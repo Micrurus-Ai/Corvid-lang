@@ -153,8 +153,8 @@ fn detail(node: &CostTreeNode) -> String {
     }
     let mut parts = Vec::new();
     for dim in ["cost", "tokens", "latency_ms"] {
-        let value = node.costs.get(dim).copied().unwrap_or(0.0);
-        if value > f64::EPSILON {
+        let value = node.costs.get(dim).copied().unwrap_or_default();
+        if value > corvid_types::effects::amount::Decimal::ZERO {
             parts.push(corvid_types::format_numeric_dimension(dim, value));
         }
     }

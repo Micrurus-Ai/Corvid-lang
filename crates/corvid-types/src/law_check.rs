@@ -24,6 +24,7 @@
 use corvid_ast::{CompositionRule, DimensionSchema, DimensionValue};
 
 use crate::config::{CustomDimensionMeta, DimensionValueType};
+use crate::effects::amount;
 use crate::effects::compose_dimension_public;
 
 /// Default number of generated cases per law. Large enough to catch
@@ -262,8 +263,9 @@ fn monotonicity_check(
     let composed = compose_dimension_public(rule, x, y, name);
     match rule {
         CompositionRule::Sum => {
+            // Costs are exact (exact money EM-3), so no tolerance.
             if let (DimensionValue::Cost(x0), DimensionValue::Cost(c)) = (x, &composed) {
-                if c + 1e-9 < *x0 {
+                if c < x0 {
                     return Some(format!("x + y = {c} decreased below x = {x0}"));
                 }
             }
@@ -278,7 +280,7 @@ fn monotonicity_check(
             (DimensionValue::Number(x0), DimensionValue::Number(c)) if *c + 1e-9 < *x0 => {
                 Some(format!("max(x, y) = {c} is less than x = {x0}"))
             }
-            (DimensionValue::Cost(x0), DimensionValue::Cost(c)) if *c + 1e-9 < *x0 => {
+            (DimensionValue::Cost(x0), DimensionValue::Cost(c)) if c < x0 => {
                 Some(format!("max(x, y) = ${c} is less than x = ${x0}"))
             }
             _ => None,
@@ -287,7 +289,7 @@ fn monotonicity_check(
             (DimensionValue::Number(x0), DimensionValue::Number(c)) if *c > *x0 + 1e-9 => {
                 Some(format!("min(x, y) = {c} is greater than x = {x0}"))
             }
-            (DimensionValue::Cost(x0), DimensionValue::Cost(c)) if *c > *x0 + 1e-9 => {
+            (DimensionValue::Cost(x0), DimensionValue::Cost(c)) if c > x0 => {
                 Some(format!("min(x, y) = ${c} is greater than x = ${x0}"))
             }
             _ => None,
@@ -333,7 +335,7 @@ fn equal(a: &DimensionValue, b: &DimensionValue) -> bool {
     match (a, b) {
         (DimensionValue::Bool(x), DimensionValue::Bool(y)) => x == y,
         (DimensionValue::Name(x), DimensionValue::Name(y)) => x == y,
-        (DimensionValue::Cost(x), DimensionValue::Cost(y)) => (x - y).abs() < 1e-9,
+        (DimensionValue::Cost(x), DimensionValue::Cost(y)) => x == y,
         (DimensionValue::Number(x), DimensionValue::Number(y)) => (x - y).abs() < 1e-9,
         _ => format!("{a:?}") == format!("{b:?}"),
     }
@@ -349,7 +351,7 @@ fn random_value(dim: &DimensionUnderTest, rng: &mut SeededRng) -> DimensionValue
     let (num_lo, num_hi) = numeric_range(dim);
     match (ty, dim.schema.composition) {
         (DimensionValueType::Bool, _) => DimensionValue::Bool(rng.bool()),
-        (DimensionValueType::Cost, _) => DimensionValue::Cost(rng.float_in_range(num_lo, num_hi)),
+        (DimensionValueType::Cost, _) => DimensionValue::Cost(amount::from_number(rng.float_in_range(num_lo, num_hi))),
         (DimensionValueType::Number, _) => {
             DimensionValue::Number(rng.float_in_range(num_lo, num_hi))
         }
@@ -384,7 +386,7 @@ fn random_value(dim: &DimensionUnderTest, rng: &mut SeededRng) -> DimensionValue
 /// law holds.
 fn numeric_range(dim: &DimensionUnderTest) -> (f64, f64) {
     let default_value = match &dim.schema.default {
-        DimensionValue::Cost(v) => Some(*v),
+        DimensionValue::Cost(v) => Some(v.to_float()),
         DimensionValue::Number(v) => Some(*v),
         _ => None,
     };
@@ -506,7 +508,7 @@ mod tests {
 
     #[test]
     fn sum_cost_satisfies_monoid_laws() {
-        let dim = builtin("cost", CompositionRule::Sum, DimensionValue::Cost(0.0));
+        let dim = builtin("cost", CompositionRule::Sum, DimensionValue::Cost(amount::Decimal::ZERO));
         let results = check_dimension(&dim, 1000);
         assert_all_pass(&results);
         // Sum skips idempotence by design — verify the law suite agrees.

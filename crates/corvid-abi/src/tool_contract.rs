@@ -318,7 +318,8 @@ fn dim_value_label(value: &DimensionValue) -> Option<String> {
     match value {
         DimensionValue::Name(value) => Some(value.clone()),
         DimensionValue::Bool(value) => Some(value.to_string()),
-        DimensionValue::Cost(value) | DimensionValue::Number(value) => Some(value.to_string()),
+        DimensionValue::Cost(value) => Some(value.to_string()),
+        DimensionValue::Number(value) => Some(value.to_string()),
         DimensionValue::Streaming { backpressure } => Some(backpressure.label()),
         DimensionValue::ConfidenceGated { threshold, .. } => Some(threshold.to_string()),
     }
@@ -326,14 +327,16 @@ fn dim_value_label(value: &DimensionValue) -> Option<String> {
 
 fn cost_value(value: &DimensionValue) -> Option<f64> {
     match value {
-        DimensionValue::Cost(value) | DimensionValue::Number(value) => Some(*value),
+        DimensionValue::Cost(value) => Some(value.to_float()),
+        DimensionValue::Number(value) => Some(*value),
         _ => None,
     }
 }
 
 fn number_value(value: &DimensionValue) -> Option<f64> {
     match value {
-        DimensionValue::Number(value) | DimensionValue::Cost(value) => Some(*value),
+        DimensionValue::Number(value) => Some(*value),
+        DimensionValue::Cost(value) => Some(value.to_float()),
         _ => None,
     }
 }

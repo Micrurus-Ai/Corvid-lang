@@ -70,7 +70,7 @@ fn the_tree_records_approvals_dangerous_tools_loop_bounds_and_call_sites() {
 
     let approval = find(tree, &|n| n.kind == CostNodeKind::Approval).expect("an approval step");
     assert_eq!(approval.name, "IssueRefund");
-    assert!(approval.costs.values().all(|v| *v == 0.0), "approving costs nothing");
+    assert!(approval.costs.values().all(|v| v.is_zero()), "approving costs nothing");
     assert_eq!(line_at(REFUND, approval.span), line_of(REFUND, "approve IssueRefund"));
 
     let refund = find(tree, &|n| n.name == "issue_refund").expect("the refund tool");

@@ -1499,7 +1499,7 @@ fn contract_callable(
         _ => None,
     };
     let max_cost_usd = match composed.dimensions.get("cost") {
-        Some(DimensionValue::Cost(v)) if *v > 0.0 => Some(*v),
+        Some(DimensionValue::Cost(v)) if *v > corvid_types::effects::amount::Decimal::ZERO => Some(v.to_float()),
         Some(DimensionValue::Number(v)) if *v > 0.0 => Some(*v),
         _ => None,
     };
