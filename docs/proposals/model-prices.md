@@ -103,18 +103,23 @@ agent triage(ticket: Ticket) -> Verdict:
     - **The price:** the model's declared per-million prices, as exact decimals (EM-3). A prompt that can reach several models is bounded by the dearest one.
   - **Known or unknown, never guessed.** An action's bound is the sum over its worst-case path, as `@budget` computes it, and is known only when every prompt on that path is bounded and priced and every loop is bounded. Otherwise it is unknown, and the contract says why: the first prompt with no `max_tokens`, the argument with no maximum length, the model with no price, or the loop with no bound. A billed model with no price is unknown, never $0; a model whose provider bills nothing (Ollama) costs a known $0.
   - **The contract fields.**
-    - `capabilities.cost`: `{ "bound_usd": "0.0123" }` when known, or `{ "bound_usd": null, "unknown_because": "prompt summarize has no max_tokens" }`. Amounts are decimal strings, as frontend review item 18 asked.
+    - `capabilities.cost`, as frontend development answered on 2026-11-30:
+      - **Known:** only `bound_usd`, an exact decimal string, `"0"` included for a known zero: `{ "bound_usd": "0.0123" }`.
+      - **Unknown:** `bound_usd` is `null` and `unknown_because` is a nonempty list of reasons, each with a `kind` (`no_max_tokens`, `no_max_length`, `unpriced_model`, `unbounded_loop`), a `subject` and a human-readable `message`: `{ "bound_usd": null, "unknown_because": [{ "kind": "no_max_tokens", "subject": "summarize", "message": "Prompt summarize has no max_tokens." }] }`.
+      - **`subject`** is the declaration's qualified ID or the compiler's existing symbol reference where one exists, so an editor links to the right `summarize` when two modules use the name.
+      - **The list** is in a deterministic order, with repeated causes removed. A client shows `message` for a `kind` it does not know, so a new kind never breaks an older page.
     - `models`: one entry per declared model: `name`, `provider`, the four per-million prices as decimal strings or `null`, and `priced_by`: `declared`, `configured` (`corvid.toml`) or `unpriced`.
     - `corvid serve` publishes the contract with the deployment's effective prices, the `corvid.toml` override included, and the bound recomputed from them, so the page, an assistant and the runtime price a call the same way.
     - A spending cap (`@budget`) and a run's actual charge stay separate values: the cap is `capabilities.budget_usd`, and the charge is on the run's status (FP-2) and the activity log (AA-1).
   - **The three tiers.**
     - **Backend:** the compiler already holds the cost tree, the models and the bounds; MP-4 adds prices and the input bound to it, and `@budget` gains the same numbers.
-    - **Frontend:** the page shows "Up to $0.012" beside an action's button, or "Cost unknown" with the reason, with no code of its own.
+    - **Frontend:** the page shows the exact string, "Up to $0.0123", beside an action's button, or the first reason's `message`; the developer console lists every reason without parsing English. A page that rounds rounds up (`$0.0123` shows as `$0.013` at three places), since rounding down would understate the compiler's bound.
     - **AI:** an authorized assistant sees the same bound on each declared action, so it can choose a cheaper action or ask the person first.
   - **Alternatives considered.**
     - Estimating input tokens as characters over four: refused, it under-estimates, and an "up to" figure must never be exceeded.
     - A provider tokenizer per model: exact, but it would need every provider's tokenizer at compile time, and the byte bound is already sound.
-    - Keeping `max_cost_usd` for compatibility: refused, it is wrong; frontend development is told in the same change.
+    - Keeping `max_cost_usd` for compatibility: refused, it is wrong. Its one frontend reader, the developer console's cost badge (`crates/corvid-abi/src/dev_console.rs`), moves to `capabilities.cost` when MP-4b lands and shows no estimate for an older contract without it. The `@approval` policy's `max_cost_usd` is a different value, the approved spending limit, and keeps its name and meaning.
+    - One `unknown_because` sentence: replaced by the structured list at frontend development's review, so the console and editor need not parse English.
   - **Slices.** MP-4a: the bound in the cost analysis, with the prompt input bound and the unknown reasons, and tests. MP-4b: the contract fields and `corvid serve`'s effective prices, with the frontend told. MP-4c: `@budget` uses the priced bound, so a budgeted agent's worst case includes its model calls.
   - **Found while designing:** when a provider reports no usage, the interpreter charges a characters-over-four estimate (`effect_compose::estimate_tokens`), which can charge a budget less than the call cost. Filed on the backend roadmap.
 
