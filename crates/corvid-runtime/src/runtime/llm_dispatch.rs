@@ -1151,7 +1151,11 @@ impl Runtime {
         // MP-3), and the event names the rates a known cost came from. A
         // cost past an exact amount is unknown too (exact money EM-1).
         let prices = self.model_prices(actual_model).map(|prices| if batch { prices.for_batch() } else { prices });
-        let cost_known = cost.is_ok() && (prices.is_some() || !self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed));
+        // A billed call that reported no tokens at all cost something no one
+        // counted, so it is unknown too, never a known $0.
+        let billed = self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed);
+        let unreported = usage.prompt_tokens == 0 && usage.completion_tokens == 0 && usage.total_tokens == 0;
+        let cost_known = cost.is_ok() && (!billed || (prices.is_some() && !unreported));
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());
