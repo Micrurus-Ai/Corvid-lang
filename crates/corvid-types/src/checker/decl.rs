@@ -655,24 +655,15 @@ impl<'a> Checker<'a> {
         // Auth credentials are `secret(...)` references — their names must
         // be non-empty (the parser already forbids literals).
         if let Some(auth) = &decl.auth {
-            let mut secret_names: Vec<&str> = Vec::new();
-            match auth {
-                ConnectorAuth::Bearer(s) => secret_names.push(&s.name),
-                ConnectorAuth::Header { name: header, value } => {
-                    if header.trim().is_empty() {
-                        self.errors.push(invalid(
-                            "a `header(...)` auth needs a non-empty header name".into(),
-                            decl.span,
-                        ));
-                    }
-                    secret_names.push(&value.name);
-                }
-                ConnectorAuth::Basic { username, password } => {
-                    secret_names.push(&username.name);
-                    secret_names.push(&password.name);
+            if let ConnectorAuth::Header { name: header, .. } = auth {
+                if header.trim().is_empty() {
+                    self.errors.push(invalid(
+                        "a `header(...)` auth needs a non-empty header name".into(),
+                        decl.span,
+                    ));
                 }
             }
-            if secret_names.iter().any(|n| n.trim().is_empty()) {
+            if auth.secret_names().iter().any(|n| n.trim().is_empty()) {
                 self.errors.push(invalid(
                     "a `secret(...)` reference must name a non-empty secret".into(),
                     decl.span,

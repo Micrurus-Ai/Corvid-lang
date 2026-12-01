@@ -111,6 +111,17 @@ pub enum IrConnectorAuth {
     Basic { username_secret: String, password_secret: String },
 }
 
+impl IrConnectorAuth {
+    /// The names of the secrets this auth reads, in order, as the source's
+    /// `ConnectorAuth::secret_names` gives them.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match self {
+            Self::Bearer { secret } | Self::Header { secret, .. } => vec![secret],
+            Self::Basic { username_secret, password_secret } => vec![username_secret, password_secret],
+        }
+    }
+}
+
 /// A connector's token-bucket rate limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IrRateLimit {

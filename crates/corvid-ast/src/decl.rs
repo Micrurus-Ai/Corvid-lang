@@ -704,6 +704,20 @@ pub enum ConnectorAuth {
     Basic { username: SecretRef, password: SecretRef },
 }
 
+impl ConnectorAuth {
+    /// The names of the secrets this auth reads, in order: what the checker
+    /// validates and what startup must find in the secret store. The lowered
+    /// form answers the same (`IrConnectorAuth::secret_names`); a test
+    /// holds the two equal for every form.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match self {
+            Self::Bearer(secret) => vec![&secret.name],
+            Self::Header { value, .. } => vec![&value.name],
+            Self::Basic { username, password } => vec![&username.name, &password.name],
+        }
+    }
+}
+
 /// An operation's own credential, taken from one of its parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OperationAuth {

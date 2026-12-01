@@ -25,7 +25,7 @@
 //! runtime is built and never changes for the process.
 
 use corvid_ast::ConnectorMode;
-use corvid_ir::{IrConnector, IrConnectorAuth, IrFile};
+use corvid_ir::{IrConnector, IrFile};
 
 /// A reason the backend refuses to start because a connector cannot
 /// execute in the selected mode. Named precisely enough that the
@@ -179,15 +179,7 @@ pub struct ConnectorRuntimeContext<'a> {
 /// values — those stay in the secret store and never enter startup
 /// diagnostics.
 pub fn connector_secret_names(connector: &IrConnector) -> Vec<String> {
-    match &connector.auth {
-        None => Vec::new(),
-        Some(IrConnectorAuth::Bearer { secret }) => vec![secret.clone()],
-        Some(IrConnectorAuth::Header { secret, .. }) => vec![secret.clone()],
-        Some(IrConnectorAuth::Basic {
-            username_secret,
-            password_secret,
-        }) => vec![username_secret.clone(), password_secret.clone()],
-    }
+    connector.auth.as_ref().map_or_else(Vec::new, |auth| auth.secret_names().into_iter().map(str::to_string).collect())
 }
 
 /// Walk the connector surface and return every reason the backend must
