@@ -280,6 +280,33 @@ fn an_action_that_reaches_approve_queues_it_for_the_declared_reviewer() {
     assert_eq!(contract["actions"][0]["approval"]["role"], "reviewer");
 }
 
+/// An approval past its expiry never runs its held request: the request's
+/// side effect cannot be undone, so the queue's own rule is checked before
+/// the run, not only when the decision is recorded after it.
+#[test]
+fn an_expired_approval_does_not_run_its_request() {
+    let mut editor = Vec::new();
+    let mut reviewer = Vec::new();
+    let app = serve(&APPROVED.replace("expires_ms: 900000", "expires_ms: 1"), |data| {
+        editor = seed_actor(data, "editor-1", Some("editor"));
+        reviewer = seed_actor(data, "reviewer-1", Some("reviewer"));
+    });
+    let (status, queued) = post_json(&app, "/actions/wipe_column", &json!({"column": 2}), &editor);
+    assert_eq!(status, 202, "{queued}");
+    let id = queued["approval_id"].as_str().expect("an approval id").to_string();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    let (status, decided) =
+        request(app.port, "POST", &format!("/__approvals/{id}/approve"), "application/json", "", &reviewer).unwrap();
+    assert_eq!(status, 410, "{decided}");
+    assert_eq!(decided["error"], "approval_expired");
+    assert!(decided.get("result").is_none(), "the request did not run: {decided}");
+
+    let (status, again) =
+        request(app.port, "POST", &format!("/__approvals/{id}/approve"), "application/json", "", &reviewer).unwrap();
+    assert_eq!(status, 409, "the approval is now expired, never pending again: {again}");
+}
+
 #[test]
 fn a_route_cannot_lend_its_caller_to_an_action_that_requires_more() {
     let mut editor = Vec::new();
