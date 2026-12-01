@@ -1,3 +1,4 @@
+use corvid_ast::capability_satisfies;
 use crate::errors::RuntimeError;
 use corvid_decimal::{Decimal, DecimalError};
 
@@ -893,15 +894,6 @@ fn parse_cost_string(value: &str) -> Option<f64> {
         .ok()
 }
 
-fn capability_satisfies(model_capability: Option<&str>, required: &str) -> bool {
-    let Some(model_capability) = model_capability else {
-        return false;
-    };
-    match (capability_rank(model_capability), capability_rank(required)) {
-        (Some(model_rank), Some(required_rank)) => model_rank >= required_rank,
-        _ => model_capability == required,
-    }
-}
 
 /// Whether `candidate` keeps what `primary` declares it needs, so a failed
 /// call that moves to it keeps the same capability, output format, privacy
@@ -947,14 +939,6 @@ fn model_is_compatible_fallback(primary: &RegisteredModel, candidate: &Registere
     Ok(())
 }
 
-fn capability_rank(capability: &str) -> Option<u8> {
-    match capability {
-        "basic" => Some(0),
-        "standard" => Some(1),
-        "expert" => Some(2),
-        _ => None,
-    }
-}
 
 #[cfg(test)]
 mod tests {

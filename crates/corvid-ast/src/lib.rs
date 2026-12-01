@@ -9,6 +9,7 @@
 pub mod decl;
 pub mod effect;
 pub mod expr;
+pub mod model_capability;
 pub mod model_price;
 pub mod prompt_template;
 pub mod media_formats;
@@ -21,6 +22,7 @@ pub mod visit;
 pub use decl::*;
 pub use effect::*;
 pub use expr::*;
+pub use model_capability::*;
 pub use model_price::*;
 pub use media_formats::*;
 pub use replay_expr::*;
