@@ -110,6 +110,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them (model prices MP-2). |
 | `E0257` | `TypeErrorKind::ApproximateSearchUnavailable` | `searched approximately` where no approximate index can serve it: not an embedding column, or not on PostgreSQL (embeddings E3b-3). |
 | `E0258` | `TypeErrorKind::GroundedTableNotSearchable` | `table T grounded:` with no embedding column: only a `nearest` search grounds its results, so the word would change nothing (embeddings E4c-1). |
+| `E0259` | `TypeErrorKind::MediaRouteFormatMismatch` | A route answering `-> audio mp3` returns a `speak` or `draw` call of a model whose declared format differs (routes with media MR-1). |
 
 ## E03xx: Names and imports
 

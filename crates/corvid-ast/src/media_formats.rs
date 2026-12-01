@@ -56,3 +56,87 @@ pub fn speech_format(name: &str) -> Option<MediaFormat> {
 pub fn image_format(name: &str) -> Option<MediaFormat> {
     IMAGE_FORMATS.into_iter().find(|format| format.name == name)
 }
+
+/// One media format by name, as a route's response names it
+/// (`-> audio mp3`, routes with media MR-1): a small value the syntax tree
+/// stores, which gives back its [`MediaFormat`] from the lists above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum MediaName {
+    Mp3,
+    Wav,
+    Flac,
+    Png,
+    Jpeg,
+    Webp,
+}
+
+/// Whether a format is a sound or a picture: the word a route writes
+/// before the format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    Audio,
+    Image,
+}
+
+impl MediaKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            MediaKind::Audio => "audio",
+            MediaKind::Image => "image",
+        }
+    }
+
+    /// The formats of this kind, as `speaks:` or `draws:` accepts them.
+    pub fn formats(self) -> &'static [MediaFormat] {
+        match self {
+            MediaKind::Audio => &SPEECH_FORMATS,
+            MediaKind::Image => &IMAGE_FORMATS,
+        }
+    }
+}
+
+impl MediaName {
+    const ALL: [MediaName; 6] = [MediaName::Mp3, MediaName::Wav, MediaName::Flac, MediaName::Png, MediaName::Jpeg, MediaName::Webp];
+
+    /// The format `audio mp3` or `image png` names, when `name` is one of
+    /// `kind`'s formats.
+    pub fn named(kind: MediaKind, name: &str) -> Option<MediaName> {
+        Self::ALL.into_iter().find(|media| media.kind() == kind && media.format().name == name)
+    }
+
+    pub fn kind(self) -> MediaKind {
+        match self {
+            MediaName::Mp3 | MediaName::Wav | MediaName::Flac => MediaKind::Audio,
+            MediaName::Png | MediaName::Jpeg | MediaName::Webp => MediaKind::Image,
+        }
+    }
+
+    pub fn format(self) -> MediaFormat {
+        let name = match self {
+            MediaName::Mp3 => "mp3",
+            MediaName::Wav => "wav",
+            MediaName::Flac => "flac",
+            MediaName::Png => "png",
+            MediaName::Jpeg => "jpeg",
+            MediaName::Webp => "webp",
+        };
+        self.kind().formats().iter().copied().find(|format| format.name == name).expect("every media name is in its kind's list")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_format_has_a_name_and_back() {
+        for kind in [MediaKind::Audio, MediaKind::Image] {
+            for format in kind.formats() {
+                let name = MediaName::named(kind, format.name).expect("named");
+                assert_eq!(name.format(), *format);
+                assert_eq!(name.kind(), kind);
+            }
+        }
+        assert_eq!(MediaName::named(MediaKind::Audio, "png"), None, "an image format is not audio");
+    }
+}

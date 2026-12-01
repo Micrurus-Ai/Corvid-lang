@@ -24,7 +24,7 @@ route get "/cards/{id}/picture" -> image png requires anyone:
 - **The compiler holds it to what it can know.** A body that returns a `speak` or `draw` call of a model whose declared format differs (`speaks: wav` behind `-> audio mp3`) is a compile error naming both.
 - **The runtime holds it to the rest.** The bytes are checked against the declared format before they are sent, by the recogniser the media models use; anything else is refused by name, never sent as the wrong thing.
 - **The response is the bytes,** with the declared `Content-Type`, and the contract's route gives `response_media_type: "audio/mpeg"`. A page sets an element's `src` to a GET route, or keeps the `Blob` a POST returns.
-- **Everything else a route has stays:** its policy, approval, tracing (the trace records the answer's media type, length and SHA-256, never the bytes) and replay.
+- **Everything else a route has stays:** its policy, approval, tracing and replay. (Corrected while building: the trace records the route's result as it does for any agent returning `Bytes`, which a replay compares; the `speak` or `draw` call records the same bytes. Recording large bytes by their hash instead is filed on the roadmap.)
 
 ## Across the tiers
 
@@ -40,8 +40,8 @@ route get "/cards/{id}/picture" -> image png requires anyone:
 
 ## Steps
 
-- [ ] MR-1. `-> audio <format>` and `-> image <format>` on routes: grammar, checker (body returns `Bytes`; a model's declared format must match), contract `response_media_type`, raw-bytes response with the runtime format check, trace without the bytes.
-- [ ] MR-2. The TypeScript client returns a `Blob` for such a route.
+- [x] MR-1 (2026-12-01). `-> audio <format>` and `-> image <format>` on routes: grammar, checker (body returns `Bytes`; a model's declared format must match, `E0259`), contract `response_media_type`, raw-bytes response with the runtime format check. Frontend approved the form and the `Blob` in review item 21.
+- [ ] MR-2. The TypeScript client returns a `Blob` for such a route: the generator's route shape gains a `"blob"` response and the client runtime (`sdk/typescript/client`) reads it with `response.blob()`. Both halves land together, in the frontend's client package, so it is the frontend session's to build; the contract already carries `response_media_type`.
 
 ## Not in scope
 

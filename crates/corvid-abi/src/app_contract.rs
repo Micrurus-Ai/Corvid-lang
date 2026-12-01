@@ -1407,6 +1407,8 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
             corvid_ast::RouteResponseKind::Html => Some("text/html".into()),
             corvid_ast::RouteResponseKind::Json if names.is_stream(&r.response.ty) => Some("text/event-stream".into()),
             corvid_ast::RouteResponseKind::Json | corvid_ast::RouteResponseKind::Live => None,
+            // The exact media type, as frontend asked (review item 21).
+            corvid_ast::RouteResponseKind::Media(media) => Some(media.format().media_type.into()),
         },
         // A route inherits the permission surface of its effect row;
         // 51h wires named permissions. For 51a we surface the effect

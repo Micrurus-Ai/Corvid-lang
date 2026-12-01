@@ -217,7 +217,16 @@ agent read_aloud(text: String) -> Bytes:
 - **Same as every model call.** The trace has a `model_call` named `narrator.speak` with the text and the model's identity (its provider, id, voice and format hashed, since each changes what is heard), then the audio with its media type and SHA-256. A replay gives back the recorded audio without calling the provider. `@budget` charges each call the model's effects. A model has only the methods it declares.
 - **A transcript's words may be spoken.** `narrator.speak(segment.text)` needs no `trusted(...)`, because reading words aloud is not acting on them.
 
-Narrowed for now: OpenAI is the one provider; native builds refuse `speak` by name; and a route returns the audio as `Bytes`, which a page receives as base64 text, not yet as an audio file it can play directly.
+**Serving it to a page.** A route that answers `-> audio <format>` sends the raw bytes with the format's media type, so an `<audio>` element can play a GET route directly, or a page can keep the `Blob` a POST returns:
+
+```corvid
+route post "/notes/read" body Note -> audio mp3 requires authenticated:
+    return narrator.speak(body.text)
+```
+
+The route's format must be the model's: `speaks: wav` behind `-> audio mp3` is a compile error (`E0259`), and bytes of any other format are refused when the route answers, never sent. The application contract names the exact media type (`audio/mpeg`).
+
+Narrowed for now: OpenAI is the one provider, and native builds refuse `speak` by name.
 
 ### Drawing with a hosted model
 
@@ -242,7 +251,9 @@ agent picture(idea: String) -> Bytes:
 - **A prompt instructs a model**, so text someone else wrote, such as a transcript's words, reaches `draw` only through `trusted(...)`, as it reaches any prompt.
 - **Same as every model call.** Traced as `painter.draw` with the prompt and the model's identity (its provider, id, size and format hashed), then the image with its media type and SHA-256; a replay gives back the recorded image without calling the provider; `@budget` charges each call the model's effects.
 
-Narrowed for now: OpenAI is the one provider, one image per call, native builds refuse `draw` by name, and a page receives the image as base64 text inside JSON.
+A route serves the image to a page as `-> image <format>`, raw with its media type, held to the model's `draws:` format as speech is.
+
+Narrowed for now: OpenAI is the one provider, one image per call, and native builds refuse `draw` by name.
 
 ## Embedding with a local model
 
