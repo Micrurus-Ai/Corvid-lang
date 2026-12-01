@@ -103,7 +103,7 @@ fn a_served_contract_prices_with_the_deployments_prices() {
         pricing.configure(
             "haiku",
             None,
-            ModelPrices { input_per_million: usd("2"), output_per_million: usd("10"), cache_read_per_million: None, cache_write_per_million: None },
+            ModelPrices { input_per_million: usd("2"), output_per_million: usd("10"), cache_read_per_million: None, cache_write_per_million: None, batch_per_million: None },
             PricedBy::Configured,
         );
     })
@@ -124,4 +124,46 @@ fn an_assistant_sees_the_same_bound() {
     let text = ai.to_string();
     let bound = agent_cost(&contract, "brief")["cost"]["bound_usd"].clone();
     assert!(text.contains(bound.as_str().unwrap()), "the assistant's view names the bound {bound}: {text}");
+}
+
+/// A `with batch` prompt's bound is at the model's batch prices (batch
+/// requests BR-3), as the runtime charges it: here half the ordinary ones,
+/// so half the bound.
+#[test]
+fn a_batch_prompts_bound_is_at_the_batch_prices() {
+    const BATCHED: &str = r#"model haiku:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1
+    output_cost_per_million: $5
+    batch_input_cost_per_million: $0.50
+    batch_output_cost_per_million: $2.50
+
+prompt now(text: String where len_between(1, 100)) -> String:
+    route:
+        _ -> haiku
+    with max_tokens 200
+    "Summarize: {text}"
+
+prompt overnight(text: String where len_between(1, 100)) -> String:
+    route:
+        _ -> haiku
+    with max_tokens 200
+    with batch
+    "Summarize: {text}"
+
+public agent at_once(text: String where len_between(1, 100)) -> String:
+    return now(text)
+
+public agent later(text: String where len_between(1, 100)) -> String:
+    return overnight(text)
+"#;
+    let contract = compile_to_application_contract_with_config(BATCHED, "app.cor", "", None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let bound = |agent: &str| {
+        let text = agent_cost(&contract, agent)["cost"]["bound_usd"].as_str().unwrap_or_else(|| panic!("{agent} has a bound")).to_string();
+        corvid_types::effects::amount::Decimal::parse(&text).unwrap()
+    };
+    let ordinary = bound("at_once");
+    let batched = bound("later");
+    assert_eq!(batched.checked_add(&batched).unwrap(), ordinary, "{batched} is half of {ordinary}");
 }
