@@ -1,0 +1,3 @@
+### Proposed: routes that answer with media (B2b)
+
+Frontend's answers to items 14 and 20 set the transport for speech and images: the route's exact media type in the contract and the raw bytes in the response. The proposal (`docs/proposals/media-routes.md`, review item 21) makes it a route's response kind, `-> audio mp3` or `-> image png`, beside `json` and `html`: the route's line is the promise a page reads, checked at compile time against a `speak` or `draw` model's declared format, and at run time against the bytes. Rejected: inferring the media type from the body (only some bodies can be followed), a typed `Audio<mp3>` value (every `Bytes` use would change), and a free-form `-> media "audio/mpeg"`.
