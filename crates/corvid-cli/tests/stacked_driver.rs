@@ -94,6 +94,37 @@ agent apply_policy(receipt: PolicyReceipt) -> Verdict:
     return Verdict(true, [])
 "#;
 
+/// The positional commits are the range, even inside a CI job whose
+/// environment names other boundaries: what was typed is never
+/// overridden. `--stack=ci` takes the CI boundaries, asked for by name.
+#[test]
+fn the_typed_range_wins_over_a_ci_jobs_environment_and_ci_is_asked_for_by_name() {
+    let (repo_tmp, shas) = setup_stack(&[BASE_SOURCE, ADD_FOO_SOURCE, DANGEROUS_TOOL_SOURCE]);
+    let repo = repo_tmp.path();
+    let run = |stack: &str, env: &[(&str, &str)]| {
+        let mut command = Command::new(corvid_bin());
+        command
+            .args(["trace-diff", &shas[0], &shas[2], "agent.cor", "--narrative=off", "--format=json", stack])
+            .current_dir(repo)
+            .env_remove("GITHUB_BASE_REF")
+            .env_remove("GITHUB_HEAD_REF")
+            .env_remove("CI_MERGE_REQUEST_DIFF_BASE_SHA")
+            .env_remove("CI_COMMIT_SHA");
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        command.output().expect("run corvid trace-diff --stack")
+    };
+    let elsewhere = [("GITHUB_BASE_REF", "main"), ("GITHUB_HEAD_REF", "some-branch-not-here")];
+    let typed = run("--stack", &elsewhere);
+    assert_eq!(typed.status.code(), Some(1), "the typed range runs, and trips the policy: {}", String::from_utf8_lossy(&typed.stderr));
+    let ci = run("--stack=ci", &[("GITHUB_BASE_REF", &shas[0]), ("GITHUB_HEAD_REF", &shas[2])]);
+    assert_eq!(ci.status.code(), Some(1), "--stack=ci reads the job's boundaries: {}", String::from_utf8_lossy(&ci.stderr));
+    let outside = run("--stack=ci", &[]);
+    assert_ne!(outside.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("--stack=ci"), "outside CI it is refused by name");
+}
+
 #[test]
 fn stacked_json_composes_over_commit_range() {
     // Three commits: base → adds foo → makes foo dangerous.

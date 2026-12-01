@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### `trace-diff --stack` walks the range that was typed, even in CI
+
+The first pull request through GitHub CI failed seven `stacked_driver` tests. When `GITHUB_BASE_REF` and `GITHUB_HEAD_REF` were set, as on every pull-request job, `corvid trace-diff --stack` replaced the commits the caller typed with the job's branch names, and the test's own repository has no such branches. That was a hidden default, not only a test problem: a developer passing explicit commits in CI was silently given another range.
+
+Now `--stack` always walks the positional `<base>..<head>`. The CI boundaries are taken only when asked for by name, `--stack=ci`, which is refused outside a CI job and records the range it walked. No workflow or document used the old behaviour.
+
+**Proof:** `stacked_driver` passes with and without the pull-request variables set, and a new test checks that the typed range wins inside a CI environment, that `--stack=ci` reads it, and that it is refused outside one.
+
 ### Agent activity, AA-2: undo a reversible change, and keep a newer edit
 
 A person can now undo what was done in their name, for any action whose effects allow it. `POST /__activity/<id>/undo`:
