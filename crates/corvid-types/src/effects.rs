@@ -85,6 +85,9 @@ pub struct CostTreeNode {
     /// The module the step is in, by path, when it is not the file being
     /// analyzed: an imported agent's steps are in its own file.
     pub file: Option<String>,
+    /// For a prompt step, the model calls one run of it makes, with their
+    /// token bounds (model prices MP-4a); `None` for any other step.
+    pub model_calls: Option<cost::PromptCalls>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -663,6 +666,7 @@ use compose::{
 pub use cost::{
     compute_worst_case_cost, compute_route_cost_with_types, compute_worst_case_cost_with_types, CostImports, cost_path_for_dimension, format_numeric_dimension,
     numeric_constraint_value, render_cost_tree,
+    cost_bound, prompt_calls, CallModel, CostBound, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
 pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,
