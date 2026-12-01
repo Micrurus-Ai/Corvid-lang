@@ -330,8 +330,8 @@ fn personal_executive_agent_hardening_bundle_runs_and_covers_risks() {
     assert!(trace.contains("\"redaction_policy_hash\":\"sha256:redacted\""));
     assert!(!trace.contains("DO_NOT_COMMIT_RAW_EMAIL"));
 
-    assert!(app.join("ops").join("runbook.md").exists());
-    assert!(app.join("deploy").join("docker-compose.yml").exists());
+    let runbook = fs::read_to_string(app.join("ops").join("runbook.md")).expect("read runbook");
+    assert!(runbook.contains("corvid deploy compose"), "the runbook says how to generate the deployment files");
 }
 
 #[test]
@@ -734,10 +734,14 @@ fn phase_42_apps_have_hardening_pack_artifacts() {
             app.join("adversarial").exists(),
             "{app_name} missing adversarial cases"
         );
-        assert!(
-            app.join("deploy").join("env.example").exists(),
-            "{app_name} missing env docs"
+        // The environment the app needs is documented by the generated
+        // `.env.example`; the docs say how to generate it.
+        let docs = format!(
+            "{}{}",
+            fs::read_to_string(app.join("README.md")).unwrap_or_default(),
+            fs::read_to_string(app.join("ops").join("runbook.md")).unwrap_or_default()
         );
+        assert!(docs.contains("corvid deploy"), "{app_name} says how to generate its deployment files and environment");
         assert!(
             app.join("security-model.md").exists(),
             "{app_name} missing security model"
