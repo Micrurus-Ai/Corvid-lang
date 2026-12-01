@@ -389,6 +389,7 @@ impl<'a> Lowerer<'a> {
                 let name = format!("python:{}.{}", import.module, function.name.name);
                 let declaration = ToolDecl {
                     name: Ident::new(name.clone(), function.name.span),
+                    retired: None,
                     params: function.params.clone(),
                     return_ty: function.return_ty.clone(),
                     return_ownership: None,

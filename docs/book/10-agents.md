@@ -88,6 +88,37 @@ enqueue surface (`corvid jobs enqueue`) reads its values from flags
 today — annotation-derived defaults at enqueue time are the queue's
 follow-up (tracked in ROADMAP).
 
+### Retiring a declaration
+
+When a tool, prompt, agent or action is replaced but must keep working
+while its callers move, mark it `@retired` with why and what to use
+instead:
+
+```corvid
+tool fetch_card(id: Int) -> String
+
+@retired("call `fetch_card` instead, which reads the card by its id")
+tool fetch(id: Int) -> String
+
+agent show(id: Int) -> String:
+    return fetch(id)
+```
+
+Checking this program warns at `fetch(id)`: `fetch` is retired, with the
+reason.
+
+- Each call is a warning, `W0210`, at the call, naming the declaration
+  and the reason. It never stops a build: a retired declaration still
+  works until someone removes it.
+- The reason is required. A retirement without one leaves the reader
+  stuck.
+- A tool or a prompt takes `@retired` alone; an agent or an action takes
+  it among its other annotations.
+- A retired declaration calling another retired one is not warned, so a
+  library can retire a whole family at once.
+- Calls through an import are warned the same way, so a package can tell
+  every program that uses it what changed.
+
 ## Parallel arms
 
 `parallel:` runs two or more calls CONCURRENTLY and joins when all

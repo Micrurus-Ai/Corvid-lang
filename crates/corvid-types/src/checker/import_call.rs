@@ -494,6 +494,7 @@ impl<'a> Checker<'a> {
         args: &[Expr],
         span: Span,
     ) -> Type {
+        self.warn_if_retired(name, imported_decl(module, def_id), span);
         match kind {
             DeclKind::Tool => {
                 let Some(Decl::Tool(tool)) = imported_decl(module, def_id) else {

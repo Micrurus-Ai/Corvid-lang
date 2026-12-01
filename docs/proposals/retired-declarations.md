@@ -43,8 +43,10 @@ Grammar: `tool_decl` gains the leading `annotation*` that `agent_decl` and `acti
 
 ## Steps
 
-- [ ] RD-1. `@retired("…")` on tools, agents, prompts and actions; a warning at each call naming the reason; `std/rag`'s three tools retired with the typed-table pattern; the `[rag]` setting warned at load. The invention entry for Governed Retrieval moves to typed tables.
-- [ ] RD-2. The contract's `retired` field on actions, the TypeScript client's `@deprecated` comment, and the reason in an assistant's action description.
+- [x] RD-1. `@retired("…")` on tools, agents, prompts and actions; a warning at each call naming the reason; `std/rag`'s three tools retired with the typed-table pattern. Done 2026-12-01, after frontend agreed (item 20).
+  - One change from the plan: the `[rag]` setting is not warned on its own. It configures only the retired tools, so every program it affects is already warned at each call, with the replacement; a second warning would say the same thing. It is removed with the tools (E4c-3).
+  - A call is warned in the file and through an import, `use` or qualified, at one place each: `check_call` for local declarations and `check_imported_decl_call` for imported ones.
+- [ ] RD-2. The contract's optional `retired` string on actions (frontend's choice: a reason can describe a migration that one replacement name cannot), the TypeScript client's `@deprecated` comment, and the reason in an assistant's action description.
 
 ## Not in scope
 

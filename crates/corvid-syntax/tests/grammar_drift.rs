@@ -378,6 +378,13 @@ type Node:
 tool wipe_dir(path: String @borrowed) -> Nothing dangerous uses fs_eff
 
 tool read_config(path: String) -> String @owned uses fs_eff
+
+@retired("call `read_config` instead, which owns the text it reads")
+public tool load_config(path: String) -> String uses fs_eff
+
+@retired("call `summarize` instead")
+prompt describe(text: String) -> String:
+    "Describe {text}"
 "#,
     ),
     (
@@ -808,6 +815,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("weak_effect_row", "weak_type_refs"),
     ("weak_effect", "weak_type_refs"),
     ("tool_decl", "tools_and_ownership"),
+    ("retired_annotation", "tools_and_ownership"),
     ("params", "tools_and_ownership"),
     ("param", "tools_and_ownership"),
     ("ownership", "tools_and_ownership"),
