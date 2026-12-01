@@ -150,3 +150,147 @@ fn a_plain_post_to_a_durable_action_is_refused_by_name() {
     let (status, _, reply) = request(port, "POST", "/actions/say_hello", &json!({ "name": "Ana" }).to_string(), &with(&ana, ("X-Test", "1"))).unwrap();
     assert_ne!(status, 409, "{reply}");
 }
+
+/// DR-2: a served app with a durable action, its model the test stand-in
+/// whose batch is running (0 of 1) on its first check in a process.
+struct App {
+    dir: tempfile::TempDir,
+    port: u16,
+    served: Option<Served>,
+}
+
+impl App {
+    fn data(&self) -> std::path::PathBuf {
+        self.dir.path().join("state")
+    }
+
+    fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main.cor"), program(KEPT)).unwrap();
+        std::fs::create_dir_all(dir.path().join("state")).unwrap();
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let mut app = Self { dir, port, served: None };
+        app.restart();
+        app
+    }
+
+    /// Stop the server, if it runs, and start it again on the same data.
+    fn restart(&mut self) {
+        self.served = None;
+        let child = serve_command(self.dir.path(), Some(&self.data()), self.port)
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        self.served = Some(Served(child));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while request(self.port, "GET", "/healthz", "", &[]).is_none() {
+            assert!(Instant::now() < deadline, "server did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Bring every waiting run's next check forward to now, as time passing
+    /// would.
+    fn check_now(&self) {
+        let queue = rusqlite::Connection::open(self.data().join("durable_runs").join("durable_jobs.sqlite")).unwrap();
+        queue.execute("update queue_jobs set next_run_ms = 0 where status = 'provider_wait'", []).unwrap();
+    }
+
+    /// The run's status, read until `until` holds.
+    fn status_until(&self, run: &str, headers: &[(String, String)], until: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let (status, _, body) = request(self.port, "GET", &format!("/runs/{run}"), "", headers).unwrap();
+            assert_eq!(status, 200, "{body}");
+            if until(&body) {
+                return body;
+            }
+            assert!(Instant::now() < deadline, "the run never reached the expected state: {body}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn start_run(&self, headers: &[(String, String)]) -> String {
+        let body = json!({ "text": "my order never came" }).to_string();
+        let (status, response_headers, receipt) =
+            request(self.port, "POST", "/actions/sort_ticket", &body, &with(headers, ("Prefer", "respond-async"))).unwrap();
+        assert_eq!(status, 202, "{receipt}");
+        assert_eq!(receipt["kind"], "action_run");
+        let run = receipt["run"].as_str().unwrap().to_string();
+        assert!(response_headers.iter().any(|(name, value)| name == "location" && value == &format!("/runs/{run}")));
+        run
+    }
+}
+
+/// Frontend's acceptance for durable runs, without the progress stream
+/// (DR-3): started once, waiting with no counts, then with the provider's
+/// counts (zero is a count), read the same after a restart, then the typed
+/// result with a fixed expiry. Another person cannot see it.
+#[test]
+fn a_durable_run_waits_survives_a_restart_and_ends_with_its_result_and_expiry() {
+    let mut app = App::start();
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let bo = seed_actor(&app.data(), "bo", "sorter");
+    let run = app.start_run(&ana);
+
+    let waiting = app.status_until(&run, &ana, |s| s["state"] == "waiting");
+    assert!(waiting["waiting"]["reason"].as_str().unwrap().contains("mockbatch-"), "{waiting}");
+    assert!(waiting["waiting"]["finished"].is_null() && waiting["waiting"]["total"].is_null(), "no counts before the first check: {waiting}");
+    assert!(waiting["waiting"]["next_check_ms"].as_u64().unwrap() > 1_700_000_000_000, "an absolute time: {waiting}");
+    assert_eq!(request(app.port, "GET", &format!("/runs/{run}"), "", &bo).unwrap().0, 404, "another person sees no run");
+
+    app.check_now();
+    let counted = app.status_until(&run, &ana, |s| s["state"] == "waiting" && s["waiting"]["total"] == 1);
+    assert_eq!(counted["waiting"]["finished"], 0, "zero is a count: {counted}");
+
+    app.restart();
+    let reopened = app.status_until(&run, &ana, |s| s["state"] == "waiting");
+    assert_eq!((reopened["waiting"]["finished"].clone(), reopened["waiting"]["total"].clone()), (json!(0), json!(1)), "the same run after a restart: {reopened}");
+
+    // The restarted server checks again (running once more in this
+    // process), then takes the answer.
+    app.check_now();
+    app.status_until(&run, &ana, |s| s["state"] == "waiting" && s["waiting"]["next_check_ms"].as_u64() > reopened["waiting"]["next_check_ms"].as_u64());
+    app.check_now();
+    let ended = app.status_until(&run, &ana, |s| s["state"] == "succeeded");
+    assert_eq!(ended["result"]["status"], 200, "{ended}");
+    assert_eq!(ended["result"]["body"], "shipping", "the action's typed result: {ended}");
+    let expires = ended["expires_at_ms"].as_u64().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let kept = 168 * 60 * 60 * 1000;
+    assert!(expires > now + kept - 120_000 && expires <= now + kept, "fixed from the end, at the declared retention: {ended}");
+    std::thread::sleep(Duration::from_millis(50));
+    let again = app.status_until(&run, &ana, |s| s["state"] == "succeeded");
+    assert_eq!(again["expires_at_ms"].as_u64(), Some(expires), "reading never extends it");
+}
+
+/// A person who loses the action's permission while their run waits is
+/// never run for: the run ends `failed` with `access_revoked`.
+#[test]
+fn a_run_whose_starter_lost_access_while_waiting_stops() {
+    let app = App::start();
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let run = app.start_run(&ana);
+    app.status_until(&run, &ana, |s| s["state"] == "waiting");
+
+    let auth = corvid_runtime::SessionAuthRuntime::open(app.data().join("auth.sqlite")).unwrap();
+    auth.revoke_actor_role("ana", "sorter", 2).unwrap();
+    app.check_now();
+    // Ana can no longer read the run either, so the store says how it ended.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let store = rusqlite::Connection::open(app.data().join("durable_runs").join("durable_runs.sqlite")).unwrap();
+        let ended: Option<(String, String)> = store
+            .query_row("select ended_state, result_body from durable_runs where run = ?1", [&run], |row| Ok((row.get::<_, Option<String>>(0)?.unwrap_or_default(), row.get::<_, Option<String>>(1)?.unwrap_or_default())))
+            .ok();
+        if let Some((state, body)) = ended.filter(|(state, _)| !state.is_empty()) {
+            assert_eq!(state, "failed");
+            assert!(body.contains("access_revoked"), "{body}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the run never stopped");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

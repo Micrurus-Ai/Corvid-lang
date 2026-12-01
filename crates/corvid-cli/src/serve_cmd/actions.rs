@@ -177,6 +177,45 @@ pub(super) async fn run_admitted(
     trace: serde_json::Value,
     progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
 ) -> (Response, corvid_runtime::run_progress::RunState) {
+    match run_with(state, endpoint, enforced, inputs, trace, progress, None).await {
+        JobRun::Ended { response, ended } => (response, ended),
+        // Only a run in a durable job waits; `run_with` reports none here.
+        JobRun::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
+    }
+}
+
+/// How a run of an action inside a durable job came out: it ended, with
+/// its reply, or it is waiting for a provider until a time (durable action
+/// runs DR-2).
+pub(super) enum JobRun {
+    Ended { response: Response, ended: corvid_runtime::run_progress::RunState },
+    Waiting { until_ms: u64, reason: String },
+}
+
+/// Run an action as one run of the durable job `job_id` in `queue`, for the
+/// person `enforced`, through the path every action call takes, with its
+/// calls journaled to the job (durable action runs DR-2).
+pub(super) async fn run_admitted_in_job(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    enforced: &EnforcedRouteActor,
+    inputs: Vec<Value>,
+    trace: serde_json::Value,
+    queue: Arc<corvid_runtime::queue::DurableQueueRuntime>,
+    job_id: String,
+) -> JobRun {
+    run_with(state, endpoint, Some(enforced), inputs, trace, None, Some((queue, job_id))).await
+}
+
+async fn run_with(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    enforced: Option<&EnforcedRouteActor>,
+    inputs: Vec<Value>,
+    trace: serde_json::Value,
+    progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
+    job: Option<(Arc<corvid_runtime::queue::DurableQueueRuntime>, String)>,
+) -> JobRun {
     // The call's record (agent activity AA-1): a confirmed assistant call
     // already has one, made when it was proposed; any other call for a
     // signed-in person starts one now.
@@ -208,6 +247,11 @@ pub(super) async fn run_admitted(
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,
     };
+    let in_job = job.is_some();
+    let runtime = match job {
+        Some((queue, job_id)) => runtime.with_durable_job(queue, job_id),
+        None => runtime,
+    };
     // A reversible action's run records the rows it changes, so the person
     // can undo it (agent activity AA-2).
     let change_log = (endpoint.reversible && activity.is_some()).then(corvid_runtime::change_log::ChangeLog::new);
@@ -216,6 +260,15 @@ pub(super) async fn run_admitted(
         None => runtime,
     };
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
+    // A run in a durable job that waits on a provider has not ended: its
+    // activity continues on its next run.
+    if in_job {
+        if let Err(corvid_driver::RunError::Interp(error)) = &outcome {
+            if let corvid_vm::InterpErrorKind::Runtime(corvid_runtime::RuntimeError::JobWaiting { until_ms, reason }) = &error.kind {
+                return JobRun::Waiting { until_ms: *until_ms, reason: reason.clone() };
+            }
+        }
+    }
     let ended = super::action_runs::ended_state(&outcome);
     super::activity_log::ran(state, activity.as_deref(), &endpoint.agent, &outcome);
     if let (Some(id), Some(log)) = (activity.as_deref(), &change_log) {
@@ -227,7 +280,7 @@ pub(super) async fn run_admitted(
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
-    (with_run_header(state, &runtime, response), ended)
+    JobRun::Ended { response: with_run_header(state, &runtime, response), ended }
 }
 
 /// The action's arguments, in declaration order, from a JSON or form body.

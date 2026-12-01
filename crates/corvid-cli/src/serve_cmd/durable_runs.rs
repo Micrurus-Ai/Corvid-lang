@@ -1,0 +1,364 @@
+//! Durable action runs (DR-2): an action that can reach a `with batch`
+//! prompt runs as a durable job, through the run receipt live fan-out
+//! progress designed.
+//!
+//! - **Admission.** `POST /actions/<name>` with `Prefer: respond-async` takes
+//!   every check it takes today, then the run is enqueued in serve's own
+//!   durable queue under `CORVID_SERVE_DATA_DIR`, with its input as the
+//!   action's public JSON, and bound in this store to its run ID, its job,
+//!   its action, and the person and tenant who started it. The receipt is
+//!   the same `202` every run receipt is.
+//! - **Running.** Serve's worker leases the job, renews the lease while the
+//!   run is busy, and runs the action as the person who started it, through
+//!   the path every action call takes. Their authority is checked afresh
+//!   before every run: if they have lost it, the run ends `failed` with
+//!   `access_revoked`, and nothing more is sent on their behalf. A run that
+//!   ends waiting on a provider releases its worker (batch requests BR-2)
+//!   and runs again at its time, its earlier calls served from its journal.
+//! - **Reading.** `GET /runs/<run>` reads the persisted run and its job, so a
+//!   page reopened after a restart reads the same run: `queued`, `running`,
+//!   `waiting` (with the provider's reason, its counts when it reports them,
+//!   and the next check as an absolute time), then `succeeded` or `failed`
+//!   with the result and `expires_at_ms`. That deadline is fixed when the
+//!   run ends, from the program's `runs kept:`, and no read extends it.
+//!
+//! The worker takes one run at a time. A run that waits releases it, so
+//! waiting runs never hold it; how many runs may be busy at once is a load
+//! choice, declared in a later slice, never assumed.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use corvid_runtime::queue::{DurableQueueRuntime, JobCheckpointKind, QueueJob, QueueJobStatus};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::actions::ActionEndpoint;
+use super::{EnforcedRouteActor, ServeState};
+
+/// How long a lease lasts before it is renewed, and how often it is.
+const LEASE_TTL_MS: u64 = 60_000;
+const LEASE_RENEW_EVERY: Duration = Duration::from_secs(20);
+/// How long the worker sleeps when no run is ready.
+const IDLE: Duration = Duration::from_millis(500);
+/// The largest reply body a finished run keeps.
+const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+
+/// One durable run, as it is stored.
+#[derive(Debug, Clone)]
+pub(super) struct DurableRun {
+    pub(super) run: String,
+    pub(super) job: String,
+    pub(super) action: String,
+    pub(super) actor_id: String,
+    pub(super) tenant_id: String,
+    activity: Option<String>,
+    ended: Option<Ended>,
+}
+
+#[derive(Debug, Clone)]
+struct Ended {
+    state: &'static str,
+    status: u16,
+    body: serde_json::Value,
+    expires_at_ms: u64,
+}
+
+/// The program's durable runs and the queue that runs them.
+pub(super) struct DurableRuns {
+    store: Mutex<Connection>,
+    pub(super) queue: Arc<DurableQueueRuntime>,
+    kept_ms: u64,
+    worker_id: String,
+}
+
+impl DurableRuns {
+    /// Open the run store and queue under `dir`, keeping finished runs for
+    /// `kept_ms`.
+    pub(super) fn open(dir: &Path, kept_ms: u64) -> Result<Self, String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+        let queue = DurableQueueRuntime::open(dir.join("durable_jobs.sqlite")).map_err(|e| e.to_string())?;
+        let store = Connection::open(dir.join("durable_runs.sqlite")).map_err(|e| e.to_string())?;
+        store
+            .execute_batch(
+                "create table if not exists durable_runs (
+                    run text primary key,
+                    job text not null unique,
+                    action text not null,
+                    actor_id text not null,
+                    tenant_id text not null,
+                    activity text,
+                    created_ms integer not null,
+                    ended_state text,
+                    result_status integer,
+                    result_body text,
+                    expires_at_ms integer
+                )",
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            store: Mutex::new(store),
+            queue: Arc::new(queue),
+            kept_ms,
+            worker_id: format!("serve-{}", crate::serve_auth::pkce::random_token()),
+        })
+    }
+
+    fn admit(&self, run: &DurableRun) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .execute(
+                "insert into durable_runs (run, job, action, actor_id, tenant_id, activity, created_ms) values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![run.run, run.job, run.action, run.actor_id, run.tenant_id, run.activity, super::epoch_ms() as i64],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn find(&self, column: &str, value: &str) -> Option<DurableRun> {
+        let store = self.store.lock().unwrap();
+        let sql = format!(
+            "select run, job, action, actor_id, tenant_id, activity, ended_state, result_status, result_body, expires_at_ms from durable_runs where {column} = ?1"
+        );
+        let found = store
+            .query_row(&sql, params![value], |row| {
+                let ended = match row.get::<_, Option<String>>(6)? {
+                    Some(state) => Some(Ended {
+                        state: if state == "succeeded" { "succeeded" } else { "failed" },
+                        status: row.get::<_, i64>(7)? as u16,
+                        body: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
+                        expires_at_ms: row.get::<_, i64>(9)? as u64,
+                    }),
+                    None => None,
+                };
+                Ok(DurableRun {
+                    run: row.get(0)?,
+                    job: row.get(1)?,
+                    action: row.get(2)?,
+                    actor_id: row.get(3)?,
+                    tenant_id: row.get(4)?,
+                    activity: row.get(5)?,
+                    ended,
+                })
+            })
+            .optional()
+            .ok()
+            .flatten()?;
+        // A run past its retention is gone: forgotten here, and unavailable
+        // to every reader alike.
+        if found.ended.as_ref().is_some_and(|ended| super::epoch_ms() >= ended.expires_at_ms) {
+            let _ = store.execute("delete from durable_runs where run = ?1", params![found.run]);
+            return None;
+        }
+        Some(found)
+    }
+
+    pub(super) fn by_run(&self, run: &str) -> Option<DurableRun> {
+        self.find("run", run)
+    }
+
+    fn by_job(&self, job: &str) -> Option<DurableRun> {
+        self.find("job", job)
+    }
+
+    /// Record how the run ended; its expiry is fixed now, once.
+    fn end(&self, run: &str, state: &'static str, status: u16, body: &serde_json::Value) {
+        let expires = super::epoch_ms().saturating_add(self.kept_ms);
+        let _ = self.store.lock().unwrap().execute(
+            "update durable_runs set ended_state = ?2, result_status = ?3, result_body = ?4, expires_at_ms = ?5 where run = ?1 and ended_state is null",
+            params![run, state, status as i64, body.to_string(), expires as i64],
+        );
+    }
+}
+
+/// Admit a durable run of `endpoint` for `enforced`, already authorized with
+/// its inputs decoded, and answer `202` with its receipt.
+pub(super) fn start(
+    state: &Arc<ServeState>,
+    runs: &DurableRuns,
+    endpoint: &ActionEndpoint,
+    enforced: &EnforcedRouteActor,
+    inputs: Vec<corvid_vm::Value>,
+    trace: &serde_json::Value,
+) -> Response {
+    let types_by_id: std::collections::HashMap<_, _> = state.ir.types.iter().map(|t| (t.id, t)).collect();
+    let payload = match crate::action_calls::encode_json_input(endpoint, &inputs, &types_by_id) {
+        Ok(payload) => payload,
+        Err(problem) => return refusal(StatusCode::BAD_REQUEST, "invalid_input", problem),
+    };
+    // The run's activity record is made once, at admission; each run of
+    // the job continues it.
+    let activity = match trace["activity"].as_str() {
+        Some(id) => Some(id.to_string()),
+        None => super::activity_log::begin(state, endpoint, enforced, &inputs, super::activity_log::requested_by(trace)),
+    };
+    let job = match runs.queue.enqueue(endpoint.name.clone(), payload, 0, 0.0, None, None) {
+        Ok(job) => job,
+        Err(error) => return refusal(StatusCode::SERVICE_UNAVAILABLE, "durable_queue_unavailable", error.to_string()),
+    };
+    let run = DurableRun {
+        run: format!("r{}", crate::serve_auth::pkce::random_token()),
+        job: job.id,
+        action: endpoint.name.clone(),
+        actor_id: enforced.actor.id.clone(),
+        tenant_id: enforced.actor.tenant_id.clone(),
+        activity,
+        ended: None,
+    };
+    if let Err(problem) = runs.admit(&run) {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "durable_queue_unavailable", problem);
+    }
+    super::action_runs::receipt(&run.run)
+}
+
+/// `GET /runs/<run>` for a durable run the caller may read.
+pub(super) fn status(runs: &DurableRuns, run: &DurableRun) -> Response {
+    let mut body = serde_json::json!({ "run": run.run, "action": run.action, "groups": [] });
+    match &run.ended {
+        Some(ended) => {
+            body["state"] = ended.state.into();
+            body["result"] = serde_json::json!({ "status": ended.status, "body": ended.body });
+            body["expires_at_ms"] = ended.expires_at_ms.into();
+        }
+        None => {
+            match runs.queue.get(&run.job).ok().flatten() {
+                Some(job) if job.status == QueueJobStatus::Leased => body["state"] = "running".into(),
+                Some(job) if job.status == QueueJobStatus::ProviderWait => {
+                    body["state"] = "waiting".into();
+                    body["waiting"] = waiting(runs, &job);
+                }
+                _ => body["state"] = "queued".into(),
+            }
+        }
+    }
+    let mut response = Json(body).into_response();
+    super::action_runs::private(response.headers_mut());
+    response
+}
+
+/// What a waiting run waits on: the provider's reason, its counts when it
+/// reports them (`null` when it does not; zero is a count), and when the
+/// worker checks next, as an absolute time.
+fn waiting(runs: &DurableRuns, job: &QueueJob) -> serde_json::Value {
+    let latest_batch_step = runs
+        .queue
+        .resume_state(&job.id)
+        .ok()
+        .and_then(|state| {
+            state
+                .checkpoints
+                .into_iter()
+                .filter(|checkpoint| checkpoint.kind == JobCheckpointKind::CallResult && checkpoint.label.ends_with("/batch"))
+                .last()
+        })
+        .map(|checkpoint| checkpoint.payload["result"].clone())
+        .unwrap_or_default();
+    serde_json::json!({
+        "reason": job.failure_fingerprint,
+        "finished": latest_batch_step["finished"],
+        "total": latest_batch_step["total"],
+        "next_check_ms": job.next_run_ms,
+    })
+}
+
+/// Serve's worker for its durable runs: lease a ready run, run it, repeat.
+pub(super) fn spawn_worker(state: Arc<ServeState>) {
+    tokio::spawn(async move {
+        let Some(runs) = state.durable_runs.clone() else { return };
+        loop {
+            match runs.queue.lease_next(runs.worker_id.clone(), LEASE_TTL_MS) {
+                Ok(Some(job)) => run_one(&state, &runs, job).await,
+                Ok(None) => tokio::time::sleep(IDLE).await,
+                Err(error) => {
+                    eprintln!("durable runs: cannot lease a run: {error}");
+                    tokio::time::sleep(IDLE * 10).await;
+                }
+            }
+        }
+    });
+}
+
+async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob) {
+    let worker = runs.worker_id.clone();
+    let release = |problem: String| {
+        let _ = runs.queue.complete_leased(&job.id, &worker, Some("durable_run_refused".into()), Some(problem));
+    };
+    let Some(run) = runs.by_job(&job.id) else {
+        return release("no durable run is bound to this job".into());
+    };
+    let Some(endpoint) = state.action_catalog.iter().find(|action| action.name == run.action).cloned() else {
+        runs.end(&run.run, "failed", 500, &serde_json::json!({ "error": "unknown_action", "detail": format!("no action `{}`", run.action) }));
+        return release(format!("no action `{}`", run.action));
+    };
+    // The person's authority, read afresh before every run.
+    let enforced = match super::authorize_stored_actor(state, &run.actor_id, &run.tenant_id, &endpoint.policy, &endpoint.path) {
+        Ok(enforced) => enforced,
+        Err(_) => {
+            runs.end(
+                &run.run,
+                "failed",
+                403,
+                &serde_json::json!({ "error": "access_revoked", "detail": "the person who started this run can no longer call this action, so it stopped" }),
+            );
+            return release("access_revoked".into());
+        }
+    };
+    let types_by_id: std::collections::HashMap<_, _> = state.ir.types.iter().map(|t| (t.id, t)).collect();
+    let inputs = match crate::action_calls::decode_json_input(&endpoint, &job.payload, &types_by_id) {
+        Ok(inputs) => inputs,
+        Err(refused) => {
+            runs.end(&run.run, "failed", 400, &refused);
+            return release("the stored input no longer reads as the action's input".into());
+        }
+    };
+    // Renew the lease while the run is busy, so no other worker takes it.
+    let heartbeat = {
+        let (queue, id, worker) = (runs.queue.clone(), job.id.clone(), worker.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(LEASE_RENEW_EVERY).await;
+                if !queue.renew_lease(&id, &worker, LEASE_TTL_MS).unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+    };
+    let trace = serde_json::json!({ "surface": "durable_run", "run": run.run, "activity": run.activity });
+    let admitted = super::actions::run_admitted_in_job(state, &endpoint, &enforced, inputs, trace, runs.queue.clone(), job.id.clone()).await;
+    heartbeat.abort();
+    match admitted {
+        super::actions::JobRun::Waiting { until_ms, reason } => {
+            if let Err(error) = runs.queue.wait_leased(&job.id, &worker, until_ms, reason) {
+                eprintln!("durable runs: cannot release a waiting run: {error}");
+            }
+        }
+        super::actions::JobRun::Ended { response, ended } => {
+            let status = response.status().as_u16();
+            let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
+            let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+            let state_name = if ended == corvid_runtime::run_progress::RunState::Succeeded { "succeeded" } else { "failed" };
+            runs.end(&run.run, state_name, status, &body);
+            let _ = runs.queue.complete_leased(&job.id, &worker, Some(state_name.into()), None);
+        }
+    }
+}
+
+/// The run a caller asks for, when they may read it: the action's policy
+/// holds for them now, and they are the person in the tenant who started
+/// it. Anyone else is told there is no such run.
+pub(super) fn readable(state: &Arc<ServeState>, id: &str, headers: &HeaderMap) -> Option<Result<(Arc<DurableRuns>, DurableRun), Response>> {
+    let runs = state.durable_runs.clone()?;
+    let run = runs.by_run(id)?;
+    let endpoint = state.action_catalog.iter().find(|action| action.name == run.action)?.clone();
+    Some(super::action_runs::reader_is_starter(state, &endpoint, &run.actor_id, &run.tenant_id, headers).map(|()| (runs, run)))
+}
+
+fn refusal(status: StatusCode, error: &str, detail: String) -> Response {
+    let mut response = (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response();
+    super::action_runs::private(response.headers_mut());
+    response
+}

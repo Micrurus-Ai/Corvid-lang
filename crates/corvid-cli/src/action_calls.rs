@@ -89,6 +89,27 @@ pub(crate) fn catalog_marking_durable(ir: &corvid_ir::IrFile, durable: &dyn Fn(&
     Ok(catalog)
 }
 
+/// The action's inputs as the JSON [`decode_json_input`] reads back: how a
+/// durable run keeps its input with its job (durable action runs DR-2).
+pub(crate) fn encode_json_input(
+    endpoint: &ActionEndpoint,
+    inputs: &[Value],
+    types_by_id: &HashMap<DefId, &IrType>,
+) -> Result<serde_json::Value, String> {
+    if let Some(ty) = &endpoint.whole_input {
+        let value = inputs.first().ok_or_else(|| format!("`{}` was given no input", endpoint.name))?;
+        return corvid_vm::encode_public_json(value, ty, types_by_id);
+    }
+    if inputs.len() != endpoint.params.len() {
+        return Err(format!("`{}` takes {} inputs, and was given {}", endpoint.name, endpoint.params.len(), inputs.len()));
+    }
+    let mut object = serde_json::Map::new();
+    for ((name, ty), value) in endpoint.params.iter().zip(inputs) {
+        object.insert(name.clone(), corvid_vm::encode_public_json(value, ty, types_by_id)?);
+    }
+    Ok(serde_json::Value::Object(object))
+}
+
 /// The action's inputs from a JSON value, or the refusal body naming the
 /// field or parameter. The HTTP endpoint answers it as `400`; the
 /// assistant endpoint returns it as a tool error; `corvid act` prints it.
@@ -168,4 +189,31 @@ pub(crate) fn decode_text_input(
         .iter()
         .map(|(name, ty)| urlencoded_value(given, name, ty, types_by_id, source).map_err(TextInputRefusal::Refused))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a durable run keeps as its job's input reads back as the same
+    /// input, for both input shapes.
+    #[test]
+    fn an_encoded_input_decodes_to_the_same_input() {
+        let ir = corvid_driver::compile_to_ir(
+            "type Ticket:\n    text: String\n    urgent: Bool\n\n\
+             action sort(day: String, limit: Int) -> Int requires anyone:\n    return limit\n\n\
+             action file(ticket: Ticket) -> Bool requires anyone:\n    return ticket.urgent\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:#?}"));
+        let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
+        let actions = catalog(&ir).unwrap();
+        for (name, given) in [
+            ("sort", serde_json::json!({ "day": "2026-12-01", "limit": 3 })),
+            ("file", serde_json::json!({ "text": "late", "urgent": true })),
+        ] {
+            let endpoint = actions.iter().find(|a| a.name == name).unwrap();
+            let inputs = decode_json_input(endpoint, &given, &types_by_id).unwrap();
+            assert_eq!(encode_json_input(endpoint, &inputs, &types_by_id).unwrap(), given, "{name}");
+        }
+    }
 }

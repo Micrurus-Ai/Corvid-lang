@@ -68,6 +68,7 @@ use libloading::{Library, Symbol};
 use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
 mod action_runs;
+mod durable_runs;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;
@@ -147,6 +148,9 @@ struct ServeState {
     /// Action runs a caller follows with `Prefer: respond-async` (live
     /// fan-out progress FP-2), by run ID.
     action_runs: action_runs::Runs,
+    /// The program's durable action runs and their queue (durable action
+    /// runs DR-2), when it has a durable action.
+    durable_runs: Option<Arc<durable_runs::DurableRuns>>,
     /// Every action call made for a signed-in person, with its confirmation,
     /// approval and execution kept apart (agent activity AA-1). Durable in
     /// the data directory.
@@ -469,10 +473,23 @@ pub(crate) fn cmd_serve(
         .filter(|action| action.progress.as_ref().is_some_and(|progress| progress.durable))
         .map(|action| action.callable.name.clone())
         .collect();
-    if let Err(problem) = durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
-        eprintln!("error: {} {problem}", file.display());
-        return Ok(1);
-    }
+    let runs_kept_ms = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
+        Ok(kept) => kept,
+        Err(problem) => {
+            eprintln!("error: {} {problem}", file.display());
+            return Ok(1);
+        }
+    };
+    let durable_runs = match (runs_kept_ms, &data_dir) {
+        (Some(kept), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), kept) {
+            Ok(runs) => Some(Arc::new(runs)),
+            Err(problem) => {
+                eprintln!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
+                return Ok(1);
+            }
+        },
+        _ => None,
+    };
     let contract_json =
         serde_json::to_string(&contract).context("serialize live Corvid Application Contract")?;
     let openapi_json = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))
@@ -582,6 +599,7 @@ pub(crate) fn cmd_serve(
         approval_queue,
         pending_invocations: Arc::new(Mutex::new(HashMap::new())),
         action_runs: Arc::default(),
+        durable_runs: durable_runs.clone(),
         activity,
         host_tools,
         contract_json,
@@ -809,6 +827,9 @@ pub(crate) fn cmd_serve(
         .context("build tokio runtime")?;
     rt.block_on(async move {
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
+        if state_for_banner.durable_runs.is_some() {
+            durable_runs::spawn_worker(state_for_banner.clone());
+        }
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("bind {addr}"))?;
@@ -1226,6 +1247,30 @@ fn enforce_grant(
         let enforced = authorize_actor(ctx, actor, policy, route_path, &summary, &trace)?;
         Ok((enforced, grant))
     })())
+}
+
+/// The person who started a durable run, with their authority over
+/// `policy` read afresh (durable action runs DR-2): they must still exist
+/// in the same tenant, and their roles and permissions must still satisfy
+/// the action, by the same step a session or a grant takes. A run they can
+/// no longer start is never run for them.
+fn authorize_stored_actor(
+    state: &ServeState,
+    actor_id: &str,
+    tenant_id: &str,
+    policy: &corvid_ir::IrRoutePolicy,
+    route_path: &str,
+) -> Result<EnforcedRouteActor, Response> {
+    let Some(ctx) = &state.auth_context else {
+        return Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required"));
+    };
+    let actor = match ctx.auth.get_actor(actor_id) {
+        Ok(Some(actor)) if actor.tenant_id == tenant_id => actor,
+        _ => return Err(auth_error(StatusCode::FORBIDDEN, "the person who started this run is gone")),
+    };
+    let summary = requirement_summary(policy);
+    let trace = format!("durable-run-authz-{}", crate::serve_auth::pkce::random_token());
+    authorize_actor(ctx, actor, policy, route_path, &summary, &trace)
 }
 
 /// Steps 3 and 4 of a policy check, for a caller already verified by a

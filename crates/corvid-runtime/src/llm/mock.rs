@@ -199,6 +199,9 @@ pub struct EnvVarMockAdapter {
     replies: Mutex<HashMap<String, VecDeque<serde_json::Value>>>,
     latencies_ms: Mutex<HashMap<String, VecDeque<u64>>>,
     usage: TokenUsage,
+    /// The batches checked in this process (batch requests BR-3): each is
+    /// running, 0 of 1, on its first check, and answered after.
+    batches_checked: Mutex<std::collections::HashSet<String>>,
 }
 
 impl EnvVarMockAdapter {
@@ -255,6 +258,7 @@ impl EnvVarMockAdapter {
             replies: Mutex::new(replies),
             latencies_ms: Mutex::new(latencies_ms),
             usage,
+            batches_checked: Mutex::default(),
         }
     }
 }
@@ -269,6 +273,10 @@ impl LlmAdapter for EnvVarMockAdapter {
 
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
+        Some(self)
     }
 
     fn handles(&self, _model: &str) -> bool {
@@ -326,6 +334,29 @@ impl LlmAdapter for EnvVarMockAdapter {
                 Ordering::Relaxed,
             );
             Ok(LlmResponse::new(value, usage))
+        })
+    }
+}
+
+/// A batch API for the test stand-in, so a `with batch` prompt runs whole
+/// through a served app's durable jobs without a provider: a batch is named
+/// for its custom id, is running (0 of 1) on its first check in a process,
+/// and answers what an ordinary call would after.
+impl crate::llm::batch::BatchApi for EnvVarMockAdapter {
+    fn submit<'a>(&'a self, _req: &'a LlmRequestRef<'a>, custom_id: &'a str) -> BoxFuture<'a, Result<String, RuntimeError>> {
+        Box::pin(async move { Ok(format!("mockbatch-{custom_id}")) })
+    }
+
+    fn find<'a>(&'a self, _custom_id: &'a str) -> BoxFuture<'a, Result<Option<String>, RuntimeError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn check<'a>(&'a self, req: &'a LlmRequestRef<'a>, batch_id: &'a str, _custom_id: &'a str) -> BoxFuture<'a, Result<crate::llm::batch::BatchState, RuntimeError>> {
+        Box::pin(async move {
+            if self.batches_checked.lock().unwrap().insert(batch_id.to_string()) {
+                return Ok(crate::llm::batch::BatchState::Running { finished: Some(0), total: Some(1) });
+            }
+            Ok(crate::llm::batch::BatchState::Answered(self.call(req).await?))
         })
     }
 }

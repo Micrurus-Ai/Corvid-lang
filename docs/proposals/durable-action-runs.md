@@ -74,7 +74,7 @@ Acceptance: start a durable action once, observe it waiting with provider counts
 ## Slices
 
 - [x] DR-1 (2026-12-01). The compiler marks every action whose calls can reach a `with batch` prompt, and the contract carries `"durable": true`. Serve refuses a plain POST to one (`respond_async_required`), and refuses to start without `CORVID_SERVE_DATA_DIR` or without a declared retention.
-- [ ] DR-2. Serve enqueues an admitted durable run, stores its binding with the job, and runs its own worker. Status reads come from the persisted job, with `queued` and `waiting`. Authority is rechecked on every run.
+- [x] DR-2 (2026-12-01). Serve enqueues an admitted durable run, stores its binding with the job, and runs its own worker. Status reads come from the persisted job, with `queued` and `waiting`. Authority is rechecked on every run.
 - [ ] DR-3. The progress stream for a durable run, and a restart test: the run started before the restart is read, and finishes, after it.
 - [ ] DR-4. The tour demo, the invention entry and the proof row for `with batch` and durable runs (B8).
 
@@ -93,3 +93,11 @@ Acceptance: start a durable action once, observe it waiting with provider counts
 - **The retention is a duration literal, `runs kept: 168 hours`, not `7 days`.** The language's duration literal refuses `days`, because a day in a time zone is 23, 24 or 25 hours, and `delegation: up_to 720 hours` follows that rule. A second spelling that accepted days here would break the one-obvious-way rule. So `runs kept:` takes the same literal, read by the same `duration_literal_value`, and `runs kept: 7 days` is `E0730` with the language's hint. The shape frontend agreed to, `runs kept: <duration>`, is unchanged.
 - **Where it is declared.** A program can serve actions with no `server` block. A program with a durable action must declare `runs kept:` once, in a `server` block, or `corvid serve` refuses to start, naming the action and the line to write. Two servers declaring different retentions also refuse to start, because durable runs are kept once for the whole program.
 - **A durable action must require a sign-in.** Its contract entry is marked `durable` even without one, so the reason is visible, and `corvid serve` refuses to start with it.
+- **As built in DR-2:**
+  - Runs are kept in `durable_runs/` under the data directory: the queue, and a store binding each run to its job, its action, the person and tenant who started it, its activity record, and how it ended.
+  - The job's input is the action's public JSON (`encode_json_input`, the inverse of the decoder every surface uses).
+  - Each run goes through the same `run_admitted` path every action call takes, inside the job, so its calls are journaled. The activity record is made once, at admission, and continued on every run.
+  - Before each run, the person is loaded by id and their roles are read fresh through `authorize_actor`, the step a session or a grant takes.
+  - The queue's lease is now renewed while a run is busy (`renew_lease`), so no other worker takes it.
+  - The worker takes one run at a time. A waiting run releases it.
+  - A run's failure is final, since an action's failure is its reply. Retrying a durable run is filed, to follow the agent's declared `@retry`.
