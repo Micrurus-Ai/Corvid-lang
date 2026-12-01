@@ -985,14 +985,12 @@ approved-but-not-executed items. Archive the report.
 If the held request fails, the approval stays `pending`, the error is
 shown as `last_handler_error`, and approving again retries it.
 
-**Expiry: check it yourself before approving.** The queue refuses to
-record an approval after its `expires_ms` (see
-crates/corvid-runtime/src/approval_authorization.rs), but `POST
-/__approvals/<id>/approve` runs the held request *before* recording the
-decision, so an expired approval can still execute and then answer `500
-approval_transition_failed` with `handler_outcome: succeeded`. The HTTP
-view does not show the deadline; read it with
-`corvid approvals inspect` (below) and deny anything past it.
+**Expiry.** Approving an approval past its `expires_ms` answers `410
+approval_expired`, marks it expired and does not run its held request; the
+caller sends the request again (see `refuse_before_running` in
+crates/corvid-cli/src/serve_cmd.rs, tested in
+crates/corvid-cli/tests/serve_actions.rs). `corvid approvals inspect`
+(below) shows the deadline.
 
 **Held requests do not survive a restart.** The queue persists in
 `approvals.sqlite`, but the request waiting behind it is kept in the

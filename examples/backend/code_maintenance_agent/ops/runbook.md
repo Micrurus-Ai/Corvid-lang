@@ -791,12 +791,10 @@ answers `409` for it.
 
 **Expiry.** Each route's approval expires after its `expires_ms`
 (15 minutes for comment, patch and PR open; 10 minutes for merge and
-tag). Serve checks expiry when it records the decision, which is after
-the approved request has run, so an expired approval can still run its
-write and then fail with `500 approval_transition_failed`. Until that is
-fixed, expire stale approvals before anyone decides them:
-`corvid approvals expire --approvals-state ... --tenant code-maintenance
---actor <you> <approval_id>`.
+tag). Approving one past its expiry answers `410 approval_expired`, marks
+it expired and does not run its request; the caller sends the request
+again (see `refuse_before_running` in `crates/corvid-cli/src/serve_cmd.rs`,
+tested in `crates/corvid-cli/tests/serve_actions.rs`).
 
 ### Reviewer checklist
 
