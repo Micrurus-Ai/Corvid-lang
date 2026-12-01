@@ -10,6 +10,7 @@
 //! Provider-backed adapters are layered on top of the same interface.
 
 pub mod anthropic;
+mod anthropic_batch;
 pub mod declared_model;
 pub mod gemini;
 pub mod local_model;

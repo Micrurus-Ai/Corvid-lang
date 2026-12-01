@@ -63,7 +63,7 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
   - The state is `provider_wait`, named for what the job waits on, not for batches alone: any call that answers later can use it. A call ends the run with `RuntimeError::JobWaiting { until_ms, reason }`; the worker releases the lease (`wait_leased`), sets `next_run_ms`, and leaves the attempt count unchanged, because waiting is not failing.
   - When it runs again, its journal serves every call it already made, so the calls before the wait are not repeated.
   - `corvid jobs explain` reads the waiting job's reason and time.
-- [ ] BR-3. `with batch`: the intent, the provider submit and poll (OpenAI, Anthropic), the refusal outside a job, the batch price. Built in three parts:
+- [x] BR-3 (2026-12-01). `with batch`: the intent, the provider submit and poll (OpenAI, Anthropic), the refusal outside a job, the batch price. Built in three parts:
   - [x] BR-3a (2026-12-01). The language and the runtime's steps, with a test provider. Native and WebAssembly builds refuse `with batch` by name for now (filed); the contract's cost bound still uses the ordinary prices, which over-counts (filed).
     - `with batch` is parsed beside `with provider_cache` and lowered onto the prompt.
     - The checker refuses it, by name, on a prompt that streams (a batch answers whole, hours later) or that calls functions (each function turn would be another batch; filed as a widening).
@@ -72,7 +72,7 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
     - In a job, each step is a checkpoint under the call's journal label: the intent (its custom id, derived from the job and the label), then the provider's batch id. A run that finds the batch still running ends with `JobWaiting`, so the job waits as BR-2 built, checking again after 1, 2, 4 and then every 10 minutes. These are poll times, which cost nothing; they are not a consequential policy. A run that finds the answer journals it, and the prompt returns it as any model call does, traced as a model call with the batch id and charged at the batch price.
     - A provider adapter offers `submit_batch`, `find_batch` and `check_batch`. The test provider implements them, so the whole path is tested without a network.
   - [x] BR-3b (2026-12-01). OpenAI Batch: the request is uploaded as a one-line JSONL file and the batch is created with the custom id in its metadata. A job that stopped between the intent and the batch id finds its batch by that metadata, never submitting again.
-  - [ ] BR-3c. Anthropic Message Batches. Its list of batches cannot be searched by custom id. So a job that stopped between the intent and the batch id is refused by name ("the batch may have been submitted; check the provider's console"), never submitted again. A batch is never paid for twice, at the cost of asking a person in that rare case.
+  - [x] BR-3c (2026-12-01). Anthropic Message Batches. A submission the provider certainly refused (a client error other than a timeout or a conflict) is `BatchNotSubmitted` and is submitted again on the next run, for both providers. Its list of batches cannot be searched by custom id. So a job that stopped between the intent and the batch id is refused by name ("the batch may have been submitted; check the provider's console"), never submitted again. A batch is never paid for twice, at the cost of asking a person in that rare case.
 - [ ] BR-4. The receipt and status through `corvid serve`, for a page and an assistant.
 
 ## Not in scope
