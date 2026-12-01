@@ -334,10 +334,14 @@ impl Builder<'_> {
             used_by: surface
                 .used_by
                 .iter()
-                .map(|(builder, container, span)| ActionUse {
-                    builder: builder.to_string(),
-                    container: container.clone(),
-                    location: self.location(*span),
+                .map(|site| ActionUse {
+                    builder: site.builder.to_string(),
+                    container: site.container.clone(),
+                    location: Location {
+                        file: site.module.as_deref().map(|path| self.files.get(path).map_or_else(|| path.to_string(), |module| module.label.clone())),
+                        line: site.line,
+                        column: site.column,
+                    },
                 })
                 .collect(),
         }

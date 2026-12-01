@@ -94,9 +94,23 @@ pub struct ActionSurface {
     pub policy: corvid_ast::RoutePolicy,
     /// `None` when no assistant is offered it.
     pub assistants: Option<corvid_ast::AssistantExposure>,
-    /// Each `form_for` or `button_for` naming it: `(builder, the agent or
-    /// route containing it, where)`, in source order.
-    pub used_by: Vec<(&'static str, String, Span)>,
+    /// Each `form_for` or `button_for` naming it, in any module, in source
+    /// order: from `corvid_driver::callers`, the one search for uses.
+    pub used_by: Vec<ActionUseSite>,
+}
+
+/// A `form_for` or `button_for` that names an action.
+#[derive(Debug, Clone)]
+pub struct ActionUseSite {
+    /// `form_for` or `button_for`.
+    pub builder: &'static str,
+    /// The graph id of the agent or route containing it.
+    pub container: String,
+    /// The module it is in, by the path the graph's `files` are keyed by;
+    /// `None` for the program's own file.
+    pub module: Option<String>,
+    pub line: usize,
+    pub column: usize,
 }
 
 /// A declaration a step calls.
@@ -160,10 +174,6 @@ pub fn agent_graph(
         .collect();
     // A `live` declaration may share a GET route's path, so it is told
     // apart by `live` in place of the method.
-    let route_id = |server: &corvid_ast::ServerDecl, route: &corvid_ast::HttpRouteDecl| {
-        let method = if route.response.live_row().is_some() { "live" } else { route.method.as_str() };
-        format!("{}:{method} {}", server.name.name, route.path)
-    };
     // An agent a route or another agent calls is drawn under its caller.
     let called: HashSet<String> = agents
         .iter()
@@ -217,14 +227,27 @@ pub fn agent_graph(
             ))
         })
         .collect();
-    let bodies = agents
-        .iter()
-        .map(|a| (a.name.name.clone(), &a.body))
-        .chain(route_decls.iter().map(|(server, route)| (route_id(server, route), &route.body)));
-    for (container, body) in bodies {
-        for (builder, action, span) in action_builders(body) {
-            if let Some(surface) = actions.get_mut(&action) {
-                surface.used_by.push((builder, container.clone(), span));
+    // The forms and buttons that call each action, found by the one search
+    // for uses, so one in an imported module or written `alias.action`
+    // counts too.
+    if !actions.is_empty() {
+        // The search fails only on a program that does not lex, which was
+        // refused above with its own diagnostics.
+        let search = crate::callers::UseSearch::new(source, source_path).map_err(|_| {
+            AgentGraphError::Diagnostics(corvid_syntax::lex(source).err().unwrap_or_default().into_iter().map(Diagnostic::from).collect())
+        })?;
+        for (name, surface) in actions.iter_mut() {
+            // Each action is declared in this file, so it is never unknown.
+            let uses = search.uses_of(name).unwrap_or_default();
+            for found in uses {
+                let builder = match found.use_kind {
+                    crate::callers::UseKind::Form => "form_for",
+                    crate::callers::UseKind::Button => "button_for",
+                    _ => continue,
+                };
+                let Some(container) = found.graph_id else { continue };
+                let module = (found.file != search.root_path()).then(|| found.file.to_string_lossy().into_owned());
+                surface.used_by.push(ActionUseSite { builder, container, module, line: found.line, column: found.column });
             }
         }
     }
@@ -399,25 +422,12 @@ fn collect_calls(node: &CostTreeNode, out: &mut HashSet<String>) {
     }
 }
 
-/// Each `form_for(action, ...)` and `button_for(action, ...)` in `body`:
-/// `(builder, action, where)`.
-fn action_builders(body: &corvid_ast::Block) -> Vec<(&'static str, String, Span)> {
-    let mut out = Vec::new();
-    corvid_ast::visit::walk_block(body, &mut |_| {}, &mut |expr| {
-        if let Expr::Call { callee, args, span, .. } = expr {
-            let (Expr::Ident { name, .. }, Some(Expr::Ident { name: action, .. })) = (callee.as_ref(), args.first())
-            else {
-                return;
-            };
-            let builder = match name.name.as_str() {
-                "form_for" => "form_for",
-                "button_for" => "button_for",
-                _ => return,
-            };
-            out.push((builder, action.name.clone(), *span));
-        }
-    });
-    out
+/// A route's id in the graph: `server:METHOD path`. A `live` declaration
+/// may share a GET route's path, so it is told apart by `live` in place of
+/// the method. `corvid_driver::callers` names a route holder by it too.
+pub(crate) fn route_id(server: &corvid_ast::ServerDecl, route: &corvid_ast::HttpRouteDecl) -> String {
+    let method = if route.response.live_row().is_some() { "live" } else { route.method.as_str() };
+    format!("{}:{method} {}", server.name.name, route.path)
 }
 
 /// The names `body` calls directly, by the callee written at each call.
