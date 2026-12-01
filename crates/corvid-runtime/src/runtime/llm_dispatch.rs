@@ -1115,6 +1115,35 @@ impl Runtime {
         usage: crate::llm::TokenUsage,
         batch: bool,
     ) -> corvid_decimal::Decimal {
+        self.record_usage(prompt, actual_model, adapter, usage, batch, false)
+    }
+
+    /// Record a call a durable job's journal served (batch requests BR-1):
+    /// it reached no provider and cost nothing this run, so it stays out of
+    /// the usage ledger and its trace event costs $0, marked `journaled`
+    /// with the cost first paid beside it. It still counts toward an open
+    /// `@budget` at that cost, so the agent's whole work stays under its
+    /// budget across every run of the job.
+    pub(crate) fn record_journaled_usage(
+        &self,
+        prompt: &str,
+        actual_model: &str,
+        adapter: Option<String>,
+        usage: crate::llm::TokenUsage,
+        batch: bool,
+    ) -> corvid_decimal::Decimal {
+        self.record_usage(prompt, actual_model, adapter, usage, batch, true)
+    }
+
+    fn record_usage(
+        &self,
+        prompt: &str,
+        actual_model: &str,
+        adapter: Option<String>,
+        usage: crate::llm::TokenUsage,
+        batch: bool,
+        journaled: bool,
+    ) -> corvid_decimal::Decimal {
         let cost = self.model_call_cost_for(actual_model, usage, batch);
         let cost_usd = cost.as_ref().map_or(corvid_decimal::Decimal::ZERO, |cost| *cost);
         // A call's cost is known when its model is priced or its provider
@@ -1143,7 +1172,9 @@ impl Runtime {
             cost_known,
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
-        self.usage_ledger.record(usage_record.clone());
+        if !journaled {
+            self.usage_ledger.record(usage_record.clone());
+        }
         self.emit_host_event(
             crate::lineage_trace::LLM_USAGE_EVENT,
             serde_json::json!({
@@ -1157,7 +1188,9 @@ impl Runtime {
                 "total_tokens": usage_record.total_tokens,
                 "cache_read_tokens": usage_record.cache_read_tokens,
                 "cache_write_tokens": usage_record.cache_write_tokens,
-                "cost_usd": usage_record.cost_usd.to_float(),
+                "cost_usd": if journaled { 0.0 } else { usage_record.cost_usd.to_float() },
+                "journaled": journaled,
+                "journal_cost_usd": journaled.then(|| usage_record.cost_usd.to_float()),
                 "cost_known": usage_record.cost_known,
                 "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",
@@ -1273,7 +1306,7 @@ impl Runtime {
                 let text = recorded["response"].as_str().map(str::to_owned).unwrap_or_else(|| recorded["response"].to_string());
                 let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
                 let bounds: Vec<u64> = serde_json::from_value(recorded["chunk_boundaries"].clone()).unwrap_or_default();
-                self.record_model_usage(&req.prompt, &req.model, self.llms.adapter_name_for_model(&req.model), usage);
+                self.record_journaled_usage(&req.prompt, &req.model, self.llms.adapter_name_for_model(&req.model), usage, false);
                 if self.tracer.is_enabled() {
                     self.tracer.emit(TraceEvent::LlmResult {
                         ts_ms: now_ms(),
@@ -1689,7 +1722,11 @@ impl Runtime {
                 });
             }
         }
-        self.record_model_usage_for(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
+        if matches!(journaled, super::job_journal::Journaled::Served(_)) {
+            self.record_journaled_usage(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
+        } else {
+            self.record_model_usage_for(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
+        }
         if self.tracer.is_enabled() {
             self.tracer.emit(TraceEvent::LlmResult {
                 ts_ms: now_ms(),

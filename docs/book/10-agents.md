@@ -204,6 +204,11 @@ start, each call it already made is answered from its journal: no paid
 model call and no tool with a side effect is repeated. A call is matched
 by what it is and how many identical calls came before it, so the same
 tool called twice with the same arguments gets its own two results back.
+A call answered from the journal reached no provider, so it costs nothing
+in the run's spending: its usage event reads $0, marked `journaled`, and
+spending totals over every run of a job count each call once. It still
+counts toward the agent's `@budget` at what it first cost, so the whole
+job stays within its budget however many times it runs.
 A streamed prompt is journaled whole when its stream ends, and a job that
 runs again receives the same chunks; a stream that fails part-way records
 nothing, so the next run asks again. A secret read or a random token is
