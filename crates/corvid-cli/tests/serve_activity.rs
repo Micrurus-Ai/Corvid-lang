@@ -3,14 +3,14 @@
 //! with who asked, their own confirmation and what happened when it ran,
 //! each kept apart, and the history survives a restart.
 
+mod serve_support;
+
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use serve_support::CSRF_SECRET;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
 const BOARD: &str = r#"identity users:
     provider google
@@ -70,59 +70,7 @@ fn start(dir: &Path) -> Served {
     served
 }
 
-fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {
-    use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
-    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
-    auth.upsert_actor(AuthActor {
-        id: actor.into(),
-        tenant_id: "public".into(),
-        display_name: actor.into(),
-        actor_kind: "user".into(),
-        auth_method: "oauth".into(),
-        assurance_level: "aal1".into(),
-        role_fingerprint: String::new(),
-        permission_fingerprint: String::new(),
-        created_ms: 0,
-        updated_ms: 0,
-    })
-    .unwrap();
-    auth.grant_actor_role(actor, "editor", 1).unwrap();
-    let token = format!("token-{actor}");
-    let binding = format!("csrf-{actor}");
-    auth.create_session(SessionCreate {
-        id: format!("session-{actor}"),
-        actor_id: actor.into(),
-        tenant_id: "public".into(),
-        raw_token: token.clone(),
-        issued_ms: 1,
-        expires_ms: 9_000_000_000_000,
-        csrf_binding_id: binding.clone(),
-    })
-    .unwrap();
-    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
-    vec![
-        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
-        ("X-CSRF-Token".to_string(), csrf),
-    ]
-}
 
-fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    write!(stream, "{head}\r\n{body}").ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    let status = raw.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let reply = raw.split("\r\n\r\n").nth(1).unwrap_or("");
-    Some((status, serde_json::from_str(reply).unwrap_or(Value::String(reply.to_string()))))
-}
 
 fn call(served: &Served, method: &str, path: &str, body: Value, headers: &[(String, String)]) -> (u16, Value) {
     request(served.port, method, path, &body.to_string(), headers).expect("the request completes")
@@ -283,4 +231,13 @@ fn a_request_under_a_revoked_grant_is_refused_and_recorded() {
     assert_eq!(entry["execution"]["status"], "refused", "nothing ran: {entry}");
     let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
     assert_eq!(status, 404, "a decided request is gone");
+}
+
+fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {
+    serve_support::seed_actor(data, actor, "editor")
+}
+
+/// The reply's status and body, without its headers.
+fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
+    serve_support::request(port, method, path, body, headers).map(|(status, _, body)| (status, body))
 }

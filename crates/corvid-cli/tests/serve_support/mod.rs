@@ -15,6 +15,11 @@ pub const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 /// Sign `actor` in, with `role`, in the served app's auth store under
 /// `data`; the headers a request from them carries.
 pub fn seed_actor(data: &Path, actor: &str, role: &str) -> Vec<(String, String)> {
+    seed_actor_with(data, actor, Some(role))
+}
+
+/// [`seed_actor`], with no role when `role` is `None`.
+pub fn seed_actor_with(data: &Path, actor: &str, role: Option<&str>) -> Vec<(String, String)> {
     use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
     let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
     auth.upsert_actor(AuthActor {
@@ -30,7 +35,9 @@ pub fn seed_actor(data: &Path, actor: &str, role: &str) -> Vec<(String, String)>
         updated_ms: 0,
     })
     .unwrap();
-    auth.grant_actor_role(actor, role, 1).unwrap();
+    if let Some(role) = role {
+        auth.grant_actor_role(actor, role, 1).unwrap();
+    }
     let token = format!("token-{actor}");
     let binding = format!("csrf-{actor}");
     auth.create_session(SessionCreate {
@@ -53,10 +60,22 @@ pub fn seed_actor(data: &Path, actor: &str, role: &str) -> Vec<(String, String)>
 /// One request; its status, its headers (lowercased names) and its body as
 /// JSON, or as a string when it is not JSON.
 pub fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Vec<(String, String)>, Value)> {
+    request_as(port, method, path, "application/json", body, headers)
+}
+
+/// [`request`], with the body sent as `content_type`.
+pub fn request_as(
+    port: u16,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &str,
+    headers: &[(String, String)],
+) -> Option<(u16, Vec<(String, String)>, Value)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
     let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
     for (name, value) in headers {
