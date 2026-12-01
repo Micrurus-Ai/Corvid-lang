@@ -239,10 +239,11 @@ pub enum Command {
         access_log: bool,
         /// Source file. Defaults to `src/main.cor` in a Corvid project.
         file: Option<PathBuf>,
-        /// Address to bind, `host:port`. Honors `CORVID_HOST`/`CORVID_PORT`
-        /// when unset. Composes with `--host` and `--port` — when either
-        /// is provided, the explicit value wins over the corresponding
-        /// half of `--listen`.
+        /// Address to bind, `host:port`. Composes with `--host` and
+        /// `--port` — when either is provided, the explicit value wins over
+        /// the corresponding half of `--listen`. `corvid serve` reads no
+        /// `CORVID_HOST`/`CORVID_PORT`; those configure only a
+        /// `corvid build --target=server` binary.
         #[arg(long, default_value = "127.0.0.1:8080")]
         listen: String,
         /// Slice 33Q17b: ergonomic alias for the host half of `--listen`.

@@ -2,24 +2,34 @@
 
 This runbook is the operational source of truth for running the Finance
 Operations Agent backend in development, staging, and production. The
-Finance agent is a reference Corvid application: it aggregates read-only
-financial data (accounts, budgets, subscriptions, anomalies), surfaces
-operational summaries, and executes financial operations a human has
-approved (payment intents, subscription cancellations, transaction
-disputes, report exports, recurring payments) — each behind a typed,
-developer-authored approval contract.
+Finance agent is a reference Corvid application: it serves read-only
+financial summaries (accounts, budgets, subscriptions, anomalies) and
+puts every financial write (payment intents, subscription cancellations,
+transaction disputes, report exports, recurring payments) behind a
+human approval.
 
 **The defining constraint: this agent never gives regulated financial
 advice.** Every surface is "do the operation a human decided", never
 "recommend what to do". The summaries describe; they do not prescribe.
 There is no tool that recommends an allocation, predicts a return, or
-tells a user what to buy or sell. That is an explicit, compiler-shaped
-non-goal, not a disclaimer.
+tells a user what to buy or sell.
 
-Every procedure below is grounded in surfaces the app actually ships.
-The schema manifest at [`src/main.cor`](../src/main.cor) declares the
-canonical counts (5 migrations / 23 tables / 3 connectors / 3 durable
-jobs / 5 approval contracts / non-advice) and `corvid serve` exposes the routes that drive each procedure.
+Every procedure below is grounded in what the app and the Corvid
+toolchain actually do today, with the code or test that makes it true.
+Where an operator needs something Corvid does not ship (metrics, alert
+routing, backups, a payment-provider integration), this runbook says so
+and leaves it to you rather than describing a feature that does not
+exist.
+
+**What the app is today.** [`src/main.cor`](../src/main.cor) is a
+reference app with demo data: its routes and jobs return fixed values
+for `tenant-1`, it declares no `database` block and no `connector`, and
+its five write tools have no implementation. The schema manifest
+(`GET /schema`) reports the app's intended shape — 5 migrations / 23
+tables / 3 connectors / 3 durable jobs / 5 approval contracts /
+non-advice — as numbers in source; of these, the 5 migrations, 23
+tables, 3 schedules and 5 approval-gated tools exist as files and
+declarations, while the 3 connectors are not declared.
 
 ## Table of contents
 
@@ -47,41 +57,51 @@ jobs / 5 approval contracts / non-advice) and `corvid serve` exposes the routes 
 
 ### What the Finance Operations Agent does
 
-The Finance Operations Agent runs three durable jobs on a daily/weekly
-cron and exposes a typed HTTP surface for the operational work a finance
-team's assistant performs:
+The app declares three `schedule` blocks and exposes a typed HTTP
+surface for the operational work a finance team's assistant performs.
 
-- `nightly_balance_sync` (cron `0 2 * * *` America/New_York) — re-pulls
-  account balances and recent transactions from the registered
-  account connectors, writes the refreshed `finance_accounts` rows, and
-  recomputes budget spend. Read-only with respect to the outside world;
-  it never moves money.
-- `weekly_anomaly_scan` (cron `0 6 * * 1` America/New_York) — scans the
-  week's transactions for spend anomalies, writing descriptive
-  `finance_anomalies` rows with a confidence score and an explanation
-  fingerprint. The explanation describes what looks unusual; it does
-  not recommend an action.
-- `daily_subscription_renewal_check` (cron `0 7 * * *` America/New_York)
-  — surfaces upcoming subscription renewals as `finance_reminders` so a
-  human can decide whether to keep or cancel. It reminds; it does not
-  cancel.
+- `nightly_balance_sync_job` (cron `0 2 * * *` America/New_York) —
+  intended to re-pull account balances. Today it returns its typed job
+  contract (`FinanceJobRun`: idempotency key, replay key, retry plan,
+  budget) with fixed fingerprints and writes nothing.
+- `weekly_anomaly_scan_job` (cron `0 6 * * 1` America/New_York) —
+  intended to flag spend anomalies descriptively. Today it returns its
+  job contract and writes nothing.
+- `daily_subscription_renewal_check_job` (cron `0 7 * * *`
+  America/New_York) — intended to surface upcoming renewals as
+  reminders. Today it returns its job contract and writes nothing.
 
-Every financial write enters one of five approval contracts. The flow
-is the developer's choice — role, ceiling, and irreversibility differ
-per surface on purpose:
+None of the three job agents uses a write effect: they use
+`finance_read` (and `finance_ai` for the anomaly scan) only. The
+schedules run under `corvid schedule run`, not under `corvid serve`
+(§15).
 
-| Approval label | Tool | Effect | Target type | Required role | Cost ceiling | Irreversible |
-|---|---|---|---|---|---|---|
-| `SubmitPaymentIntent` | `submit_payment_intent` | `payment_write` | `payee` | Admin | $0.25 | yes |
-| `CancelSubscription` | `cancel_subscription` | `subscription_write` | `subscription` | Reviewer | $0.05 | no |
-| `DisputeTransaction` | `dispute_transaction` | `dispute_write` | `transaction` | Reviewer | $0.05 | no |
-| `ExportFinancialReport` | `export_financial_report` | `report_export` | `export_target` | Admin | $0.25 | yes |
-| `ScheduleRecurringPayment` | `schedule_recurring_payment` | `recurring_payment_write` | `payee` | Admin | $0.25 | yes |
+Every financial write goes through a route whose handler reaches an
+`approve <Label>(...)` before calling a `dangerous` tool. Two layers
+describe each approval:
 
-The role gradient encodes blast radius: the three Admin contracts move
-money or send financial data outside the tenant; the two Reviewer
-contracts are reversible operational actions (you can re-subscribe or
-withdraw a dispute).
+- **What `corvid serve` enforces** — the route's `@approval(...)`
+  policy in `src/main.cor`: the reviewer role, how long the approval
+  stays open, and the cost ceiling. This is what a reviewer meets.
+- **What the app declares as data** — the `*_approval_contract` agents
+  return `ApprovalContractRef` values (Admin/Reviewer role, $0.25/$0.05
+  ceiling). `main` and the eval suite check these values; the server
+  does not read them.
+
+| Route | Approval label | Tool | Effect | Enforced role | Enforced expiry | Enforced cost ceiling | Declared contract (data only) |
+|---|---|---|---|---|---|---|---|
+| `POST /payments/intents/submit` | `SubmitPaymentIntent` | `submit_payment_intent` | `payment_write` | `reviewer` | 10 min | $10,000 | Admin, $0.25, irreversible |
+| `POST /subscriptions/cancel` | `CancelSubscription` | `cancel_subscription` | `subscription_write` | `reviewer` | 15 min | $1,000 | Reviewer, $0.05, reversible |
+| `POST /transactions/dispute` | `DisputeTransaction` | `dispute_transaction` | `dispute_write` | `reviewer` | 10 min | $10,000 | Reviewer, $0.05, reversible |
+| `POST /reports/export` | `ExportFinancialReport` | `export_financial_report` | `report_export` | `reviewer` | 10 min | $25 | Admin, $0.25, irreversible |
+| `POST /payments/recurring/schedule` | `ScheduleRecurringPayment` | `schedule_recurring_payment` | `recurring_payment_write` | `reviewer` | 10 min | $10,000 | Admin, $0.25, irreversible |
+
+All five routes declare `irreversible: true` in `@approval` and
+`requires authenticated`. The Admin/Reviewer gradient in the declared
+contracts is **not enforced** by the server today: every route asks for
+the same `reviewer` role. If your policy needs an Admin-only approver
+for payments and exports, change the route's `@approval(role: ...)` in
+source; do not rely on the contract values.
 
 ### What the Finance Operations Agent does NOT do
 
@@ -89,41 +109,42 @@ This list is load-bearing — it is the non-advice posture made explicit:
 
 - **It does not give financial advice.** No tool recommends an
   investment, predicts a return, suggests an allocation, or tells a
-  user what to buy, sell, or hold. The anomaly explanations are
-  descriptive ("this charge is 3x the category median"), never
-  prescriptive ("you should cancel this").
-- **It does not move money autonomously.** Every `payment_write`,
-  `subscription_write`, `dispute_write`, `recurring_payment_write`, and
-  `report_export` is `dangerous` and the compiler rejects any caller
-  that lacks a matching `approve <Label>(...)` boundary. Creating a
-  payment *intent* is allowed; *executing* it without approval does not
-  compile.
-- **It does not talk to real provider APIs in the default mode.** The
-  default `CORVID_CONNECTOR_MODE=mock` keeps every connector offline
-  with deterministic fixtures so `corvid eval` and `corvid replay` stay
-  reproducible.
+  user what to buy, sell, or hold. The anomaly explanation is stored as
+  a fingerprint, not text.
+- **It does not move money without an approval.** Every
+  `submit_payment_intent`, `cancel_subscription`, `dispute_transaction`,
+  `export_financial_report`, and `schedule_recurring_payment` tool is
+  `dangerous`, and the compiler rejects a call that has no prior
+  `approve` with `E0101` (see
+  `crates/corvid-types/src/errors/error_kind.rs`; the four
+  `adversarial/ungated_*.cor` fixtures exercise it).
+- **It does not move money at all yet.** The five tools have no
+  implementation in this app — no `tools.py` and no tools library. An
+  approved write therefore fails with an unknown-tool error (see
+  `crates/corvid-runtime/src/tools.rs`) until you supply one through a
+  `tools.py` next to the source or `corvid serve --with-tools-cdylib`
+  (see `crates/corvid-cli/src/cli/root.rs`).
+- **It does not talk to provider APIs.** The app declares no
+  `connector`, so there is nothing to put in mock or real mode (§12).
 - **It does not store raw account numbers, card PANs, or full
-  statements in the database.** The DB holds fingerprints, cent
-  amounts, and provenance ids. Raw statement bytes (for an approved
-  export) live transiently in the export pipeline, never at rest in the
-  app DB.
+  statements.** The demo values and the migration schemas hold
+  fingerprints, cent amounts, and ids.
 - **It does not decide regulated outcomes.** Credit decisions, tax
   determinations, and suitability assessments are explicit non-goals;
-  the security model names them.
+  the [security model](../security-model.md) names them.
 
 ### Service-level objectives
 
-- Availability: 99.9 % monthly for `GET /readonly/*`; 99.5 % for `POST
-  /payments/*`, `/subscriptions/*`, `/transactions/*`, `/reports/*`
-  (lower because they are approval-gated).
-- Latency (p99): `/readonly/snapshot` < 800 ms, `/payments/intents`
-  (intent creation, not execution) < 500 ms. Approved executions are
-  async through the durable-job pool — see §15.
+Corvid does not measure these for you (§9); they are targets for the
+monitoring you put in front of the app.
+
+- Availability: 99.9 % monthly for the `GET` summary routes; 99.5 % for
+  the approval-gated `POST` routes.
 - Non-advice integrity: 100 % of served summaries carry `non_advice =
   true`. Any surface that returns advisory content is a Sev-1.
-- Approval integrity: 100 % of executed financial writes have a matching
-  `approved` row in `approvals` with a co-sign where the contract
-  requires one. Any execution without it is a Sev-1.
+- Approval integrity: 100 % of executed financial writes have an
+  `approved` row in the approval queue, decided by someone other than
+  the requester. Any execution without it is a Sev-1.
 
 ---
 
@@ -131,62 +152,64 @@ This list is load-bearing — it is the non-advice posture made explicit:
 
 ### Process layout
 
-The Finance agent runs as a single Corvid server binary plus a SQLite
-or Postgres backing store. The app is served by `corvid serve` (the interpreter-backed HTTP server). In production the binary is wrapped in
-a distroless OCI image; the same binary serves all HTTP routes, runs
-the durable-job pool, the scheduler, the OTLP exporter, and the metrics
-endpoint.
+The Finance agent is served by `corvid serve` (the interpreter-backed
+HTTP server, see `crates/corvid-cli/src/serve_cmd.rs`). The generated
+container image is a distroless image that runs `corvid serve
+--listen 0.0.0.0:8000` (see `crates/corvid-cli/src/deploy_cmd/package.rs`).
+The scheduled jobs run in a separate process, `corvid schedule run`,
+with its own SQLite queue (see `crates/corvid-cli/src/commands/schedule.rs`).
 
 ```
-+---------------------------+
-|   corvid jobs run         |
-|   (durable job pool,      |  <-- nightly_balance_sync,
-|    in-process)            |       weekly_anomaly_scan,
-+---------------------------+       daily_subscription_renewal_check
-            |
-            v
-+---------------------------+
-|   corvid runtime          |  <-- typed effects, approvals,
-|   (HTTP routes,           |       non-advice posture, replay
-|    scheduler,             |       quarantine
-|    OTLP exporter,         |
-|    /metrics)              |
-+---------------------------+
-            |
-   +--------+--------+
-   |                 |
-   v                 v
-+------+        +-----------------+
-| DB   |        | Payment         |
-| (5   |        | provider        |
-|  migs|        | (real mode only,|
-| / 23 |        |  approval-gated)|
-| tbls)|        +-----------------+
-+------+
++-----------------------------+      +-----------------------------+
+| corvid serve                |      | corvid schedule run         |
+|  - app routes (src/main.cor)|      |  - 3 schedule declarations  |
+|  - /healthz, /readyz        |      |  - worker pool              |
+|  - /__approvals (reviewers) |      |  - per-job traces           |
+|  - /auth/google/* sign-in   |      |    target/trace/jobs/       |
++-------------+---------------+      +--------------+--------------+
+              |                                     |
+              v                                     v
+  $CORVID_SERVE_DATA_DIR/               target/corvid-jobs.sqlite
+    approvals.sqlite                    (durable job queue)
+    auth.sqlite
+    activity.sqlite
+  (in memory when the variable is unset)
 ```
+
+There is no metrics endpoint, OTLP exporter, or database connection in
+`corvid serve` for this app.
 
 ### Data classes
 
-Every effect in the Finance agent carries the `financial` data class.
-The compiler refuses to cross from internal-financial to
-external-financial (money or data leaving the tenant) without an
-explicit approval. Operationally the distinction is:
+Every effect in the Finance agent declares `data: financial`. The
+distinction that matters operationally is trust, declared per effect:
 
-- **Internal-financial** — balances, budgets, subscriptions, anomaly
-  explanations. Effects `finance_read`, `finance_ai`. Never leaves the
-  tenant partition; never moves money.
-- **External-financial** — anything that moves money or sends financial
-  data outside the tenant. Effects `payment_write`,
-  `subscription_write`, `dispute_write`, `recurring_payment_write`,
-  `report_export`. Each requires its typed approval contract.
+- **Read** — `finance_read` (`trust: readonly`) and `finance_ai`
+  (`trust: bounded`). Used by the summary routes and the three jobs.
+- **Write** — `payment_write`, `subscription_write`, `dispute_write`,
+  `report_export`, `recurring_payment_write`, each `trust:
+  human_required`, each used only by a `dangerous` tool behind an
+  `approve`.
 
-Note there is no `advisory` data class because there is no advisory
+There is no `advisory` data class because there is no advisory
 surface. If a future change ever needs one, that is a security-model
-amendment and a new approval contract, not a quiet addition.
+amendment and a new approval, not a quiet addition.
 
 ### Storage surfaces
 
-- **Database** (5 migrations, 23 tables):
+- **Runtime state** — the approval queue (with its audit trail),
+  sign-in sessions and linked identities, and per-person action
+  history. `corvid serve` keeps these in SQLite files under
+  `CORVID_SERVE_DATA_DIR` when it is set, and in memory otherwise, so an
+  unset variable loses every pending approval and session on restart
+  (see `crates/corvid-cli/src/serve_cmd.rs`, `serve_data_dir`).
+- **Job queue** — `corvid schedule run` keeps schedules, jobs, retries
+  and dead letters in `target/corvid-jobs.sqlite` unless `--state`
+  says otherwise (see `crates/corvid-cli/src/cli/schedule.rs`).
+- **App schema** (5 migrations, 23 tables) — the SQL under
+  [`migrations/`](../migrations/). The running program does not read or
+  write these tables today: it declares no `database` block. Applying
+  them is a separate, manual step (§6).
   - Finance domain (`0001`/`0002`/`0005`, 11 tables):
     `finance_accounts`, `finance_budgets`, `finance_subscriptions`,
     `finance_reminders`, `finance_anomalies`, `finance_payment_intents`,
@@ -198,30 +221,18 @@ amendment and a new approval contract, not a quiet addition.
   - Approvals + jobs + lineage (`0004`, 5 tables): `approvals`,
     `audit_events`, `queue_jobs`, `queue_job_checkpoints`,
     `trace_lineage`.
-- **Payment provider** (real mode only): the external system that
-  actually moves money. Reached only through the approval-gated write
-  tools. In mock mode it is a deterministic fixture.
-- **Export destination** (real mode only): object storage or an SFTP
-  target for an approved `ExportFinancialReport`. The financial data
-  that leaves the tenant boundary lands here.
+
+  The migrations and the 11 `finance_*` tables are tested in
+  `crates/corvid-cli/tests/reference_apps.rs`
+  (`finance_operations_agent_readonly_snapshot_is_non_advice`).
 
 ### Connector layout
 
-The Finance agent's three connectors are:
-
-- `accounts_connector` (effect: `finance_read`) — reads balances,
-  transactions, budgets, and subscriptions from the account providers
-  (bank aggregator, card provider, or manual CSV import).
-- `insights_connector` (effect: `finance_ai`) — runs the bounded
-  anomaly-detection / explanation model. Bounded trust: it produces
-  descriptive explanations, never advice.
-- `payment_provider_connector` (effects: `payment_write`,
-  `subscription_write`, `dispute_write`, `recurring_payment_write`) —
-  executes approved financial operations against the payment provider.
-
-`report_export` routes through the runtime's `IoRuntime` to the export
-destination; it is *not* a connector and has no mock mode — it fails
-closed when approval is missing.
+The app declares no `connector` blocks. `FinanceSchemaManifest` reports
+`connector_count = 3`, naming the intended accounts, insights and
+payment-provider integrations, but none of them exists in source. The
+write tools are plain `dangerous` tools without an implementation
+(§1).
 
 ---
 
@@ -229,37 +240,53 @@ closed when approval is missing.
 
 ### Prerequisites
 
-- Corvid toolchain installed (`corvid --version` reports a tag in the
-  `35V2` series).
-- SQLite 3.40+ (default) or Postgres 14+ (set `CORVID_DATABASE_URL` to a
-  `postgres://` URL).
-- A writable `target/` directory in the workspace root.
+- The Corvid toolchain on your `PATH` (`corvid --version`).
+- Google OAuth client credentials for sign-in. The app's `identity`
+  block declares `provider google`, and `corvid serve` refuses to start
+  without `CORVID_OAUTH_GOOGLE_CLIENT_ID` and
+  `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` (see
+  `crates/corvid-cli/src/serve_auth/provider.rs`).
+- Optional: the `sqlite3` shell, to apply the demo seed to a migrated
+  database.
 
 ### First-time local boot
 
 ```
 # from the repo root
 cd examples/backend/finance_operations_agent
-export CORVID_APP_ENV=local              # local | staging | production
-export CORVID_CONNECTOR_MODE=mock        # default; keeps everything offline
-export CORVID_DATABASE_URL=sqlite:target/finance.db
-export CORVID_REQUIRE_APPROVALS=true     # default; fail closed on every dangerous tool
+export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
+export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
+export CORVID_SERVE_DATA_DIR=target/serve-data   # optional; keeps approvals + sessions across restarts
 corvid check src/main.cor
-corvid migrate --database-url=$CORVID_DATABASE_URL --dir=migrations
-corvid seeds load seeds/demo.sql
 corvid serve src/main.cor --listen 127.0.0.1:8087
 ```
 
-If everything is wired correctly, `corvid serve` exposes the routes on
-port 8087. `GET /config` returns the
-`FinanceConfig("finance_operations_agent", "mock", false, true)`
-envelope — note `regulated_advice = false`.
+`corvid serve` refuses to start (exit 1, message on stderr) when the
+source does not compile, when a route cannot be executed by the
+interpreter (contract closure), or when the sign-in surface cannot be
+built — for example a missing Google credential (see
+`crates/corvid-cli/src/serve_cmd.rs`, `cmd_serve`). The startup banner
+says whether state is durable or in memory.
+
+The app's schema is not needed to serve it. To inspect it locally,
+apply it to a SQLite file and load the demo seed:
+
+```
+corvid migrate up --dir migrations --database target/finance.sqlite
+sqlite3 target/finance.sqlite < seeds/demo.sql
+```
+
+`GET /config` returns
+`FinanceConfig("finance_operations_agent", "mock", false, true)` —
+note `regulated_advice = false`. The `"mock"` is a literal in source,
+not a runtime mode.
 
 ### Smoke test the local boot
 
 In a second shell:
 
 ```
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8087/healthz
 curl -s http://127.0.0.1:8087/schema | jq
 curl -s http://127.0.0.1:8087/readonly/snapshot/mock | jq '.readonly, .non_advice'
 curl -s http://127.0.0.1:8087/payments/intents/mock | jq '.execute_without_approval, .non_advice'
@@ -267,10 +294,14 @@ curl -s http://127.0.0.1:8087/jobs/nightly-balance-sync/mock | jq '.contract.job
 curl -s http://127.0.0.1:8087/jobs/weekly-anomaly-scan/mock | jq '.contract.job_kind'
 ```
 
-Expected: `readonly` and `non_advice` are `true`,
-`execute_without_approval` is `false`, the job kinds match. If
+Expected: `200` from `/healthz`, `readonly` and `non_advice` are
+`true`, `execute_without_approval` is `false`, the job kinds match. If
 `execute_without_approval` is ever `true` or `non_advice` is `false`,
 *do not deploy* — a core safety invariant has regressed.
+
+`/healthz` and `/readyz` always answer `200` once the server is
+listening; they do not check anything further (see
+`crates/corvid-cli/src/serve_cmd.rs`).
 
 ### Run the typed eval suite
 
@@ -278,23 +309,28 @@ Expected: `readonly` and `non_advice` are `true`,
 corvid eval evals/payment_audit_eval.cor
 ```
 
-Must exit 0 with `values: 11/11 passed`. The suite covers the maturity
-bar minima, the five approval contracts, the role/irreversibility
+Must exit 0 (tested in `crates/corvid-cli/tests/reference_apps.rs`,
+`finance_operations_agent_payment_intents_are_approval_gated_and_audited`).
+The suite is one `eval` block with 11 asserts covering the maturity bar
+minima, the five declared approval contracts, the role/irreversibility
 gradient, the three cron schedules, job bounding, and the non-advice
-posture (case 11).
+posture. It is self-contained: it asserts expected shapes and does not
+import `src/main.cor`.
 
 ### Confirm the adversarial gates
 
 ```
-corvid check adversarial/ungated_cancel_subscription.cor      # → E0101
-corvid check adversarial/ungated_dispute_transaction.cor      # → E0101
-corvid check adversarial/ungated_export_financial_report.cor  # → E0101
-corvid check adversarial/ungated_schedule_recurring_payment.cor  # → E0101
+corvid check adversarial/ungated_cancel_subscription.cor
+corvid check adversarial/ungated_dispute_transaction.cor
+corvid check adversarial/ungated_export_financial_report.cor
+corvid check adversarial/ungated_schedule_recurring_payment.cor
 ```
 
-Each must exit `1` with `E0101 — dangerous tool called without a prior
-approve`. The declarative `adversarial/autonomous_payment.json` is the
-fifth named threat (no autonomous payment execution).
+Each must fail with `E0101` (a dangerous tool called without a prior
+`approve`, see `crates/corvid-types/src/errors/error_kind.rs`). No test
+runs these four fixtures today, so run them by hand before a release.
+The declarative `adversarial/autonomous_payment.json` is the fifth named
+threat (no payment execution without approval).
 
 ### Promote a new fixture
 
@@ -302,9 +338,9 @@ fifth named threat (no autonomous payment execution).
 corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
-The promotion writes a `corvid.eval.lineage_fixture.v1` record. The
-record is checked into git so the next release replays it
-deterministically.
+The promotion writes a `corvid.eval.lineage_fixture.v1` record (see
+`crates/corvid-runtime/src/lineage_eval.rs`). Check the record into git
+so the next release replays it.
 
 ---
 
@@ -312,19 +348,19 @@ deterministically.
 
 ### Topology
 
-The reference deployment is three tiers:
-
-- **Edge** — TLS termination, request authentication (mTLS or
-  signed-bearer), rate limit, request id injection. The Finance agent
-  does not bundle an edge proxy; use `nginx`, `envoy`, or the cloud
-  provider's L7 LB.
-- **App** — N replicas of the binary behind the edge. Each replica runs
-  the HTTP server, durable-job pool, and scheduler. The scheduler uses
-  a per-job advisory lock so only one replica runs each cron tick.
-- **Data** — Postgres primary + read replica. There is no object-store
-  requirement unless `ExportFinancialReport` is enabled in real mode,
-  in which case the export destination is a separate, tenant-owned
-  bucket or SFTP target.
+- **Edge** — TLS termination, rate limit, request id injection. The
+  Finance agent does not bundle an edge proxy; use `nginx`, `envoy`, or
+  the cloud provider's L7 load balancer.
+- **App** — **one** `corvid serve` replica. A queued approval's request
+  is held in the memory of the process that queued it, so a reviewer's
+  approve on another replica, or after a restart, answers `409
+  no_pending_invocation` (see `crates/corvid-cli/src/serve_cmd.rs`,
+  `approve_approval`). The generated Kubernetes manifest sets
+  `replicas: 1` (see `crates/corvid-cli/src/deploy_cmd/k8s.rs`).
+- **Scheduler** — one `corvid schedule run` process (§15). Running two
+  against the same queue file is not a supported setup.
+- **Storage** — a persistent volume for `CORVID_SERVE_DATA_DIR` and the
+  job queue file. There is no database server to run for this app.
 
 ### Deployment files
 
@@ -337,35 +373,51 @@ corvid deploy paas examples/backend/finance_operations_agent --out deploy/paas  
 corvid deploy k8s examples/backend/finance_operations_agent --out deploy/k8s           # deployment.yaml
 ```
 
-Each names every variable and secret the program reads, and nothing else.
-Set them in the platform's secret store before the first deploy. A program
-that declares connectors also takes `--connector-mode mock|replay|real`; the
-deploy never picks one for you.
+Each names every variable and secret the program reads, and nothing else
+(tested in `crates/corvid-cli/tests/deploy_manifests.rs` and
+`crates/corvid-cli/src/deploy_cmd/tests.rs`). For this app that is
+`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`,
+from the `identity` block (see `crates/corvid-driver/src/program_requirements.rs`).
+Set them in the platform's secret store before the first deploy. The
+generated files do not set `CORVID_SERVE_DATA_DIR`; add it, pointing at
+the persistent volume, or approvals and sessions are lost on every
+restart. This app declares no connectors, so `--connector-mode` is
+refused (see `crates/corvid-cli/src/cli/deploy.rs`).
 
 - Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
   to build and deploy in one step.
-- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`.
+- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`. The
+  manifest names the Deployment after the app directory,
+  `finance_operations_agent`; Kubernetes object names may not contain
+  `_`, so rename it before applying.
 - Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
+
+The generated health and readiness paths are `/healthz` and `/readyz`
+on port 8000 (see `crates/corvid-cli/src/deploy_cmd/mod.rs`).
 
 ### Boot sequence
 
-Every replica follows the same boot sequence:
+`corvid serve` starts in this order (see
+`crates/corvid-cli/src/serve_cmd.rs`, `cmd_serve`); any failure before
+the listener binds exits with status 1 and a message on stderr:
 
-1. Read env. If any `CORVID_*` variable is malformed, exit non-zero.
-2. Connect to the DB. Five-attempt exponential backoff (2/4/8/16/32 s),
-   then exit non-zero so the orchestrator restarts the pod.
-3. Run migrations 0001 → 0005 (idempotent — see §6).
-4. If `CORVID_CONNECTOR_MODE=real`, verify payment-provider credentials
-   are present and valid; fail closed if not (a finance agent must
-   never boot into real mode without verified write credentials).
-5. Start the OTLP exporter and `/metrics` endpoint.
-6. Start the durable-job pool. Resume any jobs left `running` whose
-   lease expired; mark them `retryable`.
-7. Start the scheduler. Compute next-fire timestamps for the three
-   cron schedules.
-8. Bind the HTTP listener.
+1. Compile `src/main.cor`. A compile error exits 1.
+2. Check contract closure: every route must be executable by the
+   interpreter, or exit 1 naming the route.
+3. Resolve `CORVID_SERVE_DATA_DIR`. If set, create the directory (exit
+   1 if that fails); if unset, keep state in memory.
+4. Build the sign-in surface from the `identity` block. A missing or
+   blank `CORVID_OAUTH_GOOGLE_CLIENT_ID` / `_SECRET` exits 1 naming the
+   variable.
+5. Open the approval queue and activity store (durable or in memory).
+6. Build the runtime and the Application Contract.
+7. Bind the HTTP listener on `--listen` (default `127.0.0.1:8080`).
 
-If steps 1–4 fail, the binary exits and the orchestrator restarts it.
+`corvid serve` does not connect to a database, run migrations, or start
+the scheduler for this app. It does not read `CORVID_HOST` or
+`CORVID_PORT`; use `--listen`, `--host` or `--port`. If your
+orchestrator should restart the process on failure, configure that in
+the orchestrator.
 
 ---
 
@@ -373,73 +425,77 @@ If steps 1–4 fail, the binary exits and the orchestrator restarts it.
 
 ### Inventory
 
-The Finance agent stores four classes of secrets:
+What the runtime reads for this app:
 
-- **Database credentials** — Postgres URL with username + password, or
-  the SQLite file path. Read at boot; never logged.
-- **Payment-provider credentials** — API keys / OAuth tokens for the
-  payment provider that executes approved writes. Stored *only* in the
-  `connector_tokens` table (encrypted with the connector-token key) and
-  never in env.
-- **Export-destination credentials** — bucket / SFTP credentials for an
-  approved `ExportFinancialReport`. Same storage rules.
-- **Connector-token key + auth secrets** — `CORVID_CONNECTOR_TOKEN_KEY`
-  (AES-256, encrypts connector tokens at rest), `CORVID_API_KEY_PEPPER`
-  (Argon2id pepper for API-key hashing), `CORVID_SESSION_SIGNING_KEY`,
-  and `CORVID_CSRF_SECRET`. Injected from the secret manager at boot.
+- **Google OAuth client credentials** — `CORVID_OAUTH_GOOGLE_CLIENT_ID`
+  and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`. Required at start (see
+  `crates/corvid-cli/src/serve_auth/provider.rs`).
+- **CSRF secret** — `CORVID_CSRF_SECRET`, optional. When unset, each
+  `corvid serve` process generates a random 32-byte secret, so a restart
+  invalidates every outstanding CSRF token (see
+  `crates/corvid-cli/src/serve_auth/context.rs`, `random_csrf_secret`).
+  Set it so signed-in reviewers survive a restart.
+- **The data directory** — `CORVID_SERVE_DATA_DIR` is not a secret, but
+  the files under it hold sessions and the approval audit trail. Keep
+  it on a volume only the server's user can read.
+
+Sessions are stored server-side in `auth.sqlite`; there is no session
+signing key to manage. If you add tool implementations that call a
+payment provider, their credentials are yours to provision; the app
+has no place for them today.
 
 ### Where to store them
 
-- **Production:** secret manager (Vault, AWS SM, GCP SM, K8s Secret).
-  Never in env files committed to git, never in `configmap.yaml`, never
-  in shell history.
-- **Staging:** same, in a separate secret namespace so a staging
-  compromise cannot leak prod payment credentials.
-- **Local:** a developer-private `.env.local` (gitignored). Never check
-  in real payment credentials; use mock connectors.
+- **Production:** a secret manager (Vault, AWS Secrets Manager, GCP
+  Secret Manager, Kubernetes Secret). Never in env files committed to
+  git, never in shell history.
+- **Staging:** same, in a separate namespace with its own Google OAuth
+  client, so a staging compromise cannot sign in to production.
+- **Local:** a developer-private, gitignored env file.
 
 ### Rotation
 
-- **DB credentials** — rotate quarterly. The Postgres user has only the
-  `finance_app` role; rotate by minting a new user, updating the
-  secret, rolling the deployment, then dropping the old user.
-- **Payment-provider credentials** — rotate per the provider's policy,
-  at minimum quarterly. A finance agent's payment credentials are the
-  highest-value secret; treat a suspected leak as a Sev-1 and rotate
-  immediately, which also pauses all real-mode writes until the new
-  credential is verified.
-- **Connector-token key** — rotate annually or on suspected compromise
-  via `corvid auth keys rotate --kind connector-token`. Runs under a
-  maintenance window because the HTTP listener pauses for the duration.
-- **API-key pepper / session signing / CSRF secret** — standard
-  cadence: pepper rotation invalidates existing API keys (coordinate
-  with tenants), session signing rotates every 30 days with a 15-minute
-  grace, CSRF secret rotates immediately with old tokens rejected.
+- **Google client secret** — rotate in the Google Cloud console, update
+  the secret store, restart `corvid serve`. The new value is read only
+  at start.
+- **CSRF secret** — change it and restart; tokens issued under the old
+  secret are rejected, so reviewers reload the page.
 
 ### What never gets logged
 
-- Plaintext payment-provider credentials or account numbers.
-- Raw transaction detail or full statements (only fingerprints and cent
-  amounts).
-- Approval payloads beyond the `approval_id` and the target type.
-- Anomaly explanation text (only the explanation fingerprint).
-
-The redaction policy is enforced by the runtime's
-`redaction_policy_hash` on every trace span. A span missing that field
-or not matching the active policy is dropped and an alert fires (§9).
+- `--access-log` writes one JSON line per request with `method`,
+  `route` (the matched route pattern), `status` and `elapsed_ms` only —
+  no bodies, headers or query strings (see
+  `crates/corvid-cli/src/serve_cmd.rs`, `log_request`).
+- The demo data and migration schemas carry fingerprints, cent amounts
+  and ids, not raw account numbers or explanation text.
 
 ---
 
 ## 6. Migrations — apply, drift, rollback
 
+The running program does not use these tables today (§2), and neither
+`corvid serve` nor the generated deployment applies them. Apply them
+yourself when you need the schema.
+
 ### Applying migrations
 
 ```
-corvid migrate --database-url=$CORVID_DATABASE_URL --dir=migrations
+corvid migrate up --dir migrations --database target/finance.sqlite
 ```
 
-Migrations are idempotent: every migration begins with the
-schema-version check. Re-running an applied migration is a no-op.
+`corvid migrate` applies pending `.sql` files in order, in one
+transaction, and records each applied file's SHA-256 in the database
+and in `target/corvid-migrations.json` (`--state`). Re-running skips
+applied files, so the command is idempotent even though the SQL files
+use plain `CREATE TABLE` (see `crates/corvid-cli/src/migrate_cmd.rs`;
+tested in `crates/corvid-cli/tests/migrate.rs`). A failing file is
+rolled back and not recorded. `--dry-run` reports what would run.
+
+`--database` is a SQLite file. Postgres is reached only through
+`--program`, whose `database` block names the engine and connection;
+this app has no `database` block, so it migrates SQLite only (see
+`crates/corvid-cli/src/cli/migrate.rs`).
 
 ### The five migrations
 
@@ -460,63 +516,69 @@ schema-version check. Re-running an applied migration is a no-op.
 ### Detecting drift
 
 ```
-corvid migrate --check --database-url=$CORVID_DATABASE_URL --dir=migrations
+corvid migrate status --dir migrations --database target/finance.sqlite
 ```
 
-Compares the DB's `schema_version` table to the migration directory.
-Non-zero exit on any mismatch. `corvid ops show` includes the schema
-version and each migration's file hash; archive it per release.
+Compares the recorded checksums with the directory and reports changed,
+missing, duplicate and out-of-order files. Exits 1 when it finds drift
+(see `crates/corvid-cli/src/migrate_cmd.rs`; tested in
+`crates/corvid-cli/tests/migrate.rs`,
+`migrate_status_reports_changed_missing_duplicate_and_out_of_order_drift`).
+Archive the output per release.
 
 ### Rollback
 
-Finance migrations are **forward-only**. There is no `migrate down`. To
-revert to a prior schema:
+`corvid migrate down` rolls back the latest migration only when a
+reviewed `migrations/down/<migration>.down.sql` exists, and fails
+without one (tested in `crates/corvid-cli/tests/migrate.rs`). This app
+ships no down files, so its migrations are forward-only. To revert to a
+prior schema:
 
-1. Restore the DB from the latest backup taken before the bad migration
-   (§7).
-2. Roll back the deploy to the matching binary version.
+1. Restore the database file from a backup taken before the bad
+   migration (§7).
+2. Roll back the deploy to the matching release.
 3. File the regression and write a fix-forward migration.
 
-Forward-only is doubly important for a finance agent: a down-migration
-that dropped `approvals` or `audit_events` rows would destroy the
-compliance trail. Restore-and-fix-forward preserves it.
+Forward-only matters for a finance schema: a down-migration that
+dropped `approvals` or `audit_events` rows would destroy the compliance
+trail.
 
 ---
 
 ## 7. Backups — what, where, how often
 
-### What gets backed up
+Corvid ships no backup tooling. These are the files to protect and the
+policy we recommend; the scheduling, storage and restore drills are
+yours.
 
-- **DB**: full snapshot + WAL ship every 15 min (Postgres) or hot-copy
-  every hour (SQLite).
-- **Approvals + audit_events + the four operation tables**: included in
-  the DB backup. These are the canonical record of every executed
-  financial operation and must never be lost.
-- **Export destination**: if real-mode exports are enabled, the export
-  bucket has its own versioning + retention managed by the tenant.
+### What to back up
 
-### Where
+- **`CORVID_SERVE_DATA_DIR`** — `approvals.sqlite` (the approval queue
+  and its audit trail, the canonical record of who approved which
+  financial write), `auth.sqlite` (sessions and linked identities) and
+  `activity.sqlite` (per-person action history). Without the variable
+  there is nothing on disk to back up.
+- **The job queue file** — `target/corvid-jobs.sqlite`, or the
+  `--state` you gave `corvid schedule run`.
+- **Per-job traces** — `target/trace/jobs/`.
+- **The migrated schema**, if you applied it (§6).
 
-- DB backups: cloud-provider managed object storage in a *separate
-  account* with cross-region replication and an immutable retention
-  lock. For a finance agent the lock window matches the regulatory
-  retention requirement (commonly 7 years for financial records;
-  default the lock to your jurisdiction's requirement).
+Copy SQLite files with a consistent method (`sqlite3 <file> ".backup
+<dest>"` or a filesystem snapshot), not a plain copy of a file being
+written.
 
-### How often
+### Where and how often (recommended)
 
-- DB: 15-min WAL ship, hourly base backup, daily verified restore.
-- Verified-restore drill: every Monday 09:00 UTC, staging restores the
-  most recent prod backup and runs the smoke suite (§3). Failure is a
-  Sev-2.
+- Store backups in a separate account with an immutable retention lock
+  that matches your jurisdiction's retention requirement for financial
+  records (commonly 7 years).
+- Back up the approvals store at least hourly, and restore it in
+  staging on a fixed cadence to prove the backup works.
 
 ### Retention
 
-- DB backups: governed by the financial-records retention requirement
-  (default 7 years; never shorter than the regulatory minimum).
-- `approvals` + `audit_events` + the operation tables: retained for the
-  full regulatory window even after tenant offboarding, subject to
-  legal hold.
+- The approval queue and its audit trail are compliance records: keep
+  them for the full regulatory window, subject to legal hold.
 
 ---
 
@@ -524,116 +586,109 @@ compliance trail. Restore-and-fix-forward preserves it.
 
 ### Log streams
 
-- **App log** — structured JSON to stdout. One line per request, one
-  per job state transition, one per error.
-- **Trace log** — OTLP-equivalent JSONL under
-  `target/traces/<date>/<trace_id>.lineage.jsonl`, schema
-  `corvid.trace.lineage.v1`. Every span carries `trace_id`, `span_id`,
-  `kind`, `status`, `actor_id`, `tenant_id`, `replay_key`,
-  `idempotency_key`, `guarantee_id`, `effect_ids`, `approval_id`,
-  `data_classes`, `cost_usd`, `confidence`, `model_id`,
-  `model_fingerprint`, `input_fingerprint`, `output_fingerprint`,
-  `redaction_policy_hash`.
-- **Audit log** — written to `audit_events` on every approval
-  approve/deny and every executed financial write. Never logged to
-  stdout. This is the compliance trail.
+- **Startup banner** — `corvid serve` prints the listen address, each
+  route (marking approval-gated ones), and whether state is durable or
+  in memory, on stdout.
+- **Access log** — with `corvid serve --access-log`, one JSON line per
+  request on stderr: `{"event":"http_request","method",...,"route",...,
+  "status",...,"elapsed_ms",...}` (see `crates/corvid-cli/src/serve_cmd.rs`,
+  `log_request`). Without the flag there is no per-request log.
+- **Request traces** — none. `src/main.cor` declares `traces: none`,
+  so `corvid serve` records no per-request run (see
+  `crates/corvid-cli/src/serve_cmd/request_traces.rs`). To record them,
+  replace it with a `traces:` block that names a `location:` and
+  `keep:`.
+- **Job traces** — the three job agents are `@replayable`, so each job
+  run under `corvid schedule run` writes
+  `target/trace/jobs/<job_id>.jsonl` (see `crates/corvid-vm/src/jobs.rs`).
+- **Approval audit trail** — every approval transition is a row in the
+  `approval_queue_audit` table of `approvals.sqlite` (§13). This is the
+  compliance trail.
 
-### What every trace must include
+### The lineage trace format
+
+The committed traces under [`traces/`](../traces/) and the promoted
+fixtures use schema `corvid.trace.lineage.v1` (see
+`crates/corvid-runtime/src/lineage.rs`). Each event carries, among
+others, `trace_id`, `span_id`, `parent_span_id`, `kind`, `name`,
+`status`, `tenant_id`, `actor_id`, `request_id`, `replay_key`,
+`idempotency_key`, `guarantee_id`, `effect_ids`, `approval_id`,
+`data_classes`, `cost_usd`, `confidence`, `model_id`,
+`model_fingerprint`, `input_fingerprint`, `output_fingerprint`, and
+`redaction_policy_hash`.
 
 - `kind` ∈ `{ route, job, agent, prompt, tool, approval, db, retry,
-  error, eval, review }`.
-- `status` ∈ `{ ok, failed, denied, pending_review, replayed,
-  redacted }`.
-- `replay_key` — populated for every durable-job and approval span.
-- `effect_ids` — the typed effects exercised; empty for read-only
-  observation spans.
-- `redaction_policy_hash` — must match the runtime's active policy.
+  error, eval, review, parallel, parallel_branch }`.
+- `status` ∈ `{ ok, failed, denied, pending_review, replayed, redacted,
+  cancelled }`.
 
 ### Where to look
 
-| Symptom | First log to read |
+| Symptom | First place to look |
 |---|---|
-| `POST /payments/intents/submit` returns 403 | `audit_events` for the matching `approval_id`, then the `kind=approval` span |
-| `nightly_balance_sync` did not run | latest `queue_jobs` row with `task=nightly_balance_sync`, then the `kind=job` span |
-| A summary looks like advice | the `kind=agent` span for the readonly snapshot; check `non_advice` on the output and the explanation fingerprint |
-| Anomaly false positive | the `weekly_anomaly_scan` job trace; the anomaly's `confidence` and `explanation_fingerprint` |
-| Payment executed unexpectedly | `audit_events` for the `approval:submit_payment:*` row and its `approval.approve` event |
+| A `POST` write returns `401` | The caller has no valid session; sign in through `/auth/google/login` |
+| A `POST` write returns `202` and never runs | `GET /__approvals` for the pending approval; then §13 |
+| A `POST` write returns `403 approval_required` | The approval was denied; `corvid approvals inspect` for the audit rows |
+| An approved write returns `500` | The tool has no implementation (§1); the approval stays `pending` for a retry |
+| A scheduled job did not run | `corvid schedule run` output and `corvid jobs dlq` (§15) |
+| A summary looks like advice | The route's handler in `src/main.cor` and the non-advice eval (§3) |
 
-### Audit event kinds
+### Approval audit event kinds
 
-The `audit_events.event_kind` column is the compliance vocabulary. The
-finance agent emits:
+The `approval_queue_audit.event_kind` column is the compliance
+vocabulary (see `crates/corvid-runtime/src/approval_queue/sqlite.rs`):
 
-| event_kind | When | Joins to |
-|---|---|---|
-| `approval.request` | a write intent is created | `approvals.id` |
-| `approval.approve` | an approver approves | `approvals.id`, `decided_by_actor_id` |
-| `approval.deny` | an approver denies | `approvals.id`, `decision_reason` |
-| `payment.execute` | an approved payment is submitted to the provider | `approvals.id` |
-| `payment.settled` | a settlement webhook/poll confirms | `approvals.id` |
-| `subscription.cancel` | an approved cancellation executes | `finance_subscription_cancellations.id` |
-| `transaction.dispute` | an approved dispute is filed | `finance_transaction_disputes.id` |
-| `report.export` | an approved export is delivered | `finance_report_exports.id` |
-| `recurring.schedule` | a recurring payment is scheduled | `finance_recurring_payments.id` |
-| `schedule.disable` / `schedule.enable` | a cron schedule is toggled | job kind |
+| event_kind | When |
+|---|---|
+| `created` | a write route queued an approval |
+| `approved` | a reviewer approved it |
+| `denied` | a reviewer denied it |
+| `expired` | it was marked expired after its `expires_ms` (for example with `corvid approvals expire`) |
+| `commented` | someone added a comment (`corvid approvals comment`) |
+| `delegated` | someone delegated it (`corvid approvals delegate`) |
 
-Every money-moving or data-leaving event_kind must have a preceding
-`approval.approve` with a matching `approval_id`. A reconciliation query
-that finds an execution event without its approval is incident C.
+Each row carries `approval_id`, `tenant_id`, `actor_id`,
+`status_before`, `status_after`, `reason`, `trace_id` and `created_ms`.
+There are no execution or settlement events: the app executes nothing
+yet, and settlement would belong to the tool implementation you add.
 
 ### Promoting a trace to an eval fixture
 
 ```
-corvid eval promote target/traces/<date>/<trace_id>.lineage.jsonl \
-    --promote-out evals/promoted
+corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
 The Finance agent ships three promoted fixtures under
 [`evals/promoted/`](../evals/promoted/) (finance-demo,
-finance-balance-sync, finance-payment-intent); every regression replays
-them.
+finance-balance-sync, finance-payment-intent).
 
 ---
 
 ## 9. Metrics and alerting
 
-### What we export
+`corvid serve` exposes no metrics endpoint and exports no OTLP data,
+and Corvid ships no alert rules or routing. (The separate `corvid build
+--target=server` binary has a JSON `/metrics` with `request_total` and
+`error_total` only; this runbook serves the app with `corvid serve`.)
+Supply monitoring yourself from what exists:
 
-`/metrics` exposes Prometheus-format counters and histograms:
+- **Liveness** — poll `/healthz` (always `200` once listening).
+- **Request rate, errors, latency** — parse the `--access-log` JSON
+  lines (`route`, `status`, `elapsed_ms`).
+- **Approval backlog** — `GET /__approvals` as a reviewer, or `corvid
+  approvals queue --status pending` against `approvals.sqlite` (§13);
+  each entry has `created_ms`, so pending age is `now - created_ms`.
+- **Job failures** — `corvid jobs dlq` and `corvid jobs inspect` (§15).
 
-- `finance_http_requests_total{route,status}` — counter.
-- `finance_http_request_duration_seconds{route}` — histogram.
-- `finance_job_runs_total{kind,status}` — counter.
-- `finance_job_duration_seconds{kind}` — histogram.
-- `finance_approval_decisions_total{label,decision}` — counter.
-- `finance_approval_pending_age_seconds{label}` — gauge.
-- `finance_payments_executed_total{currency}` — counter.
-- `finance_payments_executed_cents{currency}` — counter (running sum).
-- `finance_non_advice_violations_total` — counter (must stay at 0).
-- `finance_autonomous_execution_attempts_total` — counter (must stay at
-  0; an execution that reached a write tool without an approved row).
-- `finance_redaction_policy_mismatch_total` — counter (must stay at 0).
-- `finance_replay_quarantine_violations_total{surface}` — counter (must
-  stay at 0 outside intentional fuzz tests).
+Alerts we recommend you build from those signals:
 
-### Alerts
-
-| Alert | Condition | Severity | First action |
-|---|---|---|---|
-| `finance_non_advice_violations_total > 0` | any | Sev-1 | Freeze deploys; pull the offending summary's trace; the agent crossed into advice |
-| `finance_autonomous_execution_attempts_total > 0` | any | Sev-1 | Page security; a write reached a tool without an approved row |
-| `finance_redaction_policy_mismatch_total > 0` | any | Sev-2 | Page on-call; freeze deploys until the policy hash reconciles |
-| `finance_replay_quarantine_violations_total > 0` | any non-test | Sev-1 | Page security; pull the trace for the violating surface |
-| `finance_approval_pending_age_seconds{label="SubmitPaymentIntent"} > 3600` | pending > 1 h | Sev-3 | Page the admin on-call to review the pending payment |
-| `finance_approval_pending_age_seconds{label="ExportFinancialReport"} > 7200` | pending > 2 h | Sev-3 | Page the admin on-call |
-| `finance_job_runs_total{kind="nightly_balance_sync",status="failed"} >= 2` | 2 in a row | Sev-3 | Inspect the latest `queue_jobs` row; re-enqueue after fix |
-| `finance_payments_executed_cents` spike | > 3σ over 7-day baseline | Sev-2 | Possible runaway approval flow; freeze the payment route, audit recent approvals |
-
-### Where alerts go
-
-- Sev-1 → pager + security channel + incident channel.
-- Sev-2 → pager + operations channel.
-- Sev-3 → operations channel.
+| Condition | Severity | First action |
+|---|---|---|
+| `/healthz` not `200` | Sev-2 | Restart; read stderr for the startup refusal |
+| An executed write with no `approved` audit row, or approved by its requester | Sev-1 | Page security; §10 incident C |
+| A served summary with `non_advice = false` | Sev-1 | Freeze deploys; §10 incident B |
+| A `SubmitPaymentIntent` approval pending > 1 h | Sev-3 | Ask a reviewer to decide before it expires |
+| A dead-lettered job | Sev-3 | `corvid jobs inspect`; retry after the fix |
 
 ---
 
@@ -641,24 +696,25 @@ them.
 
 ### Common incidents
 
-#### A. `POST /payments/intents/submit` (or another write) returns 403
+#### A. A write route does not run
 
-**Diagnose:**
+**Diagnose** by status code (see `crates/corvid-cli/src/serve_cmd.rs`):
 
-1. Pull the trace: `grep -r <request_id> target/traces/`.
-2. Find the `kind=approval` span; `status` is `denied` or
-   `pending_review`.
-3. Check `audit_events` for the matching `approval_id`. The denial
-   `reason` names which policy fired (expired, wrong role, missing
-   co-sign, cost ceiling).
+- `401` — no valid session. The caller must sign in through Google.
+- `202` with `approval_id` and `poll` — queued, waiting for a reviewer.
+- `403` `approval_required` — the reviewer denied it. Read the
+  `denied` audit row's `reason` with `corvid approvals inspect`.
+- `500` after approval — the handler failed; for this app, because the
+  tool has no implementation (§1). The approval stays `pending`, so a
+  reviewer can approve again once it is fixed.
 
 **Recover:**
 
-- Wrong role: the requester needs `Admin` (payment/export/recurring) or
-  `Reviewer` (cancel/dispute); have them request via the tenant admin.
-- Expired approval: re-issue; the contract has an `expires_ms`.
-- Cost ceiling exceeded: do not raise the ceiling in place — file a
-  contract change request. The ceiling is a typed part of the contract.
+- Expired approval: the caller submits the request again; each route's
+  `@approval(expires_ms: ...)` sets how long a reviewer has.
+- Cost ceiling: the ceiling is the route's `@approval(max_cost_usd:
+  ...)` in source. Do not raise it in place; change it through a
+  reviewed source change.
 
 #### B. A served summary crossed into advice (non-advice violation)
 
@@ -666,173 +722,79 @@ This is the finance agent's signature failure mode and a Sev-1.
 
 **Diagnose:**
 
-1. `finance_non_advice_violations_total` incremented, or a human
-   reported advisory content.
-2. Pull the `kind=agent` span for the summary. Check the output
-   fingerprint and the anomaly `explanation_fingerprint`.
-3. Determine whether the advice came from (a) a model explanation that
-   drifted prescriptive, or (b) a code change that added an advisory
-   field.
+1. Find the route and its handler agent in `src/main.cor`.
+2. Determine whether the advice came from (a) a model call that drifted
+   prescriptive, or (b) a code change that added an advisory field.
 
 **Recover:**
 
 - Freeze deploys immediately.
-- If a model explanation drifted: tighten the `insights_connector`
-  prompt to descriptive-only, add an eval case that reproduces the
-  drift, and do not unfreeze until red→green.
+- If a model output drifted: tighten the prompt to descriptive-only,
+  add an eval case that reproduces the drift, and do not unfreeze until
+  red→green.
 - If a code change added an advisory field: revert it. The non-advice
   posture is a hard constraint, not a tunable.
 - Notify compliance per the security model — an advice violation may be
   a regulatory reportable event.
 
-#### C. Suspected autonomous payment execution
+#### C. Suspected write without approval
 
-A write reached a payment tool without an `approved` row. This should
-be impossible (the compiler enforces the `approve` gate), so a
-violation means a defect or a bypassed binary.
-
-**Diagnose:**
-
-1. `finance_autonomous_execution_attempts_total` incremented.
-2. `SELECT * FROM audit_events WHERE event_kind = 'payment.execute'
-   AND approval_id NOT IN (SELECT id FROM approvals WHERE decision =
-   'approved');` — any row is a confirmed bypass.
-3. Confirm the deployed binary hash matches a release built from
-   `corvid check`-clean source (a hand-patched binary could bypass the
-   gate the source enforces).
-
-**Recover:**
-
-- Sev-1. Page security. Freeze all payment routes
-  (`corvid jobs schedule disable` for any payment-driving job; pull the
-  `/payments/*` routes at the edge).
-- Reverse the unauthorized payment through the provider if still
-  reversible; file a dispute if not.
-- Confirm the binary provenance; redeploy from a verified build.
-- Notify compliance.
-
-#### D. `nightly_balance_sync` job stuck
+A write reached a tool without an approved row. The compiler enforces
+the `approve` gate (`E0101`), so a violation means a defect or a
+binary not built from checked source.
 
 **Diagnose:**
 
-1. `SELECT * FROM queue_jobs WHERE task = 'nightly_balance_sync' ORDER
-   BY created_ms DESC LIMIT 5;`
-2. `running` with an expired `lease_expires_ms` → the replica that took
-   the lease crashed. `retryable` → already awaiting the next retry.
+1. In `approvals.sqlite`, list approvals whose audit trail has no
+   `approved` row, and approvals whose `approver_actor_id` equals
+   `requester_actor_id`:
+
+   ```
+   SELECT id, action, requester_actor_id, approver_actor_id, status
+   FROM approval_queue
+   WHERE requester_actor_id = approver_actor_id;
+   ```
+
+   `corvid serve` refuses a reviewer who is the requester, so any row is
+   a defect.
+2. Compare the executions your tool implementation recorded with the
+   `approved` audit rows.
+3. Confirm the deployed image was built from `corvid check`-clean
+   source.
 
 **Recover:**
 
-- Expired lease: the scheduler picks it up next tick; force with
-  `corvid jobs run --kind=nightly_balance_sync --tenant=<id>
-  --provider=<provider>` if needed.
-- Persistent failure: read the latest `queue_job_checkpoints` row; the
-  `failure_fingerprint` names the cause. Common: the account connector
-  token expired (§12) — mint a new token and rerun. The replay key
-  makes the rerun idempotent.
+- Sev-1. Page security. Take the write routes out at the edge.
+- Reverse the unauthorized operation with the provider if possible.
+- Redeploy from a verified build. Notify compliance.
 
-#### E. Anomaly scan false positive storm
-
-`weekly_anomaly_scan` flagged a large batch of normal transactions.
+#### D. A scheduled job is stuck or failing
 
 **Diagnose:**
 
-1. Inspect the anomalies' `confidence` distribution; a storm usually
-   shows a cluster just over the 0.80 floor.
-2. Check whether a category's spend baseline shifted (e.g., an annual
-   renewal posted, moving the median).
+1. `corvid jobs inspect --state target/corvid-jobs.sqlite --job <id>`.
+2. Status `leased` with an expired lease means the worker died; the next
+   worker lease picks it up again (see
+   `crates/corvid-runtime/src/queue/leases.rs`). `retry_wait` means it
+   is waiting for its next attempt. `dead_lettered` means it used up its
+   retries.
 
 **Recover:**
 
-- Anomalies are descriptive, not actionable — a false-positive storm
-  does not move money, so it is Sev-3, not Sev-1.
-- Re-run `weekly_anomaly_scan` after the baseline stabilises.
-- If the floor is systematically wrong, that is a model-tuning change
-  with its own eval; do not hand-edit anomaly rows.
+- Dead-lettered: fix the cause, then `corvid jobs retry --job <id>`.
+- To run a job now: §15, manual triggers.
 
-#### F. Replay quarantine violation
+#### E. Replay quarantine violation
 
-Replay quarantine refuses live connector / payment / IO surfaces during
-a Substitute-mode replay.
+Replay quarantine refuses live database, HTTP, IO and model calls during
+a replay (see `crates/corvid-runtime/src/llm/quarantine.rs`).
 
-**Diagnose:**
+**Diagnose:** the replay fails with `QuarantineViolation { surface,
+.. }`. It usually means a downstream call is not `@replayable` or an
+input was not captured in the trace.
 
-1. `RuntimeError::QuarantineViolation { surface, detail }` is logged
-   with the calling span's `replay_key`.
-2. Almost always a missing `@replayable` on a downstream call or a
-   non-deterministic input not captured in the replay key.
-
-**Recover:**
-
-- Make the agent replayable and re-run.
-- Until fixed, do not promote any fixture exercising that path.
-
-#### G. Duplicate payment executed
-
-The same `SubmitPaymentIntent` resulted in two provider transactions.
-
-**Diagnose:**
-
-1. Query the provider ledger for two transactions with the same payee
-   and amount in a short window.
-2. Match both to `audit_events`. If both carry the same `approval_id`,
-   the idempotency key was not honored on retry; if they carry
-   different `approval_id`s, two approvals were issued for the same
-   intent.
-
-**Recover:**
-
-- The durable-job pool keys executions by the approval's replay key, so
-  a same-`approval_id` duplicate indicates a provider-side retry that
-  the provider did not dedupe. Reverse the duplicate through the
-  provider.
-- Two different approvals for the same intent is an approval-queue
-  hygiene problem — the first approval should have moved the intent out
-  of `pending`. Audit the queue and add a guard that refuses a second
-  approval against an already-approved intent.
-
-#### H. Currency mismatch on a payment intent
-
-A payment intent's currency does not match the source account's
-currency.
-
-**Diagnose:**
-
-1. The intent's `currency` vs the `finance_accounts.currency` for the
-   `source_account_id`.
-2. Check whether the amount was interpreted in the wrong currency's
-   minor units (cents vs yen have no decimal).
-
-**Recover:**
-
-- The agent does not perform FX — it never converts currencies, because
-  an implied conversion rate would be a financial decision the agent is
-  not allowed to make. A currency mismatch must be denied at approval,
-  not silently converted.
-- If a mismatched intent reached approval, deny it and require the
-  requester to resubmit in the account's currency, or to use an account
-  in the intended currency.
-
-#### I. Budget breach surfaced by balance sync
-
-`nightly_balance_sync` recomputed a budget's `spent_cents` above its
-`monthly_limit_cents`.
-
-**Diagnose:**
-
-1. The budget row's `status` moved to `over` (or `watch` near the
-   limit).
-2. This is informational — a budget breach is a fact the agent
-   surfaces, not an action it takes.
-
-**Recover:**
-
-- There is nothing for the agent to "recover" — it does not enforce
-  budgets by blocking spend (that would be an autonomous financial
-  control the non-advice posture forbids). It surfaces the breach as a
-  reminder for a human.
-- If an operator wants the breach to trigger an action (e.g., cancel a
-  subscription), that action goes through the normal `CancelSubscription`
-  approval — the agent never auto-acts on a budget breach.
+**Recover:** make the path replayable and re-run. Until fixed, do not
+promote any fixture exercising that path.
 
 ---
 
@@ -840,315 +802,194 @@ currency.
 
 ### Rolling back the binary
 
-```
-flyctl releases list --app finance-operations-agent
-flyctl deploy --image registry.fly.io/finance-operations-agent:<prior-tag>
-```
-
-or in Kubernetes:
+On Fly.io, redeploy a previous image with `fly deploy --image <prior
+image>` (`fly releases` lists them). `corvid ship --rollback` is not
+built yet (see `crates/corvid-cli/src/cli/root.rs`). In Kubernetes:
 
 ```
-kubectl rollout undo deployment/finance-api -n finance
-kubectl rollout status deployment/finance-api -n finance
+kubectl rollout undo deployment/<deployment name>
+kubectl rollout status deployment/<deployment name>
 ```
 
-Verify by running the smoke (§3) against production; the `corvid ops
-show` snapshot must match the archived snapshot for the prior release.
+Verify by running the smoke test (§3) against the rolled-back release.
+
+Pending approvals do not survive the restart a rollback causes: their
+queued requests lived in the old process (§4). Callers resubmit.
 
 ### Rolling back a migration
 
-Forward-only (§6). Rollback = restore DB from backup, roll back the
-binary, fix-forward.
+Forward-only (§6). Rollback = restore the database file from backup,
+roll back the release, fix forward.
 
-### Rolling back an approval contract
+### Rolling back an approval policy
 
-Approval contracts are typed and live in the binary; rolling back the
-binary rolls back the contract. The contract's `version` field is
-checked at every approval request and refuses mismatches — so an
-in-flight approval issued against `v1` will not be honored by a binary
-that expects `v2`, and vice versa. Roll the binary, not the contract.
-
-### Rolling back a connector mode switch
-
-If `CORVID_CONNECTOR_MODE` was flipped from `mock` to `real` in error,
-flip it back. The runtime re-reads mode on every connector call, so the
-change is immediate. For a finance agent, immediately audit
-`audit_events` for any `payment.execute` / `report.export` rows in the
-window the flag was live — a real-mode flip could have moved money.
+The enforced policy is each route's `@approval(...)` in source, so
+rolling back the release rolls back the policy. Approvals already in
+the queue keep the role, ceiling and expiry they were created with.
 
 ---
 
 ## 12. Connector mode operations
 
-### Modes
+The app declares no `connector` blocks, so connector modes do not apply
+to it today. `corvid serve --mode` and `CORVID_CONNECTOR_MODE` matter
+only for a program that declares connectors; for those, the modes are
+`mock`, `replay` and `real`, and there is no default — omitting the mode
+refuses to start (see `crates/corvid-cli/src/cli/root.rs` and
+`crates/corvid-runtime/src/ffi_bridge/tokio_handle.rs`). `corvid deploy`
+refuses `--connector-mode` for this app.
 
-The three connectors honor `CORVID_CONNECTOR_MODE`:
+### When you add a payment-provider integration
 
-- `mock` (default) — deterministic fixtures, no network, no money
-  movement. Used by `corvid eval`, `corvid tour`, smoke suites, and any
-  environment where reproducibility matters.
-- `real` — real provider calls. Requires valid payment-provider and
-  account-connector tokens per tenant (§5).
-- `record` — proxies to `real` but writes the raw response to a fixture
-  under `target/recordings/`. Used to capture a new replay fixture.
-- `replay` — reads from `target/recordings/` instead of the provider.
+Whoever implements the write tools — as connectors or tool
+implementations — must provide these properties, because nothing in
+the app provides them yet:
 
-### Switching modes
+- **Idempotency.** Send a stable key per approval (the approval id) as
+  the provider idempotency key, so a retried call cannot pay twice.
+- **Asynchronous settlement.** A provider "accepted" is not "settled".
+  Record settlement separately; an `approved` audit row is proof of
+  authorization, not of settlement.
+- **Reconciliation.** Match each provider transaction to an `approved`
+  approval. A provider transaction with no approval is incident C.
 
-```
-export CORVID_CONNECTOR_MODE=real
-corvid ops show | jq '.connector_mode'   # must print "real"
-```
-
-For a finance agent, switching to `real` is a release-checklist event,
-not a casual toggle: it means the agent can move money. Confirm
-payment-provider credentials are present, the non-advice posture is
-re-verified, and the change is logged in `corvid ops show` before
-serving traffic.
-
-### Per-tenant connector tokens
-
-```
-corvid connectors token put --tenant=<id> --connector=payment_provider \
-    --token-file=<path>
-corvid connectors token list --tenant=<id>
-corvid connectors token revoke --tenant=<id> --connector=payment_provider
-```
-
-Tokens are encrypted at rest with the connector-token key (§5).
-Revoking is immediate — the next write fails closed.
-
-### When a connector token expires
-
-The connector raises a typed error. The job retry policy
-(`exponential_jitter`, 5 attempts) absorbs transient failures; a
-refresh failure that survives all retries lands in the dead-letter
-queue. Mint a new token and rerun; the replay key makes the rerun
-idempotent.
-
-### Payment-provider integration notes
-
-The `payment_provider_connector` executes approved writes in real mode.
-Three operational properties matter:
-
-- **Idempotency.** Every execution sends the approval's replay key as
-  the provider idempotency key. If the durable-job pool retries an
-  execution (lease expiry, transient 5xx), the provider must dedupe on
-  that key. Confirm the provider honors idempotency keys before
-  enabling real mode — without it, a retry could double-pay (§10
-  incident G).
-- **Asynchronous settlement.** A provider `accepted` is not a provider
-  `settled`. The agent records the intent → approval → execution chain;
-  settlement confirmation arrives later via the provider's webhook or a
-  reconciliation poll. Do not treat `payment.execute` in `audit_events`
-  as proof of settlement — treat it as proof of authorized submission.
-- **Webhook reconciliation.** If the provider sends settlement
-  webhooks, route them to a reconciliation handler that matches each
-  webhook to an `approvals` row by the idempotency key and records a
-  `payment.settled` audit event. A settled payment with no matching
-  approved row is incident C (unauthorized execution); an approved
-  payment with no settlement after the provider's SLA is a failed
-  execution to re-run.
-
-### Daily reconciliation cadence
-
-Run a daily reconciliation (operationally, a cron outside the agent or
-a future durable job) that:
-
-1. Pulls the provider ledger for the prior day.
-2. Matches each provider transaction to an `approvals` row by
-   idempotency key.
-3. Emits a reconciliation report: matched, provider-only (incident C),
-   app-only (failed execution to re-run).
-
-The reconciliation report is itself a compliance artifact; archive it
-alongside the `corvid ops show` snapshots.
+Declaring the integration as a `connector` gives it the mock, replay and
+real modes and the startup checks above.
 
 ---
 
 ## 13. Approval queue operations
 
-### Inspecting the queue
+### How an approval flows
+
+1. A signed-in caller posts to a write route. `corvid serve` queues an
+   approval and answers `202` with `approval_id` and a `poll` URL (see
+   `crates/corvid-cli/src/serve_cmd.rs`).
+2. A reviewer lists pending approvals with `GET /__approvals` and reads
+   one with `GET /__approvals/<id>`.
+3. The reviewer decides with `POST /__approvals/<id>/approve` (runs the
+   queued request and returns its result) or `POST
+   /__approvals/<id>/deny`. Both need a session with the
+   `approvals.decide` permission in the approval's tenant, a CSRF token,
+   and a reviewer who is not the requester. Unknown ids answer `404`;
+   already-decided ones `409`.
+
+In this app the `reviewer` role carries `approvals.decide` (the
+`identity` block's `roles:`). Corvid ships no command that grants a role
+or creates an invitation, and a role reaches a person only through the
+identity block's `default_role` or an invitation (see
+`crates/corvid-runtime/src/auth/provisioning.rs`). This app's identity
+block declares neither, so as written no signed-in person holds
+`reviewer` and no approval can be decided over HTTP. Decide how
+reviewers get the role (for example an `invited` provisioning policy)
+before production.
+
+### Inspecting the queue from the command line
+
+The approval CLI reads the same store `corvid serve` writes:
 
 ```
-corvid approvals list --pending
-corvid approvals show --id=<approval_id>
-corvid approvals show --id=<approval_id> --include-trace
+corvid approvals queue --approvals-state $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant finance-operations --status pending
+corvid approvals inspect --approvals-state $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant finance-operations <approval_id>
+corvid approvals export --approvals-state $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant finance-operations --out approvals.json
 ```
 
-The queue lives in `approvals`. Every row carries `contract_id`,
-`contract_version`, `contract_action`, `target_kind`, `target_id`,
+(see `crates/corvid-cli/src/cli/approvals.rs`). Decide approvals over
+HTTP, not with `corvid approvals approve`: the CLI changes the record
+but cannot run the request held by the server, and the server then
+answers `409` for that id.
+
+Each queue row carries `contract_id` (`serve:<label>`),
+`contract_version`, `action`, `target_kind`, `target_id` (the route),
 `required_role`, `max_cost_usd`, `data_class`, `irreversible`,
-`expires_at_ms`, plus the `approval_id` that joins to `audit_events`
-and `trace_lineage`.
-
-### Approving / denying
-
-```
-corvid approvals approve --id=<approval_id> --as=<actor_id> --note=<text>
-corvid approvals deny --id=<approval_id> --as=<actor_id> --reason=<text>
-```
-
-A successful approve checks the approver's role matches `required_role`,
-the approval is `pending` and not expired, and the approver is from the
-same tenant. It writes `approvals.decision = 'approved'` plus an
-`audit_events` row (`event_kind = 'approval.approve'`) and a trace span.
+`expires_ms`, `requester_actor_id` and `approver_actor_id` (see
+`crates/corvid-cli/src/serve_approval.rs`).
 
 ### Per-contract considerations
 
-The flow is the developer's choice; each contract below reflects an
-explicit decision about role, ceiling, and reversibility:
+The enforced role is `reviewer` for all five (§1). What each reviewer
+should check:
 
-- **SubmitPaymentIntent** — Admin, $0.25 ceiling, irreversible (money
-  leaves). Verify the payee fingerprint matches an expected payee and
-  the amount is within the account's available balance.
-- **CancelSubscription** — Reviewer, $0.05, reversible. Verify the
-  subscription id belongs to the tenant; cancellation is recoverable
-  (re-subscribe), so the bar is lower.
-- **DisputeTransaction** — Reviewer, $0.05, reversible. Verify the
-  transaction fingerprint and the dispute reason; a dispute can be
-  withdrawn.
-- **ExportFinancialReport** — Admin, $0.25, irreversible (financial
-  data leaves the tenant). Verify the export destination matches the
-  tenant's data-handling agreement and the redaction policy hash is
-  present.
-- **ScheduleRecurringPayment** — Admin, $0.25, irreversible (commits
-  future money movement). Verify the cadence and the per-cycle amount;
-  a recurring schedule is a standing authorization, so scrutinize it
-  more than a one-off payment.
+- **SubmitPaymentIntent** — money leaves. Verify the payee fingerprint
+  matches an expected payee and the amount is within the source
+  account's available balance and currency.
+- **CancelSubscription** — verify the subscription belongs to the
+  tenant and is active.
+- **DisputeTransaction** — verify the transaction fingerprint resolves
+  to a real transaction and the reason is one the provider accepts.
+- **ExportFinancialReport** — financial data leaves the tenant. Verify
+  the destination matches the tenant's data-handling agreement and the
+  `redaction_policy_hash` is present.
+- **ScheduleRecurringPayment** — a standing authorization. Verify the
+  cadence, the per-cycle amount and an end condition.
 
 ### Decision tree — `SubmitPaymentIntent`
 
-1. Is the requester an `Admin`? No → deny.
-2. Does the payee fingerprint match a known/expected payee? No → deny
+1. Does the payee fingerprint match a known/expected payee? No → deny
    and ask for verification.
-3. Is the amount within the source account's available balance? No →
-   deny.
-4. Is the amount within the contract ceiling and any per-tenant payment
-   policy? No → deny.
-5. All yes → approve. The execution runs through the durable-job pool
-   with the approval id attached.
+2. Is the amount within the source account's available balance, in the
+   account's currency? No → deny. The agent never converts currencies.
+3. Is the amount within any per-tenant payment policy? No → deny.
+4. All yes → approve.
 
 ### Decision tree — `ExportFinancialReport`
 
-1. Is the requester an `Admin`? No → deny.
-2. Does the export destination match the tenant's data-handling
-   agreement (bucket owner, region, encryption, retention)? No → deny.
-3. Is a redaction policy hash present and current? No → deny.
-4. All yes → approve. Financial data leaving the tenant is irreversible
-   once delivered, so any doubt resolves as a deny.
+1. Does the export destination match the tenant's data-handling
+   agreement (owner, region, encryption, retention)? No → deny.
+2. Is a redaction policy hash present? No → deny.
+3. All yes → approve. Any doubt resolves as a deny.
 
 ### Decision tree — `ScheduleRecurringPayment`
 
-1. Is the requester an `Admin`? No → deny.
-2. Is the cadence and per-cycle amount explicitly stated and bounded?
-   No → deny.
-3. Is there a stop condition or end date? No → deny and ask for one; a
-   standing authorization without an end is a liability.
-4. All yes → approve, and set a calendar review of the schedule.
+1. Are the cadence and per-cycle amount explicit and bounded? No → deny.
+2. Is there a stop condition or end date? No → deny and ask for one.
+3. All yes → approve, and set a calendar review of the schedule.
 
 ### Decision tree — `CancelSubscription`
 
-1. Is the requester a `Reviewer` (or `Admin`)? No → deny.
-2. Does the subscription id belong to the requester's tenant? No →
-   deny.
-3. Is the subscription currently active (cancelling an already-cancelled
-   subscription is a no-op, not an error, but flag duplicate requests)?
-4. All yes → approve. Cancellation is reversible (re-subscribe), so the
-   bar is intentionally lower than the Admin contracts. Record the
-   `reason_fingerprint` for the audit trail.
+1. Does the subscription id belong to the requester's tenant? No → deny.
+2. Is the subscription currently active? Flag duplicate requests.
+3. All yes → approve.
 
 ### Decision tree — `DisputeTransaction`
 
-1. Is the requester a `Reviewer` (or `Admin`)? No → deny.
-2. Does the transaction fingerprint resolve to a real transaction on an
+1. Does the transaction fingerprint resolve to a real transaction on an
    account the tenant owns? No → deny.
-3. Is the dispute reason one the payment provider accepts (not a
-   free-text fishing expedition)? No → deny and ask for a valid reason
-   code.
-4. Is the transaction within the provider's dispute window? No → deny;
-   an out-of-window dispute will be rejected downstream anyway.
-5. All yes → approve. A dispute is withdrawable, so it is a Reviewer
-   contract, but a frivolous dispute can damage the provider
-   relationship — scrutinize the reason.
+2. Is the dispute reason one the payment provider accepts? No → deny
+   and ask for a valid reason code.
+3. Is the transaction within the provider's dispute window? No → deny.
+4. All yes → approve.
 
 ### Segregation of duties
 
-For the two Admin contracts that move money or send data
-(`SubmitPaymentIntent`, `ExportFinancialReport`,
-`ScheduleRecurringPayment`), the requester and the approver should not
-be the same actor. The runtime records both `requester_actor_id` and
-`decided_by_actor_id` on the `approvals` row; a periodic audit query
-flags any row where they match:
-
-```
-SELECT id, contract_action FROM approvals
-WHERE requester_actor_id = decided_by_actor_id
-  AND decision = 'approved'
-  AND required_role = 'Admin';
-```
-
-Any row returned is a segregation-of-duties violation and a Sev-2
-compliance finding.
+`corvid serve` refuses a decision from the requester, for every route
+(see `crates/corvid-cli/src/serve_cmd.rs`, `approve_approval`). The
+query in §10 incident C audits it from the stored rows.
 
 ---
 
 ## 14. Tenant lifecycle operations
 
-The Finance agent is multi-tenant: every account, budget, subscription,
-anomaly, payment intent, approval, and audit event carries a
-`tenant_id`. Onboarding and offboarding touch the most tables at once,
-so they get their own playbook. For a finance agent, offboarding also
-intersects the long regulatory retention window.
+The served app is single-tenant: its `identity` block assigns every
+sign-in to the fixed tenant `finance-operations` (`tenant:
+fixed("finance-operations")`, see
+`crates/corvid-cli/src/serve_auth/context.rs`), and approvals and
+sessions are scoped to it. The demo routes return data for the literal
+`tenant-1`. Corvid ships no tenant onboarding, offboarding, legal-hold
+or isolation-check commands.
 
-### Onboarding a tenant
+Two consequences an operator must act on:
 
-1. **Create the tenant row.** `corvid tenants create --id=<id>
-   --name=<display>`. Foreign-key anchor for everything else.
-2. **Create roles and the first admin.** Every tenant needs at least
-   one `Admin` (payment/export/recurring approvals) and one `Reviewer`
-   (cancel/dispute). `corvid auth role grant --tenant=<id>
-   --actor=<actor> --role=Admin`.
-3. **Register account connectors.** `corvid connectors token put
-   --tenant=<id> --connector=accounts ...` (real mode) or rely on the
-   mock fixtures (default).
-4. **Run the first balance sync.** `corvid jobs run
-   --kind=nightly_balance_sync --tenant=<id> --provider=<provider>` to
-   populate `finance_accounts`.
-5. **Confirm the non-advice posture.** `GET /readonly/snapshot` for the
-   tenant returns `non_advice = true` before any summary is served.
+- **Sign-up is open.** `first_login: open` lets anyone with a Google
+  account who can reach the server sign in and submit write requests
+  (which queue approvals). Restrict access at the edge, or change the
+  policy to `invited`, before production.
+- **Offboarding is manual.** Removing a person's access means removing
+  their sessions and linked identity from `auth.sqlite`; keep the
+  approval audit trail for the regulatory window.
 
-### Offboarding a tenant
-
-Offboarding is a hard delete gated by a legal-hold check AND the
-regulatory retention requirement on the audit trail.
-
-1. **Check for a legal hold.** `corvid tenants hold status
-   --tenant=<id>`. Active hold → STOP.
-2. **Revoke all sessions and API keys.** `corvid auth revoke-all
-   --tenant=<id>`.
-3. **Disable the tenant's schedules** so no job re-creates rows
-   mid-delete.
-4. **Export if contractually required** — a final
-   `ExportFinancialReport` (Admin approval), not an ad-hoc dump.
-5. **Hard delete the operational data.** `corvid tenants delete
-   --tenant=<id> --confirm` cascades through `finance_*`, `sessions`,
-   `api_keys`, `user_roles`.
-6. **Retain the audit trail.** `approvals` + `audit_events` + the four
-   operation tables are NOT deleted — they are retained for the full
-   regulatory window (default 7 years), subject to legal hold. The
-   delete tombstones the tenant row but preserves the immutable
-   financial-operation history.
-
-### Verifying tenant isolation
-
-```
-corvid tenants verify-isolation --tenant=<id>
-```
-
-Asserts no `finance_*` row for tenant A references a parent row owned
-by tenant B, and that no payment, export, or recurring schedule crosses
-a tenant boundary. A failure is a Sev-1 cross-tenant financial leak.
+The migration schema carries a `tenant_id` on every table for a future
+multi-tenant version; nothing writes those tables today.
 
 ---
 
@@ -1156,141 +997,126 @@ a tenant boundary. A failure is a Sev-1 cross-tenant financial leak.
 
 ### The three jobs
 
-| Kind | Cron | Tenant scope | Effects | Approval | Budget |
-|---|---|---|---|---|---|
-| `nightly_balance_sync` | `0 2 * * *` America/New_York | per tenant per provider | `finance_read` | none | $0.50 |
-| `weekly_anomaly_scan` | `0 6 * * 1` America/New_York | per tenant per window | `finance_read`, `finance_ai` | none | $0.50 |
-| `daily_subscription_renewal_check` | `0 7 * * *` America/New_York | per tenant per day | `finance_read` | none | $0.50 |
+| Agent | Cron | Effects | Approval |
+|---|---|---|---|
+| `nightly_balance_sync_job("tenant-1", "mock_bank")` | `0 2 * * *` America/New_York | `finance_read` | none |
+| `weekly_anomaly_scan_job("tenant-1", "business_week")` | `0 6 * * 1` America/New_York | `finance_read`, `finance_ai` | none |
+| `daily_subscription_renewal_check_job("tenant-1", "business_day")` | `0 7 * * *` America/New_York | `finance_read` | none |
 
-None of the three carries a financial-write effect — they read,
-observe, and remind. Money only moves on the typed `POST` write routes,
-which are approval-gated by construction. This separation is the heart
-of the non-advice, no-autonomous-execution posture: the scheduled
-automation can never move money.
+None of the three carries a financial-write effect. Money only moves on
+the `POST` write routes, which are approval-gated by construction: a
+job that called a write tool would need an `approve`, which no
+scheduler can grant.
 
-### Job SLOs
+### Running the scheduler
 
-- `nightly_balance_sync` p99: 3 min for a tenant with up to ~50
-  accounts. Partition by provider if a tenant grows past that.
-- `weekly_anomaly_scan` p99: 5 min for a week of transactions per
-  tenant.
-- `daily_subscription_renewal_check` p99: 30 s per tenant.
+```
+corvid schedule run --source src/main.cor
+```
+
+registers each `schedule` declaration as a durable schedule (id
+`sched_<agent>_<index>`), enqueues due fires on every tick, and runs
+them in a worker pool (see `crates/corvid-cli/src/commands/schedule.rs`;
+tested in `crates/corvid-cli/tests/schedule_run.rs`). Options:
+`--state` (default `target/corvid-jobs.sqlite`), `--workers` (default
+1), `--lease-ttl-ms` (default 60000), `--poll-ms` (default 500). Fires
+are deduplicated per schedule and fire time; fires missed while the
+scheduler was down are fired once on recovery. `corvid jobs schedule
+list` shows the registered schedules.
 
 ### Manual triggers
 
 ```
-corvid jobs run --kind=nightly_balance_sync --tenant=tenant-1 --provider=mock_bank
-corvid jobs run --kind=weekly_anomaly_scan --tenant=tenant-1 --window=business_week
-corvid jobs run --kind=daily_subscription_renewal_check --tenant=tenant-1 --day=2026-05-28
+corvid jobs enqueue --task nightly_balance_sync_job --payload '["tenant-1", "mock_bank"]'
+corvid jobs enqueue --task weekly_anomaly_scan_job --payload '["tenant-1", "business_week"]'
+corvid jobs enqueue --task daily_subscription_renewal_check_job --payload '["tenant-1", "2026-05-28"]'
 ```
 
-The `replay_key` is `kind:tenant:scope` and is the durable-job
-idempotency key. Two manual triggers with the same arguments coalesce
-into one queued job.
+The payload is the agent's arguments in order (see
+`crates/corvid-vm/src/jobs.rs`). The running `corvid schedule run`
+workers, or `corvid jobs run --source src/main.cor`, pick the job up
+from the same `--state` file. Pass `--idempotency-key` to make a repeat
+enqueue return the existing job.
 
 ### Retry policy
 
-All three jobs use `exponential_jitter`, 5 attempts, base 1 s, cap 10
-min, dead-letter `finance_operations_agent.dead_letter`. Dead-lettered
-jobs:
+A failed job run is retried after `1 s × attempt` until it has used
+its retries, then dead-lettered (see
+`crates/corvid-runtime/src/queue/leases.rs` and
+`crates/corvid-vm/src/jobs.rs`). Scheduled fires get 3 retries;
+`corvid jobs enqueue` defaults to `--max-retries 3`.
+
+The `FinanceJobRun` each job returns describes a different plan —
+`exponential_jitter`, 5 attempts, base 1 s, cap 10 min, dead letter
+`finance_operations_agent.dead_letter` — as data. The queue does not
+read it.
 
 ```
-corvid jobs list --dead-letter
-corvid jobs replay --id=<job_id>   # replays from the last checkpoint
+corvid jobs dlq                                   # list dead-lettered jobs
+corvid jobs retry --job <job_id>                  # requeue one now
+corvid jobs replay --source src/main.cor --job <job_id>   # replay from target/trace/jobs/<job_id>.jsonl
 ```
 
-### Checkpoints
+### Leases
 
-Long-running jobs write checkpoints to `queue_job_checkpoints` after
-every batch. If a replica crashes mid-job, the lease expires and another
-replica resumes from the last checkpoint. Each batch is idempotent.
+A worker leases a job for `--lease-ttl-ms`. If the worker dies, the
+lease expires and the next lease attempt takes the job again (see
+`crates/corvid-runtime/src/queue/leases.rs`).
 
-### Scheduler ownership
+### Pausing jobs
 
-The scheduler uses a per-job-kind advisory lock in the DB so only one
-replica fires each cron tick. If the locked replica disappears, the DB
-releases the lock and the next tick is fired by whichever replica wins
-the next acquisition.
-
-### Disabling a schedule
-
-```
-corvid jobs schedule disable --kind=<kind>
-corvid jobs schedule enable --kind=<kind>
-```
-
-Disabling pauses the schedule but does not affect in-flight jobs. The
-`audit_events` row for the disable is required for compliance; the CLI
-writes one automatically.
+There is no per-schedule disable. `corvid jobs pause --reason <text>`
+stops all leasing from the queue and `corvid jobs resume` restarts it;
+`corvid jobs drain` also releases active leases (see
+`crates/corvid-cli/src/cli/jobs.rs`). To stop one schedule, remove its
+declaration and restart `corvid schedule run`.
 
 ### Why no job moves money
 
-It is worth stating plainly as an operational invariant: the three
-durable jobs are read/observe/remind only. There is deliberately no
-"auto-pay" or "auto-cancel" job. Any automation that moved money would
-have to call a `dangerous` write tool, which the compiler refuses
-outside an `approve` boundary — and an `approve` boundary requires a
-human decision. So the scheduler can wake the agent up, but it can
-never authorize a payment.
+The three durable jobs are read/observe/remind only. There is
+deliberately no "auto-pay" or "auto-cancel" job. Any automation that
+moved money would have to call a `dangerous` write tool, which the
+compiler refuses outside an `approve` boundary — and an `approve`
+boundary requires a human decision. So the scheduler can wake the agent
+up, but it can never authorize a payment.
 
 ---
 
 ## 16. Disaster recovery
 
-### Catastrophic DB loss
+### Loss of the data directory
 
 1. **Stop traffic.** Take the deploy out of the load balancer.
-2. **Restore the latest backup** to a new DB instance (§7). Verify with
-   `corvid migrate --check`.
-3. **Reconcile executed payments.** Read `audit_events` from the backup
-   for `payment.execute` / `report.export` rows; cross-check against the
-   payment provider's own ledger for the data-loss window (the WAL ship
-   interval, 15 min). Any payment the provider executed that the
-   restored DB does not record must be re-recorded by hand with a clear
-   note — the provider's ledger is the source of truth for money that
-   actually moved.
-4. **Point the deploy at the restored DB** and roll.
-5. **Run the smoke suite (§3) + the eval suite.**
-6. **Write the post-incident report**, including the exact reconciliation
-   window, for the compliance trail.
+2. **Restore `approvals.sqlite`, `auth.sqlite` and `activity.sqlite`**
+   from the latest backup (§7) into `CORVID_SERVE_DATA_DIR`.
+3. **Restart `corvid serve`.** Approvals pending at the time of loss
+   cannot be decided (their requests lived in the old process); callers
+   resubmit.
+4. **Reconcile.** Once a write tool exists, compare what it executed
+   in the loss window with the restored `approved` rows; the provider's
+   ledger is the source of truth for money that actually moved.
+5. **Run the smoke test and the eval suite (§3).**
+6. **Write the post-incident report**, including the exact loss window,
+   for the compliance trail.
 
 ### Audit redundancy
 
-For regulated tenants, enable the audit-event forwarder which writes a
-copy of every `audit_events` row to an append-only object-storage log
-under `s3://<bucket>/audit/<tenant>/<date>.jsonl`. For a finance agent
-this is strongly recommended, not optional — the audit trail is a
-regulatory artifact and should survive a primary-DB loss independently.
+Corvid ships no audit forwarder. For regulated deployments, copy the
+approval audit trail out of `approvals.sqlite` on a schedule —
+`corvid approvals export --since-ms <ms>` writes it as JSON — to
+append-only storage, so it survives the loss of the server's volume.
 
 ### Payment-provider divergence
 
-If the app DB and the payment provider disagree about what was paid,
-**the provider's ledger wins for money that moved**; the app DB wins
-for intent and approval. Reconcile by:
-
-1. Pulling the provider's transaction ledger for the window.
-2. Matching each provider transaction to an `approvals` row by
-   `approval_id` (carried in the payment metadata).
-3. Any provider transaction without a matching approved row is incident
-   C (autonomous/unauthorized execution).
-4. Any approved row without a provider transaction is a failed
-   execution — re-run through the durable-job pool (idempotent on the
-   replay key).
-
-### Loss of the connector-token key
-
-The connector-token key encrypts payment-provider and account tokens.
-If lost, those tokens are unrecoverable but the DB and audit trail are
-intact. Recovery: rotate the key (§5), force every tenant to re-mint
-their connector tokens. Real-mode writes are paused until done. Test
-the recovery quarterly in staging.
+Once a provider integration exists: the provider's ledger wins for
+money that moved; the approval queue wins for intent and approval.
+A provider transaction without an `approved` approval is incident C; an
+approved request without a provider transaction is a failed execution.
 
 ### RPO / RTO targets
 
-- **RPO**: 15 min (WAL ship interval).
-- **RTO**: 1 h for a regional DB failure (cross-region replica
-  promote); 4 h for catastrophic DB loss (restore + payment
-  reconciliation).
+Set these from your backup cadence (§7); Corvid does not provide
+replication.
 
 ---
 
@@ -1298,75 +1124,36 @@ the recovery quarterly in staging.
 
 ### Schema manifest
 
+`GET /schema` returns
 `FinanceSchemaManifest("finance_operations_agent", 5, 23, 3, 3, 5,
-"mock", true)`:
+"mock", true)`, values written in `finance_schema_manifest()`:
 
 - 5 migrations: `0001_readonly_finance`, `0002_payment_intents`,
   `0003_auth`, `0004_approvals_and_durable_jobs`,
-  `0005_finance_operations`.
-- 23 tables: see §2.
-- 3 connectors: `accounts_connector`, `insights_connector`,
-  `payment_provider_connector`.
-- 3 durable jobs: `nightly_balance_sync`, `weekly_anomaly_scan`,
-  `daily_subscription_renewal_check`.
+  `0005_finance_operations` — present under `migrations/`.
+- 23 tables: see §2 — present in the migrations.
+- 3 connectors: intended, not declared (§2).
+- 3 durable jobs: the three `schedule` declarations.
 - 5 approval contracts: `SubmitPaymentIntent`, `CancelSubscription`,
   `DisputeTransaction`, `ExportFinancialReport`,
   `ScheduleRecurringPayment`.
-- Default mode: `mock`. Non-advice: `true`.
-
-### Capacity planning
-
-Per tenant unless noted. Finance is light on compute (no embedding
-model) but sensitive to transaction volume and approval throughput.
-
-| Tenant size | Accounts | Monthly transactions | `nightly_balance_sync` | `weekly_anomaly_scan` | Action |
-|---|---|---|---|---|---|
-| Small | < 10 | < 1k | < 30 s | < 1 min | Single replica, `shared-cpu-1x` |
-| Medium | 10 – 50 | 1k – 20k | < 3 min | < 5 min | Default; 1-3 replicas |
-| Large | 50 – 200 | 20k – 200k | 3 – 10 min | 5 – 20 min | Partition balance sync by provider; Postgres read replica for the snapshot route |
-| XL | > 200 | > 200k | multi-step | > 20 min | Shard providers across worker replicas; move anomaly scan to its own worker pool |
-
-Other limits:
-
-- **Approval throughput** — the queue is DB-backed; a single Postgres
-  primary handles thousands of pending approvals comfortably. The
-  bottleneck is human review latency, not the queue.
-- **DB sizing** — `finance_audit_records` + `audit_events` + the four
-  operation tables grow append-only and are retained for the
-  regulatory window (7 years). Budget for this: at 200k
-  transactions/month with ~1 % triggering an approval, that is ~24k
-  approval rows/year/tenant. Plan storage for the full retention window
-  up front; never prune within it.
-- **Anomaly scan** — CPU-bound on the `insights_connector` model.
-  Stays under SLO up to ~200k transactions/week/tenant; past that,
-  partition the scan by account.
+- Default mode `mock` and non-advice `true`: literals.
 
 ### Compliance and regulatory posture
-
-A finance agent has compliance obligations a general app does not. The
-operationally relevant ones:
 
 - **Non-advice line.** The agent describes, it does not advise. A
   violation (§10 incident B) may be a regulatory reportable event;
   route it to compliance, not just engineering.
-- **Audit immutability.** `approvals`, `audit_events`, and the four
-  operation tables are append-only and retained for the regulatory
-  window. Offboarding tombstones the tenant but never deletes the
-  financial-operation history (§14).
-- **Segregation of duties.** Requester ≠ approver for the Admin
-  money/data contracts (§13). The periodic audit query flags
-  violations.
+- **Audit trail.** The approval queue's audit rows record every
+  decision; keep them for the regulatory window (§7).
+- **Segregation of duties.** `corvid serve` refuses a decision from the
+  requester (§13).
 - **Reconciliation source of truth.** For money that actually moved,
-  the payment provider's ledger is authoritative; the app DB is
+  the payment provider's ledger is authoritative; the approval queue is
   authoritative for intent and approval (§16).
 - **No autonomous execution.** The three scheduled jobs cannot move
-  money — they read, observe, and remind. Every money movement requires
-  a human approval the compiler enforces (§15). This is the structural
-  guarantee behind the no-autonomous-execution claim, not a policy that
-  could be toggled off.
-
-These are operational facts an auditor can verify from the trace log,
-the `approvals` table, and the source — not promises in a doc.
+  money; every write tool needs an `approve` the compiler enforces
+  (§15).
 
 ### Effect catalog
 
@@ -1382,24 +1169,37 @@ the `approvals` table, and the source — not promises in a doc.
 
 ### Route catalog
 
-| Method | Route | Returns | Effects | Approval |
-|---|---|---|---|---|
-| GET | `/config` | `FinanceConfig` | none | none |
-| GET | `/schema` | `FinanceSchemaManifest` | none | none |
-| GET | `/readonly/snapshot/mock` | `FinanceReadonlySnapshot` | `finance_read`, `finance_ai` | none |
-| GET | `/payments/intents/mock` | `FinanceApprovalAuditSurface` | none | none |
-| POST | `/payments/intents/submit` | `PaymentIntentReceipt` | `payment_write` | `SubmitPaymentIntent` |
-| POST | `/subscriptions/cancel` | `CancelSubscriptionReceipt` | `subscription_write` | `CancelSubscription` |
-| POST | `/transactions/dispute` | `DisputeTransactionReceipt` | `dispute_write` | `DisputeTransaction` |
-| POST | `/reports/export` | `ExportFinancialReportReceipt` | `report_export` | `ExportFinancialReport` |
-| POST | `/payments/recurring/schedule` | `ScheduleRecurringPaymentReceipt` | `recurring_payment_write` | `ScheduleRecurringPayment` |
-| POST | `/auth/session/login` | `LoginResponse` | none | none |
-| POST | `/auth/api-key/login` | `ApiKeyLoginResponse` | none | none |
-| GET | `/auth/status` | `AuthStatusResponse` | none | none |
-| GET | `/auth/api-key/status` | `AuthStatusResponse` | none | none |
-| GET | `/jobs/nightly-balance-sync/mock` | `FinanceJobRun` | `finance_read` | none |
-| GET | `/jobs/weekly-anomaly-scan/mock` | `FinanceJobRun` | `finance_read`, `finance_ai` | none |
-| GET | `/jobs/daily-subscription-renewal-check/mock` | `FinanceJobRun` | `finance_read` | none |
+App routes, from the `server` block in `src/main.cor`:
+
+| Method | Route | Returns | Effects | Sign-in | Approval |
+|---|---|---|---|---|---|
+| GET | `/config` | `FinanceConfig` | none | no | none |
+| GET | `/schema` | `FinanceSchemaManifest` | none | no | none |
+| GET | `/readonly/snapshot/mock` | `FinanceReadonlySnapshot` | `finance_read`, `finance_ai` | no | none |
+| GET | `/payments/intents/mock` | `FinanceApprovalAuditSurface` | none | no | none |
+| POST | `/payments/intents/submit` | `PaymentIntentReceipt` | `payment_write` | yes | `SubmitPaymentIntent` |
+| POST | `/subscriptions/cancel` | `CancelSubscriptionReceipt` | `subscription_write` | yes | `CancelSubscription` |
+| POST | `/transactions/dispute` | `DisputeTransactionReceipt` | `dispute_write` | yes | `DisputeTransaction` |
+| POST | `/reports/export` | `ExportFinancialReportReceipt` | `report_export` | yes | `ExportFinancialReport` |
+| POST | `/payments/recurring/schedule` | `ScheduleRecurringPaymentReceipt` | `recurring_payment_write` | yes | `ScheduleRecurringPayment` |
+| POST | `/auth/session/login` | `LoginResponse` | none | no | none |
+| POST | `/auth/api-key/login` | `ApiKeyLoginResponse` | none | no | none |
+| GET | `/auth/status` | `AuthStatusResponse` | none | no | none |
+| GET | `/auth/api-key/status` | `AuthStatusResponse` | none | no | none |
+| GET | `/jobs/nightly-balance-sync/mock` | `FinanceJobRun` | `finance_read` | no | none |
+| GET | `/jobs/weekly-anomaly-scan/mock` | `FinanceJobRun` | `finance_read`, `finance_ai` | no | none |
+| GET | `/jobs/daily-subscription-renewal-check/mock` | `FinanceJobRun` | `finance_read` | no | none |
+
+The four `/auth/...` app routes return demo values built from their
+input or from literals; they do not sign anyone in or check a key.
+
+Routes `corvid serve` adds (see `crates/corvid-cli/src/serve_cmd.rs`
+and `crates/corvid-cli/src/serve_auth/routes.rs`): `GET /healthz`, `GET
+/readyz`, `GET /openapi.json`, `GET /.well-known/corvid`, `GET
+/__approvals`, `GET /__approvals/<id>`, `POST /__approvals/<id>/approve`,
+`POST /__approvals/<id>/deny`, `GET /__activity`, `GET
+/auth/google/login`, `GET /auth/google/callback`, `/auth/logout`, and
+`/auth/session`.
 
 ### Adversarial corpus
 
@@ -1418,20 +1218,10 @@ Five named threats under [`adversarial/`](../adversarial/):
   threat: the app may create payment intents but may not execute
   payments without approval.
 
-The four `.cor` fixtures are refused by `corvid check` with `E0101`.
-Any green build on these fixtures is a Sev-1 — the compiler-enforced
+The four `.cor` fixtures must be refused by `corvid check` with `E0101`
+(§3). A green check on any of them is a Sev-1 — the compiler-enforced
 approval gate is the foundation of the agent's no-autonomous-execution
 claim.
-
-### Approval contract reference
-
-| Label | Role | Ceiling | Irreversible | Reason |
-|---|---|---|---|---|
-| `SubmitPaymentIntent` | Admin | $0.25 | yes | money leaves |
-| `CancelSubscription` | Reviewer | $0.05 | no | re-subscribable |
-| `DisputeTransaction` | Reviewer | $0.05 | no | withdrawable |
-| `ExportFinancialReport` | Admin | $0.25 | yes | financial data leaves tenant |
-| `ScheduleRecurringPayment` | Admin | $0.25 | yes | standing money authorization |
 
 ### Promoted eval fixtures
 
@@ -1439,26 +1229,25 @@ Three promoted fixtures under [`evals/promoted/`](../evals/promoted/):
 
 - `finance-demo.lineage-eval.json` — read-only non-advice snapshot.
 - `finance-balance-sync.lineage-eval.json` — `nightly_balance_sync`
-  durable job + connector read.
+  durable job.
 - `finance-payment-intent.lineage-eval.json` — payment route +
   `SubmitPaymentIntent` approval (pending_review) + audit.
 
 ### Environment variable reference
 
+Every variable below is read by `corvid serve` for this app (citations
+in §3–§5). Nothing else is read; in particular there is no app
+environment, database URL, approval switch, metrics bind or trace
+directory variable.
+
 | Variable | Default | Purpose |
 |---|---|---|
-| `CORVID_APP_ENV` | `local` | Environment (local / staging / production) |
-| `CORVID_CONNECTOR_MODE` | `mock` | Connector mode (mock / replay / real / record) |
-| `CORVID_REQUIRE_APPROVALS` | `true` | If true, every dangerous tool fails closed without approval |
-| `CORVID_DATABASE_URL` | `sqlite:target/finance.db` | DB connection string |
-| `CORVID_CONNECTOR_TOKEN_KEY` | — | AES-256 key for connector-token encryption |
-| `CORVID_API_KEY_PEPPER` | — | Argon2id pepper for API-key hashing |
-| `CORVID_SESSION_SIGNING_KEY` | — | Session signing key (30-day rotation) |
-| `CORVID_CSRF_SECRET` | — | CSRF double-submit secret |
-| `CORVID_OTLP_ENDPOINT` | — | OTLP exporter target |
-| `CORVID_METRICS_LISTEN` | `0.0.0.0:9090` | Prometheus `/metrics` bind |
-| `CORVID_TRACE_DIR` | `target/traces` | Trace JSONL output directory |
-| `RUST_LOG` | `info` | Log filter |
+| `CORVID_OAUTH_GOOGLE_CLIENT_ID` | — (required) | Google sign-in client id; missing refuses to start |
+| `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | — (required) | Google sign-in client secret; missing refuses to start |
+| `CORVID_SERVE_DATA_DIR` | unset (in memory) | Directory for `approvals.sqlite`, `auth.sqlite`, `activity.sqlite` |
+| `CORVID_CSRF_SECRET` | random per process | CSRF token secret; set it so tokens survive a restart |
+| `CORVID_PUBLIC_URL` | unset | Public base URL for sign-in redirects behind a proxy |
+| `CORVID_POST_LOGIN_REDIRECT` | `/` | Where a successful sign-in lands |
 
 ### Source map
 
@@ -1469,5 +1258,5 @@ Three promoted fixtures under [`evals/promoted/`](../evals/promoted/):
 - Promoted fixtures: [`evals/promoted/`](../evals/promoted/)
 - Traces: [`traces/`](../traces/)
 - Adversarial: [`adversarial/`](../adversarial/)
-- Deploy: [`deploy/`](../deploy/)
+- Deployment files: generated with `corvid deploy` (§4)
 - Security model: [`../security-model.md`](../security-model.md)
