@@ -111,7 +111,7 @@ impl<'ir> Interpreter<'ir> {
             if response.value.is_string() {
                 return Ok(response);
             }
-            let cost = self.prompt_call_cost(prompt, model, &req.rendered, response.usage, span)?;
+            let cost = self.prompt_call_cost(prompt, model, &req.rendered, response.usage, super::cost::reply_text_bytes(&response.value), span)?;
             self.charge_cost(cost, span)?;
             let calls = response.value["tool_calls"]
                 .as_array()

@@ -174,12 +174,18 @@ impl<'ir> Interpreter<'ir> {
         model_name: &str,
         rendered: &str,
         usage: TokenUsage,
+        reply_bytes: u64,
         span: Span,
     ) -> Result<super::super::Decimal, InterpError> {
+        // Tokens a provider did not report are bounded by bytes, as the
+        // contract's cost bound counts them: every supported tokenizer makes
+        // at most one token per byte, so a budget is never charged less than
+        // the call cost. A characters-over-four estimate could be four times
+        // too low, and an unreported reply used to be charged nothing.
         let prompt_tokens = if usage.prompt_tokens > 0 {
             usage.prompt_tokens as u64
         } else {
-            super::super::effect_compose::estimate_tokens(rendered)
+            rendered.len() as u64
         };
         let completion_tokens = if usage.completion_tokens > 0 {
             usage.completion_tokens as u64
@@ -188,7 +194,7 @@ impl<'ir> Interpreter<'ir> {
         } else if usage.total_tokens > 0 {
             usage.total_tokens as u64
         } else {
-            0
+            reply_bytes
         };
         // The runtime's one exact formula, with the cache's tokens, so a
         // budget is charged what the usage ledger records for the same call
@@ -267,6 +273,7 @@ impl<'ir> Interpreter<'ir> {
         calibration_actual: Option<bool>,
         span: Span,
     ) -> Result<PromptCallResult, InterpError> {
+        let reply_bytes = reply_text_bytes(&response_value);
         let declared_result_ty = match &prompt.return_ty {
             Type::Stream(inner) => inner.as_ref(),
             other => other,
@@ -369,7 +376,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             super::super::effect_compose::estimate_tokens(&self.model_json(&value, &prompt.return_ty, span)?.to_string())
         };
-        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, span)?;
+        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, reply_bytes, span)?;
 
         Ok(PromptCallResult {
             value,
@@ -434,6 +441,7 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
+                    0,
                     span,
                 )?;
                 return Ok(PromptCallResult {
@@ -559,6 +567,7 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
+                    0,
                     span,
                 )?;
                 return Ok(PromptCallResult {
@@ -598,7 +607,7 @@ impl<'ir> Interpreter<'ir> {
         let (mut last_err, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
             Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, span)?;
+                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
                 (e, wasted)
             }
             Err(e) => return Err(e),
@@ -649,7 +658,7 @@ impl<'ir> Interpreter<'ir> {
                     return Ok(result);
                 }
                 Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, span)?;
+                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
                     wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
                     last_err = e;
@@ -755,5 +764,14 @@ mod tests {
         let mut plain = Vec::new();
         collect_grounded_texts(&Value::String("not retrieved".into()), &mut plain);
         assert!(plain.is_empty(), "nothing ungrounded is citable");
+    }
+}
+
+/// The bytes of a model's reply as it sent it: its text, or the JSON text
+/// of a structured reply. A bound on its tokens when none are reported.
+pub(super) fn reply_text_bytes(reply: &serde_json::Value) -> u64 {
+    match reply {
+        serde_json::Value::String(text) => text.len() as u64,
+        other => other.to_string().len() as u64,
     }
 }
