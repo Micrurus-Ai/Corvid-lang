@@ -395,3 +395,20 @@ fn a_step_inside_an_imported_agent_is_located_in_its_own_file() {
     assert_eq!(charge.location.line, 7);
     assert_eq!(charge.effects, vec!["charge"], "the module's own declaration names its effects");
 }
+
+/// A step after non-ASCII text on its line is located by characters, not
+/// bytes, through `corvid_ast::line_column`, the one reading every
+/// location uses. Before, the graph had its own copy, which could slice
+/// inside a character.
+#[test]
+fn a_step_after_non_ascii_text_on_its_line_is_located_by_characters() {
+    use corvid_driver::agent_graph::GraphDocument;
+    let source = "prompt describe(note: String) -> String:\n    \"Describe {note}\"\n\n\
+                  agent greet(note: String) -> String:\n    return \"naïve café: \" + describe(note)\n";
+    let doc = GraphDocument::new(&graph(source, Some("greet")), "greet.cor", source);
+    let step = doc.entries[0].steps.iter().find(|step| step.id.contains("describe")).expect("the prompt step");
+    let line = "    return \"naïve café: \" + describe(note)";
+    let column = line[..line.find("describe").unwrap()].chars().count() + 1;
+    assert_eq!((step.location.line, step.location.column), (5, column), "characters, not bytes: {:?}", step.location);
+    assert_ne!(column, line.find("describe").unwrap() + 1, "the line has multi-byte characters before the step");
+}
