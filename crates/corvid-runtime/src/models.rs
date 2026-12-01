@@ -33,6 +33,9 @@ pub struct RegisteredModel {
     /// What a prompt token written to the provider's cache costs, or
     /// `None` when not declared.
     pub cost_per_cache_write_token: Option<f64>,
+    /// What a prompt and a completion token cost through the provider's
+    /// batch API (batch requests BR-3), or `None` for the ordinary prices.
+    pub cost_per_batch_token: Option<(f64, f64)>,
 }
 
 /// A model's prices per million tokens, as exact amounts, from its
@@ -45,6 +48,10 @@ pub struct CallPrices {
     /// `None` prices a cache read at the input price.
     pub cache_read_per_million: Option<Decimal>,
     pub cache_write_per_million: Option<Decimal>,
+    /// The input and output prices through the provider's batch API (batch
+    /// requests BR-3); `None` prices a batch call at the ordinary prices,
+    /// which can only over-count.
+    pub batch_per_million: Option<(Decimal, Decimal)>,
 }
 
 #[cfg(test)]
@@ -120,7 +127,41 @@ impl CallPrices {
             output_per_million: exact(output)?,
             cache_read_per_million: optional(cache_read)?,
             cache_write_per_million: optional(cache_write)?,
+            batch_per_million: None,
         })
+    }
+
+    /// These prices with batch prices written per million tokens. `None`
+    /// when one is not a finite number.
+    pub fn with_batch_per_million(self, batch: Option<(f64, f64)>) -> Option<Self> {
+        self.with_batch_scaled(batch, &Decimal::from_int(1))
+    }
+
+    /// These prices with batch prices held per token, as a catalog entry
+    /// keeps them.
+    pub fn with_batch_per_token(self, batch: Option<(f64, f64)>) -> Option<Self> {
+        self.with_batch_scaled(batch, &Decimal::from_int(TOKENS_PER_PRICE_EXACT))
+    }
+
+    fn with_batch_scaled(mut self, batch: Option<(f64, f64)>, by: &Decimal) -> Option<Self> {
+        let exact = |amount: f64| Decimal::from_float(amount).ok()?.checked_mul(by).ok();
+        self.batch_per_million = match batch {
+            Some((input, output)) => Some((exact(input)?, exact(output)?)),
+            None => None,
+        };
+        Some(self)
+    }
+
+    /// The prices a call through the provider's batch API is charged:
+    /// the batch prices in place of the input and output prices when they
+    /// are declared, and the ordinary prices when not.
+    pub fn for_batch(&self) -> Self {
+        let mut prices = *self;
+        if let Some((input, output)) = self.batch_per_million {
+            prices.input_per_million = input;
+            prices.output_per_million = output;
+        }
+        prices
     }
 
     /// The rates as a model declaration writes them, in dollars per million
@@ -133,6 +174,10 @@ impl CallPrices {
         rates.insert(corvid_ast::MODEL_OUTPUT_PRICE_FIELD.into(), number(&self.output_per_million).into());
         rates.insert(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD.into(), self.cache_read_per_million.as_ref().map(number).into());
         rates.insert(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD.into(), self.cache_write_per_million.as_ref().map(number).into());
+        if let Some((input, output)) = &self.batch_per_million {
+            rates.insert(corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD.into(), number(input).into());
+            rates.insert(corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD.into(), number(output).into());
+        }
         serde_json::Value::Object(rates)
     }
 
@@ -196,6 +241,7 @@ impl RegisteredModel {
             priced: false,
             cost_per_cache_read_token: None,
             cost_per_cache_write_token: None,
+            cost_per_batch_token: None,
         }
     }
 
@@ -286,6 +332,13 @@ impl RegisteredModel {
         self
     }
 
+    /// What a prompt and a completion token cost through the provider's
+    /// batch API (batch requests BR-3).
+    pub fn cost_per_batch_token(mut self, input: f64, output: f64) -> Self {
+        self.cost_per_batch_token = Some((input, output));
+        self
+    }
+
     /// The cost of a call of this size, for ranking candidates: an
     /// estimate, so a price that does not read as an amount ranks at $0.
     pub fn estimated_cost(&self, prompt_tokens: u64, completion_tokens: u64) -> f64 {
@@ -300,7 +353,8 @@ impl RegisteredModel {
     /// The entry's prices, for [`CallPrices::cost`].
     /// `None` when a price is not a finite number.
     pub fn prices(&self) -> Option<CallPrices> {
-        CallPrices::per_token(self.cost_per_token_in, self.cost_per_token_out, self.cost_per_cache_read_token, self.cost_per_cache_write_token)
+        CallPrices::per_token(self.cost_per_token_in, self.cost_per_token_out, self.cost_per_cache_read_token, self.cost_per_cache_write_token)?
+            .with_batch_per_token(self.cost_per_batch_token)
     }
 }
 
@@ -594,6 +648,7 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
         )?;
         let price = parse_price(path, name, spec)?;
         let (cache_read, cache_write) = parse_cache_prices(path, name, spec, price.is_some())?;
+        let batch = parse_batch_prices(path, name, spec, price.is_some())?;
         catalog.register(RegisteredModel {
             name: name.clone(),
             provider,
@@ -614,6 +669,7 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             priced: price.is_some(),
             cost_per_cache_read_token: cache_read,
             cost_per_cache_write_token: cache_write,
+            cost_per_batch_token: batch,
         });
     }
     Ok(catalog)
@@ -700,6 +756,45 @@ fn parse_cache_prices(
         Ok(Some(amount / corvid_ast::TOKENS_PER_PRICE))
     };
     Ok((read(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD)?, read(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD)?))
+}
+
+/// A table's batch prices per token (batch requests BR-3), as a `model`
+/// declaration writes them: both or neither, and only with the ordinary
+/// prices.
+fn parse_batch_prices(
+    path: &Path,
+    model_name: &str,
+    spec: &toml::value::Table,
+    priced: bool,
+) -> Result<Option<(f64, f64)>, RuntimeError> {
+    let refuse = |message: String| RuntimeError::ModelCatalogParse { path: path.to_path_buf(), message };
+    let read = |field: &str| -> Result<Option<f64>, RuntimeError> {
+        let Some(value) = spec.get(field) else { return Ok(None) };
+        let amount = parse_cost_field(path, model_name, Some(value))?;
+        if !(amount.is_finite() && amount >= 0.0) {
+            return Err(refuse(format!("model `{model_name}`: `{field}` is a dollar amount of zero or more")));
+        }
+        Ok(Some(amount / corvid_ast::TOKENS_PER_PRICE))
+    };
+    let input = read(corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)?;
+    let output = read(corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)?;
+    match (input, output) {
+        (None, None) => Ok(None),
+        (Some(_), Some(_)) if !priced => Err(refuse(format!(
+            "model `{model_name}` gives batch prices without `{}` and `{}`: the model needs its ordinary prices too",
+            corvid_ast::MODEL_INPUT_PRICE_FIELD,
+            corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+        ))),
+        (Some(input), Some(output)) => Ok(Some((input, output))),
+        (given, _) => {
+            let (present, missing) = if given.is_some() {
+                (corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD, corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)
+            } else {
+                (corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD, corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)
+            };
+            Err(refuse(format!("model `{model_name}` gives `{present}` without `{missing}`: a batch call is priced by both its prompt and its completion tokens")))
+        }
+    }
 }
 
 /// A table's price per token, from its price per million tokens, as a

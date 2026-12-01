@@ -274,7 +274,11 @@ N extra attempts, each fully traced (replay reproduces the
 sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
 (AI breadth B6b) lets the provider keep the prompt's fixed text, its `system:`
 messages or the template before its first placeholder, in its prompt cache; a
-prompt with no such text, or one routed to a local model, is `E0248`. Precedence at dispatch is
+prompt with no such text, or one routed to a local model, is `E0248`. `with batch`
+(batch requests BR-3) sends the prompt to the provider's batch API from a durable
+job, which waits for the answer; a prompt that streams, calls functions, makes
+several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
+routed to a local model is `E0260`. Precedence at dispatch is
 prompt override > model declaration field > provider default; the
 resolved values are recorded in the trace's `llm_call` event.
 

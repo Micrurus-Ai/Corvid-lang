@@ -202,7 +202,7 @@ impl<'ir> Interpreter<'ir> {
         };
         let cost = self
             .runtime
-            .model_call_cost(model_name, priced)
+            .model_call_cost_for(model_name, priced, prompt.batch)
             .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
         if cost > super::super::Decimal::ZERO {
             Ok(cost)
@@ -511,6 +511,11 @@ impl<'ir> Interpreter<'ir> {
         let start = std::time::Instant::now();
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
             self.call_with_functions(prompt, arg_values, &req, &actual_model, span).await?
+        } else if prompt.batch {
+            // `with batch` (batch requests BR-3): the provider's batch API,
+            // from a durable job, which waits for the answer.
+            self.runtime.call_llm_batch(req).await
+                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
         } else {
             self.runtime.call_llm_cacheable(req, prompt.cacheable).await
                 .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
@@ -615,11 +620,13 @@ impl<'ir> Interpreter<'ir> {
                 sampling: self.resolve_sampling(prompt, &actual_model),
                 messages: Vec::new(),
             };
-            let retry_resp = self
-                .runtime
-                .call_llm_cacheable(retry_req, false)
-                .await
-                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+            // A batch prompt's retry is a batch too, at the batch price.
+            let retry_resp = if prompt.batch {
+                self.runtime.call_llm_batch(retry_req).await
+            } else {
+                self.runtime.call_llm_cacheable(retry_req, false).await
+            }
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
             match match self.decode_prompt_response(
                 prompt,
                 callee_name,

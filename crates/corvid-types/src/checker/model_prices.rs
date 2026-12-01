@@ -3,7 +3,9 @@
 //! per-token names are refused with the per-million amount to write, so no
 //! price is silently dropped. Its cache prices (AI breadth B6c),
 //! `cache_read_cost_per_million` and `cache_write_cost_per_million`, price
-//! part of a call's prompt, so they need the other two.
+//! part of a call's prompt, so they need the other two. Its batch prices
+//! (batch requests BR-3), `batch_input_cost_per_million` and
+//! `batch_output_cost_per_million`, come as a pair and need the other two.
 
 use corvid_ast::{DimensionValue, ModelDecl, ModelField};
 
@@ -21,6 +23,7 @@ impl<'a> Checker<'a> {
             )
         };
         let mut prices = [None, None];
+        let mut batch_prices = [None, None];
         let mut cache_prices = Vec::new();
         for field in &m.fields {
             let name = field.name.name.as_str();
@@ -34,15 +37,13 @@ impl<'a> Checker<'a> {
                 self.errors.push(invalid(field, hint));
                 continue;
             }
-            let slot = match name {
-                corvid_ast::MODEL_INPUT_PRICE_FIELD => Some(0),
-                corvid_ast::MODEL_OUTPUT_PRICE_FIELD => Some(1),
-                corvid_ast::MODEL_CACHE_READ_PRICE_FIELD | corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD => None,
+            match name {
+                corvid_ast::MODEL_INPUT_PRICE_FIELD => prices[0] = Some(field),
+                corvid_ast::MODEL_OUTPUT_PRICE_FIELD => prices[1] = Some(field),
+                corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD => batch_prices[0] = Some(field),
+                corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD => batch_prices[1] = Some(field),
+                corvid_ast::MODEL_CACHE_READ_PRICE_FIELD | corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD => cache_prices.push(field),
                 _ => continue,
-            };
-            match slot {
-                Some(slot) => prices[slot] = Some(field),
-                None => cache_prices.push(field),
             }
             if !matches!(field.value, DimensionValue::Cost(amount) if amount >= corvid_decimal::Decimal::ZERO) {
                 self.errors.push(invalid(
@@ -65,8 +66,22 @@ impl<'a> Checker<'a> {
                 ),
             ));
         }
+        let batch_missing = match batch_prices {
+            [Some(present), None] => Some((present, corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)),
+            [None, Some(present)] => Some((present, corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)),
+            _ => None,
+        };
+        if let Some((present, missing)) = batch_missing {
+            self.errors.push(invalid(
+                present,
+                format!(
+                    "a model with `{}` also needs `{missing}`: a batch call is priced by both its prompt and its completion tokens",
+                    present.name.name
+                ),
+            ));
+        }
         if matches!(prices, [None, None]) {
-            for field in cache_prices {
+            for field in cache_prices.into_iter().chain(batch_prices.into_iter().flatten()) {
                 self.errors.push(invalid(
                     field,
                     format!(

@@ -28,6 +28,14 @@ pub const MODEL_CACHE_READ_PRICE_FIELD: &str = "cache_read_cost_per_million";
 /// for an ordinary prompt token.
 pub const MODEL_CACHE_WRITE_PRICE_FIELD: &str = "cache_write_cost_per_million";
 
+/// The price of a million prompt tokens sent through the provider's batch
+/// API (`with batch`, batch requests BR-3). Declared with the batch output
+/// price or not at all; unset, a batch call is charged the ordinary price,
+/// which can only over-count.
+pub const MODEL_BATCH_INPUT_PRICE_FIELD: &str = "batch_input_cost_per_million";
+/// The price of a million completion tokens answered through the batch API.
+pub const MODEL_BATCH_OUTPUT_PRICE_FIELD: &str = "batch_output_cost_per_million";
+
 /// Tokens a price is quoted for.
 pub const TOKENS_PER_PRICE: f64 = 1_000_000.0;
 

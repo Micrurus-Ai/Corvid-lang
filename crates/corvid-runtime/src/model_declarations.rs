@@ -51,6 +51,10 @@ pub struct DeclaredPrice {
     /// A million prompt tokens written to the provider's cache.
     #[serde(default)]
     pub cache_write_per_million: Option<f64>,
+    /// A million prompt and completion tokens through the provider's batch
+    /// API (batch requests BR-3).
+    #[serde(default)]
+    pub batch_per_million: Option<(f64, f64)>,
 }
 
 impl DeclaredPrice {
@@ -65,7 +69,8 @@ impl DeclaredPrice {
     /// The declared prices, for [`crate::CallPrices::cost`]: exactly the
     /// amounts written. `None` when one is not a finite number.
     pub fn prices(&self) -> Option<crate::CallPrices> {
-        crate::CallPrices::per_million(self.input_per_million, self.output_per_million, self.cache_read_per_million, self.cache_write_per_million)
+        crate::CallPrices::per_million(self.input_per_million, self.output_per_million, self.cache_read_per_million, self.cache_write_per_million)?
+            .with_batch_per_million(self.batch_per_million)
     }
 }
 
@@ -87,6 +92,7 @@ impl ModelDeclaration {
                 output_per_million: price.output_per_million,
                 cache_read_per_million: price.cache_read_per_million,
                 cache_write_per_million: price.cache_write_per_million,
+                batch_per_million: price.batch_per_million,
             }),
         }
     }
@@ -137,6 +143,7 @@ mod tests {
                 output_per_million: 0.6,
                 cache_read_per_million: Some(0.075),
                 cache_write_per_million: None,
+                batch_per_million: None,
             }),
         }];
         let text = serde_json::to_string(&declarations).unwrap();
@@ -145,7 +152,7 @@ mod tests {
 
     #[test]
     fn a_price_per_million_is_a_price_per_token() {
-        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0, cache_read_per_million: None, cache_write_per_million: None };
+        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0, cache_read_per_million: None, cache_write_per_million: None, batch_per_million: None };
         assert!((price.per_token_in() - 0.000003).abs() < 1e-15);
         assert!((price.per_token_out() - 0.000015).abs() < 1e-15);
     }

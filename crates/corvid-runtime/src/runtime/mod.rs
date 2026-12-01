@@ -59,6 +59,7 @@ mod protocol_dispatch;
 mod uuid;
 mod jobs;
 mod job_journal;
+mod batch_calls;
 mod llm_dispatch;
 mod embedding_calls;
 mod model_calls;
@@ -708,6 +709,7 @@ mod tests {
                 output_per_million: output,
                 cache_read_per_million: None,
                 cache_write_per_million: None,
+                batch_per_million: None,
             }),
         }
     }

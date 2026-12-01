@@ -56,6 +56,10 @@ impl<'a> Checker<'a> {
             }
         }
 
+        if let Some(span) = p.stream.batch {
+            self.check_batch(p, &return_ty, span);
+        }
+
         if let Some(span) = p.stream.provider_cache {
             self.check_provider_cache(p, span);
             self.check_cache_write_prices(p, span);
@@ -578,6 +582,29 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `with batch` sends one whole request to a provider's batch API and
+    /// takes its answer hours later, so the prompt must be one call that
+    /// answers whole. A prompt that calls functions would need a batch per
+    /// turn, and is refused until that is built (batch requests BR-3).
+    fn check_batch(&mut self, p: &PromptDecl, return_ty: &Type, span: corvid_ast::Span) {
+        let reason = if matches!(return_ty, Type::Stream(_)) {
+            Some("it streams its answer, and a batch answers whole, hours later".to_string())
+        } else if p.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. })) {
+            Some("it calls functions, and each function turn would be another batch; a batch prompt that calls functions is not supported yet".to_string())
+        } else if p.progressive.is_some() {
+            Some("`progressive` asks one model after another, each waiting on the last".to_string())
+        } else if p.ensemble.is_some() {
+            Some("`ensemble` asks several models for one answer".to_string())
+        } else if p.adversarial.is_some() {
+            Some("`adversarial` asks three models in turn".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.errors.push(TypeError::new(TypeErrorKind::BatchPromptUnusable { prompt: p.name.name.clone(), reason }, span));
+        }
+    }
+
     /// `with provider_cache` needs fixed text for the provider to cache:
     /// the prompt's system messages, or its template's text before the
     /// first placeholder, as the runtime's cache point reads them.
@@ -601,6 +628,15 @@ impl<'a> Checker<'a> {
     /// fit the model's context, are checked by the driver after lowering,
     /// where the schema is built (`LocalPrompt`).
     fn check_local_language_prompt(&mut self, prompt: &PromptDecl, model: &Ident) {
+        if let Some(span) = prompt.stream.batch {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::BatchPromptUnusable {
+                    prompt: prompt.name.name.clone(),
+                    reason: format!("it is routed to the local model `{}`, which runs in this process and has no batch API", model.name),
+                },
+                span,
+            ));
+        }
         if let Some(span) = prompt.stream.provider_cache {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ProviderCacheUnusable {

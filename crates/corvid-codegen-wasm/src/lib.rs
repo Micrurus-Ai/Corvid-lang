@@ -698,6 +698,14 @@ fn add_prompt_import(plan: &mut HostImportPlan, prompt: &IrPrompt) -> Result<(),
     if plan.prompt_indices.contains_key(&prompt.id) {
         return Ok(());
     }
+    // `with batch` runs in the interpreter's durable jobs for now (batch
+    // requests BR-3); refused here, never sent as an ordinary call.
+    if prompt.batch {
+        return Err(WasmCodegenError::unsupported(format!(
+            "prompt `{}` is sent `with batch`, which runs on the interpreter tier for now",
+            prompt.name
+        )));
+    }
     let import = WasmHostImport {
         kind: HostImportKind::Prompt,
         source_name: prompt.name.clone(),

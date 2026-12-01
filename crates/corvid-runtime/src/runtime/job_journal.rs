@@ -41,7 +41,7 @@ impl DurableJobContext {
         format!("call/{kind}/{fingerprint}/{occurrence}")
     }
 
-    fn recorded(&self, label: &str) -> Result<Option<Value>, RuntimeError> {
+    pub(super) fn recorded(&self, label: &str) -> Result<Option<Value>, RuntimeError> {
         let mut journal = self.journal.lock().unwrap();
         if journal.is_none() {
             let state = self.queue.resume_state(&self.job_id)?;
@@ -57,7 +57,7 @@ impl DurableJobContext {
         Ok(journal.as_ref().and_then(|recorded| recorded.get(label).cloned()))
     }
 
-    fn record(&self, label: &str, result: &Value) -> Result<(), RuntimeError> {
+    pub(super) fn record(&self, label: &str, result: &Value) -> Result<(), RuntimeError> {
         self.queue.record_checkpoint(&self.job_id, JobCheckpointKind::CallResult, label, json!({ "result": result }), None)?;
         if let Some(recorded) = self.journal.lock().unwrap().as_mut() {
             recorded.insert(label.to_string(), result.clone());
