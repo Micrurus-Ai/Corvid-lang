@@ -118,6 +118,11 @@ reason.
   library can retire a whole family at once.
 - Calls through an import are warned the same way, so a package can tell
   every program that uses it what changed.
+- A retired action's reason reaches every tier from that one line: the
+  application contract carries it as the action's `retired` string, the
+  generated TypeScript client marks the action's method `@deprecated`, so
+  an editor strikes through each call, and an assistant offered the action
+  reads the reason in its description.
 
 ## Parallel arms
 

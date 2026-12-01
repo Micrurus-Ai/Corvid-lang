@@ -98,3 +98,26 @@ fn a_retirement_says_why() {
     // `retired` stays an ordinary name.
     assert!(compile_to_ir("agent main(retired: Int) -> Int:\n    return retired\n").is_ok());
 }
+
+/// RD-2: a retired action's reason reaches the contract and the TypeScript
+/// client's `@deprecated` from its one declaration. (The description an
+/// assistant is offered appends the same contract field.)
+#[test]
+fn a_retired_actions_reason_reaches_the_contract_and_the_client() {
+    let source = "@retired(\"call `move_card`, which also checks the column's limit */ really\")\n\
+                  action move(card: Int) -> Int requires anyone:\n    return card\n\n\
+                  action move_card(card: Int) -> Int requires anyone:\n    return card\n";
+    let contract = corvid_driver::compile_to_application_contract_with_config(source, "main.cor", "test", None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let reason = |name: &str| contract.actions.iter().find(|a| a.callable.name == name).and_then(|a| a.retired.clone());
+    assert_eq!(reason("move").as_deref(), Some("call `move_card`, which also checks the column's limit */ really"));
+    assert_eq!(reason("move_card"), None, "only the retired action says so");
+    let json = serde_json::to_value(&contract).unwrap();
+    let actions = json["actions"].as_array().unwrap();
+    assert!(actions.iter().any(|a| a["retired"].is_string()));
+    assert!(actions.iter().filter(|a| a["name"] == "move_card").all(|a| a.get("retired").is_none()), "absent, not null");
+
+    let client = corvid_abi::ts_client::emit_ts_client(&contract).unwrap().into_iter().map(|f| f.contents).collect::<String>();
+    assert!(client.contains("@deprecated call `move_card`, which also checks the column's limit *\\/ really"), "{client}");
+    let undeprecated = client.split("move_card(").next().unwrap().matches("@deprecated").count();
+    assert_eq!(undeprecated, 1, "one action is deprecated");
+}
