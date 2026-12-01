@@ -26,7 +26,7 @@ use corvid_driver::{run_ir_with_runtime, Value};
 use corvid_ir::IrType;
 use corvid_resolve::DefId;
 
-pub(super) use crate::action_calls::{catalog, decode_json_input, ActionEndpoint};
+pub(super) use crate::action_calls::{catalog_marking_durable, decode_json_input, ActionEndpoint};
 use crate::action_calls::{decode_text_input, TextInputRefusal};
 use crate::request_text::urlencoded_values;
 
@@ -116,6 +116,9 @@ pub(super) async fn answer_action(
             Err(refused) => return refused,
         };
         let surface = serde_json::json!({ "surface": "assistant", "mode": "allow", "delegation": grant.id, "label": grant.label });
+        if endpoint.durable && !super::action_runs::prefers_async(headers) {
+            return super::action_runs::respond_async_required(endpoint);
+        }
         if super::action_runs::prefers_async(headers) {
             return super::action_runs::start(state, endpoint, Some(&enforced), inputs, surface);
         }
@@ -137,6 +140,11 @@ pub(super) async fn answer_action(
         Ok(inputs) => inputs,
         Err(refused) => return refused,
     };
+    // A durable action can wait hours, so it is called only for a run
+    // receipt (durable action runs DR-1).
+    if endpoint.durable && !super::action_runs::prefers_async(headers) {
+        return super::action_runs::respond_async_required(endpoint);
+    }
     // A caller who asked for a run receipt gets it once the run is
     // admitted; the action then runs as it would have (FP-2).
     if super::action_runs::prefers_async(headers) {

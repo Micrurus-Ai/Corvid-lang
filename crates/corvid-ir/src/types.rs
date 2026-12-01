@@ -215,6 +215,8 @@ pub struct IrServer {
     pub id: DefId,
     pub name: String,
     pub routes: Vec<IrRoute>,
+    /// `runs kept:` in milliseconds (durable action runs DR-1).
+    pub runs_kept_ms: Option<u64>,
     pub span: Span,
 }
 

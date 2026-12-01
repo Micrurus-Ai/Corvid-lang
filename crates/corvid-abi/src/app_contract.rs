@@ -543,12 +543,17 @@ pub struct ContractActionProgress {
     pub prefer: String,
     pub status: String,
     pub stream: String,
+    /// The action can reach a `with batch` prompt, so it runs as a durable
+    /// job (durable action runs DR-1): a caller must ask for a run receipt
+    /// on its first POST, and a plain POST is `409 respond_async_required`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub durable: bool,
 }
 
 impl ContractActionProgress {
     /// The one way `corvid serve` offers it.
     pub fn served() -> Self {
-        Self { prefer: "respond-async".into(), status: "/runs/{run}".into(), stream: "/runs/{run}/progress".into() }
+        Self { prefer: "respond-async".into(), status: "/runs/{run}".into(), stream: "/runs/{run}/progress".into(), durable: false }
     }
 }
 
@@ -872,7 +877,12 @@ pub fn emit_application_contract(
         costs.fill(agent);
     }
     for action in &mut actions {
-        costs.fill(&mut action.callable);
+        // A durable action is marked even when it runs without a sign-in,
+        // which `corvid serve` then refuses to start with, by name: a
+        // durable run is bound to the person who starts it.
+        if costs.fill(&mut action.callable) {
+            action.progress.get_or_insert_with(ContractActionProgress::served).durable = true;
+        }
     }
     for prompt in &mut prompts {
         costs.fill(prompt);
@@ -909,8 +919,9 @@ struct CallableCosts<'a> {
 
 impl CallableCosts<'_> {
     /// The callable's bound, from the cost analysis an agent's `@budget` is
-    /// checked with, and its `@budget`.
-    fn fill(&self, callable: &mut ContractCallable) {
+    /// checked with, and its `@budget`. Whether it can reach a `with batch`
+    /// prompt, read from the same analysis.
+    fn fill(&self, callable: &mut ContractCallable) -> bool {
         let name = callable.name.as_str();
         let decl = self.file.decls.iter().find_map(|decl| match decl {
             Decl::Agent(agent) if agent.name.name == name => Some(Ok(agent)),
@@ -927,6 +938,7 @@ impl CallableCosts<'_> {
                     &self.checked.types,
                     self.imports,
                 );
+                let reaches_batch = estimate.as_ref().is_some_and(|estimate| estimate.tree.reaches_batch());
                 callable.capabilities.cost = estimate.map(|estimate| self.pricing.bound(&estimate));
                 callable.capabilities.budget_usd = agent
                     .constraints
@@ -935,12 +947,14 @@ impl CallableCosts<'_> {
                     .filter_map(corvid_types::effects::numeric_constraint_value)
                     .min()
                     .map(|budget| budget.to_string());
+                reaches_batch
             }
             Some(Err(prompt)) => {
                 let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry);
                 callable.capabilities.cost = Some(self.pricing.bound(&estimate));
+                prompt.stream.batch.is_some()
             }
-            None => {}
+            None => false,
         }
     }
 }

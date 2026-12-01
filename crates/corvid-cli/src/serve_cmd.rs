@@ -458,6 +458,21 @@ pub(crate) fn cmd_serve(
             render_all_pretty(&diags, file, &source)
         )
     })?;
+    // Durable action runs DR-1: an action that can reach a `with batch`
+    // prompt runs as a durable job, so the server needs somewhere durable
+    // to keep it and a declared retention for its result, and the action
+    // needs a signed-in person to run as. Any of them missing refuses to
+    // start, by name, never a fallback to memory that loses a paid batch.
+    let durable_actions: Vec<String> = contract
+        .actions
+        .iter()
+        .filter(|action| action.progress.as_ref().is_some_and(|progress| progress.durable))
+        .map(|action| action.callable.name.clone())
+        .collect();
+    if let Err(problem) = durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
+        eprintln!("error: {} {problem}", file.display());
+        return Ok(1);
+    }
     let contract_json =
         serde_json::to_string(&contract).context("serialize live Corvid Application Contract")?;
     let openapi_json = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))
@@ -553,7 +568,7 @@ pub(crate) fn cmd_serve(
     let state = Arc::new(ServeState {
         held_uploads,
         request_traces,
-        action_catalog: actions::catalog(&ir)?,
+        action_catalog: actions::catalog_marking_durable(&ir, &|name| durable_actions.iter().any(|durable| durable == name))?,
         live_routes: live::Routes::new(&ir)?,
         live_queries: Arc::default(),
         live_shutdown: tokio::sync::watch::channel(false).0,
@@ -916,6 +931,42 @@ async fn shutdown_signal() -> std::io::Result<()> {
     }
     #[cfg(not(any(unix, windows)))]
     tokio::signal::ctrl_c().await
+}
+
+/// What a program with durable actions must declare to be served, and the
+/// retention its servers declare (durable action runs DR-1). `Ok(None)`
+/// when it has no durable action.
+fn durable_run_settings(
+    durable_actions: &[String],
+    contract: &corvid_abi::app_contract::ApplicationContract,
+    ir: &corvid_ir::IrFile,
+    has_data_dir: bool,
+) -> Result<Option<u64>, String> {
+    let Some(first) = durable_actions.first() else { return Ok(None) };
+    if let Some(open) = contract
+        .actions
+        .iter()
+        .find(|action| durable_actions.contains(&action.callable.name) && action.policy.is_none())
+    {
+        return Err(format!(
+            "has the action `{}`, which can reach a `with batch` prompt and so runs as a durable job, but it requires no sign-in: a durable run runs as the person who starts it. Give it a `requires`",
+            open.callable.name
+        ));
+    }
+    if !has_data_dir {
+        return Err(format!(
+            "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: set `CORVID_SERVE_DATA_DIR` to where its runs are kept, so a restart loses no run and no batch already paid for"
+        ));
+    }
+    let declared: Vec<u64> = ir.servers.iter().filter_map(|server| server.runs_kept_ms).collect();
+    match declared.as_slice() {
+        [] => Err(format!(
+            "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: declare how long a finished run's result stays readable, as `runs kept: 168 hours` in a `server` block. Its result can hold a person's data, so it is never kept by default"
+        )),
+        [kept] => Ok(Some(*kept)),
+        [kept, rest @ ..] if rest.iter().all(|other| other == kept) => Ok(Some(*kept)),
+        _ => Err("declares `runs kept:` differently in more than one server; durable runs are kept once for the whole program, so declare it once".to_string()),
+    }
 }
 
 /// Resolve the durable serve data directory from `CORVID_SERVE_DATA_DIR`

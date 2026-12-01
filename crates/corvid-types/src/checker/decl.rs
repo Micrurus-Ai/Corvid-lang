@@ -169,6 +169,14 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn check_server(&mut self, server: &ServerDecl) {
+        if let Some(retention) = &server.runs_kept {
+            if let Err(message) = crate::run_retention::kept_millis(retention) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RunRetentionInvalid { server: server.name.name.clone(), message },
+                    retention.span,
+                ));
+            }
+        }
         let mut seen = HashSet::new();
         let mut live_names = HashSet::new();
         for route in &server.routes {

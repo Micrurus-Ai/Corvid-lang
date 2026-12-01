@@ -92,10 +92,30 @@ impl<'a> Parser<'a> {
         self.bump(); // Indent
 
         let mut routes = Vec::new();
+        let mut runs_kept: Option<corvid_ast::RunRetention> = None;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
                 break;
+            }
+            // `runs kept: 168 hours` (durable action runs DR-1). `runs` and
+            // `kept` are contextual: ordinary names everywhere else.
+            if self.peek_ident_is("runs") && matches!(self.peek_ahead(1), TokKind::Ident(word) if word == "kept") {
+                match self.parse_runs_kept() {
+                    Ok(retention) if runs_kept.is_some() => self.errors.push(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `runs kept:`".into(),
+                            expected: "at most one `runs kept:` in a server".into(),
+                        },
+                        span: retention.span,
+                    }),
+                    Ok(retention) => runs_kept = Some(retention),
+                    Err(error) => {
+                        self.errors.push(error);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
             }
             let mut upload = None;
             let mut approval = None;
@@ -177,8 +197,42 @@ impl<'a> Parser<'a> {
         Ok(ServerDecl {
             name: Ident::new(name, name_span),
             routes,
+            runs_kept,
             span: start.merge(end),
         })
+    }
+
+    /// `runs kept: 168 hours`: a duration literal, as `delegation: up_to`
+    /// takes one. The checker reads its length by the language's one rule.
+    fn parse_runs_kept(&mut self) -> Result<corvid_ast::RunRetention, ParseError> {
+        let start = self.peek_span();
+        self.bump(); // runs
+        self.bump(); // kept
+        self.expect(TokKind::Colon, "`:` after `runs kept`")?;
+        let expected = |got: &TokKind, span| ParseError {
+            kind: ParseErrorKind::UnexpectedToken {
+                got: describe_token(got),
+                expected: "a duration, as in `runs kept: 168 hours`".into(),
+            },
+            span,
+        };
+        let count = match self.peek().clone() {
+            TokKind::Int(n) => {
+                self.bump();
+                n.to_string()
+            }
+            other => return Err(expected(&other, self.peek_span())),
+        };
+        let unit = match self.peek().clone() {
+            TokKind::Ident(word) if corvid_ast::duration_unit(&word).is_some() => {
+                self.bump();
+                word
+            }
+            other => return Err(expected(&other, self.peek_span())),
+        };
+        let span = start.merge(self.prev_span());
+        self.expect_newline()?;
+        Ok(corvid_ast::RunRetention { count, unit, span })
     }
 
     /// `live "/boards/{board}/cards" -> Card requires permission("board.view"):`

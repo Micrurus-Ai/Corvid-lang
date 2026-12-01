@@ -90,6 +90,16 @@ pub struct CostTreeNode {
     pub model_calls: Option<cost::PromptCalls>,
 }
 
+impl CostTreeNode {
+    /// Whether a run of this step can send a `with batch` prompt (batch
+    /// requests BR-3): such a step can wait hours, so an action that
+    /// reaches one runs as a durable job (durable action runs DR-1).
+    pub fn reaches_batch(&self) -> bool {
+        self.model_calls.as_ref().is_some_and(|calls| calls.calls.iter().any(|call| call.batch))
+            || self.children.iter().any(CostTreeNode::reaches_batch)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CostNodeKind {
     Agent,

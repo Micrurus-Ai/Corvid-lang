@@ -432,6 +432,21 @@ pub struct ScheduleDecl {
 pub struct ServerDecl {
     pub name: Ident,
     pub routes: Vec<HttpRouteDecl>,
+    /// `runs kept: 168 hours` (durable action runs DR-1): how long a finished
+    /// durable run's result stays readable. Declared, never assumed, because
+    /// the result can hold a person's data.
+    #[serde(default)]
+    pub runs_kept: Option<RunRetention>,
+    pub span: Span,
+}
+
+/// How long a finished durable run stays readable: `runs kept: 168 hours`,
+/// a duration literal as written, read by `corvid_types::run_retention`, the
+/// one rule the checker and the lowering share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRetention {
+    pub count: String,
+    pub unit: String,
     pub span: Span,
 }
 

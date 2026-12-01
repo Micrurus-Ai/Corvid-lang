@@ -88,6 +88,16 @@ pub(super) fn prefers_async(headers: &HeaderMap) -> bool {
     })
 }
 
+/// The refusal of a plain POST to a durable action (durable action runs
+/// DR-1): it can wait hours, so it is called only for a run receipt.
+pub(super) fn respond_async_required(endpoint: &ActionEndpoint) -> Response {
+    refusal(
+        StatusCode::CONFLICT,
+        "respond_async_required",
+        format!("`{}` runs as a durable job and can wait hours for a provider's batch: call it with `Prefer: respond-async` for a run receipt, then read the run", endpoint.name),
+    )
+}
+
 /// Admit a run of `endpoint` for `enforced`, already authorized and with its
 /// inputs decoded, and answer `202` with its receipt. A run is bound to the
 /// person who starts it, so an action that runs without a sign-in has no one
