@@ -6,6 +6,7 @@ license.workspace = true
 description = "Lexer and parser for the Corvid language."
 
 [dependencies]
+corvid-decimal = { workspace = true }
 corvid-ast = { workspace = true }
 chumsky = { workspace = true }
 ariadne = { workspace = true }

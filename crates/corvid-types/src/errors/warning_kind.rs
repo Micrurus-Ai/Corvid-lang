@@ -45,6 +45,10 @@ pub enum TypeWarningKind {
     /// a program, but said, because a value a built-in returns (such as
     /// `from_json`'s `JsonError`) is still the built-in type.
     BuiltinTypeHidden { name: String },
+    /// A call to a declaration marked `@retired("…")` (retired declarations
+    /// RD-1). It still works; the warning names the reason, so the program
+    /// learns where to change and to what.
+    RetiredCall { name: String, reason: String },
 }
 
 impl TypeWarningKind {
@@ -61,6 +65,7 @@ impl TypeWarningKind {
             Self::InferenceNeedsAnnotation { .. } => "W0202",
             Self::IdentityInsecureSession { .. } => "W0701",
             Self::BuiltinTypeHidden { .. } => "W0301",
+            Self::RetiredCall { .. } => "W0210",
         }
     }
 }
@@ -110,6 +115,7 @@ impl TypeWarningKind {
             Self::BuiltinTypeHidden { name } => {
                 format!("`{name}` in this file is the type the program declares, which hides the built-in `{name}`")
             }
+            Self::RetiredCall { name, reason } => format!("`{name}` is retired: {reason}"),
         }
     }
 
@@ -138,6 +144,9 @@ impl TypeWarningKind {
             ),
             Self::BuiltinTypeHidden { name } => Some(format!(
                 "a value a built-in gives you is still the built-in `{name}`, so it will not match a `{name}` annotation here; rename your type to use both"
+            )),
+            Self::RetiredCall { name, .. } => Some(format!(
+                "`{name}` still works; change the call as the reason says before it is removed"
             )),
         }
     }

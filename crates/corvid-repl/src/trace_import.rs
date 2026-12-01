@@ -129,6 +129,7 @@ pub fn build_import(mocks: &TraceMocks) -> TraceImportResult {
 
         decls.push(Decl::Tool(ToolDecl {
             breaker: None,
+            retired: None,
             name: Ident::new(name.clone(), sp),
             params,
             return_ty,
@@ -178,6 +179,7 @@ pub fn build_import(mocks: &TraceMocks) -> TraceImportResult {
 
         decls.push(Decl::Prompt(PromptDecl {
             name: Ident::new(name.clone(), sp),
+            retired: None,
             params,
             return_ty,
             return_ownership: None,

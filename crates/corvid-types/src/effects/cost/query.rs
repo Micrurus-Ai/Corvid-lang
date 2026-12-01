@@ -1,9 +1,11 @@
 use super::*;
 
-pub fn numeric_constraint_value(constraint: &EffectConstraint) -> Option<f64> {
+/// A `@budget` limit, exactly: a dollar limit as written, a numeric one
+/// read exactly (exact money EM-3).
+pub fn numeric_constraint_value(constraint: &EffectConstraint) -> Option<Decimal> {
     match constraint.value.as_ref()? {
         DimensionValue::Cost(value) => Some(*value),
-        DimensionValue::Number(value) => Some(*value),
+        DimensionValue::Number(value) => Some(amount::from_number(*value)),
         _ => None,
     }
 }
@@ -13,20 +15,13 @@ pub fn cost_path_for_dimension(tree: &CostTreeNode, dimension: &str) -> Vec<Stri
         CostNodeKind::Agent | CostNodeKind::Sequence | CostNodeKind::Condition => tree
             .children
             .iter()
-            .filter(|child| child.costs.get(dimension).copied().unwrap_or(0.0) > 0.0)
+            .filter(|child| child.costs.get(dimension).copied().unwrap_or(Decimal::ZERO) > Decimal::ZERO)
             .flat_map(|child| cost_path_for_dimension(child, dimension))
             .collect(),
         CostNodeKind::Branch => tree
             .children
             .iter()
-            .max_by(|left, right| {
-                left.costs
-                    .get(dimension)
-                    .copied()
-                    .unwrap_or(0.0)
-                    .partial_cmp(&right.costs.get(dimension).copied().unwrap_or(0.0))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .max_by_key(|child| child.costs.get(dimension).copied().unwrap_or(Decimal::ZERO))
             .map(|child| cost_path_for_dimension(child, dimension))
             .unwrap_or_default(),
         CostNodeKind::Loop { iterations } => {
@@ -47,7 +42,7 @@ pub fn cost_path_for_dimension(tree: &CostTreeNode, dimension: &str) -> Vec<Stri
         CostNodeKind::Tool | CostNodeKind::Prompt => vec![format!(
             "{} ({})",
             tree.name,
-            format_numeric_dimension(dimension, tree.costs.get(dimension).copied().unwrap_or(0.0))
+            format_numeric_dimension(dimension, tree.costs.get(dimension).copied().unwrap_or(Decimal::ZERO))
         )],
     }
 }

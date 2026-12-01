@@ -469,5 +469,6 @@ fn union<'a>(steps: impl IntoIterator<Item = &'a GraphStep>) -> Vec<String> {
 }
 
 fn worst_case(node: &CostTreeNode) -> BTreeMap<String, f64> {
-    node.costs.iter().map(|(dim, value)| (dim.clone(), *value)).collect()
+    // The graph document carries numbers, read from the exact amounts.
+    node.costs.iter().map(|(dim, value)| (dim.clone(), value.to_float())).collect()
 }

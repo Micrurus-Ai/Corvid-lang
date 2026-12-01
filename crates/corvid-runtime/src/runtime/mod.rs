@@ -40,6 +40,7 @@ use std::sync::Arc;
 pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use image_generation::{ImageModel, OpenAiPainter, Painter};
+pub use job_journal::already_journaled;
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
@@ -57,6 +58,7 @@ mod path;
 mod protocol_dispatch;
 mod uuid;
 mod jobs;
+mod job_journal;
 mod llm_dispatch;
 mod embedding_calls;
 mod model_calls;
@@ -219,6 +221,9 @@ pub struct DurableJobContext {
     pub queue: std::sync::Arc<crate::queue::DurableQueueRuntime>,
     pub job_id: String,
     conversation_counts: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// The job's journaled call results, read once per attempt (batch
+    /// requests BR-1): label to recorded result.
+    journal: std::sync::Arc<std::sync::Mutex<Option<std::collections::HashMap<String, serde_json::Value>>>>,
 }
 
 impl DurableJobContext {
@@ -335,6 +340,7 @@ impl Runtime {
             queue,
             job_id: job_id.into(),
             conversation_counts: Default::default(),
+            journal: Default::default(),
         });
         clone
     }
@@ -775,7 +781,7 @@ mod tests {
         runtime.register_model_declaration(&priced_declaration("described", 3.0, 15.0));
 
         let cost = |model: &str| {
-            runtime.model_call_cost(model, crate::llm::TokenUsage { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, ..Default::default() })
+            runtime.model_call_cost(model, crate::llm::TokenUsage { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, ..Default::default() }).unwrap().to_float()
         };
         assert!((cost("fast") - 0.75).abs() < 1e-9, "{}", cost("fast"));
         assert!((cost("configured") - 3.0).abs() < 1e-9, "{}", cost("configured"));

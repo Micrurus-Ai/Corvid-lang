@@ -174,7 +174,8 @@ impl<'ir> Interpreter<'ir> {
         model_name: &str,
         rendered: &str,
         usage: TokenUsage,
-    ) -> f64 {
+        span: Span,
+    ) -> Result<super::super::Decimal, InterpError> {
         let prompt_tokens = if usage.prompt_tokens > 0 {
             usage.prompt_tokens as u64
         } else {
@@ -189,12 +190,24 @@ impl<'ir> Interpreter<'ir> {
         } else {
             0
         };
-        match self
+        // The runtime's one exact formula, with the cache's tokens, so a
+        // budget is charged what the usage ledger records for the same call
+        // (exact money EM-1).
+        let priced = TokenUsage {
+            prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
+            completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
+            total_tokens: 0,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+        };
+        let cost = self
             .runtime
-            .describe_named_model(model_name, prompt_tokens, completion_tokens)
-        {
-            Ok(selection) if selection.cost_estimate > 0.0 => selection.cost_estimate,
-            _ => prompt.effect_cost,
+            .model_call_cost(model_name, priced)
+            .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
+        if cost > super::super::Decimal::ZERO {
+            Ok(cost)
+        } else {
+            super::super::exact_amount(prompt.effect_cost, span)
         }
     }
 
@@ -356,7 +369,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             super::super::effect_compose::estimate_tokens(&self.model_json(&value, &prompt.return_ty, span)?.to_string())
         };
-        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage);
+        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, span)?;
 
         Ok(PromptCallResult {
             value,
@@ -421,7 +434,8 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
-                );
+                    span,
+                )?;
                 return Ok(PromptCallResult {
                     value,
                     cost,
@@ -540,7 +554,8 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
-                );
+                    span,
+                )?;
                 return Ok(PromptCallResult {
                     value,
                     cost,
@@ -578,7 +593,7 @@ impl<'ir> Interpreter<'ir> {
         let (mut last_err, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
             Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage);
+                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, span)?;
                 (e, wasted)
             }
             Err(e) => return Err(e),
@@ -623,12 +638,12 @@ impl<'ir> Interpreter<'ir> {
                 Err(e) => Err(e),
             } {
                 Ok(mut result) => {
-                    result.cost += wasted_cost;
+                    result.cost = super::super::add_spend(result.cost, wasted_cost, span)?;
                     return Ok(result);
                 }
                 Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                    wasted_cost +=
-                        self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage);
+                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, span)?;
+                    wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
                     last_err = e;
                 }

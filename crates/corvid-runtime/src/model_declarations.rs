@@ -62,15 +62,10 @@ impl DeclaredPrice {
         self.output_per_million / corvid_ast::TOKENS_PER_PRICE
     }
 
-    /// The declared prices, for [`crate::CallPrices::cost`].
-    pub fn prices(&self) -> crate::CallPrices {
-        let per_token = |per_million: f64| per_million / corvid_ast::TOKENS_PER_PRICE;
-        crate::CallPrices {
-            per_token_in: self.per_token_in(),
-            per_token_out: self.per_token_out(),
-            per_cache_read_token: self.cache_read_per_million.map(per_token),
-            per_cache_write_token: self.cache_write_per_million.map(per_token),
-        }
+    /// The declared prices, for [`crate::CallPrices::cost`]: exactly the
+    /// amounts written. `None` when one is not a finite number.
+    pub fn prices(&self) -> Option<crate::CallPrices> {
+        crate::CallPrices::per_million(self.input_per_million, self.output_per_million, self.cache_read_per_million, self.cache_write_per_million)
     }
 }
 

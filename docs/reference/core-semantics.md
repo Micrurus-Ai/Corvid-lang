@@ -662,7 +662,7 @@ Two byte-identical Corvid sources compiled with the same toolchain version produ
 - **class**: static
 - **phase**: abi_emit
 
-The emitted Application Contract (slice 51) describes exactly the surface the compiler checked: only PUBLIC agents/prompts/types appear, each callable's declared inputs + return type + AI-native capabilities (streaming, grounding, approvals, confidence, cost, latency, pagination) come from its checked signature and composed effect row, field refinements and `@ui`/`@status`/`@upload` attributes carry through from the checked AST, and a private declaration is never exposed. The OpenAPI 3.1 + `corvid-ai.json` projections and every generated SDK read this same contract, so no consumer can observe a surface the compiler did not verify.
+The emitted Application Contract (slice 51) describes exactly the surface the compiler checked: only PUBLIC agents/prompts/types appear, each callable's declared inputs + return type + AI-native capabilities (streaming, grounding, approvals, confidence, latency, pagination) come from its checked signature and composed effect row, its cost (`capabilities.cost`) is the upper bound the cost analysis proves for its model and tool calls, priced with the contract's `models` (an exact decimal `bound_usd`, or `null` with the structured `unknown_because` reasons; a served contract prices with the deployment's prices), its `@budget` is `budget_usd`, field refinements and `@ui`/`@status`/`@upload` attributes carry through from the checked AST, and a private declaration is never exposed. The OpenAPI 3.1 + `corvid-ai.json` projections and every generated SDK read this same contract, so no consumer can observe a surface the compiler did not verify.
 
 **Positive tests:**
 

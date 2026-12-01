@@ -1,8 +1,20 @@
 # Corvid — learnings
 
+`@budget` is exact at compile time too. Three $0.10 calls fit `@budget($0.30)`, and a budget error shows each amount with all its digits, such as `$0.300`, so a tiny cost never reads as `$0.000`.
+
+Embed with no provider: `import model "models/<sentence-transformers folder>" as minilm effects: ...`, then `Embedding<minilm>` columns and `minilm.embed(text)`. The vector length comes from the folder. A text too long for the model is refused; split it with `text.chunks(size)`.
+
+A compiled native program now holds its `@budget` exactly, as the interpreter does: both stop at the same amount, to the cent.
+
+Money in a run is exact. A model call's cost, the usage totals, `observe` and `@budget` are exact decimal amounts, not floating point. Three $0.10 calls fit a $0.30 budget, and long runs no longer drift by fractions of a cent. A budget is charged the cache-read price for a cached call, as the usage ledger already records it.
+
+The installers no longer fail when GitHub's API rate-limits you. They find the latest release from GitHub's website first, and use the API only as a second try.
+
 Rerank search results with a local cross-encoder: `import model "models/<cross-encoder folder>" as ranker effects: ...`, then `ranker.rerank(question, found, fn (c) -> c.text)`. A grounded search reranked stays grounded, so it can still be cited.
 
 An assistant's request waiting for your confirmation now survives a restart of `corvid serve`. If you revoke the assistant's grant before confirming, the request is refused (`410`) and nothing runs.
+
+A model call with no price is no longer counted as free. Its usage record says `cost_known: false`, `observe` reports how many calls had unknown cost (`unknown_cost_calls`), and lineage shows `cost=unknown`. Give the model `input_cost_per_million` and `output_cost_per_million` to know its cost.
 
 Undo a change made in your name with `POST /__activity/<id>/undo`, when the entry's `undo` says `{"available": true}`. Corvid offers undo for any action that only writes tables or calls tools declared `reversible: true`, with nothing to write. If someone changed a row since, the undo is refused with `409` `Conflict.Changed` and their edit is kept.
 

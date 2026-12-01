@@ -38,9 +38,10 @@ expected; add the arm at every exhaustive match in the same commit.
    file and test names; they belong in commit messages and the roadmap
    (see [professional naming](../../CONTRIBUTING.md#professional-naming)).
 3. Each slice of the task ships with its docs: the proposal or reference
-   page, the roadmap checklist, `dev-log.md` and `learnings.md`.
-   `dev-log.md` and `learnings.md` collect entries from every session, so
-   a rebase usually conflicts there. Keep both entries.
+   page, the roadmap checklist, and an entry in `dev-log/` and in
+   `learnings/`, each its own `YYYY-MM-DD-short-name.md` file, so entries
+   from every session never conflict. (`dev-log.md` and `learnings.md`
+   are the archive before 2026-12-01.)
 
 ## Pushing
 

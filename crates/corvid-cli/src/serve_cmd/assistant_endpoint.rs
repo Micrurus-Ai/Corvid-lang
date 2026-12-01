@@ -62,7 +62,13 @@ pub(super) fn routes(
             // The schema's `$ref`s resolve against the components it carries.
             let mut input_schema = corvid_abi::openapi::action_input_schema(action);
             input_schema["components"] = components.clone();
-            Some(Offered { endpoint: endpoint.clone(), description: line.description.clone(), input_schema })
+            // A retired action tells the assistant why and what to prefer
+            // (retired declarations RD-2).
+            let description = match &action.retired {
+                Some(reason) => format!("{} This action is retired: {reason}", line.description),
+                None => line.description.clone(),
+            };
+            Some(Offered { endpoint: endpoint.clone(), description, input_schema })
         })
         .collect();
     if offered.is_empty() {

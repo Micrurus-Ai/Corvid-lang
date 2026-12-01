@@ -48,7 +48,7 @@ use axum::routing::{on, MethodFilter};
 use axum::{Json, Router};
 use corvid_ast::{HttpMethod, RouteResponseKind};
 use corvid_driver::{
-    compile_to_application_contract_with_config, compile_to_ir_with_config_at_path,
+    compile_to_ir_with_config_at_path,
     load_corvid_config_for, render_all_pretty,
     run_ir_with_runtime, InterpErrorKind, RunError, Runtime, RuntimeError, ToolRegistry, Value,
 };
@@ -419,11 +419,37 @@ pub(crate) fn cmd_serve(
     // pipeline disagreement and is deliberately fatal.
     let generated_at =
         std::env::var("CORVID_BUILD_DATE").unwrap_or_else(|_| "unknown".to_string());
-    let contract = compile_to_application_contract_with_config(
+    // The contract's cost bounds are priced as this runtime charges a call:
+    // its effective prices, the `corvid.toml` override included, and its
+    // default model (model prices MP-4b).
+    let price_as_served = |pricing: &mut corvid_abi::contract_cost::ContractPricing| {
+        let default_model = runtime.default_model().to_string();
+        if !default_model.is_empty() {
+            pricing.set_default_model(&default_model, runtime.model_provider_name(&default_model).map(str::to_string));
+        }
+        for model in pricing.model_names() {
+            if let Some(prices) = runtime.model_prices(&model) {
+                let priced_by = if runtime.model_price_is_configured(&model) {
+                    corvid_abi::contract_cost::PricedBy::Configured
+                } else {
+                    corvid_abi::contract_cost::PricedBy::Declared
+                };
+                let prices = corvid_abi::contract_cost::ModelPrices {
+                    input_per_million: prices.input_per_million,
+                    output_per_million: prices.output_per_million,
+                    cache_read_per_million: prices.cache_read_per_million,
+                    cache_write_per_million: prices.cache_write_per_million,
+                };
+                pricing.configure(&model, runtime.model_provider_name(&model).map(str::to_string), prices, priced_by);
+            }
+        }
+    };
+    let contract = corvid_driver::compile_to_application_contract_priced(
         &source,
         &file.display().to_string(),
         &generated_at,
         config.as_ref(),
+        &price_as_served,
     )
     .map_err(|diags| {
         anyhow::anyhow!(
@@ -1917,6 +1943,25 @@ fn finish(
             let mut document = html.to_string();
             page_scripts.attach(&mut document);
             axum::response::Html(document).into_response()
+        }
+        // `-> audio mp3`, `-> image png` (routes with media MR-1): the raw
+        // bytes with the format's media type, after checking they are that
+        // format, so a route never sends something other than it promises.
+        Ok(value) if matches!(response_kind, RouteResponseKind::Media(_)) => {
+            let RouteResponseKind::Media(media) = response_kind else { unreachable!("matched above") };
+            let promised = media.format().media_type;
+            let Value::Bytes(bytes) = value else {
+                return internal_error("media_response_not_bytes", &format!("the route answers `{promised}` and its body gave a {}", value.type_name()));
+            };
+            let found = match media.kind() {
+                corvid_ast::MediaKind::Audio => corvid_runtime::audio_media_type(bytes.as_slice()),
+                corvid_ast::MediaKind::Image => corvid_runtime::image_media_type(bytes.as_slice()),
+            };
+            if found != Some(promised) {
+                let what = found.map_or_else(|| format!("bytes that are not {}", media.kind().word()), |found| format!("`{found}`"));
+                return internal_error("media_response_format", &format!("the route answers `{promised}` and its body gave {what}"));
+            }
+            ([(axum::http::header::CONTENT_TYPE, promised)], bytes.as_slice().to_vec()).into_response()
         }
         Ok(value) => match reply.encode(&value, &reply.ty) {
             Ok(body) => (StatusCode::OK, Json(body)).into_response(),

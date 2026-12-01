@@ -67,6 +67,16 @@ impl<'a> Checker<'a> {
                 ));
                 return Type::Unknown;
             }
+            LoadedModel::Embedder(_) => {
+                for arg in args {
+                    let _ = self.check_expr(arg);
+                }
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::ModelNotCallable { model: model.to_string(), reason: format!("an embedding model is used through `{model}.embed(text)`") },
+                    span,
+                ));
+                return Type::Unknown;
+            }
         };
         let signature = file.signature().clone();
         let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
@@ -178,6 +188,26 @@ impl<'a> Checker<'a> {
             }
             LoadedModel::Speech(_) => return self.check_transcribe(model, member, &arg_types, span),
             LoadedModel::Reranker(_) => unreachable!("checked above"),
+            LoadedModel::Embedder(encoder) => {
+                if member.name != "embed" {
+                    return refuse(self, format!("an embedding model has no `{}`; it has `embed(text)`", member.name));
+                }
+                let embedding = Type::Embedding(super::types::local_embedding(model, &encoder));
+                let [(given, arg_span)] = arg_types.as_slice() else {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::ArityMismatch { callee: format!("{model}.embed"), expected: 1, got: arg_types.len() },
+                        span,
+                    ));
+                    return embedding;
+                };
+                if !matches!(given, Type::Unknown) && !given.untainted().is_assignable_to(&Type::String) {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::TypeMismatch { expected: "String".into(), got: self.type_name(given), context: format!("the text `{model}.embed` embeds") },
+                        *arg_span,
+                    ));
+                }
+                return embedding;
+            }
             LoadedModel::Tokenizer(_) => {}
         }
         let Some(operation) = corvid_models::TokenizerOperation::named(&member.name) else {

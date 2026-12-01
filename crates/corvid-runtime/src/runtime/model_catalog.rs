@@ -54,8 +54,21 @@ impl Runtime {
     /// What a call to `model` with this usage cost, its cache reads and
     /// writes at their own prices (AI breadth B6c). A model priced by
     /// neither its declaration nor `corvid.toml` costs $0.
-    pub fn model_call_cost(&self, model: &str, usage: crate::llm::TokenUsage) -> f64 {
-        self.model_prices(model).map_or(0.0, |prices| prices.cost(usage))
+    ///
+    /// Exact (exact money EM-1). An amount past what `Decimal` holds is an
+    /// error naming the model, so it is never charged as $0.
+    pub fn model_call_cost(&self, model: &str, usage: crate::llm::TokenUsage) -> Result<corvid_decimal::Decimal, RuntimeError> {
+        match self.model_prices(model) {
+            None => Ok(corvid_decimal::Decimal::ZERO),
+            Some(prices) => prices
+                .cost(usage)
+                .map_err(|error| RuntimeError::Other(format!("the cost of a call to `{model}` is past an exact amount: {error}"))),
+        }
+    }
+
+    /// [`Self::model_call_cost`] as a number, for estimates and routing.
+    fn model_call_cost_estimate(&self, model: &str, usage: crate::llm::TokenUsage) -> f64 {
+        self.model_call_cost(model, usage).map_or(0.0, |cost| cost.to_float())
     }
 
     /// The prices a call to `model` is charged at: a `corvid.toml` price
@@ -64,10 +77,22 @@ impl Runtime {
         if model.is_empty() {
             return None;
         }
-        if let Some(configured) = self.model_catalog.get(model).filter(|entry| entry.priced) {
-            return Some(configured.prices());
+        if self.model_price_is_configured(model) {
+            return self.model_catalog.get(model).and_then(|configured| configured.prices());
         }
-        self.declared_prices.read().unwrap().get(model).map(|price| price.prices())
+        self.declared_prices.read().unwrap().get(model).and_then(|price| price.prices())
+    }
+
+    /// Whether [`Self::model_prices`] takes `model`'s price from the
+    /// deployment's `corvid.toml`, over the program's declaration: what a
+    /// served contract reports as `configured` (model prices MP-4b).
+    pub fn model_price_is_configured(&self, model: &str) -> bool {
+        self.model_catalog.get(model).is_some_and(|entry| entry.priced)
+    }
+
+    /// The provider that serves `model` here, by its provider-table name.
+    pub fn model_provider_name(&self, model: &str) -> Option<&'static str> {
+        self.llms.serving_provider(model).map(|provider| provider.name)
     }
 
     pub fn provider_health(&self) -> Vec<ProviderHealth> {
@@ -128,7 +153,7 @@ impl Runtime {
         // What the call costs comes from the one place every reader asks,
         // so the budget, the ledger and the routing reports agree (model
         // prices MP-1): the catalog alone does not hold declared prices.
-        selection.cost_estimate = self.model_call_cost(
+        selection.cost_estimate = self.model_call_cost_estimate(
             model_name,
             crate::llm::TokenUsage {
                 prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),

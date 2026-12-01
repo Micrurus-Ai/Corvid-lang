@@ -103,11 +103,11 @@ Work happens in numbered phases. Every phase:
 
 4. **Next phase gets its own chat.** No chaining. No "while I'm here, let me also…" Phase creep is how language projects die.
 
-See [`ROADMAP.md`](./ROADMAP.md) for the phase plan and [`dev-log.md`](./dev-log.md) for past phase entries.
+See [`ROADMAP.md`](./ROADMAP.md) for the phase plan, [`dev-log/`](./dev-log/README.md) for entries since 2026-12-01 and [`dev-log.md`](./dev-log.md) for earlier ones.
 
 ### The dev log
 
-`dev-log.md` at the repo root. Append-only. One entry per working session per developer. Every entry has:
+One file per entry in [`dev-log/`](./dev-log/README.md), named `YYYY-MM-DD-short-name.md`, so entries from parallel work never conflict. (`dev-log.md` is the archive before 2026-12-01; do not add to it.) Every entry has:
 
 - **What changed**: file paths and the shape of the change.
 - **Decisions made**: the fork you hit, the options, the pick, the reason.

@@ -345,6 +345,7 @@ An embedding only means something beside embeddings from the same model, so its 
 - **A table stores and searches them.** An `Embedding<m>` column stores each vector with the model's identity. `Table.nearest(fn (r) -> r.column, query)` ranks by cosine similarity inside the database, composing with `.where` and `.take`, so only the best rows are read.
 - **Each result says how close it is.** A search returns `Ranked<Row>`, the row as `item` and its `score`. It has one `{item, score}` shape in every client, and the row's vector is never sent to a page. Only a search makes a score: there is no constructor, and a prompt cannot claim one.
 - **On PostgreSQL** the column is pgvector's `vector(N)` with its model recorded on the column, and `searched approximately` builds an HNSW index. It is written in source because it can return different rows at the margin.
+- **Or no provider at all.** `import model "models/all-MiniLM-L6-v2" as minilm` makes `Embedding<minilm>` from a sentence-transformers folder, in-process and offline, its length read from the folder and its identity the folder's files; with the local reranker a program embeds, searches and reranks with nothing leaving the machine.
 - **A table of retrieved knowledge says so.** `table Chunk grounded:` makes each `nearest` result `Grounded<Ranked<Chunk>>`, with its row as the source, so a prompt can be required to cite the results (`cites found strictly`) and its answer carries the rows it came from.
 - **`text.chunks(size)`** splits a document into overlapping pieces to embed.
 
@@ -387,8 +388,8 @@ agent closest(question: String) -> List<Ranked<Passage>>:
 Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../proposals/embedding-types.md)
 Tour: `corvid tour --topic embeddings`
 Roadmap: [Embedding types with model identity](../proposals/embedding-types.md)
-Proof: [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
-Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. Local sentence-embedding models come next. No model is bundled or downloaded.
+Proof: [local_embeddings](../../crates/corvid-driver/tests/local_embeddings.rs) + [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
+Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
 
 #### Transcripts That Cannot Give Orders
 
@@ -905,6 +906,8 @@ Proof: [end-to-end JSON tests](../../crates/corvid-driver/tests/executing_json_t
 Non-scope: No JSON Path / JSONata / JMESPath query language (nested access via `json_get_object` chains). Native-target support is a follow-up slice.
 
 #### Governed Retrieval
+
+> **Retired in favour of typed tables.** `rag_ingest`, `rag_search` and `rag_search_keywords` are `@retired`, and each call names its replacement. Every guarantee below now holds for a typed table with an embedding column (see [Embeddings That Know Their Model](#embeddings-that-know-their-model)), with the model in the type and each result's sources kept by a `grounded` table. They are removed one release after this one.
 
 `std/rag`'s `rag_ingest` / `rag_search` are retrieval **with the moat attached** — the part every RAG framework leaves to convention, Corvid enforces:
 

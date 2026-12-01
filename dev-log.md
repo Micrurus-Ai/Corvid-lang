@@ -1,5 +1,100 @@
 # Corvid dev log
 
+### Exact money, EM-3: `@budget` adds worst cases exactly at compile time
+
+The compile-time check added each step's worst case as floating-point dollars. So `@budget($0.30)` refused a program making three $0.10 calls, because the sum was 0.30000000000000004. A budget error also rounded to four decimal places, so a $0.00002 cost read as `$0.0000`, which looks free.
+
+**Now:**
+- **Read as written:** `$0.15` is read from its digits into `Decimal`, never through a float. The AST's cost, the config defaults and the whole cost analysis are exact.
+- **Worst cases:** a worst case too large for `Decimal` is held at the largest amount it holds. That over-estimate fails every budget, rather than wrapping or under-estimating.
+- **No tolerances left:** the budget comparison and the composition-law checks drop their `1e-9` tolerances.
+- **One money format:** budget errors use the same formatter as `corvid cost` and `corvid graph`, which shows every digit with at least three decimals. The old form was `constraint requires $0.5000`; it is now `$0.500`.
+
+**What stays a number:** the AST's JSON keeps costs as numbers whenever the number reads back as exactly the same amount, and writes decimal text otherwise, so existing readers see no change. The IR, the ABI and the graph document still carry floats derived from the exact amounts. Every written amount survives that conversion. Carrying `Decimal` there too is filed on the roadmap.
+
+**Proof:**
+- at compile time, three $0.10 calls fit `@budget($0.30)` and a fourth is refused, with `$0.300` and `$0.400` in the error;
+- a $0.00000015 cost keeps every digit;
+- worst cases add, scale and saturate exactly;
+- the JSON adapter round-trips both forms;
+- the type checker's and driver's 780 tests pass, along with the AST, parser, ABI, IR and differential-verify crates.
+
+This completes exact money: prices, costs, totals and budgets are exact from the source to the run, in both engines.
+
+### The installers find the latest release without GitHub's API
+
+The macOS platform-parity job failed on a pull request: no prebuilt archive exists for that machine, so the installer falls back to building from source, and it asked GitHub's API for the latest stable tag. The API rate-limits unauthenticated requests, which a shared CI runner or an office network quickly reaches. It answered 403, and the install failed.
+
+**Now:** both installers (`install.sh` and `install.ps1`) first read the latest tag from where the website's `releases/latest` page redirects (`.../releases/tag/<tag>`). That page is not rate-limited. The API is the second try, and when both fail, the error names both and says to set `CORVID_VERSION`.
+
+**Proof:** `install/test_source_install.py` now installs twice: once through the API, and once with the API refusing and only the redirect answering. The live page redirects to `v0.1.0`.
+
+**Found while checking this PR:** the Windows offline-upgrade test had failed on `main` since 2026-11-29, and it was a real bug. The installer runs with `$ErrorActionPreference = 'Stop'`, and Windows PowerShell 5.1 turns a program's redirected stderr into errors that `Stop` makes fatal. So when GitHub could not be reached, the tag check's `git ls-remote` printed `unable to access` and ended the install with a raw PowerShell error, before the clone could report the network problem. The tag check now runs with `Continue` and reads only git's exit code.
+
+### Exact money, EM-2: a compiled program's budget is exact too
+
+EM-1 made the interpreter's money exact, but a compiled native program still added floating-point dollars in its observation scopes. A $0.30 `@budget` there stopped the third of three $0.10 calls, so the two ways of running a program disagreed on the same source.
+
+**Now:**
+- **Exact spend:** the scopes keep their spend and budgets as `Decimal` and take each call's exact cost from the runtime. Both engines stop at the same amount.
+- **Overflow:** a spend past what `Decimal` holds passes every budget and stops the program, rather than wrap.
+- **The C interface:** it keeps its numbers. A budget a host or compiled code passes in is read exactly, and the spend it reads back comes from the exact amount. A spend past an exact amount reads as infinite, never small.
+
+**Proof:**
+- three $0.10 calls fit a $0.30 budget in a native observation;
+- a spend past `Decimal`'s range passes its budget and reads as infinite;
+- the parallel-arm tests charge exact spends;
+- the runtime's unit tests pass, as do the native budget parity tests and the native prompt and tool tests.
+
+**Still to do:** EM-3, the compile-time cost check.
+
+### Exact money, EM-1: a run's costs and budgets are exact
+
+Before this, a model call's cost, the usage ledger and the run-time budget check all added floating-point dollars. Three calls of $0.10 came to 0.30000000000000004, so a run with a $0.30 budget stopped at its third call although it was within budget. A hundred thousand calls of $0.00045 did not total $45. The fan-out's up-front budget check needed a `1e-12` tolerance to work around the same error.
+
+**Now:**
+- **Prices and a call's cost:** prices are exact `Decimal` amounts per million tokens. A call's cost is the rates times the tokens, with the point moved six places, so it is exact.
+- **Totals:** the usage ledger, its totals and the `observe` summary add exactly.
+- **Budgets:** the interpreter keeps budgets and spend exact, and compares them with no tolerance.
+- **Overflow:** an amount past what `Decimal` holds is an error, or a cost recorded as unknown. It is never wrapped and never recorded as $0.
+
+**Why `Decimal`, not another money type:** it is already the language's exact number, with 28 decimal places and checked arithmetic. Integer micro-dollars cannot hold a price of $0.075 per million tokens.
+
+**How written amounts get in:** `$0.15` is still parsed as a number. The runtime reads it back as the shortest decimal that parses to that number, which is exactly what was written. That is why EM-3, the parser and compile-time side, can come later.
+
+**Found and strengthened:**
+- **Cached calls:** a budget charged a cached call at the full input price, while the ledger charged the cache's own price. They now go through the one formula, so a budget is charged what the ledger records.
+- **The fan-out check's tolerance** is gone.
+- **`Decimal`** gained `Default`, which is zero.
+
+**Proof:**
+- a $0.30 budget runs three $0.10 calls;
+- 100,000 calls of $0.00045 total exactly $45;
+- 10,000 calls priced at $0.15 and $0.60 per million total exactly $4.50;
+- the budget tests now assert exact amounts in place of a tolerance;
+- the runtime, interpreter and decimal crates' 922 tests pass, as do the driver's price and budget tests.
+
+**Still to do:**
+- EM-2: native observation scopes;
+- EM-3: the compile-time cost check.
+
+### Embeddings from a local model (E5)
+
+`import model "<sentence-transformers folder>" as minilm` gives `Embedding<minilm>` and `minilm.embed(text)`, in-process. With the local reranker (B4), a program embeds, searches and reranks with no provider.
+
+Built in three commits: the shared folder reading (`text_model`, which the reranker now uses too), the encoder with a tiny test model, then the language and runtime.
+
+Decisions:
+- **The folder says the length** and the pooling; the source repeats neither. Pooling is the model's own (mean under the mask, or the first token, normalized when listed); any other is refused, never approximated.
+- **A text too long is refused, never cut,** pointing to `text.chunks`.
+- **One identity function.** `ir_embedding_identity` gives a declared model's identity and a local folder's (its files' SHA-256 under the `local` provider); the runtime registry and the PostgreSQL column comment both call it, so what a column records is what a search checks. The same files give the same identity on every machine.
+- **Everything after `embed` is shared:** the local embedder plugs into the embedding registry, so tracing, replay, the length check, tables, `nearest` and budgets are the hosted path's.
+- **One name across the program,** as for language models (`E0339`), since vectors are known by the model's name.
+
+**Found and fixed:** the table test harness created tables from a program at a fixed path, so a program importing a model folder could not be set up; `create_tables_at` names the program's place.
+
+**Proof:** `crates/corvid-models/tests/sentence_encoder_folders.rs` and `crates/corvid-driver/tests/local_embeddings.rs`, the latter on SQLite and PostgreSQL.
+
 ### Reranking with a local cross-encoder (B4)
 
 `ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.
@@ -18,6 +113,23 @@ Decisions:
 Desktop's first loaded gate after the search-path change failed three table tests at the one-time move of pgvector into `corvid_extensions`: another process used the type, or a test's own `CREATE EXTENSION` ran, at that moment, and the setup panicked without the database's words. It now skips the lock and the move once pgvector is in place, which is every run but the first, and retries a failed attempt after rolling it back, showing the database's message and code if every try fails.
 
 **Proof:** eight concurrent runs of six table test files, starting from pgvector in `public`, all pass.
+### Model prices, MP-3: an unpriced call's cost is unknown, never $0
+
+Outside a budget, a call to a billed provider's model with no price still runs, and it was recorded as costing $0. Totals, `observe` and lineage then reported a complete-looking spend that was not.
+
+**Now:**
+- Every usage record carries `cost_known`. It is true when the model is priced, or its provider bills nothing (Ollama, a test mock), and false for an unpriced billed call.
+- The `llm.usage` event carries `cost_known` and `prices`, the per-million rates the cost came from, so a replay or an audit recomputes the cost from the event alone.
+- The ledger's totals and the `observe` summary count `unknown_cost_calls` and leave them out of `cost_usd`.
+- Lineage spans carry `cost_known` (left out when true, so lineage written before reads unchanged) and render as `cost=unknown`.
+
+The flag is `cost_known` rather than the design's `priced`, because a free local call is not unpriced: its cost is known to be $0.
+
+**Proof:**
+- the ledger and summary count unknown calls apart;
+- a lineage step of unknown cost renders as unknown, and old lineage reads as known;
+- a call's rates read back per million, cache rates included;
+- the runtime's 603 tests and the CLI's `observe` and lineage tests pass.
 
 ### `trace-diff --stack` walks the range that was typed, even in CI
 

@@ -23,13 +23,13 @@ impl<'ir> Interpreter<'ir> {
         if let Some(budget) = saved_budget {
             self.enclosing_budgets.push(super::EnclosingBudget { budget, spent_before: saved_used });
         }
-        self.cost_budget = agent.cost_budget;
-        self.cost_used = 0.0;
+        self.cost_budget = agent.cost_budget.map(|budget| super::exact_amount(budget, agent.span)).transpose()?;
+        self.cost_used = super::Decimal::ZERO;
         let flow = self.eval_block(&agent.body).await;
         let spent = self.cost_used;
         self.enclosing_budgets.truncate(saved_enclosing);
         self.cost_budget = saved_budget;
-        self.cost_used = saved_used + spent;
+        self.cost_used = super::add_spend(saved_used, spent, agent.span)?;
         // The innermost agent an error arose in owns its span.
         let flow = flow.map_err(|mut error| {
             error.agent.get_or_insert_with(|| agent.name.clone());
@@ -62,7 +62,7 @@ impl<'ir> Interpreter<'ir> {
             sub.env = env;
             sub.local_names = local_names;
             sub.stream_sender = Some(sender);
-            sub.stream_cost_budget = agent.cost_budget;
+            sub.stream_cost_budget = agent.cost_budget.and_then(|budget| super::Decimal::from_float(budget).ok());
             let outcome = sub.eval_block(&agent.body).await;
             let maybe_sender = sub.stream_sender.take();
             match outcome {
@@ -175,14 +175,14 @@ impl<'ir> Interpreter<'ir> {
 
     fn stream_limit_violation(&self, chunk: &StreamChunk, span: Span) -> Option<InterpError> {
         let budget = self.stream_cost_budget?;
-        let used = self.stream_cost_used + chunk.cost;
-        if used > budget {
-            Some(InterpError::new(
-                InterpErrorKind::BudgetExceeded { budget, used },
+        let used = super::exact_amount(chunk.cost, span).and_then(|cost| super::add_spend(self.stream_cost_used, cost, span));
+        match used {
+            Err(error) => Some(error),
+            Ok(used) if used > budget => Some(InterpError::new(
+                InterpErrorKind::BudgetExceeded { budget: budget.to_float(), used: used.to_float() },
                 span,
-            ))
-        } else {
-            None
+            )),
+            Ok(_) => None,
         }
     }
 
@@ -190,20 +190,24 @@ impl<'ir> Interpreter<'ir> {
     /// budget covers its whole call tree, so the first budget, outermost
     /// first, that the spend would pass stops the run, naming that budget
     /// and the spend under it.
-    pub(super) fn charge_cost(&mut self, cost: f64, span: Span) -> Result<(), InterpError> {
-        let used = self.cost_used + cost;
+    ///
+    /// Exact (exact money EM-1): the comparison is of exact amounts, so a
+    /// budget is spent to the cent, never stopped early or passed by a
+    /// float's rounding.
+    pub(super) fn charge_cost(&mut self, cost: super::Decimal, span: Span) -> Result<(), InterpError> {
+        let used = super::add_spend(self.cost_used, cost, span)?;
+        let exceeded = |budget: super::Decimal, used: super::Decimal| {
+            InterpError::new(InterpErrorKind::BudgetExceeded { budget: budget.to_float(), used: used.to_float() }, span)
+        };
         for enclosing in &self.enclosing_budgets {
-            let total = enclosing.spent_before + used;
+            let total = super::add_spend(enclosing.spent_before, used, span)?;
             if total > enclosing.budget {
-                return Err(InterpError::new(
-                    InterpErrorKind::BudgetExceeded { budget: enclosing.budget, used: total },
-                    span,
-                ));
+                return Err(exceeded(enclosing.budget, total));
             }
         }
         if let Some(budget) = self.cost_budget {
             if used > budget {
-                return Err(InterpError::new(InterpErrorKind::BudgetExceeded { budget, used }, span));
+                return Err(exceeded(budget, used));
             }
         }
         self.cost_used = used;
@@ -224,13 +228,20 @@ impl<'ir> Interpreter<'ir> {
 
     /// The least that any budget this agent runs under has left, or `None`
     /// when none applies.
-    pub(super) fn budget_left(&self) -> Option<f64> {
-        let own = self.cost_budget.map(|budget| budget - self.cost_used);
+    /// A remainder past an exact amount counts as nothing left.
+    pub(super) fn budget_left(&self) -> Option<super::Decimal> {
+        let left = |budget: super::Decimal, spent: &[super::Decimal]| {
+            spent
+                .iter()
+                .try_fold(budget, |left, spent| left.checked_sub(spent))
+                .unwrap_or(super::Decimal::ZERO)
+        };
+        let own = self.cost_budget.map(|budget| left(budget, &[self.cost_used]));
         self.enclosing_budgets
             .iter()
-            .map(|enclosing| enclosing.budget - enclosing.spent_before - self.cost_used)
+            .map(|enclosing| left(enclosing.budget, &[enclosing.spent_before, self.cost_used]))
             .chain(own)
-            .reduce(f64::min)
+            .min()
     }
 
     /// The budgets an agent called from here runs inside: each that encloses
@@ -239,7 +250,12 @@ impl<'ir> Interpreter<'ir> {
         let mut budgets: Vec<super::EnclosingBudget> = self
             .enclosing_budgets
             .iter()
-            .map(|enclosing| super::EnclosingBudget { budget: enclosing.budget, spent_before: enclosing.spent_before + self.cost_used })
+            .map(|enclosing| super::EnclosingBudget {
+                budget: enclosing.budget,
+                // Saturates only past ten billion dollars at full scale, which
+                // the next charge refuses before anything is sent.
+                spent_before: enclosing.spent_before.checked_add(&self.cost_used).unwrap_or(enclosing.budget),
+            })
             .collect();
         if let Some(budget) = self.cost_budget {
             budgets.push(super::EnclosingBudget { budget, spent_before: self.cost_used });
@@ -332,7 +348,9 @@ impl<'ir> Interpreter<'ir> {
                     let _ = sender.send_chunk(Err(err)).await;
                     return Ok(Flow::Return(Value::Nothing));
                 }
-                self.stream_cost_used += chunk.cost;
+                if let Ok(spent) = super::exact_amount(chunk.cost, *span).and_then(|cost| super::add_spend(self.stream_cost_used, cost, *span)) {
+                    self.stream_cost_used = spent;
+                }
                 if !sender.send_chunk(Ok(chunk)).await {
                     return Ok(Flow::Return(Value::Nothing));
                 }

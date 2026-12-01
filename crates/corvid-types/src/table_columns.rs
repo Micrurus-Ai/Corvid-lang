@@ -262,7 +262,7 @@ mod tests {
     /// `TEXT`, `REAL`, `FLOA` or `DOUB`.
     #[test]
     fn an_embedding_column_declares_its_dimension() {
-        let kind = column_kind(&Type::Embedding(crate::types::EmbeddingOf { model: "m".into(), dimension: 3 })).0;
+        let kind = column_kind(&Type::Embedding(crate::types::EmbeddingOf { model: "m".into(), dimension: 3, identity: "m".into() })).0;
         assert_eq!(kind.sql_type(), "EMBEDDING BLOB(3)");
         assert_ne!(ColumnKind::from_sql_type("EMBEDDING BLOB(4)"), Some(kind), "another dimension is another type");
         for text in ["EMBEDDING BLOB()", "EMBEDDING BLOB(+3)", "EMBEDDING(3)", "EMBEDDING BLOB(03)"] {

@@ -214,7 +214,7 @@ Each entry has a runnable tour, a specification and tests. The [full catalog](do
 | Verification | [Declared HTTP Client](./docs/reference/invention-catalog.md#declared-http-client) | `corvid tour --topic http-client` |
 | Verification | [Executing SQLite Surface](./docs/reference/invention-catalog.md#executing-sqlite-surface) | `corvid tour --topic sqlite` |
 | Verification | [Executing JSON Surface (Opaque + Typed)](./docs/reference/invention-catalog.md#executing-json-surface-opaque--typed) | `corvid tour --topic json` |
-| Verification | [Governed Retrieval](./docs/reference/invention-catalog.md#governed-retrieval) | `corvid tour --topic governed-retrieval` |
+| Verification | [Governed Retrieval](./docs/reference/invention-catalog.md#governed-retrieval) (retired: use typed tables) | `corvid tour --topic governed-retrieval` |
 | Verification | [MCP With Governance](./docs/reference/invention-catalog.md#mcp-with-governance) | — |
 | Verification | [Governed Concurrency](./docs/reference/invention-catalog.md#governed-concurrency) | — |
 | Verification | [Executing Time & Randomness Surface](./docs/reference/invention-catalog.md#executing-time--randomness-surface) | `corvid tour --topic deterministic-time` |

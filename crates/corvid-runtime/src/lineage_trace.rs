@@ -201,6 +201,9 @@ impl RunLineage {
                             .and_then(|v| v.as_f64())
                             .filter(|cost| cost.is_finite() && *cost >= 0.0)
                             .unwrap_or(0.0);
+                        // An event recorded before model prices MP-3 has
+                        // no flag, and reads as known, as it did.
+                        span.cost_known = payload.get("cost_known").and_then(|v| v.as_bool()).unwrap_or(true);
                         if let Some(model) = payload.get("model").and_then(|m| m.as_str()).filter(|m| !m.is_empty()) {
                             span.model_id = model.to_string();
                         }

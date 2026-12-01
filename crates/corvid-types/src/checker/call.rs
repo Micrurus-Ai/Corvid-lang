@@ -66,6 +66,10 @@ impl<'a> Checker<'a> {
             Binding::Decl(def_id) => {
                 let def_id = *def_id;
                 let entry = self.symbols.get(def_id);
+                if matches!(entry.kind, DeclKind::Tool | DeclKind::Prompt | DeclKind::Agent) {
+                    let decl = self.local_decl(entry.span);
+                    self.warn_if_retired(&name.name, decl, name.span);
+                }
                 match entry.kind {
                     DeclKind::Tool => self.check_tool_call(def_id, &name.name, args, span),
                     DeclKind::Prompt => self.check_prompt_call(def_id, &name.name, args),
