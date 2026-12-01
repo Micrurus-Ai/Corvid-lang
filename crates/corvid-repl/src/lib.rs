@@ -1254,7 +1254,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         }
 
         if let Some(estimate) =
-            corvid_types::compute_worst_case_cost_with_types(&turn.file, &turn.resolved, &registry, name, &corvid_types::typecheck(&turn.file, &turn.resolved).types, None)
+            session_source::cost_estimate(&self.session, name)
         {
             let dimension = |name: &str| estimate.dimensions.get(name).map_or(0.0, |value| value.to_float());
             let cost = dimension("cost");
@@ -1498,19 +1498,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             return Ok(());
         };
 
-        let effect_decls: Vec<_> = turn
-            .file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Effect(effect) => Some(effect.clone()),
-                _ => None,
-            })
-            .collect();
-        let registry = corvid_types::EffectRegistry::from_decls(&effect_decls);
-        let Some(estimate) =
-            corvid_types::compute_worst_case_cost_with_types(&turn.file, &turn.resolved, &registry, name, &corvid_types::typecheck(&turn.file, &turn.resolved).types, None)
-        else {
+        // Costed from the session compiled as a turn is, with its imports,
+        // so an agent that calls an imported tool gets its estimate.
+        let Some(estimate) = session_source::cost_estimate(&self.session, name) else {
             writeln!(output, "no cost estimate available for `{name}`")?;
             output.flush()?;
             return Ok(());

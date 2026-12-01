@@ -184,8 +184,26 @@ pub(crate) fn session_path() -> PathBuf {
 /// in the working directory would use.
 pub(crate) fn compile(source: &str) -> Result<CompiledProgram, Vec<Diagnostic>> {
     let path = session_path();
-    let config = load_corvid_config_for(&path);
+    let config = config();
     compile_program_at_path(source, &path, config.as_ref())
+}
+
+/// The `corvid.toml` the session is compiled with.
+pub(crate) fn config() -> Option<corvid_types::CorvidConfig> {
+    load_corvid_config_for(&session_path())
+}
+
+/// The worst-case cost of agent `name`, from the session's declarations
+/// compiled as a turn is, through the driver: with the checker's types, the
+/// effects of its imports and the imported modules themselves, so a call
+/// into an imported tool is costed in its module, as `@budget` costs it.
+/// `None` when the session does not compile or has no such agent.
+pub(crate) fn cost_estimate(session: &SessionSource, name: &str) -> Option<corvid_types::CostEstimate> {
+    let program = compile(&session.layout(None, None).text).ok()?;
+    let config = config();
+    let registry = corvid_types::effect_registry_for(&program.file, program.modules.as_ref(), config.as_ref());
+    let imports = program.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config.as_ref()));
+    corvid_types::compute_worst_case_cost_with_types(&program.file, &program.resolved, &registry, name, &program.checked.types, imports.as_ref())
 }
 
 /// The agent an expression or statement turn runs in, and which of its
