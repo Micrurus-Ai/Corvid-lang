@@ -299,3 +299,100 @@ async fn observation_summary_aggregates_usage_and_provider_health() {
     assert_eq!(event["provider_count"], json!(1));
     assert_eq!(event["degraded_provider_count"], json!(0));
 }
+
+/// A provider that streams its answer in two chunks and counts how many
+/// times it is asked.
+struct TwoChunkStream {
+    asked: Arc<std::sync::atomic::AtomicUsize>,
+    /// The second chunk is a failure instead of the rest of the answer.
+    breaks: bool,
+}
+
+impl crate::llm::LlmAdapter for TwoChunkStream {
+    fn name(&self) -> &str {
+        "two-chunk"
+    }
+    fn handles(&self, model: &str) -> bool {
+        model == "gpt"
+    }
+    fn call<'a>(&'a self, _req: &'a crate::llm::LlmRequestRef<'a>) -> futures::future::BoxFuture<'a, Result<crate::llm::LlmResponse, RuntimeError>> {
+        Box::pin(async { Err(RuntimeError::Other("this provider only streams".into())) })
+    }
+    fn stream<'a>(&'a self, _req: &'a crate::llm::LlmRequestRef<'a>) -> futures::future::BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let usage = crate::llm::TokenUsage { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8, cache_read_tokens: 0, cache_write_tokens: 0 };
+        let chunks = vec![
+            Ok(crate::llm::LlmStreamChunk { delta: "Dear ".into(), done: false, usage: None, confidence: None }),
+            if self.breaks {
+                Err(RuntimeError::Other("the connection dropped".into()))
+            } else {
+                Ok(crate::llm::LlmStreamChunk { delta: "Ana".into(), done: true, usage: Some(usage), confidence: None })
+            },
+        ];
+        Box::pin(async move { Ok(Box::pin(futures::stream::iter(chunks)) as crate::llm::LlmChunkStream) })
+    }
+}
+
+/// Batch requests BR-1, widened to streams: in a durable job a streamed
+/// answer is journaled when its stream ends, and a job that runs again is
+/// served the same chunks without asking the provider again. A stream
+/// that fails part-way records nothing.
+#[tokio::test]
+async fn a_streamed_answer_in_a_durable_job_is_journaled_and_served_in_its_chunks() {
+    use futures::StreamExt;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = Arc::new(crate::queue::DurableQueueRuntime::open_in_memory().unwrap());
+    let job = queue.enqueue("draft", json!([]), 0, 0.0, None, None).unwrap();
+    let attempt_with = |breaks: bool| {
+        Runtime::builder()
+            .llm(Arc::new(TwoChunkStream { asked: asked.clone(), breaks }))
+            .default_model("gpt")
+            .build()
+            .with_durable_job(queue.clone(), job.id.clone())
+    };
+    let request = || LlmRequest {
+        cache_point: None,
+        prompt: "draft".into(),
+        model: String::new(),
+        rendered: "write to Ana".into(),
+        args: vec![],
+        output_schema: None,
+        sampling: Default::default(),
+        messages: Vec::new(),
+    };
+    async fn chunks(runtime: &Runtime, req: LlmRequest) -> Vec<(String, bool)> {
+        let mut stream = runtime.call_llm_stream(req).await.expect("the stream starts");
+        let mut seen = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.expect("a chunk");
+            seen.push((chunk.delta, chunk.done));
+        }
+        seen
+    }
+
+    let attempt = || attempt_with(false);
+
+    // A stream that fails part-way records nothing: the next attempt asks again.
+    let broken = attempt_with(true);
+    let mut stream = broken.call_llm_stream(request()).await.expect("the stream starts");
+    assert!(stream.next().await.unwrap().is_ok());
+    assert!(stream.next().await.unwrap().is_err());
+    drop(stream);
+    asked.store(0, std::sync::atomic::Ordering::SeqCst);
+
+    let first = attempt();
+    let live = chunks(&first, request()).await;
+    assert_eq!(live, vec![("Dear ".to_string(), false), ("Ana".to_string(), true)]);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // The job runs again: the answer is served, in the chunks it arrived in.
+    let second = attempt();
+    assert_eq!(chunks(&second, request()).await, live, "the same chunks");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "the provider is not asked again");
+    let usage = second.llm_usage_records();
+    assert_eq!((usage[0].prompt_tokens, usage[0].completion_tokens), (5, 3), "the recorded usage counts toward this run");
+
+    // A second, identical call in the same run is its own occurrence.
+    chunks(&second, request()).await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
