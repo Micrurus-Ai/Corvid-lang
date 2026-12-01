@@ -13,6 +13,16 @@ The first pull request through GitHub CI failed seven `stacked_driver` tests. Wh
 Now `--stack` always walks the positional `<base>..<head>`. The CI boundaries are taken only when asked for by name, `--stack=ci`, which is refused outside a CI job and records the range it walked. No workflow or document used the old behaviour.
 
 **Proof:** `stacked_driver` passes with and without the pull-request variables set, and a new test checks that the typed range wins inside a CI environment, that `--stack=ci` reads it, and that it is refused outside one.
+### Agent activity, AA-1b: a waiting request survives a restart; a revoked grant cannot be confirmed
+
+An assistant's request waiting for its person lived in an in-memory map, so a restart of `corvid serve` lost it, though its history entry stayed `pending` forever. The activity store now holds it. A request waits in a `waiting_confirmation` table, with the action, the person, the grant it came under and its inputs, as the action's own input decoder reads them back. Confirming finds it there, and a decision ends it once, so of two deciders at the same moment only one goes on. The map is gone, so one durable store answers both the history and the confirmation.
+
+**B11-4, done with it:** a request made under a grant that the person revoked, or that expired, before they decide is not confirmed. It answers `410` `grant_revoked`, nothing runs, and the history records the confirmation as `revoked`.
+
+**Proof:** `cargo test -p corvid-cli --test serve_activity`:
+- an assistant's request under a grant survives a restart and is confirmed and run;
+- a request whose grant is revoked first is refused with `410` and recorded;
+- the store's own test that a waiting request survives reopening and ends once.
 
 ### Agent activity, AA-2: undo a reversible change, and keep a newer edit
 

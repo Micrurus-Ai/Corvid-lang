@@ -19,6 +19,7 @@ const BOARD: &str = r#"identity users:
         tenant: fixed("public")
     roles:
         editor: "board.edit"
+    delegation: up_to 8 hours
 
 type Changed:
     card: Int
@@ -218,4 +219,68 @@ fn another_persons_history_is_hidden_and_revoked_access_is_enforced() {
     assert_eq!(status, 401, "revoking the role ended the session");
     let (status, _) = call(&served, "GET", "/__activity", json!(null), &[]);
     assert_eq!(status, 401, "the history needs a sign-in");
+}
+
+/// A grant for `move_card` at `confirm`, made by the person; its ID and
+/// the headers an assistant presents with it.
+fn grant(served: &Served, person: &[(String, String)]) -> (String, Vec<(String, String)>) {
+    let (status, made) = call(
+        served,
+        "POST",
+        "/__delegations",
+        json!({"label": "Desk assistant", "actions": [{"action": "move_card", "mode": "confirm"}], "expires_in_secs": 3600}),
+        person,
+    );
+    assert_eq!(status, 201, "{made}");
+    let token = made["token"].as_str().unwrap().to_string();
+    (made["id"].as_str().unwrap().to_string(), vec![("Authorization".to_string(), format!("Bearer {token}"))])
+}
+
+fn propose(served: &Served, assistant: &[(String, String)], card: i64) -> String {
+    let tool_call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "move_card", "arguments": {"card": card, "to": "Done"}}});
+    let (_, proposed) = call(served, "POST", "/mcp", tool_call, assistant);
+    proposed["result"]["structuredContent"]["confirm"].as_str().unwrap_or_else(|| panic!("a confirmation is asked for: {proposed}")).to_string()
+}
+
+/// Agent activity AA-1b: a request waiting for its person survives a
+/// restart of the server, and the person can still confirm it.
+#[test]
+fn a_waiting_request_survives_a_restart_and_can_still_be_confirmed() {
+    let (dir, data) = project();
+    let ana = seed_actor(&data, "ana");
+    let served = start(dir.path());
+    let (_, assistant) = grant(&served, &ana);
+    let confirm = propose(&served, &assistant, 3);
+    drop(served);
+
+    let served = start(dir.path());
+    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 200, "the request survived the restart: {answer}");
+    let (_, history) = call(&served, "GET", "/__activity", json!(null), &ana);
+    let entry = &history["activity"][0];
+    assert_eq!(entry["confirmation"]["status"], "confirmed", "{entry}");
+    assert_eq!(entry["execution"]["status"], "succeeded", "{entry}");
+    assert_eq!(entry["requested_by"]["label"], "Desk assistant");
+}
+
+/// B11-4: a request made under a grant the person revoked before deciding
+/// is not confirmed: `410`, nothing runs, and the history says revoked.
+#[test]
+fn a_request_under_a_revoked_grant_is_refused_and_recorded() {
+    let (dir, data) = project();
+    let ana = seed_actor(&data, "ana");
+    let served = start(dir.path());
+    let (grant_id, assistant) = grant(&served, &ana);
+    let confirm = propose(&served, &assistant, 3);
+    let (status, _) = call(&served, "DELETE", &format!("/__delegations/{grant_id}"), json!(null), &ana);
+    assert_eq!(status, 204);
+
+    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!((status, answer["error"].as_str()), (410, Some("grant_revoked")), "{answer}");
+    let (_, history) = call(&served, "GET", "/__activity", json!(null), &ana);
+    let entry = &history["activity"][0];
+    assert_eq!(entry["confirmation"]["status"], "revoked", "{entry}");
+    assert_eq!(entry["execution"]["status"], "refused", "nothing ran: {entry}");
+    let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 404, "a decided request is gone");
 }
