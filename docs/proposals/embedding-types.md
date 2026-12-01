@@ -174,6 +174,41 @@ Alternatives considered:
 - **Keep both for good.** Two ways to retrieve, one of which keeps the model in a config file where no check can see it.
 - **Make every table search grounded.** A table of a program's own records is not retrieved knowledge; grounding is consequential, so it is declared.
 
+## E5: embeddings from a local model
+
+Every embedding so far comes from a provider: a key, a bill, a network call, and text leaving the machine. A sentence-transformers model runs in-process instead, offline and free, and pairs with the local reranker (AI breadth B4): embed, search and rerank with no provider at all.
+
+```corvid
+import model "models/all-MiniLM-L6-v2" hash:sha256:"…" as minilm effects: local_inference
+
+table Passage:
+    key id: String
+    text: String
+    meaning: Embedding<minilm>
+
+agent remember(id: String, text: String) -> Result<Passage, Conflict<Passage>>:
+    return Passage.insert(Passage(id, text, minilm.embed(text)))
+
+agent closest(question: String) -> List<Ranked<Passage>>:
+    return Passage.nearest(fn (p) -> p.meaning, minilm.embed(question)).take(5)
+```
+
+- **The import is a sentence-transformers folder**, as published: `modules.json` (naming a pooling module), `config.json`, `tokenizer.json`, the ONNX model (`model.onnx` or `onnx/model.onnx`) and `1_Pooling/config.json`. Its hash pin covers those files, as for the other folders.
+- **The dimension is read from the folder** (`word_embedding_dimension`), so the source does not repeat it: `Embedding<minilm>` is that long, and every vector the model gives is checked against it.
+- **Pooling is the folder's,** as the model was trained: mean of the token vectors under the attention mask, or the first token's, then normalized when `modules.json` has a `Normalize` module. Any other pooling is refused by name when the program is checked, never approximated.
+- **A text longer than the model reads is refused,** naming its length and the model's, and pointing to `text.chunks(size)`. An embedding of half a text would silently mean something else.
+- **Its identity is the folder's:** the same files give the same identity on every machine, so vectors stored by one machine are searchable on another, and a changed folder's vectors are refused as another model's. The identity is computed by one function the runtime's registry and the PostgreSQL column comment both call.
+- **Everything after `embed` is shared** with hosted embeddings: `Embedding<m>` columns, `nearest`, `searched approximately`, trace and replay (a replay serves the recorded vector without running the model), and `@budget` charging the import's effects.
+
+Alternatives considered:
+- **Declare the dimension in source** (`import model ... embeds: 384`). Redundant: the folder says it, and a wrong declaration would only be an error to report.
+- **Truncate long texts,** as sentence-transformers does by default. Silent loss of meaning; refused instead, with the fix named.
+- **A `model` block with `provider: local`.** Two ways to name a local model; `import model` is already how a program brings in a model file.
+
+Steps:
+- E5a. The folder, pooling, normalization and length check in `corvid-models`, with a tiny sentence encoder written in code for tests.
+- E5b. `Embedding<import>` and `import.embed(text)` in the checker and IR; the local embedder in the runtime's embedding registry; the shared identity function; tables, `nearest`, trace and replay end to end.
+
 ## Not in scope
 
 - Hybrid search (keywords and meaning together) and rerankers: AI breadth, which builds on E2 and E3.

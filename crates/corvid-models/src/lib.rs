@@ -18,6 +18,7 @@ mod identity;
 mod loaded;
 mod model_file;
 mod reranker;
+mod text_model;
 #[cfg(feature = "onnx")]
 mod onnx;
 #[cfg(feature = "onnxruntime")]
