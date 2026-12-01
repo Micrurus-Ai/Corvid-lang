@@ -1,4 +1,8 @@
-"""Test the installer's stable source fallback using local Git and Cargo."""
+"""Test the installer's stable source fallback using local Git and Cargo.
+
+The latest stable tag is resolved two ways: through GitHub's API, and, when
+the API refuses (it rate-limits unauthenticated requests), from where the
+website's latest-release page redirects."""
 
 import json
 import os
@@ -7,7 +11,10 @@ import subprocess
 import tempfile
 
 
-def verify(work):
+REDIRECTED_TO = "https://github.com/fixture/corvid/releases/tag/v1.0.0"
+
+
+def verify(work, through):
     repo = work / "repository"
     repo.mkdir()
 
@@ -54,11 +61,21 @@ def verify(work):
     release = work / "release.json"
     release.write_text(json.dumps({"tag_name": "v1.0.0"}))
     env["RELEASE_FIXTURE"] = str(release)
+    env["RESOLVE_THROUGH"] = through
+    env["REDIRECTED_TO"] = REDIRECTED_TO
     if os.name == "nt":
         wrapper = work / "fallback.ps1"
         wrapper.write_text("""
-function Invoke-WebRequest { throw 'release archive unavailable' }
-function Invoke-RestMethod { Get-Content $env:RELEASE_FIXTURE -Raw | ConvertFrom-Json }
+function Invoke-WebRequest {
+    if ($env:RESOLVE_THROUGH -eq 'redirect' -and ($args -contains 'Head')) {
+        return [pscustomobject]@{ BaseResponse = [pscustomobject]@{ ResponseUri = [uri]$env:REDIRECTED_TO } }
+    }
+    throw 'release archive unavailable'
+}
+function Invoke-RestMethod {
+    if ($env:RESOLVE_THROUGH -eq 'redirect') { throw 'API rate limit exceeded' }
+    Get-Content $env:RELEASE_FIXTURE -Raw | ConvertFrom-Json
+}
 & $env:INSTALL_SCRIPT
 """)
         env["INSTALL_SCRIPT"] = str(scripts / "install.ps1")
@@ -70,6 +87,14 @@ function Invoke-RestMethod { Get-Content $env:RELEASE_FIXTURE -Raw | ConvertFrom
         mock.mkdir()
         curl = mock / "curl"
         curl.write_text("""#!/bin/sh
+case "$*" in
+    *url_effective*)
+        [ "$RESOLVE_THROUGH" = redirect ] || exit 22
+        printf '%s' "$REDIRECTED_TO"
+        exit 0
+        ;;
+esac
+[ "$RESOLVE_THROUGH" = api ] || exit 22
 while [ "$1" != "-o" ]; do shift; done
 case "$3" in */releases/latest) cp "$RELEASE_FIXTURE" "$2";; *) exit 1;; esac
 """)
@@ -89,9 +114,10 @@ case "$3" in */releases/latest) cp "$RELEASE_FIXTURE" "$2";; *) exit 1;; esac
     tag = subprocess.check_output(["git", "describe", "--tags", "--exact-match"],
                                   cwd=root / "src", text=True).strip()
     assert tag == "v1.0.0", tag
-    print("Stable source fallback installed both tools and the runtime from the release tag.")
+    print(f"Stable source fallback, resolved through the {through}, installed both tools and the runtime from the release tag.")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        verify(Path(directory))
+    for through in ("api", "redirect"):
+        with tempfile.TemporaryDirectory() as directory:
+            verify(Path(directory), through)

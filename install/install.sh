@@ -144,6 +144,27 @@ dl() {
     fi
 }
 
+# The latest stable release's tag, read from where
+# `https://github.com/<repo>/releases/latest` redirects:
+# `.../releases/tag/<tag>`. Prints nothing and fails when there is no
+# stable release (GitHub then redirects to the release list) or the site
+# cannot be reached.
+latest_release_tag_from_redirect() {
+    page="https://github.com/${REPO}/releases/latest"
+    if have curl; then
+        final="$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$page" 2>/dev/null)" || return 1
+    elif have wget; then
+        final="$(wget -S --spider "$page" 2>&1 | sed -nE 's/^[[:space:]]*Location:[[:space:]]*([^[:space:]]+).*/\1/p' | tail -n 1)"
+    else
+        return 1
+    fi
+    final="$(printf '%s' "$final" | tr -d '\r')"
+    case "$final" in
+        */releases/tag/?*) printf '%s\n' "${final##*/releases/tag/}" ;;
+        *) return 1 ;;
+    esac
+}
+
 # --- target detection -----------------------------------------------------
 os_kernel="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$os_kernel" in
@@ -289,9 +310,17 @@ if [ "$installed" -eq 0 ]; then
     src="$stage/src"
     case "$VERSION" in
         latest)
-            dl "https://api.github.com/repos/${REPO}/releases/latest" "$tmp/release.json" ||
-                die "cannot resolve the latest stable release; set CORVID_VERSION to a release tag"
-            source_tag="$(sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$tmp/release.json" | head -n 1)"
+            # First from where GitHub's latest-release page redirects
+            # (`.../releases/tag/<tag>`). That is the website, not the API,
+            # so it is not rate-limited for an unauthenticated install,
+            # which a shared CI runner or office network quickly is. The
+            # API is the second try.
+            source_tag="$(latest_release_tag_from_redirect || true)"
+            if [ -z "$source_tag" ]; then
+                dl "https://api.github.com/repos/${REPO}/releases/latest" "$tmp/release.json" ||
+                    die "cannot resolve the latest stable release from GitHub's website or its API (the API rate-limits unauthenticated requests); set CORVID_VERSION to a release tag"
+                source_tag="$(sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$tmp/release.json" | head -n 1)"
+            fi
             [ -n "$source_tag" ] || die "latest stable release is missing its tag"
             ;;
         nightly) source_tag="$nightly_tag" ;;

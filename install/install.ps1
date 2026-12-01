@@ -29,6 +29,24 @@ function Warn2($m){ Write-Host "    $m" -ForegroundColor Yellow }
 
 function Have($name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
+# The latest stable release's tag, read from where
+# https://github.com/<repo>/releases/latest redirects: .../releases/tag/<tag>.
+# $null when there is no stable release (GitHub then redirects to the release
+# list) or the site cannot be reached.
+function Get-LatestReleaseTagFromRedirect {
+    try {
+        $response = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/latest" -Method Head -UseBasicParsing
+    } catch {
+        return $null
+    }
+    $base = $response.BaseResponse
+    # Windows PowerShell 5.1 answers with an HttpWebResponse, PowerShell 7
+    # with an HttpResponseMessage.
+    $final = if ($base.ResponseUri) { $base.ResponseUri.AbsoluteUri } elseif ($base.RequestMessage) { $base.RequestMessage.RequestUri.AbsoluteUri } else { $null }
+    if ($final -match '/releases/tag/([^/?#]+)$') { return $Matches[1] }
+    return $null
+}
+
 $packageEntries = 'bin','lib','std','runtime-py','extensions','src','LICENSE','LICENSE-MIT','LICENSE-APACHE','README.md'
 $receiptName = '.corvid-package-files'
 
@@ -243,9 +261,21 @@ try {
         Step "Cloning $Repo to $src"
         $tag = switch ($Version) {
             'latest' {
-                $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest"
-                if (-not $release.tag_name) { throw "Latest stable release is missing its tag" }
-                $release.tag_name
+                # First from where GitHub's latest-release page redirects
+                # (.../releases/tag/<tag>). That is the website, not the API,
+                # so it is not rate-limited for an unauthenticated install.
+                # The API is the second try.
+                $latestTag = Get-LatestReleaseTagFromRedirect
+                if (-not $latestTag) {
+                    try {
+                        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest"
+                    } catch {
+                        throw "Cannot resolve the latest stable release from GitHub's website or its API (the API rate-limits unauthenticated requests); set CORVID_VERSION to a release tag. Underlying error: $($_.Exception.Message)"
+                    }
+                    $latestTag = $release.tag_name
+                }
+                if (-not $latestTag) { throw "Latest stable release is missing its tag" }
+                $latestTag
             }
             'nightly' { $nightlyRel.tag_name }
             default { $Version }

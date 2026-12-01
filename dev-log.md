@@ -1,5 +1,13 @@
 # Corvid dev log
 
+### The installers find the latest release without GitHub's API
+
+The macOS platform-parity job failed on a pull request: no prebuilt archive exists for that machine, so the installer falls back to building from source, and it asked GitHub's API for the latest stable tag. The API rate-limits unauthenticated requests, which a shared CI runner or an office network quickly reaches. It answered 403, and the install failed.
+
+**Now:** both installers (`install.sh` and `install.ps1`) first read the latest tag from where the website's `releases/latest` page redirects (`.../releases/tag/<tag>`). That page is not rate-limited. The API is the second try, and when both fail, the error names both and says to set `CORVID_VERSION`.
+
+**Proof:** `install/test_source_install.py` now installs twice: once through the API, and once with the API refusing and only the redirect answering. The live page redirects to `v0.1.0`.
+
 ### Reranking with a local cross-encoder (B4)
 
 `ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.
