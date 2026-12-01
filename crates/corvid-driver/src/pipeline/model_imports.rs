@@ -60,6 +60,9 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
             Some(ModelFormat::Whisper) => {
                 WhisperModel::open(&path, &import.module).map(|model| LoadedModel::Speech(Arc::new(model)))
             }
+            Some(ModelFormat::SentenceEncoder) => {
+                corvid_models::SentenceEncoder::open(&path, &import.module).map(|model| LoadedModel::Embedder(Arc::new(model)))
+            }
             Some(ModelFormat::Reranker) => {
                 corvid_models::RerankerModel::open(&path, &import.module).map(|model| LoadedModel::Reranker(Arc::new(model)))
             }

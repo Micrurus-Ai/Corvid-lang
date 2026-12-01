@@ -187,7 +187,7 @@ What stays first: the in-flight traces declaration (lineage L3a and L3b) is fini
           - [x] A prompt citing a grounded record checked the answer against the record's debug or JSON text, which no real answer quotes, so citing a search result always failed. Found 2026-11-30 by E4c-1. Done the same day: a grounded value's citable texts are the strings it holds, each checked on its own.
         - [ ] E4c-2. A warning on the old tools and the `[rag]` setting, naming the migration; the invention entry moves to typed tables. Designed 2026-11-30 as a general `@retired("…")` annotation ([proposal](proposals/retired-declarations.md), review item 20), so any library can retire a declaration, not only `std/rag`; building waits for frontend review or one working day.
         - [ ] E4c-3. Remove them one release later.
-    - [ ] E5. Local sentence-embedding models through `import model`.
+    - [x] E5. Local sentence-embedding models through `import model`. Done 2026-12-01.
     - [x] E6. Docs, tour, invention entry. Done 2026-11-30: `corvid tour --topic embeddings`.
 
 13. **AI breadth.** Every kind of model on one declaration: hosted transcription (the same `Stream<Segment>` as local Whisper), speech, images, reranking, hybrid search, provider caching and batch requests, each typed, costed and replayable. [Proposal](proposals/ai-breadth.md), review-brief item 14.

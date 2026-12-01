@@ -78,7 +78,7 @@ agent closest(question: String) -> List<Ranked<Passage>>:
   - [x] E3a. PostgreSQL, exact (2026-11-30): the column is a `corvid_embedding_<dimension>` domain over `bytea` holding the SQLite stored form, checked by the database; ranking is the interpreter's, as on SQLite.
   - [x] E3b. pgvector's `vector(N)`, ranking in the database, and `searched approximately` planning an HNSW index (2026-11-30).
 - [ ] E4. `std/rag.cor` moves onto tables. E4a done 2026-11-30: `rag_search` without an embedder returns `Err` naming the fix, and `rag_search_keywords` is word matching asked for by name. Remaining: `rag_search` without an embedder is refused by name instead of falling back to keyword search, and the `[rag] embedder` setting is retired in favor of the model in the type, with a migration note.
-- [ ] E5. Local sentence-embedding models through `import model`.
+- [x] E5. Local sentence-embedding models through `import model` (2026-12-01): see [E5](#e5-embeddings-from-a-local-model).
 - [x] E6. Docs, tour, invention entry ("Embeddings that know their model"): `corvid tour --topic embeddings`, the catalog entry, the proof-matrix row and the README row (2026-11-30). Updated as E4c and E5 land.
 
 ## E3b: pgvector on PostgreSQL
