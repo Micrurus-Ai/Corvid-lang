@@ -362,15 +362,15 @@ pub fn build_wasm_with_component_locations(
                     Some(module) => (module.path.as_path(), module.source.as_str()),
                     None => (entry.as_path(), source.as_str()),
                 };
-                let before = text.get(..span.start)?;
                 let path = path.strip_prefix(project).unwrap_or_else(|_| Path::new(path.file_name().unwrap_or_default()));
-                let line = 1 + before.bytes().filter(|b| *b == b'\n').count();
+                // The one line-and-column reading: an offset inside a
+                // character of a non-ASCII line no longer loses the location.
+                let (line, column) = corvid_ast::line_column(text, span.start);
                 if !imported.contains_key(&id) {
                     if let Some(location) = line.checked_sub(first_component_line).and_then(|i| component_locations.get(i)) {
                         return Some(location.clone());
                     }
                 }
-                let column = 1 + before.rsplit('\n').next()?.chars().count();
                 Some(format!("{}:{line}:{column}", path.to_string_lossy().replace('\\', "/")))
             };
             let artifacts = corvid_codegen_wasm::emit_wasm_with_locations(&frontend.ir, &stem, &locate)
