@@ -204,8 +204,10 @@ start, each call it already made is answered from its journal: no paid
 model call and no tool with a side effect is repeated. A call is matched
 by what it is and how many identical calls came before it, so the same
 tool called twice with the same arguments gets its own two results back.
-A secret read or a random token is never journaled, and a streamed
-prompt is not journaled yet.
+A streamed prompt is journaled whole when its stream ends, and a job that
+runs again receives the same chunks; a stream that fails part-way records
+nothing, so the next run asks again. A secret read or a random token is
+never journaled.
 
 ## Examples in the wild
 

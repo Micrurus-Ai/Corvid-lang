@@ -1227,31 +1227,7 @@ impl Runtime {
                 serde_json::Value::String(s) => s,
                 other => other.to_string(),
             };
-            let bounds = resp.chunk_boundaries.unwrap_or_default();
-            let mut chunks: Vec<LlmStreamChunk> = Vec::new();
-            let mut start = 0usize;
-            for b in &bounds {
-                let end = (*b as usize).min(text.len());
-                if end > start {
-                    chunks.push(LlmStreamChunk {
-                        delta: text[start..end].to_string(),
-                        done: false,
-                        usage: None,
-                        confidence: None,
-                    });
-                    start = end;
-                }
-            }
-            if start < text.len() || chunks.is_empty() {
-                chunks.push(LlmStreamChunk {
-                    delta: text[start..].to_string(),
-                    done: true,
-                    usage: None,
-                    confidence: None,
-                });
-            } else if let Some(last) = chunks.last_mut() {
-                last.done = true;
-            }
+            let chunks = rechunk(&text, &resp.chunk_boundaries.unwrap_or_default());
             return Ok(Box::pin(futures::stream::iter(chunks.into_iter().map(Ok))));
         }
 
@@ -1270,6 +1246,38 @@ impl Runtime {
                 sampling: req.sampling.to_trace_json(),
             });
         }
+        // In a durable job a streamed answer is journaled whole when its
+        // stream ends, with its chunk boundaries, and an answer an earlier
+        // attempt recorded is served at those boundaries instead of asking
+        // the provider again (batch requests BR-1).
+        let journaled = self.journal_lookup(
+            "model",
+            serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": req.rendered, "args": req.args }),
+        )?;
+        let journal_label = match journaled {
+            super::job_journal::Journaled::Served(recorded) => {
+                let text = recorded["response"].as_str().map(str::to_owned).unwrap_or_else(|| recorded["response"].to_string());
+                let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
+                let bounds: Vec<u64> = serde_json::from_value(recorded["chunk_boundaries"].clone()).unwrap_or_default();
+                self.record_model_usage(&req.prompt, &req.model, self.llms.adapter_name_for_model(&req.model), usage);
+                if self.tracer.is_enabled() {
+                    self.tracer.emit(TraceEvent::LlmResult {
+                        ts_ms: now_ms(),
+                        run_id: self.tracer.run_id().to_string(),
+                        prompt: req.prompt.clone(),
+                        model: Some(req.model.clone()),
+                        model_version: trace_model_version.clone(),
+                        result: serde_json::Value::String(text.clone()),
+                        chunk_boundaries: Some(bounds.clone()),
+                        engine: None,
+                        device: None,
+                    });
+                }
+                return Ok(Box::pin(futures::stream::iter(rechunk(&text, &bounds).into_iter().map(Ok))));
+            }
+            super::job_journal::Journaled::Record(label) => Some(label),
+            super::job_journal::Journaled::Off => None,
+        };
         let inner = self.llms.stream(&req.as_ref()).await?;
         // The whole runtime, not just its tracer: a stream records its
         // usage when it ends, through the same path a whole call uses.
@@ -1277,8 +1285,8 @@ impl Runtime {
         let prompt_name = req.prompt.clone();
         let model_name = req.model.clone();
         let accumulate = futures::stream::unfold(
-            (inner, String::new(), Vec::<u64>::new(), false, runtime, prompt_name, model_name, trace_model_version),
-            |(mut inner, mut text, mut bounds, mut finished, runtime, prompt_name, model_name, model_version)| async move {
+            (inner, String::new(), Vec::<u64>::new(), false, runtime, prompt_name, model_name, trace_model_version, journal_label),
+            |(mut inner, mut text, mut bounds, mut finished, runtime, prompt_name, model_name, model_version, journal_label)| async move {
                 if finished {
                     return None;
                 }
@@ -1291,11 +1299,17 @@ impl Runtime {
                             // The provider reports usage on the last
                             // chunk; a provider that reports none
                             // records zero tokens, as a whole call does.
+                            let usage = chunk.usage.unwrap_or_default();
+                            if let Some(label) = &journal_label {
+                                if let Err(error) = runtime.journal_record(label, &serde_json::json!({ "response": text, "usage": usage, "chunk_boundaries": bounds })) {
+                                    return Some((Err(error), (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label)));
+                                }
+                            }
                             runtime.record_model_usage(
                                 &prompt_name,
                                 &model_name,
                                 runtime.llms.adapter_name_for_model(&model_name),
-                                chunk.usage.unwrap_or_default(),
+                                usage,
                             );
                             let tracer = &runtime.tracer;
                             if tracer.is_enabled() {
@@ -1314,20 +1328,25 @@ impl Runtime {
                         }
                         Some((
                             Ok(chunk),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version),
+                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
                         ))
                     }
                     Some(Err(e)) => {
                         finished = true;
                         Some((
                             Err(e),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version),
+                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
                         ))
                     }
                     None => {
                         // Provider ended without a done marker:
                         // record what we have.
                         finished = true;
+                        if let Some(label) = &journal_label {
+                            if let Err(error) = runtime.journal_record(label, &serde_json::json!({ "response": text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": bounds })) {
+                                return Some((Err(error), (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label)));
+                            }
+                        }
                         runtime.record_model_usage(
                             &prompt_name,
                             &model_name,
@@ -1355,7 +1374,7 @@ impl Runtime {
                                 usage: None,
                                 confidence: None,
                             }),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version),
+                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
                         ))
                     }
                 }
@@ -1507,8 +1526,8 @@ impl Runtime {
         let mut result_trace_model_version = trace_model_version.clone();
         // In a durable job, an answer an earlier attempt recorded is served
         // instead of asking the provider again (batch requests BR-1). A
-        // streamed prompt delivers its answer as it arrives and is not
-        // journaled; a request with a tool turn belongs to a function-calling
+        // streamed prompt is journaled by `call_llm_stream` when its stream
+        // ends; a request with a tool turn belongs to a function-calling
         // prompt, which journals its own turns.
         let journaled = if !streamed && req.tool_turn.is_none() {
             self.journal_lookup(
@@ -2261,4 +2280,26 @@ fn db_query_rows_to_envelope(rows: &crate::db::DbQueryRows) -> serde_json::Value
         })
         .collect();
     serde_json::Value::Array(results)
+}
+
+/// A whole streamed answer cut back into the chunks it arrived in, at the
+/// recorded byte offsets: how a replay and a job journal serve a stream as
+/// it was first delivered.
+fn rechunk(text: &str, bounds: &[u64]) -> Vec<crate::llm::LlmStreamChunk> {
+    use crate::llm::LlmStreamChunk;
+    let mut chunks: Vec<LlmStreamChunk> = Vec::new();
+    let mut start = 0usize;
+    for b in bounds {
+        let end = (*b as usize).min(text.len());
+        if end > start {
+            chunks.push(LlmStreamChunk { delta: text[start..end].to_string(), done: false, usage: None, confidence: None });
+            start = end;
+        }
+    }
+    if start < text.len() || chunks.is_empty() {
+        chunks.push(LlmStreamChunk { delta: text[start..].to_string(), done: true, usage: None, confidence: None });
+    } else if let Some(last) = chunks.last_mut() {
+        last.done = true;
+    }
+    chunks
 }

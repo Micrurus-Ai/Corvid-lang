@@ -57,7 +57,8 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
 - [x] BR-1 (2026-12-01). Journal every model and tool call in a durable job, and serve it when the job runs again, so a resumed job repeats nothing.
   - In the runtime, at the one place each model call and each tool call passes, beside the replay check: `call/<kind>/<fingerprint>/<occurrence>`, recorded as a `call_result` checkpoint, which uses none of a loop's allowance.
   - One layer per call: a function-calling prompt journals its own turns and functions, so its requests (which carry a tool turn) and the calls inside its functions (run inside `already_journaled`) are left out.
-  - Never journaled: secret reads and random tokens, streamed prompts (filed), and replays.
+  - Never journaled: secret reads and random tokens, and replays.
+  - A streamed prompt is journaled whole when its stream ends, with its chunk boundaries, and served in the same chunks (2026-12-01); a stream that fails part-way records nothing.
 - [x] BR-2 (2026-12-01). A job waits with its lease released and runs again at its time.
   - The state is `provider_wait`, named for what the job waits on, not for batches alone: any call that answers later can use it. A call ends the run with `RuntimeError::JobWaiting { until_ms, reason }`; the worker releases the lease (`wait_leased`), sets `next_run_ms`, and leaves the attempt count unchanged, because waiting is not failing.
   - When it runs again, its journal serves every call it already made, so the calls before the wait are not repeated.
