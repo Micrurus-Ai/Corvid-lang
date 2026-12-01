@@ -750,10 +750,13 @@ Requester ≠ approver is enforced by serve, not only by audit.
 
 The `identity` block uses `first_login: open` with tenant
 `code-maintenance` and no `default_role`, so a person who signs in holds
-no role (see `crates/corvid-runtime/src/auth/provisioning.rs`). No
-`corvid` command grants a role today; the serve tests grant one directly
-in `auth.sqlite` (see `crates/corvid-cli/tests/serve_smoke.rs`). Until a
-role is granted, nobody can decide an approval.
+no role (see `crates/corvid-runtime/src/auth/provisioning.rs`), and
+nobody can decide an approval until a reviewer is granted the role.
+Once a person has signed in, grant the role with `corvid auth actors` (to
+find their actor id) and `corvid auth grant reviewer --to <actor id>`,
+which writes the store serve reads and records `role.granted` (see
+`crates/corvid-cli/src/auth_cmd/roles.rs`); `corvid auth revoke reviewer
+--from <actor id>` takes it back and ends their sessions.
 
 ### Inspecting the queue
 

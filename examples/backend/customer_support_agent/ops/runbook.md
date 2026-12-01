@@ -1099,18 +1099,18 @@ read them.
 ### Granting the reviewer role
 
 The block's `roles:` gives `reviewer` the `approvals.decide` permission.
-Corvid has no command that grants a role to a signed-up person yet; a
-grant is a row in `auth_actor_roles` in
-`$CORVID_SERVE_DATA_DIR/auth.sqlite`:
+Once a person has signed in, grant them the role in the store serve reads
+(`$CORVID_SERVE_DATA_DIR/auth.sqlite`):
 
 ```
-sqlite3 "$CORVID_SERVE_DATA_DIR/auth.sqlite" \
-  "insert or ignore into auth_actor_roles (actor_id, role, granted_ms)
-   values ('<actor id from GET /auth/session>', 'reviewer', strftime('%s','now')*1000);"
+corvid auth actors                               # find their actor id
+corvid auth grant reviewer --to <actor id>
 ```
 
-Record each grant in your change log. Roles are read fresh on each
-decision, so removing the row removes the authority.
+The role must be one the program declares, and each grant is recorded in
+the auth audit log as `role.granted` (see
+`crates/corvid-cli/src/auth_cmd/roles.rs`). Roles are read fresh on each
+decision.
 
 ### Restricting who can sign in
 
@@ -1120,10 +1120,9 @@ people can join.
 
 ### Offboarding a person
 
-1. Delete their `auth_actor_roles` rows.
-2. `POST /auth/logout` ends a session from the person's browser; to end
-   all of a person's sessions, revoke them in `auth.sqlite`.
-3. Keep `approvals.sqlite` intact: the audit trail outlives the person.
+1. `corvid auth revoke reviewer --from <actor id>` takes the role and ends
+   all of the person's sessions at once (recorded as `role.revoked`).
+2. Keep `approvals.sqlite` intact: the audit trail outlives the person.
 
 Multi-tenant onboarding, per-tenant policy corpora and tenant isolation
 checks are part of the design, not of the served app; Corvid has no

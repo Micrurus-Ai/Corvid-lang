@@ -538,8 +538,8 @@ use it. Supply metrics, alert rules and paging routes yourself.
 
 **Recover:**
 
-- Missing role: see §13 — this app's identity block grants no role on
-  sign-in.
+- Missing role: `corvid auth grant reviewer --to <actor id>` (see §13) —
+  this app's identity block grants no role on sign-in.
 - Approved but the call fails: supply implementations for the five tools
   (a `tools.py` beside the source, or `corvid serve --with-tools-cdylib`).
 - Approvals vanished after a restart: `CORVID_SERVE_DATA_DIR` was not set.
@@ -673,13 +673,15 @@ local store (`target/approvals.db`), not on `corvid serve`'s queue.
    gives the `reviewer` role (`403`).
 6. The reviewer is not the requester (separation of duties).
 
-**Known gap:** the identity block declares no `default_role`, and Corvid has
-no command that grants a role in `corvid serve`'s auth store; roles are
-granted only at provisioning (see
-`crates/corvid-runtime/src/auth/provisioning.rs`). As shipped, a person who
-signs in holds no role, so no one can decide these approvals. Add
-`default_role` or invitations to the identity block before relying on the
-queue.
+**Granting the role:** the identity block declares no `default_role`, so a
+person who signs in holds no role (see
+`crates/corvid-runtime/src/auth/provisioning.rs`) and no one can decide these
+approvals until a reviewer is granted it. Once they have signed in:
+`corvid auth actors` to find their actor id, then `corvid auth grant reviewer
+--to <actor id>`, which writes the store serve reads and records
+`role.granted` (see `crates/corvid-cli/src/auth_cmd/roles.rs`).
+`corvid auth revoke reviewer --from <actor id>` takes it back and ends their
+sessions.
 
 ### Per-contract considerations
 
