@@ -78,7 +78,7 @@ Each annotation produces a compile-time or runtime guarantee:
 - `@retry(max_attempts: 3, backoff: exponential 250)` — the
   agent-side default retry policy for durable jobs executing this
   agent (`backoff` takes `linear` or `exponential` with a
-  milliseconds base; enqueue-time flags take precedence).
+  milliseconds base; an enqueue-time `--max-retries` takes precedence).
 - `@idempotency(key: order_id)` — names the agent PARAMETER whose
   value derives the durable job's idempotency key. The checker
   verifies the name matches a declared String or Int parameter.
@@ -88,8 +88,9 @@ Both compile into the agent's IR metadata. A durable action run in
 down, a runtime error) is tried again after its backoff, up to
 `max_attempts` in all, its journal sparing every call an earlier attempt
 made. A declared error result is the action's answer and is not retried.
-`corvid jobs enqueue` still reads its retries from flags; defaults from
-the annotation there are the queue's follow-up (tracked in ROADMAP).
+`corvid jobs enqueue` takes its retries from `--max-retries`, else from
+the agent's `@retry` when `--source` names the program, else none: a job
+never repeats work no one chose to repeat.
 
 ### Retiring a declaration
 
