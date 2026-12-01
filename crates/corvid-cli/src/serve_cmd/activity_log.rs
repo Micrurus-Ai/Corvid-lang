@@ -104,6 +104,76 @@ pub(super) fn ran(state: &ServeState, id: Option<&str>, agent: &str, outcome: &R
     logged(state.activity.set_execution(id, &execution_of(state, agent, outcome)));
 }
 
+/// A succeeded reversible run's change: the rows it wrote, kept for undo,
+/// and its entry marked undoable. A run that failed, wrote nothing, or wrote
+/// what undo cannot restore offers no undo.
+pub(super) fn changed(state: &ServeState, id: &str, outcome: &Result<Value, RunError>, log: &corvid_runtime::change_log::ChangeLog) {
+    let succeeded = matches!(outcome, Ok(value) if !matches!(value, Value::ResultErr(_)));
+    let changes = log.net_changes();
+    if !succeeded || changes.is_empty() || log.unrestorable().is_some() {
+        return;
+    }
+    logged(state.activity.set_changes(id, &changes));
+    logged(state.activity.set_undo(id, &serde_json::json!({ "available": true })));
+}
+
+/// `POST /__activity/<id>/undo`: undo the person's own reversible change.
+/// The action's `requires` is checked for them now; each row the change
+/// wrote must still hold the revision it left, or the answer is
+/// `Conflict.Changed` with the current rows, and the newer edit is kept.
+pub(super) async fn undo(State(state): State<Arc<ServeState>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    let path = format!("/__activity/{id}/undo");
+    let enforced = match super::enforce_route_policy(&state, &super::assistant_endpoint::signed_in(), HttpMethod::Post, &path, &headers) {
+        Ok(enforced) => enforced,
+        Err(refused) => return refused,
+    };
+    let (tenant, actor) = (enforced.actor.tenant_id.clone(), enforced.actor.id.clone());
+    let entry = match state.activity.get(&id, &tenant, &actor) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return private((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "unknown_activity" }))).into_response()),
+        Err(error) => return store_failure(error),
+    };
+    let not_undoable = |detail: &str| {
+        private((StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": "not_undoable", "detail": detail }))).into_response())
+    };
+    if entry.undo != Some(serde_json::json!({ "available": true })) {
+        return not_undoable("this change cannot be undone, or already was");
+    }
+    let Some(endpoint) = state.action_catalog.iter().find(|endpoint| endpoint.name == entry.action) else {
+        return not_undoable("the action no longer exists");
+    };
+    // The person's authority, now: undoing is calling the action again.
+    if endpoint.policy.requires_auth() {
+        if let Err(refused) = super::enforce_route_policy(&state, &endpoint.policy, HttpMethod::Post, &endpoint.path, &headers) {
+            return refused;
+        }
+    }
+    let changes = match state.activity.changes(&id) {
+        Ok(changes) => changes,
+        Err(error) => return store_failure(error),
+    };
+    let at_ms = super::epoch_ms();
+    match corvid_vm::undo_changes(&state.ir, &state.runtime, &changes).await {
+        Ok(corvid_vm::UndoOutcome::Undone) => {
+            logged(state.activity.set_undo(&id, &serde_json::json!({ "status": "undone", "by": actor, "at_ms": at_ms })));
+            match state.activity.get(&id, &tenant, &actor) {
+                Ok(Some(entry)) => private(Json(entry).into_response()),
+                Ok(None) => private((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "unknown_activity" }))).into_response()),
+                Err(error) => store_failure(error),
+            }
+        }
+        Ok(corvid_vm::UndoOutcome::Conflict(current)) => {
+            logged(state.activity.set_undo(&id, &serde_json::json!({ "status": "conflict", "at_ms": at_ms, "current": current })));
+            let conflict = serde_json::json!({ "tag": "variant", "type": "Conflict", "variant": "Changed", "fields": current });
+            private((StatusCode::CONFLICT, Json(conflict)).into_response())
+        }
+        Err(reason) => {
+            eprintln!("corvid serve: undo of {id} failed: {reason}");
+            private((StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "undo_failed" }))).into_response())
+        }
+    }
+}
+
 /// A reviewer decided the approval `approval_id`: its call's approval part,
 /// and, when denied, its end.
 pub(super) fn reviewed(state: &ServeState, approval_id: &str, reviewer: &str, approved: bool) {

@@ -1,5 +1,47 @@
 # Corvid dev log
 
+### `trace-diff --stack` walks the range that was typed, even in CI
+
+The first pull request through GitHub CI failed seven `stacked_driver` tests. When `GITHUB_BASE_REF` and `GITHUB_HEAD_REF` were set, as on every pull-request job, `corvid trace-diff --stack` replaced the commits the caller typed with the job's branch names, and the test's own repository has no such branches. That was a hidden default, not only a test problem: a developer passing explicit commits in CI was silently given another range.
+
+Now `--stack` always walks the positional `<base>..<head>`. The CI boundaries are taken only when asked for by name, `--stack=ci`, which is refused outside a CI job and records the range it walked. No workflow or document used the old behaviour.
+
+**Proof:** `stacked_driver` passes with and without the pull-request variables set, and a new test checks that the typed range wins inside a CI environment, that `--stack=ci` reads it, and that it is refused outside one.
+
+### Agent activity, AA-2: undo a reversible change, and keep a newer edit
+
+A person can now undo what was done in their name, for any action whose effects allow it. `POST /__activity/<id>/undo`:
+- checks the action's `requires` for them afresh;
+- checks that every row the change wrote still holds the revision the change left it at;
+- restores the rows in one transaction.
+
+If any row moved on, nothing is restored, and the answer is `409` `Conflict.Changed` with the current rows, so a teammate's newer edit is kept.
+
+**Which actions can be undone is the compiler's decision.** An action is undoable when everything it can reach is reversible in the effect system: its tools declare `reversible: true`, and it otherwise only writes tables. The existing effect walk gained a strict mode for this. The scheduling walk treats what it cannot see as reversible and never looks inside fan-out bodies, lambdas or `atomic:` blocks; the strict walk enters all three and counts anything unseen as irreversible.
+
+**Undo restores exactly what changed.** A reversible run carries a `ChangeLog`. The interpreter records each insert, save and delete at the language's one table write point: the row before and the revision after. Nothing is written for undo by the action's author.
+
+**Narrowed:** a table with `Secret` columns never offers undo, because its public form hides the secret and a restore would write the redaction over the real value.
+
+**Found:**
+- the scheduling walk's blind spots, filed on the roadmap;
+- my undo test at first covered only a save, so insert and delete are now proved with a second app.
+
+**Proof:**
+- `serve_activity_undo`, the board's `move_card`: restore, a conflict that keeps the newer edit, and refusal after revocation;
+- `serve_activity_undo_rows`, an expense tracker: an insert and a delete undone;
+- `undo_reversibility`: an irreversible tool reached directly, in a fan-out, or through a helper agent rules undo out.
+
+### A native link never reads a half-written runtime archive
+
+Under the gate's parallel load, the first native build of a test sometimes failed right after the runtime's sources changed. The Mac session saw the same in a ten-way stress run. Cargo rewrites `target/<profile>/libcorvid_runtime.a` in place when any process rebuilds it, and native builds both check that file's stamp and link it, so a check or a link could read half an archive.
+
+**The fix:**
+- A checked development archive is linked from a whole copy named for its runtime stamp. The copy is written to a temporary name and renamed into place, so it is complete the moment it exists.
+- Copies for older stamps are removed. An installed archive, which no build rewrites, is linked where it is.
+- Rebuilds within one process run one at a time, and a stamp check that reads the archive mid-rewrite rebuilds and reads it again, a few times, before the archive is called stale.
+
+**Proof:** a unit test that a checked archive is linked from a settled copy and an older copy is removed; the driver's 44 native tests and the native parity tests through the new path.
 ### A source-built CLI deploys with the first nightly that contains it
 
 Nightlies are built once a day now, so the Dockerfile a source-built CLI wrote, pinned to `nightly-<date>-<its commit>`, almost always named a release that does not exist, and `docker build` failed. The pin is now `containing-<date>-<commit>`. When the image is built, the Dockerfile lists the published nightlies on or after that date, oldest first, and asks GitHub's compare API which commit contains the CLI's; the first that does is installed, the closest match. When none contains it yet (the commit is newer than the last nightly, or never reached main), the build stops and says the next nightly comes at 02:37 UTC or a tag can be passed, rather than quietly installing a different Corvid than the one that packaged the app. A hosted release still pins its own tag.

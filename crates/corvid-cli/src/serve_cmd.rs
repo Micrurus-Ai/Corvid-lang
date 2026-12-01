@@ -586,6 +586,7 @@ pub(crate) fn cmd_serve(
         // A signed-in person's own action history (agent activity AA-1).
         .route("/__activity", on(MethodFilter::GET, activity_log::list))
         .route("/__activity/:id", on(MethodFilter::GET, activity_log::get))
+        .route("/__activity/:id/undo", on(MethodFilter::POST, activity_log::undo))
         .route(action_runs::STATUS_ROUTE, on(MethodFilter::GET, action_runs::status))
         .route(action_runs::PROGRESS_ROUTE, on(MethodFilter::GET, action_runs::progress))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))

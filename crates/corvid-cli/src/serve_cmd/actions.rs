@@ -200,9 +200,19 @@ pub(super) async fn run_admitted(
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,
     };
+    // A reversible action's run records the rows it changes, so the person
+    // can undo it (agent activity AA-2).
+    let change_log = (endpoint.reversible && activity.is_some()).then(corvid_runtime::change_log::ChangeLog::new);
+    let runtime = match &change_log {
+        Some(log) => runtime.with_change_log(log.clone()),
+        None => runtime,
+    };
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
     let ended = super::action_runs::ended_state(&outcome);
     super::activity_log::ran(state, activity.as_deref(), &endpoint.agent, &outcome);
+    if let (Some(id), Some(log)) = (activity.as_deref(), &change_log) {
+        super::activity_log::changed(state, id, &outcome, log);
+    }
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(Value::ResultErr(_)));
     let mut response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);

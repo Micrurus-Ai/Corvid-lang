@@ -79,13 +79,35 @@ impl<'ir> Interpreter<'ir> {
                 // commit can name it and the revision it reached.
                 let key = self.live_key(record, table, &arg).map_err(fail)?;
                 let target = TableRef { row_key: Some(&key), ..target };
+                // A reversible action's run records each row it changes
+                // (agent activity AA-2): a save reads the stored row first.
+                let log = self.runtime.change_log().cloned();
+                let before = match (&log, op) {
+                    (Some(_), TableOp::Save) => {
+                        let key_json: serde_json::Value = serde_json::from_str(&key).map_err(|e| fail(e.to_string()))?;
+                        self.row_by_key(record, table, &target, &key_json).await.map_err(fail)?
+                    }
+                    _ => None,
+                };
                 let outcome = match op {
                     TableOp::Insert => self.runtime.table_insert(&target, row).await,
                     TableOp::Save => self.runtime.table_save(&target, row).await,
                     _ => self.runtime.table_delete(&target, row).await,
                 };
                 match outcome.map_err(runtime_error)? {
-                    Ok(stored) => Value::ResultOk(BoxedValue::new(self.row_value(record, table, stored).map_err(fail)?)),
+                    Ok(stored) => {
+                        let stored = self.row_value(record, table, stored).map_err(fail)?;
+                        if let Some(log) = &log {
+                            let kind = match op {
+                                TableOp::Insert => corvid_runtime::change_log::ChangeKind::Inserted,
+                                TableOp::Save => corvid_runtime::change_log::ChangeKind::Saved,
+                                _ => corvid_runtime::change_log::ChangeKind::Deleted,
+                            };
+                            let before = if matches!(op, TableOp::Delete) { Some(&stored) } else { before.as_ref() };
+                            self.record_change(log, record, table, kind, before, &stored).map_err(fail)?;
+                        }
+                        Value::ResultOk(BoxedValue::new(stored))
+                    }
                     Err(conflict) => {
                         let case = conflict.case();
                         let row = conflict.into_row().map(|row| self.row_value(record, table, row)).transpose().map_err(fail)?;
@@ -626,7 +648,7 @@ impl<'ir> Interpreter<'ir> {
     /// snapshot encodes rows with the same encoder, and
     /// `LiveRow::from_json` reads its key from that JSON, so the two
     /// agree by construction.
-    fn live_key(&self, record: &IrType, table: &IrTable, value: &Value) -> Result<String, String> {
+    pub(super) fn live_key(&self, record: &IrType, table: &IrTable, value: &Value) -> Result<String, String> {
         let Value::Struct(fields) = value else {
             return Err(format!("a `{}` row is {}", record.name, value.type_name()));
         };
@@ -646,7 +668,7 @@ impl<'ir> Interpreter<'ir> {
         Ok(serde_json::Value::Array(values).to_string())
     }
 
-    fn value_row(&self, record: &IrType, table: &IrTable, value: &Value) -> Result<Row, String> {
+    pub(super) fn value_row(&self, record: &IrType, table: &IrTable, value: &Value) -> Result<Row, String> {
         let Value::Struct(fields) = value else {
             return Err(format!("a `{}` row is {}", record.name, value.type_name()));
         };
@@ -689,7 +711,7 @@ impl<'ir> Interpreter<'ir> {
     }
 
     /// A stored row as a record value.
-    fn row_value(&self, record: &IrType, table: &IrTable, row: Row) -> Result<Value, String> {
+    pub(super) fn row_value(&self, record: &IrType, table: &IrTable, row: Row) -> Result<Value, String> {
         let key = self.sealing_key(record, table)?;
         let sealed = |field: &corvid_ir::IrField| key.is_some() && corvid_runtime::tables::is_sealed_column(&field.ty);
         // The row's key is read first, from its plain columns, to name the
@@ -761,7 +783,7 @@ impl<'ir> Interpreter<'ir> {
     }
 
     /// A field value as its column value, stored as `column_kind` says.
-    fn to_column(&self, value: &Value, ty: &Type) -> Result<DbValue, String> {
+    pub(super) fn to_column(&self, value: &Value, ty: &Type) -> Result<DbValue, String> {
         let ty = untainted(ty);
         let (kind, nullable) = column_kind(ty);
         if kind == ColumnKind::Json {
@@ -917,12 +939,12 @@ fn next_operand(operands: &mut std::vec::IntoIter<Value>) -> Result<Value, Strin
 }
 
 /// How each of a table's columns is stored, in declaration order.
-fn column_kinds(record: &IrType) -> Vec<ColumnKind> {
+pub(super) fn column_kinds(record: &IrType) -> Vec<ColumnKind> {
     record.fields.iter().map(|field| column_kind(&field.ty).0).collect()
 }
 
 /// The table as the runtime sees it, on the engine its database names.
-fn table_target<'t>(
+pub(super) fn table_target<'t>(
     table: &'t IrTable,
     kinds: &'t [ColumnKind],
     transaction: Option<&'t corvid_runtime::tables::TableTransaction>,

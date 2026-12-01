@@ -115,6 +115,9 @@ pub struct Runtime {
     /// caller watches it (live fan-out progress FP-1). Every branch's runtime
     /// is a clone, so nested groups report to the same run.
     run_progress: Option<Arc<crate::run_progress::RunProgress>>,
+    /// The table rows a reversible action's run changed, so the change can
+    /// be undone (agent activity AA-2).
+    change_log: Option<Arc<crate::change_log::ChangeLog>>,
     /// The prices the program declares on its models, by model name (model
     /// prices MP-1). Kept apart from `model_catalog`, which routing and
     /// failover read, so declaring a price changes what a call costs and
@@ -256,6 +259,19 @@ impl Runtime {
     /// The live progress this runtime's fan-out reports to, if watched.
     pub fn run_progress(&self) -> Option<&Arc<crate::run_progress::RunProgress>> {
         self.run_progress.as_ref()
+    }
+
+    /// A clone of this runtime that records the table rows its run changes
+    /// into `log` (agent activity AA-2).
+    pub fn with_change_log(&self, log: Arc<crate::change_log::ChangeLog>) -> Runtime {
+        let mut clone = self.clone();
+        clone.change_log = Some(log);
+        clone
+    }
+
+    /// The change log this runtime's table writes are recorded into, if any.
+    pub fn change_log(&self) -> Option<&Arc<crate::change_log::ChangeLog>> {
+        self.change_log.as_ref()
     }
 
     pub fn builder() -> RuntimeBuilder {

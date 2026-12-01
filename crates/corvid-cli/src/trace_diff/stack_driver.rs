@@ -54,13 +54,15 @@ use super::TraceDiffArgs;
 /// Parsed value of the `--stack[=<spec>]` flag.
 #[derive(Debug, Clone)]
 pub(crate) enum StackSpec {
-    /// `--stack` alone. Commit range is derived from the
-    /// positional `<base>..<head>` args; in CI, env vars
-    /// (`GITHUB_BASE_REF` / `CI_MERGE_REQUEST_DIFF_BASE_SHA`)
-    /// override the positional SHAs so jobs can invoke the CLI
-    /// without copy-pasting the PR boundaries into the command
-    /// line.
+    /// `--stack` alone: the commit range is the positional
+    /// `<base>..<head>` the caller wrote, always. The environment never
+    /// overrides what was typed.
     AutoRange,
+    /// `--stack=ci`: the range is the CI job's pull-request boundaries,
+    /// from `GITHUB_BASE_REF` and `GITHUB_HEAD_REF` (or `GITHUB_SHA`),
+    /// or GitLab's `CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA`.
+    /// Asked for by name, and refused outside such a job.
+    Ci,
     /// `--stack=<git-range-expression>` — anything `git log`
     /// accepts as a range (`main..feature`, `HEAD~5..HEAD`,
     /// `abc123..def456`, etc.). Positional base/head are still
@@ -83,6 +85,9 @@ pub(crate) fn parse_stack_spec(raw: &str) -> Result<StackSpec, String> {
     if trimmed.is_empty() {
         return Ok(StackSpec::AutoRange);
     }
+    if trimmed.eq_ignore_ascii_case("ci") {
+        return Ok(StackSpec::Ci);
+    }
     if trimmed.contains(',') {
         let shas: Vec<String> = trimmed
             .split(',')
@@ -97,28 +102,27 @@ pub(crate) fn parse_stack_spec(raw: &str) -> Result<StackSpec, String> {
     Ok(StackSpec::Range(trimmed.to_string()))
 }
 
-/// Resolve the (base, head) pair for `AutoRange` mode. CI env
-/// vars win over positional args so the CLI works in a vanilla CI
-/// job configuration. GitHub Actions sets `GITHUB_BASE_REF` +
-/// `GITHUB_HEAD_REF`; GitLab sets `CI_MERGE_REQUEST_DIFF_BASE_SHA`
-/// + `CI_COMMIT_SHA`. When neither is set, positional wins.
-fn auto_resolve_range(positional_base: &str, positional_head: &str) -> (String, String) {
+/// The CI job's pull-request boundaries, for `--stack=ci`: GitHub
+/// Actions sets `GITHUB_BASE_REF` and `GITHUB_HEAD_REF`; GitLab sets
+/// `CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA`. `None` outside
+/// such a job.
+fn ci_range() -> Option<(String, String)> {
     let gha_base = std::env::var("GITHUB_BASE_REF").ok().filter(|s| !s.is_empty());
     let gha_head = std::env::var("GITHUB_HEAD_REF")
         .ok()
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("GITHUB_SHA").ok().filter(|s| !s.is_empty()));
     if let (Some(base), Some(head)) = (gha_base, gha_head) {
-        return (base, head);
+        return Some((base, head));
     }
     let gl_base = std::env::var("CI_MERGE_REQUEST_DIFF_BASE_SHA")
         .ok()
         .filter(|s| !s.is_empty());
     let gl_head = std::env::var("CI_COMMIT_SHA").ok().filter(|s| !s.is_empty());
     if let (Some(base), Some(head)) = (gl_base, gl_head) {
-        return (base, head);
+        return Some((base, head));
     }
-    (positional_base.to_string(), positional_head.to_string())
+    None
 }
 
 /// Resolve the stack's commit list. Returns `(parent_of_first,
@@ -133,7 +137,15 @@ fn resolve_commits_with_base(
 ) -> Result<(String, Vec<String>)> {
     match spec {
         StackSpec::AutoRange => {
-            let (base, head) = auto_resolve_range(positional_base, positional_head);
+            let commits = git_log_range(&format!("{positional_base}..{positional_head}"))?;
+            Ok((positional_base.to_string(), commits))
+        }
+        StackSpec::Ci => {
+            let Some((base, head)) = ci_range() else {
+                anyhow::bail!(
+                    "`--stack=ci` reads the pull request's boundaries from the CI job (GITHUB_BASE_REF and GITHUB_HEAD_REF, or GitLab's CI_MERGE_REQUEST_DIFF_BASE_SHA and CI_COMMIT_SHA), and none are set; pass the range with `--stack=<base>..<head>` or use `--stack` with the positional commits"
+                );
+            };
             let commits = git_log_range(&format!("{base}..{head}"))?;
             Ok((base, commits))
         }
@@ -561,6 +573,8 @@ pub(super) fn run_trace_diff_stack(
 
     let range_spec_str = match spec {
         StackSpec::AutoRange => format!("{}..{}", base_sha, head_sha),
+        // The boundaries the CI job named, as the range that was walked.
+        StackSpec::Ci => ci_range().map_or_else(|| "ci".to_string(), |(base, head)| format!("{base}..{head}")),
         StackSpec::Range(r) => r.clone(),
         StackSpec::Explicit(shas) => shas.join(","),
     };

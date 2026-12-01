@@ -49,10 +49,12 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
     // Fast path: the staticlib is already on disk in a location we
     // can discover, and holds this compiler's runtime.
     if let Some(location) = crate::staticlib_discovery::discover_staticlib(runtime_lib_name) {
-        if holds_this_runtime(&location.path)? {
-            return Ok(location.path);
-        }
         let in_dev_dir = dev_dir.as_deref().is_some_and(|dir| location.path.parent() == Some(dir));
+        if holds_this_runtime(&location.path)? {
+            // Only the development archive is rewritten by builds; an
+            // installed one never changes, and may sit where no copy can go.
+            return if in_dev_dir { settled_copy(&location.path) } else { Ok(location.path) };
+        }
         if !in_dev_dir {
             return Err(CodegenError::link(stale_archive_diagnostic(&location.path, location.strategy.description())));
         }
@@ -64,20 +66,94 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
         CodegenError::link(crate::link::missing_staticlib_diagnostic(Path::new(runtime_lib_name)))
     })?;
     let runtime_staticlib_path = staticlib_dir.join(runtime_lib_name);
-    build_runtime_staticlib(&staticlib_dir, &runtime_staticlib_path)?;
-    if !runtime_staticlib_path.exists() {
-        return Err(CodegenError::link(format!(
-            "corvid-runtime staticlib missing at `{}` after auto-build.",
-            runtime_staticlib_path.display()
-        )));
+    // One rebuild at a time in this process: two threads that both found
+    // the archive stale would otherwise each start one.
+    let _one_rebuild = REBUILD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Another process may rebuild the same archive at the same moment, and
+    // Cargo writes it in place, so a check can read it half written. A
+    // check that fails is rebuilt and read again, a few times, before the
+    // archive is called stale.
+    let mut holds = false;
+    for _ in 0..REBUILD_ATTEMPTS {
+        build_runtime_staticlib(&staticlib_dir, &runtime_staticlib_path)?;
+        if !runtime_staticlib_path.exists() {
+            return Err(CodegenError::link(format!(
+                "corvid-runtime staticlib missing at `{}` after auto-build.",
+                runtime_staticlib_path.display()
+            )));
+        }
+        forget_checked(&runtime_staticlib_path);
+        if holds_this_runtime(&runtime_staticlib_path)? {
+            holds = true;
+            break;
+        }
     }
-    if !holds_this_runtime(&runtime_staticlib_path)? {
+    if !holds {
         return Err(CodegenError::link(format!(
             "the corvid-runtime staticlib rebuilt at `{}` still holds a different runtime than this compiler was built with, so the compiler is older than this checkout's runtime sources. Rebuild the compiler too (`cargo build -p corvid-cli`).",
             runtime_staticlib_path.display()
         )));
     }
-    Ok(runtime_staticlib_path)
+    settled_copy(&runtime_staticlib_path)
+}
+
+/// Rebuilds of the development archive in this process, one at a time.
+static REBUILD: Mutex<()> = Mutex::new(());
+
+/// How many times a rebuilt archive is read before it is called stale.
+const REBUILD_ATTEMPTS: usize = 3;
+
+/// A copy of the checked archive at `path` that never changes, named for
+/// this compiler's runtime, beside it: the file a link reads. Cargo rewrites
+/// the archive in place when any process rebuilds it, so a link reading that
+/// file while another build writes it could read half an archive. The copy is
+/// written to a temporary name and renamed into place, so it is whole the
+/// moment it exists, and it is checked again before it is used.
+fn settled_copy(path: &Path) -> Result<PathBuf, CodegenError> {
+    let Some(dir) = path.parent() else { return Ok(path.to_path_buf()) };
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("corvid_runtime");
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, "a"));
+    let stamp = corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL.trim_start_matches("corvid_runtime_stamp_");
+    let settled = dir.join(format!("{stem}-{stamp}.{extension}"));
+    if settled.exists() && holds_this_runtime(&settled)? {
+        return Ok(settled);
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(&format!(".{stem}-"))
+        .tempfile_in(dir)
+        .map_err(|err| CodegenError::link(format!("stage a copy of `{}`: {err}", path.display())))?;
+    std::fs::copy(path, staging.path()).map_err(|err| CodegenError::link(format!("copy `{}`: {err}", path.display())))?;
+    staging
+        .persist(&settled)
+        .map_err(|err| CodegenError::link(format!("settle the copy of `{}`: {}", path.display(), err.error)))?;
+    forget_checked(&settled);
+    // Copies for other runtimes are stale now. A link still reading one keeps
+    // it open, so a removal that fails is left for the next build.
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let other = entry.path();
+            let file = other.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+            if other != settled && file.starts_with(&format!("{stem}-")) && file.ends_with(&format!(".{extension}")) {
+                let _ = std::fs::remove_file(&other);
+            }
+        }
+    }
+    if !holds_this_runtime(&settled)? {
+        // The archive changed while it was copied: link it as found, after
+        // its own check, rather than a copy of half of it.
+        let _ = std::fs::remove_file(&settled);
+        return Ok(path.to_path_buf());
+    }
+    Ok(settled)
+}
+
+/// Drop what is remembered about the archive at `path`, so the next check
+/// reads it again.
+fn forget_checked(path: &Path) {
+    let mut checked = CHECKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(checked) = checked.as_mut() {
+        checked.remove(path);
+    }
 }
 
 fn stale_override_diagnostic(path: &Path) -> String {
@@ -175,6 +251,26 @@ mod tests {
     fn an_archive_without_an_index_is_searched_whole() {
         let unindexed = archive(&[("alloc.o/", b"code"), ("stamp.o/", b"corvid_runtime_stamp_new")]);
         assert!(holds(&unindexed, "corvid_runtime_stamp_new"));
+    }
+
+    /// A link reads a whole copy named for its runtime, never the archive a
+    /// build may be rewriting, and copies for older runtimes are removed.
+    #[test]
+    fn a_checked_archive_is_linked_from_a_settled_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let symbol = corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL;
+        let index = format!("   {symbol} ");
+        let path = dir.path().join("libcorvid_runtime.a");
+        std::fs::write(&path, archive(&[("/", index.as_bytes()), ("stamp.o/", b"code")])).unwrap();
+        let older = dir.path().join("libcorvid_runtime-0000.a");
+        std::fs::write(&older, b"an older runtime").unwrap();
+
+        let settled = crate::runtime_staticlib::settled_copy(&path).unwrap();
+        let stamp = symbol.trim_start_matches("corvid_runtime_stamp_");
+        assert_eq!(settled, dir.path().join(format!("libcorvid_runtime-{stamp}.a")));
+        assert_eq!(std::fs::read(&settled).unwrap(), std::fs::read(&path).unwrap());
+        assert!(!older.exists(), "a copy for another runtime is removed");
+        assert_eq!(crate::runtime_staticlib::settled_copy(&path).unwrap(), settled, "the copy is reused");
     }
 
     #[test]

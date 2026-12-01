@@ -30,6 +30,7 @@ mod stmt;
 #[path = "interp/stream_ops.rs"]
 mod stream_ops;
 mod tables;
+mod undo;
 #[path = "interp/test_runner.rs"]
 mod test_runner;
 #[path = "interp/text_methods.rs"]
@@ -58,6 +59,7 @@ pub use run_validate::{
     run_agent_with_env,
 };
 pub use tables::WrittenKeys;
+pub use undo::{undo_changes, UndoOutcome};
 pub use test_runner::{
     run_all_tests, run_all_tests_with_options, run_test, SnapshotOptions, TestAssertionExecution,
     TestAssertionStatus, TestExecution, TestRunOptions, TraceFixtureOptions,

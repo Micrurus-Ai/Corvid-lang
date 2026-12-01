@@ -760,11 +760,12 @@ pub enum Command {
         /// `StackReceipt` with normal-form (cancelled) + history
         /// (preserved) views and `introduced_at` provenance per
         /// surviving delta. Without a value, the commit range is
-        /// derived from the positional `<base>..<head>` (or CI
-        /// env vars `GITHUB_BASE_REF` / `CI_MERGE_REQUEST_DIFF_BASE_SHA`
-        /// when set). With a value, accepts either a git range
-        /// expression (e.g. `main..feature`, `HEAD~5..HEAD`) or
-        /// a comma-separated list of SHAs. Currently only emits
+        /// the positional `<base>..<head>`, always. `--stack=ci`
+        /// takes the CI job's pull-request boundaries instead
+        /// (`GITHUB_BASE_REF` / `CI_MERGE_REQUEST_DIFF_BASE_SHA`),
+        /// and is refused outside such a job. Any other value is a
+        /// git range expression (e.g. `main..feature`,
+        /// `HEAD~5..HEAD`) or a comma-separated list of SHAs. Currently only emits
         /// `--format=json`; other renderers and `--sign` /
         /// `--traces` integration land in later commits of
         /// `21-inv-H-5-stacked`.
