@@ -198,6 +198,15 @@ process restart. Their step checkpoints, tool-call results, and
 approval-wait state persist. See **[Jobs](/docs/jobs)** for the
 runner story.
 
+Every model and tool call in a durable job is journaled. When a job runs
+again, as a job resumed after a failure or an approval does, from the
+start, each call it already made is answered from its journal: no paid
+model call and no tool with a side effect is repeated. A call is matched
+by what it is and how many identical calls came before it, so the same
+tool called twice with the same arguments gets its own two results back.
+A secret read or a random token is never journaled, and a streamed
+prompt is not journaled yet.
+
 ## Examples in the wild
 
 The reference apps under `examples/backend/` ship canonical agent

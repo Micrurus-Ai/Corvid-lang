@@ -54,7 +54,10 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
 
 ## Steps
 
-- [ ] BR-1. Journal every model and tool call in a durable job, and serve it when the job runs again, so a resumed job repeats nothing.
+- [x] BR-1 (2026-12-01). Journal every model and tool call in a durable job, and serve it when the job runs again, so a resumed job repeats nothing.
+  - In the runtime, at the one place each model call and each tool call passes, beside the replay check: `call/<kind>/<fingerprint>/<occurrence>`, recorded as a `call_result` checkpoint, which uses none of a loop's allowance.
+  - One layer per call: a function-calling prompt journals its own turns and functions, so its requests (which carry a tool turn) and the calls inside its functions (run inside `already_journaled`) are left out.
+  - Never journaled: secret reads and random tokens, streamed prompts (filed), and replays.
 - [ ] BR-2. `BatchWait`: a job waits with its lease released and is woken by `next_run_ms`.
 - [ ] BR-3. `with batch`: the intent, the provider submit and poll (OpenAI, Anthropic), the refusal outside a job, the batch price.
 - [ ] BR-4. The receipt and status through `corvid serve`, for a page and an assistant.
