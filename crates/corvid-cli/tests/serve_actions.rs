@@ -3,14 +3,16 @@
 //! the outside: who may call comes before the input is read, and the
 //! body never runs for a refused caller or a refused input.
 
+mod serve_support;
+
 use serde_json::{json, Value};
+use serve_support::{seed_actor_with as seed_actor, CSRF_SECRET};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
 struct ServedApp {
     child: Child,
@@ -56,30 +58,6 @@ fn serve(source: &str, seed: impl FnOnce(&Path)) -> ServedApp {
     app
 }
 
-fn request(
-    port: u16,
-    method: &str,
-    path: &str,
-    content_type: &str,
-    body: &str,
-    headers: &[(String, String)],
-) -> Option<(u16, Value)> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    write!(stream, "{head}\r\n{body}").ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    let status = raw.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let reply = raw.split("\r\n\r\n").nth(1).unwrap_or("");
-    Some((status, serde_json::from_str(reply).unwrap_or(Value::String(reply.to_string()))))
-}
 
 fn post_json(app: &ServedApp, path: &str, body: &Value, headers: &[(String, String)]) -> (u16, Value) {
     request(app.port, "POST", path, "application/json", &body.to_string(), headers).expect("request completes")
@@ -172,43 +150,6 @@ fn a_form_posts_one_field_per_parameter() {
     assert_eq!((status, &reply), (200, &json!("3:  (soon)")));
 }
 
-fn seed_actor(data: &Path, actor: &str, role: Option<&str>) -> Vec<(String, String)> {
-    use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
-    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
-    auth.upsert_actor(AuthActor {
-        id: actor.into(),
-        tenant_id: "public".into(),
-        display_name: actor.into(),
-        actor_kind: "user".into(),
-        auth_method: "oauth".into(),
-        assurance_level: "aal1".into(),
-        role_fingerprint: String::new(),
-        permission_fingerprint: String::new(),
-        created_ms: 0,
-        updated_ms: 0,
-    })
-    .unwrap();
-    if let Some(role) = role {
-        auth.grant_actor_role(actor, role, 1).unwrap();
-    }
-    let token = format!("token-{actor}");
-    let binding = format!("csrf-{actor}");
-    auth.create_session(SessionCreate {
-        id: format!("session-{actor}"),
-        actor_id: actor.into(),
-        tenant_id: "public".into(),
-        raw_token: token.clone(),
-        issued_ms: 1,
-        expires_ms: 9_000_000_000_000,
-        csrf_binding_id: binding.clone(),
-    })
-    .unwrap();
-    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
-    vec![
-        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
-        ("X-CSRF-Token".to_string(), csrf),
-    ]
-}
 
 const GUARDED: &str = r#"identity users:
     provider google
@@ -556,4 +497,9 @@ fn without_a_delegation_line_no_grant_can_be_made() {
     let app = serve(GUARDED, |data| editor = seed_actor(data, "ana", Some("editor")));
     let (status, _) = post_json(&app, "/__delegations", &json!({"label": "x", "actions": [], "expires_in_secs": 60}), &editor);
     assert_eq!(status, 404, "the grant routes are not served");
+}
+
+/// The reply's status and body, without its headers.
+fn request(port: u16, method: &str, path: &str, content_type: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
+    serve_support::request_as(port, method, path, content_type, body, headers).map(|(status, _, body)| (status, body))
 }
