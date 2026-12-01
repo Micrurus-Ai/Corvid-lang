@@ -1259,6 +1259,39 @@ prompt judge(text: String) -> Review:
     return said
 "#,
     },
+    TourTopic {
+        name: "batch-requests",
+        title: "Overnight AI Work, Paid For Once",
+        category: "AI-native ergonomics",
+        pitch: "Work that can wait goes to a provider's batch API at about half the price, in one word: `with batch` on a prompt. The prompt runs in a durable job, which records what it is about to submit, submits, and waits without holding a worker; each later run checks the batch, and the run that finds the answer carries on, with every model and tool call it already made served from the job's journal, so nothing is paid for or done twice. A job that stopped after submitting finds its batch by the custom id it submitted under rather than submitting again. The call is charged at the model's declared batch prices, by `@budget` and in the contract's cost bound alike. Outside a durable job, or to a provider with no batch API, it is refused by name, never sent as an ordinary call at the ordinary price. An action that can reach a batch prompt is a durable action: `corvid serve` answers it with a run receipt, keeps the run across restarts, rechecks the person's access before every run, and streams `queued`, `waiting` with the provider's counts, then the result. This demo declares the prices, the prompt and an overnight agent; run it with `corvid jobs enqueue sort_overnight` and an OpenAI or Anthropic key.",
+        spec: "docs/book/11-prompts.md#batch-requests",
+        roadmap: "docs/proposals/batch-requests.md + docs/proposals/durable-action-runs.md",
+        test: "crates/corvid-driver/tests/batch_prompts.rs + crates/corvid-driver/tests/openai_batch.rs + crates/corvid-driver/tests/anthropic_batch.rs + crates/corvid-driver/tests/job_journal.rs + crates/corvid-cli/tests/serve_durable_runs.rs",
+        non_scope: "The interpreter only: native and WebAssembly builds refuse a batch prompt by name. A batch prompt that calls functions, grouping calls into one provider batch, and Gemini's batch mode are later steps; serve's worker takes one durable run at a time.",
+        source: r#"model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+    batch_input_cost_per_million: $0.075
+    batch_output_cost_per_million: $0.30
+
+tool save_category(ticket: String, category: String) -> Bool
+
+prompt classify(ticket: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket in one word: {ticket}"
+
+agent sort_overnight(tickets: List<String>) -> Int:
+    sorted = 0
+    for ticket in tickets:
+        saved = save_category(ticket, classify(ticket))
+        sorted = sorted + 1
+    return sorted
+"#,
+    },
 ];
 
 /// Look up a topic by its stable kebab-case `name`.

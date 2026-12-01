@@ -1,6 +1,6 @@
 # Batch requests: `with batch`
 
-**Status:** proposed 2026-12-01. The syntax, `with batch` on a prompt, was agreed in review item 14; frontend's answer sets the receipt it needs. This proposal is how to build it safely.
+**Status:** built 2026-12-01 (BR-1 to BR-4). Proposed the same day; the syntax, `with batch` on a prompt, was agreed in review item 14, and frontend's answer set the receipt, built as [durable action runs](durable-action-runs.md).
 **Owner:** backend and AI (Mac session).
 **Roadmap:** B7 in [AI breadth](ai-breadth.md) and the [backend-ai-roadmap](../backend-ai-roadmap.md).
 
@@ -73,7 +73,7 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
     - A provider adapter offers `submit_batch`, `find_batch` and `check_batch`. The test provider implements them, so the whole path is tested without a network.
   - [x] BR-3b (2026-12-01). OpenAI Batch: the request is uploaded as a one-line JSONL file and the batch is created with the custom id in its metadata. A job that stopped between the intent and the batch id finds its batch by that metadata, never submitting again.
   - [x] BR-3c (2026-12-01). Anthropic Message Batches. A submission the provider certainly refused (a client error other than a timeout or a conflict) is `BatchNotSubmitted` and is submitted again on the next run, for both providers. Its list of batches cannot be searched by custom id. So a job that stopped between the intent and the batch id is refused by name ("the batch may have been submitted; check the provider's console"), never submitted again. A batch is never paid for twice, at the cost of asking a person in that rare case.
-- [ ] BR-4. The receipt and status through `corvid serve`, for a page and an assistant.
+- [x] BR-4 (2026-12-01). The receipt and status through `corvid serve`, for a page and an assistant: [durable action runs](durable-action-runs.md) DR-1 to DR-3.
 
 ## Not in scope
 
