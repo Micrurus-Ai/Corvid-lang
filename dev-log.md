@@ -1,5 +1,12 @@
 # Corvid dev log
 
+### `trace-diff --stack` walks the range that was typed, even in CI
+
+The first pull request through GitHub CI failed seven `stacked_driver` tests. When `GITHUB_BASE_REF` and `GITHUB_HEAD_REF` were set, as on every pull-request job, `corvid trace-diff --stack` replaced the commits the caller typed with the job's branch names, and the test's own repository has no such branches. That was a hidden default, not only a test problem: a developer passing explicit commits in CI was silently given another range.
+
+Now `--stack` always walks the positional `<base>..<head>`. The CI boundaries are taken only when asked for by name, `--stack=ci`, which is refused outside a CI job and records the range it walked. No workflow or document used the old behaviour.
+
+**Proof:** `stacked_driver` passes with and without the pull-request variables set, and a new test checks that the typed range wins inside a CI environment, that `--stack=ci` reads it, and that it is refused outside one.
 ### Agent activity, AA-1b: a waiting request survives a restart; a revoked grant cannot be confirmed
 
 An assistant's request waiting for its person lived in an in-memory map, so a restart of `corvid serve` lost it, though its history entry stayed `pending` forever. The activity store now holds it. A request waits in a `waiting_confirmation` table, with the action, the person, the grant it came under and its inputs, as the action's own input decoder reads them back. Confirming finds it there, and a decision ends it once, so of two deciders at the same moment only one goes on. The map is gone, so one durable store answers both the history and the confirmation.
