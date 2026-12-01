@@ -344,13 +344,20 @@ async fn a_streamed_answer_in_a_durable_job_is_journaled_and_served_in_its_chunk
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let queue = Arc::new(crate::queue::DurableQueueRuntime::open_in_memory().unwrap());
     let job = queue.enqueue("draft", json!([]), 0, 0.0, None, None).unwrap();
-    let attempt_with = |breaks: bool| {
-        Runtime::builder()
+    let dir = tempfile::tempdir().unwrap();
+    let traced = dir.path().join("served.jsonl");
+    let attempt_traced = |breaks: bool, trace: Option<&std::path::Path>| {
+        let builder = Runtime::builder()
             .llm(Arc::new(TwoChunkStream { asked: asked.clone(), breaks }))
             .default_model("gpt")
-            .build()
-            .with_durable_job(queue.clone(), job.id.clone())
+            .model(RegisteredModel::new("gpt").provider("openai").cost_per_token_in(0.01).cost_per_token_out(0.02));
+        let builder = match trace {
+            Some(path) => builder.tracer(Tracer::open_path(path, "served-run")),
+            None => builder,
+        };
+        builder.build().with_durable_job(queue.clone(), job.id.clone())
     };
+    let attempt_with = |breaks: bool| attempt_traced(breaks, None);
     let request = || LlmRequest {
         cache_point: None,
         prompt: "draft".into(),
@@ -387,11 +394,23 @@ async fn a_streamed_answer_in_a_durable_job_is_journaled_and_served_in_its_chunk
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
 
     // The job runs again: the answer is served, in the chunks it arrived in.
-    let second = attempt();
+    let second = attempt_traced(false, Some(&traced));
     assert_eq!(chunks(&second, request()).await, live, "the same chunks");
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "the provider is not asked again");
-    let usage = second.llm_usage_records();
-    assert_eq!((usage[0].prompt_tokens, usage[0].completion_tokens), (5, 3), "the recorded usage counts toward this run");
+    // A served call reached no provider and cost nothing this run: it is
+    // not in the usage ledger, and its trace event costs $0, marked
+    // journaled, with what it first cost beside it.
+    assert!(second.llm_usage_records().is_empty(), "a served call is not provider usage");
+    let events = corvid_trace_schema::read_events_from_path(&traced).unwrap();
+    let served = events
+        .iter()
+        .find_map(|event| match event {
+            TraceEvent::HostEvent { name, payload, .. } if name == "llm.usage" => Some(payload.clone()),
+            _ => None,
+        })
+        .expect("the served call's usage event");
+    assert_eq!((served["journaled"].clone(), served["cost_usd"].clone()), (json!(true), json!(0.0)), "{served}");
+    assert!((served["journal_cost_usd"].as_f64().unwrap() - 0.11).abs() < 1e-12, "5 x $0.01 + 3 x $0.02 first paid: {served}");
 
     // A second, identical call in the same run is its own occurrence.
     chunks(&second, request()).await;
