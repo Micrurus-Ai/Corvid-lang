@@ -441,10 +441,9 @@ Add yourself what the generator does not set:
 - The `corvid schedule run` process, which the generated files do not
   start.
 
-The generated names are the app folder's name, `customer_support_agent`.
-Kubernetes and Fly.io refuse underscores in names, so rename the app
-(the Fly `app`, the Kubernetes `metadata.name` and labels) in the
-generated files before applying them.
+The generated names are the app folder's name written as a DNS label,
+`customer-support-agent`, which Kubernetes and Fly.io accept (see
+`app_name_of` in `crates/corvid-cli/src/deploy_cmd/mod.rs`).
 
 - Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to
   fly` to build and deploy in one step.

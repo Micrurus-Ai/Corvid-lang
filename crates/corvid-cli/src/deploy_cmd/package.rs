@@ -38,10 +38,8 @@ pub(crate) fn deploy_signing_key() -> Result<corvid_abi::SigningKey> {
 }
 
 pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
-    let app_name = app
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("app path must end in a valid directory name")?;
+    let app_name = app_name_of(app)?;
+    let app_name = app_name.as_str();
     let needs = DeployNeeds::for_app(app, connector_mode)?;
     let plan = DeploymentPlan::new(app_name, &needs);
     let source = app.join("src").join("main.cor");
@@ -299,7 +297,11 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     // root.
     let mut copy_lines = String::new();
     copy_lines.push_str("COPY src ./src\n");
-    copy_lines.push_str("COPY corvid.toml ./corvid.toml\n");
+    // `corvid.toml` is optional too: an app that declares its models and
+    // prices in source has none, and copying a missing file fails the build.
+    if app_root.join("corvid.toml").is_file() {
+        copy_lines.push_str("COPY corvid.toml ./corvid.toml\n");
+    }
     if app_root.join("tools.py").is_file() {
         copy_lines.push_str("COPY tools.py ./tools.py\n");
     }
@@ -416,11 +418,10 @@ WORKDIR /app
 COPY --from=corvid-distribution /opt/corvid/bin/corvid /usr/local/bin/corvid
 COPY --from=corvid-distribution /opt/corvid/std /opt/corvid/std
 
-# User app sources. `src/` and `corvid.toml` are always emitted
-# because they are the structural minimum a `corvid new` app
-# produces. `tools.py`, `migrations/`, `evals/`, and `traces/`
-# are emitted ONLY when present at render time — see slice 33Q4
-# in the function's doc comment for the rationale.
+# User app sources. `src/` is always emitted; `corvid.toml`,
+# `tools.py`, `migrations/`, `evals/`, and `traces/` are emitted ONLY
+# when present at render time — see slice 33Q4 in the function's doc
+# comment for the rationale.
 {copy_block}
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
