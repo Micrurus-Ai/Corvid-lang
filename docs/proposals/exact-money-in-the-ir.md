@@ -1,0 +1,63 @@
+# Exact money from source to every reader
+
+**Status:** proposed 2026-12-02. No grammar change. Agreed in outline with the Windows backend session (native code generation) on 2026-12-02. Frontend development answered which published fields it reads on 2026-12-02.
+**Owner:** backend and AI (Mac session), leading, with the Windows backend session reviewing the native slice.
+**Roadmap:** "The IR and the published formats carry money as numbers", in the [backend-ai-roadmap](../backend-ai-roadmap.md), filed by [exact money](model-prices.md#exact-money-em) EM-3.
+
+## The problem
+
+Exact money EM-1 to EM-3 made every amount exact where it is added and compared: a call's cost, the ledger, the interpreter's and native code's budgets, and the compile-time `@budget` check. The amounts are carried between those places as `f64`, though:
+
+```corvid
+effect quick_search:
+    cost: $0.1
+
+effect slow_search:
+    cost: $0.2
+
+@budget($0.3)
+agent research(topic: String) -> String:
+    ...
+```
+
+- **The IR.** `IrAgent.cost_budget`, `IrPrompt.effect_cost`, `IrTool.effect_cost` and `IrModelPrice`'s rates are `f64`. The checker holds `$0.3` as an exact `Decimal`, but the lowering turns it into a float, and the interpreter and native code turn the float back with `Decimal::from_float`.
+- **Native code.** The budget is an `f64const` in the generated code, passed to `corvid_budget_scope_begin(bound: f64)`.
+- **The published formats.** The ABI's `projected_usd`, an approval's `max_cost_usd` (AST, ABI and contract) and the agent graph's worst cases are `f64`. Lineage's `cost_usd` is `f64`, and `corvid observe show` reads it as one.
+
+Every amount written in source survives this today, because a written amount has at most 15 significant digits and reads back exactly from its shortest float. A *composed* amount does not. A worst case summed from many prompts, or a price multiplied by a large token bound, can have more digits than a float holds. It is then rounded at the boundary between two exact layers, and a budget check on either side of that boundary can disagree with the other. A language that promises exact money must not lose it between its own layers.
+
+## The design
+
+1. **The IR carries `Decimal`.** Money in the IR is `corvid_decimal::Decimal` wherever it is an `f64` today: effect costs, `@budget`, model prices and an approval's `max_cost_usd`. It is lowered straight from the AST's `Decimal` (`DimensionValue::Cost`, since EM-3), so nothing passes through a float between source and runtime. The AST's `ApprovalSpec.max_cost_usd` becomes `Decimal`, read from its digits as `cost:` already is.
+2. **Native code carries decimal text.** A money constant goes into the binary's read-only data as its exact decimal text, such as `"0.3"`. The runtime parses it once, with the same parser the interpreter uses (`corvid_budget_scope_begin_text(ptr, len)`), and never receives an `f64` literal. Every `Decimal` has exact decimal text, so no constant can be rounded. Text that does not parse can only come from a compiler bug, and it stops the program with that reason; it never becomes $0 or no budget. The `f64` entry point stays for C hosts, as EM-2 left it, and it reads its number exactly.
+3. **Published formats write money through `corvid_decimal::json_number`.** That writes a JSON number when the number reads back as exactly the same amount, and decimal text otherwise, as the AST already does. Every amount a reader sees today keeps its form, and an amount a float cannot hold is written as text instead of being rounded. This applies to the ABI's `projected_usd`, `max_cost_usd`, the graph's worst cases and lineage's `cost_usd`. The application contract already writes decimal strings (`capabilities.cost.bound_usd`, the model price fields) and does not change.
+4. **Readers accept both forms.** Lineage, `corvid observe show` and every other reader of `cost_usd` read either a JSON number or decimal text, through `json_number`'s reader, into a `Decimal`. A recording written before this change, with a numeric `cost_usd`, reads unchanged. A reader that shows a float, such as a chart, converts at the edge and never stores the float.
+
+## Across the tiers
+
+- **Backend:** one exact type from source to the runtime. The checker, the interpreter and native code compare the same amount, so a `@budget` check can't pass at compile time and fail at run time, or the other way round, because of a rounding in between.
+- **Frontend:** nothing to change. The contract already publishes decimal strings, and frontend confirmed on 2026-12-02 that `"0.000150"` fits it. Two things frontend found:
+  - The developer console reads `capabilities.max_cost_usd`, a field the contract no longer has, so it can leave out a known bound. That is frontend's fix: read `capabilities.cost.bound_usd`, keep the decimal text, and show an unknown bound differently from zero.
+  - Lineage and `observe show` read `cost_usd` as `f64`. Design point 4 keeps them reading old recordings.
+- **AI:** an assistant reading an agent's worst case or a run's spend through the contract or lineage gets the exact amount, so its plan stays within the budget it was given, to the cent.
+
+## Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| Keep `f64` in the IR, since every written amount survives | A composed amount does not, and the boundary is between two exact layers. One rounding there is enough for the checker and the runtime to disagree. |
+| Integer micro-dollars in native code | It fixes a precision. A price of $0.075 per million tokens is below a micro-dollar per token. EM settled on `Decimal` for that reason. |
+| A scaled `i128` constant in native code | Exact, but it adds a second representation of money with its own scale. The decimal text is the `Decimal`'s own form, parsed by the one parser. |
+| Always write decimal text in published formats | It changes the shape of fields that existing readers parse as numbers, for amounts that are already exact. `json_number` changes only the amounts that would otherwise be rounded. |
+
+## Slices
+
+- [ ] XM-1. The IR carries `Decimal`: effect costs, `@budget`, model prices and an approval's `max_cost_usd`, lowered from the AST's `Decimal`. The interpreter reads them with no `from_float`. A test: `@budget($0.3)` with `$0.1` and `$0.2` steps passes exactly in the interpreter, and a composed worst case with more than 17 significant digits reaches the runtime unchanged.
+- [ ] XM-2. Native code: money constants as decimal text in read-only data, parsed once by `corvid_budget_scope_begin_text`. A test: the same `$0.1 + $0.2` program, compiled native, stops or passes exactly where the interpreter does. Reviewed with the Windows backend session.
+- [ ] XM-3. Published formats and readers: the ABI, the graph and lineage write money through `json_number`. Lineage and `observe show` read a number or decimal text into `Decimal`. A test: an old recording with a numeric `cost_usd` still reads, and an amount a float cannot hold is written and read back exactly.
+
+## Not in scope
+
+- Currencies other than dollars for budgets.
+- Changing the application contract's money fields, which are already decimal strings.
+- The developer console's reader, which is frontend's fix.
