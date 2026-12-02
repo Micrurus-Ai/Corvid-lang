@@ -47,6 +47,12 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     let mut b: RuntimeBuilder = Runtime::builder()
         .tracer(build_tracer_from_env_or_default())
         .trace_schema_writer(WRITER_NATIVE);
+    // A native executable's configuration is the `corvid.toml` beside it
+    // (or the file `CORVID_CONFIG` names), never one near the directory it
+    // happens to be started in (config location CL-1).
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)) {
+        b = b.model_catalog_file(dir.join("corvid.toml"));
+    }
 
     // Approver: interactive stdin by default; programmatic-yes if the
     // user has opted into auto-approve (useful for batch / CI runs).
