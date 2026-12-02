@@ -129,7 +129,7 @@ agent main() -> Int:
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
     assert!(output.stdout.is_empty(), "nothing is printed: {}", String::from_utf8_lossy(&output.stdout));
-    assert!(stderr.contains("corvid: `echo_string`:"), "the failing call is named: {stderr}");
+    assert!(stderr.contains("corvid: unusable reply: tool `echo_string`:"), "the failing call is named: {stderr}");
 }
 
 #[test]
@@ -507,5 +507,32 @@ fn an_answer_that_does_not_fit_is_an_unusable_failure_natively() {
     let (stdout, stderr, status) = run_with_leak_detector(&compile(&ir, &tmp));
     assert!(status.success(), "compiled binary failed: {stderr}");
     assert_eq!(stdout.trim(), "echo_string Unusable", "stderr={stderr}");
+    assert_no_leaks(&stderr, &src);
+}
+
+/// A tool answer that does not fit its declared type is the same
+/// `Unusable` failure, word for word, on both tiers.
+#[test]
+fn an_unusable_answer_reads_the_same_message_on_both_tiers() {
+    let src = format!("{TOOLS}agent main() -> String:\n    return try echo_string(\"x\").to_string() else failure -> failure.message\n");
+    let ir = ir_of(&src);
+    // The test tools library's `echo_string` answers with its text; the
+    // interpreter's handler does the same here.
+    let runtime = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .tool("echo_string", |args| async move { Ok(args[0].clone()) })
+        .build();
+    let interpreted = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(&ir, entry_name(&ir), vec![], &runtime).await })
+        .expect("interpreter run");
+    let corvid_vm::Value::String(message) = interpreted else { panic!("text expected") };
+    assert!(message.starts_with("unusable reply: tool `echo_string`: "), "{message}");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (stdout, stderr, status) = run_with_leak_detector(&compile(&ir, &tmp));
+    assert!(status.success(), "compiled binary failed: {stderr}");
+    assert_eq!(stdout.trim(), message.as_ref() as &str, "stderr={stderr}");
     assert_no_leaks(&stderr, &src);
 }

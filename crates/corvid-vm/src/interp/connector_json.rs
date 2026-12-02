@@ -271,27 +271,13 @@ pub(super) fn mock_response(value: Value, return_ty: &Type) -> Value {
 }
 
 fn decode_body(body: &J, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, String> {
-    decode_public_json(body, ty, types_by_id, UnknownFields::Ignore).map_err(|e| {
-        format!("the response does not match `{}` {}", declared_name(ty, types_by_id), e.message())
-    })
+    decode_public_json(body, ty, types_by_id, UnknownFields::Ignore)
+        .map_err(|e| corvid_public_json::response_mismatch(ty, types_by_id, &e))
 }
 
 /// A type as the source writes it, with records and enums by name.
 fn declared_name(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> String {
-    match ty {
-        Type::Struct(id) => types_by_id
-            .get(id)
-            .map(|decl| decl.name.clone())
-            .unwrap_or_else(|| ty.display_name()),
-        Type::List(inner) => format!("List<{}>", declared_name(inner, types_by_id)),
-        Type::Option(inner) => format!("Option<{}>", declared_name(inner, types_by_id)),
-        Type::Result(ok, err) => format!(
-            "Result<{}, {}>",
-            declared_name(ok, types_by_id),
-            declared_name(err, types_by_id)
-        ),
-        other => other.display_name(),
-    }
+    corvid_public_json::declared_name(ty, types_by_id)
 }
 
 /// `Err(Variant)` or `Err(Variant(reason))` for an `on failure` operation

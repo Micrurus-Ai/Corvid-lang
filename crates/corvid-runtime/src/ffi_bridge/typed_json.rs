@@ -199,7 +199,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
         Ok(value) => value,
         Err(error) => match runtime.connector_failure_variant(&name) {
             Some((variant, takes_reason)) => {
-                let reason = format!("the response does not match the declared type {}", error.message());
+                let reason = corvid_public_json::response_mismatch(&plan.root, &types_by_id, &error);
                 let failure = crate::connectors::failure_result(&variant, takes_reason, &reason);
                 corvid_public_json::decode(&failure, &plan.root, &types_by_id, UnknownFields::Ignore, &mut builder)
                     .unwrap_or_else(|e| panic!("internal error: `{name}`'s failure value does not decode: {}", e.message()))
@@ -208,10 +208,16 @@ pub unsafe extern "C" fn corvid_runtime_call(
                 // An answer that does not fit its type is an unusable
                 // reply, an outage on both tiers.
                 runtime.record_connector_call(&name, false);
-                let problem = format!("the answer does not match the declared type {}", error.message());
-                let unusable = format!("unusable reply: tool `{name}`: {problem}");
+                // Worded as the interpreter words it: a connector names the
+                // type its response does not match.
+                let (kind, problem) = if runtime.is_connector_call(&name) {
+                    ("connector", corvid_public_json::response_mismatch(&plan.root, &types_by_id, &error))
+                } else {
+                    ("tool", error.message())
+                };
+                let unusable = format!("unusable reply: {}", corvid_public_json::unusable_answer(kind, &name, &problem));
                 crate::ffi_bridge::outage::fail(
-                    format!("corvid: `{name}`: {problem}"),
+                    format!("corvid: {unusable}"),
                     Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );
                 unsafe { payload.write(0) };
