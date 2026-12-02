@@ -243,6 +243,10 @@ is described to the model in the same form, and read in it: an `Option`
 field may be `null` or absent, and undeclared fields are ignored. A
 `Stream<Partial<T>>` reply gives each field as `{"tag": "complete",
 "value": …}` or `{"tag": "streaming"}`, with the value in the public form.
+Any other `Stream<T>` reply, other than `Stream<String>`, lists its items
+as `{"items": [T, ...]}`: the prompt yields each item, in order, held to
+`T`, and an answer of another shape is refused
+(`corvid_prompt_format::prompt_reply_schema`, typed prompt streams TS-2).
 
 ```ebnf
 prompt_decl       ::= retired_annotation? 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT
