@@ -560,6 +560,13 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             ),
             span,
         )),
+        Type::Failure | Type::FailureKind => Err(CodegenError::not_supported(
+            format!(
+                "entry agent {role} of type `{}` - a caught failure has no native form yet (failure values FV-2); return its `message` instead, or use the interpreter tier (`corvid run --tier interp`).",
+                ty.display_name()
+            ),
+            span,
+        )),
         Type::Secret => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `Secret` - the command line prints a result and passes arguments as text, so a secret can neither enter nor leave through it; read one with `secret(name)` inside the program"

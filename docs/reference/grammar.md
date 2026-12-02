@@ -883,10 +883,15 @@ lambda_param      ::= IDENT (':' type_ref)?
 # A bug or a decision (a denied approval, a budget) is raised past it.
 # At least one clause is present. `else` gives the value when the last
 # attempt failed with an outage; it has the expression's type.
+# `else failure -> expr` binds the caught outage, a built-in `Failure`
+# (`kind: FailureKind`, `call: String`, `message: String`), in that
+# fallback alone. `FailureKind`'s cases `Tool`, `Model`, `Database`,
+# `Timeout` and `Unusable` are `match` patterns; a program's own variant
+# of the same name keeps its meaning.
 retry_expr        ::= 'try' expr ('timeout' INT)?
                       ('on' 'error' 'retry' INT 'times'
                        'backoff' ('linear' | 'exponential') INT)?   # base delay in ms; backoff is mandatory
-                      ('else' expr)?
+                      ('else' (IDENT '->')? expr)?
 ```
 
 ## Lexical tokens

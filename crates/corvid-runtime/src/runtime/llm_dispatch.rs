@@ -213,7 +213,11 @@ impl Runtime {
                         result: recorded,
                     });
                 }
-                return Err(e);
+                // The program never receives the secret's text either.
+                return Err(match &revealed {
+                    Some(revealed) => revealed.scrubbed_error(e),
+                    None => e,
+                });
             }
         };
         if self.tracer.is_enabled() {

@@ -23,6 +23,9 @@ pub mod visit;
 pub use decl::*;
 pub use effect::*;
 pub use expr::*;
+/// The kinds of outage a `try ... else failure -> ...` fallback tells
+/// apart; defined beside the trace that records them.
+pub use corvid_trace_schema::FailureKind;
 pub use model_capability::*;
 pub use model_price::*;
 pub use media_formats::*;

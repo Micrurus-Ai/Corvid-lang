@@ -161,6 +161,14 @@ pub fn emit_type_description(
         Type::TextChunk => TypeDescription::Struct {
             name: "TextChunk".to_string(),
         },
+        // A caught failure and its kind, named opaque like `RegexMatch`
+        // until the contract publishes their fields (failure values FV-3).
+        Type::Failure => TypeDescription::Struct {
+            name: "Failure".to_string(),
+        },
+        Type::FailureKind => TypeDescription::Struct {
+            name: "FailureKind".to_string(),
+        },
         // A model's outputs, by the name a program writes, `detector.Outputs`;
         // the contract declares its fields.
         Type::ModelOutputs(outputs) => TypeDescription::Struct {

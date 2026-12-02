@@ -15,6 +15,7 @@
 //! change.
 
 use crate::replay_divergence::ReplayDivergence;
+use corvid_trace_schema::FailureKind;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -215,10 +216,11 @@ pub enum RuntimeError {
     /// fallback cannot change it.
     LocalModelFailed { model: String, message: String },
 
-    /// A failure served from a replay trace. The trace keeps the text
-    /// and whether it was an outage, so the same rule decides it in the
-    /// replay as in the recorded run.
-    Recorded { message: String, outage: bool },
+    /// A failure served from a replay trace. The trace keeps the text,
+    /// the outage kind (none when it was not an outage) and the call that
+    /// failed, so the same rule decides it in the replay as in the
+    /// recorded run, and a fallback reads the same `Failure`.
+    Recorded { message: String, kind: Option<FailureKind>, call: Option<String> },
 
     /// Catch-all. Prefer adding a dedicated variant.
     Other(String),
@@ -232,13 +234,31 @@ impl RuntimeError {
     /// decision (a denied or queued approval, a replay divergence) are
     /// never outages, so neither can be retried or papered over.
     pub fn is_outage(&self) -> bool {
+        self.outage_kind().is_some()
+    }
+
+    /// The call this failure names itself: the tool, the Python function
+    /// or the database. A model adapter's failure names the provider, not
+    /// the prompt, so it names no call; the interpreter names the prompt.
+    pub fn failed_call(&self) -> Option<String> {
         match self {
-            Self::ToolFailed { .. }
-            | Self::TimedOut { .. }
-            | Self::AdapterFailed { .. }
-            | Self::PythonFailed { .. }
-            | Self::DatabaseFailed { .. } => true,
-            Self::Recorded { outage, .. } => *outage,
+            Self::ToolFailed { tool, .. } => Some(tool.clone()),
+            Self::PythonFailed { module, function, .. } => Some(format!("{module}.{function}")),
+            Self::DatabaseFailed { database, .. } => Some(database.clone()),
+            Self::Recorded { call, .. } => call.clone(),
+            _ => None,
+        }
+    }
+
+    /// What kind of outage this is, or `None` when it is not one. The one
+    /// outage rule: [`Self::is_outage`] is this having a kind.
+    pub fn outage_kind(&self) -> Option<FailureKind> {
+        match self {
+            Self::ToolFailed { .. } | Self::PythonFailed { .. } => Some(FailureKind::Tool),
+            Self::TimedOut { .. } => Some(FailureKind::Timeout),
+            Self::AdapterFailed { .. } => Some(FailureKind::Model),
+            Self::DatabaseFailed { .. } => Some(FailureKind::Database),
+            Self::Recorded { kind, .. } => *kind,
             Self::UnknownTool(_)
             | Self::UnknownPrompt(_)
             | Self::NoAdapter(_)
@@ -269,7 +289,7 @@ impl RuntimeError {
             | Self::QuarantineViolation { .. }
             | Self::SurfaceNotImplemented { .. }
             | Self::LocalModelFailed { .. }
-            | Self::Other(_) => false,
+            | Self::Other(_) => None,
         }
     }
 }

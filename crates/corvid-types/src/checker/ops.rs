@@ -13,6 +13,7 @@ use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind};
 use crate::types::Type;
 use corvid_ast::{BinaryOp, Expr, Span, UnaryOp};
+use corvid_resolve::Binding;
 
 impl<'a> Checker<'a> {
     pub(super) fn check_binop(
@@ -271,9 +272,21 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub(super) fn check_try_retry(&mut self, body: &Expr, has_timeout: bool, fallback: Option<&Expr>, span: Span) -> Type {
+    pub(super) fn check_try_retry(
+        &mut self,
+        body: &Expr,
+        has_timeout: bool,
+        fallback: Option<&Expr>,
+        failure: Option<&corvid_ast::Ident>,
+        span: Span,
+    ) -> Type {
         let body_ty = self.check_expr(body);
         if let Some(fallback) = fallback {
+            // `else failure -> ...`: the fallback reads the caught outage
+            // as a `Failure`.
+            if let Some(Binding::Local(local)) = failure.and_then(|name| self.bindings.get(&name.span)) {
+                self.local_types.insert(*local, Type::Failure);
+            }
             return self.check_try_else(body, body_ty, fallback, span);
         }
         match body_ty {
