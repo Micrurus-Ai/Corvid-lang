@@ -119,7 +119,8 @@ Two kinds of process, each a `corvid` command:
                v                                      v
   CORVID_SERVE_DATA_DIR (optional):       queue state (SQLite file,
   approvals.sqlite, activity.sqlite,      default target/corvid-jobs.sqlite)
-  auth.sqlite; in memory when unset       + per-job traces in
+  held_requests.sqlite, auth.sqlite;      + per-job traces in
+  in memory when unset
                                           target/trace/jobs/<job-id>.jsonl
 ```
 
@@ -413,10 +414,14 @@ What the generated files run (see `crates/corvid-cli/src/deploy_cmd/`):
   `corvid check /app/src/main.cor`.
 - Only `corvid serve` is deployed. The scheduler (`corvid schedule run`) is
   not in any generated file; run it as your own second process (§14).
-- `CORVID_SERVE_DATA_DIR` is not set, so pending approvals, sessions and the
-  activity log live in memory and are lost on restart. Set
-  `CORVID_SERVE_DATA_DIR=/data` (Compose mounts a volume there) to keep
-  them (see `crates/corvid-cli/src/serve_cmd.rs`).
+- `CORVID_SERVE_DATA_DIR` is not set, so pending approvals, the requests
+  they hold, sessions and the activity log live in memory and are lost on
+  restart. Set `CORVID_SERVE_DATA_DIR=/data` (Compose mounts a volume
+  there) to keep them; an approval decided after a restart then still runs
+  the request it held (see `crates/corvid-cli/src/serve_cmd.rs` and
+  `crates/corvid-cli/src/serve_cmd/held_requests.rs`; tested in
+  `crates/corvid-cli/tests/serve_held_requests.rs`,
+  `an_approval_decided_after_a_restart_runs_the_request_it_held`).
 
 Then:
 
@@ -466,7 +471,12 @@ and the app's `src/`, plus whichever of `corvid.toml`, `tools.py`,
    `corvid serve` opens the approval queue and activity store, then checks
    the connector mode, and refuses with `E5205` before it binds the
    listener if none is named (see `check_connector_startup` in
-   `crates/corvid-cli/src/serve_cmd.rs`).
+   `crates/corvid-cli/src/serve_cmd.rs`). It then opens the held-request
+   store; with a data directory it refuses to start if an approval-gated
+   route or action has a parameter that cannot be stored faithfully (a
+   `Secret` or an upload), naming it. This app has none (see
+   `unholdable_entry_points` in
+   `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
 4. Start the scheduler with `--source` pointing at the deployed source.
    `corvid schedule run` requires `--source`, and refuses a source with no
    `schedule` declarations (see `crates/corvid-cli/src/commands/schedule.rs`).
@@ -683,7 +693,7 @@ statements (the runner provides the transaction), tables named
 | Migration state export | The `--state` file, e.g. `data/pea-migrations.json` | Rebuilt from the database on the next `corvid migrate up` |
 | Job queue | The `--state` file of `corvid schedule run` / `corvid jobs`, e.g. `data/pea-jobs.sqlite` | `queue_jobs`, `queue_schedules`, `queue_job_checkpoints`, `queue_job_audit_events` and the loop tables (see `crates/corvid-runtime/src/queue/sqlite_init.rs`) |
 | Per-job traces | `target/trace/jobs/<job-id>.jsonl`, relative to the worker's working directory | Needed by `corvid jobs replay` |
-| Approvals, activity, sign-in | `approvals.sqlite`, `activity.sqlite`, `auth.sqlite` in `CORVID_SERVE_DATA_DIR` | Only when that variable is set; otherwise in memory |
+| Approvals, held requests, activity, sign-in | `approvals.sqlite`, `held_requests.sqlite`, `activity.sqlite`, `auth.sqlite` in `CORVID_SERVE_DATA_DIR` | Only when that variable is set; otherwise in memory. Back up `held_requests.sqlite` with `approvals.sqlite`, so a restored approval still has its request |
 | Eval fixtures | `evals/` in source control | Kept by git |
 
 Pick frequency and retention for your own recovery objectives (§15).
@@ -696,6 +706,9 @@ sqlite3 data/pea.sqlite "VACUUM INTO 'backups/pea-$(date +%Y%m%d%H).sqlite'"
 sqlite3 data/pea-jobs.sqlite "VACUUM INTO 'backups/pea-jobs-$(date +%Y%m%d%H).sqlite'"
 sqlite3 "$CORVID_SERVE_DATA_DIR/approvals.sqlite" \
   "VACUUM INTO 'backups/approvals-$(date +%Y%m%d%H).sqlite'"
+# The requests pending approvals will run; back up with approvals.sqlite.
+sqlite3 "$CORVID_SERVE_DATA_DIR/held_requests.sqlite" \
+  "VACUUM INTO 'backups/held_requests-$(date +%Y%m%d%H).sqlite'"
 
 # Ship off-host.
 tar czf backups/pea-$(date +%Y%m%d).tar.gz backups/*.sqlite target/trace/jobs
@@ -711,6 +724,7 @@ aws s3 cp backups/pea-$(date +%Y%m%d).tar.gz s3://<bucket>/$(date +%Y/%m/)/
 cp backups/pea-<stamp>.sqlite data/pea.sqlite
 cp backups/pea-jobs-<stamp>.sqlite data/pea-jobs.sqlite
 cp backups/approvals-<stamp>.sqlite "$CORVID_SERVE_DATA_DIR/approvals.sqlite"
+cp backups/held_requests-<stamp>.sqlite "$CORVID_SERVE_DATA_DIR/held_requests.sqlite"
 
 # 3. Restore the per-job traces.
 tar xzf backups/pea-<date>.tar.gz target/trace/jobs
@@ -1168,8 +1182,17 @@ and an expiry 15 minutes after it is opened (see
 `crates/corvid-cli/src/serve_approval.rs`). A reviewer's approve re-runs
 the held request; a deny discards it.
 
-The records live in `approvals.sqlite` under `CORVID_SERVE_DATA_DIR`, or in
-memory when that is unset. The sign-in tenant is the identity block's fixed
+The records live in `approvals.sqlite` and the held requests in
+`held_requests.sqlite` under `CORVID_SERVE_DATA_DIR`, or in memory when
+that is unset. With the data directory, an approval decided after a
+restart or deploy still runs its held request; without it, the restart
+loses the request and approving answers `409 no_pending_invocation`. If the
+program changed so the agent is gone or its parameters no longer read the
+stored arguments, approving answers `409 held_request_changed` and the
+request does not run (tested in
+`crates/corvid-cli/tests/serve_held_requests.rs`,
+`a_held_request_the_program_no_longer_reads_does_not_run`). In both cases,
+deny the approval and have the caller send the request again. The sign-in tenant is the identity block's fixed
 tenant, `personal-executive`.
 
 ### Over HTTP
@@ -1405,7 +1428,10 @@ happens on every restart.
 
 If `approvals.sqlite` is corrupted:
 - Restore the whole file from the latest known-good snapshot; do not merge
-  partial copies, which would leave gaps in the audit trail.
+  partial copies, which would leave gaps in the audit trail. Restore
+  `held_requests.sqlite` from the same snapshot, so each restored pending
+  approval still has its request; one without it answers `409
+  no_pending_invocation`.
 - Approvals opened after the snapshot are gone; their callers repeat the
   request, which opens a new approval.
 
@@ -1427,7 +1453,7 @@ Record the loss in the next post-mortem and revisit the backup schedule.
 |---|---|---|
 | `CORVID_OAUTH_GOOGLE_CLIENT_ID` | `corvid serve` (identity provider `google`) | Yes; refuses to start without it |
 | `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | `corvid serve` (identity provider `google`) | Yes; refuses to start without it |
-| `CORVID_SERVE_DATA_DIR` | `corvid serve`: directory for `approvals.sqlite`, `activity.sqlite`, `auth.sqlite` | Recommended in production; in memory when unset |
+| `CORVID_SERVE_DATA_DIR` | `corvid serve`: directory for `approvals.sqlite`, `held_requests.sqlite`, `activity.sqlite`, `auth.sqlite` | Recommended in production; in memory when unset |
 | `WORKSPACE_TOKEN` | `corvid serve --mode real`: bearer token for the `workspace` connector's writes | Yes with `--mode real`; listed by the deploy files only for `--connector-mode real` |
 | `CORVID_CSRF_SECRET` | `corvid serve`: CSRF token secret | Recommended with more than one replica; random per process when unset |
 | `CORVID_PUBLIC_URL` | `corvid serve`: the public base URL of the sign-in callback; without it the callback URL is built from the request's `Host` header over `http` (see `crates/corvid-cli/src/serve_auth/routes.rs`) | Yes on any public host |

@@ -179,6 +179,7 @@ with its own SQLite queue (see `crates/corvid-cli/src/commands/schedule.rs`).
               v                                     v
   $CORVID_SERVE_DATA_DIR/               target/corvid-jobs.sqlite
     approvals.sqlite                    (durable job queue)
+    held_requests.sqlite
     auth.sqlite
     activity.sqlite
   (in memory when the variable is unset)
@@ -206,12 +207,14 @@ amendment and a new approval, not a quiet addition.
 
 ### Storage surfaces
 
-- **Runtime state** — the approval queue (with its audit trail),
-  sign-in sessions and linked identities, and per-person action
-  history. `corvid serve` keeps these in SQLite files under
-  `CORVID_SERVE_DATA_DIR` when it is set, and in memory otherwise, so an
-  unset variable loses every pending approval and session on restart
-  (see `crates/corvid-cli/src/serve_cmd.rs`, `serve_data_dir`).
+- **Runtime state** — the approval queue (with its audit trail), the
+  request each pending approval holds (agent and arguments, in
+  `held_requests.sqlite`), sign-in sessions and linked identities, and
+  per-person action history. `corvid serve` keeps these in SQLite files
+  under `CORVID_SERVE_DATA_DIR` when it is set, and in memory otherwise,
+  so an unset variable loses every pending approval, its request and
+  every session on restart (see `crates/corvid-cli/src/serve_cmd.rs`,
+  `serve_data_dir`, and `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
 - **Job queue** — `corvid schedule run` keeps schedules, jobs, retries
   and dead letters in `target/corvid-jobs.sqlite` unless `--state`
   says otherwise (see `crates/corvid-cli/src/cli/schedule.rs`).
@@ -378,11 +381,15 @@ so the next release replays it.
 - **Edge** — TLS termination, rate limit, request id injection. The
   Finance agent does not bundle an edge proxy; use `nginx`, `envoy`, or
   the cloud provider's L7 load balancer.
-- **App** — **one** `corvid serve` replica. A queued approval's request
-  is held in the memory of the process that queued it, so a reviewer's
-  approve on another replica, or after a restart, answers `409
-  no_pending_invocation` (see `crates/corvid-cli/src/serve_cmd.rs`,
-  `approve_approval`). The generated Kubernetes manifest sets
+- **App** — **one** `corvid serve` replica. The approval queue and the
+  requests it holds are SQLite files in one host's
+  `CORVID_SERVE_DATA_DIR`, so a replica on another host does not see
+  them. On the same host, with the data directory set, a reviewer's
+  approve after a restart still runs the request it held (tested in
+  `crates/corvid-cli/tests/serve_held_requests.rs`,
+  `an_approval_decided_after_a_restart_runs_the_request_it_held`);
+  without it, the restart loses the request and the approve answers
+  `409 no_pending_invocation`. The generated Kubernetes manifest sets
   `replicas: 1` (see `crates/corvid-cli/src/deploy_cmd/k8s.rs`).
 - **Scheduler** — one `corvid schedule run` process (§15). Running two
   against the same queue file is not a supported setup.
@@ -417,7 +424,8 @@ from the `identity` block (see
 `crates/corvid-cli/src/deploy_cmd/needs.rs`). Set them in the
 platform's secret store before the first deploy. The generated files do
 not set `CORVID_SERVE_DATA_DIR`; add it, pointing at the persistent
-volume, or approvals and sessions are lost on every restart.
+volume, or approvals, the requests they hold and sessions are lost on
+every restart.
 
 - Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
   to build and deploy in one step.
@@ -448,7 +456,13 @@ the listener binds exits with status 1 and a message on stderr:
    exits 1 with `E5205` "Connector mode not selected"; in `--mode real`
    an unset `PAYMENTS_TOKEN` also refuses to start.
 7. Build the runtime and the Application Contract.
-8. Bind the HTTP listener on `--listen` (default `127.0.0.1:8080`).
+8. Open the held-request store (`held_requests.sqlite` when durable, in
+   memory otherwise). With a data directory, an approval-gated route or
+   action whose parameter cannot be stored faithfully (a `Secret` or an
+   upload) exits 1 naming it; this app has none (see
+   `unholdable_entry_points` in
+   `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
+9. Bind the HTTP listener on `--listen` (default `127.0.0.1:8080`).
 
 `corvid serve` does not connect to a database, run migrations, or start
 the scheduler for this app. It does not read `CORVID_HOST` or
@@ -598,9 +612,11 @@ yours.
 
 - **`CORVID_SERVE_DATA_DIR`** — `approvals.sqlite` (the approval queue
   and its audit trail, the canonical record of who approved which
-  financial write), `auth.sqlite` (sessions and linked identities) and
-  `activity.sqlite` (per-person action history). Without the variable
-  there is nothing on disk to back up.
+  financial write), `held_requests.sqlite` (the request each pending
+  approval will run; back it up together with `approvals.sqlite`, so a
+  restored approval still has its request), `auth.sqlite` (sessions and
+  linked identities) and `activity.sqlite` (per-person action history).
+  Without the variable there is nothing on disk to back up.
 - **The job queue file** — `target/corvid-jobs.sqlite`, or the
   `--state` you gave `corvid schedule run`.
 - **Per-job traces** — `target/trace/jobs/`.
@@ -858,8 +874,15 @@ kubectl rollout status deployment/<deployment name>
 
 Verify by running the smoke test (§3) against the rolled-back release.
 
-Pending approvals do not survive the restart a rollback causes: their
-queued requests lived in the old process (§4). Callers resubmit.
+With `CORVID_SERVE_DATA_DIR` set, pending approvals survive the restart
+a rollback causes, and approving one runs its held request against the
+rolled-back program. If that program no longer reads the request (the
+agent is gone or its parameters changed), approving answers `409
+held_request_changed` and the request does not run (tested in
+`crates/corvid-cli/tests/serve_held_requests.rs`,
+`a_held_request_the_program_no_longer_reads_does_not_run`); deny it and
+the caller resubmits. Without a data directory the restart loses every
+held request (`409 no_pending_invocation`, §4); callers resubmit.
 
 ### Rolling back a migration
 
@@ -1173,11 +1196,13 @@ up, but it can never authorize a payment.
 ### Loss of the data directory
 
 1. **Stop traffic.** Take the deploy out of the load balancer.
-2. **Restore `approvals.sqlite`, `auth.sqlite` and `activity.sqlite`**
-   from the latest backup (§7) into `CORVID_SERVE_DATA_DIR`.
-3. **Restart `corvid serve`.** Approvals pending at the time of loss
-   cannot be decided (their requests lived in the old process); callers
-   resubmit.
+2. **Restore `approvals.sqlite`, `held_requests.sqlite`, `auth.sqlite`
+   and `activity.sqlite`** from the latest backup (§7) into
+   `CORVID_SERVE_DATA_DIR`.
+3. **Restart `corvid serve`.** Approvals pending in the restored backup
+   can still be decided and run the requests they held. One whose
+   request is missing answers `409 no_pending_invocation`; deny it and
+   the caller resubmits.
 4. **Reconcile.** In `--mode real`, compare what the provider executed
    in the loss window with the restored `approved` rows; the provider's
    ledger is the source of truth for money that actually moved.
@@ -1334,7 +1359,7 @@ variable.
 | `CORVID_OAUTH_GOOGLE_CLIENT_ID` | — (required) | Google sign-in client id; missing refuses to start |
 | `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | — (required) | Google sign-in client secret; missing refuses to start |
 | `PAYMENTS_TOKEN` | — (required in `--mode real`) | Bearer token for the `payments` connector; not read in `--mode mock` |
-| `CORVID_SERVE_DATA_DIR` | unset (in memory) | Directory for `approvals.sqlite`, `auth.sqlite`, `activity.sqlite` |
+| `CORVID_SERVE_DATA_DIR` | unset (in memory) | Directory for `approvals.sqlite`, `held_requests.sqlite`, `auth.sqlite`, `activity.sqlite` |
 | `CORVID_CSRF_SECRET` | random per process | CSRF token secret; set it so tokens survive a restart |
 | `CORVID_PUBLIC_URL` | unset | Public base URL for sign-in redirects behind a proxy |
 | `CORVID_POST_LOGIN_REDIRECT` | `/` | Where a successful sign-in lands |

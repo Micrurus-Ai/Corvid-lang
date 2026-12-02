@@ -128,15 +128,19 @@ monitoring, measured from the access log or your edge proxy.
         v                                        v
   CORVID_SERVE_DATA_DIR                 target/corvid-jobs.sqlite
   (approvals.sqlite,                    (durable job queue,
-   activity.sqlite, auth.sqlite)         schedules, dead letters)
+   held_requests.sqlite,                 schedules, dead letters)
+   activity.sqlite, auth.sqlite)
 
   corvid migrate up --database <file>  ->  app tables (18), not read by the program
 ```
 
-- `corvid serve` serves the routes, sign-in and approval queue. Without
-  `CORVID_SERVE_DATA_DIR` its approvals, sessions and activity are in memory
-  and lost on restart (see `crates/corvid-cli/src/serve_cmd.rs`,
-  `serve_data_dir`).
+- `corvid serve` serves the routes, sign-in and approval queue. With
+  `CORVID_SERVE_DATA_DIR` set, each request waiting for its approval
+  (agent and arguments) is held in `held_requests.sqlite` beside the
+  queue, so an approval decided after a restart still runs it. Without
+  the variable its approvals, held requests, sessions and activity are in
+  memory and lost on restart (see `crates/corvid-cli/src/serve_cmd.rs`,
+  `serve_data_dir`, and `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
 - `corvid schedule run` registers the three schedules in its SQLite queue
   file and runs due jobs (see `crates/corvid-cli/src/commands/schedule.rs`).
 - The 18 app tables are created by `corvid migrate up` (§6). The program has
@@ -208,7 +212,7 @@ corvid migrate up --dir migrations --database target/pka.sqlite --state target/p
 sqlite3 target/pka.sqlite < seeds/demo.sql
 export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
 export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
-export CORVID_SERVE_DATA_DIR=target/serve-data   # optional: keep approvals and sessions across restarts
+export CORVID_SERVE_DATA_DIR=target/serve-data   # optional: keep approvals, held requests and sessions across restarts
 corvid serve src/main.cor --mode mock --listen 127.0.0.1:8086
 ```
 
@@ -284,9 +288,13 @@ policy (see `crates/corvid-cli/src/eval_cmd/promote.rs`). Without
 - **Edge** — TLS termination, rate limits and request IDs come from your
   proxy or load balancer (`nginx`, `envoy`, a cloud L7 balancer). Corvid
   does not bundle one.
-- **App** — `corvid serve src/main.cor --mode mock|real`. Approvals, sessions and activity
-  live in `CORVID_SERVE_DATA_DIR` as SQLite files, so replicas that must
-  share them need a shared volume; one replica is the safe default.
+- **App** — **one** `corvid serve src/main.cor --mode mock|real`
+  replica. Approvals, the requests they hold, sessions and activity live
+  in `CORVID_SERVE_DATA_DIR` as SQLite files on one host, so a replica on
+  another host does not see them. On that host, an approval decided after
+  a restart or deploy still runs the request it held (tested in
+  `crates/corvid-cli/tests/serve_held_requests.rs`,
+  `an_approval_decided_after_a_restart_runs_the_request_it_held`).
 - **Scheduler** — one `corvid schedule run --source src/main.cor` process
   (§15). Its queue is a local SQLite file; there is no cross-replica lock.
 - **Data** — the files above. There is no database server, object store or
@@ -350,7 +358,13 @@ binds exits with status 1 and a message naming the problem (see
    default.
 7. Build the Application Contract and OpenAPI document; a failure here is
    fatal.
-8. Bind the listener and print the route table.
+8. Open the held-request store, durable in the data directory
+   (`held_requests.sqlite`) or in memory. With a data directory, an
+   approval-gated route or action whose parameter cannot be stored
+   faithfully (a `Secret` or an upload) exits, naming it; this app has
+   none (see `unholdable_entry_points` in
+   `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
+9. Bind the listener and print the route table.
 
 `corvid serve` does not connect to a database, run migrations, retry a
 connection, start an exporter or a metrics endpoint, or start the
@@ -373,7 +387,8 @@ What `corvid serve` reads for this program:
   with restarts during user sessions (see
   `crates/corvid-cli/src/serve_auth/context.rs`, `random_csrf_secret`).
 - **`CORVID_SERVE_DATA_DIR`** — not a secret, but the directory holds
-  sessions (`auth.sqlite`) and the approval queue (`approvals.sqlite`).
+  sessions (`auth.sqlite`), the approval queue (`approvals.sqlite`) and
+  the arguments of requests waiting for approval (`held_requests.sqlite`).
   Restrict its permissions and back it up (§7).
 - **`KNOWLEDGE_HUB_TOKEN`** — required in `--mode real` only; the
   `knowledge_hub` connector sends it as `Authorization: Bearer <token>` on
@@ -469,9 +484,11 @@ Treat these migrations as forward-only. To revert a schema:
 Corvid ships no backup tooling; back up these files with your platform's
 volume snapshots or file backups:
 
-- `CORVID_SERVE_DATA_DIR` — `approvals.sqlite`, `auth.sqlite`,
-  `activity.sqlite`. Losing them loses pending approvals and signs everyone
-  out.
+- `CORVID_SERVE_DATA_DIR` — `approvals.sqlite`, `held_requests.sqlite`,
+  `auth.sqlite`, `activity.sqlite`. Losing them loses pending approvals and
+  their requests and signs everyone out. Back up `held_requests.sqlite`
+  together with `approvals.sqlite`, so a restored approval still has its
+  request.
 - The scheduler's queue file (`target/corvid-jobs.sqlite` by default) —
   schedule cursors, job history and dead letters.
 - The migrated app database and its history state file, if you use them.
@@ -567,7 +584,13 @@ use it. Supply metrics, alert rules and paging routes yourself.
    permission`, or a self-approval (see `enforce_approval_reviewer` in
    `crates/corvid-cli/src/serve_cmd.rs`).
 4. `404` / `409` on approve or deny — unknown approval id, or already
-   decided.
+   decided. On approve, `409 no_pending_invocation` means serve has no
+   request held for it (it runs without `CORVID_SERVE_DATA_DIR` and
+   restarted), and `409 held_request_changed` means the program changed
+   so the agent is gone or its parameters no longer read the stored
+   arguments; the request does not run (tested in
+   `crates/corvid-cli/tests/serve_held_requests.rs`,
+   `a_held_request_the_program_no_longer_reads_does_not_run`).
 
 **Recover:**
 
@@ -577,6 +600,8 @@ use it. Supply metrics, alert rules and paging routes yourself.
   the approval is still pending. Check the base URL and
   `KNOWLEDGE_HUB_TOKEN` (§12), then approve again.
 - Approvals vanished after a restart: `CORVID_SERVE_DATA_DIR` was not set.
+- `no_pending_invocation` or `held_request_changed`: deny the approval and
+  have the requester call again.
 
 ### B. A scheduled job is stuck or failing
 
@@ -714,7 +739,8 @@ The read routes' mock values come from literals in `src/main.cor`;
 
 ### Inspecting the queue
 
-`corvid serve` keeps the queue in `approvals.sqlite` under
+`corvid serve` keeps the queue in `approvals.sqlite`, and the request
+each approval will run in `held_requests.sqlite`, under
 `CORVID_SERVE_DATA_DIR` (in memory without it). All endpoints need a signed-in
 session:
 
@@ -1033,7 +1059,7 @@ Variables `corvid serve` reads for this program:
 |---|---|---|---|
 | `CORVID_OAUTH_GOOGLE_CLIENT_ID` | yes | Google sign-in client id | `crates/corvid-cli/src/serve_auth/provider.rs` |
 | `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | yes | Google sign-in client secret | `crates/corvid-cli/src/serve_auth/provider.rs` |
-| `CORVID_SERVE_DATA_DIR` | no | Directory for durable approvals, sessions and activity; in memory when unset | `crates/corvid-cli/src/serve_cmd.rs` |
+| `CORVID_SERVE_DATA_DIR` | no | Directory for durable approvals, held requests, sessions and activity; in memory when unset | `crates/corvid-cli/src/serve_cmd.rs` |
 | `CORVID_CSRF_SECRET` | no | CSRF secret shared across restarts and replicas; random per process when unset | `crates/corvid-cli/src/serve_auth/context.rs` |
 | `CORVID_PUBLIC_URL` | no | Public base URL for sign-in redirects behind a proxy | `crates/corvid-cli/src/serve_auth/context.rs` |
 | `CORVID_POST_LOGIN_REDIRECT` | no | Where sign-in lands; `/` when unset | `crates/corvid-cli/src/serve_auth/context.rs` |
