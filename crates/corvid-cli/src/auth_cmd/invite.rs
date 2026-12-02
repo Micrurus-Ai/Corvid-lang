@@ -95,8 +95,7 @@ pub fn run_invite(data_dir: &Path, program: &Path, email: &str, role: &str, tena
         use rand_core::{OsRng, RngCore};
         let mut bytes = [0u8; 12];
         OsRng.fill_bytes(&mut bytes);
-        let digits: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        format!("invite_{digits}")
+        format!("invite_{}", corvid_hex::encode(&bytes))
     };
     let expires_ms = match lifetime {
         Lifetime::For(span) => Some(corvid_runtime::tracing::now_ms().saturating_add(span)),
