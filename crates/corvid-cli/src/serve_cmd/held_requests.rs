@@ -74,19 +74,7 @@ impl HeldRequests {
 
     /// The store in `dir`, beside the approval queue.
     pub(super) fn open(dir: &Path) -> Result<Self, String> {
-        let path = dir.join("held_requests.sqlite");
-        let conn = Connection::open(&path).map_err(|error| format!("open `{}`: {error}", path.display()))?;
-        conn.execute_batch(
-            "create table if not exists held_requests (
-                 approval_id text primary key,
-                 agent text not null,
-                 args_json text not null,
-                 last_handler_error text,
-                 created_ms integer not null
-             );",
-        )
-        .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
-        Ok(Self { memory: Mutex::default(), disk: Some(Mutex::new(conn)) })
+        Ok(Self { memory: Mutex::default(), disk: Some(Mutex::new(open_store(&held_store_in(dir))?)) })
     }
 
     /// Hold `args` for `agent` under `approval_id`.
@@ -195,6 +183,44 @@ impl HeldRequests {
             }
         }
     }
+}
+
+/// The held-request store serve keeps in its data directory, beside the
+/// approval queue (`serve_cmd::approval_store_in`).
+pub(crate) fn held_store_in(data_dir: &Path) -> std::path::PathBuf {
+    data_dir.join("held_requests.sqlite")
+}
+
+fn open_store(path: &Path) -> Result<Connection, String> {
+    let conn = Connection::open(path).map_err(|error| format!("open `{}`: {error}", path.display()))?;
+    conn.execute_batch(
+            "create table if not exists held_requests (
+                 approval_id text primary key,
+                 agent text not null,
+                 args_json text not null,
+                 last_handler_error text,
+                 created_ms integer not null
+             );",
+        )
+        .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
+    Ok(conn)
+}
+
+/// Drop the request held for `approval_id`, when `corvid approvals deny`
+/// or `expire` decides its approval outside serve (durable held requests
+/// HR-3): a decided approval never runs, so its request is not kept. The
+/// store is the one beside `approvals_store`; when there is none, nothing
+/// was held on disk.
+pub(crate) fn forget(approvals_store: &Path, approval_id: &str) -> Result<(), String> {
+    let Some(dir) = approvals_store.parent() else { return Ok(()) };
+    let path = held_store_in(dir);
+    if !path.exists() {
+        return Ok(());
+    }
+    open_store(&path)?
+        .execute("delete from held_requests where approval_id = ?1", params![approval_id])
+        .map(|_| ())
+        .map_err(|error| format!("forget the held request `{approval_id}`: {error}"))
 }
 
 /// Why a value of `ty` cannot be written to the store, if it cannot.
