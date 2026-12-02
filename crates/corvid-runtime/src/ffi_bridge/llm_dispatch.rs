@@ -13,7 +13,7 @@ pub(super) fn call_llm_structured(
     rendered: &str,
     args: &[serde_json::Value],
     schema: Option<&serde_json::Value>,
-) -> Result<serde_json::Value, crate::RuntimeError> {
+) -> Result<crate::llm::LlmResponse, crate::RuntimeError> {
     let runtime = state.corvid_runtime();
     let req = LlmRequestRef {
         cache_point: None,
@@ -31,7 +31,7 @@ pub(super) fn call_llm_structured(
         runtime.call_llm_ref_with_trace_rendered(req, Some(rendered)).await
     });
     match resp {
-        Ok(r) => Ok(r.value),
+        Ok(r) => Ok(r),
         Err(e) => {
             panic_if_replay_runtime_error(
                 &format!("corvid prompt `{prompt_name}` (model `{model}`) replay failed"),

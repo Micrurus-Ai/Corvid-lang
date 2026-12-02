@@ -144,3 +144,36 @@ fn a_compiled_budget_and_price_hold_to_the_last_digit() {
     let stderr = String::from_utf8_lossy(&under.stderr);
     assert!(!under.status.success() && stderr.contains("budget exceeded"), "one unit over stops: stderr={stderr}");
 }
+
+/// A prompt on a model with no price is charged its declared cost, as the
+/// interpreter charges it (exact money XM-2): each `parallel` arm that
+/// calls it reports a spend of the declared $0.2, not $0.
+#[test]
+fn an_unpriced_calls_declared_cost_is_its_spend_in_a_compiled_binary() {
+    let src = "effect pricey:\n    cost: $0.2\n\n\
+               prompt answer(q: String) -> String uses pricey:\n    \"Answer {q}.\"\n\n\
+               agent main() -> String:\n    parallel:\n        a = answer(\"one\")\n        b = answer(\"two\")\n    return a + b\n";
+    let ir = ir_of(src);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let trace = tmp.path().join("trace.jsonl");
+    let output = native_command(&bin)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_RESPONSE", "an answer")
+        .env("CORVID_MODEL", "plain")
+        .env("CORVID_TRACE_PATH", &trace)
+        .output()
+        .expect("run compiled binary");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    let text = std::fs::read_to_string(&trace).expect("a trace");
+    let spends: Vec<serde_json::Value> = text
+        .lines()
+        .filter(|line| line.contains("parallel.branch.finished"))
+        .map(|line| {
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            event["payload"]["cost"].clone()
+        })
+        .collect();
+    assert_eq!(spends, vec![serde_json::json!(0.2), serde_json::json!(0.2)], "trace:\n{text}");
+}
