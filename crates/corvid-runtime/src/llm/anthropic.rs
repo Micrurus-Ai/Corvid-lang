@@ -73,28 +73,25 @@ impl LlmAdapter for AnthropicAdapter {
         handles_model(model)
     }
 
+    /// The answer as it streams, with its usage on the last chunk. A typed
+    /// stream's items arrive as the tool input is written
+    /// (`input_json_delta`), passed on through the item relay (typed prompt
+    /// streams TS-3); any other structured answer is read whole.
     fn stream<'a>(
         &'a self,
         req: &'a LlmRequestRef<'a>,
     ) -> BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
         use futures::StreamExt;
         Box::pin(async move {
-            // Structured output streams poorly (tool_use blocks
-            // arrive as partial JSON); fall back to a single-chunk
-            // whole call.
-            if req.output_schema.is_some() {
+            let items = req.output_schema.and_then(super::item_relay::item_schema).is_some();
+            if req.output_schema.is_some() && !items {
                 let resp = self.call(req).await?;
                 let text = match resp.value {
                     Value::String(s) => s,
                     other => other.to_string(),
                 };
                 return Ok(Box::pin(futures::stream::once(async move {
-                    Ok(crate::llm::LlmStreamChunk {
-                        delta: text,
-                        done: true,
-                        usage: None,
-                        confidence: None,
-                    })
+                    Ok(crate::llm::LlmStreamChunk { delta: text, done: true, usage: Some(resp.usage), confidence: None })
                 })) as crate::llm::LlmChunkStream);
             }
             let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
@@ -121,36 +118,50 @@ impl LlmAdapter for AnthropicAdapter {
                     message: format!("HTTP {status}: {body_text}"),
                 });
             }
-            let lines = super::sse::response_lines(resp, "anthropic");
-            let chunks = lines.filter_map(|line| async move {
-                let line = match line {
-                    Ok(l) => l,
-                    Err(e) => return Some(Err(e)),
-                };
-                let data = super::sse::sse_data(&line)?;
-                let json: Value = serde_json::from_str(data.trim()).ok()?;
-                match json["type"].as_str() {
-                    Some("content_block_delta") => {
-                        let delta = json["delta"]["text"].as_str()?.to_string();
-                        Some(Ok(crate::llm::LlmStreamChunk { delta, done: false, usage: None, confidence: None }))
+            let fail = |message: String| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message };
+            let raw: crate::llm::LlmChunkStream = Box::pin(async_stream::try_stream! {
+                let lines = super::sse::response_lines(resp, "anthropic");
+                futures::pin_mut!(lines);
+                // Prompt tokens arrive at the start, answer tokens near the end.
+                let mut usage = crate::llm::TokenUsage::default();
+                while let Some(line) = lines.next().await {
+                    let line = line?;
+                    let Some(data) = super::sse::sse_data(&line) else { continue };
+                    let Ok(event) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                    match event["type"].as_str() {
+                        Some("message_start") => usage = extract_usage(&event["message"]),
+                        Some("content_block_delta") => {
+                            let delta = &event["delta"];
+                            let text = delta["text"].as_str().or_else(|| delta["partial_json"].as_str()).unwrap_or_default();
+                            if !text.is_empty() {
+                                yield crate::llm::LlmStreamChunk { delta: text.to_string(), done: false, usage: None, confidence: None };
+                            }
+                        }
+                        Some("message_delta") => {
+                            if let Some(answered) = event["usage"]["output_tokens"].as_u64() {
+                                usage.completion_tokens = answered as u32;
+                                usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
+                            }
+                        }
+                        Some("message_stop") => {
+                            yield crate::llm::LlmStreamChunk { delta: String::new(), done: true, usage: Some(usage.clone()), confidence: None };
+                            return;
+                        }
+                        Some("error") => {
+                            Err(fail(event["error"]["message"].as_str().unwrap_or("provider stream error").to_string()))?;
+                        }
+                        _ => {}
                     }
-                    Some("message_stop") => Some(Ok(crate::llm::LlmStreamChunk {
-                        delta: String::new(),
-                        done: true,
-                        usage: None,
-                        confidence: None,
-                    })),
-                    Some("error") => Some(Err(RuntimeError::AdapterFailed {
-                        adapter: "anthropic".into(),
-                        message: json["error"]["message"]
-                            .as_str()
-                            .unwrap_or("provider stream error")
-                            .to_string(),
-                    })),
-                    _ => None,
                 }
+                Err(fail("the provider's stream ended before `message_stop`".to_string()))?;
             });
-            Ok(Box::pin(chunks) as crate::llm::LlmChunkStream)
+            if items {
+                // The tool input is Corvid's schema with an object root,
+                // which `{"items": [...]}` already is, so each item is read
+                // as written.
+                return Ok(super::item_relay::relay_items(raw, Box::new(Ok), "anthropic"));
+            }
+            Ok(raw)
         })
     }
 

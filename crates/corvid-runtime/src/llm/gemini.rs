@@ -16,7 +16,10 @@
 //! Corvid's schemas use. Not yet checked against the live API (a billed
 //! key); the roadmap's live check covers it.
 //!
-//! Out of scope: streaming (`:streamGenerateContent`), function-calling,
+//! Streaming (`:streamGenerateContent`) sends the request a whole call
+//! sends, with its usage on the last chunk.
+//!
+//! Out of scope: function-calling,
 //! grounding, system instructions beyond what's pre-pended to the user
 //! message, multi-modal inputs.
 
@@ -67,25 +70,25 @@ impl LlmAdapter for GeminiAdapter {
         handles_model(model)
     }
 
+    /// The answer as it streams, with its usage on the last chunk, from the
+    /// same request a whole call sends. A typed stream's items are passed on
+    /// as the JSON text is written (typed prompt streams TS-3); any other
+    /// structured answer is read whole.
     fn stream<'a>(
         &'a self,
         req: &'a LlmRequestRef<'a>,
     ) -> BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
         use futures::StreamExt;
         Box::pin(async move {
-            if req.output_schema.is_some() {
+            let items = req.output_schema.and_then(super::item_relay::item_schema).is_some();
+            if req.output_schema.is_some() && !items {
                 let resp = self.call(req).await?;
                 let text = match resp.value {
                     serde_json::Value::String(s) => s,
                     other => other.to_string(),
                 };
                 return Ok(Box::pin(futures::stream::once(async move {
-                    Ok(crate::llm::LlmStreamChunk {
-                        delta: text,
-                        done: true,
-                        usage: None,
-                        confidence: None,
-                    })
+                    Ok(crate::llm::LlmStreamChunk { delta: text, done: true, usage: Some(resp.usage), confidence: None })
                 })) as crate::llm::LlmChunkStream);
             }
             let url = format!(
@@ -94,34 +97,11 @@ impl LlmAdapter for GeminiAdapter {
                 req.model,
                 self.api_key
             );
-            let contents: serde_json::Value = if req.messages.is_empty() {
-                json!([{"role": "user", "parts": [{"text": req.rendered}]}])
-            } else {
-                serde_json::Value::Array(
-                    req.messages
-                        .iter()
-                        .filter(|m| m.role != "system")
-                        .map(message_json)
-                        .collect(),
-                )
-            };
-            let mut body = json!({ "contents": contents });
-            let system: Vec<&str> = req
-                .messages
-                .iter()
-                .filter(|m| m.role == "system")
-                .map(|m| m.content.as_str())
-                .collect();
-            if !system.is_empty() {
-                body["systemInstruction"] = json!({"parts": [{"text": system.join("
-
-")}]});
-            }
             let resp = self
                 .client
                 .post(&url)
                 .header("content-type", "application/json")
-                .json(&body)
+                .json(&request_body(req))
                 .send()
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
@@ -136,20 +116,31 @@ impl LlmAdapter for GeminiAdapter {
                     message: format!("HTTP {status}: {body_text}"),
                 });
             }
-            let lines = super::sse::response_lines(resp, "gemini");
-            let chunks = lines.filter_map(|line| async move {
-                let line = match line {
-                    Ok(l) => l,
-                    Err(e) => return Some(Err(e)),
-                };
-                let data = super::sse::sse_data(&line)?;
-                let json: serde_json::Value = serde_json::from_str(data.trim()).ok()?;
-                let delta = json["candidates"][0]["content"]["parts"][0]["text"]
-                    .as_str()?
-                    .to_string();
-                Some(Ok(crate::llm::LlmStreamChunk { delta, done: false, usage: None, confidence: None }))
+            let raw: crate::llm::LlmChunkStream = Box::pin(async_stream::try_stream! {
+                let lines = super::sse::response_lines(resp, "gemini");
+                futures::pin_mut!(lines);
+                // Each event carries the usage so far; the last one's is
+                // the answer's. The stream ends when the answer does.
+                let mut usage = TokenUsage::default();
+                while let Some(line) = lines.next().await {
+                    let line = line?;
+                    let Some(data) = super::sse::sse_data(&line) else { continue };
+                    let Ok(event) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                    if event.get("usageMetadata").is_some() {
+                        usage = extract_usage(&event);
+                    }
+                    if let Some(text) = event["candidates"][0]["content"]["parts"][0]["text"].as_str() {
+                        if !text.is_empty() {
+                            yield crate::llm::LlmStreamChunk { delta: text.to_string(), done: false, usage: None, confidence: None };
+                        }
+                    }
+                }
+                yield crate::llm::LlmStreamChunk { delta: String::new(), done: true, usage: Some(usage), confidence: None };
             });
-            Ok(Box::pin(chunks) as crate::llm::LlmChunkStream)
+            if items {
+                return Ok(super::item_relay::relay_items(raw, Box::new(Ok), "gemini"));
+            }
+            Ok(raw)
         })
     }
 
@@ -165,58 +156,7 @@ impl LlmAdapter for GeminiAdapter {
                 self.api_key
             );
 
-            // Multi-message form (46b): system messages become
-            // systemInstruction; user stays `user`, assistant maps
-            // to Gemini's `model` role.
-            let contents: serde_json::Value = if req.messages.is_empty() {
-                json!([{"role": "user", "parts": [{"text": req.rendered}]}])
-            } else {
-                serde_json::Value::Array(
-                    req.messages
-                        .iter()
-                        .filter(|m| m.role != "system")
-                        .map(message_json)
-                        .collect(),
-                )
-            };
-            let mut body = json!({ "contents": contents });
-            let system: Vec<&str> = req
-                .messages
-                .iter()
-                .filter(|m| m.role == "system")
-                .map(|m| m.content.as_str())
-                .collect();
-            if !system.is_empty() {
-                body["systemInstruction"] =
-                    json!({"parts": [{"text": system.join("\n\n")}]});
-            }
-            if let Some(schema) = &req.output_schema {
-                body["generationConfig"] = json!({
-                    "responseMimeType": "application/json",
-                    "responseJsonSchema": schema,
-                });
-            }
-            // Sampling (46a): merge into generationConfig without
-            // clobbering the schema keys above.
-            {
-                let cfg = body["generationConfig"]
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
-                let mut cfg = cfg;
-                if let Some(t) = req.sampling.temperature {
-                    cfg.insert("temperature".into(), json!(t));
-                }
-                if let Some(p) = req.sampling.top_p {
-                    cfg.insert("topP".into(), json!(p));
-                }
-                if let Some(mt) = req.sampling.max_tokens {
-                    cfg.insert("maxOutputTokens".into(), json!(mt));
-                }
-                if !cfg.is_empty() {
-                    body["generationConfig"] = serde_json::Value::Object(cfg);
-                }
-            }
+            let body = request_body(req);
 
             let resp = self
                 .client
@@ -251,6 +191,64 @@ impl LlmAdapter for GeminiAdapter {
             extract_response(&parsed, req.output_schema.is_some())
         })
     }
+}
+
+/// The request body a call and a stream both send: the conversation, the
+/// system instruction, the reply schema and the sampling settings.
+fn request_body(req: &LlmRequestRef<'_>) -> Value {
+    // Multi-message form (46b): system messages become
+    // systemInstruction; user stays `user`, assistant maps
+    // to Gemini's `model` role.
+    let contents: serde_json::Value = if req.messages.is_empty() {
+        json!([{"role": "user", "parts": [{"text": req.rendered}]}])
+    } else {
+        serde_json::Value::Array(
+            req.messages
+                .iter()
+                .filter(|m| m.role != "system")
+                .map(message_json)
+                .collect(),
+        )
+    };
+    let mut body = json!({ "contents": contents });
+    let system: Vec<&str> = req
+        .messages
+        .iter()
+        .filter(|m| m.role == "system")
+        .map(|m| m.content.as_str())
+        .collect();
+    if !system.is_empty() {
+        body["systemInstruction"] =
+            json!({"parts": [{"text": system.join("\n\n")}]});
+    }
+    if let Some(schema) = &req.output_schema {
+        body["generationConfig"] = json!({
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema,
+        });
+    }
+    // Sampling (46a): merge into generationConfig without
+    // clobbering the schema keys above.
+    {
+        let cfg = body["generationConfig"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let mut cfg = cfg;
+        if let Some(t) = req.sampling.temperature {
+            cfg.insert("temperature".into(), json!(t));
+        }
+        if let Some(p) = req.sampling.top_p {
+            cfg.insert("topP".into(), json!(p));
+        }
+        if let Some(mt) = req.sampling.max_tokens {
+            cfg.insert("maxOutputTokens".into(), json!(mt));
+        }
+        if !cfg.is_empty() {
+            body["generationConfig"] = serde_json::Value::Object(cfg);
+        }
+    }
+    body
 }
 
 fn extract_response(
