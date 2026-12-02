@@ -21,82 +21,79 @@ pub struct OtelMetricMapping {
     pub description: &'static str,
 }
 
-pub fn lineage_to_otel_span(event: &LineageEvent) -> OtelSpanMapping {
+/// One span attribute's value, typed as OpenTelemetry carries it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OtelAttributeValue {
+    Text(String),
+    Int(u64),
+    Float(f64),
+}
+
+impl OtelAttributeValue {
+    /// The value as text, for a consumer that reads every attribute as a
+    /// string.
+    pub fn to_text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Int(value) => value.to_string(),
+            Self::Float(value) => format!("{value:.6}"),
+        }
+    }
+}
+
+/// Every attribute a lineage span carries, with its name and type: the one
+/// list both exporters render (the JSON export in `otel_export` and the
+/// SDK export in `otel_sdk_export`), so a collector sees the same keys
+/// whichever exporter sent the span. An attribute with no value (empty
+/// text, a zero cost, a confidence of zero) is left out, so a query on a
+/// key's presence means the value was set.
+pub fn span_attributes(event: &LineageEvent) -> Vec<(&'static str, OtelAttributeValue)> {
+    use OtelAttributeValue::{Float, Int, Text};
+    let text = |value: &str| Text(value.to_string());
     let mut attributes = vec![
-        ("corvid.schema".to_string(), OTEL_SCHEMA_VERSION.to_string()),
-        ("corvid.trace_id".to_string(), event.trace_id.clone()),
-        ("corvid.span_id".to_string(), event.span_id.clone()),
-        (
-            "corvid.parent_span_id".to_string(),
-            event.parent_span_id.clone(),
-        ),
-        (
-            "corvid.kind".to_string(),
-            format!("{:?}", event.kind).to_lowercase(),
-        ),
-        (
-            "corvid.status".to_string(),
-            format!("{:?}", event.status).to_lowercase(),
-        ),
-        ("corvid.replay_key".to_string(), event.replay_key.clone()),
-        (
-            "corvid.idempotency_key".to_string(),
-            event.idempotency_key.clone(),
-        ),
-        ("corvid.tenant_id".to_string(), event.tenant_id.clone()),
-        ("corvid.actor_id".to_string(), event.actor_id.clone()),
-        (
-            "corvid.guarantee_id".to_string(),
-            event.guarantee_id.clone(),
-        ),
-        ("corvid.effect_ids".to_string(), event.effect_ids.join(",")),
-        ("corvid.approval_id".to_string(), event.approval_id.clone()),
-        (
-            "corvid.data_classes".to_string(),
-            event.data_classes.join(","),
-        ),
-        // Every digit, as text (exact money XM-3); empty for no spend.
-        ("corvid.cost_usd".to_string(), if event.cost_usd.is_zero() { String::new() } else { event.cost_usd.to_string() }),
-        ("corvid.tokens_in".to_string(), event.tokens_in.to_string()),
-        (
-            "corvid.tokens_out".to_string(),
-            event.tokens_out.to_string(),
-        ),
-        (
-            "corvid.confidence".to_string(),
-            format_float(event.confidence),
-        ),
-        (
-            "corvid.latency_ms".to_string(),
-            event.latency_ms.to_string(),
-        ),
-        ("corvid.model_id".to_string(), event.model_id.clone()),
-        (
-            "corvid.model_fingerprint".to_string(),
-            event.model_fingerprint.clone(),
-        ),
-        ("corvid.prompt_hash".to_string(), event.prompt_hash.clone()),
-        (
-            "corvid.retrieval_index_hash".to_string(),
-            event.retrieval_index_hash.clone(),
-        ),
-        (
-            "corvid.input_fingerprint".to_string(),
-            event.input_fingerprint.clone(),
-        ),
-        (
-            "corvid.output_fingerprint".to_string(),
-            event.output_fingerprint.clone(),
-        ),
-        (
-            "corvid.redaction_policy_hash".to_string(),
-            event.redaction_policy_hash.clone(),
-        ),
+        ("corvid.schema", text(OTEL_SCHEMA_VERSION)),
+        ("corvid.trace_id", text(&event.trace_id)),
+        ("corvid.span_id", text(&event.span_id)),
+        ("corvid.parent_span_id", text(&event.parent_span_id)),
+        ("corvid.kind", text(event.kind.as_str())),
+        ("corvid.name", text(&event.name)),
+        ("corvid.status", text(event.status.as_str())),
+        ("corvid.replay_key", text(&event.replay_key)),
+        ("corvid.idempotency_key", text(&event.idempotency_key)),
+        ("corvid.tenant_id", text(&event.tenant_id)),
+        ("corvid.actor_id", text(&event.actor_id)),
+        ("corvid.guarantee_id", text(&event.guarantee_id)),
+        ("corvid.effect_ids", Text(event.effect_ids.join(","))),
+        ("corvid.approval_id", text(&event.approval_id)),
+        ("corvid.data_classes", Text(event.data_classes.join(","))),
+        // Every digit, as text (exact money XM-3); left out for no spend.
+        ("corvid.cost_usd", Text(if event.cost_usd.is_zero() { String::new() } else { event.cost_usd.to_string() })),
+        ("corvid.tokens_in", Int(event.tokens_in)),
+        ("corvid.tokens_out", Int(event.tokens_out)),
+        ("corvid.started_ms", Int(event.started_ms)),
+        ("corvid.ended_ms", Int(event.ended_ms)),
+        ("corvid.latency_ms", Int(event.latency_ms)),
+        ("corvid.model_id", text(&event.model_id)),
+        ("corvid.model_fingerprint", text(&event.model_fingerprint)),
+        ("corvid.prompt_hash", text(&event.prompt_hash)),
+        ("corvid.retrieval_index_hash", text(&event.retrieval_index_hash)),
+        ("corvid.input_fingerprint", text(&event.input_fingerprint)),
+        ("corvid.output_fingerprint", text(&event.output_fingerprint)),
+        ("corvid.redaction_policy_hash", text(&event.redaction_policy_hash)),
     ];
-    attributes.retain(|(_, value)| !value.is_empty());
+    if event.confidence.is_finite() && event.confidence != 0.0 {
+        attributes.push(("corvid.confidence", Float(event.confidence)));
+    }
+    attributes.extend(db_timing_attributes(event).into_iter().map(|(key, value)| (key, Int(value))));
+    attributes.retain(|(_, value)| !matches!(value, Text(text) if text.is_empty()));
+    attributes
+}
+
+/// A span's name and its attributes as text.
+pub fn lineage_to_otel_span(event: &LineageEvent) -> OtelSpanMapping {
     OtelSpanMapping {
-        name: format!("{:?} {}", event.kind, event.name).to_lowercase(),
-        attributes,
+        name: format!("{} {}", event.kind.as_str(), event.name).to_lowercase(),
+        attributes: span_attributes(event).into_iter().map(|(key, value)| (key.to_string(), value.to_text())).collect(),
     }
 }
 
@@ -150,13 +147,6 @@ fn metric(name: &'static str, unit: &'static str, description: &'static str) -> 
     }
 }
 
-fn format_float(value: f64) -> String {
-    if value.is_finite() && value != 0.0 {
-        format!("{value:.6}")
-    } else {
-        String::new()
-    }
-}
 
 #[cfg(test)]
 mod tests {
