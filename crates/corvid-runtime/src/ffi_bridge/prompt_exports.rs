@@ -94,7 +94,14 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref()) {
             Ok(response) => {
                 if let Some(declared) = declared {
-                    charge_declared_when_unpriced(state, &model, response.usage, declared);
+                    // A price that cannot be read fails the call: never
+                    // read as unpriced and charged the declared cost.
+                    if let Err(e) = charge_declared_when_unpriced(state, &model, response.usage, declared) {
+                        record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                        super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e);
+                        unsafe { payload.write(0) };
+                        return 0;
+                    }
                 }
                 response.value
             }
@@ -126,13 +133,21 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
 /// Charges a call `declared` when its model's price charges nothing for
 /// it, every budget open seeing it: the interpreter's rule
 /// (`prompt_call_cost`), so a budget stops both tiers at the same call.
-fn charge_declared_when_unpriced(state: &super::state::BridgeState, model: &str, usage: crate::llm::TokenUsage, declared: corvid_decimal::Decimal) {
+/// A price that cannot be read (a catalog error, or a cost past an exact
+/// amount) is an error, never taken as unpriced: an embedded library
+/// cannot refuse to start, so the call fails with it instead.
+fn charge_declared_when_unpriced(
+    state: &super::state::BridgeState,
+    model: &str,
+    usage: crate::llm::TokenUsage,
+    declared: corvid_decimal::Decimal,
+) -> Result<(), crate::RuntimeError> {
     let runtime = state.corvid_runtime();
     let model = if model.is_empty() { runtime.default_model().to_string() } else { model.to_string() };
-    let priced = runtime.model_call_cost(&model, usage).unwrap_or(corvid_decimal::Decimal::ZERO);
-    if priced.is_zero() {
+    if runtime.model_call_cost(&model, usage)?.is_zero() {
         crate::observation_handles::record_llm_usage(crate::llm::TokenUsage::default(), declared);
     }
+    Ok(())
 }
 
 /// A failed prompt call: stop the program with `message`, as the
