@@ -12,10 +12,7 @@ use corvid_runtime::SessionAuthRuntime;
 /// neither, the command refuses: it never writes to a store serve would
 /// not open.
 pub fn data_dir(explicit: Option<&Path>) -> Result<PathBuf> {
-    if let Some(dir) = explicit {
-        return Ok(dir.to_path_buf());
-    }
-    match crate::serve_cmd::serve_data_dir().map_err(|error| anyhow!(error))? {
+    match super::store::serve_data_dir(explicit)? {
         Some(dir) => Ok(dir),
         None => bail!(
             "name the serve data directory with `--data-dir <dir>` or `CORVID_SERVE_DATA_DIR`; \

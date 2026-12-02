@@ -959,9 +959,10 @@ pub enum Command {
     },
     /// Manage Corvid's auth surface: initialize the session / API
     /// key / approval stores, issue / revoke / rotate API keys.
-    /// Stores live in SQLite files under `target/` by default; the
-    /// `--auth-state` and `--approvals-state` flags accept a
-    /// production-grade location.
+    /// The stores are the ones `corvid serve` keeps in
+    /// `CORVID_SERVE_DATA_DIR`, unless `--auth-state` or
+    /// `--approvals-state` names another file; with neither, the command
+    /// refuses.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,

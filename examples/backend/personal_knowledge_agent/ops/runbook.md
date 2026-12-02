@@ -726,8 +726,9 @@ POST /__approvals/<id>/deny       # deny and drop the pending request
 ```
 
 Approve and deny also need the `X-CSRF-Token` header matching the
-`corvid_csrf` cookie. The `corvid approvals` command works on a separate
-local store (`target/approvals.db`), not on `corvid serve`'s queue.
+`corvid_csrf` cookie. The `corvid approvals` commands work on the same
+queue when `CORVID_SERVE_DATA_DIR` is set to serve's data directory, or on
+the file `--approvals-state` names (see `crates/corvid-cli/src/auth_cmd/store.rs`).
 
 ### Who may decide
 

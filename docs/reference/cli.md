@@ -141,7 +141,7 @@ corvid auth migrate
 corvid approvals queue|inspect|approve|deny|expire|comment|delegate|batch|export|explain
 ```
 
-`corvid auth actors`, `grant` and `revoke` act on the auth store `corvid serve` keeps in its data directory (`auth.sqlite`), named by `--data-dir` or `CORVID_SERVE_DATA_DIR`; with neither they refuse. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
+Every `corvid auth` and `corvid approvals` command acts on the stores `corvid serve` keeps in its data directory (`auth.sqlite`, `approvals.sqlite`): named by `CORVID_SERVE_DATA_DIR`, or by `--data-dir` for `actors`, `grant` and `revoke`. `--auth-state` or `--approvals-state` names another file instead. With none of these, the command refuses rather than opening a file serve never reads. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
 
 ## Connectors (Phase 41)
 

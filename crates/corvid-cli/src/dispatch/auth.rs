@@ -7,8 +7,8 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
             approvals_state,
         } => {
             let out = auth_cmd::run_auth_migrate(auth_cmd::AuthMigrateArgs {
-                auth_state,
-                approvals_state,
+                auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
             })?;
             println!(
                 "{}",
@@ -69,7 +69,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                 expires_at_ms,
             } => {
                 let out = auth_cmd::run_auth_key_issue(auth_cmd::AuthKeyIssueArgs {
-                    auth_state,
+                    auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
                     key_id,
                     service_actor_id: service_actor,
                     tenant_id: tenant,
@@ -94,7 +94,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
             }
             AuthKeysCommand::Revoke { auth_state, key_id } => {
                 let out = auth_cmd::run_auth_key_revoke(auth_cmd::AuthKeyRevokeArgs {
-                    auth_state,
+                    auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
                     key_id,
                 })?;
                 println!(
@@ -116,7 +116,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                 expires_at_ms,
             } => {
                 let out = auth_cmd::run_auth_key_rotate(auth_cmd::AuthKeyRotateArgs {
-                    auth_state,
+                    auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
                     key_id,
                     service_actor_id: service_actor,
                     tenant_id: tenant,
