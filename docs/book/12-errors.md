@@ -127,11 +127,9 @@ program already has a variant named `Timeout` (or another kind's name),
 that name keeps meaning your variant. A replay reads the same
 `Failure` the recorded run did, kind and call included.
 
-For now a program whose fallback reads the failure runs on the
-interpreter; `corvid build` says so, and compiled code gains it next.
-A `Failure` also has no JSON form yet: send `failure.message` or a
-value you build from `failure.kind` until the application contract
-publishes it.
+Compiled programs read the same `Failure`. A `Failure` has no JSON form
+yet: send `failure.message` or a value you build from `failure.kind`
+until the application contract publishes it.
 
 ## Timeouts
 

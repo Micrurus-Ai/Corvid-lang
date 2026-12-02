@@ -505,7 +505,7 @@ fn visit_expr_types(
         | IrExprKind::TryPropagate { inner } => {
             visit_expr_types(inner, seen, order, visit);
         }
-        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth) => {}
+        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => {}
         IrExprKind::TrustBoundary { inner: body, .. } | IrExprKind::Outage(corvid_ir::IrOutage::Checked(body) | corvid_ir::IrOutage::PendingFor(body)) | IrExprKind::TryRetry { body, .. } => {
             visit_expr_types(body, seen, order, visit);
         }
@@ -604,6 +604,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         Type::Tainted(inner) => is_refcounted_type_for(inner, question),
         // Native code represents JsonError as a record of strings.
         Type::JsonError => question == NativeTypeQuestion::Program,
+        // A caught failure is a record and its kind a sum type, after
+        // `compile_to_object`'s rewrite (`failure_record`).
+        Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,
         // Native dispatch N4 — `compile_to_object` rewrites each
         // `Response<Body>` as a record (see `response_record`).
         Type::Response(_) => question == NativeTypeQuestion::Program,
@@ -624,9 +627,9 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // A transcript comes from a speech model, which runs on the
         // interpreter, like a tensor.
         Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) | Type::TextChunk => false,
-        // A caught failure has no native form until failure values FV-2;
-        // a program that reads one runs on the interpreter.
-        Type::Failure | Type::FailureKind => false,
+        // `compile_to_object` rewrites both before lowering (see
+        // `failure_record`), so lowering never meets them.
+        Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,
         Type::Map(_, _) => crate::native_string_map(ty),
         Type::Int | Type::Bool | Type::Float | Type::String => true,
         Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Weak(_, _) => true,

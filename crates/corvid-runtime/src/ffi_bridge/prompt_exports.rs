@@ -89,7 +89,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             Ok(reply) => reply,
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e);
+                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
                 unsafe { payload.write(0) };
                 return 0;
             }
@@ -109,15 +109,17 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
     // A reply that never fits its type is an unusable reply: an outage
     // on both tiers.
-    fail(format!("corvid: unusable reply: {last_failure}"), true, payload)
+    let unusable = format!("unusable reply: {last_failure}");
+    let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
+    fail(format!("corvid: {unusable}"), Some(caught), payload)
 }
 
 /// A failed prompt call: stop the program with `message`, as the
 /// interpreter stops with its error, or hold an outage the program can
 /// catch and leave zero bits (recoverable failures TE-3c). A panic
 /// cannot unwind out of this `extern "C"` bridge.
-fn fail(message: String, outage: bool, payload: *mut i64) -> i64 {
-    super::outage::fail(message, outage);
+fn fail(message: String, caught: Option<super::outage::Caught>, payload: *mut i64) -> i64 {
+    super::outage::fail(message, caught);
     unsafe { payload.write(0) };
     0
 }

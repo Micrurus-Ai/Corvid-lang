@@ -249,9 +249,10 @@ pub(super) fn hoist_checked_match(expr: &mut IrExpr, cx: &Cx, next: &mut u32, ou
 /// code catches its outages exactly. A `try` it cannot catch exactly, or
 /// one with a `timeout`, is left for native lowering to refuse by name.
 pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
-    let IrExprKind::TryRetry { body, attempts, timeout_ms, fallback, .. } = &expr.kind else {
+    let IrExprKind::TryRetry { body, attempts, timeout_ms, fallback, failure, .. } = &expr.kind else {
         return;
     };
+    let failure = *failure;
     let catches = fallback.is_some() || timeout_ms.is_some() || cx.outages.can_fail(body);
     if !catches || cx.outages.try_refusal(body).is_some() {
         // Retry without outages keeps its own lowering; the rest is refused.
@@ -344,7 +345,14 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
     let value_failed_local = local(value_failed, "__corvid_try_value_failed", Type::Bool, span);
     let on_outage = match fallback {
         Some(mut fallback) => {
-            let mut stmts = vec![clear(span)];
+            let mut stmts = Vec::new();
+            // `else failure -> ...`: read the held outage's `Failure`
+            // before the slot is cleared, when the fallback reads it.
+            if let Some(failure) = failure.filter(|local| super::expr_reads_local(&fallback, *local)) {
+                let record = Type::Struct(corvid_types::FAILURE_TYPE_ID);
+                stmts.push(let_(failure, "failure", record.clone(), outage(IrOutage::Failure, record, span), span));
+            }
+            stmts.push(clear(span));
             expand_expr(&mut fallback, cx, next, &mut stmts);
             stmts.push(assign(value, "__corvid_try_value", ty.clone(), fallback, span));
             stmts

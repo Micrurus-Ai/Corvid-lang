@@ -23,10 +23,49 @@ static PENDING: Mutex<Option<Held>> = Mutex::new(None);
 struct Held {
     message: String,
     deadline: Option<usize>,
+    /// What a `try ... else failure -> ...` fallback reads of it; `None`
+    /// for a cancellation, which no `try` takes.
+    caught: Option<Caught>,
+}
+
+impl Held {
     /// A parallel arm stopped because its group was cancelled. It unwinds
     /// like an outage, but no `try` takes it, since a cancellation is not
     /// an outage on the interpreter either.
-    cancelled: bool,
+    fn cancelled(&self) -> bool {
+        self.caught.is_none()
+    }
+}
+
+/// An outage as a fallback reads it (failure values FV-2): its kind, the
+/// call that failed by its declared name, and the runtime's message with
+/// every secret the run's trace redacts replaced, as the interpreter's
+/// `Failure` holds them.
+#[derive(Debug, Clone)]
+pub(crate) struct Caught {
+    kind: corvid_ast::FailureKind,
+    call: String,
+    message: String,
+}
+
+impl Caught {
+    pub(crate) fn new(kind: corvid_ast::FailureKind, call: impl Into<String>, message: &str) -> Self {
+        let message = match super::state::bridge_if_initialized() {
+            Some(bridge) => bridge.corvid_runtime().tracer().redact_text(message),
+            None => message.to_string(),
+        };
+        Self { kind, call: call.into(), message }
+    }
+
+    /// The `Failure` record's JSON, decoded into the native record by the
+    /// plan compiled code passes ([`corvid_outage_failure`]).
+    fn record_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": corvid_public_json::variant_json("FailureKind", self.kind.name(), Vec::new()),
+            "call": self.call,
+            "message": self.message,
+        })
+    }
 }
 
 fn pending() -> std::sync::MutexGuard<'static, Option<Held>> {
@@ -34,28 +73,31 @@ fn pending() -> std::sync::MutexGuard<'static, Option<Held>> {
 }
 
 /// A failure at a runtime entry point. `message` is the full line the
-/// program prints if it stops. An outage is held when the program can
-/// catch one, and the caller then returns zero bits; anything else, and
-/// any outage in a program that cannot catch it, stops the program now.
-pub(crate) fn fail(message: String, outage: bool) {
-    fail_held(message, outage, None);
+/// program prints if it stops; `caught` is the outage it is, if it is one.
+/// An outage is held when the program can catch one, and the caller then
+/// returns zero bits; anything else, and any outage in a program that
+/// cannot catch it, stops the program now.
+pub(crate) fn fail(message: String, caught: Option<Caught>) {
+    fail_held(message, caught, None);
 }
 
-/// [`fail`] for an error the runtime classifies: a timeout remembers the
-/// deadline that fired, so only the `try` that set it, or one inside it,
-/// catches it.
-pub(crate) fn fail_error(message: String, error: &crate::RuntimeError) {
+/// [`fail`] for an error the runtime classifies, from the call `call`: its
+/// kind is the one outage rule's, and a timeout remembers the deadline
+/// that fired, so only the `try` that set it, or one inside it, catches
+/// it.
+pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &str) {
     let deadline = matches!(error, crate::RuntimeError::TimedOut { .. })
         .then(|| DEADLINES.with(|stack| stack.borrow().last().map(|d| d.owner)))
         .flatten();
-    fail_held(message, error.is_outage(), deadline);
+    let caught = error.outage_kind().map(|kind| Caught::new(kind, call, &error.to_string()));
+    fail_held(message, caught, deadline);
 }
 
-fn fail_held(message: String, outage: bool, deadline: Option<usize>) {
-    if outage && CATCHING.load(Ordering::Relaxed) {
+fn fail_held(message: String, caught: Option<Caught>, deadline: Option<usize>) {
+    if let Some(caught) = caught.filter(|_| CATCHING.load(Ordering::Relaxed)) {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline, cancelled: false });
+            *slot = Some(Held { message, deadline, caught: Some(caught) });
         }
         return;
     }
@@ -84,14 +126,14 @@ impl ArmSlots {
 
     /// Whether the arm ended unwinding a cancellation: its group stopped it.
     pub(crate) fn cancelled(&self) -> bool {
-        self.held.as_ref().is_some_and(|held| held.cancelled)
+        self.held.as_ref().is_some_and(Held::cancelled)
     }
 
     /// Takes the outage the arm ended unwinding, whole, so its group can
     /// raise it in the code that started the group. A cancellation is not
     /// one and stays.
     pub(crate) fn take_outage(&mut self) -> Option<HeldOutage> {
-        if self.held.as_ref().is_some_and(|held| !held.cancelled) {
+        if self.held.as_ref().is_some_and(|held| !held.cancelled()) {
             self.held.take().map(HeldOutage)
         } else {
             None
@@ -115,7 +157,7 @@ impl HeldOutage {
 /// otherwise the program stops with its message, as at any failing call.
 pub(crate) fn raise_outage(outage: HeldOutage) {
     let held = outage.0;
-    fail_held(held.message, true, held.deadline);
+    fail_held(held.message, held.caught, held.deadline);
 }
 
 /// Stops the parallel arm running now: holds a cancellation in its slot, so
@@ -126,7 +168,7 @@ pub(crate) fn raise_outage(outage: HeldOutage) {
 pub(crate) fn hold_cancellation(message: String) {
     let mut slot = pending();
     if slot.is_none() {
-        *slot = Some(Held { message, deadline: None, cancelled: true });
+        *slot = Some(Held { message, deadline: None, caught: None });
     }
 }
 
@@ -159,8 +201,24 @@ pub extern "C" fn corvid_outage_pending_for(depth: i64) -> i64 {
     i64::from(
         pending()
             .as_ref()
-            .is_some_and(|held| !held.cancelled && held.deadline.is_none_or(|owner| owner as i64 >= depth)),
+            .is_some_and(|held| !held.cancelled() && held.deadline.is_none_or(|owner| owner as i64 >= depth)),
     )
+}
+
+/// The `Failure` record of the outage a `try ... else failure -> ...` is
+/// taking, built through the decode plan of the native `Failure` record,
+/// before compiled code clears the slot.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the native `Failure` record,
+/// as for `corvid_json_decode_typed`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_outage_failure(plan: *const u8, plan_len: i64, typeinfos: *const *const std::ffi::c_void) -> i64 {
+    let json = pending()
+        .as_ref()
+        .and_then(|held| held.caught.as_ref().map(Caught::record_json))
+        .expect("internal compiler error: a fallback read a failure with no outage held");
+    unsafe { super::typed_json::native_value_from_json(&json, plan, plan_len, typeinfos) }
 }
 
 /// A `try` took the outage: forget it.
@@ -272,13 +330,32 @@ mod tests {
         super::tests_serial()
     }
 
+    fn tool_failure(message: &str) -> Caught {
+        Caught::new(corvid_ast::FailureKind::Tool, "lookup", message)
+    }
+
+    /// A held outage keeps what a fallback reads of it: the kind the one
+    /// outage rule gives, the call, and the message.
+    #[test]
+    fn a_held_outage_keeps_its_kind_call_and_message() {
+        let _serial = serial();
+        CATCHING.store(true, Ordering::Relaxed);
+        fail_error("corvid: `slow`: timed out after 30ms".into(), &crate::RuntimeError::TimedOut { milliseconds: 30 }, "slow");
+        let json = pending().as_ref().and_then(|held| held.caught.as_ref().map(Caught::record_json)).expect("held");
+        assert_eq!(json["kind"]["variant"], "Timeout");
+        assert_eq!(json["call"], "slow");
+        assert_eq!(json["message"], "timed out after 30ms");
+        corvid_outage_clear();
+        CATCHING.store(false, Ordering::Relaxed);
+    }
+
     #[test]
     fn an_outage_is_held_only_while_catching_and_a_clear_forgets_it() {
         let _serial = serial();
         // The exit paths cannot run in a unit test; holding and clearing can.
         CATCHING.store(true, Ordering::Relaxed);
-        fail("corvid: `lookup`: first".into(), true);
-        fail("corvid: `lookup`: second".into(), true);
+        fail("corvid: `lookup`: first".into(), Some(tool_failure("first")));
+        fail("corvid: `lookup`: second".into(), Some(tool_failure("second")));
         assert_eq!(corvid_outage_pending(), 1);
         assert_eq!(pending().as_ref().map(|held| held.message.as_str()), Some("corvid: `lookup`: first"), "the first outage is the one reported");
         corvid_outage_clear();
@@ -310,12 +387,12 @@ mod tests {
         let inner_try = corvid_deadline_depth();
         corvid_deadline_begin(10_000);
         // The inner call meets the outer deadline, the nearer one.
-        fail_error("corvid: `slow`: timed out after 30ms".into(), &crate::RuntimeError::TimedOut { milliseconds: 30 });
+        fail_error("corvid: `slow`: timed out after 30ms".into(), &crate::RuntimeError::TimedOut { milliseconds: 30 }, "slow");
         assert_eq!(corvid_outage_pending_for(inner_try), 0, "the inner try does not own it");
         assert_eq!(corvid_outage_pending_for(outer_try), 1, "the outer try does");
         corvid_outage_clear();
         // Any other outage is the inner try's to catch.
-        fail("corvid: `lookup`: down".into(), true);
+        fail("corvid: `lookup`: down".into(), Some(tool_failure("down")));
         assert_eq!(corvid_outage_pending_for(inner_try), 1);
         corvid_outage_clear();
         corvid_deadline_end();
