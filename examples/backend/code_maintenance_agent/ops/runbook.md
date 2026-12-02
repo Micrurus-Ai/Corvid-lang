@@ -419,7 +419,7 @@ implementation (§10 A) owns those credentials.
 ### Where to store them
 
 - **Production / staging:** the platform's secret store; the Kubernetes
-  manifest reads each variable from a `code_maintenance_agent-secrets`
+  manifest reads each variable from a `code-maintenance-agent-secrets`
   Secret. Never commit values.
 - **Local:** a developer-private, gitignored env file.
 
