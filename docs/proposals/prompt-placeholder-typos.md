@@ -1,6 +1,6 @@
 # A typo in a prompt placeholder is a compile error
 
-Proposed 2026-12-01 by the Windows backend session. **It changes what the language accepts, and frontend development parses templates too, so this proposal goes to frontend development first** (AGENTS.md, "Grammar shared with the frontend"). It is built once frontend development has not objected within one working day.
+Proposed 2026-12-01 by the Windows backend session. **Agreed by frontend development 2026-12-02; PT-1 built 2026-12-02** by the Mac session, with the code `E0262`. Frontend noted that both browser builds use the shared parser and checker, so the editor shows the same diagnostic without a copy of the rule. **It changes what the language accepts, and frontend development parses templates too, so this proposal goes to frontend development first** (AGENTS.md, "Grammar shared with the frontend"). It is built once frontend development has not objected within one working day.
 
 ## The problem
 
@@ -49,7 +49,7 @@ One reading for every tier: the check is a new function in `corvid_ast::prompt_t
 
 ## Slices
 
-- [ ] PT-1. `corvid_ast::prompt_template::near_miss_placeholders` and its unit tests; the checker's error, with the next free code chosen when it is built in the single template and every role block; the reference (`grammar.md`'s prompt section, the error reference).
+- [x] PT-1 (2026-12-02). `corvid_ast::prompt_template::near_miss_placeholders` and its unit tests; the checker's error, with the next free code chosen when it is built in the single template and every role block; the reference (`grammar.md`'s prompt section, the error reference).
 - [ ] PT-2. The editor's diagnostic from the same function (frontend development).
 
 ## Non-scope

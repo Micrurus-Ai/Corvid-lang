@@ -233,7 +233,12 @@ effect_name       ::= IDENT
 
 The prompt body is a single template string; parameters interpolate
 with `{param}` inside the string (any typed parameter renders as its
-JSON form) — in the single template and in every role block.
+JSON form) — in the single template and in every role block. Any other
+brace is text, except a brace whose contents are a near miss of a
+parameter's name: name-shaped, and differing from it only in letter
+case or by at most two edits (one for a name of three characters or
+fewer). That is `E0262`, naming the parameter meant
+(`corvid_ast::prompt_template::near_miss_placeholders`).
 
 The JSON form is the public one, the form `T.to_json()` writes and HTTP
 bodies carry: a `String` is quoted, an `Option` is its value or `null`,

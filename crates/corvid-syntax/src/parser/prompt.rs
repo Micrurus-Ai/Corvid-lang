@@ -192,8 +192,10 @@ impl<'a> Parser<'a> {
             });
         }
 
+        let mut template_span = corvid_ast::Span::new(0, 0);
         let template = if messages.is_empty() {
             // Classic single-template form.
+            template_span = self.peek_span();
             let template = match self.peek().clone() {
                 TokKind::StringLit(s) => {
                     self.bump();
@@ -257,6 +259,7 @@ impl<'a> Parser<'a> {
             return_ty,
             return_ownership,
             template,
+            template_span,
             messages,
             effect_row,
             cites_strictly,

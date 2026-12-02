@@ -61,26 +61,12 @@ fn closest_zone_name(name: &str) -> Option<&'static str> {
     let limit = (wanted.len() / 4).clamp(1, 3);
     TZ_VARIANTS
         .iter()
-        .map(|zone| (edit_distance(&wanted, &zone.name().to_ascii_lowercase()), zone.name()))
+        .map(|zone| (corvid_ast::spelling::edit_distance(&wanted, &zone.name().to_ascii_lowercase()), zone.name()))
         .filter(|(distance, _)| *distance <= limit)
         .min_by_key(|(distance, name)| (*distance, *name))
         .map(|(_, name)| name)
 }
 
-/// Levenshtein distance over bytes; zone names are ASCII.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let mut previous: Vec<usize> = (0..=b.len()).collect();
-    for (i, &ca) in a.iter().enumerate() {
-        let mut current = vec![i + 1];
-        for (j, &cb) in b.iter().enumerate() {
-            let substitution = previous[j] + usize::from(ca != cb);
-            current.push(substitution.min(previous[j + 1] + 1).min(current[j] + 1));
-        }
-        previous = current;
-    }
-    previous[b.len()]
-}
 
 #[cfg(test)]
 mod tests {
