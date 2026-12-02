@@ -424,12 +424,16 @@ jobs:
           unzip -q "$zip" -d "$tools"
           classpath=""
           for artifact in kotlinx-serialization-core-jvm kotlinx-serialization-json-jvm; do
-            url="https://repo1.maven.org/maven2/org/jetbrains/kotlinx/$artifact/$serialization/$artifact-$serialization.jar"
+            url="https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/$artifact/$serialization/$artifact-$serialization.jar"
             jar="$tools/$artifact.jar"
-            curl -fsSL -o "$jar" "$url"
-            echo "$(curl -fsSL "$url.sha1")  $jar" | sha1sum -c -
+            curl --retry 4 --retry-max-time 120 -fsSL -o "$jar" "$url"
             classpath="${classpath:+$classpath:}$jar"
           done
+          (cd "$tools" && sha256sum -c - <<'CHECKSUMS'
+          f0adde45864144475385cf4aa7e0b7feb27f61fcf9472665ed98cc971b06b1eb  kotlinx-serialization-core-jvm.jar
+          b1e9138499ed8d20375edda3f2b1c95f3103a258eff6af9edc5ea07100f2b29c  kotlinx-serialization-json-jvm.jar
+          CHECKSUMS
+          )
           CORVID_JAVA="$JAVA_HOME/bin/java" CORVID_KOTLINC="$tools/kotlinc/bin/kotlinc" CORVID_KOTLIN_CLASSPATH="$classpath" \
             cargo test -p corvid-abi --test compiled_sdk_round_trip kotlin
 
