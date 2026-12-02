@@ -67,8 +67,9 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             reason,
             approval_id,
         } => {
+            let store = auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?;
             let summary = run_approvals_deny(ApprovalsTransitionArgs {
-                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
+                approvals_state: store.clone(),
                 tenant_id: tenant,
                 approval_id,
                 actor_id: actor,
@@ -79,6 +80,8 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
                 "{}",
                 serde_json::to_string_pretty(&approval_summary_value(&summary))?
             );
+            // A decided approval never runs, so its held request is dropped.
+            crate::serve_cmd::held_requests::forget(&store, &summary.id).map_err(anyhow::Error::msg)?;
             Ok(0)
         }
         ApprovalsCommand::Expire {
@@ -88,8 +91,9 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             reason,
             approval_id,
         } => {
+            let store = auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?;
             let summary = run_approvals_expire(ApprovalsExpireArgs {
-                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
+                approvals_state: store.clone(),
                 tenant_id: tenant,
                 approval_id,
                 actor_id: actor,
@@ -99,6 +103,8 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
                 "{}",
                 serde_json::to_string_pretty(&approval_summary_value(&summary))?
             );
+            // A decided approval never runs, so its held request is dropped.
+            crate::serve_cmd::held_requests::forget(&store, &summary.id).map_err(anyhow::Error::msg)?;
             Ok(0)
         }
         ApprovalsCommand::Comment {
