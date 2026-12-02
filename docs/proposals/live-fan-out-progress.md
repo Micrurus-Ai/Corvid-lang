@@ -45,7 +45,7 @@ A page opts its enhanced form region into progress with `data-corvid-form-progre
 
 ## Backend, as built (2026-11-30)
 
-FP-1 to FP-3 are on `main`. FP-4 (durable jobs) and FP-5 (native fan-out) remain.
+FP-1 to FP-3 shipped for transient runs. [Durable batch runs](durable-action-runs.md) also stream queued and waiting states, which keep the form subscribed. Their snapshots currently carry an empty groups list. Persisted fan-out counts and native serve remain backend work.
 
 - **Contract:** every action that requires a sign-in carries `"progress": {"prefer": "respond-async", "status": "/runs/{run}", "stream": "/runs/{run}/progress"}`. An action that runs without a sign-in has no one to bind a run to, so `Prefer: respond-async` on one answers `400` `respond_async_needs_sign_in`.
 - **Receipt:** `POST /actions/<name>` with `Prefer: respond-async` runs every check as before, then answers `202` with `{"kind":"action_run","run":"r…","progress":"/runs/r…/progress"}`, `Location: /runs/r…` and `Cache-Control: private, no-store`. A run ID is a random URL-safe token after `r`.

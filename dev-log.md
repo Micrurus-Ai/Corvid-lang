@@ -1,5 +1,9 @@
 # Corvid dev log
 
+### Keep a progress form subscribed while a durable batch action waits
+
+Current main also serves queued and waiting snapshots on the action progress stream. The reader previously rejected either as invalid. The form now displays each state and reads the result only after success or failure. `node scripts/check_fan_out_progress.mjs` covers both states followed by live counts and a terminal result. The roadmap tracks restoring a saved handle and persisting group counts for these runs.
+
 ### Live fan-out progress in enhanced action forms (frontend increment)
 
 FP-1 through FP-3 now supply the signed-in action capability and both authorized reads. Enhanced forms ask for the contract preference when the author marks the form region for progress. The earlier reader displayed the whole status envelope and treated branch cancellation as a possible run outcome. The reader now uses the action's result status and body, accepts the two served terminal run states and handles denied and missing reads. The browser check uses a held and a quick model branch, as in `serve_action_runs`. Edge verification passed on the PR head.

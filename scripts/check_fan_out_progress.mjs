@@ -43,6 +43,10 @@ for (const [state, code, body] of [
 ]) {
     reply = Response.json({run: "r1", state, groups: [], result: {status: code, body}});
     const done = showRunProgress(response, receipt, status, output);
+    snapshot("0", "queued", []);
+    assert.equal(status.textContent, "Action queued.");
+    snapshot("1", "waiting", []);
+    assert.equal(status.textContent, "Action waiting.");
     snapshot("9007199254740992", "running", [group, empty]);
     assert.match(status.textContent, /12 of 40 finished.*22 pending/);
     assert.match(status.textContent, /Item 4 of g1.*0 of 0 finished/);

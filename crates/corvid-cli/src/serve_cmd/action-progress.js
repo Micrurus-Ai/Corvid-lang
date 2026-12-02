@@ -1,3 +1,6 @@
+const terminalStates = new Set(["succeeded", "failed"]);
+const activeStates = new Set(["queued", "running", "waiting"]);
+
 // Both read URLs come from this invocation's authorized POST receipt.
 function runUrl(value, base) {
     if (typeof value !== "string" || !value.trim()) throw new Error("Missing run URL");
@@ -66,12 +69,12 @@ export async function showRunProgress(response, receipt, status, output) {
                 if (id <= cursor) return;
                 const snapshot = JSON.parse(event.data);
                 if (snapshot.run !== receipt.run || !Array.isArray(snapshot.groups) ||
-                    !["running", "succeeded", "failed"].includes(snapshot.state)) throw new Error();
+                    (!activeStates.has(snapshot.state) && !terminalStates.has(snapshot.state))) throw new Error();
                 const groups = describeGroups(snapshot.groups);
                 cursor = id;
                 lastSnapshot = ["Action " + snapshot.state + ".", ...groups].join(" ");
                 status.textContent = lastSnapshot;
-                if (snapshot.state !== "running") stop(snapshot.state);
+                if (terminalStates.has(snapshot.state)) stop(snapshot.state);
             } catch {
                 status.textContent = "Invalid action progress.";
                 stop(null);
@@ -89,7 +92,7 @@ export async function showRunProgress(response, receipt, status, output) {
             }
             if (!reply.ok) throw new Error();
             const value = await reply.json();
-            if (value.run !== receipt.run || !["succeeded", "failed"].includes(value.state) ||
+            if (value.run !== receipt.run || !terminalStates.has(value.state) ||
                 (state !== "closed" && value.state !== state) || !Number.isInteger(value.result?.status) ||
                 value.result.status < 100 || value.result.status > 599 || !Object.hasOwn(value.result, "body")) {
                 throw new Error();
