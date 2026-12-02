@@ -19,6 +19,7 @@ use corvid_resolve::Binding;
 impl<'a> Checker<'a> {
     pub(super) fn check_prompt(&mut self, p: &PromptDecl) {
         self.check_prompt_history(p);
+        self.check_placeholder_typos(p);
         let return_ty = self.type_ref_to_type(&p.return_ty);
         if p.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. }))
             && !matches!(return_ty, Type::String | Type::Unknown)
@@ -778,6 +779,32 @@ impl<'a> Checker<'a> {
 
 /// The prompt's parameter names, in order, as
 /// `corvid_ast::prompt_template` reads a template against them.
+impl Checker<'_> {
+    /// A brace that is a near miss of a parameter's name is a typo the
+    /// model would be sent as text (prompt placeholder typos PT-1), in the
+    /// single template and in every role block.
+    fn check_placeholder_typos(&mut self, prompt: &PromptDecl) {
+        let names = param_names(prompt);
+        let templates: Vec<(&str, corvid_ast::Span)> = if prompt.messages.is_empty() {
+            vec![(prompt.template.as_str(), prompt.template_span)]
+        } else {
+            prompt.messages.iter().map(|message| (message.template.as_str(), message.span)).collect()
+        };
+        for (template, span) in templates {
+            for miss in corvid_ast::prompt_template::near_miss_placeholders(template, &names) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::PromptPlaceholderTypo {
+                        prompt: prompt.name.name.clone(),
+                        written: miss.written,
+                        param: names[miss.param].to_string(),
+                    },
+                    span,
+                ));
+            }
+        }
+    }
+}
+
 fn param_names(prompt: &PromptDecl) -> Vec<&str> {
     prompt.params.iter().map(|param| param.name.name.as_str()).collect()
 }

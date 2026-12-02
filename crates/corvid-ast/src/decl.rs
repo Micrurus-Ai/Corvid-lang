@@ -1880,6 +1880,10 @@ pub struct PromptDecl {
     #[serde(default)]
     pub return_ownership: Option<OwnershipAnnotation>,
     pub template: String,
+    /// Where the single template's string is written, for an error about
+    /// its text; with role blocks, each message carries its own span.
+    #[serde(default)]
+    pub template_span: Span,
     /// Multi-message role blocks (slice 46b). Empty means the
     /// single-`template` form; non-empty means `template` holds the
     /// role-labeled concatenation for display and the blocks carry
