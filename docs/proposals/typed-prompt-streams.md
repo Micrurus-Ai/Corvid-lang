@@ -57,7 +57,8 @@ A `Stream<T>` prompt of a type other than `String` now yields zero or more items
 ## Steps
 
 - [x] TS-1. The incremental reader, with tests over every kind of item type and over text split at every character (`llm::stream_items`, 2026-11-30).
-- [ ] TS-2. Local models: `{"items": [...]}` under the constraint, each item yielded when it closes; replay and budgets.
+- [x] TS-2a (2026-12-02). Every typed stream, on every model and dispatch clause, is asked for `{"items": [...]}` through one `corvid_prompt_format::prompt_reply_schema` that the interpreter, the local-model context check and the contract's cost bound share, and yields every item in order, held to `T` by the path a whole typed answer takes (repair, grounding and citations included). An answer of another shape is refused by name. `Stream<Partial<T>>` keeps its snapshots of one value. The items arrive together when the answer ends.
+- [x] TS-2b (2026-12-02). A local model hands on its text as it generates (`GgufFile::generate_streaming`, a character split across tokens held until whole), through the local adapter's `stream`, so `Stream<String>` streams from local models too. A typed stream reads that text through the TS-1 reader and yields each item when it closes, decoded and held to `T`, with token limits checked as it arrives and the cost on the last item. Only a prompt that needs nothing from the whole answer streams this way: one with a dispatch clause, repair, a strict citation, a judge, calibration, or anything grounded keeps the TS-2a path, because an item already delivered cannot be asked again. A failure after some items delivers every whole item first. The reader now refuses an object with no `items` list instead of reading none.
 - [ ] TS-3. Hosted: structured output streamed by every adapter (OpenAI, Anthropic, Gemini, Ollama), the same reader, `chunk_boundaries` in the trace.
 - [ ] TS-4. Reference, migration note, a tour topic showing issues arriving one at a time.
 

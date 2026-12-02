@@ -15,6 +15,7 @@ pub mod prompt_template;
 pub mod media_formats;
 pub mod replay_expr;
 pub mod span;
+pub mod spelling;
 pub mod stmt;
 pub mod ty;
 pub mod visit;
