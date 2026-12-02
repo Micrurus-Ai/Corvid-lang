@@ -10,6 +10,11 @@
 //! Only JSON's structural characters are ASCII, and no byte of a
 //! multi-byte UTF-8 character is one, so it scans bytes.
 
+/// The key an answer lists its items under. `corvid_prompt_format`
+/// builds the request with its own copy, since the runtime does not depend
+/// on the type crates; a test in `corvid-vm` holds the two the same.
+pub const ITEMS_KEY: &str = "items";
+
 /// Reads `{"items": [...]}` as it arrives.
 #[derive(Debug, Default)]
 pub struct StreamItemReader {
@@ -28,6 +33,8 @@ pub struct StreamItemReader {
     key: Option<String>,
     /// Inside the top-level `items` array.
     in_items: bool,
+    /// The `items` array has begun: an answer without one lists nothing.
+    saw_items: bool,
     /// Where the item being read starts, and whether it is an object or
     /// array (which ends at its closing bracket) or a scalar (which ends
     /// at the `,` or `]` after it).
@@ -102,8 +109,9 @@ impl StreamItemReader {
                         self.item = Some((at, true));
                     }
                     self.depth += 1;
-                    if self.depth == 2 && byte == b'[' && self.key.as_deref() == Some("items") {
+                    if self.depth == 2 && byte == b'[' && self.key.as_deref() == Some(ITEMS_KEY) {
                         self.in_items = true;
+                        self.saw_items = true;
                     }
                 }
                 b'}' | b']' => {
@@ -146,8 +154,10 @@ impl StreamItemReader {
 
     /// The answer has ended: whether it held a complete object.
     pub fn finish(&self) -> Result<(), StreamItemError> {
-        if self.closed {
+        if self.closed && self.saw_items {
             Ok(())
+        } else if self.closed {
+            Err(self.error("the answer holds no `items` list"))
         } else if self.text.trim().is_empty() {
             Err(self.error("the answer is empty"))
         } else {
@@ -277,5 +287,12 @@ mod tests {
     #[test]
     fn only_the_items_key_holds_items() {
         assert_eq!(read_whole(r#"{"note": [9, 9], "items": [1], "after": {"x": [8]}}"#).unwrap(), vec![json!(1)]);
+    }
+
+    #[test]
+    fn an_object_without_an_items_list_is_refused() {
+        let error = read_whole(r#"{"line": 3, "message": "unused"}"#).unwrap_err();
+        assert!(error.problem.contains("no `items` list"), "{error}");
+        assert!(read_whole(r#"{"items": 3}"#).unwrap_err().problem.contains("no `items` list"));
     }
 }
