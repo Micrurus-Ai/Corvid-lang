@@ -962,6 +962,7 @@ dependencies = [
  "base64 0.22.1",
  "corvid-ast",
  "corvid-crypto",
+ "corvid-decimal",
  "corvid-guarantees",
  "corvid-hex",
  "corvid-ir",

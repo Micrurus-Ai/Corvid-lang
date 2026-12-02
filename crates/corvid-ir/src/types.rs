@@ -837,7 +837,8 @@ pub enum IrEvalAssert {
     },
     Cost {
         op: BinaryOp,
-        bound: f64,
+        /// Exact (exact money XM-3b).
+        bound: corvid_decimal::Decimal,
         span: Span,
     },
     Similar {

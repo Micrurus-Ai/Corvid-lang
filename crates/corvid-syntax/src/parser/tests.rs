@@ -3436,7 +3436,7 @@ server payments:
         assert_eq!(approval.risk, "financial_transfer");
         assert_eq!(approval.data, "financial");
         assert_eq!(approval.expires_ms, 600_000);
-        assert_eq!(approval.max_cost_usd, 2_500.0);
+        assert_eq!(approval.max_cost_usd, corvid_decimal::Decimal::parse("2500.0").unwrap());
         assert!(approval.irreversible);
     }
 

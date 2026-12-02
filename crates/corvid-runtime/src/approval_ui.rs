@@ -18,7 +18,10 @@ pub struct ApprovalUiPayload {
     pub required_role: String,
     pub data_class: String,
     pub irreversible: bool,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b): a JSON number where it reads back
+    /// exactly, decimal text otherwise.
+    #[serde(with = "corvid_decimal::json_number")]
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub expires_ms: u64,
     pub trace_id: String,
     pub replay_key: String,
@@ -106,7 +109,7 @@ pub fn check_approval_ui_contract(payload: &ApprovalUiPayload) -> ApprovalUiCont
     if payload.required_role.trim().is_empty() {
         violations.push("missing_required_role".to_string());
     }
-    if !payload.max_cost_usd.is_finite() || payload.max_cost_usd < 0.0 {
+    if payload.max_cost_usd.is_negative() {
         violations.push("invalid_cost".to_string());
     }
     if payload.trace_id.trim().is_empty() || payload.replay_key.trim().is_empty() {
@@ -200,7 +203,7 @@ mod tests {
             target_id: "thread-1".to_string(),
             tenant_id: "org-1".to_string(),
             required_role: "Reviewer".to_string(),
-            max_cost_usd: 0.25,
+            max_cost_usd: corvid_decimal::Decimal::parse("0.25").unwrap(),
             data_class: "private".to_string(),
             irreversible: true,
             expires_ms,

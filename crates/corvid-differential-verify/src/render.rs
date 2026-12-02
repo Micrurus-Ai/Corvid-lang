@@ -794,7 +794,8 @@ fn render_eval_assert(assertion: &EvalAssert) -> String {
             format!(
                 "assert cost {} ${}",
                 render_binary_op(*op),
-                render_float(*bound)
+                // Exact, as written (exact money XM-3b).
+                bound
             )
         }
         EvalAssert::Ordering { before, after, .. } => {
