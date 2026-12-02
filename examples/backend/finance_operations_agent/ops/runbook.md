@@ -17,19 +17,23 @@ tells a user what to buy or sell.
 Every procedure below is grounded in what the app and the Corvid
 toolchain actually do today, with the code or test that makes it true.
 Where an operator needs something Corvid does not ship (metrics, alert
-routing, backups, a payment-provider integration), this runbook says so
-and leaves it to you rather than describing a feature that does not
-exist.
+routing, backups, a real payment provider behind the placeholder URL),
+this runbook says so and leaves it to you rather than describing a
+feature that does not exist.
 
 **What the app is today.** [`src/main.cor`](../src/main.cor) is a
 reference app with demo data: its routes and jobs return fixed values
-for `tenant-1`, it declares no `database` block and no `connector`, and
-its five write tools have no implementation. The schema manifest
-(`GET /schema`) reports the app's intended shape — 5 migrations / 23
-tables / 3 connectors / 3 durable jobs / 5 approval contracts /
-non-advice — as numbers in source; of these, the 5 migrations, 23
-tables, 3 schedules and 5 approval-gated tools exist as files and
-declarations, while the 3 connectors are not declared.
+for `tenant-1`, and it declares no `database` block. Its five financial
+writes are `dangerous` operations of one connector, `payments`
+(`connector payments` in `src/main.cor`), with `modes: [mock, real]`:
+in mock mode an approved write answers a mock receipt and no money
+moves; in real mode it is an HTTPS call to a placeholder provider URL
+you replace (§12). The schema manifest (`GET /schema`) reports the
+app's intended shape — 5 migrations / 23 tables / 3 connectors / 3
+durable jobs / 5 approval contracts / non-advice — as numbers in
+source; of these, the 5 migrations, 23 tables, 3 schedules and 5
+approval-gated writes exist as files and declarations. Of the 3
+connectors the manifest counts, only `payments` is declared.
 
 ## Table of contents
 
@@ -77,7 +81,8 @@ schedules run under `corvid schedule run`, not under `corvid serve`
 (§15).
 
 Every financial write goes through a route whose handler reaches an
-`approve <Label>(...)` before calling a `dangerous` tool. Two layers
+`approve <Label>(...)` before calling a `dangerous` operation of the
+`payments` connector. Two layers
 describe each approval:
 
 - **What `corvid serve` enforces** — the route's `@approval(...)`
@@ -88,7 +93,7 @@ describe each approval:
   ceiling). `main` and the eval suite check these values; the server
   does not read them.
 
-| Route | Approval label | Tool | Effect | Enforced role | Enforced expiry | Enforced cost ceiling | Declared contract (data only) |
+| Route | Approval label | `payments` operation | Effect | Enforced role | Enforced expiry | Enforced cost ceiling | Declared contract (data only) |
 |---|---|---|---|---|---|---|---|
 | `POST /payments/intents/submit` | `SubmitPaymentIntent` | `submit_payment_intent` | `payment_write` | `reviewer` | 10 min | $10,000 | Admin, $0.25, irreversible |
 | `POST /subscriptions/cancel` | `CancelSubscription` | `cancel_subscription` | `subscription_write` | `reviewer` | 15 min | $1,000 | Reviewer, $0.05, reversible |
@@ -113,19 +118,20 @@ This list is load-bearing — it is the non-advice posture made explicit:
   a fingerprint, not text.
 - **It does not move money without an approval.** Every
   `submit_payment_intent`, `cancel_subscription`, `dispute_transaction`,
-  `export_financial_report`, and `schedule_recurring_payment` tool is
-  `dangerous`, and the compiler rejects a call that has no prior
+  `export_financial_report`, and `schedule_recurring_payment` operation
+  is `dangerous`, and the compiler rejects a call that has no prior
   `approve` with `E0101` (see
   `crates/corvid-types/src/errors/error_kind.rs`; the four
   `adversarial/ungated_*.cor` fixtures exercise it).
-- **It does not move money at all yet.** The five tools have no
-  implementation in this app — no `tools.py` and no tools library. An
-  approved write therefore fails with an unknown-tool error (see
-  `crates/corvid-runtime/src/tools.rs`) until you supply one through a
-  `tools.py` next to the source or `corvid serve --with-tools-cdylib`
-  (see `crates/corvid-cli/src/cli/root.rs`).
-- **It does not talk to provider APIs.** The app declares no
-  `connector`, so there is nothing to put in mock or real mode (§12).
+- **It does not move money in mock mode.** `corvid serve` refuses to
+  start this app until you name a connector mode (§12). In `--mode
+  mock` an approved write runs end to end and answers the operation's
+  `mock:` receipt (`status` `"mock"`); nothing leaves the process
+  (tested in `crates/corvid-cli/tests/reference_app_writes.rs`,
+  `a_payment_intent_is_approved_and_answered_by_the_mock_payments_provider`).
+  In `--mode real` each approved write is an HTTPS `POST` to the
+  connector's `base_url`, `https://payments.example.com/api` — a
+  placeholder an integrator replaces with a real provider.
 - **It does not store raw account numbers, card PANs, or full
   statements.** The demo values and the migration schemas hold
   fingerprints, cent amounts, and ids.
@@ -155,7 +161,9 @@ monitoring you put in front of the app.
 The Finance agent is served by `corvid serve` (the interpreter-backed
 HTTP server, see `crates/corvid-cli/src/serve_cmd.rs`). The generated
 container image is a distroless image that runs `corvid serve
---listen 0.0.0.0:8000` (see `crates/corvid-cli/src/deploy_cmd/package.rs`).
+--listen 0.0.0.0:8000 --mode <mock|real>`, the mode you chose with
+`--connector-mode` (see `crates/corvid-cli/src/deploy_cmd/package.rs`
+and `crates/corvid-cli/src/deploy_cmd/needs.rs`).
 The scheduled jobs run in a separate process, `corvid schedule run`,
 with its own SQLite queue (see `crates/corvid-cli/src/commands/schedule.rs`).
 
@@ -177,7 +185,8 @@ with its own SQLite queue (see `crates/corvid-cli/src/commands/schedule.rs`).
 ```
 
 There is no metrics endpoint, OTLP exporter, or database connection in
-`corvid serve` for this app.
+`corvid serve` for this app. Its only outbound calls are the `payments`
+connector's, and only in `--mode real` (§12).
 
 ### Data classes
 
@@ -188,8 +197,8 @@ distinction that matters operationally is trust, declared per effect:
   (`trust: bounded`). Used by the summary routes and the three jobs.
 - **Write** — `payment_write`, `subscription_write`, `dispute_write`,
   `report_export`, `recurring_payment_write`, each `trust:
-  human_required`, each used only by a `dangerous` tool behind an
-  `approve`.
+  human_required`, each used only by a `dangerous` `payments` operation
+  behind an `approve`.
 
 There is no `advisory` data class because there is no advisory
 surface. If a future change ever needs one, that is a security-model
@@ -228,11 +237,25 @@ amendment and a new approval, not a quiet addition.
 
 ### Connector layout
 
-The app declares no `connector` blocks. `FinanceSchemaManifest` reports
-`connector_count = 3`, naming the intended accounts, insights and
-payment-provider integrations, but none of them exists in source. The
-write tools are plain `dangerous` tools without an implementation
-(§1).
+The app declares one connector, `payments` (`connector payments` in
+`src/main.cor`):
+
+- `base_url: "https://payments.example.com/api"` — a placeholder.
+- `auth: bearer(secret("PAYMENTS_TOKEN"))`.
+- `modes: [mock, real]`.
+- Five `dangerous` operations, each `POST "/<name-with-dashes>" body
+  req` (for example `submit_payment_intent` posts to
+  `/submit-payment-intent`) with a `mock:` receipt whose `status` is
+  `"mock"` and whose generated id reads `mock-<field>` (for example
+  `intent_id` `"mock-intent-id"`).
+
+`FinanceSchemaManifest` reports `connector_count = 3`, naming the
+intended accounts, insights and payment-provider integrations. Only the
+payment writes are declared, as `payments`; the accounts and insights
+connectors do not exist in source. The decision to run the writes
+through a connector, with mock as an explicit mode and never a hidden
+fake, is recorded in
+`docs/proposals/reference-app-writes-as-connectors.md`.
 
 ---
 
@@ -258,15 +281,19 @@ export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
 export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
 export CORVID_SERVE_DATA_DIR=target/serve-data   # optional; keeps approvals + sessions across restarts
 corvid check src/main.cor
-corvid serve src/main.cor --listen 127.0.0.1:8087
+corvid serve src/main.cor --listen 127.0.0.1:8087 --mode mock
 ```
+
+`--mode mock` is required: there is no default, and without it
+`corvid serve` refuses to start with `E5205` "Connector mode not
+selected" (§12). Mock mode moves no money.
 
 `corvid serve` refuses to start (exit 1, message on stderr) when the
 source does not compile, when a route cannot be executed by the
-interpreter (contract closure), or when the sign-in surface cannot be
-built — for example a missing Google credential (see
-`crates/corvid-cli/src/serve_cmd.rs`, `cmd_serve`). The startup banner
-says whether state is durable or in memory.
+interpreter (contract closure), when the sign-in surface cannot be
+built — for example a missing Google credential — or when no connector
+mode is named (see `crates/corvid-cli/src/serve_cmd.rs`, `cmd_serve`).
+The startup banner says whether state is durable or in memory.
 
 The app's schema is not needed to serve it. To inspect it locally,
 apply it to a SQLite file and load the demo seed:
@@ -368,28 +395,35 @@ The deployment files come from the program, so they always match what it
 reads. Generate them where you deploy from:
 
 ```
-corvid deploy compose examples/backend/finance_operations_agent --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
-corvid deploy paas examples/backend/finance_operations_agent --out deploy/paas         # fly.toml, render.yaml, secrets.example
-corvid deploy k8s examples/backend/finance_operations_agent --out deploy/k8s           # deployment.yaml
+corvid deploy compose examples/backend/finance_operations_agent --connector-mode real --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
+corvid deploy paas examples/backend/finance_operations_agent --connector-mode real --out deploy/paas         # fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/finance_operations_agent --connector-mode real --out deploy/k8s           # deployment.yaml
 ```
 
-Each names every variable and secret the program reads, and nothing else
-(tested in `crates/corvid-cli/tests/deploy_manifests.rs` and
-`crates/corvid-cli/src/deploy_cmd/tests.rs`). For this app that is
+`--connector-mode mock|real` is required for this app, because it
+declares the `payments` connector; `corvid deploy compose`, `paas`,
+`k8s` and `package` refuse to run without it (see
+`crates/corvid-cli/src/cli/deploy.rs`). Use `mock` for a staging
+deployment that must not move money, `real` for production. The chosen
+mode becomes the container's `corvid serve --mode`.
+
+Each file names every variable and secret the program reads, and
+nothing else (tested in `crates/corvid-cli/tests/deploy_manifests.rs`
+and `crates/corvid-cli/src/deploy_cmd/tests.rs`). For this app that is
 `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`,
-from the `identity` block (see `crates/corvid-driver/src/program_requirements.rs`).
-Set them in the platform's secret store before the first deploy. The
-generated files do not set `CORVID_SERVE_DATA_DIR`; add it, pointing at
-the persistent volume, or approvals and sessions are lost on every
-restart. This app declares no connectors, so `--connector-mode` is
-refused (see `crates/corvid-cli/src/cli/deploy.rs`).
+from the `identity` block (see
+`crates/corvid-driver/src/program_requirements.rs`), plus
+`PAYMENTS_TOKEN` with `--connector-mode real` only (see
+`crates/corvid-cli/src/deploy_cmd/needs.rs`). Set them in the
+platform's secret store before the first deploy. The generated files do
+not set `CORVID_SERVE_DATA_DIR`; add it, pointing at the persistent
+volume, or approvals and sessions are lost on every restart.
 
 - Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
   to build and deploy in one step.
 - Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`. The
-  manifest names the Deployment after the app directory,
-  `finance_operations_agent`; Kubernetes object names may not contain
-  `_`, so rename it before applying.
+  manifest names the Deployment `finance-operations-agent` (deployment
+  names are DNS labels).
 - Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
 
 The generated health and readiness paths are `/healthz` and `/readyz`
@@ -410,8 +444,11 @@ the listener binds exits with status 1 and a message on stderr:
    blank `CORVID_OAUTH_GOOGLE_CLIENT_ID` / `_SECRET` exits 1 naming the
    variable.
 5. Open the approval queue and activity store (durable or in memory).
-6. Build the runtime and the Application Contract.
-7. Bind the HTTP listener on `--listen` (default `127.0.0.1:8080`).
+6. Check the connector mode (`check_connector_startup`): no `--mode`
+   exits 1 with `E5205` "Connector mode not selected"; in `--mode real`
+   an unset `PAYMENTS_TOKEN` also refuses to start.
+7. Build the runtime and the Application Contract.
+8. Bind the HTTP listener on `--listen` (default `127.0.0.1:8080`).
 
 `corvid serve` does not connect to a database, run migrations, or start
 the scheduler for this app. It does not read `CORVID_HOST` or
@@ -430,6 +467,10 @@ What the runtime reads for this app:
 - **Google OAuth client credentials** — `CORVID_OAUTH_GOOGLE_CLIENT_ID`
   and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`. Required at start (see
   `crates/corvid-cli/src/serve_auth/provider.rs`).
+- **Payment provider token** — `PAYMENTS_TOKEN`, declared as the
+  `payments` connector's secret (`auth: bearer(secret("PAYMENTS_TOKEN"))`).
+  Required in `--mode real`, where every write is sent with
+  `Authorization: Bearer $PAYMENTS_TOKEN`; not read in `--mode mock`.
 - **CSRF secret** — `CORVID_CSRF_SECRET`, optional. When unset, each
   `corvid serve` process generates a random 32-byte secret, so a restart
   invalidates every outstanding CSRF token (see
@@ -440,9 +481,9 @@ What the runtime reads for this app:
   it on a volume only the server's user can read.
 
 Sessions are stored server-side in `auth.sqlite`; there is no session
-signing key to manage. If you add tool implementations that call a
-payment provider, their credentials are yours to provision; the app
-has no place for them today.
+signing key to manage. `PAYMENTS_TOKEN` is the one provider credential
+the app has a place for; provisioning it with your real provider is
+yours.
 
 ### Where to store them
 
@@ -460,6 +501,8 @@ has no place for them today.
   at start.
 - **CSRF secret** — change it and restart; tokens issued under the old
   secret are rejected, so reviewers reload the page.
+- **`PAYMENTS_TOKEN`** — rotate with the provider, update the secret
+  store, restart `corvid serve`.
 
 ### What never gets logged
 
@@ -629,7 +672,7 @@ others, `trace_id`, `span_id`, `parent_span_id`, `kind`, `name`,
 | A `POST` write returns `401` | The caller has no valid session; sign in through `/auth/google/login` |
 | A `POST` write returns `202` and never runs | `GET /__approvals` for the pending approval; then §13 |
 | A `POST` write returns `403 approval_required` | The approval was denied; `corvid approvals inspect` for the audit rows |
-| An approved write returns `500` | The tool has no implementation (§1); the approval stays `pending` for a retry |
+| An approved write returns `500` | In `--mode real`, the `payments` call failed (§12); the approval stays `pending` for a retry |
 | A scheduled job did not run | `corvid schedule run` output and `corvid jobs dlq` (§15) |
 | A summary looks like advice | The route's handler in `src/main.cor` and the non-advice eval (§3) |
 
@@ -649,8 +692,9 @@ vocabulary (see `crates/corvid-runtime/src/approval_queue/sqlite.rs`):
 
 Each row carries `approval_id`, `tenant_id`, `actor_id`,
 `status_before`, `status_after`, `reason`, `trace_id` and `created_ms`.
-There are no execution or settlement events: the app executes nothing
-yet, and settlement would belong to the tool implementation you add.
+There are no execution or settlement events: the approve call's
+response carries the `payments` receipt, and settlement is recorded by
+the provider, not by this trail.
 
 ### Promoting a trace to an eval fixture
 
@@ -704,9 +748,10 @@ Alerts we recommend you build from those signals:
 - `202` with `approval_id` and `poll` — queued, waiting for a reviewer.
 - `403` `approval_required` — the reviewer denied it. Read the
   `denied` audit row's `reason` with `corvid approvals inspect`.
-- `500` after approval — the handler failed; for this app, because the
-  tool has no implementation (§1). The approval stays `pending`, so a
-  reviewer can approve again once it is fixed.
+- `500` after approval — the handler failed; for this app, in `--mode
+  real`, because the `payments` call to the provider failed (§12). The
+  approval stays `pending`, so a reviewer can approve again once it is
+  fixed.
 
 **Recover:**
 
@@ -739,7 +784,7 @@ This is the finance agent's signature failure mode and a Sev-1.
 
 #### C. Suspected write without approval
 
-A write reached a tool without an approved row. The compiler enforces
+A write reached the `payments` connector without an approved row. The compiler enforces
 the `approve` gate (`E0101`), so a violation means a defect or a
 binary not built from checked source.
 
@@ -757,7 +802,7 @@ binary not built from checked source.
 
    `corvid serve` refuses a reviewer who is the requester, so any row is
    a defect.
-2. Compare the executions your tool implementation recorded with the
+2. Compare the provider's record of executed writes with the
    `approved` audit rows.
 3. Confirm the deployed image was built from `corvid check`-clean
    source.
@@ -831,19 +876,62 @@ the queue keep the role, ceiling and expiry they were created with.
 
 ## 12. Connector mode operations
 
-The app declares no `connector` blocks, so connector modes do not apply
-to it today. `corvid serve --mode` and `CORVID_CONNECTOR_MODE` matter
-only for a program that declares connectors; for those, the modes are
-`mock`, `replay` and `real`, and there is no default — omitting the mode
-refuses to start (see `crates/corvid-cli/src/cli/root.rs` and
-`crates/corvid-runtime/src/ffi_bridge/tokio_handle.rs`). `corvid deploy`
-refuses `--connector-mode` for this app.
+The app declares one connector, `payments` (`connector payments` in
+`src/main.cor`), with `modes: [mock, real]`. There is no default:
+`corvid serve` refuses to start without `--mode`, with `E5205`
+"Connector mode not selected" (see `check_connector_startup`, called
+from `crates/corvid-cli/src/serve_cmd.rs`). Mock is an explicit mode,
+never a hidden fake (decision record:
+`docs/proposals/reference-app-writes-as-connectors.md`).
 
-### When you add a payment-provider integration
+### Mock mode
 
-Whoever implements the write tools — as connectors or tool
-implementations — must provide these properties, because nothing in
-the app provides them yet:
+```
+corvid serve src/main.cor --mode mock
+```
+
+An approved write runs end to end without leaving the process:
+
+1. `POST /payments/intents/submit` answers `202` with an approval id.
+2. A reviewer (granted with `corvid auth grant reviewer --to <actor
+   id>`, §13) posts `/__approvals/<id>/approve` and gets `200` with the
+   operation's `mock:` receipt: `status` `"mock"`, generated ids
+   `mock-<field>` (for example `intent_id` `"mock-intent-id"`).
+
+No money moves. Tested end to end in
+`crates/corvid-cli/tests/reference_app_writes.rs`,
+`a_payment_intent_is_approved_and_answered_by_the_mock_payments_provider`.
+Use mock for local development and for a staging deployment that must
+not reach a provider.
+
+### Real mode
+
+```
+export PAYMENTS_TOKEN=<provider token>
+corvid serve src/main.cor --mode real
+```
+
+Each approved write is an HTTPS `POST` to the connector's `base_url`
+plus the operation path (for example
+`https://payments.example.com/api/submit-payment-intent`), with the
+request as the body and `Authorization: Bearer $PAYMENTS_TOKEN`.
+`PAYMENTS_TOKEN` must be set; it is the connector's declared secret.
+The base URL is a placeholder: an integrator replaces it in source with
+the real provider's before real mode can do anything useful.
+
+In `--mode real`, `corvid serve` also refuses to start unless the `payments`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
+
+A failed real call leaves the approval `pending`: `corvid serve`
+answers `500` to the approve, and the reviewer can approve again once
+the provider is reachable (§10 incident A).
+
+### Before pointing real mode at a provider
+
+Whoever connects `payments` to a real provider must make sure these
+properties hold, because nothing in the app provides them yet:
 
 - **Idempotency.** Send a stable key per approval (the approval id) as
   the provider idempotency key, so a retried call cannot pay twice.
@@ -852,9 +940,6 @@ the app provides them yet:
   authorization, not of settlement.
 - **Reconciliation.** Match each provider transaction to an `approved`
   approval. A provider transaction with no approval is incident C.
-
-Declaring the integration as a `connector` gives it the mock, replay and
-real modes and the startup checks above.
 
 ---
 
@@ -1006,7 +1091,7 @@ multi-tenant version; nothing writes those tables today.
 
 None of the three carries a financial-write effect. Money only moves on
 the `POST` write routes, which are approval-gated by construction: a
-job that called a write tool would need an `approve`, which no
+job that called a `payments` write would need an `approve`, which no
 scheduler can grant.
 
 ### Running the scheduler
@@ -1076,7 +1161,7 @@ declaration and restart `corvid schedule run`.
 
 The three durable jobs are read/observe/remind only. There is
 deliberately no "auto-pay" or "auto-cancel" job. Any automation that
-moved money would have to call a `dangerous` write tool, which the
+moved money would have to call a `dangerous` `payments` operation, which the
 compiler refuses outside an `approve` boundary — and an `approve`
 boundary requires a human decision. So the scheduler can wake the agent
 up, but it can never authorize a payment.
@@ -1093,7 +1178,7 @@ up, but it can never authorize a payment.
 3. **Restart `corvid serve`.** Approvals pending at the time of loss
    cannot be decided (their requests lived in the old process); callers
    resubmit.
-4. **Reconcile.** Once a write tool exists, compare what it executed
+4. **Reconcile.** In `--mode real`, compare what the provider executed
    in the loss window with the restored `approved` rows; the provider's
    ledger is the source of truth for money that actually moved.
 5. **Run the smoke test and the eval suite (§3).**
@@ -1109,7 +1194,7 @@ append-only storage, so it survives the loss of the server's volume.
 
 ### Payment-provider divergence
 
-Once a provider integration exists: the provider's ledger wins for
+In `--mode real`, against a real provider: the provider's ledger wins for
 money that moved; the approval queue wins for intent and approval.
 A provider transaction without an `approved` approval is incident C; an
 approved request without a provider transaction is a failed execution.
@@ -1133,12 +1218,14 @@ replication.
   `0003_auth`, `0004_approvals_and_durable_jobs`,
   `0005_finance_operations` — present under `migrations/`.
 - 23 tables: see §2 — present in the migrations.
-- 3 connectors: intended, not declared (§2).
+- 3 connectors: intended; only `payments` is declared (§2).
 - 3 durable jobs: the three `schedule` declarations.
 - 5 approval contracts: `SubmitPaymentIntent`, `CancelSubscription`,
   `DisputeTransaction`, `ExportFinancialReport`,
   `ScheduleRecurringPayment`.
-- Default mode `mock` and non-advice `true`: literals.
+- Default mode `mock` and non-advice `true`: literals. The `"mock"`
+  here is not the connector mode, which has no default and is chosen
+  with `corvid serve --mode` (§12).
 
 ### Compliance and regulatory posture
 
@@ -1153,8 +1240,8 @@ replication.
   the payment provider's ledger is authoritative; the approval queue is
   authoritative for intent and approval (§16).
 - **No autonomous execution.** The three scheduled jobs cannot move
-  money; every write tool needs an `approve` the compiler enforces
-  (§15).
+  money; every `payments` write needs an `approve` the compiler
+  enforces (§15).
 
 ### Effect catalog
 
@@ -1239,12 +1326,14 @@ Three promoted fixtures under [`evals/promoted/`](../evals/promoted/):
 Every variable below is read by `corvid serve` for this app (citations
 in §3–§5). Nothing else is read; in particular there is no app
 environment, database URL, approval switch, metrics bind or trace
-directory variable.
+directory variable, and the connector mode is the `--mode` flag, not a
+variable.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `CORVID_OAUTH_GOOGLE_CLIENT_ID` | — (required) | Google sign-in client id; missing refuses to start |
 | `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | — (required) | Google sign-in client secret; missing refuses to start |
+| `PAYMENTS_TOKEN` | — (required in `--mode real`) | Bearer token for the `payments` connector; not read in `--mode mock` |
 | `CORVID_SERVE_DATA_DIR` | unset (in memory) | Directory for `approvals.sqlite`, `auth.sqlite`, `activity.sqlite` |
 | `CORVID_CSRF_SECRET` | random per process | CSRF token secret; set it so tokens survive a restart |
 | `CORVID_PUBLIC_URL` | unset | Public base URL for sign-in redirects behind a proxy |

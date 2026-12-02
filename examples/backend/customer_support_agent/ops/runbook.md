@@ -981,6 +981,11 @@ to it, and there is no default:
 - Switching to `real` is a release-checklist event: it means the agent
   can send customer-facing replies and move money.
 
+In `--mode real`, `corvid serve` also refuses to start unless the `helpdesk`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
+
 Mock is an explicit mode the operator names, never a hidden fake behind
 a real-looking deploy; the decision record is
 [docs/proposals/reference-app-writes-as-connectors.md](../../../../docs/proposals/reference-app-writes-as-connectors.md).
