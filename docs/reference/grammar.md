@@ -158,7 +158,9 @@ table_field       ::= 'key'? IDENT ':' type_ref ('searched' 'approximately')? ('
 table_retired     ::= 'retired' IDENT (',' IDENT)* NEWLINE
 table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # Lineage L3: a program with a `server` block declares whether its
-# requests are recorded, once, at the top level. `traces` is contextual.
+# requests are recorded, once, at the top level, across every file it
+# loads (a module it imports that declares one too is refused, E0723).
+# `traces` is contextual.
 # The block form records each request as its own run under `location:`,
 # deleted after `keep:` (1 to 8784 hours; both required, no default).
 traces_decl       ::= 'traces' ':' 'none' NEWLINE
