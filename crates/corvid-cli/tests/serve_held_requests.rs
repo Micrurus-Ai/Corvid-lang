@@ -110,6 +110,31 @@ fn a_held_request_the_program_no_longer_reads_does_not_run() {
     assert_eq!(decided["error"], "held_request_changed", "{decided}");
 }
 
+/// A reviewer's yes never lends the requester authority they have lost
+/// (HR-2): the requester's roles are read again at approve time.
+#[test]
+fn a_requester_who_lost_access_has_their_held_request_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.cor");
+    std::fs::write(&source, APPROVED).unwrap();
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let editor = seed_actor_with(&data, "editor-1", Some("editor"));
+    let reviewer = seed_actor_with(&data, "reviewer-1", Some("reviewer"));
+
+    let port = free_port();
+    let _served = serve(&source, &data, port);
+    let (_, _, queued) = request(port, "POST", "/actions/wipe_column", &json!({"column": 4}).to_string(), &editor).unwrap();
+    let id = queued["approval_id"].as_str().expect("an approval id").to_string();
+
+    let auth = corvid_runtime::SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
+    assert!(auth.revoke_actor_role("editor-1", "editor", 2).unwrap());
+
+    let (status, _, decided) = request(port, "POST", &format!("/__approvals/{id}/approve"), "", &reviewer).unwrap();
+    assert_eq!(status, 403, "{decided}");
+    assert_eq!(decided["error"], "requester_lost_access", "{decided}");
+}
+
 /// An approval denied from the command line drops its held request
 /// (HR-3): a decided approval never runs, so its request is not kept.
 #[test]

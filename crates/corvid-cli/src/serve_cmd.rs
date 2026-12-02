@@ -569,6 +569,7 @@ pub(crate) fn cmd_serve(
     // approval decided after a restart still runs what it approved (durable
     // held requests HR-1). An approval-gated entry point whose request could
     // not be stored faithfully refuses to start instead.
+    let holds_requests = approval_gated(&ir);
     let held_requests = match data_dir.as_deref() {
         Some(dir) => {
             let refusals = held_requests::unholdable_entry_points(&ir);
@@ -846,12 +847,20 @@ pub(crate) fn cmd_serve(
         }
         match &data_dir {
             Some(dir) => println!(
-                "  durable state (approvals + sessions) -> {}",
+                "  durable state (approvals, held requests + sessions) -> {}",
                 dir.display()
             ),
             None => println!(
-                "  state is in-memory (set CORVID_SERVE_DATA_DIR to persist approvals + sessions)"
+                "  state is in-memory (set CORVID_SERVE_DATA_DIR to persist approvals, held requests + sessions)"
             ),
+        }
+        // An app whose requests can wait for approval loses them on restart
+        // without a data directory, so say so where an operator looks
+        // (durable held requests HR-2).
+        if data_dir.is_none() && holds_requests {
+            eprintln!(
+                "warning: this app's requests can wait for approval, but without CORVID_SERVE_DATA_DIR a restart loses every pending approval and the request it holds"
+            );
         }
         // Slice 52a: every declared route is served — its body executes
         // through the synthetic per-route handler agent. The
@@ -2296,6 +2305,27 @@ async fn approve_approval(
         }
     };
 
+    // The person who asked must still be allowed to ask (durable held
+    // requests HR-2): approval can come much later, after a restart, and a
+    // reviewer's yes never lends the requester authority they have lost.
+    // Their roles are read fresh and the decision audited, as a durable run
+    // checks its person before every run.
+    if let Some((policy, path)) = held_entry_point(&state, &invocation.agent) {
+        if policy.requires_auth()
+            && authorize_stored_actor(&state, &record.requester_actor_id, &record.tenant_id, &policy, &path).is_err()
+        {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "requester_lost_access",
+                    "id": id,
+                    "detail": "the person who made this request can no longer call it, so it does not run; deny the approval",
+                })),
+            )
+                .into_response();
+        }
+    }
+
     // Re-run the agent under a fresh runtime whose approver is
     // `ProgrammaticApprover::always_yes()`. The granted approval
     // lives at the HTTP/queue layer; the inner `approve` boundary
@@ -3051,4 +3081,26 @@ mod tests {
         types_by_id.insert(DefId(9), &ty);
         assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, "query").is_err());
     }
+}
+
+/// The `requires` policy and path of the route or action whose handler is
+/// `agent`, for re-checking a held request's requester at approve time.
+fn held_entry_point(state: &ServeState, agent: &str) -> Option<(corvid_ir::IrRoutePolicy, String)> {
+    let ir = &state.ir;
+    if let Some(defined) = ir.agents.iter().find(|candidate| candidate.name == agent) {
+        if let Some(action) = ir.actions.iter().find(|action| action.agent == defined.id) {
+            return Some((action.policy.clone(), format!("{}{}", corvid_types::action_input::ACTIONS_PATH, action.name)));
+        }
+    }
+    ir.servers
+        .iter()
+        .flat_map(|server| server.routes.iter())
+        .find(|route| route.handler_agent == agent)
+        .and_then(|route| route.policy.clone().map(|policy| (policy, route.path.clone())))
+}
+
+/// Whether any route or action of `ir` can hold a request for approval.
+fn approval_gated(ir: &IrFile) -> bool {
+    ir.actions.iter().any(|action| action.approval.is_some())
+        || ir.servers.iter().flat_map(|server| server.routes.iter()).any(|route| route.approval_policy.is_some())
 }
