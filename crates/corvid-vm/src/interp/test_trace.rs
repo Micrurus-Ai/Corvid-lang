@@ -144,11 +144,12 @@ fn trace_cost_usd(events: &[TraceEvent]) -> f64 {
                         0.0
                     }
                 }
+                // A number, or decimal text for an amount no number holds
+                // (exact money XM-3a): read by the one spend reader.
                 TraceEvent::HostEvent { payload, .. } => payload
                     .get("cost_usd")
-                    .and_then(|value| value.as_f64())
-                    .filter(|value| value.is_finite() && *value > 0.0)
-                    .unwrap_or(0.0),
+                    .and_then(corvid_runtime::lineage::spend_from_json)
+                    .map_or(0.0, |spend| spend.to_float()),
                 _ => 0.0,
             }
     })
