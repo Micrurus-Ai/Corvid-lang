@@ -38,6 +38,20 @@ The body is a template, not an expression — `"Score is " + score`
 is not a prompt body. Everything the model should see goes inside
 the one template string.
 
+A brace that names no parameter is sent as written, so a JSON example
+in the instructions reaches the model unchanged. A brace that is a near
+miss of a parameter's name is a compile error instead, because it is
+almost always a typo the model would otherwise be sent:
+
+```text
+error[E0262]: prompt `summarize` has no parameter `artcle`; did you mean `article`?
+```
+
+A near miss differs from a parameter's name only in letter case, or is
+at most two edits away from it (one for a name of three letters or
+fewer). An edit is one inserted, deleted or changed letter, or two
+neighbouring letters swapped.
+
 ## Typed return values
 
 ```corvid
