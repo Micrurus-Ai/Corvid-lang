@@ -4,6 +4,14 @@
 
 The project board reads whole cards. A screen with private fields needs a narrower action result. The review desk selects the caller's row once through a shared lookup and projects its document and review status into a record used by both the page and the delegated action. The note stays on the human page. The verification script reads the protected screen, calls the tool before and after the person's revision-checked change, then retries the same token after revocation. Per-tab selection remains on the frontend roadmap. [Design](docs/proposals/declared-screen-state.md)
 
+### Table tests never search `public`
+
+Desktop saw `a_missing_table_names_the_migration_commands` fail again under a loaded workspace gate: the program ran, as if its table existed. Each test has its own schema, but its search path also held `public`, added for pgvector's type. A table anything else left in `public`, such as the migration planner's work in a scratch database that is the same database, stood in for the one the test never created.
+
+The search path is now the test's schema and `corvid_extensions`, where the harness keeps pgvector. It installs pgvector there on a fresh database, or moves it there from `public`, once, under a transaction's advisory lock, because many test processes start at once; installed from a test's own schema it would vanish when that schema is dropped. Schema names also carry the clock, so a schema a killed run left behind cannot collide with a later run under a reused process id. The missing-table test now names the engine when the program wrongly runs.
+
+**Proof:** five concurrent runs on a fresh database install pgvector into `corvid_extensions`; the move from `public` holds with every table test racing for it; ten concurrent full `corvid-driver` runs all pass.
+
 ### Hosted transcription, the same transcript as a local model (B1)
 
 A declared model with `transcribes: true` has `transcribe(audio)`, which sends the recording to its provider (OpenAI) and returns the same `Stream<Segment>` a local Whisper folder streams. Switching between local and hosted changes the declaration, not the program. Frontend agreed the design in review item 14.
