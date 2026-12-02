@@ -31,6 +31,7 @@ corvid-driver = { workspace = true }
 corvid-ir = { workspace = true }
 corvid-resolve = { workspace = true }
 corvid-runtime = { workspace = true }
+corvid-decimal = { workspace = true }
 corvid-syntax = { workspace = true }
 corvid-trace-schema = { workspace = true }
 corvid-types = { workspace = true }

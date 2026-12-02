@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 const TABLE_TOOL_PREFIX: &str = "table:";
 
 /// The host event a model call's usage is recorded as.
-pub(crate) const LLM_USAGE_EVENT: &str = "llm.usage";
+pub const LLM_USAGE_EVENT: &str = "llm.usage";
 
 /// The host event `corvid serve` writes first in each request's run
 /// (lineage L3b), with the request's `method` and `route`. The projection
