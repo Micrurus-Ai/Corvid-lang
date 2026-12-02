@@ -131,8 +131,8 @@ json_key_attr     ::= '@' 'json' '(' 'key' ':' STRING_LITERAL ')' NEWLINE
 field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref refinement?)*
 
 # A refinement bounds every value of the field, however it is built or
-# decoded: `between` an `Int` field's value, `len_between` a `String`
-# field's length, both inclusive. It works the same on a record field
+# decoded: `between` an `Int` field's value, `len_between` a `String`'s
+# characters or a `List`'s items, both inclusive. It works the same on a record field
 # and a variant's payload field: `ColumnFull(limit: Int where between(1, 50))`.
 refinement        ::= 'where' ('between' | 'len_between') '(' INT ',' INT ')'
 
@@ -252,6 +252,10 @@ Any other `Stream<T>` reply, other than `Stream<String>`, lists its items
 as `{"items": [T, ...]}`: the prompt yields each item, in order, held to
 `T`, and an answer of another shape is refused
 (`corvid_prompt_format::prompt_reply_schema`, typed prompt streams TS-2).
+Each item is yielded when its text closes if the model streams and the
+prompt needs nothing from the whole answer (no dispatch clause, repair,
+strict citation, judge, calibration or grounding); otherwise when the
+answer ends.
 
 ```ebnf
 prompt_decl       ::= retired_annotation? 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT

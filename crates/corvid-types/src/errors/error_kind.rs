@@ -1666,7 +1666,7 @@ impl TypeErrorKind {
                 "use a value the refinement admits; every value of a refined field holds its refinement, however it is built".into(),
             ),
             Self::ParamRefinementInvalid { .. } => Some(
-                "use `between(min, max)` on an `Int` parameter and `len_between(min, max)` on a `String` one, with min no greater than max".into(),
+                "use `between(min, max)` on an `Int` parameter and `len_between(min, max)` on a `String` or `List` one, with min no greater than max".into(),
             ),
             Self::ArgumentOutOfRange { .. } => Some(
                 "pass a value the parameter's refinement admits; a computed value outside it stops the call when it starts".into(),
@@ -2072,7 +2072,7 @@ impl TypeErrorKind {
                 "give each field its own non-empty key with `@json(key: \"...\")`; a field's key replaces the one its type's `@json(case:)` derives".into(),
             ),
             Self::RefinementInvalid { .. } => Some(
-                "`between(min, max)` refines Int fields; `len_between(min, max)` refines                  String fields; bounds are inclusive and min must not exceed max"
+                "`between(min, max)` refines Int fields; `len_between(min, max)` refines String and List fields; bounds are inclusive and min must not exceed max"
                     .into(),
             ),
             Self::InvalidCustomDimension { .. } => Some(
