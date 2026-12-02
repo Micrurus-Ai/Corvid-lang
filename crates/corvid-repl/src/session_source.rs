@@ -102,10 +102,13 @@ impl SessionSource {
                 written: agent.input.clone(),
                 lines: Some(agent.lines.clone()),
             });
+            for (label, written, line) in &agent.carried {
+                pieces.push(Piece { start: text.len(), label: label.clone(), written: written.clone(), lines: Some(vec![line.clone()]) });
+            }
             text.push_str(&agent.text);
         }
         text.push('\n');
-        Layout { text, pieces }
+        Layout { text, pieces, preamble_statements: 0 }
     }
 
     /// [`SessionSource::layout`]'s text alone.
@@ -129,6 +132,9 @@ pub(crate) const INPUT_LABEL: &str = "<input>";
 pub(crate) struct Layout {
     pub(crate) text: String,
     pieces: Vec<Piece>,
+    /// How many of the turn agent's statements re-declare carried
+    /// functions ahead of the person's input.
+    preamble_statements: usize,
 }
 
 struct Piece {
@@ -156,11 +162,33 @@ struct LineMap {
 }
 
 impl Layout {
+    /// This layout, noting that its turn agent starts with `statements`
+    /// re-declaring carried functions.
+    pub(crate) fn with_preamble(self, statements: usize) -> Self {
+        Self { preamble_statements: statements, ..self }
+    }
+
+    /// How many of the turn agent's statements re-declare carried
+    /// functions ahead of the person's input.
+    pub(crate) fn preamble_statements(&self) -> usize {
+        self.preamble_statements
+    }
+
     /// Where `offset` of the session's file was written: the label, the
     /// text, and the offset in that text. `None` for a part the REPL wrote
     /// itself (the turn agent's head and its last line).
     pub(crate) fn place(&self, offset: usize) -> Option<(&str, &str, usize)> {
-        let piece = self.pieces.iter().rev().find(|piece| piece.start <= offset)?;
+        // The turn agent is several pieces from one start: the input and
+        // each carried function's line. The last piece that holds the
+        // offset is where it was written.
+        self.pieces.iter().rev().filter(|piece| piece.start <= offset).find_map(|piece| piece.locate(offset))
+    }
+}
+
+impl Piece {
+    /// Where `offset` falls in this piece's written text, if it does.
+    fn locate(&self, offset: usize) -> Option<(&str, &str, usize)> {
+        let piece = self;
         let local = offset - piece.start;
         match &piece.lines {
             None => (local <= piece.written.len()).then_some((piece.label.as_str(), piece.written.as_str(), local)),
@@ -226,18 +254,68 @@ pub(crate) struct TurnAgent {
     pub(crate) text: String,
     input: String,
     lines: Vec<LineMap>,
+    /// The lines that re-declare a function carried as its source, each
+    /// shown, on an error, as that function's own text.
+    carried: Vec<(String, String, LineMap)>,
+    /// How many of the agent's statements re-declare carried functions,
+    /// ahead of the person's input.
+    pub(crate) preamble_statements: usize,
+}
+
+/// A function carried to later turns as its source (it calls a
+/// declaration, so a later turn must check its calls itself): its name,
+/// the lambda as the person typed it, and the values it captured, each as
+/// its name and written type, passed in as hidden parameters.
+pub(crate) struct CarriedSource<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) lambda: &'a str,
+    pub(crate) captures: Vec<(&'a str, &'a str)>,
+}
+
+/// The hidden parameter a carried function's captured value arrives in.
+pub(crate) fn capture_param(function: &str, capture: &str) -> String {
+    format!("__repl_{function}_{capture}")
+}
+
+/// Whether a turn agent's local is one the REPL wrote itself, never the
+/// person's.
+pub(crate) fn is_hidden(name: &str) -> bool {
+    name.starts_with("__repl_")
 }
 
 /// The agent an expression or statement turn runs in. Each earlier
 /// local arrives as a parameter of its written type; an expression's
 /// value is bound to [`TURN_VALUE_NAME`] so the REPL can print it.
-pub(crate) fn turn_agent(params: &[(String, String)], input: &str, expression: bool) -> TurnAgent {
+pub(crate) fn turn_agent(params: &[(String, String)], carried: &[CarriedSource<'_>], input: &str, expression: bool) -> TurnAgent {
     let params = params
         .iter()
         .map(|(name, ty)| format!("{name}: {ty}"))
         .collect::<Vec<_>>()
         .join(", ");
     let mut text = format!("agent {TURN_AGENT_NAME}({params}) -> Nothing:\n");
+    // Each function carried as its source is declared again, from the
+    // values it captured, before the input runs, so this turn's checks see
+    // its calls.
+    let mut carried_lines = Vec::new();
+    let mut preamble_statements = 0;
+    for function in carried {
+        let call_with = if function.captures.is_empty() {
+            None
+        } else {
+            let maker = format!("__repl_make_{}", function.name);
+            let params = function.captures.iter().map(|(name, ty)| format!("{name}: {ty}")).collect::<Vec<_>>().join(", ");
+            let prefix = format!("    {maker} = fn ({params}) -> ");
+            carried_lines.push(carried_line(&mut text, &prefix, function));
+            preamble_statements += 1;
+            let args = function.captures.iter().map(|(name, _)| capture_param(function.name, name)).collect::<Vec<_>>().join(", ");
+            Some(format!("    {} = {maker}({args})\n", function.name))
+        };
+        match call_with {
+            Some(line) => text.push_str(&line),
+            None => carried_lines.push(carried_line(&mut text, &format!("    {} = ", function.name), function)),
+        }
+        preamble_statements += 1;
+    }
     let mut lines = Vec::new();
     let mut input_start = 0;
     let mut started = false;
@@ -269,7 +347,19 @@ pub(crate) fn turn_agent(params: &[(String, String)], input: &str, expression: b
         text,
         input: input.to_string(),
         lines,
+        carried: carried_lines,
+        preamble_statements,
     }
+}
+
+/// Write `prefix` and `function`'s lambda as one line of the turn agent,
+/// and where an error in it is shown.
+fn carried_line(text: &mut String, prefix: &str, function: &CarriedSource<'_>) -> (String, String, LineMap) {
+    let line = LineMap { agent_start: text.len(), prefix: prefix.len(), input_start: 0, len: function.lambda.len() };
+    text.push_str(prefix);
+    text.push_str(function.lambda);
+    text.push('\n');
+    (format!("<carried `{}`>", function.name), function.lambda.to_string(), line)
 }
 
 /// How the session's imports name an imported struct: by the name a
@@ -341,7 +431,7 @@ mod tests {
 
     #[test]
     fn an_expression_turn_binds_its_value_inside_the_turn_agent() {
-        let agent = turn_agent(&[("x".into(), "Int".into())], "x + 1\n", true);
+        let agent = turn_agent(&[("x".into(), "Int".into())], &[], "x + 1\n", true);
         assert_eq!(
             agent.text,
             "agent __repl_turn__(x: Int) -> Nothing:\n    __repl_value = x + 1\n    return nothing\n"
@@ -352,7 +442,7 @@ mod tests {
     fn a_place_in_the_turn_agent_is_the_same_place_in_the_input() {
         let (session, _, _) = SessionSource::default().with_decl(Some("a"), false, "fn a() -> Int:\n    return 1");
         let input = "\nif x > 0:\n    y = x + missing\n";
-        let agent = turn_agent(&[("x".into(), "Int".into())], input, false);
+        let agent = turn_agent(&[("x".into(), "Int".into())], &[], input, false);
         let layout = session.layout(Some(&agent), None);
         let at = layout.text.find("missing").unwrap();
         assert_eq!(layout.place(at), Some((INPUT_LABEL, input, input.find("missing").unwrap())));
@@ -365,7 +455,7 @@ mod tests {
     #[test]
     fn an_expression_keeps_its_columns() {
         let input = "1 + missing";
-        let agent = turn_agent(&[], input, true);
+        let agent = turn_agent(&[], &[], input, true);
         let layout = SessionSource::default().layout(Some(&agent), None);
         assert_eq!(layout.place(layout.text.find("missing").unwrap()).map(|p| p.2), Some(4));
     }

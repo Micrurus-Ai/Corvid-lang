@@ -14,7 +14,8 @@
 use std::collections::HashSet;
 
 use corvid_ir::{for_each_subexpr, IrCallKind, IrExpr, IrExprKind};
-use corvid_vm::Value;
+use corvid_resolve::LocalId;
+use corvid_vm::{ClosureValue, Value};
 
 /// How deep captured values are followed before refusing, so a value that
 /// contains itself ends the walk.
@@ -46,7 +47,7 @@ impl Walk {
                 if let Some(reason) = body_blocker(closure.body()) {
                     return Some(reason);
                 }
-                closure.env_cloned().iter().find_map(|(_, captured)| self.value(captured, depth))
+                captured(closure).iter().find_map(|(_, captured)| self.value(captured, depth))
             }
             Value::List(list) => list.iter_cloned().iter().find_map(|item| self.value(item, depth)),
             Value::Map(map) => map
@@ -66,6 +67,21 @@ impl Walk {
             _ => None,
         }
     }
+}
+
+/// The values a closure's body reads from what it captured. A closure
+/// keeps a snapshot of every local in scope when it is made, but only the
+/// ones its body reads matter to whether it can be carried, and to what a
+/// re-declaration of it must be given.
+pub(crate) fn captured(closure: &ClosureValue) -> Vec<(LocalId, Value)> {
+    let mut read = std::collections::BTreeSet::new();
+    for_each_subexpr(closure.body(), &mut |expr| match &expr.kind {
+        IrExprKind::Local { local_id, .. } | IrExprKind::Call { kind: IrCallKind::ClosureLocal { local_id, .. }, .. } => {
+            read.insert(*local_id);
+        }
+        _ => {}
+    });
+    closure.env_cloned().into_iter().filter(|(local_id, _)| read.contains(local_id)).collect()
 }
 
 /// The first thing in a closure's body that a later turn could not check.
