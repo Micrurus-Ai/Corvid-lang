@@ -1136,7 +1136,7 @@ pub fn closest_builtin_method(receiver: &Type, name: &str) -> Option<&'static st
     BUILTIN_METHOD_NAMES
         .iter()
         .filter(|candidate| builtin_method(receiver, candidate).is_some())
-        .map(|candidate| (edit_distance(candidate, name), *candidate))
+        .map(|candidate| (corvid_ast::spelling::edit_distance(candidate, name), *candidate))
         .filter(|(distance, _)| *distance <= 2)
         .min()
         .map(|(_, candidate)| candidate)
@@ -1151,20 +1151,6 @@ pub fn builtin_method_name(receiver: &Type, kind: BuiltinMethodKind) -> Option<&
         .find(|name| builtin_method(receiver, name).is_some_and(|sig| sig.kind == kind))
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut previous = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let current = row[j + 1];
-            row[j + 1] = (previous + usize::from(ca != *cb)).min(row[j] + 1).min(current + 1);
-            previous = current;
-        }
-    }
-    row[b.len()]
-}
 
 /// Look up `receiver.name(...)` in the builtin-method table.
 /// Returns `None` when no builtin method matches — the caller falls

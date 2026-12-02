@@ -185,6 +185,7 @@ pub fn build_import(mocks: &TraceMocks) -> TraceImportResult {
             return_ownership: None,
             messages: Vec::new(),
                 template: first.rendered.clone().unwrap_or_default(),
+            template_span: sp,
             effect_row: EffectRow::default(),
             cites_strictly: None,
             stream: corvid_ast::PromptStreamSettings::default(),

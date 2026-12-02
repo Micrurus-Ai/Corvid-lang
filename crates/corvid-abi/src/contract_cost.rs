@@ -168,11 +168,7 @@ impl ContractPricing {
         self.schemas_measured = true;
         let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
         for prompt in &ir.prompts {
-            let reply = match &prompt.return_ty {
-                corvid_types::Type::Stream(inner) => inner.as_ref(),
-                other => other,
-            };
-            if let Some(schema) = corvid_prompt_format::reply_schema(reply, &types) {
+            if let Some(schema) = corvid_prompt_format::prompt_reply_schema(&prompt.return_ty, &types) {
                 self.reply_schema_tokens.insert(prompt.name.clone(), schema.to_string().len() as u64);
             }
         }

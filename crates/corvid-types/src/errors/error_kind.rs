@@ -228,6 +228,12 @@ pub enum TypeErrorKind {
     /// requests BR-3).
     BatchPromptUnusable { prompt: String, reason: String },
 
+    /// A brace in a prompt's template that is a near miss of one of its
+    /// parameters, such as `{nmae}` beside `name` (prompt placeholder typos
+    /// PT-1). Every other brace is text, so the model would be sent the
+    /// typo.
+    PromptPlaceholderTypo { prompt: String, written: String, param: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -869,6 +875,7 @@ impl TypeErrorKind {
             Self::GroundedTableNotSearchable { .. } => "E0258",
             Self::MediaRouteFormatMismatch { .. } => "E0259",
             Self::BatchPromptUnusable { .. } => "E0260",
+            Self::PromptPlaceholderTypo { .. } => "E0262",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -1163,6 +1170,9 @@ impl TypeErrorKind {
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
             ),
+            Self::PromptPlaceholderTypo { prompt, written, param } => {
+                format!("prompt `{prompt}` has no parameter `{written}`; did you mean `{param}`?")
+            }
             Self::BatchPromptUnusable { prompt, reason } => {
                 format!("`with batch` on the prompt `{prompt}` cannot be sent as a batch: {reason}")
             }
@@ -1788,6 +1798,9 @@ impl TypeErrorKind {
                 "declare the model's `{}` and `{}`, as its provider publishes them",
                 corvid_ast::MODEL_INPUT_PRICE_FIELD,
                 corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+            )),
+            Self::PromptPlaceholderTypo { param, .. } => Some(format!(
+                "write `{{{param}}}`, or rename the parameter; any other brace is sent to the model as text"
             )),
             Self::BatchPromptUnusable { .. } => Some(
                 "a batch answers one whole request, hours later, from a provider's batch API: remove `with batch`, or make the prompt a single call to a hosted model that answers whole".into(),
