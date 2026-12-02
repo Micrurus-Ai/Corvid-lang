@@ -354,8 +354,8 @@ corvid check adversarial/ungated_schedule_recurring_payment.cor
 ```
 
 Each must fail with `E0101` (a dangerous tool called without a prior
-`approve`, see `crates/corvid-types/src/errors/error_kind.rs`). No test
-runs these four fixtures today, so run them by hand before a release.
+`approve`, see `crates/corvid-types/src/errors/error_kind.rs`). CI checks
+each one: `every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs` requires the code its `Expected:` line names.
 The declarative `adversarial/autonomous_payment.json` is the fifth named
 threat (no payment execution without approval).
 
