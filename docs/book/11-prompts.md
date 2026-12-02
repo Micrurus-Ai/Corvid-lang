@@ -397,9 +397,12 @@ agent brief(text: String) -> String:
   output_cost_per_million = "$0.60"
   ```
 
-  `corvid run` reads it from the program's directory. A compiled
-  binary carries its declared prices, and for now reads an override
-  from the directory it starts in.
+  `corvid run`, `corvid serve` and the other commands read it from the
+  program's project. A compiled binary reads the `corvid.toml` beside
+  it, which `corvid build` copies there, and never one near the
+  directory it is started in. `CORVID_CONFIG=<file>` names another
+  file; a named file that is missing or broken stops the program at
+  start, naming it, and is never priced as if it were absent.
 
 ## Failover
 
