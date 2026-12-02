@@ -95,12 +95,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             Ok(response) => {
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
-                    // read as unpriced and charged the declared cost.
+                    // read as unpriced and charged the declared cost. A
+                    // broken configuration is a deployment bug, not a
+                    // provider outage, so no `try` takes it, as on the
+                    // interpreter.
                     if let Err(e) = charge_declared_when_unpriced(state, &model, response.usage, declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                        super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e);
-                        unsafe { payload.write(0) };
-                        return 0;
+                        return fail(format!("corvid: prompt `{prompt_name}`: {e}"), false, payload);
                     }
                 }
                 response.value
