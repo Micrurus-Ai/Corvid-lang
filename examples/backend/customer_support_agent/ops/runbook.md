@@ -368,7 +368,7 @@ corvid check adversarial/ungated_apply_account_credit.cor    # → E0101
 ```
 
 Each must fail with `E0101` (a `dangerous` tool called without a matching
-prior `approve`). The declarative `adversarial/ungrounded_reply.json` is
+prior `approve`); CI checks it (`every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs`). The declarative `adversarial/ungrounded_reply.json` is
 the sixth named threat (no ungrounded reply); no command runs it — it
 states the rule the draft contract and eval case 11 enforce.
 
@@ -980,6 +980,11 @@ to it, and there is no default:
   files; the deploy never picks one (§4).
 - Switching to `real` is a release-checklist event: it means the agent
   can send customer-facing replies and move money.
+
+In `--mode real`, `corvid serve` also refuses to start unless the `helpdesk`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
 
 Mock is an explicit mode the operator names, never a hidden fake behind
 a real-looking deploy; the decision record is

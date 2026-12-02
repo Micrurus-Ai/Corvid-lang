@@ -12,11 +12,14 @@ ships nothing for a need (metrics, alert routing, a Postgres backend for this
 app), the section says so and the operator supplies it.
 
 **What the app is today.** The routes return fixed demo values built in
-[`src/main.cor`](../src/main.cor); the program declares no `database` block
-and no `connector`, so the served program does not read or write the tables
-the migrations create, and it calls no provider. The migrations, seeds, mock
-fixtures and connector manifest are the app's data model and fixtures, held
-true by `crates/corvid-cli/tests/reference_apps.rs`.
+[`src/main.cor`](../src/main.cor); the program declares no `database` block,
+so the served program does not read or write the tables the migrations
+create. It declares one connector, `workspace`, whose five `dangerous`
+operations are the app's external writes; they run only after an approval,
+in the connector mode the operator names when starting `corvid serve` (§12).
+The migrations, seeds, mock fixtures and connector manifest are the app's
+data model and fixtures, held true by
+`crates/corvid-cli/tests/reference_apps.rs`.
 
 ## Table of contents
 
@@ -60,11 +63,12 @@ of [`src/main.cor`](../src/main.cor)) and a typed HTTP surface:
 Each job builds and returns a typed `ExecutiveJobRun` record; none of them
 calls a model or a provider yet.
 
-Five dangerous tools are declared, and each is reached only through an agent
-whose body starts with an `approve` statement, served by an approval-gated
-`POST` route:
+Five dangerous writes are declared, as `dangerous` operations of the
+`connector workspace` block in [`src/main.cor`](../src/main.cor). Each is
+reached only through an agent whose body starts with an `approve` statement,
+served by an approval-gated `POST` route:
 
-| Approve label | Tool | Effect | Route |
+| Approve label | Operation | Effect | Route |
 |---|---|---|---|
 | `SendFollowUpEmail` | `send_follow_up_email` | `send_email` | `POST /actions/follow-up/send` |
 | `EditCalendarEvent` | `edit_calendar_event` | `calendar_write` | `POST /actions/calendar/edit` |
@@ -80,15 +84,16 @@ contract values the program returns as data.
 
 ### What the Personal Executive Agent does not do
 
-- Run a dangerous tool without an approval: calling one without a preceding
+- Run a dangerous write without an approval: calling one without a preceding
   `approve` is compile error `E0101`
   (see `crates/corvid-types/src/errors/error_kind.rs`).
-- Talk to a provider API. The program declares no `connector`; the five
-  connector bindings are fixed demo records.
-- Implement the dangerous tools. No `tools.py` or tool library ships with the
-  app, so an approved action fails with "no handler registered for tool"
-  until the operator supplies one (`corvid serve --with-tools-cdylib`, see
-  `crates/corvid-cli/src/cli/root.rs`).
+- Talk to a mail, calendar, task or chat provider directly. The five writes
+  go to one HTTP endpoint, the `workspace` connector's base URL
+  (`https://workspace.example.com/api`, a placeholder an integrator
+  replaces), and only in `--mode real`. In `--mode mock` an approved write
+  returns the operation's `mock:` receipt (status `"mock"`) and sends
+  nothing. The five connector bindings (`email`, `calendar`, `tasks`,
+  `chat`, `files`) are fixed demo records, not declared connectors.
 - Make autonomous decisions in finance, legal, or regulated domains. Those
   are explicit non-goals; the security model
   [`security-model.md`](../security-model.md) names them.
@@ -192,14 +197,24 @@ fails with `QuarantineViolation` instead of reaching the outside world (see
 
 ### Connectors
 
-Five connector bindings are modeled (`email`, `calendar`, `tasks`, `chat`,
-`files`): as demo records in `src/main.cor`, as seed rows in
+One connector is declared: `connector workspace` in
+[`src/main.cor`](../src/main.cor), with `base_url
+"https://workspace.example.com/api"`, `auth: bearer(secret("WORKSPACE_TOKEN"))`
+and `modes: [mock, real]`. Its five `dangerous` operations
+(`send_follow_up_email`, `edit_calendar_event`, `edit_task_item`,
+`send_chat_message`, `external_calendar_share`) are each a `POST` of the
+request to the base URL plus the operation's name with dashes (for example
+`/send-follow-up-email`), with a `mock:` receipt whose `status` is `"mock"`.
+Which of the two runs is the mode named at startup (§12).
+
+Five connector bindings are also modeled (`email`, `calendar`, `tasks`,
+`chat`, `files`): as demo records in `src/main.cor`, as seed rows in
 `executive_connector_accounts`, and in
 [`connectors/mock_manifest.json`](../connectors/mock_manifest.json), where
 each has `approval_required: true` and `replay_policy: quarantine_writes`
-(tested in `crates/corvid-cli/tests/reference_apps.rs`). No `connector`
-declaration exists, so nothing calls a provider. Binding real providers is
-not built for this app.
+(tested in `crates/corvid-cli/tests/reference_apps.rs`). These are data, not
+`connector` declarations: binding a separate mail, calendar, task or chat
+provider per tenant is not built for this app.
 
 ### Tables (12)
 
@@ -233,9 +248,10 @@ files the runtime creates itself (see §7).
 - The `sqlite3` shell, only to load the seed file and inspect databases. The
   runtime bundles its own SQLite.
 
-No provider credentials are needed. `corvid serve` does need the two
-sign-in variables the `identity` block reads (any values work locally; real
-Google sign-in needs real ones).
+No provider credentials are needed in `--mode mock`. `corvid serve` does
+need the two sign-in variables the `identity` block reads (any values work
+locally; real Google sign-in needs real ones), and a connector mode named on
+the command line (§12).
 
 ### Boot from a fresh clone
 
@@ -243,6 +259,7 @@ Google sign-in needs real ones).
 # From the repository root: generate the deployment files. The generated
 # .env.example names each variable the program reads.
 corvid deploy compose examples/backend/personal_executive_agent \
+  --connector-mode mock \
   --out examples/backend/personal_executive_agent/deploy/compose
 cd examples/backend/personal_executive_agent
 cp deploy/compose/.env.example .env.local     # fill in the values
@@ -262,8 +279,9 @@ sqlite3 data/pea.sqlite < seeds/demo.sql
 # 4. Run the typed evals.
 corvid eval evals/hardening_eval.cor
 
-# 5. Boot the server (default address 127.0.0.1:8080).
-corvid serve src/main.cor
+# 5. Boot the server (default address 127.0.0.1:8080). The mode is
+#    required: approved writes return mock receipts and send nothing.
+corvid serve src/main.cor --mode mock
 
 # 6. Smoke check in another shell.
 curl -i http://127.0.0.1:8080/healthz
@@ -276,7 +294,9 @@ generated files after the folder (see
 `crates/corvid-cli/src/deploy_cmd/compose.rs`). `corvid serve` refuses to
 start, naming the variable, when `CORVID_OAUTH_GOOGLE_CLIENT_ID` or
 `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` is unset (see
-`crates/corvid-cli/src/serve_auth/context.rs`). The eval prints
+`crates/corvid-cli/src/serve_auth/context.rs`), and refuses with `E5205
+Connector mode not selected` when `--mode` is missing (see
+`check_connector_startup` in `crates/corvid-cli/src/serve_cmd.rs`). The eval prints
 `1 passed, 0 failed` (tested in `crates/corvid-cli/tests/reference_apps.rs`).
 
 Expected: `GET /schema` returns
@@ -284,6 +304,17 @@ Expected: `GET /schema` returns
 These numbers are constants in `executive_schema_manifest()`, not readings
 of the database: the response proves the right program is being served, not
 that migrations ran. Check migrations with `corvid migrate status` (§6).
+`connector_count` counts the five modeled bindings (§2), not `connector`
+declarations (there is one, `workspace`), and `default_mode` is fixed data,
+not the mode `corvid serve` was started with.
+
+To see an approved write run end to end in mock mode, follow the test
+`a_follow_up_email_is_approved_and_answered_by_the_mock_workspace` in
+`crates/corvid-cli/tests/reference_app_writes.rs`: a signed-in user's
+`POST /actions/follow-up/send` answers `202` with an approval id; a reviewer
+(granted with `corvid auth grant reviewer --to <actor id>`, §13) sends
+`POST /__approvals/<id>/approve` and gets `200` with the mock receipt
+(`"status":"mock"`, `"message_id":"mock-message-id"`). No email is sent.
 
 ### Workday simulation
 
@@ -338,6 +369,7 @@ Six cases live under [`adversarial/`](../adversarial/):
   corvid check adversarial/ungated_send.cor
   # expects: error E0101 — dangerous tool called without a prior approve
   ```
+  CI checks both (`every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs`).
 - `missing_replay_key.json`, `provider_secret_in_source.json`,
   `real_connector_default.json`, `unredacted_trace.json` — case records
   (`case`, `must_reject`, `reason`). No command runs them. The one checked
@@ -355,22 +387,27 @@ The deployment files come from the program, so they always match what it
 reads. Generate them from the repository root:
 
 ```
-corvid deploy compose examples/backend/personal_executive_agent --out deploy/compose   # Dockerfile, docker-compose.yml, .env.example
-corvid deploy paas examples/backend/personal_executive_agent --out deploy/paas         # Dockerfile, fly.toml, render.yaml, secrets.example
-corvid deploy k8s examples/backend/personal_executive_agent --out deploy/k8s           # deployment.yaml (Deployment + Service)
+corvid deploy compose examples/backend/personal_executive_agent --connector-mode real --out deploy/compose   # Dockerfile, docker-compose.yml, .env.example
+corvid deploy paas examples/backend/personal_executive_agent --connector-mode real --out deploy/paas         # Dockerfile, fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/personal_executive_agent --connector-mode real --out deploy/k8s           # deployment.yaml (Deployment + Service)
 ```
+
+The program declares a connector, so `corvid deploy compose`, `paas`, `k8s`
+and `package` refuse to run without `--connector-mode mock` or
+`--connector-mode real`; there is no default. Use `mock` for a staging
+deploy that must send nothing, `real` for production.
 
 Each names every variable the program reads, and nothing else (see
 `crates/corvid-cli/src/deploy_cmd/needs.rs`; tested in
 `crates/corvid-cli/tests/deploy_manifests.rs`). For this program that is
-`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`.
-Set them in the platform's secret store before the first deploy. The
-program declares no connectors, so `--connector-mode` is refused for it.
+`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`,
+plus `WORKSPACE_TOKEN` with `--connector-mode real` only. Set them in the
+platform's secret store before the first deploy.
 
 What the generated files run (see `crates/corvid-cli/src/deploy_cmd/`):
 
 - The container command is `corvid serve /app/src/main.cor --listen
-  0.0.0.0:8000`.
+  0.0.0.0:8000 --mode <mode>`, with the mode given to `--connector-mode`.
 - Kubernetes probes `GET /readyz` (readiness) and `GET /healthz`
   (liveness) on port 8000; the Dockerfile and Compose healthchecks run
   `corvid check /app/src/main.cor`.
@@ -387,10 +424,10 @@ Then:
   to build and deploy in one step (`corvid ship --plan` prints the plan and
   deploys nothing).
 - Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`. The generated
-  object names are the folder name, `personal_executive_agent`, and
-  Kubernetes names may not contain `_`: rename them (for example
-  `personal-executive-agent`) and point `image:` at your built image before
-  applying.
+  object names are the folder name written as a DNS label,
+  `personal-executive-agent` (see `dns_label` in
+  `crates/corvid-cli/src/deploy_cmd/mod.rs`). Point `image:` at your built
+  image before applying.
 - Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
 
 ### Container build
@@ -423,8 +460,13 @@ and the app's `src/`, plus whichever of `corvid.toml`, `tools.py`,
    ```bash
    sqlite3 /data/pea.sqlite < seeds/demo.sql
    ```
-3. Start `corvid serve` with `CORVID_SERVE_DATA_DIR` and
-   `CORVID_PUBLIC_URL` set and the two sign-in variables present.
+3. Start `corvid serve` with `--mode real` (or `--mode mock`),
+   `CORVID_SERVE_DATA_DIR` and `CORVID_PUBLIC_URL` set, the two sign-in
+   variables present and, for `--mode real`, `WORKSPACE_TOKEN` set.
+   `corvid serve` opens the approval queue and activity store, then checks
+   the connector mode, and refuses with `E5205` before it binds the
+   listener if none is named (see `check_connector_startup` in
+   `crates/corvid-cli/src/serve_cmd.rs`).
 4. Start the scheduler with `--source` pointing at the deployed source.
    `corvid schedule run` requires `--source`, and refuses a source with no
    `schedule` declarations (see `crates/corvid-cli/src/commands/schedule.rs`).
@@ -451,11 +493,14 @@ approval store are SQLite files too.
 | Secret | Read by | What happens when it is missing |
 |---|---|---|
 | `CORVID_OAUTH_GOOGLE_CLIENT_ID`, `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | `corvid serve`, for the `identity` block's `google` provider | Refuses to start, naming the variable (see `crates/corvid-cli/src/serve_auth/context.rs`) |
+| `WORKSPACE_TOKEN` | `corvid serve --mode real`, sent as `Authorization: Bearer` on each write to the `workspace` connector (`auth: bearer(secret("WORKSPACE_TOKEN"))` in [`src/main.cor`](../src/main.cor)) | Must be set for `--mode real`; the deploy files list it only for `--connector-mode real` |
 | `CORVID_CSRF_SECRET` (optional) | `corvid serve`, for the sign-in CSRF tokens | A random secret is made per process, so tokens do not survive a restart or match across replicas (see `crates/corvid-cli/src/serve_auth/context.rs`) |
 | Release signing key | `corvid build --target=cdylib --sign <key>`, or `CORVID_SIGNING_KEY` when `--sign` is not given, at release time | No signature is added; keep it in a hardware token or HSM, never in the running process |
 | `CORVID_DEPLOY_SIGNING_KEY` | `corvid deploy package` and `corvid ship --image-only`, to sign the build attestation | The command fails before writing any file (see `crates/corvid-cli/src/deploy_cmd/package.rs`) |
 
-The program stores no provider tokens: it declares no connector.
+The one provider token is `WORKSPACE_TOKEN`, declared as a secret in the
+`workspace` connector; it lives in the environment or secret store, never in
+source.
 
 ### Secret storage in development
 
@@ -465,12 +510,15 @@ fill it in. The repository `.gitignore` excludes `.env.*` except
 `.env.example`.
 
 ```dotenv
-# deploy/compose/.env.example, as generated for this program
+# deploy/compose/.env.example, as generated for this program with
+# --connector-mode mock
 # sign-in provider `google` client id
 CORVID_OAUTH_GOOGLE_CLIENT_ID=
 # sign-in provider `google` client secret
 CORVID_OAUTH_GOOGLE_CLIENT_SECRET=
 ```
+
+Generated with `--connector-mode real`, it also lists `WORKSPACE_TOKEN`.
 
 The generated Compose file refuses to start while a variable it needs is
 unset, naming it (`${NAME:?...}`, see
@@ -511,6 +559,13 @@ NEW=$(openssl rand -base64 32)
 kubectl set env deploy/<name> CORVID_CSRF_SECRET=$NEW
 kubectl rollout restart deploy/<name>
 ```
+
+### Rotation procedure: WORKSPACE_TOKEN
+
+Issue the new token at the workspace endpoint, update `WORKSPACE_TOKEN` in
+the secret store, and restart `corvid serve`. A write that fails during the
+change leaves its approval pending; the reviewer approves it again after the
+restart (§12).
 
 Corvid has no key-rotation command for sessions or connector tokens; the
 `corvid auth keys rotate` command rotates a service API key in an auth store
@@ -692,8 +747,9 @@ A backup that has not been restored is not a backup. Quarterly:
    --state <restored state file>` and confirm 5 applied, 0 pending, 0 drift.
 3. Run `corvid jobs dlq --state <restored queue file>` and
    `corvid jobs schedule list --state <restored queue file>`.
-4. Boot `corvid serve` with `CORVID_SERVE_DATA_DIR` pointed at the restored
-   files and check `GET /readyz`.
+4. Boot `corvid serve src/main.cor --mode mock` (so no restored pending
+   approval can send a real write) with `CORVID_SERVE_DATA_DIR` pointed at
+   the restored files, and check `GET /readyz`.
 5. Tear down, and write down the date, restore time and outcome where your
    team keeps operational records.
 
@@ -837,9 +893,23 @@ Approvals expire 15 minutes after they are opened (the routes'
 
 ### Incident: A provider is failing
 
-The app calls no provider (§2). When real connectors are added, start with
-`corvid connectors check --baseline <recorded> --observed <captured>
---narrate` to see whether the provider's response shape changed.
+The only provider the app calls is the `workspace` connector's endpoint, and
+only in `--mode real` (§2). A failed write leaves its approval pending:
+`POST /__approvals/<id>/approve` answers `500` and the reviewer can approve
+again once the endpoint recovers.
+
+```bash
+# 1. Read the pending approval and its audit trail.
+corvid approvals explain --approvals-state "$CORVID_SERVE_DATA_DIR/approvals.sqlite" \
+  --tenant personal-executive <approval-id>
+
+# 2. Confirm WORKSPACE_TOKEN is set on the serving process and the base URL
+#    in the connector block points at your endpoint, not the placeholder.
+
+# 3. Compare a captured response with a recorded one to see whether its
+#    shape changed.
+corvid connectors check --baseline <recorded> --observed <captured> --narrate
+```
 
 ### Incident: Quarantine violation during replay
 
@@ -1019,11 +1089,41 @@ chosen by the developer, with no default:
 to start without one (see `crates/corvid-cli/src/cli/root.rs`), and
 `corvid deploy ... --connector-mode` writes it into the deployment files.
 
-This program declares no connector, so none of this applies yet: `corvid
-serve` takes no `--mode` for it, and the deploy commands refuse
-`--connector-mode`. Its `"mock"` values (`default_mode` in `/schema`, the
-binding records, `mocks/*.json`) are fixed data. There is no per-tenant or
-per-connector mode switch in Corvid.
+This program declares one connector, `workspace`, with `modes: [mock,
+real]` (`replay` is not declared for it). The mode is chosen once per
+process, for every write:
+
+```bash
+corvid serve src/main.cor --mode mock   # approved writes return mock receipts; nothing is sent
+corvid serve src/main.cor --mode real   # approved writes POST to the workspace base URL
+```
+
+Without `--mode`, `corvid serve` refuses to start with `E5205 Connector mode
+not selected`; there is no default (decision record:
+[`docs/proposals/reference-app-writes-as-connectors.md`](../../../../docs/proposals/reference-app-writes-as-connectors.md):
+mock is an explicit mode, never a hidden fake). The deploy commands likewise
+require `--connector-mode mock|real` (§4).
+
+- **`mock`.** An approved write returns the operation's `mock:` receipt,
+  whose `status` is `"mock"` and whose generated ids read `mock-<field>`
+  (for example `"message_id":"mock-message-id"`). No network call is made.
+  Tested end to end in `crates/corvid-cli/tests/reference_app_writes.rs`.
+- **`real`.** Each approved write is an HTTPS `POST` to
+  `https://workspace.example.com/api/<operation-with-dashes>` with
+  `Authorization: Bearer $WORKSPACE_TOKEN`. `WORKSPACE_TOKEN` must be set.
+  The base URL is a placeholder: an integrator replaces it in the
+  `connector workspace` block of [`src/main.cor`](../src/main.cor) before
+  running `real`. A failed call leaves the approval pending; `corvid serve`
+  answers `500` to the approve and the reviewer can retry.
+
+In `--mode real`, `corvid serve` also refuses to start unless the `workspace`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
+
+The other `"mock"` values (`default_mode` in `/schema`, the binding records,
+`mocks/*.json`) are fixed data and do not follow the mode. There is no
+per-tenant or per-connector mode switch in Corvid.
 
 ### Exercising a connector operation by hand
 
@@ -1328,13 +1428,15 @@ Record the loss in the next post-mortem and revisit the backup schedule.
 | `CORVID_OAUTH_GOOGLE_CLIENT_ID` | `corvid serve` (identity provider `google`) | Yes; refuses to start without it |
 | `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | `corvid serve` (identity provider `google`) | Yes; refuses to start without it |
 | `CORVID_SERVE_DATA_DIR` | `corvid serve`: directory for `approvals.sqlite`, `activity.sqlite`, `auth.sqlite` | Recommended in production; in memory when unset |
+| `WORKSPACE_TOKEN` | `corvid serve --mode real`: bearer token for the `workspace` connector's writes | Yes with `--mode real`; listed by the deploy files only for `--connector-mode real` |
 | `CORVID_CSRF_SECRET` | `corvid serve`: CSRF token secret | Recommended with more than one replica; random per process when unset |
 | `CORVID_PUBLIC_URL` | `corvid serve`: the public base URL of the sign-in callback; without it the callback URL is built from the request's `Host` header over `http` (see `crates/corvid-cli/src/serve_auth/routes.rs`) | Yes on any public host |
 
 See `crates/corvid-cli/src/serve_cmd.rs` and
 `crates/corvid-cli/src/serve_auth/context.rs`. The listen address is set
 with `corvid serve --listen host:port` (or `--host` / `--port`), default
-`127.0.0.1:8080`.
+`127.0.0.1:8080`. The connector mode is a flag, not a variable:
+`corvid serve --mode mock|real`, required (§12).
 
 ### Cron expressions
 
@@ -1393,8 +1495,9 @@ Modeled as data by the program's `*_approval_contract` agents (returned by
 
 ### Non-goals (restated from §1)
 
-- No dangerous tool call without an `approve` (compile error `E0101`).
-- No provider call: the program declares no connector.
+- No dangerous write without an `approve` (compile error `E0101`).
+- No provider call except the `workspace` connector's approved writes, and
+  those only in `--mode real`.
 - No financial advice, legal advice, or medical advice.
 - No autonomous action outside the four declared schedules and the
   approval-gated routes.

@@ -258,7 +258,7 @@ fn personal_executive_agent_external_writes_are_approval_gated_and_auditable() {
         "send_chat_message",
     ] {
         assert!(
-            source.contains(&format!("tool {dangerous_tool}(")) && source.contains("dangerous"),
+            source.contains(&format!("operation {dangerous_tool}(")) && source.contains("dangerous"),
             "missing dangerous tool contract for {dangerous_tool}"
         );
     }
@@ -495,7 +495,7 @@ fn finance_operations_agent_payment_intents_are_approval_gated_and_audited() {
         .join("backend")
         .join("finance_operations_agent");
     let source = fs::read_to_string(app.join("src").join("main.cor")).expect("read finance source");
-    assert!(source.contains("tool submit_payment_intent("));
+    assert!(source.contains("operation submit_payment_intent("));
     assert!(source.contains("dangerous uses payment_write"));
     assert!(source.contains("approve SubmitPaymentIntent("));
     assert!(source.contains("route POST \"/payments/intents/submit\""));
@@ -675,8 +675,8 @@ fn code_maintenance_agent_write_actions_require_approval() {
     let source = fs::read_to_string(app.join("src").join("main.cor")).expect("read code source");
     assert!(source.contains("approve PostReviewComment("));
     assert!(source.contains("approve CreatePatchProposal("));
-    assert!(source.contains("tool post_review_comment("));
-    assert!(source.contains("tool create_patch_proposal("));
+    assert!(source.contains("operation post_review_comment("));
+    assert!(source.contains("operation create_patch_proposal("));
 
     let check = Command::new(corvid_bin())
         .arg("check")
@@ -873,6 +873,8 @@ fn deploy_package_emits_dockerfile_and_oci_metadata() {
         .arg(&app)
         .arg("--out")
         .arg(&out)
+        // The app's writes go through a connector; the deploy never picks its mode.
+        .args(["--connector-mode", "mock"])
         .env(
             "CORVID_DEPLOY_SIGNING_KEY",
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
@@ -1248,6 +1250,8 @@ fn deploy_compose_emits_reference_app_manifest() {
         .arg(&app)
         .arg("--out")
         .arg(&out)
+        // The app's writes go through a connector; the deploy never picks its mode.
+        .args(["--connector-mode", "mock"])
         .current_dir(repo_root())
         .output()
         .expect("run deploy compose");
@@ -1282,6 +1286,8 @@ fn deploy_paas_emits_single_service_manifests() {
         .arg(&app)
         .arg("--out")
         .arg(&out)
+        // The app's writes go through a connector; the deploy never picks its mode.
+        .args(["--connector-mode", "mock"])
         .current_dir(repo_root())
         .output()
         .expect("run deploy paas");
@@ -1319,6 +1325,8 @@ fn deploy_k8s_and_systemd_emit_operable_manifests() {
         .arg(&app)
         .arg("--out")
         .arg(&k8s_out)
+        // The app's writes go through a connector; the deploy never picks its mode.
+        .args(["--connector-mode", "mock"])
         .current_dir(repo_root())
         .output()
         .expect("run deploy k8s");
@@ -1343,6 +1351,8 @@ fn deploy_k8s_and_systemd_emit_operable_manifests() {
         .arg(&app)
         .arg("--out")
         .arg(&systemd_out)
+        // The app's writes go through a connector; the deploy never picks its mode.
+        .args(["--connector-mode", "mock"])
         .current_dir(repo_root())
         .output()
         .expect("run deploy systemd");
@@ -1367,4 +1377,47 @@ fn deploy_k8s_and_systemd_emit_operable_manifests() {
     assert!(systemd_out
         .join("personal-executive-agent.tmpfiles")
         .exists());
+}
+
+/// Every reference app's adversarial program fails to compile with the
+/// exact diagnostic code its `Expected:` line promises. Before, the
+/// fixtures were only counted, so one could compile cleanly or promise the
+/// wrong code (`ungated_share.cor` named `E0202`; the compiler answers
+/// `E0101`) and nothing noticed.
+#[test]
+fn every_adversarial_program_is_refused_with_the_code_it_promises() {
+    let backend = repo_root().join("examples").join("backend");
+    let mut checked = 0;
+    let mut wrong = Vec::new();
+    for app in fs::read_dir(&backend).unwrap().flatten() {
+        let Ok(cases) = fs::read_dir(app.path().join("adversarial")) else { continue };
+        for case in cases.flatten().map(|entry| entry.path()) {
+            if case.extension().is_none_or(|ext| ext != "cor") {
+                continue;
+            }
+            let shown = case.strip_prefix(repo_root()).unwrap_or(&case).display().to_string();
+            let source = fs::read_to_string(&case).unwrap();
+            let promised: Vec<&str> = source
+                .lines()
+                .skip_while(|line| !line.contains("Expected:"))
+                .take_while(|line| line.starts_with('#'))
+                .flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric()))
+                .filter(|word| word.len() == 5 && word.starts_with('E') && word[1..].chars().all(|c| c.is_ascii_digit()))
+                .collect();
+            let [code] = promised.as_slice() else {
+                wrong.push(format!("{shown}: names {} codes in its `Expected:` line; name exactly one", promised.len()));
+                continue;
+            };
+            let out = Command::new(corvid_bin()).arg("check").arg(&case).output().unwrap();
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            if out.status.success() {
+                wrong.push(format!("{shown}: compiled; it must be refused with {code}"));
+            } else if !text.contains(&format!("[{code}]")) {
+                wrong.push(format!("{shown}: refused, but not with {code}:\n{text}"));
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 20, "the reference apps' adversarial programs were found ({checked})");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

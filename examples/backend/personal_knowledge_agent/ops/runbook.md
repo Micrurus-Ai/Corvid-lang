@@ -54,11 +54,15 @@ database.
   not rescan, embed or audit anything yet.
 - **Five approval-gated routes.** Each `POST /actions/*` route requires a
   signed-in caller and carries an `@approval(...)` policy; its body reaches
-  an `approve <Label>(req)` before calling a `dangerous` tool. `corvid serve`
-  answers such a call with `202` and a queued approval (see §13). The five
-  tools have no implementation in this app (no `tools.py`, no tools
-  library), so an approved call fails with an unknown-tool error until one is
-  supplied (see `crates/corvid-cli/src/serve_cmd.rs`, tool registry setup).
+  an `approve <Label>(req)` before calling a `dangerous` operation of the
+  `knowledge_hub` connector. `corvid serve` answers such a call with `202`
+  and a queued approval (see §13). What an approved call does depends on the
+  connector mode the operator names at start (§12): in `mock` mode it
+  returns the operation's mock receipt (`status` `"mock"`) and nothing
+  leaves the app; in `real` mode it is an HTTPS `POST` to the connector's
+  base URL. Approving a chat share end to end in `mock` mode is tested in
+  `crates/corvid-cli/tests/reference_app_writes.rs`
+  (`a_shared_answer_is_approved_and_answered_by_the_mock_knowledge_hub`).
 
 The schedules (all `America/New_York`):
 
@@ -72,7 +76,7 @@ the `@approval` on each route is what `corvid serve` enforces; the
 role and cost ceiling are data the app reports, not a policy the runtime
 applies.
 
-| Approval label | Tool | Effect | Route | Enforced `@approval` role / max cost | Reported contract role / ceiling |
+| Approval label | Connector operation | Effect | Route | Enforced `@approval` role / max cost | Reported contract role / ceiling |
 |---|---|---|---|---|---|
 | `ShareAnswerToChat` | `share_answer_to_chat` | `chat_share` | `POST /actions/share/chat` | `reviewer` / $5.00 | Reviewer / $0.05 |
 | `ShareAnswerViaEmail` | `share_answer_via_email` | `email_share` | `POST /actions/share/email` | `reviewer` / $5.00 | Reviewer / $0.05 |
@@ -86,13 +90,15 @@ each approval.
 
 ### What the Personal Knowledge Agent does not do
 
-- Call a `dangerous` tool without an `approve` boundary. The compiler rejects
+- Call a `dangerous` operation without an `approve` boundary. The compiler rejects
   such a call with `E0101` (`UnapprovedDangerousCall`, see
   `docs/reference/errors.md`); the five fixtures in
   [`adversarial/`](../adversarial/) each show one.
-- Talk to any provider. The program declares no `connector`, makes no HTTP
-  call and calls no model; the only outbound call `corvid serve` makes for
-  it is the Google sign-in exchange.
+- Talk to any provider in `mock` mode. The program declares one
+  `connector`, `knowledge_hub`, used only by the five approved writes, and
+  calls no model. In `mock` mode the only outbound call `corvid serve` makes
+  for it is the Google sign-in exchange; in `real` mode an approved write
+  also posts to the connector's base URL (§12).
 - Commit raw document text. Fixtures carry hashes, fingerprints and
   provenance IDs only (tested in `crates/corvid-cli/tests/reference_apps.rs`,
   which checks the mocks and `traces/demo.lineage.jsonl`).
@@ -114,7 +120,8 @@ monitoring, measured from the access log or your edge proxy.
 ```
 +-----------------------------+      +------------------------------+
 | corvid serve src/main.cor   |      | corvid schedule run          |
-|  HTTP routes, /auth/*,      |      |   --source src/main.cor      |
+|   --mode mock|real          |      |   --source src/main.cor      |
+|  HTTP routes, /auth/*,      |      |                              |
 |  /__approvals, /openapi.json|      |  cron ticks + worker pool    |
 +-----------------------------+      +------------------------------+
         |                                        |
@@ -169,9 +176,12 @@ class:
 
 ### Connector layout
 
-The program declares no `connector`. The schema manifest's "3 connectors"
-is a literal in `knowledge_schema_manifest()`, not three running
-connectors. See §12.
+The program declares one `connector`, `knowledge_hub` (base URL
+`https://knowledge.example.com/api`, bearer token from the secret
+`KNOWLEDGE_HUB_TOKEN`, modes `mock` and `real`). Its five `dangerous`
+operations are the five approved writes, each a `POST` with the request as
+its body. The schema manifest's "3 connectors" is a literal in
+`knowledge_schema_manifest()`, not a count of declared connectors. See §12.
 
 ---
 
@@ -199,8 +209,12 @@ sqlite3 target/pka.sqlite < seeds/demo.sql
 export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
 export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
 export CORVID_SERVE_DATA_DIR=target/serve-data   # optional: keep approvals and sessions across restarts
-corvid serve src/main.cor --listen 127.0.0.1:8086
+corvid serve src/main.cor --mode mock --listen 127.0.0.1:8086
 ```
+
+`--mode` is required: without it `corvid serve` refuses to start with
+E5205 "Connector mode not selected" (§12). Use `mock` locally; approved
+writes then return mock receipts and nothing leaves the app.
 
 `corvid serve` prints every route on start, followed by its built-in routes
 (`/__approvals`, `/.well-known/corvid`, `/openapi.json`, `/auth/*`).
@@ -270,13 +284,17 @@ policy (see `crates/corvid-cli/src/eval_cmd/promote.rs`). Without
 - **Edge** — TLS termination, rate limits and request IDs come from your
   proxy or load balancer (`nginx`, `envoy`, a cloud L7 balancer). Corvid
   does not bundle one.
-- **App** — `corvid serve src/main.cor`. Approvals, sessions and activity
+- **App** — `corvid serve src/main.cor --mode mock|real`. Approvals, sessions and activity
   live in `CORVID_SERVE_DATA_DIR` as SQLite files, so replicas that must
   share them need a shared volume; one replica is the safe default.
 - **Scheduler** — one `corvid schedule run --source src/main.cor` process
   (§15). Its queue is a local SQLite file; there is no cross-replica lock.
 - **Data** — the files above. There is no database server, object store or
   vector index to provision for this app.
+- **Knowledge hub** — in `real` mode only, the HTTPS service the
+  `knowledge_hub` connector posts approved writes to. The declared base URL
+  `https://knowledge.example.com/api` is a placeholder; an integrator
+  replaces it in `src/main.cor` with the real service's URL.
 
 ### Deployment files
 
@@ -284,19 +302,25 @@ The deployment files come from the program, so they always match what it
 reads. Generate them where you deploy from:
 
 ```
-corvid deploy compose examples/backend/personal_knowledge_agent --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
-corvid deploy paas examples/backend/personal_knowledge_agent --out deploy/paas         # fly.toml, render.yaml, secrets.example
-corvid deploy k8s examples/backend/personal_knowledge_agent --out deploy/k8s           # deployment.yaml
+corvid deploy compose examples/backend/personal_knowledge_agent --connector-mode real --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
+corvid deploy paas examples/backend/personal_knowledge_agent --connector-mode real --out deploy/paas         # fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/personal_knowledge_agent --connector-mode real --out deploy/k8s           # deployment.yaml
 ```
 
-Each names every variable and secret the program reads, and nothing else
-(tested in `crates/corvid-cli/tests/deploy_manifests.rs` and
-`crates/corvid-cli/src/deploy_cmd/tests.rs`). For this program those are
+`--connector-mode mock|real` is required for this program, because it
+declares the `knowledge_hub` connector; `corvid deploy compose`, `paas`,
+`k8s` and `package` refuse to write files without it, and the mode reaches
+the generated `corvid serve` command. Use `mock` for a staging deploy whose
+writes must not leave the app.
+
+Each file set names every variable and secret the program reads in that
+mode, and nothing else (tested in `crates/corvid-cli/tests/deploy_manifests.rs`
+and `crates/corvid-cli/src/deploy_cmd/tests.rs`). For this program those are
 `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, from
-its `identity` block (see `crates/corvid-driver/src/program_requirements.rs`).
-Set them in the platform's secret store before the first deploy. A program
-that declares connectors also takes `--connector-mode mock|replay|real`; this
-one declares none, so the flag does not apply. The generated health checks
+its `identity` block (see `crates/corvid-driver/src/program_requirements.rs`),
+plus `KNOWLEDGE_HUB_TOKEN` with `--connector-mode real` only (see
+`crates/corvid-cli/src/deploy_cmd/needs.rs`). Set them in the platform's
+secret store before the first deploy. The generated health checks
 use `/healthz` and `/readyz`. The generated files do not start the scheduler;
 run `corvid schedule run` as its own process if you want the schedules.
 
@@ -321,9 +345,12 @@ binds exits with status 1 and a message naming the problem (see
    exits with `missing OAuth client id for provider google` (or secret).
 5. Parse `--listen`. Open the approval queue and activity store, durable in
    the data directory or in memory.
-6. Build the Application Contract and OpenAPI document; a failure here is
+6. Check the connector mode (`check_connector_startup`). Without `--mode`
+   the server exits with E5205 "Connector mode not selected"; there is no
+   default.
+7. Build the Application Contract and OpenAPI document; a failure here is
    fatal.
-7. Bind the listener and print the route table.
+8. Bind the listener and print the route table.
 
 `corvid serve` does not connect to a database, run migrations, retry a
 connection, start an exporter or a metrics endpoint, or start the
@@ -348,9 +375,13 @@ What `corvid serve` reads for this program:
 - **`CORVID_SERVE_DATA_DIR`** — not a secret, but the directory holds
   sessions (`auth.sqlite`) and the approval queue (`approvals.sqlite`).
   Restrict its permissions and back it up (§7).
+- **`KNOWLEDGE_HUB_TOKEN`** — required in `--mode real` only; the
+  `knowledge_hub` connector sends it as `Authorization: Bearer <token>` on
+  each approved write (declared as `auth: bearer(secret("KNOWLEDGE_HUB_TOKEN"))`
+  in `src/main.cor`). Not read in `--mode mock`.
 
-The app reads no database credentials (it declares no `database`), no
-object-storage credentials and no connector tokens.
+The app reads no database credentials (it declares no `database`) and no
+object-storage credentials.
 
 ### Where to store them
 
@@ -364,6 +395,8 @@ object-storage credentials and no connector tokens.
 - **Google OAuth client secret** — rotate in the Google Cloud console,
   update the secret, restart the server. Existing sessions stay valid; only
   new sign-ins use the new secret.
+- **`KNOWLEDGE_HUB_TOKEN`** — issue a new token at the knowledge hub,
+  update the secret, restart the server.
 - **`CORVID_CSRF_SECRET`** — changing it invalidates outstanding CSRF
   tokens, so state-changing requests fail with `403` until the page fetches
   a fresh token. Rotate during low traffic.
@@ -483,7 +516,7 @@ fixtures. The schema's fields are listed in §17.
 | `POST /actions/*` returns `401` | No valid session; sign in at `/auth/google/login` |
 | `POST /actions/*` returns `202` | Expected: the call is queued; see `GET /__approvals` (§13) |
 | Approve or deny returns `403` | The error names the reason: CSRF, cross-tenant, missing role or permission, self-approval (§13) |
-| Approved call fails | The tool has no implementation in this app (§1) |
+| Approve returns `500` | In `real` mode the call to the knowledge hub failed; the approval stays pending and can be retried (§12) |
 | A schedule did not fire | Is `corvid schedule run` running? `corvid jobs schedule list`, then `corvid jobs inspect --job <id>` (§15) |
 
 ### Promoting a trace to an eval fixture
@@ -540,8 +573,9 @@ use it. Supply metrics, alert rules and paging routes yourself.
 
 - Missing role: `corvid auth grant reviewer --to <actor id>` (see §13) —
   this app's identity block grants no role on sign-in.
-- Approved but the call fails: supply implementations for the five tools
-  (a `tools.py` beside the source, or `corvid serve --with-tools-cdylib`).
+- Approve answers `500` in `real` mode: the knowledge hub call failed and
+  the approval is still pending. Check the base URL and
+  `KNOWLEDGE_HUB_TOKEN` (§12), then approve again.
 - Approvals vanished after a restart: `CORVID_SERVE_DATA_DIR` was not set.
 
 ### B. A scheduled job is stuck or failing
@@ -593,7 +627,7 @@ it true.
 Use your platform's release history:
 
 ```
-fly releases --app personal_knowledge_agent
+fly releases --app personal-knowledge-agent
 fly deploy --image <prior image>
 ```
 
@@ -619,24 +653,60 @@ back the image rolls back the policy that new calls are queued under.
 
 ### Rolling back a connector mode switch
 
-Not applicable: the program declares no connectors (§12).
+The mode is a start flag, not stored state. To go back from `real` to
+`mock`, restart `corvid serve` with `--mode mock` (or regenerate the
+deployment files with `--connector-mode mock` and redeploy). Writes already
+sent to the knowledge hub in `real` mode are not undone (§12).
 
 ---
 
 ## 12. Connector mode operations
 
-The program declares no `connector`, so connector modes do not apply to it.
-`corvid serve --mode` is ignored for a program without connectors, and
-`CORVID_CONNECTOR_MODE` is read only by natively built programs that declare
-connectors (see `crates/corvid-cli/src/cli/root.rs`, `Serve`, and
-`crates/corvid-runtime/src/ffi_bridge/tokio_handle.rs`). The mock values
-come from literals in `src/main.cor`; [`mocks/`](../mocks/) holds JSON
-fixtures that the tests read.
+The program declares one connector, `knowledge_hub` (search
+`connector knowledge_hub` in [`src/main.cor`](../src/main.cor)). It carries
+the five approved writes and nothing else; the read routes and jobs return
+literals and use no connector. It declares `modes: [mock, real]`.
 
-When connectors are added, `corvid serve` refuses to start until a mode is
-given with `--mode mock|replay|real`; there is no default and no `record`
-mode (see `check_connector_startup` in `crates/corvid-cli/src/serve_cmd.rs`).
-`corvid connectors list|check|run|oauth` manage declared connectors.
+`corvid serve` refuses to start until a mode is named:
+
+```
+corvid serve src/main.cor --mode mock
+corvid serve src/main.cor --mode real
+```
+
+Without `--mode` it exits with E5205 "Connector mode not selected"; there
+is no default (see `check_connector_startup` in
+`crates/corvid-cli/src/serve_cmd.rs`). Mock is an explicit mode, never a
+hidden fake (decision record:
+[`docs/proposals/reference-app-writes-as-connectors.md`](../../../../docs/proposals/reference-app-writes-as-connectors.md)).
+
+- **`mock`** — an approved write returns the operation's `mock:` receipt:
+  `status` is `"mock"` and generated ids read `mock-<field>` (for example
+  `mock-message-id`). Nothing leaves the app. End to end: `POST
+  /actions/share/chat` answers `202` with an approval id; a reviewer
+  (`corvid auth grant reviewer --to <actor id>`, §13) posts
+  `/__approvals/<id>/approve` and gets `200` with the mock receipt (tested
+  in `crates/corvid-cli/tests/reference_app_writes.rs`,
+  `a_shared_answer_is_approved_and_answered_by_the_mock_knowledge_hub`).
+- **`real`** — each approved write is an HTTPS `POST` to
+  `https://knowledge.example.com/api/<operation-with-dashes>` (for example
+  `/share-answer-to-chat`) with the request as the body and
+  `Authorization: Bearer $KNOWLEDGE_HUB_TOKEN`. `KNOWLEDGE_HUB_TOKEN` must
+  be set (§5). The base URL is a placeholder; an integrator replaces it in
+  the connector block before running `real` mode. A failed call leaves the
+  approval pending: approve answers `500` and the reviewer can retry.
+
+In `--mode real`, `corvid serve` also refuses to start unless the `knowledge_hub`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
+
+`corvid deploy compose|paas|k8s|package` need the same choice as
+`--connector-mode mock|real` (§4). `corvid connectors list|check|run|oauth`
+manage declared connectors.
+
+The read routes' mock values come from literals in `src/main.cor`;
+[`mocks/`](../mocks/) holds JSON fixtures that the tests read.
 
 ---
 
@@ -846,7 +916,8 @@ Corvid sets neither.
 "mock")`:
 
 - 5 migrations and 18 tables — match [`migrations/`](../migrations/) (§2).
-- 3 connectors — a literal; the program declares none (§12).
+- 3 connectors — a literal; the program declares one, `knowledge_hub`, for
+  the writes (§12).
 - 3 durable jobs — the three `schedule` lines (§15).
 - 5 approval contracts — the five approval-gated routes (§1).
 - Default mode `mock` — a literal.
@@ -920,9 +991,8 @@ case:
 - `raw_text_committed.json` — a declared rule (`must_reject: true`) that
   fixtures commit hashes, not raw notes; it is not a compiler check.
 
-No automated test runs these fixtures through `corvid check`;
-`crates/corvid-cli/tests/reference_apps.rs` only checks that at least five
-exist. Run them by hand before a release.
+CI runs each fixture through `corvid check`: `every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs`
+requires the code its `Expected:` line names.
 
 ### Trace lineage schema reference
 
@@ -967,9 +1037,11 @@ Variables `corvid serve` reads for this program:
 | `CORVID_PUBLIC_URL` | no | Public base URL for sign-in redirects behind a proxy | `crates/corvid-cli/src/serve_auth/context.rs` |
 | `CORVID_POST_LOGIN_REDIRECT` | no | Where sign-in lands; `/` when unset | `crates/corvid-cli/src/serve_auth/context.rs` |
 | `CORVID_BUILD_DATE` | no | `generated_at` in the served contract; `unknown` when unset | `crates/corvid-cli/src/serve_cmd.rs` |
+| `KNOWLEDGE_HUB_TOKEN` | with `--mode real` | Bearer token for the `knowledge_hub` connector's writes | `connector knowledge_hub` in `src/main.cor` |
 
 The listen address comes from `--listen` (default `127.0.0.1:8080`),
-`--host` and `--port`.
+`--host` and `--port`. The connector mode comes from `--mode mock|real`,
+which is required (§12).
 
 ### Source map
 
