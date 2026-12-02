@@ -26,14 +26,21 @@ const APPS: [&str; 5] = [
 /// Generates `kind` (`compose`, `paas` or `k8s`) for `app` into `out`,
 /// as a reader would, with the connector mode only an app with connectors
 /// takes.
+/// A program with connectors states its mode; the deploy never picks one.
+fn connector_mode_args(source: &str) -> Vec<&'static str> {
+    if source.lines().any(|line| line.starts_with("connector ")) {
+        vec!["--connector-mode", "mock"]
+    } else {
+        Vec::new()
+    }
+}
+
 fn generate(app: &str, kind: &str, out: &Path) {
     let dir = repo_root().join("examples").join("backend").join(app);
     let source = fs::read_to_string(dir.join("src").join("main.cor")).unwrap_or_else(|e| panic!("{app}: read main.cor: {e}"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
     command.arg("deploy").arg(kind).arg(&dir).arg("--out").arg(out).current_dir(repo_root());
-    if source.lines().any(|line| line.starts_with("connector ")) {
-        command.args(["--connector-mode", "mock"]);
-    }
+    command.args(connector_mode_args(&source));
     let output = command.output().unwrap_or_else(|e| panic!("{app}: spawn corvid deploy {kind}: {e}"));
     assert!(output.status.success(), "{app}: corvid deploy {kind} failed: {}", String::from_utf8_lossy(&output.stderr));
 }
@@ -250,6 +257,7 @@ fn every_reference_app_produces_a_complete_deploy_package() {
             .arg(&app_dir)
             .arg("--out")
             .arg(out_dir.path())
+            .args(connector_mode_args(&fs::read_to_string(app_dir.join("src").join("main.cor")).unwrap_or_default()))
             .env(
                 "CORVID_DEPLOY_SIGNING_KEY",
                 "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
