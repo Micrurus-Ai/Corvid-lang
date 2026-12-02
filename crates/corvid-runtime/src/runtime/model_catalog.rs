@@ -26,6 +26,13 @@ impl Runtime {
         &self.model_catalog
     }
 
+    /// Why the configured model catalog could not be read, if it could not:
+    /// a runner refuses to start on it, so a broken `corvid.toml` never
+    /// leaves calls priced as if it were absent (config location CL-1).
+    pub fn model_catalog_error(&self) -> Option<&RuntimeError> {
+        self.model_catalog_error.as_ref()
+    }
+
     /// Make what the program declares about a model act on this runtime
     /// (model prices MP-1): a model with a provider answers to its name
     /// through that provider, an `embeds:` model embeds, and a declared
@@ -90,6 +97,11 @@ impl Runtime {
     /// `batch`, through the provider's batch API, at the batch prices when
     /// the model declares them (batch requests BR-3).
     pub fn model_call_cost_for(&self, model: &str, usage: crate::llm::TokenUsage, batch: bool) -> Result<corvid_decimal::Decimal, RuntimeError> {
+        // A configuration that could not be read prices nothing: the call
+        // fails with why, never charged as if the file were absent.
+        if let Some(error) = &self.model_catalog_error {
+            return Err(error.clone());
+        }
         match self.model_prices(model).map(|prices| if batch { prices.for_batch() } else { prices }) {
             None => Ok(corvid_decimal::Decimal::ZERO),
             Some(prices) => prices

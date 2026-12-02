@@ -157,7 +157,14 @@ pub(super) async fn stream_chat(
     name: &'static str,
 ) -> Result<crate::llm::LlmChunkStream, RuntimeError> {
     use crate::llm::LlmStreamChunk;
-    use futures::StreamExt;
+    // A typed stream's items are streamed as the model writes them, each
+    // turned back from strict mode's form as a whole answer is (typed
+    // prompt streams TS-3). Any other structured answer is read whole.
+    if let Some(item) = req.output_schema.and_then(super::item_relay::item_schema) {
+        let item = item.clone();
+        let raw = Box::pin(stream_chat_text(req, request, model, name).await?);
+        return Ok(super::item_relay::relay_items(raw, Box::new(move |value| super::openai_strict::answer_from_openai(&item, value)), name));
+    }
     if req.output_schema.is_some() {
         let response = adapter.call(req).await?;
         return Ok(Box::pin(futures::stream::once(async move {
@@ -167,6 +174,18 @@ pub(super) async fn stream_chat(
             })
         })));
     }
+    Ok(Box::pin(stream_chat_text(req, request, model, name).await?))
+}
+
+/// The completion's text as it streams, with its usage on the last chunk.
+async fn stream_chat_text(
+    req: &LlmRequestRef<'_>,
+    request: reqwest::RequestBuilder,
+    model: &str,
+    name: &'static str,
+) -> Result<impl futures::Stream<Item = Result<crate::llm::LlmStreamChunk, RuntimeError>> + Send + 'static, RuntimeError> {
+    use crate::llm::LlmStreamChunk;
+    use futures::StreamExt;
     let mut body = build_request_body(req);
     body["model"] = json!(model);
     body["stream"] = json!(true);
@@ -176,7 +195,7 @@ pub(super) async fn stream_chat(
     if !response.status().is_success() {
         return Err(fail(format!("HTTP {}: {}", response.status(), response.text().await.unwrap_or_default())));
     }
-    Ok(Box::pin(async_stream::try_stream! {
+    Ok(async_stream::try_stream! {
         let lines = super::sse::response_lines(response, name);
         futures::pin_mut!(lines);
         let mut usage = None;
@@ -196,7 +215,7 @@ pub(super) async fn stream_chat(
                 }
             }
         }
-    }))
+    })
 }
 
 pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Value {

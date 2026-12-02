@@ -24,6 +24,7 @@ pub mod quarantine;
 pub mod recorded;
 mod sse;
 pub mod stream_items;
+mod item_relay;
 
 pub use quarantine::QuarantinedLlmAdapter;
 

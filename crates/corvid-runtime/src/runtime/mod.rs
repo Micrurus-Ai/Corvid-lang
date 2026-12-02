@@ -826,6 +826,44 @@ output_cost_per_million = 75
         assert_eq!(selected.model, "opus");
     }
 
+    /// Config location CL-1: a runtime reads only the configuration its
+    /// runner names. A file beside it is read; a file that is not there
+    /// leaves the declared prices; a root walks up from where it is named;
+    /// and a broken file is an error every priced call reports, never an
+    /// empty catalog.
+    #[test]
+    fn a_runtime_reads_only_the_configuration_its_runner_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let priced = "[llm.models.haiku]
+capability = \"basic\"
+input_cost_per_million = 0.25
+output_cost_per_million = 1.25
+";
+        std::fs::write(dir.path().join("corvid.toml"), priced).unwrap();
+
+        let beside = Runtime::builder().model_catalog_file(dir.path().join("corvid.toml")).build();
+        assert!(beside.model_prices("haiku").is_some(), "the named file is read");
+
+        let absent = Runtime::builder().model_catalog_file(dir.path().join("nowhere.toml")).build();
+        assert!(absent.model_prices("haiku").is_none() && absent.model_catalog_error().is_none(), "no file, no catalog, no error");
+
+        let nested = dir.path().join("src");
+        std::fs::create_dir(&nested).unwrap();
+        let walked = Runtime::builder().model_catalog_root(&nested).build();
+        assert!(walked.model_prices("haiku").is_some(), "a named root finds its project's file");
+
+        let unnamed = Runtime::builder().build();
+        assert!(unnamed.model_catalog().is_empty(), "nothing is discovered without a name");
+
+        let broken_dir = tempfile::tempdir().unwrap();
+        std::fs::write(broken_dir.path().join("corvid.toml"), "[llm.models.haiku
+").unwrap();
+        let broken = Runtime::builder().model_catalog_file(broken_dir.path().join("corvid.toml")).build();
+        assert!(broken.model_catalog_error().is_some());
+        let usage = crate::llm::TokenUsage { prompt_tokens: 10, completion_tokens: 10, ..Default::default() };
+        assert!(broken.model_call_cost("haiku", usage).is_err(), "a broken file is never priced as absent");
+    }
+
     #[test]
     fn describe_named_model_uses_runtime_catalog_when_available() {
         let runtime = Runtime::builder()

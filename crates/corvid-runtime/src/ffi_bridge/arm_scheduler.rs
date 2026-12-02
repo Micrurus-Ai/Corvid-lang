@@ -368,14 +368,29 @@ mod tests {
         let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
-        // Smaller values wait longer, so the arms finish in reverse.
-        let bodies = (1..=4).map(|n| waits(&handle, 200 - n as u64 * 40, 1, n)).collect();
-        let started = Instant::now();
+        // Overlap is counted, not timed (a slow runner can exceed any wall
+        // clock bound): each arm counts itself waiting, and all four must
+        // be waiting at once. Smaller values wait longer, so the arms
+        // finish in reverse.
+        let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let bodies = (1..=4)
+            .map(|n| {
+                let handle = handle.clone();
+                let (in_flight, most) = (in_flight.clone(), most.clone());
+                ArmBody::new(move || {
+                    use std::sync::atomic::Ordering::SeqCst;
+                    let now = in_flight.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(now, SeqCst);
+                    wait(&handle, tokio::time::sleep(Duration::from_millis(200 - n as u64 * 40)));
+                    in_flight.fetch_sub(1, SeqCst);
+                    n
+                })
+            })
+            .collect();
         let ended = run_arms(&handle, bodies, 4, |_, _| true);
-        let took = started.elapsed();
         assert_eq!(values(ended), [Some(1), Some(2), Some(3), Some(4)]);
-        // One after another would take 160 + 120 + 80 + 40 = 400 ms.
-        assert!(took < Duration::from_millis(300), "the waits did not overlap: {took:?}");
+        assert_eq!(most.load(std::sync::atomic::Ordering::SeqCst), 4, "the waits did not overlap");
     }
 
     /// A wait through the bridge's own helper, the one model calls and typed
@@ -387,21 +402,30 @@ mod tests {
         let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
+        // Overlap is measured, not timed: each call counts itself in flight
+        // while it waits, and the most at once must be both. A wall-clock
+        // bound failed on an overloaded CI runner that took longer than the
+        // calls would one after another, which says nothing about blocking.
+        let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let call = |handle: &tokio::runtime::Handle, value: i64| {
             let handle = handle.clone();
+            let (in_flight, most) = (in_flight.clone(), most.clone());
             ArmBody::new(move || {
                 super::super::outage::within_deadline(&handle, async move {
+                    use std::sync::atomic::Ordering::SeqCst;
+                    let now = in_flight.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(now, SeqCst);
                     tokio::time::sleep(Duration::from_millis(150)).await;
+                    in_flight.fetch_sub(1, SeqCst);
                     Ok::<i64, crate::RuntimeError>(value)
                 })
                 .expect("the call answers")
             })
         };
-        let started = Instant::now();
         let ended = run_arms(&handle, vec![call(&handle, 1), call(&handle, 2)], 2, |_, _| true);
-        let took = started.elapsed();
         assert_eq!(values(ended), [Some(1), Some(2)]);
-        assert!(took < Duration::from_millis(270), "the bridge's wait blocked the other arm: {took:?}");
+        assert_eq!(most.load(std::sync::atomic::Ordering::SeqCst), 2, "the bridge's wait blocked the other arm");
     }
 
     #[test]
