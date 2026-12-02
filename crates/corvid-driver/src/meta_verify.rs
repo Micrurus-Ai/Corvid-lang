@@ -260,7 +260,7 @@ fn dim_eq(a: &DimensionValue, b: &DimensionValue) -> bool {
     match (a, b) {
         (DimensionValue::Bool(x), DimensionValue::Bool(y)) => x == y,
         (DimensionValue::Name(x), DimensionValue::Name(y)) => x == y,
-        (DimensionValue::Cost(x), DimensionValue::Cost(y)) => (x - y).abs() < 1e-9,
+        (DimensionValue::Cost(x), DimensionValue::Cost(y)) => x == y,
         (DimensionValue::Number(x), DimensionValue::Number(y)) => (x - y).abs() < 1e-9,
         _ => format!("{a:?}") == format!("{b:?}"),
     }
@@ -368,8 +368,8 @@ mod tests {
         // Under attacker Max: max($0.30, $0.90) = $0.90.
         match (correct, attacker) {
             (DimensionValue::Cost(c), DimensionValue::Cost(a)) => {
-                assert!((c - 1.20).abs() < 1e-6, "correct cost = {c}");
-                assert!((a - 0.90).abs() < 1e-6, "attacker cost = {a}");
+                assert_eq!(*c, corvid_types::effects::amount::Decimal::parse("1.20").unwrap(), "correct cost = {c}, exactly");
+                assert_eq!(*a, corvid_types::effects::amount::Decimal::parse("0.90").unwrap(), "attacker cost = {a}");
             }
             other => panic!("unexpected cost shape: {other:?}"),
         }

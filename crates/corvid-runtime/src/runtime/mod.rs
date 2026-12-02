@@ -39,7 +39,11 @@ use std::sync::Arc;
 
 pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
-pub use transcription_calls::{audio_media_type, OpenAiTranscriber, Transcriber, TranscriptionModel};
+pub use image_generation::{ImageModel, OpenAiPainter, Painter};
+pub use job_journal::already_journaled;
+pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
+pub use media_kind::{audio_media_type, image_media_type};
+pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
 pub use llm_dispatch::{is_native_runtime_tool, is_stdlib_secret_value_tool};
 
@@ -54,11 +58,18 @@ mod path;
 mod protocol_dispatch;
 mod uuid;
 mod jobs;
+mod job_journal;
+mod batch_calls;
 mod llm_dispatch;
 mod embedding_calls;
 mod model_calls;
 mod model_catalog;
 mod speech_calls;
+mod image_generation;
+mod media_generation;
+mod media_kind;
+mod rerank_calls;
+mod speech_synthesis;
 mod transcription_calls;
 mod tokenizer_calls;
 mod replay_reports;
@@ -86,6 +97,10 @@ pub struct Runtime {
     embedding_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<embedding_calls::EmbeddingModel>>>>,
     /// The program's declared transcription models, by name (AI breadth B1).
     transcription_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<transcription_calls::TranscriptionModel>>>>,
+    /// The program's declared speech models, by name (AI breadth B2).
+    speech_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<speech_synthesis::SpeechModel>>>>,
+    /// The program's declared image models, by name (AI breadth B3).
+    image_models: Arc<std::sync::RwLock<std::collections::HashMap<String, Arc<image_generation::ImageModel>>>>,
     /// The `(database, table)` pairs whose embedding columns' recorded
     /// models this run has checked (embeddings E3b), so each is read once.
     pub(crate) checked_embedding_tables: Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
@@ -104,11 +119,17 @@ pub struct Runtime {
     /// caller watches it (live fan-out progress FP-1). Every branch's runtime
     /// is a clone, so nested groups report to the same run.
     run_progress: Option<Arc<crate::run_progress::RunProgress>>,
+    /// The table rows a reversible action's run changed, so the change can
+    /// be undone (agent activity AA-2).
+    change_log: Option<Arc<crate::change_log::ChangeLog>>,
     /// The prices the program declares on its models, by model name (model
     /// prices MP-1). Kept apart from `model_catalog`, which routing and
     /// failover read, so declaring a price changes what a call costs and
     /// never which model a call reaches.
     declared_prices: Arc<std::sync::RwLock<std::collections::HashMap<String, crate::model_declarations::DeclaredPrice>>>,
+    /// The program's declared language models as routing candidates
+    /// (declared model routing DM-1), beneath the `corvid.toml` catalog.
+    declared_routing: Arc<std::sync::RwLock<ModelCatalog>>,
     rollout_state: Arc<AtomicU64>,
     calibration: CalibrationStore,
     prompt_cache: PromptCache,
@@ -204,6 +225,9 @@ pub struct DurableJobContext {
     pub queue: std::sync::Arc<crate::queue::DurableQueueRuntime>,
     pub job_id: String,
     conversation_counts: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// The job's journaled call results, read once per attempt (batch
+    /// requests BR-1): label to recorded result.
+    journal: std::sync::Arc<std::sync::Mutex<Option<std::collections::HashMap<String, serde_json::Value>>>>,
 }
 
 impl DurableJobContext {
@@ -245,6 +269,19 @@ impl Runtime {
     /// The live progress this runtime's fan-out reports to, if watched.
     pub fn run_progress(&self) -> Option<&Arc<crate::run_progress::RunProgress>> {
         self.run_progress.as_ref()
+    }
+
+    /// A clone of this runtime that records the table rows its run changes
+    /// into `log` (agent activity AA-2).
+    pub fn with_change_log(&self, log: Arc<crate::change_log::ChangeLog>) -> Runtime {
+        let mut clone = self.clone();
+        clone.change_log = Some(log);
+        clone
+    }
+
+    /// The change log this runtime's table writes are recorded into, if any.
+    pub fn change_log(&self) -> Option<&Arc<crate::change_log::ChangeLog>> {
+        self.change_log.as_ref()
     }
 
     pub fn builder() -> RuntimeBuilder {
@@ -307,6 +344,7 @@ impl Runtime {
             queue,
             job_id: job_id.into(),
             conversation_counts: Default::default(),
+            journal: Default::default(),
         });
         clone
     }
@@ -664,11 +702,19 @@ mod tests {
             model_id: None,
             embeds: None,
             transcribes: false,
+            speaks: None,
+            voice: None,
+            draws: None,
+            size: None,
+            quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: Some(crate::model_declarations::DeclaredPrice {
                 input_per_million: input,
                 output_per_million: output,
                 cache_read_per_million: None,
                 cache_write_per_million: None,
+                batch_per_million: None,
             }),
         }
     }
@@ -705,6 +751,13 @@ mod tests {
             model_id: Some("gpt-4o-mini".into()),
             embeds: None,
             transcribes: false,
+            speaks: None,
+            voice: None,
+            draws: None,
+            size: None,
+            quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: None,
         };
         runtime.register_model_declaration(&declared);
@@ -715,6 +768,13 @@ mod tests {
             model_id: Some("llama3.2".into()),
             embeds: None,
             transcribes: false,
+            speaks: None,
+            voice: None,
+            draws: None,
+            size: None,
+            quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: None,
         };
         runtime.register_model_declaration(&local);
@@ -732,7 +792,7 @@ mod tests {
         runtime.register_model_declaration(&priced_declaration("described", 3.0, 15.0));
 
         let cost = |model: &str| {
-            runtime.model_call_cost(model, crate::llm::TokenUsage { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, ..Default::default() })
+            runtime.model_call_cost(model, crate::llm::TokenUsage { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, ..Default::default() }).unwrap().to_float()
         };
         assert!((cost("fast") - 0.75).abs() < 1e-9, "{}", cost("fast"));
         assert!((cost("configured") - 3.0).abs() < 1e-9, "{}", cost("configured"));

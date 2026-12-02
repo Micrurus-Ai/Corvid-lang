@@ -71,3 +71,8 @@ venv/
 sdk/**/node_modules/
 /extensions/vscode-corvid/node_modules/
 /web/.wrangler/
+
+# The shared-library catalog C hosts, built locally from their .c sources.
+examples/shared_library_catalog/host_c/host
+examples/shared_library_catalog/host_c/approver_host
+examples/shared_library_catalog/host_c/capsule_host

@@ -315,13 +315,17 @@ async fn typed_function_handles_model_actions_in_a_bounded_loop() {
         calls.fetch_add(1, Ordering::SeqCst);
         let input = request["messages"][0]["content"].as_str().unwrap();
         let schema = &request["response_format"]["json_schema"]["schema"]["properties"];
-        let variants = schema["action"]["oneOf"].as_array().unwrap();
-        assert_eq!(variants[0]["properties"]["variant"]["const"], "Add");
+        // Strict mode holds each variant to its fields: a tuple is asked
+        // for as an object with a key per position, and a variant with no
+        // fields asks for none.
+        assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+        let variants = schema["action"]["anyOf"].as_array().unwrap();
+        assert_eq!(variants[0]["properties"]["variant"]["enum"], json!(["Add"]));
         assert_eq!(
-            variants[0]["properties"]["fields"]["prefixItems"][0]["type"],
+            variants[0]["properties"]["fields"]["properties"]["item_0"]["type"],
             "integer"
         );
-        assert_eq!(variants[1]["properties"]["fields"]["maxItems"], 0);
+        assert!(variants[1]["properties"].get("fields").is_none());
         let action = if input.contains("malformed") {
             json!({"action":{"variant":"Add","fields":["two"]}})
         } else if input.contains("invalid") {

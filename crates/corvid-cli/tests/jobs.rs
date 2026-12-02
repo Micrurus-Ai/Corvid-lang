@@ -1362,3 +1362,31 @@ fn resumed_checkpoint_preserves_step_and_tool_allowances() {
         "{restored}"
     );
 }
+
+/// A job's retries come from `--max-retries`, else from its agent's
+/// declared `@retry(max_attempts: N)` (N - 1), else none: a job never
+/// repeats work no one chose to repeat.
+#[test]
+fn a_jobs_retries_come_from_the_flag_else_the_agents_retry_else_none() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("main.cor");
+    std::fs::write(
+        &source,
+        "@retry(max_attempts: 4, backoff: linear 100)\nagent nightly() -> Int:\n    return 1\n\nagent once() -> Int:\n    return 2\n",
+    )
+    .unwrap();
+    let enqueue = |task: &str, extra: &[&str]| {
+        let state = dir.path().join(format!("{task}-{}.sqlite", extra.len()));
+        let mut args = vec!["jobs", "enqueue", "--state", state.to_str().unwrap(), "--task", task, "--payload", "[]"];
+        args.extend_from_slice(extra);
+        let out = Command::new(corvid_bin()).args(&args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        stdout.lines().find(|line| line.starts_with("max_retries:")).unwrap_or_default().to_string()
+    };
+    let src = source.to_str().unwrap();
+    assert_eq!(enqueue("nightly", &["--source", src]), "max_retries: 3", "@retry(max_attempts: 4)");
+    assert_eq!(enqueue("once", &["--source", src]), "max_retries: 0", "no @retry, no retries");
+    assert_eq!(enqueue("nightly", &["--source", src, "--max-retries", "1"]), "max_retries: 1", "the flag wins");
+    assert_eq!(enqueue("nightly", &[]), "max_retries: 0", "without the program, none");
+}

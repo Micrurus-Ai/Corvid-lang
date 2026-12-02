@@ -201,8 +201,8 @@ pub fn compute_skill_audit(skill_dir: &Path) -> anyhow::Result<SkillAudit> {
                                 }
                             }
                             ("cost", corvid_ast::DimensionValue::Cost(usd)) => {
-                                if *usd > audit.max_cost_usd {
-                                    audit.max_cost_usd = *usd;
+                                if usd.to_float() > audit.max_cost_usd {
+                                    audit.max_cost_usd = usd.to_float();
                                 }
                             }
                             ("data", corvid_ast::DimensionValue::Name(class)) => {

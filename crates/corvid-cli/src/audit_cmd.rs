@@ -310,7 +310,7 @@ fn is_money_effect(effect: &str) -> bool {
 }
 
 fn is_zero_cost(value: &corvid_ast::DimensionValue) -> bool {
-    matches!(value, corvid_ast::DimensionValue::Cost(v) if *v == 0.0)
+    matches!(value, corvid_ast::DimensionValue::Cost(v) if v.is_zero())
 }
 
 fn format_dimension_value(value: &corvid_ast::DimensionValue) -> String {

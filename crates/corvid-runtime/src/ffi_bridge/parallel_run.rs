@@ -68,7 +68,7 @@ pub fn run_group<R: 'static>(
     let at_once = if replay { 1 } else { limit.unwrap_or(arms.len()) };
     let ended = run_arms(handle, arms, at_once, |index, ended| {
         let outcome = outcome_of(ended);
-        group.branch_finished(&arm_runtimes[index], index, outcome, ended.spend.cost_usd);
+        group.branch_finished(&arm_runtimes[index], index, outcome, ended.spend.cost_usd());
         if replay {
             // Every arm replays to its recorded terminal.
             return true;
@@ -87,7 +87,7 @@ pub fn run_group<R: 'static>(
             Some(ended) => {
                 charge_spend(ended.spend);
                 outcomes.push(outcome_of(ended));
-                costs.push((outcome_of(ended), ended.spend.cost_usd));
+                costs.push((outcome_of(ended), ended.spend.cost_usd()));
             }
             // An arm a failure kept from starting is cancelled and cost
             // nothing.
@@ -306,6 +306,8 @@ mod tests {
     /// group with both.
     #[test]
     fn a_native_group_reports_a_finished_arm_before_the_join() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         use crate::run_progress::RunProgress;
         let rt = tokio();
         let handle = rt.handle().clone();
@@ -352,6 +354,8 @@ mod tests {
     /// charged to the code that started the group, and recorded per arm.
     #[test]
     fn a_group_reads_in_arm_order_and_charges_each_arms_spend() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = tokio();
         let handle = rt.handle().clone();
         let dir = tempfile::tempdir().unwrap();
@@ -361,7 +365,7 @@ mod tests {
             let handle = handle.clone();
             Box::new(move || {
                 wait(&handle, async move { tokio::time::sleep(Duration::from_millis(ms)).await });
-                record_llm_usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 }, cost);
+                record_llm_usage(TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 }, corvid_decimal::Decimal::from_float(cost).unwrap());
                 super::super::state::current_arm_runtime()
                     .expect("an arm runs with its own runtime")
                     .emit_host_event("step", serde_json::json!({ "arm": arm }));
@@ -404,6 +408,8 @@ mod tests {
     /// own and the code around the group is charged the sum once.
     #[test]
     fn usage_recorded_while_an_arms_call_is_polled_is_that_arms() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = tokio();
         let handle = rt.handle().clone();
         let runtime = Arc::new(Runtime::builder().build());
@@ -415,7 +421,7 @@ mod tests {
                     // As `llm_dispatch` does, inside the call's future.
                     record_llm_usage(
                         TokenUsage { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cache_read_tokens: 0, cache_write_tokens: 0 },
-                        cost,
+                        corvid_decimal::Decimal::from_float(cost).unwrap(),
                     );
                 });
                 0i64
@@ -432,7 +438,7 @@ mod tests {
             |_| ArmOutcome::Completed,
         );
         let charged = cost_usd_for_handle(outer.finish()).expect("the outer observation");
-        let spends: Vec<f64> = run.arms.iter().map(|arm| arm.as_ref().unwrap().spend.cost_usd).collect();
+        let spends: Vec<f64> = run.arms.iter().map(|arm| arm.as_ref().unwrap().spend.cost_usd()).collect();
         assert_eq!(spends, [0.25, 0.5], "each arm's spend is its own");
         assert_eq!(charged, 0.75, "the code around the group is charged the sum, once");
     }
@@ -441,6 +447,8 @@ mod tests {
     /// recorded cancelled, and the group is failed, not cancelled.
     #[test]
     fn a_failure_keeps_the_arms_after_it_from_starting() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = tokio();
         let handle = rt.handle().clone();
         let runtime = Arc::new(Runtime::builder().build());

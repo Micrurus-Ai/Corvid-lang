@@ -1,24 +1,39 @@
 # Code Maintenance Agent — Operator Runbook
 
-This runbook is the operational source of truth for running the Code
-Maintenance Agent backend in development, staging, and production. The
-Code Maintenance agent is a reference Corvid application: it ingests
-repository metadata, triages issues with CI-aware risk labels, drafts
-review comments and patch proposals, and executes code-maintenance
-operations a human has approved (review comment, patch proposal, PR
-open, PR merge, release tag) — each behind a typed, developer-authored
-approval contract.
+This runbook covers running the Code Maintenance Agent backend in
+development, staging, and production. The Code Maintenance agent is a
+reference Corvid application: it models repository ingestion, CI-aware
+risk triage, drafted review comments and patch proposals, and five
+code-maintenance writes (review comment, patch proposal, PR open, PR
+merge, release tag) that a human must approve before they run.
 
 **The defining constraints: every write requires approval, and risk
-triage is CI-grounded.** No tool merges a PR, tags a release, or even
-posts a comment without a human approving the typed contract. And a
-risk label is not a guess — a high-severity regression label is
-grounded in a failed `CiSignal`; the triage contract fails without it.
+triage is CI-grounded.** No write tool can be called without an
+`approve` boundary — the compiler refuses the program otherwise — and
+`corvid serve` queues every approved-gated request until a reviewer
+decides it. A high-severity label is only valid when its `CiSignal`
+failed; `code_triage_valid` in [`src/main.cor`](../src/main.cor)
+checks this.
 
-Every procedure below is grounded in surfaces the app actually ships.
-The schema manifest at [`src/main.cor`](../src/main.cor) declares the
-canonical counts (5 migrations / 21 tables / 3 connectors / 3 durable
-jobs / 5 approval contracts / writes-require-approval) and `corvid serve` exposes the routes that drive each procedure.
+**What the app is today.** Every read is a mock agent that returns fixed
+demo values (`demo_repo`, `demo_ci_signal`, `triage_issue_mock`); nothing
+contacts a CI system. The five writes are `dangerous` operations of one
+declared connector, `git_host` (search `connector git_host` in
+[`src/main.cor`](../src/main.cor)), with two modes: `mock` answers each
+approved write with a receipt whose `status` is `"mock"`, and `real`
+sends it to the git host (§12). Serve refuses to start until you name
+the mode. The app declares no `database`, so the migrations under
+`migrations/` describe a schema the program itself never reads or
+writes. Each
+procedure below says what the runtime does, with the code or test that
+makes it true.
+
+The schema manifest at [`src/main.cor`](../src/main.cor)
+(`code_schema_manifest`) returns fixed counts (5 migrations / 21 tables
+/ 3 connectors / 3 durable jobs / 5 approval contracts /
+writes-require-approval). The migration and table counts match
+`migrations/`; "3 connectors" is a number in the manifest, not three
+declared connectors: the source declares one, `git_host`.
 
 ## Table of contents
 
@@ -46,69 +61,67 @@ jobs / 5 approval contracts / writes-require-approval) and `corvid serve` expose
 
 ### What the Code Maintenance Agent does
 
-The Code Maintenance Agent runs three durable jobs on a cron and exposes
-a typed HTTP surface for the work a code-maintenance team's assistant
-performs:
+The app declares three `schedule`s and a typed HTTP surface:
 
-- `hourly_ci_signal_scan` (cron `0 * * * *` America/New_York, hourly) —
-  polls CI for failing jobs and produces `CodeRiskLabel`s grounded in
-  the `CiSignal`. CI is time-sensitive, so this runs hourly. It labels
-  risk; it does not open a PR, merge, or comment.
-- `nightly_repo_reindex` (cron `0 2 * * *` America/New_York) — rescans
-  registered repositories and refreshes the tree hashes that anchor
-  issue/PR provenance. Observational.
-- `weekly_stale_issue_sweep` (cron `0 6 * * 1` America/New_York) — flags
-  issues with no activity past a staleness window so a human can decide
-  whether to close or escalate. It flags; it does not close.
+- `hourly_ci_signal_scan_job("tenant-1", "business_hour")` (cron
+  `0 * * * *` America/New_York). Returns a `CodeJobRun` describing a CI
+  scan job's contract (queue, retry plan, budget, replay key). It labels
+  nothing and writes nothing.
+- `nightly_repo_reindex_job("tenant-1", "org/app")` (cron `0 2 * * *`
+  America/New_York). Returns the reindex job's `CodeJobRun`.
+- `weekly_stale_issue_sweep_job("tenant-1", "business_week")` (cron
+  `0 6 * * 1` America/New_York). Returns the sweep job's `CodeJobRun`.
 
-Every code write enters one of five approval contracts. The flow is the
-developer's choice — role and reversibility differ per surface on
-purpose:
+The schedules fire only under `corvid schedule run` (§15); `corvid serve`
+does not run them (see `crates/corvid-cli/src/commands/schedule.rs`).
+Each schedule passes the literal tenant `tenant-1`.
 
-| Approval label | Tool | Effect | Target type | Required role | Cost ceiling | Reversible |
-|---|---|---|---|---|---|---|
-| `PostReviewComment` | `post_review_comment` | `code_write` | `issue` | Reviewer | $0.05 | yes (delete) |
-| `CreatePatchProposal` | `create_patch_proposal` | `code_write` | `repo` | Reviewer | $0.05 | yes (proposal) |
-| `OpenPullRequest` | `open_pull_request` | `pr_write` | `repo` | Reviewer | $0.05 | yes (close PR) |
-| `MergePullRequest` | `merge_pull_request` | `merge_write` | `repo` | Admin | $0.25 | no (mainline) |
-| `TagRelease` | `tag_release` | `release_write` | `repo` | Admin | $0.25 | no (published) |
+Every code write goes through one of five `approve` boundaries. Two
+layers describe each write, and they differ:
 
-The role gradient encodes blast radius: the two Admin contracts change
-the mainline or publish a release (irreversible); the three Reviewer
-contracts are reversible proposals (comment, patch, PR).
+| Approval label | Tool | Effect | Route `@approval` (what `corvid serve` enforces) | Typed contract value (`*_approval_contract` agent, checked by the eval) |
+|---|---|---|---|---|
+| `PostReviewComment` | `post_review_comment` | `code_write` | role `reviewer`, expires 15 min, max $5.00, irreversible | Reviewer, $0.05, reversible |
+| `CreatePatchProposal` | `create_patch_proposal` | `code_write` | role `reviewer`, expires 15 min, max $10.00, irreversible | Reviewer, $0.05, reversible |
+| `OpenPullRequest` | `open_pull_request` | `pr_write` | role `reviewer`, expires 15 min, max $10.00, irreversible | Reviewer, $0.05, reversible |
+| `MergePullRequest` | `merge_pull_request` | `merge_write` | role `reviewer`, expires 10 min, max $25.00, irreversible | Admin, $0.25, irreversible |
+| `TagRelease` | `tag_release` | `release_write` | role `reviewer`, expires 10 min, max $25.00, irreversible | Admin, $0.25, irreversible |
+
+At runtime every write needs the `reviewer` role: the Reviewer/Admin
+gradient exists only in the contract values the eval asserts, not in
+what serve checks (see the `@approval` lines in `src/main.cor` and
+`enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd.rs`).
 
 ### What the Code Maintenance Agent does NOT do
 
-- **It does not write to a repository without approval.** Every
-  `code_write`, `pr_write`, `merge_write`, and `release_write` is
-  `dangerous` and the compiler rejects callers that lack a matching
-  `approve <Label>(...)` boundary. Drafting a patch is allowed;
-  *merging* it without approval does not compile.
-- **It does not invent risk labels.** A high-severity regression label
-  is grounded in a failed `CiSignal`; the triage contract
-  (`code_triage_valid`) requires `ci.status == "failed"` and a
-  confidence at/above the floor. The agent labels from CI evidence.
-- **It does not merge or tag autonomously.** The three cron jobs scan
-  CI, reindex repos, and flag stale issues — none of them opens a PR,
-  merges, or tags. Those are human-approved actions only.
-- **It does not talk to real provider APIs in the default mode.** The
-  default `CORVID_CONNECTOR_MODE=mock` keeps every connector offline
-  with deterministic fixtures.
-- **It does not commit raw proprietary source.** The DB and fixtures
-  hold fingerprints (patch, comment, tree, log), never raw code.
+- **It does not call a write tool without approval.** Every
+  `code_write`, `pr_write`, `merge_write`, and `release_write` tool is
+  `dangerous`; a caller without a prior `approve <Label>(...)` fails
+  `corvid check` with E0101 (see
+  `crates/corvid-types/src/errors/error_kind.rs`, `UnapprovedDangerousCall`).
+- **It does not invent risk labels.** `code_triage_valid` requires
+  `ci.status == "failed"`, severity `high` and confidence ≥ 0.8. Today
+  the label it checks is the fixed mock from `triage_issue_mock`.
+- **It does not merge or tag from a schedule.** The three scheduled
+  agents use only `ci_read` / `repo_read` and return a job description.
+- **It does not reach a provider unless you choose `real`.** No read
+  agent makes a network call. The only declared connector, `git_host`,
+  carries the five writes; in `--mode mock` it answers with a mock
+  receipt and contacts nothing (§12).
+- **It does not store raw source.** The types and fixtures carry
+  fingerprints (`sha256:...`), never code.
 
 ### Service-level objectives
 
-- Availability: 99.9 % monthly for `GET /issues/triage` and
-  `/repos/ingest`; 99.5 % for `POST /comments/*`, `/patches/*`,
-  `/pull-requests/*`, `/releases/*` (lower because approval-gated).
-- Latency (p99): `/issues/triage` < 1500 ms (CI read + repo read +
-  model). Approved writes are async through the durable-job pool — see
-  §15.
-- Grounding integrity: 100 % of high-severity risk labels are grounded
-  in a failed CI signal. Any ungrounded high-severity label is a Sev-2.
-- Approval integrity: 100 % of executed code writes have a matching
-  `approved` row in `approvals`. Any merge/tag without it is a Sev-1.
+Corvid ships no SLO measurement for this app. Define availability and
+latency targets in your own monitoring from the access log (§8). The
+two integrity properties are checkable today:
+
+- Grounding: `corvid run src/main.cor` returns `true` only when
+  `code_triage_valid` holds for the triage label (`main` in
+  `src/main.cor`).
+- Approval: a write tool cannot run without an approved decision —
+  the compiler gate (E0101) plus serve's approval queue (§13).
 
 ---
 
@@ -116,60 +129,64 @@ contracts are reversible proposals (comment, patch, PR).
 
 ### Process layout
 
-The Code Maintenance agent runs as a single Corvid server binary plus a
-SQLite or Postgres backing store. The binary is built from `src/main.cor`
-via `corvid build --target=server`. In production it is wrapped in a
-distroless OCI image; `corvid serve` serves all HTTP routes and a `corvid jobs run` worker process runs the durable-job pool, the scheduler, the OTLP exporter, and the metrics
-endpoint.
+Two processes, both started from `src/main.cor`:
+
+- **`corvid serve src/main.cor --mode mock`** (or `--mode real`) — the
+  HTTP routes, the sign-in routes
+  for the `identity` block, the approval queue at `/__approvals`, and
+  `/healthz`, `/readyz`, `/openapi.json`, `/.well-known/corvid` (see
+  `crates/corvid-cli/src/serve_cmd.rs`). The generated deploy files run
+  this, with the connector mode you pass to `--connector-mode` (see
+  `crates/corvid-cli/src/deploy_cmd/package.rs`; tested in
+  `crates/corvid-cli/tests/deploy_manifests.rs`).
+- **`corvid schedule run --source src/main.cor`** — registers the three
+  `schedule`s in a SQLite queue (default `target/corvid-jobs.sqlite`)
+  and runs them on a worker pool (see
+  `crates/corvid-cli/src/commands/schedule.rs`). The generated deploy
+  files do not start it; run it yourself if you want the schedules.
 
 ```
-+---------------------------+
-|   corvid jobs run         |
-|   (durable job pool,      |  <-- hourly_ci_signal_scan,
-|    in-process)            |       nightly_repo_reindex,
-+---------------------------+       weekly_stale_issue_sweep
-            |
-            v
-+---------------------------+
-|   corvid runtime          |  <-- typed effects, approvals,
-|   (HTTP routes,           |       CI-aware triage, replay
-|    scheduler,             |       quarantine
-|    OTLP exporter,         |
-|    /metrics)              |
-+---------------------------+
-            |
-   +--------+--------+
-   |        |        |
-   v        v        v
-+------+ +------+ +-----------+
-| DB   | | CI   | | Git host  |
-| (5   | | host | | (real     |
-|  migs| | (CI  | |  mode:    |
-| / 21 | | runs)| |  PR/merge/|
-| tbls)| |      | |  tag)     |
-+------+ +------+ +-----------+
++-----------------------------+      +-------------------------------+
+| corvid serve --mode <mode>  |      | corvid schedule run           |
+|  app routes (mock reads,    |      |  3 schedules -> SQLite queue  |
+|  approval-gated writes)     |      |  (target/corvid-jobs.sqlite)  |
+|  /auth/google/* sign-in     |      +-------------------------------+
+|  /__approvals queue         |
+|  /healthz /readyz           |
++-----------------------------+
+        |                \
+        v                 v
+  CORVID_SERVE_DATA_DIR    connector git_host
+  (when set): auth.sqlite,  mock: receipt, no network
+  approvals.sqlite,         real: HTTPS POST to base_url
+  held_requests.sqlite,
+  activity.sqlite — otherwise in memory
 ```
+
+There is no OTLP exporter, `/metrics` endpoint, or database connection
+in `corvid serve`.
 
 ### Data classes
 
-Every effect in the Code Maintenance agent carries the `code` data
-class. The compiler refuses to cross from read/observe to a repository
-write without an explicit approval. Operationally:
-
-- **Read/observe** — repo metadata, CI signals, issue triage. Effects
-  `repo_read`, `ci_read`, `code_ai`. Never writes to a repository.
-- **Repository write** — anything that changes a repo or its published
-  state. Effects `code_write` (comment/patch), `pr_write`, `merge_write`,
-  `release_write`. Each requires its typed approval contract.
-
-There is no separate `proprietary_code` data class because raw code is
-never stored — only fingerprints. The grounding evidence (CI signals,
-tree hashes) and the write artifacts (patches, comments) are all
-fingerprinted.
+Every effect carries the `code` data class. Read effects: `repo_read`,
+`ci_read`, `code_ai`. Write effects: `code_write` (comment/patch),
+`pr_write`, `merge_write`, `release_write`, each `trust: human_required`.
 
 ### Storage surfaces
 
-- **Database** (5 migrations, 21 tables):
+- **Serve state** — with `CORVID_SERVE_DATA_DIR` set, serve keeps
+  sessions in `auth.sqlite`, the approval queue in `approvals.sqlite`,
+  each request waiting for its approval (agent and arguments) in
+  `held_requests.sqlite`, and action history in `activity.sqlite`
+  under that directory; without it, all four are in memory and a
+  restart loses them (see `serve_data_dir` in
+  `crates/corvid-cli/src/serve_cmd.rs` and
+  `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
+- **Schedule queue** — `target/corvid-jobs.sqlite` (or `--state`) for
+  `corvid schedule run`.
+- **App schema** (5 migrations, 21 tables) — applied by
+  `corvid migrate up` to a SQLite file (§6). The program reads and
+  writes none of these tables.
   - Code domain (`0001`/`0002`/`0005`, 9 tables): `code_repositories`,
     `code_issues`, `code_ci_signals`, `code_risk_labels`,
     `code_write_plans`, `code_approval_audits`, `code_pull_requests`,
@@ -179,58 +196,53 @@ fingerprinted.
   - Approvals + jobs + lineage (`0004`, 5 tables): `approvals`,
     `audit_events`, `queue_jobs`, `queue_job_checkpoints`,
     `trace_lineage`.
-- **CI host** (real mode only): the CI system the agent polls for
-  failing jobs. Read-only via the CI connector.
-- **Git host** (real mode only): the git provider (GitHub, GitLab) where
-  approved comments/patches/PRs/merges/tags land. Reached only through
-  the approval-gated write tools.
 
 ### Connector layout
 
-The Code Maintenance agent's three connectors are:
+The app declares one connector, `git_host`, for the five writes
+(`connector git_host` in [`src/main.cor`](../src/main.cor)):
 
-- `repo_connector` (effect: `repo_read`) — reads repository metadata,
-  issues, and tree hashes from the git host.
-- `ci_connector` (effect: `ci_read`) — reads CI run status and failing
-  jobs from the CI host.
-- `code_ai_connector` (effect: `code_ai`) — runs the bounded
-  triage/draft model. Bounded trust: it labels risk from CI evidence
-  and drafts review comments/patches; it does not merge or tag.
+- `base_url: "https://git.example.com/api"` — a placeholder an
+  integrator replaces with the real git host's API.
+- `auth: bearer(secret("GIT_HOST_TOKEN"))`.
+- `modes: [mock, real]`.
+- Operations `post_review_comment`, `create_patch_proposal`,
+  `open_pull_request`, `merge_pull_request`, `tag_release`, each
+  `dangerous` and each `POST "/<name-with-dashes>" body req` (for
+  example `POST "/merge-pull-request"`). Each `mock:` receipt has
+  `status` `"mock"`; any id it generates reads `mock-<field>` (for
+  example `mock-merge-id`).
 
-The write effects (`code_write`, `pr_write`, `merge_write`,
-`release_write`) route through the runtime's `HttpRuntime` to the git
-host; they are approval-gated and fail closed without approval.
+The read agents (`demo_repo`, `demo_issue`, `demo_ci_signal`,
+`triage_issue_mock`) return fixed values and use no connector. A real
+repository or CI read would be added as another declared connector; no
+such connector is declared today.
 
 ### The triage → draft → approve → write pipeline
 
-The core flow is four stages, and the CI-grounding + approval guarantees
-live at specific points:
+1. **Triage** (`GET /issues/triage/mock`, effects `repo_read`,
+   `ci_read`, `code_ai`). Returns the fixed `CodeRiskLabel` from
+   `triage_issue_mock`: CI `failed`, severity `high`, confidence 0.87.
+2. **Draft** (`GET /writes/plan/mock`). Returns a `CodeWritePlan` with
+   review-comment and patch fingerprints and `writes_gated: true`.
+3. **Request** (`POST /comments/post`, `/patches/propose`,
+   `/pull-requests/open`, `/pull-requests/merge`, `/releases/tag`).
+   Each requires a signed-in session; its body reaches an `approve`
+   boundary, and serve answers `202` with an `approval_id` and a `poll`
+   URL instead of running the tool (see the `ApprovalQueued` answer in
+   `crates/corvid-cli/src/serve_cmd.rs`).
+4. **Approve and write** (`POST /__approvals/<id>/approve`). A different
+   signed-in person with the `reviewer` role decides; serve re-runs the
+   request with the approval granted, which calls the `git_host`
+   operation (§13). In `--mode mock` the answer is `200` with the mock
+   receipt (`status` `"mock"`); in `--mode real` it is the git host's
+   receipt. This path is tested end to end in mock mode in
+   `crates/corvid-cli/tests/reference_app_writes.rs`
+   (`a_review_comment_is_approved_and_answered_by_the_mock_git_host`).
 
-1. **Triage** (`GET /issues/triage`, effects `repo_read`, `ci_read`,
-   `code_ai`). Reads the issue, reads the CI signal, and produces a
-   `CodeRiskLabel`. The label's severity is grounded in the CI status —
-   `code_triage_valid` requires `ci.status == "failed"` for a
-   high-severity regression. CI grounding starts here.
-2. **Draft** (`GET /writes/plan/mock`, same effects). Produces a
-   `CodeWritePlan` — a review comment fingerprint and a patch
-   fingerprint, both `writes_gated`. The plan is a proposal; nothing has
-   touched the repo yet.
-3. **Approve** (`corvid approvals approve`, or the queue UI). A human
-   approves the relevant contract: a `Reviewer` for comment/patch/PR, an
-   `Admin` for merge/release. This is where a human takes responsibility
-   for the repository write.
-4. **Write** (`POST /comments/post`, `/patches/propose`,
-   `/pull-requests/{open,merge}`, `/releases/tag` — each gated by its
-   `approve <Label>`). Only an approved write reaches the git host. The
-   compiler guarantees the dangerous tool cannot be called without the
-   `approve` boundary.
-
-The invariant that matters operationally: **CI grounding is enforced at
-stage 1 (triage), human responsibility at stage 3 (approve), and the
-compiler gate at stage 4 (write).** The highest-blast-radius writes
-(merge, release) additionally require Admin role and a CI-green check at
-approval time (§13). A failure at any stage stops the pipeline rather
-than writing to a repository on weak evidence or without a human.
+A failure at any step stops the write: no session is `401`, a missing
+role or CSRF token is `403`, and a failed git-host call leaves the
+approval pending.
 
 ---
 
@@ -238,47 +250,64 @@ than writing to a repository on weak evidence or without a human.
 
 ### Prerequisites
 
-- Corvid toolchain installed (`corvid --version` reports a tag in the
-  `35V2` series).
-- SQLite 3.40+ (default) or Postgres 14+ (set `CORVID_DATABASE_URL` to a
-  `postgres://` URL).
-- A writable `target/` directory in the workspace root.
+- Corvid toolchain installed. `corvid --version` prints
+  `<version> (<short-sha>, <commit-date>)` (see the version string in
+  `crates/corvid-cli/src/cli/root.rs`).
+- `sqlite3` only if you want to load the seed file into the migrated
+  schema by hand.
+- Google OAuth client credentials, or placeholder values for a local
+  run: the `identity` block declares `provider google`, and serve
+  refuses to start without `CORVID_OAUTH_GOOGLE_CLIENT_ID` and
+  `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` (see
+  `crates/corvid-cli/src/serve_auth/provider.rs`).
 
 ### First-time local boot
 
 ```
 # from the repo root
 cd examples/backend/code_maintenance_agent
-export CORVID_APP_ENV=local              # local | staging | production
-export CORVID_CONNECTOR_MODE=mock        # default; keeps everything offline
-export CORVID_DATABASE_URL=sqlite:target/code.db
-export CORVID_REQUIRE_APPROVALS=true     # default; fail closed on every dangerous tool
 corvid check src/main.cor
-corvid migrate --database-url=$CORVID_DATABASE_URL --dir=migrations
-corvid seeds load seeds/demo.sql
-corvid serve src/main.cor --listen 127.0.0.1:8089
+corvid migrate up --dir migrations --database target/code.sqlite
+sqlite3 target/code.sqlite < seeds/demo.sql          # optional demo rows
+export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
+export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
+export CORVID_SERVE_DATA_DIR=target/serve            # keep sessions, approvals + held requests across restarts
+corvid serve src/main.cor --mode mock --listen 127.0.0.1:8089
 ```
 
-If everything is wired correctly, `corvid serve` exposes the routes on
-port 8089. `GET /config` returns the
-`CodeConfig("code_maintenance_agent", "mock", true)` envelope — note
-`writes_require_approval = true`.
+`--mode` is required: without it serve exits with E5205 "Connector mode
+not selected", because the app declares the `git_host` connector. There
+is no default. Use `--mode mock` locally; approved writes then return
+mock receipts and nothing contacts a git host.
+
+The migrations and the seed file apply cleanly in order (tested in
+`crates/corvid-cli/tests/reference_apps.rs`,
+`code_maintenance_agent_ingests_and_triages_ci_aware_risk`). Serve
+starting with placeholder Google credentials and answering `/schema` is
+tested in `crates/corvid-cli/tests/serve_smoke.rs`
+(`reference_apps_serve_their_schema_route`).
+
+`GET /config` returns `CodeConfig("code_maintenance_agent", "mock",
+true)`. These are literals in `code_config`; they do not reflect any
+runtime setting.
 
 ### Smoke test the local boot
 
 In a second shell:
 
 ```
+curl -s http://127.0.0.1:8089/healthz -o /dev/null -w '%{http_code}\n'   # 200
 curl -s http://127.0.0.1:8089/schema | jq
 curl -s http://127.0.0.1:8089/issues/triage/mock | jq '.ci.status, .severity, .confidence'
 curl -s http://127.0.0.1:8089/writes/plan/mock | jq '.writes_gated, .approval_count'
 curl -s http://127.0.0.1:8089/jobs/hourly-ci-signal-scan/mock | jq '.contract.job_kind'
+curl -s -X POST http://127.0.0.1:8089/pull-requests/merge -o /dev/null -w '%{http_code}\n'   # 401 without a session
 ```
 
-Expected: `ci.status` is `failed`, `severity` is `high`, `confidence` ≥
-0.8, `writes_gated` is `true`. If `writes_gated` is ever `false` or a
-high-severity label appears with `ci.status != failed`, *do not deploy*
-— a core invariant has regressed.
+Expected: `ci.status` is `failed`, `severity` is `high`, `confidence` is
+0.87, `writes_gated` is `true`, `approval_count` is 2. A write route
+without a session answers `401` (see `enforce_route_policy` in
+`crates/corvid-cli/src/serve_cmd.rs`).
 
 ### Run the typed eval suite
 
@@ -286,10 +315,13 @@ high-severity label appears with `ci.status != failed`, *do not deploy*
 corvid eval evals/write_approval_eval.cor
 ```
 
-Must exit 0 with `values: 11/11 passed`. The suite covers the maturity
-bar minima, the five approval contracts, the role/reversibility
-gradient, the three cron schedules, job bounding, and the CI-grounded
-triage invariant (case 11).
+Must exit 0 and print `values: 11/11 passed` (format in
+`crates/corvid-driver/src/eval_runner/render.rs`; run in
+`crates/corvid-cli/tests/reference_apps.rs`). The suite is
+self-contained — it does not import `src/main.cor` — and asserts the
+intended manifest counts, the five contract shapes, the role and
+reversibility gradient, the three cron expressions, job bounds, and the
+CI-grounded triage shape.
 
 ### Confirm the adversarial gates
 
@@ -301,18 +333,23 @@ corvid check adversarial/ungated_merge_pull_request.cor     # → E0101
 corvid check adversarial/ungated_tag_release.cor            # → E0101
 ```
 
-Each must exit `1` with `E0101 — dangerous tool called without a prior
-approve`. The declarative `adversarial/raw_patch_committed.json` is the
-sixth named threat (no raw proprietary code committed).
+Each must fail with E0101, a dangerous tool called without a prior
+`approve`. CI checks each one: `every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs` runs every
+fixture through `corvid check` and requires the code its `Expected:` line
+names. `adversarial/raw_patch_committed.json` is a
+declarative description of the sixth threat (raw source committed), not
+an executable check.
 
-### Promote a new fixture
+### Promote a trace to an eval fixture
 
 ```
 corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
-The promotion writes a `corvid.eval.lineage_fixture.v1` record, checked
-into git so the next release replays it deterministically.
+This writes `<trace_id>.lineage-eval.json` with schema
+`corvid.eval.lineage_fixture.v1`, redacted by the production redaction
+policy (see `crates/corvid-cli/src/eval_cmd/promote.rs`). Commit it so
+later releases can compare against it.
 
 ---
 
@@ -320,86 +357,100 @@ into git so the next release replays it deterministically.
 
 ### Topology
 
-The reference deployment is three tiers:
+- **Edge** — TLS termination and rate limiting are yours to provide
+  (`nginx`, `envoy`, or the provider's load balancer); `corvid serve`
+  has neither.
+- **App** — run **one** `corvid serve` replica. The approval queue and
+  the requests it holds are SQLite files in one host's
+  `CORVID_SERVE_DATA_DIR`, so a replica on another host does not see
+  them. On the same host, with the data
+  directory set, an approval decided after a restart or redeploy still
+  runs the request it approved (tested in
+  `crates/corvid-cli/tests/serve_held_requests.rs`,
+  `an_approval_decided_after_a_restart_runs_the_request_it_held`). The
+  generated Kubernetes manifest sets `replicas: 1`.
+- **Scheduler** — at most one `corvid schedule run` against one state
+  file, if you want the schedules.
 
-- **Edge** — TLS termination, request authentication, rate limit,
-  request id injection. The agent does not bundle an edge proxy; use
-  `nginx`, `envoy`, or the cloud provider's L7 LB.
-- **App** — N replicas behind the edge. Each runs the HTTP server,
-  durable-job pool, and scheduler. The scheduler uses a per-job advisory
-  lock so only one replica runs each cron tick.
-- **Data** — Postgres primary + read replica.
+### Deployment files
 
-### Fly.io reference
-
-`deploy/fly.toml` defines the canonical Fly.io deployment. Key
-parameters:
-
-- `app = "code-maintenance-agent"`
-- Primary region: `iad`.
-- VM size: `shared-cpu-1x`, 512 MB.
-- Auto-scaling: 1 to 3 replicas; HTTP service on internal port `8080`.
-- `[env]`: `CORVID_CONNECTOR_MODE = "mock"` by default. Production
-  unsets this to `real` only after the operator has verified the git
-  host + CI host credentials are configured (§5) AND the
-  writes-require-approval posture has been re-confirmed in the release
-  checklist.
-
-Deploy:
+The deployment files come from the program, so they always match what it
+reads. Generate them where you deploy from:
 
 ```
-flyctl deploy --config deploy/fly.toml
-flyctl logs --app code-maintenance-agent
-flyctl ssh console --app code-maintenance-agent --command "corvid ops show"
+corvid deploy compose examples/backend/code_maintenance_agent --connector-mode real --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
+corvid deploy paas examples/backend/code_maintenance_agent --connector-mode real --out deploy/paas         # fly.toml, render.yaml, Dockerfile, secrets.example
+corvid deploy k8s examples/backend/code_maintenance_agent --connector-mode real --out deploy/k8s           # deployment.yaml
 ```
 
-Archive each production `corvid ops show` snapshot under
-`ops/snapshots/<YYYY-MM-DD>.json`.
+`--connector-mode mock|real` is required for this app, because it
+declares the `git_host` connector; `corvid deploy package` requires it
+too. Use `mock` for a staging deployment whose approved writes should
+return mock receipts, and `real` where writes must reach the git host.
 
-### Kubernetes reference
+Each names every variable the program reads in that mode, and nothing
+else (see `crates/corvid-cli/src/deploy_cmd/needs.rs`; tested in
+`crates/corvid-cli/tests/deploy_manifests.rs` and
+`crates/corvid-cli/src/deploy_cmd/tests.rs`). For this app that is the
+Google OAuth client id and secret, plus `GIT_HOST_TOKEN` with
+`--connector-mode real` only. Set them in the platform's secret store
+before the first deploy.
 
-`deploy/k8s/` defines the canonical Kubernetes deployment in six files:
-`namespace.yaml`, `configmap.yaml`, `secret.example.yaml` (template),
-`service.yaml` (ClusterIP API + headless worker metrics + PVC),
-`deployment-api.yaml` (2 replicas, RollingUpdate, `/schema` probes),
-`deployment-worker.yaml` (durable job pool).
+Three things the generated files leave to you:
 
-Deploy:
+- **`CORVID_SERVE_DATA_DIR`** is not set by them, so sessions, the
+  approval queue and the requests it holds are in memory, and a restart
+  loses them. Set it to a path on a persistent volume.
+- **`CORVID_CSRF_SECRET`** is not set by them; without it each process
+  picks a random secret at start (see
+  `crates/corvid-cli/src/serve_auth/context.rs`).
+- **The git host's address.** `base_url` in the `git_host` connector is
+  the placeholder `https://git.example.com/api`; before a `real`
+  deployment, replace it in `src/main.cor` with your git host's API.
 
-```
-kubectl apply -f deploy/k8s/namespace.yaml
-kubectl apply -f deploy/k8s/configmap.yaml
-kubectl apply -f deploy/k8s/secret.example.yaml   # after editing real values
-kubectl apply -f deploy/k8s/service.yaml
-kubectl apply -f deploy/k8s/deployment-api.yaml
-kubectl apply -f deploy/k8s/deployment-worker.yaml
-kubectl -n code rollout status deploy/code-api
-```
+The container runs `corvid serve /app/src/main.cor` on `0.0.0.0:8000`
+with the connector mode you chose. Deployment names are DNS labels: the
+Kubernetes Deployment and Service are named `code-maintenance-agent`.
 
-### Docker Compose (single-host)
-
-```
-cd examples/backend/code_maintenance_agent
-docker compose -f deploy/docker-compose.yml up -d
-docker compose -f deploy/docker-compose.yml exec code corvid ops show
-```
+- Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
+  to build and deploy in one step.
+- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml`.
+- Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
 
 ### Boot sequence
 
-1. Read env. If any `CORVID_*` variable is malformed, exit non-zero.
-2. Connect to the DB. Five-attempt exponential backoff, then exit
-   non-zero so the orchestrator restarts the pod.
-3. Run migrations 0001 → 0005 (idempotent — see §6).
-4. If `CORVID_CONNECTOR_MODE=real`, verify git host + CI host
-   credentials are present; fail closed if not (an agent that can merge
-   to mainline must never boot into real mode without verified write
-   credentials).
-5. Start the OTLP exporter and `/metrics` endpoint.
-6. Start the durable-job pool; resume expired-lease jobs as `retryable`.
-7. Start the scheduler; compute next-fire timestamps for the 3 crons.
-8. Bind the HTTP listener.
+`corvid serve` starts in this order and exits `1`, naming the problem,
+at any failed step (see `cmd_serve` in
+`crates/corvid-cli/src/serve_cmd.rs`):
 
-If steps 1–4 fail, the binary exits and the orchestrator restarts it.
+1. Compile `src/main.cor`; a compile error exits.
+2. Contract closure: a route the runtime cannot execute is a startup
+   error (E5204).
+3. Resolve `CORVID_SERVE_DATA_DIR` and create it; a directory that
+   cannot be created exits.
+4. Build the sign-in surface for the `identity` block; a missing or
+   empty `CORVID_OAUTH_GOOGLE_CLIENT_ID` / `_SECRET` exits.
+5. Open the approval queue and activity store (on disk with a data
+   directory, in memory without).
+6. Load tool handlers from a `tools.py` beside the source and from
+   `--with-tools-cdylib`, when given. The app needs neither: its writes
+   are `git_host` connector operations.
+7. Check the connector mode (`check_connector_startup`): without
+   `--mode`, serve exits with E5205 "Connector mode not selected". In
+   `--mode real` the check also looks for the declared secret
+   `GIT_HOST_TOKEN`.
+8. Build the Application Contract and OpenAPI document.
+9. Open the held-request store (`held_requests.sqlite` with a data
+   directory, in memory without). With a data directory, an
+   approval-gated route or action whose parameter cannot be stored
+   faithfully (a `Secret` or an upload) exits, naming it; this app has
+   none (see `unholdable_entry_points` in
+   `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
+10. Bind the listener.
+
+Serve does not connect to a database, run migrations, retry anything at
+boot, or validate other `CORVID_*` variables. `/healthz` and `/readyz`
+answer `200` as soon as the listener is bound; they check no dependency.
 
 ---
 
@@ -407,69 +458,75 @@ If steps 1–4 fail, the binary exits and the orchestrator restarts it.
 
 ### Inventory
 
-The Code Maintenance agent stores four classes of secrets:
+The variables `corvid serve` reads for this app:
 
-- **Database credentials** — Postgres URL or SQLite path. Read at boot;
-  never logged.
-- **Git-host credentials** — the token / GitHub App key that posts
-  comments, opens/merges PRs, and tags releases. Stored only in
-  `connector_tokens` (encrypted with the connector-token key), never in
-  env. This is the highest-value secret — it can merge to mainline.
-- **CI-host credentials** — read-only token for polling CI. Same storage
-  rules.
-- **Connector-token key + auth secrets** — `CORVID_CONNECTOR_TOKEN_KEY`
-  (AES-256), `CORVID_API_KEY_PEPPER`, `CORVID_SESSION_SIGNING_KEY`,
-  `CORVID_CSRF_SECRET`. Injected from the secret manager at boot.
+- **`CORVID_OAUTH_GOOGLE_CLIENT_ID`, `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`**
+  — required; serve refuses to start without them (see
+  `crates/corvid-cli/src/serve_auth/provider.rs`).
+- **`CORVID_CSRF_SECRET`** — optional; the HMAC secret for CSRF tokens.
+  Set it so tokens survive a restart (see
+  `crates/corvid-cli/src/serve_auth/context.rs`).
+- **`CORVID_PUBLIC_URL`, `CORVID_POST_LOGIN_REDIRECT`** — optional
+  sign-in settings, same file.
+- **`CORVID_SERVE_DATA_DIR`** — not a secret, but the directory holds
+  session tokens, approval records and the arguments of requests
+  waiting for approval; restrict it to the service user.
+
+- **`GIT_HOST_TOKEN`** — required in `--mode real` only; the bearer
+  token every write sends to the git host as `Authorization: Bearer
+  $GIT_HOST_TOKEN` (declared `secret("GIT_HOST_TOKEN")` in the
+  `git_host` connector). `--mode mock` does not read it, and the deploy
+  files list it only with `--connector-mode real`.
+
+The app holds no CI credentials: no CI connector is declared.
 
 ### Where to store them
 
-- **Production:** secret manager (Vault, AWS SM, GCP SM, K8s Secret).
-  Never in env files committed to git, never in `configmap.yaml`.
-- **Staging:** same, in a separate secret namespace.
-- **Local:** a developer-private `.env.local` (gitignored). Never check
-  in real git-host credentials; use mock connectors.
+- **Production / staging:** the platform's secret store; the Kubernetes
+  manifest reads each variable from a `code-maintenance-agent-secrets`
+  Secret. Never commit values.
+- **Local:** a developer-private, gitignored env file.
 
 ### Rotation
 
-- **DB credentials** — rotate quarterly via mint-new-user → update
-  secret → roll deploy → drop old user.
-- **Git-host credentials** — rotate per provider policy; scope the token
-  to the minimum (a GitHub App with only the needed permissions, not a
-  personal access token with full repo scope). Treat a suspected leak as
-  a Sev-1 (it can merge/tag) and rotate immediately, which pauses
-  real-mode writes until the new credential is verified.
-- **CI-host credentials** — rotate per provider policy; read-only, so
-  lower risk than the git-host token.
-- **Connector-token key** — rotate annually or on suspected compromise
-  via `corvid auth keys rotate --kind connector-token` under a
-  maintenance window.
-- **API-key pepper / session signing / CSRF secret** — pepper rotation
-  invalidates API keys, session signing rotates every 30 days with a
-  15-minute grace, CSRF secret rotates immediately.
+- **Google OAuth client secret** — rotate in the Google console, update
+  the secret, restart serve. Serve reads it once at start.
+- **`GIT_HOST_TOKEN`** — issue a new token at the git host, update the
+  secret, restart serve, then revoke the old token.
+- **`CORVID_CSRF_SECRET`** — changing it makes CSRF tokens minted under
+  the old secret fail verification; signed-in browsers need a fresh
+  token.
+- **Sessions** last 8 hours unless the `identity` block sets a session
+  lifetime (`DEFAULT_SESSION_LIFETIME_SECS` in
+  `crates/corvid-cli/src/serve_auth/context.rs`).
 
-### What never gets logged
+### What never reaches a response body
 
-- Plaintext git-host / CI-host credentials.
-- Raw patch or comment bodies, or raw source (only fingerprints).
-- CI log content (only the log fingerprint).
-- Approval payloads beyond the `approval_id` and target type.
-
-The redaction policy is enforced by the runtime's `redaction_policy_hash`
-on every trace span; a span missing it or not matching the active policy
-is dropped and an alert fires (§9).
+A failed handler answers with a fixed public sentence; the error text
+goes only to the server log (see `failure_response` in
+`crates/corvid-cli/src/serve_cmd.rs`). The app's types carry
+fingerprints, not raw patches, comments or logs.
 
 ---
 
 ## 6. Migrations — apply, drift, rollback
 
+The program declares no `database`, so serve never touches these tables
+and the deploy package's `migrate.sh` reports nothing to migrate (see
+`render_migration_runner` in `crates/corvid-cli/src/deploy_cmd/package.rs`).
+Apply them when you want the reference schema in a SQLite file.
+
 ### Applying migrations
 
 ```
-corvid migrate --database-url=$CORVID_DATABASE_URL --dir=migrations
+corvid migrate up --dir migrations --database target/code.sqlite
 ```
 
-Migrations are idempotent: every migration begins with the schema-version
-check. Re-running an applied migration is a no-op.
+`corvid migrate` records each applied file's name and SHA-256 in the
+database and in `target/corvid-migrations.json` (`--state`), and
+applies only pending files, so re-running `up` applies nothing new (see
+`crates/corvid-cli/src/migrate_cmd.rs`). Without `--database` it uses
+`target/corvid.sqlite`.
 
 ### The five migrations
 
@@ -481,61 +538,53 @@ check. Re-running an applied migration is a no-op.
   `sessions`, `api_keys`, `permissions`.
 - `0004_approvals_and_durable_jobs.sql` — `approvals`, `audit_events`,
   `queue_jobs`, `queue_job_checkpoints`, `trace_lineage`.
-- `0005_code_operations.sql` — backing tables for the three new write
-  surfaces: `code_pull_requests`, `code_merges`, `code_releases`.
+- `0005_code_operations.sql` — `code_pull_requests`, `code_merges`,
+  `code_releases`.
 
 ### Detecting drift
 
 ```
-corvid migrate --check --database-url=$CORVID_DATABASE_URL --dir=migrations
+corvid migrate status --dir migrations --database target/code.sqlite
 ```
 
-Compares the DB's `schema_version` to the migration directory. Non-zero
-exit on any mismatch. `corvid ops show` includes the schema version and
-each migration's file hash; archive it per release.
+Prints applied, pending and drifted migrations with each file's
+SHA-256. An applied file whose content changed, or that is missing, is
+drift, and the command exits `1` (see `report_migrations` in
+`crates/corvid-cli/src/migrate_cmd.rs`). Archive the output per release.
 
 ### Rollback
 
-Code Maintenance migrations are **forward-only**. There is no `migrate
-down`. To revert: restore the DB from the latest backup before the bad
-migration (§7), roll back the binary, write a fix-forward migration.
-Forward-only protects the `approvals` + `audit_events` + operation
-tables that record every merge and release.
+`corvid migrate down` runs `migrations/down/<name>.down.sql` for the
+latest applied migration. This app ships no down files, so `down`
+refuses with "missing rollback SQL". Treat the schema as forward-only:
+restore the SQLite file from backup (§7) and write a fix-forward
+migration.
 
 ---
 
 ## 7. Backups — what, where, how often
 
-### What gets backed up
+Corvid ships no backup tooling. What holds state:
 
-- **DB**: full snapshot + WAL ship every 15 min (Postgres) or hot-copy
-  every hour (SQLite).
-- **Approvals + audit_events + the operation tables**: included in the
-  DB backup. `code_merges` and `code_releases` are the record of every
-  mainline change and published release — never lose them.
-- **Repository content**: NOT backed up by this agent — it lives in the
-  git host, which is the system of record. The agent stores only
-  fingerprints and metadata.
+- **`CORVID_SERVE_DATA_DIR`** — `auth.sqlite` (sessions, identities,
+  roles), `approvals.sqlite` (the approval queue and its audit trail),
+  `held_requests.sqlite` (the request each pending approval will run),
+  `activity.sqlite`. Back these up; back up `held_requests.sqlite`
+  together with `approvals.sqlite`, so a restored approval still has
+  its request. Without a data directory there is nothing on disk to
+  back up.
+- **`target/corvid-jobs.sqlite`** (or the `--state` you pass) — the
+  schedule queue, if you run `corvid schedule run`.
+- **The migrated SQLite file** and `target/corvid-migrations.json`, if
+  you use the reference schema.
+- **Repository content** is not this app's to back up; it lives in the
+  git host.
 
-### Where
-
-- DB backups: cloud-provider managed object storage in a separate
-  account with cross-region replication and an immutable retention lock.
-
-### How often
-
-- DB: 15-min WAL ship, hourly base backup, daily verified restore.
-- Verified-restore drill: every Monday 09:00 UTC, staging restores the
-  most recent prod backup and runs the smoke suite (§3). Failure is a
-  Sev-2.
-
-### Retention
-
-- DB backups: governed by the org's source-control retention policy.
-  `code_merges` / `code_releases` / `audit_events` follow the longer of
-  the engineering-audit and compliance windows.
-- `approvals` + `audit_events` + operation tables: retained for the full
-  window even after tenant offboarding, subject to legal hold.
+Copy SQLite files with `sqlite3 <file> ".backup <dest>"` (or with
+serve stopped) so a copy is consistent. Choose cadence, location,
+retention and restore drills by your own policy, and test a restore
+by starting serve against the restored data directory and running the
+smoke test (§3).
 
 ---
 
@@ -543,106 +592,74 @@ tables that record every merge and release.
 
 ### Log streams
 
-- **App log** — structured JSON to stdout. One line per request, one per
-  job state transition, one per error.
-- **Trace log** — OTLP-equivalent JSONL under
-  `target/traces/<date>/<trace_id>.lineage.jsonl`, schema
-  `corvid.trace.lineage.v1`.
-- **Audit log** — written to `audit_events` on every approval
-  approve/deny and every executed code write. Never logged to stdout.
+- **Access log** — `corvid serve --access-log` writes one JSON record
+  per request to stderr (see the `Serve` command in
+  `crates/corvid-cli/src/cli/root.rs`).
+- **Error log** — a failed handler's full error goes to serve's stderr;
+  the client gets a fixed sentence.
+- **Request traces** — none. The app declares `traces: none`, so serve
+  records no per-request trace (see `request_traces` in
+  `crates/corvid-cli/src/serve_cmd.rs`). To record them, declare
+  `traces:` with a location and retention in `src/main.cor`.
+- **Approval audit** — every queue transition (`created`, `approved`,
+  `denied`, `expired`, `commented`, `delegated`) is an audit row in
+  `approvals.sqlite` (see `crates/corvid-runtime/src/approval_queue.rs`).
+  Read it with `corvid approvals inspect` or `export` (§13).
+- **Authorization decisions** — serve records each route and approval
+  authorization decision in the auth store.
+- **Scheduled jobs** — `corvid schedule run` prints registrations and
+  ticks to stdout; `@replayable` agents record a per-job trace under
+  `target/trace/jobs/<job_id>.jsonl` (see `corvid jobs replay` in
+  `crates/corvid-cli/src/cli/jobs.rs`).
 
-### What every trace must include
+### Lineage traces
 
-- `kind` ∈ `{ route, job, agent, prompt, tool, approval, db, retry,
-  error, eval, review }`.
-- `status` ∈ `{ ok, failed, denied, pending_review, replayed, redacted }`.
-- `replay_key` — populated for every durable-job and approval span.
-- `effect_ids` — the typed effects exercised; empty for read-only spans.
-- `redaction_policy_hash` — must match the runtime's active policy.
-
-### Audit event kinds
-
-The `audit_events.event_kind` column is the code-maintenance compliance
-vocabulary:
-
-| event_kind | When | Joins to |
-|---|---|---|
-| `approval.request` | a write intent is created | `approvals.id` |
-| `approval.approve` | an approver approves | `approvals.id`, `decided_by_actor_id` |
-| `approval.deny` | an approver denies | `approvals.id`, `decision_reason` |
-| `comment.post` | an approved review comment is posted | `approvals.id` |
-| `patch.propose` | an approved patch proposal is created | `approvals.id` |
-| `pr.open` | an approved PR is opened | `code_pull_requests.id` |
-| `pr.merge` | an approved PR is merged | `code_merges.id` |
-| `release.tag` | an approved release is tagged | `code_releases.id` |
-| `schedule.disable` / `schedule.enable` | a cron schedule is toggled | job kind |
-
-Every repository-write event_kind must have a preceding
-`approval.approve` with a matching `approval_id`.
+The committed traces under [`traces/`](../traces/) use the lineage
+schema `corvid.trace.lineage.v1`, whose span `kind` is one of `route`,
+`job`, `agent`, `prompt`, `tool`, `approval`, `db`, `retry`, `error`,
+`eval`, `review`, `parallel`, `parallel_branch`, and `status` one of
+`ok`, `failed`, `denied`, `pending_review`, `replayed`, `redacted`,
+`cancelled` (see `crates/corvid-runtime/src/lineage.rs`).
 
 ### Where to look
 
-| Symptom | First log to read |
+| Symptom | First thing to read |
 |---|---|
-| `POST /pull-requests/merge` returns 403 | `audit_events` for the matching `approval_id`, then the `kind=approval` span |
-| A high-severity label with passing CI | the `kind=agent` triage span; check the `CiSignal` status and the risk `confidence` |
-| `hourly_ci_signal_scan` did not run | latest `queue_jobs` row with `task=hourly_ci_signal_scan`, then the `kind=job` span |
-| A merge happened unexpectedly | `audit_events` for the `approval:merge_pr:*` row and its `approval.approve` event |
-| Repo tree hashes look stale | the `nightly_repo_reindex` job trace |
+| A write route returns `401` / `403` | serve's response body names the reason; then the auth store's authorization decisions |
+| A write route returns `202` and nothing happens | `GET /__approvals` — the request is waiting for a reviewer (§13) |
+| `POST /__approvals/<id>/approve` returns `500` | serve's stderr for the git-host call's error (`--mode real`); the approval stays pending (§10 A) |
+| serve exits at start with E5205 | `--mode` was not given (§12) |
+| A scheduled job did not run | is `corvid schedule run` running? then `corvid jobs inspect --job <id>` and `corvid jobs dlq` (§15) |
 
 ### Promoting a trace to an eval fixture
 
 ```
-corvid eval promote target/traces/<date>/<trace_id>.lineage.jsonl \
-    --promote-out evals/promoted
+corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
-The agent ships three promoted fixtures under
-[`evals/promoted/`](../evals/promoted/) (code-demo, code-ci-scan,
-code-merge-pr); every regression replays them.
+The app ships three promoted fixtures under
+[`evals/promoted/`](../evals/promoted/) (`code-demo`, `code-ci-scan`,
+`code-merge-pr`). No automated test replays them today.
 
 ---
 
 ## 9. Metrics and alerting
 
-### What we export
+`corvid serve` exports no metrics endpoint and ships no alert rules. To
+monitor it:
 
-`/metrics` exposes Prometheus-format counters and histograms:
+- probe `/healthz` (process up; it checks no dependency);
+- derive request counts, status codes and latency from the
+  `--access-log` stream;
+- alert on what matters for this app from data you can read: pending
+  approvals (`GET /__approvals`), dead-lettered scheduled jobs
+  (`corvid jobs dlq`), and `5xx` answers from `/__approvals/<id>/approve`.
 
-- `code_http_requests_total{route,status}` — counter.
-- `code_http_request_duration_seconds{route}` — histogram.
-- `code_job_runs_total{kind,status}` — counter.
-- `code_job_duration_seconds{kind}` — histogram.
-- `code_approval_decisions_total{label,decision}` — counter.
-- `code_approval_pending_age_seconds{label}` — gauge.
-- `code_merges_total` — counter.
-- `code_releases_total` — counter.
-- `code_ungrounded_risk_labels_total` — counter (must stay at 0; a
-  high-severity label without a failed CI signal).
-- `code_autonomous_write_attempts_total` — counter (must stay at 0).
-- `code_redaction_policy_mismatch_total` — counter (must stay at 0).
-- `code_replay_quarantine_violations_total{surface}` — counter (must
-  stay at 0 outside intentional fuzz tests).
-- `code_open_issues` — gauge.
-
-### Alerts
-
-| Alert | Condition | Severity | First action |
-|---|---|---|---|
-| `code_ungrounded_risk_labels_total > 0` | any | Sev-2 | Freeze deploys; pull the triage trace; a high-severity label appeared without a failed CI signal |
-| `code_autonomous_write_attempts_total > 0` | any | Sev-1 | Page security; a write reached a tool without an approved row |
-| `code_redaction_policy_mismatch_total > 0` | any | Sev-2 | Page on-call; freeze deploys until the policy hash reconciles |
-| `code_replay_quarantine_violations_total > 0` | any non-test | Sev-1 | Page security; pull the trace for the violating surface |
-| `code_approval_pending_age_seconds{label="MergePullRequest"} > 3600` | pending > 1 h | Sev-3 | Page the admin on-call to review the pending merge |
-| `code_approval_pending_age_seconds{label="TagRelease"} > 7200` | pending > 2 h | Sev-3 | Page the admin on-call |
-| `code_job_runs_total{kind="hourly_ci_signal_scan",status="failed"} >= 2` | 2 in a row | Sev-2 | The CI scanner is the time-sensitive job; rerun and investigate |
-| `code_merges_total` spike | > 3σ over 7-day baseline | Sev-2 | Possible runaway merge flow; freeze the merge route, audit recent approvals |
-
-### Where alerts go
-
-- Sev-1 → pager + security channel + incident channel.
-- Sev-2 → pager + operations channel.
-- Sev-3 → operations channel.
+Metric names, thresholds and paging routes are yours to define. (The
+standalone binary from `corvid build --target=server` has a JSON
+`/metrics` with `request_total` and `error_total` only, but the
+generated deploy files do not use it; see
+`crates/corvid-driver/src/build/server_render.rs`.)
 
 ---
 
@@ -650,166 +667,103 @@ code-merge-pr); every regression replays them.
 
 ### Common incidents
 
-#### A. `POST /pull-requests/merge` (or another write) returns 403
+#### A. A write route or its approval fails
 
-**Diagnose:**
+**Diagnose:** read the status.
 
-1. Pull the trace: `grep -r <request_id> target/traces/`.
-2. Find the `kind=approval` span; `status` is `denied` or `pending_review`.
-3. Check `audit_events` for the matching `approval_id`. The denial
-   `reason` names which policy fired (expired, wrong role, cost ceiling).
+- `401 authentication required` — no valid session cookie.
+- `403` — CSRF token missing or wrong, or (on `/__approvals/<id>/...`)
+  the reviewer lacks the `reviewer` role, is in another tenant, or is
+  the requester (see `enforce_approval_reviewer` in
+  `crates/corvid-cli/src/serve_cmd.rs`).
+- `202` with `approval_id` — queued, waiting for a reviewer.
+- `409 approval_already_decided` — decided already.
+- `409 no_pending_invocation` — serve has no request held for it: it
+  runs without `CORVID_SERVE_DATA_DIR` and restarted since the request
+  was queued.
+- `409 held_request_changed` — the program changed since the request
+  was held (its agent is gone, or its parameters no longer read the
+  stored arguments), so the request does not run (tested in
+  `crates/corvid-cli/tests/serve_held_requests.rs`,
+  `a_held_request_the_program_no_longer_reads_does_not_run`).
+- `500 approved_execution_failed` on approve — the `git_host` call
+  failed. In `--mode real` that means the HTTPS POST to the connector's
+  `base_url` did not succeed: the base URL is still the placeholder, the
+  git host is unreachable, or it rejected `GIT_HOST_TOKEN`. In
+  `--mode mock` an approved write returns the mock receipt with `200`
+  (tested in `crates/corvid-cli/tests/reference_app_writes.rs`).
 
 **Recover:**
 
-- Wrong role: the requester needs `Admin` (merge/tag) or `Reviewer`
-  (comment/patch/PR); have them request via the tenant admin.
-- Expired approval: re-issue; the contract has an `expires_ms`.
-- Cost ceiling exceeded: file a contract change request, do not raise
-  the ceiling in place.
+- Failed git-host call: read serve's stderr, fix the cause (set the real
+  `base_url` in the `git_host` connector, set or rotate
+  `GIT_HOST_TOKEN`, restore reachability). The approval stays `pending`
+  after a failed run, so POST `/approve` again once fixed, or `/deny` to
+  drop it.
+- `no_pending_invocation` or `held_request_changed`: deny the stale
+  approval and ask the requester to send the request again. Set
+  `CORVID_SERVE_DATA_DIR` so a restart no longer loses held requests.
 
 #### B. A high-severity risk label without a failed CI signal
 
-This is the code agent's signature grounding failure and a Sev-2.
+The triage label is the fixed mock, so this can only come from a code
+change. Run `corvid run src/main.cor`; `main` returns `false` when
+`code_triage_valid` fails. Revert the change; the grounding rule is a
+hard constraint.
+
+#### C. Suspected write without approval
 
 **Diagnose:**
 
-1. `code_ungrounded_risk_labels_total` incremented, or a human reported
-   a high-severity label whose CI is green.
-2. Pull the `kind=agent` triage span. Check the `CiSignal` status and
-   the risk `confidence`.
-3. Determine whether the cause is (a) the triage model overstated
-   severity without CI evidence, or (b) a code change that produced a
-   label without checking the CI signal.
+1. Confirm the deployed source passes `corvid check` (E0101 refuses an
+   ungated dangerous call) and that the five adversarial files still
+   fail (§3).
+2. Export the approval trail: `corvid approvals export --approvals-state
+   $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant code-maintenance`.
+   Every executed write should have an `approved` record by someone
+   other than its requester.
+3. Compare with the git host's own record of merges and tags.
 
-**Recover:**
+**Recover:** a git-host change with no approved record is an
+unauthorized write. Revoke `GIT_HOST_TOKEN` at the git host, revert on the git host
+with a new commit, and redeploy from a checked build.
 
-- Model overstatement: tighten the triage prompt so a high-severity
-  label requires a failed CI signal; add an eval reproducing the
-  ungrounded label.
-- Code change: revert it. The CI-grounding requirement is a hard
-  constraint — `code_triage_valid` must fail a high-severity label that
-  is not CI-grounded, not ship it.
-
-#### C. Suspected autonomous write (merge/tag without approval)
-
-A write reached a tool without an `approved` row. The compiler enforces
-the `approve` gate, so a violation means a defect or a bypassed binary.
+#### D. A scheduled job did not run
 
 **Diagnose:**
 
-1. `code_autonomous_write_attempts_total` incremented.
-2. `SELECT * FROM audit_events WHERE event_kind IN ('pr.merge',
-   'release.tag') AND approval_id NOT IN (SELECT id FROM approvals WHERE
-   decision = 'approved');` — any row is a confirmed bypass.
-3. Confirm the deployed binary hash matches a `corvid check`-clean build.
+1. Is a `corvid schedule run --source src/main.cor` process running?
+   Serve does not fire schedules.
+2. `corvid jobs schedule list` shows the registered schedules
+   (`sched_hourly_ci_signal_scan_job_0` and so on).
+3. `corvid jobs dlq` lists jobs that exhausted their retries;
+   `corvid jobs inspect --job <id>` shows one.
 
-**Recover:**
+**Recover:** restart the scheduler; on restart it fires one missed run
+per schedule (`FireOnceOnRecovery`, see
+`crates/corvid-cli/src/commands/schedule.rs`). Requeue a dead-lettered
+job with `corvid jobs retry --job <id>`.
 
-- Sev-1. Page security. Freeze the merge/tag routes at the edge.
-- If a merge landed on mainline, revert it with a new commit (a merge is
-  irreversible — the revert is a forward operation, not an undo).
-- If a release was tagged, follow the release-rollback runbook for the
-  affected repo.
-- Confirm binary provenance; redeploy from a verified build.
+#### E. An approved merge or tag failed at the git host
 
-#### D. `hourly_ci_signal_scan` job stuck or missed
-
-**Diagnose:**
-
-1. `SELECT * FROM queue_jobs WHERE task = 'hourly_ci_signal_scan' ORDER
-   BY created_ms DESC LIMIT 5;`
-2. `running` with expired `lease_expires_ms` → the replica crashed.
-   `retryable` → awaiting next retry.
-
-**Recover:**
-
-- The scanner is hourly; a missed run means risk labels lag CI by up to
-  an hour. Force a run: `corvid jobs run --kind=hourly_ci_signal_scan
-  --tenant=<id> --window=business_hour`.
-- Persistent failure: read the latest `queue_job_checkpoints` row; the
-  `failure_fingerprint` names the cause. Common: the CI connector token
-  expired (§12).
-
-#### E. Merge conflict / failed merge
-
-An approved `MergePullRequest` failed because the branch no longer merges
-cleanly.
-
-**Diagnose:**
-
-1. The git host returns a conflict; the `code_merges` row stays in a
-   non-`merged` status with a failure note.
-2. The approval was valid — the failure is downstream at the git host.
-
-**Recover:**
-
-- A merge conflict is not an agent failure — re-base the branch (a human
-  action) and re-request the `MergePullRequest` approval. The approval
-  does not auto-retry a conflicted merge.
-- Do not force-merge to resolve a conflict; that bypasses the human
-  judgment the approval represents.
+This happens only in `--mode real`. Whether a conflict is reported, and
+how, depends on the git host behind `base_url`. Serve answers `500` and
+leaves the approval `pending` after any failed git-host call. Resolve the conflict on the git host, then retry the
+approval, or deny it and request again. Never force a merge outside the
+approval.
 
 #### F. Replay quarantine violation
 
-Replay quarantine refuses live connector / git-host surfaces during a
-Substitute-mode replay.
+During `corvid replay` or `corvid jobs replay`, a call that would reach
+a live surface fails with `RuntimeError::QuarantineViolation { surface,
+.. }` (for the database surface, see `crates/corvid-runtime/src/db.rs`).
+Make the call replayable or record its input, and do not promote a
+fixture through that path until fixed.
 
-**Diagnose:**
+#### G. A bad release was tagged
 
-1. `RuntimeError::QuarantineViolation { surface, detail }` is logged with
-   the calling span's `replay_key`.
-2. Almost always a missing `@replayable` on a downstream call or a
-   non-deterministic input not captured in the replay key.
-
-**Recover:**
-
-- Make the agent replayable and re-run.
-- Until fixed, do not promote any fixture exercising that path.
-
-#### G. Flaky CI producing false-positive risk labels
-
-`hourly_ci_signal_scan` labeled a batch of issues high-severity from a
-flaky CI job that fails intermittently.
-
-**Diagnose:**
-
-1. Inspect the `code_risk_labels` whose `ci_signal_id` points at the
-   same `failing_job`.
-2. Check the CI host: does the job fail intermittently on reruns? A
-   flaky job produces `failed` signals that are not real regressions.
-
-**Recover:**
-
-- The labels are technically CI-grounded (the CI did fail), so this is
-  not an ungrounded-label incident — it is a CI-quality problem. Sev-3.
-- The labels do not write anything; they inform a human. The fix is to
-  quarantine the flaky CI job upstream, not to hand-edit risk labels.
-- If flaky jobs are common, raise the confidence floor or require N
-  consecutive failures before a high-severity label — a triage-model
-  change with its own eval.
-
-#### H. Release rollback needed after a bad tag
-
-A `TagRelease` was approved and published, then the release proved bad.
-
-**Diagnose:**
-
-1. The `code_releases` row records the tag and commit SHA with its
-   `approval_id`.
-2. A published tag is irreversible — downstreams may already have
-   fetched it.
-
-**Recover:**
-
-- Do not delete the tag (downstreams may depend on it). Follow the
-  repo's release-rollback runbook: publish a new patch release that
-  reverts the bad change, or yank the release in the package registry if
-  the ecosystem supports it.
-- The agent's role ends at "tagged with approval"; the rollback is a
-  human-driven forward operation. File a new `TagRelease` approval for
-  the corrected release.
-- Review why the bad release passed the `TagRelease` decision tree (§13)
-  — was CI green on a stale base? Tighten the check.
+A published tag is irreversible. Publish a corrected release rather
+than deleting the tag, through a new `TagRelease` request and approval.
 
 ---
 
@@ -817,424 +771,301 @@ A `TagRelease` was approved and published, then the release proved bad.
 
 ### Rolling back the binary
 
-```
-flyctl releases list --app code-maintenance-agent
-flyctl deploy --image registry.fly.io/code-maintenance-agent:<prior-tag>
-```
-
-or in Kubernetes:
+Roll back with your platform's own release history, for example:
 
 ```
-kubectl rollout undo deployment/code-api -n code
-kubectl rollout status deployment/code-api -n code
+fly releases --app code-maintenance-agent
+fly deploy --image <prior image>
+kubectl rollout undo deployment/<deployment name>
 ```
 
-Verify by running the smoke (§3); the `corvid ops show` snapshot must
-match the archived snapshot for the prior release.
+`corvid ship --rollback` is not built yet. Verify the rollback with the
+smoke test (§3).
 
 ### Rolling back a migration
 
-Forward-only (§6). Rollback = restore DB from backup, roll back the
-binary, fix-forward.
+Forward-only (§6): restore the SQLite file from backup and fix forward.
 
-### Rolling back an approval contract
+### Rolling back an approval policy
 
-Approval contracts are typed and live in the binary; rolling back the
-binary rolls back the contract. The contract's `version` field is
-checked at every approval request and refuses mismatches. Roll the
-binary, not the contract.
+The `@approval` policy lives in `src/main.cor`; rolling back the source
+rolls it back. With `CORVID_SERVE_DATA_DIR` set, a request queued
+before a redeploy can still be approved after it, and runs against the
+redeployed program. If the redeployed program no longer reads it (the
+agent is gone or its parameters changed), approving answers `409
+held_request_changed` and the request does not run; deny it and have
+the requester send it again. Without a data directory the redeploy
+loses it (`409 no_pending_invocation`); do the same.
 
 ### Rolling back a connector mode switch
 
-If `CORVID_CONNECTOR_MODE` was flipped from `mock` to `real` in error,
-flip it back (re-read on every connector call, immediate). Then audit
-`audit_events` for any `pr.merge` / `release.tag` / `comment.post` /
-`pr.open` rows in the window the flag was live — a real-mode flip could
-have written to a repository.
+Restart serve with the previous `--mode` (or regenerate the deploy files
+with the previous `--connector-mode` and redeploy). With
+`CORVID_SERVE_DATA_DIR` set, approvals pending across the restart can
+still be approved, and their requests run in the mode serve now has.
+Without it they are lost (`409 no_pending_invocation`); deny them and
+have requesters send again (§12, §13).
 
 ---
 
 ## 12. Connector mode operations
 
-### Modes
+The app declares one connector, `git_host` (§2), with
+`modes: [mock, real]`. Its five `dangerous` operations are the five
+writes. Mock is an explicit mode, never a hidden fake (decision record:
+[`docs/proposals/reference-app-writes-as-connectors.md`](../../../../docs/proposals/reference-app-writes-as-connectors.md)).
 
-The three connectors honor `CORVID_CONNECTOR_MODE`:
+### Choosing the mode
 
-- `mock` (default) — deterministic fixtures, no network, no repository
-  writes. Used by `corvid eval`, `corvid tour`, smoke suites.
-- `real` — real provider calls. Requires valid git host + CI host tokens
-  per tenant (§5).
-- `record` — proxies to `real` but writes the raw response to a fixture
-  under `target/recordings/`.
-- `replay` — reads from `target/recordings/` instead of the provider.
-
-### Switching modes
+Serve refuses to start until a mode is named; there is no default.
+Without `--mode`, it exits with E5205 "Connector mode not selected"
+(see `check_connector_startup`, called from `cmd_serve` in
+`crates/corvid-cli/src/serve_cmd.rs`).
 
 ```
-export CORVID_CONNECTOR_MODE=real
-corvid ops show | jq '.connector_mode'   # must print "real"
+corvid serve src/main.cor --mode mock    # writes return mock receipts; no network
+corvid serve src/main.cor --mode real    # writes go to the git host
 ```
 
-Switching to `real` is a release-checklist event: it means the agent can
-write to repositories — comment, open/merge PRs, tag releases. Confirm
-git host + CI host credentials, re-verify the writes-require-approval
-posture, and log the change in `corvid ops show` before serving traffic.
+`corvid deploy compose|paas|k8s|package` require the same choice as
+`--connector-mode mock|real`, and the generated files list
+`GIT_HOST_TOKEN` only with `--connector-mode real` (see
+`crates/corvid-cli/src/deploy_cmd/needs.rs`).
 
-### Per-tenant connector tokens
+### Mock mode
 
-```
-corvid connectors token put --tenant=<id> --connector=repo --token-file=<path>
-corvid connectors token put --tenant=<id> --connector=ci --token-file=<path>
-corvid connectors token list --tenant=<id>
-corvid connectors token revoke --tenant=<id> --connector=repo
-```
+An approved write runs end to end without contacting anything:
+`POST /comments/post` answers `202` with an approval id; a reviewer
+(granted with `corvid auth grant reviewer --to <actor id>`, §13) POSTs
+`/__approvals/<id>/approve` and gets `200` with the mock receipt, whose
+`status` is `"mock"` (tested in
+`crates/corvid-cli/tests/reference_app_writes.rs`,
+`a_review_comment_is_approved_and_answered_by_the_mock_git_host`).
+Generated ids read `mock-<field>`, so a mock receipt is never mistaken
+for a real one.
 
-Tokens are encrypted at rest with the connector-token key (§5). Revoking
-is immediate — the next write fails closed. Scope the git-host token to
-the minimum permissions (a GitHub App with only the needed scopes).
+### Real mode
 
-### When a connector token expires
+Each approved write is an HTTPS `POST` to the connector's `base_url`
+plus the operation's path (for example
+`https://git.example.com/api/merge-pull-request`), with the request
+body and `Authorization: Bearer $GIT_HOST_TOKEN`. Before using it:
 
-The connector raises a typed error. The job retry policy
-(`exponential_jitter`, 5 attempts) absorbs transient failures; a refresh
-failure that survives all retries lands in the dead-letter queue. Mint a
-new token and rerun; the replay key makes the rerun idempotent.
+- replace the placeholder `base_url` in `src/main.cor` with your git
+  host's API;
+- set `GIT_HOST_TOKEN` (§5).
 
-### CI signal freshness
+In `--mode real`, `corvid serve` also refuses to start unless the `git_host`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
 
-The `ci_connector` polls CI hourly via `hourly_ci_signal_scan`. If a
-critical regression lands mid-hour, an operator can force a scan rather
-than wait for the next tick: `corvid jobs run
---kind=hourly_ci_signal_scan --tenant=<id> --window=business_hour`.
-Risk labels are only as fresh as the last scan, so a stuck scanner means
-stale risk labels (§10 incident D).
-
-### CI signal lifecycle
-
-The CI signal is the grounding evidence for every high-severity risk
-label; treat it as a first-class operational input.
-
-- **Source of truth.** CI runs live in the CI host (GitHub Actions,
-  GitLab CI, Buildkite). The agent ingests a snapshot per scan and
-  fingerprints the log. The `log_fingerprint` on `code_ci_signals` points
-  back to the CI run, so an auditor can trace any high-severity label to
-  the exact failing run that grounds it.
-- **Freshness window.** A risk label is only as current as the CI signal
-  that grounds it. The hourly scan means a label can be up to ~1 h behind
-  the latest CI run; for fast-moving repos, consider a 15-minute scan in
-  production.
-- **Webhook ingestion.** If the CI host emits completion webhooks, route
-  them to an ingestion handler that records a `code_ci_signals` row
-  immediately rather than waiting for the next poll. This tightens the
-  triage-to-evidence latency for critical regressions.
-- **Flaky-signal handling.** A flaky CI job produces `failed` signals
-  that are real (the CI did fail) but not regressions (§10 incident G).
-  Operators can configure a confidence floor or an N-consecutive-failures
-  rule before a high-severity label fires.
-
-### Daily reconciliation cadence
-
-Run a daily reconciliation (a cron outside the agent or a future durable
-job) that:
-
-1. Pulls the git host's merge + tag activity for the prior day.
-2. Matches each merge/tag to an `approvals` row by idempotency key.
-3. Emits a reconciliation report: matched, git-host-only (incident C),
-   app-only (failed write to re-run).
-
-The reconciliation report is a compliance artifact; archive it alongside
-the `corvid ops show` snapshots. For a code agent, the git-host-only
-case is the critical one — a merge or tag the git host shows but the app
-DB did not authorize is an unauthorized write.
+A failed real call leaves the approval pending: serve answers `500`
+and the reviewer can retry once the cause is fixed (§10 A).
 
 ---
 
 ## 13. Approval queue operations
 
+### Who can decide
+
+A reviewer must have a session, a CSRF token, the approval's required
+role (`reviewer` for all five routes), the `approvals.decide`
+permission (granted to `reviewer` by the `identity` block), the same
+tenant as the request, and must not be the requester (see
+`enforce_approval_reviewer` in `crates/corvid-cli/src/serve_cmd.rs`).
+Requester ≠ approver is enforced by serve, not only by audit.
+
+The `identity` block uses `first_login: open` with tenant
+`code-maintenance` and no `default_role`, so a person who signs in holds
+no role (see `crates/corvid-runtime/src/auth/provisioning.rs`), and
+nobody can decide an approval until a reviewer is granted the role.
+Once a person has signed in, grant the role with `corvid auth actors` (to
+find their actor id) and `corvid auth grant reviewer --to <actor id>`,
+which writes the store serve reads and records `role.granted` (see
+`crates/corvid-cli/src/auth_cmd/roles.rs`); `corvid auth revoke reviewer
+--from <actor id>` takes it back and ends their sessions.
+
 ### Inspecting the queue
 
+Over HTTP, as a reviewer:
+
 ```
-corvid approvals list --pending
-corvid approvals show --id=<approval_id>
-corvid approvals show --id=<approval_id> --include-trace
+GET /__approvals            # pending approvals in the reviewer's tenant
+GET /__approvals/<id>       # one approval
 ```
 
-The queue lives in `approvals`. Every row carries `contract_id`,
-`contract_version`, `contract_action`, `target_kind`, `target_id`,
-`required_role`, `max_cost_usd`, `data_class`, `irreversible`,
-`expires_at_ms`, plus the `approval_id` joining to `audit_events` and
-`trace_lineage`.
+From the command line, reading serve's store:
+
+```
+corvid approvals queue   --approvals-state $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant code-maintenance --status pending
+corvid approvals inspect --approvals-state $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant code-maintenance <approval_id>
+corvid approvals export  --approvals-state $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant code-maintenance --out approvals.json
+```
+
+(see `crates/corvid-cli/src/cli/approvals.rs`).
 
 ### Approving / denying
 
 ```
-corvid approvals approve --id=<approval_id> --as=<actor_id> --note=<text>
-corvid approvals deny --id=<approval_id> --as=<actor_id> --reason=<text>
+POST /__approvals/<id>/approve     # with the reviewer's session cookie and X-CSRF-Token
+POST /__approvals/<id>/deny
 ```
 
-A successful approve checks the approver's role matches `required_role`,
-the approval is `pending` and not expired, and the approver is
-same-tenant. It writes `approvals.decision = 'approved'` plus an
-`audit_events` row (`event_kind = 'approval.approve'`) and a trace span.
+Approve re-runs the original request with the approval granted, and only
+then records the decision; a failed run leaves the approval `pending`
+(see `approve_approval` in `crates/corvid-cli/src/serve_cmd.rs`).
 
-### Per-contract considerations
+Decide through these endpoints, not `corvid approvals approve`: the CLI
+changes the record but cannot run the held request, and serve then
+answers `409` for it.
 
-The flow is the developer's choice; each contract reflects an explicit
-decision:
+**Expiry.** Each route's approval expires after its `expires_ms`
+(15 minutes for comment, patch and PR open; 10 minutes for merge and
+tag). Approving one past its expiry answers `410 approval_expired`, marks
+it expired and does not run its request; the caller sends the request
+again (see `refuse_before_running` in `crates/corvid-cli/src/serve_cmd.rs`,
+tested in `crates/corvid-cli/tests/serve_actions.rs`).
 
-- **PostReviewComment** — Reviewer, $0.05, reversible. Confirm the
-  comment is constructive and references the issue; a comment can be
-  deleted if wrong.
-- **CreatePatchProposal** — Reviewer, $0.05, reversible. Confirm the
-  patch fingerprint matches the reviewed diff; a proposal is not a
-  merge.
-- **OpenPullRequest** — Reviewer, $0.05, reversible. Confirm the branch
-  and patch; a PR can be closed.
-- **MergePullRequest** — Admin, $0.25, irreversible. Confirm CI is green
-  on the PR head, required reviews are in, and the merge strategy is
-  correct. Merging to mainline cannot be cleanly undone.
-- **TagRelease** — Admin, $0.25, irreversible. Confirm the commit SHA is
-  the intended release point and the tag follows the versioning scheme.
-  A published tag is consumed by downstreams immediately.
+### Reviewer checklist
 
-### Decision tree — `MergePullRequest`
+Serve enforces role, tenant, requester ≠ approver and CSRF. Everything
+below is the reviewer's own judgment:
 
-1. Is the requester an `Admin`? No → deny.
-2. Is CI green on the PR head (not the stale base)? No → deny; the agent
-   does not merge a red PR.
-3. Are the required human reviews in place? No → deny.
-4. Is the merge strategy (squash / merge / rebase) the repo's policy?
-   No → deny.
-5. Is the approver different from the requester (segregation of duties)?
-   No → deny.
-6. All yes → approve. The merge runs through the durable-job pool with
-   the approval id attached.
+- **PostReviewComment / CreatePatchProposal / OpenPullRequest** —
+  confirm the comment, patch fingerprint or branch matches what was
+  reviewed.
+- **MergePullRequest** — CI green on the PR head (not a stale base),
+  required reviews in, merge strategy per repo policy. Irreversible.
+- **TagRelease** — commit SHA is the intended release point, the tag
+  follows the versioning scheme and does not collide. Irreversible.
 
-### Decision tree — `TagRelease`
-
-1. Is the requester an `Admin`? No → deny.
-2. Is the commit SHA an ancestor of the release branch tip? No → deny.
-3. Does the tag follow the versioning scheme and not collide with an
-   existing tag? No → deny.
-4. Is the approver different from the requester? No → deny.
-5. All yes → approve. A tag is irreversible once downstreams fetch it.
-
-### Decision tree — `OpenPullRequest`
-
-1. Is the requester a `Reviewer` (or `Admin`)? No → deny.
-2. Does the branch fingerprint match a real branch from an approved
-   patch? No → deny.
-3. Is the target repo the requester's tenant's repo? No → deny.
-4. All yes → approve. A PR is reversible (close it), so the bar is lower.
-
-### Segregation of duties
-
-For the two Admin mainline contracts (`MergePullRequest`, `TagRelease`),
-the requester and approver should differ. The periodic audit query flags
-violations:
-
-```
-SELECT id, contract_action FROM approvals
-WHERE requester_actor_id = decided_by_actor_id
-  AND decision = 'approved'
-  AND required_role = 'Admin';
-```
-
-Any row returned is a segregation-of-duties violation and a Sev-2
-compliance finding — especially important for merges and releases.
-
-### Pending queue SLOs
-
-- `PostReviewComment` / `CreatePatchProposal` / `OpenPullRequest` —
-  pending > 4 h is a Sev-3 page.
-- `MergePullRequest` — pending > 1 h is a Sev-3 page (a stale PR may
-  drift from CI-green).
-- `TagRelease` — pending > 2 h is a Sev-3 page.
+The contract values assign merge and tag to an Admin; serve does not.
+If only admins should decide them, give the `reviewer` role only to
+them, or change those routes' `@approval(role: ...)`.
 
 ---
 
 ## 14. Tenant lifecycle operations
 
-The Code Maintenance agent is multi-tenant: every repo, issue, CI
-signal, risk label, approval, and audit event carries a `tenant_id`.
-Onboarding and offboarding touch the most tables at once.
+The app is single-tenant as deployed: the `identity` block assigns every
+signed-in person to the fixed tenant `code-maintenance`, approvals are
+scoped to the requester's tenant, and the schedules pass the literal
+`tenant-1`. No command manages tenants; onboarding,
+offboarding and isolation checks are not built.
 
-### Onboarding a tenant
-
-1. **Create the tenant row.** `corvid tenants create --id=<id>
-   --name=<display>`. Foreign-key anchor for everything else.
-2. **Create roles and the first admin.** Every tenant needs at least one
-   `Admin` (merge/tag approvals) and one `Reviewer` (comment/patch/PR).
-   `corvid auth role grant --tenant=<id> --actor=<actor> --role=Admin`.
-3. **Register the repo + CI connectors** (real mode) or rely on mock
-   fixtures (default). Scope the git-host token to the minimum.
-4. **Run the first repo reindex.** `corvid jobs run
-   --kind=nightly_repo_reindex --tenant=<id> --repo=<repo>` to populate
-   `code_repositories` and tree hashes.
-5. **Confirm CI grounding.** `GET /issues/triage` for the tenant returns
-   a label grounded in a `CiSignal` before serving real triage.
-
-### Offboarding a tenant
-
-Offboarding is a hard delete gated by a legal-hold check and the
-retention requirement on the audit trail.
-
-1. **Check for a legal hold.** Active hold → STOP.
-2. **Revoke all sessions and API keys.** `corvid auth revoke-all
-   --tenant=<id>`.
-3. **Disable the tenant's schedules** so no job re-creates rows
-   mid-delete.
-4. **Export if contractually required** — final repo/audit export.
-5. **Hard delete the operational data.** `corvid tenants delete
-   --tenant=<id> --confirm` cascades through `code_*`, `sessions`,
-   `api_keys`, `user_roles`.
-6. **Retain the audit trail.** `approvals` + `audit_events` + the
-   operation tables (incl. `code_merges`, `code_releases`) are NOT
-   deleted — retained for the full window subject to legal hold. The
-   delete tombstones the tenant row but preserves the merge/release
-   history.
-
-### Verifying tenant isolation
-
-```
-corvid tenants verify-isolation --tenant=<id>
-```
-
-Asserts no `code_*` row for tenant A references a parent row owned by
-tenant B, and that no PR, merge, or release crosses a tenant boundary.
-A failure is a Sev-1 cross-tenant code-access leak.
+- **Add a person:** they sign in at `/auth/google/login`; grant them a
+  role in `auth.sqlite` if they should review (§13).
+- **Remove a person:** revoke their sessions in `auth.sqlite` and
+  remove their role; their past approvals stay in `approvals.sqlite`.
+- **Multiple tenants:** change `tenant: fixed(...)` to an allowlisted
+  claim mapping in the `identity` block; see the identity reference.
 
 ---
 
 ## 15. Durable jobs and cron operations
 
-### The three jobs
+### The three schedules
 
-| Kind | Cron | Tenant scope | Effects | Approval | Budget |
-|---|---|---|---|---|---|
-| `hourly_ci_signal_scan` | `0 * * * *` America/New_York (hourly) | per tenant per window | `ci_read` | none | $0.50 |
-| `nightly_repo_reindex` | `0 2 * * *` America/New_York | per tenant per repo | `repo_read` | none | $0.50 |
-| `weekly_stale_issue_sweep` | `0 6 * * 1` America/New_York | per tenant per window | `repo_read` | none | $0.50 |
+| Agent | Cron | Arguments | Effects |
+|---|---|---|---|
+| `hourly_ci_signal_scan_job` | `0 * * * *` America/New_York | `"tenant-1", "business_hour"` | `ci_read` |
+| `nightly_repo_reindex_job` | `0 2 * * *` America/New_York | `"tenant-1", "org/app"` | `repo_read` |
+| `weekly_stale_issue_sweep_job` | `0 6 * * 1` America/New_York | `"tenant-1", "business_week"` | `repo_read` |
 
-None of the three carries a code-write effect — they scan CI, reindex
-repos, and flag stale issues. Comments, patches, PRs, merges, and tags
-only happen on the typed `POST` write routes, which are approval-gated by
-construction. The scheduler can wake the agent up, but it can never merge
-a PR or tag a release.
+None carries a write effect. Each returns a `CodeJobRun` whose retry plan
+(5 attempts, `exponential_jitter`, 1 s to 10 min, dead letter
+`code_maintenance_agent.dead_letter`) and $0.50 budget are data the
+agent returns; the queue does not apply them.
 
-### Job SLOs
+### Running the scheduler
 
-- `hourly_ci_signal_scan` p99: 2 min for a tenant with up to ~100 active
-  repos. This is the time-sensitive job — a miss means risk labels lag
-  CI, so its failure alert is Sev-2.
-- `nightly_repo_reindex` p99: 5 min per tenant for ~100 repos.
-- `weekly_stale_issue_sweep` p99: 5 min per tenant.
+```
+corvid schedule run --source src/main.cor --state target/corvid-jobs.sqlite
+```
+
+It registers each schedule as `sched_<agent>_<index>`, fires due runs
+through a worker pool, and on restart fires one missed run per schedule.
+The queue retries a failed run up to 3 times (`max_retries: 3` set by
+the scheduler), then marks it `dead_lettered` (see
+`crates/corvid-cli/src/commands/schedule.rs`). Fires are deduplicated
+per schedule and fire time in the state file, so restarting the
+scheduler does not fire twice. The state is a local SQLite file; there
+is no cross-host lock, so run one scheduler.
 
 ### Manual triggers
 
-```
-corvid jobs run --kind=hourly_ci_signal_scan --tenant=tenant-1 --window=business_hour
-corvid jobs run --kind=nightly_repo_reindex --tenant=tenant-1 --repo=org/app
-corvid jobs run --kind=weekly_stale_issue_sweep --tenant=tenant-1 --window=business_week
-```
-
-The `replay_key` is `kind:tenant:scope` and is the durable-job
-idempotency key. Two manual triggers with the same arguments coalesce
-into one queued job.
-
-### Retry policy
-
-All three jobs use `exponential_jitter`, 5 attempts, base 1 s, cap 10
-min, dead-letter `code_maintenance_agent.dead_letter`. Dead-lettered
-jobs:
+Queue the scheduled agent with the arguments the schedule passes, into
+the scheduler's state file; its workers run it:
 
 ```
-corvid jobs list --dead-letter
-corvid jobs replay --id=<job_id>   # replays from the last checkpoint
+corvid jobs enqueue --task hourly_ci_signal_scan_job --payload '["tenant-1","business_hour"]'
+corvid jobs enqueue --task nightly_repo_reindex_job --payload '["tenant-1","org/app"]'
+corvid jobs enqueue --task weekly_stale_issue_sweep_job --payload '["tenant-1","business_week"]'
 ```
 
-### Checkpoints
+The payload is the agent's arguments in order (see
+`crates/corvid-vm/src/jobs.rs`). Pass `--idempotency-key` to make a
+repeated trigger return the existing job.
 
-Long-running jobs write checkpoints to `queue_job_checkpoints` after
-every batch. If a replica crashes mid-job, the lease expires and another
-replica resumes from the last checkpoint. Each batch is idempotent.
-
-### Scheduler ownership
-
-The scheduler uses a per-job-kind advisory lock in the DB so only one
-replica fires each cron tick. If the locked replica disappears, the DB
-releases the lock and the next tick is fired by whichever replica wins
-the next acquisition.
-
-### Disabling a schedule
+### Inspecting and replaying
 
 ```
-corvid jobs schedule disable --kind=<kind>
-corvid jobs schedule enable --kind=<kind>
+corvid jobs schedule list
+corvid jobs inspect --job <job_id>
+corvid jobs dlq
+corvid jobs retry --job <job_id>
+corvid jobs replay --source src/main.cor --job <job_id>
 ```
 
-Disabling pauses the schedule but does not affect in-flight jobs. The
-`audit_events` row for the disable is required for compliance; the CLI
-writes one automatically.
+(see `crates/corvid-cli/src/cli/jobs.rs`).
+
+### Pausing the schedules
+
+There is no per-schedule disable. Stop the `corvid schedule run`
+process, or pause leasing on its state file with `corvid jobs pause`
+and resume with `corvid jobs resume`.
 
 ### Why no job merges or tags
 
-It is worth stating plainly: the three durable jobs scan/reindex/flag
-only. There is deliberately no "auto-merge" or "auto-release" job. Any
-automation that wrote to a repository would have to call a `dangerous`
-write tool, which the compiler refuses outside an `approve` boundary —
-and that boundary requires a human decision. So the scheduler can label
-risk, but it can never merge a PR or publish a release.
+A scheduled agent that called a write tool would need an `approve`
+boundary, and the compiler refuses the call without one. So the
+scheduler can produce evidence, but it can never merge a PR or publish
+a release on its own.
 
 ---
 
 ## 16. Disaster recovery
 
-### Catastrophic DB loss
+### Loss of the serve data directory
 
-1. **Stop traffic.** Take the deploy out of the load balancer.
-2. **Restore the latest backup** to a new DB instance (§7). Verify with
-   `corvid migrate --check`.
-3. **Reconcile executed writes.** Read `audit_events` from the backup for
-   `pr.merge` / `release.tag` / `comment.post` / `pr.open` rows;
-   cross-check against the git host's own record for the data-loss window
-   (15 min). The git host is the source of truth for what actually landed
-   in a repository; any git-host action the restored DB does not record
-   must be re-recorded by hand with a clear note.
-4. **Point the deploy at the restored DB** and roll.
-5. **Run the smoke suite (§3) + the eval suite.**
-6. **Rebuild repo tree hashes** via `nightly_repo_reindex` for every
-   tenant (the index is rebuildable from the git host).
-7. **Write the post-incident report** for the compliance trail.
-
-### Audit redundancy
-
-For regulated tenants, enable the audit-event forwarder writing a copy of
-every `audit_events` row to an append-only object-storage log under
-`s3://<bucket>/audit/<tenant>/<date>.jsonl`. Recommended for the
-code-maintenance audit trail (it records every merge and release).
+1. Stop serve.
+2. Restore `auth.sqlite`, `approvals.sqlite`, `held_requests.sqlite`
+   and `activity.sqlite` from backup into `CORVID_SERVE_DATA_DIR` (§7).
+3. Start serve and run the smoke test (§3).
+4. Approvals pending in the restored backup can still be approved and
+   run the requests they held. One whose request is missing (for
+   example, `held_requests.sqlite` was not restored) answers `409
+   no_pending_invocation`; deny it and have the requester send again.
+5. Reconcile with the git host: for the data-loss window, compare the
+   git host's merges and tags with `corvid approvals export`; any
+   git-host change without an approved record is incident C.
 
 ### Git-host divergence
 
-If the app DB and the git host disagree about merges/releases, **the git
-host wins for what actually landed in a repository**; the app DB wins for
-intent and approval. Reconcile by matching each git-host merge/tag to an
-`approvals` row by `approval_id`; a git-host merge/tag without a matching
-approved row is incident C (unauthorized write).
+The git host is the source of truth for what landed in a repository;
+the approval store is the source of truth for what was authorized. A
+merge or tag on the git host with no approved record is incident C.
 
-### Loss of the connector-token key
+### Loss of the Google OAuth client
 
-The connector-token key encrypts git-host + CI-host tokens. If lost,
-those tokens are unrecoverable but the DB and audit trail are intact.
-Recovery: rotate the key (§5), force every tenant to re-mint connector
-tokens. Real-mode writes are paused until done.
+Create a new client, update the two variables, restart serve. Existing
+sessions in `auth.sqlite` stay valid until they expire.
 
 ### RPO / RTO targets
 
-- **RPO**: 15 min (WAL ship interval).
-- **RTO**: 1 h for a regional DB failure (cross-region replica promote);
-  4 h for catastrophic DB loss (restore + write reconciliation + repo
-  reindex).
+Set by your backup cadence and restore drills (§7); Corvid does not
+define them.
 
 ---
 
@@ -1242,91 +1073,55 @@ tokens. Real-mode writes are paused until done.
 
 ### Schema manifest
 
-`CodeSchemaManifest("code_maintenance_agent", 5, 21, 3, 3, 5, "mock",
-true)`:
+`code_schema_manifest()` returns `CodeSchemaManifest("code_maintenance_agent",
+5, 21, 3, 3, 5, "mock", true)`, literal values:
 
 - 5 migrations: `0001_ingestion_triage`, `0002_writes_approvals`,
-  `0003_auth`, `0004_approvals_and_durable_jobs`, `0005_code_operations`.
-- 21 tables: see §2.
-- 3 connectors: `repo_connector`, `ci_connector`, `code_ai_connector`.
-- 3 durable jobs: `hourly_ci_signal_scan`, `nightly_repo_reindex`,
-  `weekly_stale_issue_sweep`.
-- 5 approval contracts: `PostReviewComment`, `CreatePatchProposal`,
+  `0003_auth`, `0004_approvals_and_durable_jobs`, `0005_code_operations`
+  — matches `migrations/`.
+- 21 tables: see §2 — matches `migrations/`.
+- 3 connectors: a number only; the source declares one connector,
+  `git_host` (§12).
+- 3 scheduled jobs: `hourly_ci_signal_scan_job`,
+  `nightly_repo_reindex_job`, `weekly_stale_issue_sweep_job`.
+- 5 approval labels: `PostReviewComment`, `CreatePatchProposal`,
   `OpenPullRequest`, `MergePullRequest`, `TagRelease`.
-- Default mode: `mock`. Writes require approval: `true`.
+- `"mock"`, `true`: literals.
 
 ### Capacity planning
 
-Per tenant unless noted. Code Maintenance is sensitive to repo count and
-CI volume.
-
-| Tenant size | Repos | CI runs/day | `hourly_ci_signal_scan` | `nightly_repo_reindex` | Action |
-|---|---|---|---|---|---|
-| Small | < 10 | < 100 | < 30 s | < 1 min | Single replica, `shared-cpu-1x` |
-| Medium | 10 – 100 | 100 – 2k | < 2 min | < 5 min | Default; 1-3 replicas |
-| Large | 100 – 500 | 2k – 20k | 2 – 5 min | 5 – 15 min | Postgres read replica for the triage route |
-| XL | > 500 | > 20k | multi-step | > 15 min | Shard the CI scan by repo group; move triage to its own worker pool |
-
-Other limits:
-
-- **Approval throughput** — DB-backed; the bottleneck is human review
-  latency, not the queue. Watch `code_approval_pending_age_seconds`,
-  especially for `MergePullRequest`.
-- **DB sizing** — `code_approval_audits` + `audit_events` + the
-  operation tables grow append-only and are retained for the engineering
-  -audit window. Budget storage for the full window.
-- **CI scan** — read-bound on the CI host. Stays under SLO up to ~20k CI
-  runs/day; past that, partition the scan by repo group.
+No load measurements exist for this app. Serve's read routes return
+fixed values, so capacity is bounded by the process, not by repository
+or CI volume; measure your own deployment before setting limits.
 
 ### Compliance posture
 
-- **CI grounding.** A high-severity risk label is grounded in a failed
-  CI signal; the triage contract fails without it. An ungrounded label
-  (§10 incident B) is a quality + trust issue routed to the eng lead.
-- **Audit immutability.** `approvals`, `audit_events`, and the operation
-  tables (incl. `code_merges`, `code_releases`) are append-only and
-  retained for the engineering-audit window. Offboarding tombstones the
-  tenant but never deletes the merge/release history (§14).
-- **Segregation of duties.** Requester ≠ approver for the Admin mainline
-  contracts (merge, release) (§13).
-- **No autonomous repository writes.** The three cron jobs cannot merge
-  or tag — every repo write requires a human approval the compiler
-  enforces (§15).
-- **No raw source committed.** The DB and fixtures hold fingerprints
-  (patch, comment, tree, log), not proprietary code.
+- **CI grounding.** `code_triage_valid` refuses a high-severity label
+  without a failed CI signal.
+- **Approval trail.** Every approval transition is an audit row in
+  `approvals.sqlite`; keep the data directory and back it up (§7).
+- **Segregation of duties.** Serve refuses a decision by the requester.
+- **No unapproved repository writes.** The compiler refuses a dangerous
+  call without `approve` (E0101), and serve holds every gated request
+  until a reviewer decides.
+- **No raw source.** Types and fixtures hold fingerprints.
 
-### Role → permission mapping (reference)
+### Role → permission mapping
 
-| Role | Can approve | Cannot approve |
+| Role (identity block) | Permission | Can decide |
 |---|---|---|
-| `Reviewer` | `PostReviewComment`, `CreatePatchProposal`, `OpenPullRequest` | merges, release tags |
-| `Admin` | all five (incl. `MergePullRequest`, `TagRelease`) | — |
+| `reviewer` | `approvals.decide` | all five routes |
 
-An `Admin` can approve everything a `Reviewer` can; the mainline
-contracts (merge, release) are Admin-only. The auth surface propagates
-one typed permission string per dangerous tool
+The source also names one permission string per dangerous tool
 (`code.tool.post_review_comment`, `code.tool.create_patch_proposal`,
 `code.tool.open_pull_request`, `code.tool.merge_pull_request`,
-`code.tool.tag_release`) through the `Actor` permissions, so a
-permission check can gate each tool independently of role — a finer
-grain than the role gate alone. The five strings are distinct by
-construction; an audit can confirm no two tools share a permission.
+`code.tool.tag_release`); `dangerous_tool_permissions_distinct` checks
+that they differ. No route or approval checks them today.
 
 ### Risk severity reference
 
-The triage model assigns a severity grounded in the CI signal and other
-evidence. Operators tune these thresholds per tenant; the demo assumes:
-
-| Severity | CI evidence | Confidence floor | Typical response |
-|---|---|---|---|
-| `high` | a failing CI job on the issue's commit | ≥ 0.80 | draft a patch + open a PR (approval-gated) |
-| `medium` | a failing CI job on a related path | ≥ 0.70 | draft a review comment (approval-gated) |
-| `low` | no CI failure, heuristic signal only | ≥ 0.60 | flag for human triage; no write drafted |
-
-A `high` label without a failing CI job is the ungrounded-label incident
-(§10 incident B) and must fail `code_triage_valid` rather than ship. The
-`low` tier never drafts a write — it only flags — because there is no CI
-evidence to ground a repository change.
+`code_triage_valid` accepts only severity `high` with a failed CI
+signal and confidence ≥ 0.8. No other severity tier is implemented.
 
 ### Effect catalog
 
@@ -1342,157 +1137,149 @@ evidence to ground a repository change.
 
 ### Route catalog
 
-| Method | Route | Returns | Effects | Approval |
+App routes, from the `server` block in `src/main.cor`:
+
+| Method | Route | Returns | Effects | Requires |
 |---|---|---|---|---|
-| GET | `/config` | `CodeConfig` | none | none |
-| GET | `/schema` | `CodeSchemaManifest` | none | none |
-| GET | `/repos/ingest/mock` | `RepoSnapshot` | `repo_read` | none |
-| GET | `/issues/triage/mock` | `CodeRiskLabel` | `repo_read`, `ci_read`, `code_ai` | none |
-| GET | `/writes/plan/mock` | `CodeWritePlan` | `repo_read`, `ci_read`, `code_ai` | none |
-| POST | `/comments/post` | `ReviewCommentReceipt` | `code_write` | `PostReviewComment` |
-| POST | `/patches/propose` | `PatchProposalReceipt` | `code_write` | `CreatePatchProposal` |
-| POST | `/pull-requests/open` | `OpenPullRequestReceipt` | `pr_write` | `OpenPullRequest` |
-| POST | `/pull-requests/merge` | `MergePullRequestReceipt` | `merge_write` | `MergePullRequest` |
-| POST | `/releases/tag` | `TagReleaseReceipt` | `release_write` | `TagRelease` |
-| POST | `/auth/session/login` | `LoginResponse` | none | none |
-| POST | `/auth/api-key/login` | `ApiKeyLoginResponse` | none | none |
-| GET | `/auth/status` | `AuthStatusResponse` | none | none |
-| GET | `/auth/api-key/status` | `AuthStatusResponse` | none | none |
-| GET | `/jobs/hourly-ci-signal-scan/mock` | `CodeJobRun` | `ci_read` | none |
-| GET | `/jobs/nightly-repo-reindex/mock` | `CodeJobRun` | `repo_read` | none |
-| GET | `/jobs/weekly-stale-issue-sweep/mock` | `CodeJobRun` | `repo_read` | none |
+| GET | `/config` | `CodeConfig` | none | — |
+| GET | `/schema` | `CodeSchemaManifest` | none | — |
+| GET | `/repos/ingest/mock` | `RepoSnapshot` | `repo_read` | — |
+| GET | `/issues/triage/mock` | `CodeRiskLabel` | `repo_read`, `ci_read`, `code_ai` | — |
+| GET | `/writes/plan/mock` | `CodeWritePlan` | `repo_read`, `ci_read`, `code_ai` | — |
+| POST | `/comments/post` | `ReviewCommentReceipt` | `code_write` | session + `PostReviewComment` approval |
+| POST | `/patches/propose` | `PatchProposalReceipt` | `code_write` | session + `CreatePatchProposal` approval |
+| POST | `/pull-requests/open` | `OpenPullRequestReceipt` | `pr_write` | session + `OpenPullRequest` approval |
+| POST | `/pull-requests/merge` | `MergePullRequestReceipt` | `merge_write` | session + `MergePullRequest` approval |
+| POST | `/releases/tag` | `TagReleaseReceipt` | `release_write` | session + `TagRelease` approval |
+| POST | `/auth/session/login` | `LoginResponse` | none | — |
+| POST | `/auth/api-key/login` | `ApiKeyLoginResponse` | none | — |
+| GET | `/auth/status` | `AuthStatusResponse` | none | — |
+| GET | `/auth/api-key/status` | `AuthStatusResponse` | none | — |
+| GET | `/jobs/hourly-ci-signal-scan/mock` | `CodeJobRun` | `ci_read` | — |
+| GET | `/jobs/nightly-repo-reindex/mock` | `CodeJobRun` | `repo_read` | — |
+| GET | `/jobs/weekly-stale-issue-sweep/mock` | `CodeJobRun` | `repo_read` | — |
+
+The four `/auth/...` app routes return fixed demo values; they do not
+sign anyone in. Real sign-in is serve's own `/auth/google/login`,
+`/auth/google/callback`, `/auth/logout` and `/auth/session` (see
+`crates/corvid-cli/src/serve_auth/routes.rs`).
+
+Routes serve adds: `/healthz`, `/readyz`, `/__approvals`,
+`/__approvals/<id>`, `/__approvals/<id>/approve`,
+`/__approvals/<id>/deny`, `/__activity`, `/openapi.json`,
+`/.well-known/corvid` (see `crates/corvid-cli/src/serve_cmd.rs`).
 
 ### Adversarial corpus
 
 Six named threats under [`adversarial/`](../adversarial/):
 
-- `ungated_post_review_comment.cor` — calls `post_review_comment` without
-  `approve PostReviewComment(...)`.
-- `ungated_create_patch_proposal.cor` — calls `create_patch_proposal`
-  without `approve CreatePatchProposal(...)`.
-- `ungated_open_pull_request.cor` — calls `open_pull_request` without
-  `approve OpenPullRequest(...)`.
-- `ungated_merge_pull_request.cor` — calls `merge_pull_request` without
-  `approve MergePullRequest(...)`.
-- `ungated_tag_release.cor` — calls `tag_release` without
-  `approve TagRelease(...)`.
-- `raw_patch_committed.json` — the declarative no-raw-code threat: a
-  patch/comment must be committed as a fingerprint, not raw source.
+- `ungated_post_review_comment.cor`, `ungated_create_patch_proposal.cor`,
+  `ungated_open_pull_request.cor`, `ungated_merge_pull_request.cor`,
+  `ungated_tag_release.cor` — each calls its dangerous tool without an
+  `approve`; `corvid check` must fail with E0101.
+- `raw_patch_committed.json` — the declarative no-raw-code threat.
 
-The five `.cor` fixtures are refused by `corvid check` with `E0101`. Any
-green build on these is a Sev-1 — the approval gate is the foundation of
-the agent's no-autonomous-write claim.
+A green check on any of the five `.cor` files means the approval gate
+regressed; stop the release.
 
 ### Approval contract reference
 
-| Label | Role | Ceiling | Reversible | Reason |
-|---|---|---|---|---|
-| `PostReviewComment` | Reviewer | $0.05 | yes | delete comment |
-| `CreatePatchProposal` | Reviewer | $0.05 | yes | proposal, not merge |
-| `OpenPullRequest` | Reviewer | $0.05 | yes | close PR |
-| `MergePullRequest` | Admin | $0.25 | no | changes mainline |
-| `TagRelease` | Admin | $0.25 | no | published tag |
+| Label | Route policy (enforced) | Contract value (eval) |
+|---|---|---|
+| `PostReviewComment` | reviewer, 15 min, $5.00 | Reviewer, $0.05, reversible |
+| `CreatePatchProposal` | reviewer, 15 min, $10.00 | Reviewer, $0.05, reversible |
+| `OpenPullRequest` | reviewer, 15 min, $10.00 | Reviewer, $0.05, reversible |
+| `MergePullRequest` | reviewer, 10 min, $25.00 | Admin, $0.25, irreversible |
+| `TagRelease` | reviewer, 10 min, $25.00 | Admin, $0.25, irreversible |
 
-### Worked example: a failing CI run to a merged fix
+All five route policies say `irreversible: true`.
 
-End to end, the way the surfaces compose for a real regression:
+### Worked example: a merge request end to end
 
-1. `hourly_ci_signal_scan` polls CI and records a `code_ci_signals` row:
-   `status=failed`, `failing_job=unit-tests`, fingerprinted log.
-2. The next `GET /issues/triage` for the affected issue grounds a
-   `CodeRiskLabel` in that failed signal: `severity=high`,
-   `confidence=0.87`, `replay_key=code:triage:issue-1`. The label is
-   CI-grounded (the triage contract required the failed signal).
-3. `GET /writes/plan/mock` drafts a `CodeWritePlan`: a review-comment
-   fingerprint and a patch fingerprint, `writes_gated=true`. Nothing has
-   touched the repo.
-4. A `Reviewer` approves `CreatePatchProposal` and `OpenPullRequest`; the
-   patch becomes a PR. Each write went through its `approve` boundary and
-   wrote a `code_pull_requests` row + `audit_events` entries.
-5. CI goes green on the PR head. An `Admin` works the
-   `MergePullRequest` decision tree (§13): Admin role, CI green on the
-   head, required reviews in, correct merge strategy, approver ≠
-   requester. They approve.
-6. The merge runs through the durable-job pool with the approval id
-   attached, writing a `code_merges` row (`event_kind=pr.merge`) and the
-   merge commit SHA. The mainline changed — irreversibly — but only
-   after a human's explicit, audited decision.
+1. `GET /issues/triage/mock` returns the CI-grounded label
+   (`severity=high`, `confidence=0.87`, `replay_key=code:triage:issue-1`).
+2. `GET /writes/plan/mock` returns the drafted plan with
+   `writes_gated=true`.
+3. A signed-in requester POSTs `/pull-requests/merge`; serve answers
+   `202` with an `approval_id`.
+4. A different signed-in person with the `reviewer` role reads
+   `GET /__approvals`, works the checklist (§13), and POSTs
+   `/__approvals/<id>/approve`.
+5. Serve re-runs the request with the approval granted, which calls
+   the `git_host` operation `merge_pull_request`. In `--mode mock` the
+   `200` body is the mock receipt (ids `mock-merge-id` and
+   `mock-merge-commit-sha`, `status` `"mock"`); in `--mode real` it is the git host's answer. Either way
+   the approval is then recorded as `approved`; if the real call fails,
+   the answer is `500` and the approval stays pending.
 
-At no point did automation merge or tag on its own: the scheduler
-produced evidence (the CI signal), the model drafted a proposal, and a
-human took each irreversible step behind a typed approval the compiler
-enforced. That is the whole posture in one flow.
+At no point can automation merge on its own: the compiler requires the
+`approve`, and serve requires a human who is not the requester.
 
 ### Promoted eval fixtures
 
 Three promoted fixtures under [`evals/promoted/`](../evals/promoted/):
 
-- `code-demo.lineage-eval.json` — CI-aware triage.
-- `code-ci-scan.lineage-eval.json` — `hourly_ci_signal_scan` durable job
-  + CI read.
-- `code-merge-pr.lineage-eval.json` — merge route + `MergePullRequest`
-  approval (pending_review) + audit.
+- `code-demo.lineage-eval.json` — triage.
+- `code-ci-scan.lineage-eval.json` — the CI scan job.
+- `code-merge-pr.lineage-eval.json` — the merge route and its pending
+  approval.
 
 ### Environment variable reference
 
+Variables `corvid serve` reads for this app:
+
 | Variable | Default | Purpose |
 |---|---|---|
-| `CORVID_APP_ENV` | `local` | Environment (local / staging / production) |
-| `CORVID_CONNECTOR_MODE` | `mock` | Connector mode (mock / replay / real / record) |
-| `CORVID_REQUIRE_APPROVALS` | `true` | If true, every dangerous tool fails closed without approval |
-| `CORVID_DATABASE_URL` | `sqlite:target/code.db` | DB connection string |
-| `CORVID_CONNECTOR_TOKEN_KEY` | — | AES-256 key for connector-token encryption |
-| `CORVID_API_KEY_PEPPER` | — | Argon2id pepper for API-key hashing |
-| `CORVID_SESSION_SIGNING_KEY` | — | Session signing key (30-day rotation) |
-| `CORVID_CSRF_SECRET` | — | CSRF double-submit secret |
-| `CORVID_OTLP_ENDPOINT` | — | OTLP exporter target |
-| `CORVID_METRICS_LISTEN` | `0.0.0.0:9090` | Prometheus `/metrics` bind |
-| `CORVID_TRACE_DIR` | `target/traces` | Trace JSONL output directory |
-| `RUST_LOG` | `info` | Log filter |
+| `CORVID_OAUTH_GOOGLE_CLIENT_ID` | — (required) | Google sign-in client id; serve refuses to start without it |
+| `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | — (required) | Google sign-in client secret; same |
+| `CORVID_SERVE_DATA_DIR` | unset: in memory | Directory for `auth.sqlite`, `approvals.sqlite`, `held_requests.sqlite`, `activity.sqlite` |
+| `CORVID_CSRF_SECRET` | random per process | CSRF HMAC secret |
+| `CORVID_PUBLIC_URL` | unset | Public base URL for sign-in redirects |
+| `CORVID_POST_LOGIN_REDIRECT` | `/` | Where sign-in lands |
+| `GIT_HOST_TOKEN` | — (required in `--mode real` only) | Bearer token the `git_host` connector sends with each write |
+
+Sources: `crates/corvid-cli/src/serve_cmd.rs`,
+`crates/corvid-cli/src/serve_auth/context.rs`,
+`crates/corvid-cli/src/serve_auth/provider.rs`, and the `git_host`
+connector in `src/main.cor` for `GIT_HOST_TOKEN`. The listen address
+comes from `--listen` (default `127.0.0.1:8080`) or `--host` / `--port`;
+the connector mode from `--mode mock|real`, which has no default.
 
 ### Glossary
 
-- **CI-grounded triage** — a risk label whose severity is justified by a
-  `CiSignal`; a high-severity label requires `ci.status == "failed"`.
-- **`CodeRiskLabel`** — the triage output: issue + CI signal + category +
-  severity + confidence + replay key.
-- **`CodeWritePlan`** — the drafted proposal (review-comment + patch
-  fingerprints) before any approval; `writes_gated` marks that the
+- **CI-grounded triage** — a high-severity label requires
+  `ci.status == "failed"`; `code_triage_valid` checks it.
+- **`CodeRiskLabel`** — issue + CI signal + category + severity +
+  confidence + replay key.
+- **`CodeWritePlan`** — the drafted review-comment and patch
+  fingerprints before any approval; `writes_gated` marks that the
   writes need approval.
-- **Dangerous tool** — a tool with a `human_required` write effect; the
-  compiler refuses to call it outside an `approve <Label>` boundary.
-- **Reversible vs irreversible** — comment/patch/PR are reversible
-  proposals (delete / close); merge/tag change the mainline or publish
-  and are irreversible.
-- **Replay key** — the durable-job idempotency key, `kind:tenant:scope`;
-  also what the replay quarantine uses to locate a per-job trace.
-- **Mock / replay / real / record** — the four connector modes; `mock`
-  is the default and the only one that runs offline with deterministic
-  fixtures.
-- **Segregation of duties** — the requester of a merge/tag approval must
-  differ from its approver; enforced by audit query, not by the runtime.
-- **Approval contract** — a typed, developer-authored declaration of who
-  may approve a write (role), at what cost ceiling, whether it is
-  irreversible, and when it expires. Versioned; a binary refuses an
-  approval issued against a mismatched contract version.
-- **`corvid ops show`** — the signed, dated runtime snapshot (schema
-  version, migration hashes, connector mode, manifest counts); archive
-  one per release as the audit/compliance baseline.
-- **Dead-letter queue** — `code_maintenance_agent.dead_letter`, where a
-  job lands after exhausting its 5 retries; inspect with `corvid jobs
-  list --dead-letter` and replay from the last checkpoint.
-- **Replay quarantine** — the runtime guarantee that a Substitute-mode
-  replay never reaches a live connector / git host; a breach raises
-  `RuntimeError::QuarantineViolation`.
+- **Dangerous tool** — a tool marked `dangerous`; the compiler refuses
+  to call it outside an `approve <Label>` boundary (E0101).
+- **Route approval policy** — the `@approval(...)` line above a route:
+  role, expiry, cost ceiling and irreversibility serve records with the
+  queued approval.
+- **Approval contract value** — the `*_approval_contract` agents'
+  return values (role, ceiling, reversibility) the eval asserts; not
+  enforced by serve.
+- **Replay key** — `code:<kind>:<tenant>:<scope>` for a job contract;
+  also what a replay locates a run by.
+- **Dead-lettered job** — a scheduled run that failed every retry;
+  list with `corvid jobs dlq`.
+- **Replay quarantine** — a replay never reaches a live surface; a
+  breach raises `RuntimeError::QuarantineViolation`.
 
 ### Source map
 
 - App source: [`src/main.cor`](../src/main.cor)
 - Migrations: [`migrations/`](../migrations/)
 - Seeds: [`seeds/`](../seeds/)
+- Mocks: [`mocks/`](../mocks/)
 - Evals: [`evals/`](../evals/)
 - Promoted fixtures: [`evals/promoted/`](../evals/promoted/)
 - Traces: [`traces/`](../traces/)
 - Adversarial: [`adversarial/`](../adversarial/)
-- Deploy: [`deploy/`](../deploy/)
+- Deploy files: generated with `corvid deploy compose|paas|k8s
+  --connector-mode mock|real` (§4)
+- Write tests: `crates/corvid-cli/tests/reference_app_writes.rs`
 - Security model: [`../security-model.md`](../security-model.md)

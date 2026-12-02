@@ -111,6 +111,17 @@ pub enum IrConnectorAuth {
     Basic { username_secret: String, password_secret: String },
 }
 
+impl IrConnectorAuth {
+    /// The names of the secrets this auth reads, in order, as the source's
+    /// `ConnectorAuth::secret_names` gives them.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match self {
+            Self::Bearer { secret } | Self::Header { secret, .. } => vec![secret],
+            Self::Basic { username_secret, password_secret } => vec![username_secret, password_secret],
+        }
+    }
+}
+
 /// A connector's token-bucket rate limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IrRateLimit {
@@ -204,6 +215,10 @@ pub struct IrServer {
     pub id: DefId,
     pub name: String,
     pub routes: Vec<IrRoute>,
+    /// `runs kept:` in milliseconds (durable action runs DR-1).
+    pub runs_kept_ms: Option<u64>,
+    /// `runs at once:` (durable run concurrency DC-1), checked to 1..=256.
+    pub runs_at_once: Option<u32>,
     pub span: Span,
 }
 
@@ -470,11 +485,36 @@ pub struct IrModel {
     /// `transcribes: true` (AI breadth B1): the model turns audio into a
     /// transcript, through its provider.
     pub transcribes: bool,
+    /// `speaks: mp3` and `voice: "alloy"` (AI breadth B2): the model turns
+    /// text into speech in that format and voice, through its provider.
+    pub speaks: Option<String>,
+    pub voice: Option<String>,
+    /// `draws: png` and `size: "1024x1024"` (AI breadth B3): the model draws
+    /// images in that format and size, through its provider.
+    pub draws: Option<String>,
+    pub size: Option<String>,
+    /// `quality: low`: the provider's quality setting, which sets what a
+    /// drawing costs, so it is declared, never the provider's default.
+    pub quality: Option<String>,
     /// The model's price, from `input_cost_per_million` and
     /// `output_cost_per_million` (model prices MP-1). The checker holds the
     /// two to both or neither.
+    /// What the model declares for capability routing (declared model
+    /// routing DM-1): its capability, output format, privacy tier,
+    /// jurisdiction and latency tier, as written.
+    pub routing: IrModelRouting,
     pub price: Option<IrModelPrice>,
     pub span: Span,
+}
+
+/// A model's routing fields, as its declaration writes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IrModelRouting {
+    pub capability: Option<String>,
+    pub output_format: Option<String>,
+    pub privacy_tier: Option<String>,
+    pub jurisdiction: Option<String>,
+    pub latency_tier: Option<String>,
 }
 
 /// What a million tokens cost on a model, in dollars, as providers publish it.
@@ -486,6 +526,9 @@ pub struct IrModelPrice {
     pub cache_read_per_million: Option<f64>,
     /// A million prompt tokens written to the provider's cache.
     pub cache_write_per_million: Option<f64>,
+    /// A million prompt and completion tokens through the provider's batch
+    /// API (batch requests BR-3), declared together or not at all.
+    pub batch_per_million: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -531,6 +574,9 @@ pub struct IrPrompt {
     /// `with provider_cache` (AI breadth B6b): the provider may cache the
     /// prompt's fixed text.
     pub provider_cache: bool,
+    /// `with batch` (batch requests BR-3): sent to the provider's batch
+    /// API from a durable job, which waits for the answer.
+    pub batch: bool,
     /// Judged output guard (slice 50l): (criteria, min score).
     pub judged_guard: Option<(String, f64)>,
     pub backpressure: Option<BackpressurePolicy>,
@@ -1690,6 +1736,21 @@ pub enum IrCallKind {
     /// model's provider. It answers a `Stream<Segment>`, recorded and
     /// replayed as a local speech model's transcript is.
     TranscribeHosted { model: String },
+    /// `narrator.speak(text)` on a declared model that `speaks:` a format
+    /// (AI breadth B2): the text goes to the model's provider. It answers
+    /// `Bytes` in the declared format.
+    Speak { model: String },
+    /// `painter.draw(prompt)` on a declared model that `draws:` a format (AI
+    /// breadth B3): the prompt goes to the model's provider. It answers
+    /// `Bytes` in the declared format.
+    Draw { model: String },
+    /// `ranker.rerank(query, items, fn (item) -> text)` on an imported
+    /// cross-encoder (AI breadth B4): `name` is the import's alias. It
+    /// answers the items best first, each with the reranker's score.
+    Rerank {
+        name: String,
+        declared_in: Option<std::path::PathBuf>,
+    },
     /// Something we couldn't resolve (graceful degradation).
     Unknown,
 }

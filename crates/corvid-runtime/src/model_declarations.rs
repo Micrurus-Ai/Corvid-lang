@@ -21,8 +21,39 @@ pub struct ModelDeclaration {
     /// `transcribes: true`: it turns audio into a transcript (AI breadth B1).
     #[serde(default)]
     pub transcribes: bool,
+    /// `speaks:` and `voice:`: it turns text into speech in that format and
+    /// voice (AI breadth B2).
+    #[serde(default)]
+    pub speaks: Option<String>,
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// `draws:` and `size:`: it draws images in that format and size (AI
+    /// breadth B3).
+    #[serde(default)]
+    pub draws: Option<String>,
+    #[serde(default)]
+    pub size: Option<String>,
+    #[serde(default)]
+    pub quality: Option<String>,
     /// What a million tokens cost on it, in dollars.
     pub price: Option<DeclaredPrice>,
+    /// What it declares for capability routing (declared model routing
+    /// DM-1).
+    #[serde(default)]
+    pub routing: DeclaredRouting,
+    /// The longest prompt it takes, in tokens, when declared.
+    #[serde(default)]
+    pub context_window: Option<u64>,
+}
+
+/// A declared model's routing fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclaredRouting {
+    pub capability: Option<String>,
+    pub output_format: Option<String>,
+    pub privacy_tier: Option<String>,
+    pub jurisdiction: Option<String>,
+    pub latency_tier: Option<String>,
 }
 
 /// A declared price per million tokens.
@@ -37,6 +68,10 @@ pub struct DeclaredPrice {
     /// A million prompt tokens written to the provider's cache.
     #[serde(default)]
     pub cache_write_per_million: Option<f64>,
+    /// A million prompt and completion tokens through the provider's batch
+    /// API (batch requests BR-3).
+    #[serde(default)]
+    pub batch_per_million: Option<(f64, f64)>,
 }
 
 impl DeclaredPrice {
@@ -48,15 +83,11 @@ impl DeclaredPrice {
         self.output_per_million / corvid_ast::TOKENS_PER_PRICE
     }
 
-    /// The declared prices, for [`crate::CallPrices::cost`].
-    pub fn prices(&self) -> crate::CallPrices {
-        let per_token = |per_million: f64| per_million / corvid_ast::TOKENS_PER_PRICE;
-        crate::CallPrices {
-            per_token_in: self.per_token_in(),
-            per_token_out: self.per_token_out(),
-            per_cache_read_token: self.cache_read_per_million.map(per_token),
-            per_cache_write_token: self.cache_write_per_million.map(per_token),
-        }
+    /// The declared prices, for [`crate::CallPrices::cost`]: exactly the
+    /// amounts written. `None` when one is not a finite number.
+    pub fn prices(&self) -> Option<crate::CallPrices> {
+        crate::CallPrices::per_million(self.input_per_million, self.output_per_million, self.cache_read_per_million, self.cache_write_per_million)?
+            .with_batch_per_million(self.batch_per_million)
     }
 }
 
@@ -68,11 +99,25 @@ impl ModelDeclaration {
             model_id: model.provider_model.clone(),
             embeds: model.embeds,
             transcribes: model.transcribes,
+            speaks: model.speaks.clone(),
+            voice: model.voice.clone(),
+            draws: model.draws.clone(),
+            size: model.size.clone(),
+            quality: model.quality.clone(),
+            routing: DeclaredRouting {
+                capability: model.routing.capability.clone(),
+                output_format: model.routing.output_format.clone(),
+                privacy_tier: model.routing.privacy_tier.clone(),
+                jurisdiction: model.routing.jurisdiction.clone(),
+                latency_tier: model.routing.latency_tier.clone(),
+            },
+            context_window: model.context_window,
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
                 cache_read_per_million: price.cache_read_per_million,
                 cache_write_per_million: price.cache_write_per_million,
+                batch_per_million: price.batch_per_million,
             }),
         }
     }
@@ -113,11 +158,19 @@ mod tests {
             model_id: Some("gpt-4o-mini".into()),
             embeds: None,
             transcribes: false,
+            speaks: None,
+            voice: None,
+            draws: None,
+            size: None,
+            quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: Some(DeclaredPrice {
                 input_per_million: 0.15,
                 output_per_million: 0.6,
                 cache_read_per_million: Some(0.075),
                 cache_write_per_million: None,
+                batch_per_million: None,
             }),
         }];
         let text = serde_json::to_string(&declarations).unwrap();
@@ -126,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_price_per_million_is_a_price_per_token() {
-        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0, cache_read_per_million: None, cache_write_per_million: None };
+        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0, cache_read_per_million: None, cache_write_per_million: None, batch_per_million: None };
         assert!((price.per_token_in() - 0.000003).abs() < 1e-15);
         assert!((price.per_token_out() - 0.000015).abs() < 1e-15);
     }

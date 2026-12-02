@@ -1,0 +1,1 @@
+Serve speech or an image straight to a page: write a route as `-> audio mp3` or `-> image png` and return the bytes, for example `narrator.speak(text)`. The page gets the raw file with its media type, so an `<audio>` or `<img>` element can use the route directly.

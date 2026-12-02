@@ -110,6 +110,9 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0256` | `TypeErrorKind::BudgetModelUnpriced` | `@budget` on an agent that can reach a prompt routed to a declared model whose provider bills per token, with no price. Its calls would cost an unknown amount, so the budget could not hold them (model prices MP-2). |
 | `E0257` | `TypeErrorKind::ApproximateSearchUnavailable` | `searched approximately` where no approximate index can serve it: not an embedding column, or not on PostgreSQL (embeddings E3b-3). |
 | `E0258` | `TypeErrorKind::GroundedTableNotSearchable` | `table T grounded:` with no embedding column: only a `nearest` search grounds its results, so the word would change nothing (embeddings E4c-1). |
+| `E0259` | `TypeErrorKind::MediaRouteFormatMismatch` | A route answering `-> audio mp3` returns a `speak` or `draw` call of a model whose declared format differs (routes with media MR-1). |
+| `E0260` | `TypeErrorKind::BatchPromptUnusable` | `with batch` on a prompt a batch API cannot answer: one that streams, calls functions, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is routed to a local model (batch requests BR-3). |
+| `E0261` | `TypeErrorKind::RoutingCandidateUnpriced` | A prompt routes by `requires:` and could choose a declared model a billed provider serves with no price: routing picks the cheapest, and an unknown price would rank as free (declared model routing DM-1). |
 
 ## E03xx: Names and imports
 
@@ -142,6 +145,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0338` | `ModuleLoadError::Cycle` | Modules import each other in a cycle. |
 | `E0339` | `model import` | An imported model file could not be opened: it is missing, not a model Corvid reads, invalid, or its backend was not built into this corvid. |
 | `E0340` | `model import` | An imported model file does not match its pinned `hash:sha256:`. |
+| `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. |
 
 ## E04xx: JSON and records
 
@@ -229,6 +233,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0723` | `TypeErrorKind::TracesPolicyInvalid` | A served program's `traces:` declaration (lineage L3) is missing, declared twice, or asks for recording not built yet. |
 | `E0725` | `TypeErrorKind::RouteQueryFieldType` | A route's `query` record with a field the server cannot read from a query string; `field` is empty when the query type is not a record at all. |
 | `E0729` | `TypeErrorKind::InvalidStreamView` | A browser renderer cannot consume the declared route in this view. |
+| `E0730` | `TypeErrorKind::RunRetentionInvalid` | `runs kept:` on a server is not a fixed, positive duration (durable action runs DR-1). |
+| `E0731` | `TypeErrorKind::RunsAtOnceInvalid` | A server's `runs at once:` (durable run concurrency DC-1) is not a whole number from 1 to 256. |
 
 ## E08xx: Connectors
 
@@ -282,6 +288,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- |
 | `W0201` | `TypeWarningKind::UnsafePythonImport` | `effects: unsafe` on a Python import is explicit but should be reviewed. |
 | `W0202` | `TypeWarningKind::InferenceNeedsAnnotation` | An unannotated binding whose initializer cannot determine its full type (slice 45q): `x = []` (element type Unknown) or `x = None` (payload type Unknown). Downstream checking weakens to Unknown-accepts-everything; an annotation restores full checking. |
+| `W0210` | `TypeWarningKind::RetiredCall` | A call to a declaration marked `@retired("…")` (retired declarations RD-1). It still works; the warning names the reason, so the program learns where to change and to what. |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. |
 
 ## W03xx: Warnings: names

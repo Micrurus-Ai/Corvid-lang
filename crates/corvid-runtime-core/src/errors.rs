@@ -82,6 +82,30 @@ pub enum RuntimeError {
     /// approval queue store rather than in this RuntimeError.
     ApprovalQueued { approval_id: String },
 
+    /// A durable job waits for something outside the program, such as a
+    /// provider's batch (batch requests BR-2): not a failure, so the job
+    /// is not retried as one. The worker releases it to run again at
+    /// `until_ms`, when its journal serves every call it already made.
+    JobWaiting { until_ms: u64, reason: String },
+
+    /// A `with batch` prompt was called outside a durable job (batch
+    /// requests BR-3): a batch answers within hours, and only a durable job
+    /// can wait for it without holding a worker.
+    BatchOutsideDurableJob { prompt: String },
+
+    /// A `with batch` prompt's model is served by a provider with no batch
+    /// API. Refused, never sent as an ordinary call at the ordinary price.
+    BatchUnsupported { prompt: String, model: String, provider: String },
+
+    /// The provider's batch finished without an answer to this call.
+    BatchFailed { prompt: String, batch_id: String, reason: String },
+
+    /// The provider certainly refused a batch submission (a client error such
+    /// as a rate limit or a bad request), so nothing was submitted and the
+    /// next run may submit again. A failure that leaves it unknown whether
+    /// the batch exists is any other error.
+    BatchNotSubmitted { provider: String, reason: String },
+
     /// Approval flow failed for a non-deny reason (timeout, IO).
     ApprovalFailed(String),
 
@@ -224,6 +248,11 @@ impl RuntimeError {
             | Self::PythonPolicyDenied { .. }
             | Self::ApprovalDenied { .. }
             | Self::ApprovalQueued { .. }
+            | Self::JobWaiting { .. }
+            | Self::BatchOutsideDurableJob { .. }
+            | Self::BatchUnsupported { .. }
+            | Self::BatchFailed { .. }
+            | Self::BatchNotSubmitted { .. }
             | Self::ApprovalFailed(_)
             | Self::Marshal(_)
             | Self::StoreConflict { .. }
@@ -302,6 +331,19 @@ impl fmt::Display for RuntimeError {
             }
             Self::ApprovalQueued { approval_id } => {
                 write!(f, "approval queued for review (id `{approval_id}`)")
+            }
+            Self::JobWaiting { reason, .. } => write!(f, "the job is waiting: {reason}"),
+            Self::BatchOutsideDurableJob { prompt } => write!(
+                f,
+                "the prompt `{prompt}` is sent `with batch`, which answers within hours, so it runs only in a durable job: enqueue the agent with `corvid jobs enqueue`, or remove `with batch`"
+            ),
+            Self::BatchUnsupported { prompt, model, provider } => write!(
+                f,
+                "the prompt `{prompt}` is sent `with batch`, but `{model}` is served by `{provider}`, which has no batch API here: route it to a provider with one (OpenAI, Anthropic), or remove `with batch`"
+            ),
+            Self::BatchNotSubmitted { provider, reason } => write!(f, "`{provider}` refused the batch, so nothing was submitted: {reason}"),
+            Self::BatchFailed { prompt, batch_id, reason } => {
+                write!(f, "the provider's batch `{batch_id}` for the prompt `{prompt}` finished without an answer: {reason}")
             }
             Self::ApprovalFailed(msg) => write!(f, "approval flow failed: {msg}"),
             Self::Marshal(msg) => write!(f, "value marshalling failed: {msg}"),

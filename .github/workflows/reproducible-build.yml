@@ -31,6 +31,16 @@ on:
   pull_request:
     branches: [main]
 
+# At most one run at a time on main, and only the newest push waiting: a
+# push that arrives while one is waiting replaces it, since the newest
+# commit holds everything before it, and the running one always finishes,
+# so main always has a result. On a pull request a new push cancels the
+# stale run. Without this, every push ran in full, and a busy day's queue
+# fell hours behind (2026-11-30).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 

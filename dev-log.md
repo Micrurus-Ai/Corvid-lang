@@ -4,6 +4,271 @@
 
 The project board reads whole cards. A screen with private fields needs a narrower action result. The review desk selects the caller's row once through a shared lookup and projects its document and review status into a record used by both the page and the delegated action. The note stays on the human page. The verification script reads the protected screen, calls the tool before and after the person's revision-checked change, then retries the same token after revocation. Per-tab selection remains on the frontend roadmap. [Design](docs/proposals/declared-screen-state.md)
 
+### Exact money, EM-3: `@budget` adds worst cases exactly at compile time
+
+The compile-time check added each step's worst case as floating-point dollars. So `@budget($0.30)` refused a program making three $0.10 calls, because the sum was 0.30000000000000004. A budget error also rounded to four decimal places, so a $0.00002 cost read as `$0.0000`, which looks free.
+
+**Now:**
+- **Read as written:** `$0.15` is read from its digits into `Decimal`, never through a float. The AST's cost, the config defaults and the whole cost analysis are exact.
+- **Worst cases:** a worst case too large for `Decimal` is held at the largest amount it holds. That over-estimate fails every budget, rather than wrapping or under-estimating.
+- **No tolerances left:** the budget comparison and the composition-law checks drop their `1e-9` tolerances.
+- **One money format:** budget errors use the same formatter as `corvid cost` and `corvid graph`, which shows every digit with at least three decimals. The old form was `constraint requires $0.5000`; it is now `$0.500`.
+
+**What stays a number:** the AST's JSON keeps costs as numbers whenever the number reads back as exactly the same amount, and writes decimal text otherwise, so existing readers see no change. The IR, the ABI and the graph document still carry floats derived from the exact amounts. Every written amount survives that conversion. Carrying `Decimal` there too is filed on the roadmap.
+
+**Proof:**
+- at compile time, three $0.10 calls fit `@budget($0.30)` and a fourth is refused, with `$0.300` and `$0.400` in the error;
+- a $0.00000015 cost keeps every digit;
+- worst cases add, scale and saturate exactly;
+- the JSON adapter round-trips both forms;
+- the type checker's and driver's 780 tests pass, along with the AST, parser, ABI, IR and differential-verify crates.
+
+This completes exact money: prices, costs, totals and budgets are exact from the source to the run, in both engines.
+
+### The installers find the latest release without GitHub's API
+
+The macOS platform-parity job failed on a pull request: no prebuilt archive exists for that machine, so the installer falls back to building from source, and it asked GitHub's API for the latest stable tag. The API rate-limits unauthenticated requests, which a shared CI runner or an office network quickly reaches. It answered 403, and the install failed.
+
+**Now:** both installers (`install.sh` and `install.ps1`) first read the latest tag from where the website's `releases/latest` page redirects (`.../releases/tag/<tag>`). That page is not rate-limited. The API is the second try, and when both fail, the error names both and says to set `CORVID_VERSION`.
+
+**Proof:** `install/test_source_install.py` now installs twice: once through the API, and once with the API refusing and only the redirect answering. The live page redirects to `v0.1.0`.
+
+**Found while checking this PR:** the Windows offline-upgrade test had failed on `main` since 2026-11-29, and it was a real bug. The installer runs with `$ErrorActionPreference = 'Stop'`, and Windows PowerShell 5.1 turns a program's redirected stderr into errors that `Stop` makes fatal. So when GitHub could not be reached, the tag check's `git ls-remote` printed `unable to access` and ended the install with a raw PowerShell error, before the clone could report the network problem. The tag check now runs with `Continue` and reads only git's exit code.
+
+### Exact money, EM-2: a compiled program's budget is exact too
+
+EM-1 made the interpreter's money exact, but a compiled native program still added floating-point dollars in its observation scopes. A $0.30 `@budget` there stopped the third of three $0.10 calls, so the two ways of running a program disagreed on the same source.
+
+**Now:**
+- **Exact spend:** the scopes keep their spend and budgets as `Decimal` and take each call's exact cost from the runtime. Both engines stop at the same amount.
+- **Overflow:** a spend past what `Decimal` holds passes every budget and stops the program, rather than wrap.
+- **The C interface:** it keeps its numbers. A budget a host or compiled code passes in is read exactly, and the spend it reads back comes from the exact amount. A spend past an exact amount reads as infinite, never small.
+
+**Proof:**
+- three $0.10 calls fit a $0.30 budget in a native observation;
+- a spend past `Decimal`'s range passes its budget and reads as infinite;
+- the parallel-arm tests charge exact spends;
+- the runtime's unit tests pass, as do the native budget parity tests and the native prompt and tool tests.
+
+**Still to do:** EM-3, the compile-time cost check.
+
+### Exact money, EM-1: a run's costs and budgets are exact
+
+Before this, a model call's cost, the usage ledger and the run-time budget check all added floating-point dollars. Three calls of $0.10 came to 0.30000000000000004, so a run with a $0.30 budget stopped at its third call although it was within budget. A hundred thousand calls of $0.00045 did not total $45. The fan-out's up-front budget check needed a `1e-12` tolerance to work around the same error.
+
+**Now:**
+- **Prices and a call's cost:** prices are exact `Decimal` amounts per million tokens. A call's cost is the rates times the tokens, with the point moved six places, so it is exact.
+- **Totals:** the usage ledger, its totals and the `observe` summary add exactly.
+- **Budgets:** the interpreter keeps budgets and spend exact, and compares them with no tolerance.
+- **Overflow:** an amount past what `Decimal` holds is an error, or a cost recorded as unknown. It is never wrapped and never recorded as $0.
+
+**Why `Decimal`, not another money type:** it is already the language's exact number, with 28 decimal places and checked arithmetic. Integer micro-dollars cannot hold a price of $0.075 per million tokens.
+
+**How written amounts get in:** `$0.15` is still parsed as a number. The runtime reads it back as the shortest decimal that parses to that number, which is exactly what was written. That is why EM-3, the parser and compile-time side, can come later.
+
+**Found and strengthened:**
+- **Cached calls:** a budget charged a cached call at the full input price, while the ledger charged the cache's own price. They now go through the one formula, so a budget is charged what the ledger records.
+- **The fan-out check's tolerance** is gone.
+- **`Decimal`** gained `Default`, which is zero.
+
+**Proof:**
+- a $0.30 budget runs three $0.10 calls;
+- 100,000 calls of $0.00045 total exactly $45;
+- 10,000 calls priced at $0.15 and $0.60 per million total exactly $4.50;
+- the budget tests now assert exact amounts in place of a tolerance;
+- the runtime, interpreter and decimal crates' 922 tests pass, as do the driver's price and budget tests.
+
+**Still to do:**
+- EM-2: native observation scopes;
+- EM-3: the compile-time cost check.
+
+### Embeddings from a local model (E5)
+
+`import model "<sentence-transformers folder>" as minilm` gives `Embedding<minilm>` and `minilm.embed(text)`, in-process. With the local reranker (B4), a program embeds, searches and reranks with no provider.
+
+Built in three commits: the shared folder reading (`text_model`, which the reranker now uses too), the encoder with a tiny test model, then the language and runtime.
+
+Decisions:
+- **The folder says the length** and the pooling; the source repeats neither. Pooling is the model's own (mean under the mask, or the first token, normalized when listed); any other is refused, never approximated.
+- **A text too long is refused, never cut,** pointing to `text.chunks`.
+- **One identity function.** `ir_embedding_identity` gives a declared model's identity and a local folder's (its files' SHA-256 under the `local` provider); the runtime registry and the PostgreSQL column comment both call it, so what a column records is what a search checks. The same files give the same identity on every machine.
+- **Everything after `embed` is shared:** the local embedder plugs into the embedding registry, so tracing, replay, the length check, tables, `nearest` and budgets are the hosted path's.
+- **One name across the program,** as for language models (`E0339`), since vectors are known by the model's name.
+
+**Found and fixed:** the table test harness created tables from a program at a fixed path, so a program importing a model folder could not be set up; `create_tables_at` names the program's place.
+
+**Proof:** `crates/corvid-models/tests/sentence_encoder_folders.rs` and `crates/corvid-driver/tests/local_embeddings.rs`, the latter on SQLite and PostgreSQL.
+
+### Reranking with a local cross-encoder (B4)
+
+`ranker.rerank(query, items, fn (item) -> text)` scores each item's text against the query with an imported cross-encoder folder and returns the items best first. The owner chose a local model first: OpenAI, Anthropic and Gemini have no reranking API, and Cohere and the others are new billed accounts.
+
+Decisions:
+- **The folder, not a new file type.** A sentence-transformers cross-encoder export is `config.json`, `tokenizer.json` and an ONNX model. Corvid reads it through the `ModelFile` and tokenizer it already has, told from a Whisper folder by its architecture, and pins it by the SHA-256 of the three files.
+- **A function picks the text,** as `nearest` takes one for the column, so any typed record is rerankable.
+- **Search results keep what they carry.** `Ranked` and `Grounded<Ranked>` items come back as the same type with the new score; grounded ones keep their sources and confidence, so citing still works after a rerank. Other items become `Ranked`.
+- **Determinism:** equal scores keep the items' order, and the trace records the scores, not the order, so a replay orders alike.
+- **Only the passage is cut** to the model's length; a query that leaves no room fails by name.
+
+**Proof:** `crates/corvid-models/tests/reranker_folders.rs` (a folder is recognised, scores through pair tokenization with the query's own words counting nothing, a passage is cut to length, a two-label model and a missing file are refused, the identity follows the files) and `crates/corvid-driver/tests/reranker_imports.rs` (records and plain text reranked; traced and replayed; ties keep order; typing and refusals; `@budget`; a grounded `nearest` search reranked keeps its sources). The test model is a tiny cross-encoder written in code; nothing is downloaded.
+
+### The table tests' pgvector setup survives a crowd
+
+Desktop's first loaded gate after the search-path change failed three table tests at the one-time move of pgvector into `corvid_extensions`: another process used the type, or a test's own `CREATE EXTENSION` ran, at that moment, and the setup panicked without the database's words. It now skips the lock and the move once pgvector is in place, which is every run but the first, and retries a failed attempt after rolling it back, showing the database's message and code if every try fails.
+
+**Proof:** eight concurrent runs of six table test files, starting from pgvector in `public`, all pass.
+### Model prices, MP-3: an unpriced call's cost is unknown, never $0
+
+Outside a budget, a call to a billed provider's model with no price still runs, and it was recorded as costing $0. Totals, `observe` and lineage then reported a complete-looking spend that was not.
+
+**Now:**
+- Every usage record carries `cost_known`. It is true when the model is priced, or its provider bills nothing (Ollama, a test mock), and false for an unpriced billed call.
+- The `llm.usage` event carries `cost_known` and `prices`, the per-million rates the cost came from, so a replay or an audit recomputes the cost from the event alone.
+- The ledger's totals and the `observe` summary count `unknown_cost_calls` and leave them out of `cost_usd`.
+- Lineage spans carry `cost_known` (left out when true, so lineage written before reads unchanged) and render as `cost=unknown`.
+
+The flag is `cost_known` rather than the design's `priced`, because a free local call is not unpriced: its cost is known to be $0.
+
+**Proof:**
+- the ledger and summary count unknown calls apart;
+- a lineage step of unknown cost renders as unknown, and old lineage reads as known;
+- a call's rates read back per million, cache rates included;
+- the runtime's 603 tests and the CLI's `observe` and lineage tests pass.
+
+### `trace-diff --stack` walks the range that was typed, even in CI
+
+The first pull request through GitHub CI failed seven `stacked_driver` tests. When `GITHUB_BASE_REF` and `GITHUB_HEAD_REF` were set, as on every pull-request job, `corvid trace-diff --stack` replaced the commits the caller typed with the job's branch names, and the test's own repository has no such branches. That was a hidden default, not only a test problem: a developer passing explicit commits in CI was silently given another range.
+
+Now `--stack` always walks the positional `<base>..<head>`. The CI boundaries are taken only when asked for by name, `--stack=ci`, which is refused outside a CI job and records the range it walked. No workflow or document used the old behaviour.
+
+**Proof:** `stacked_driver` passes with and without the pull-request variables set, and a new test checks that the typed range wins inside a CI environment, that `--stack=ci` reads it, and that it is refused outside one.
+### Agent activity, AA-1b: a waiting request survives a restart; a revoked grant cannot be confirmed
+
+An assistant's request waiting for its person lived in an in-memory map, so a restart of `corvid serve` lost it, though its history entry stayed `pending` forever. The activity store now holds it. A request waits in a `waiting_confirmation` table, with the action, the person, the grant it came under and its inputs, as the action's own input decoder reads them back. Confirming finds it there, and a decision ends it once, so of two deciders at the same moment only one goes on. The map is gone, so one durable store answers both the history and the confirmation.
+
+**B11-4, done with it:** a request made under a grant that the person revoked, or that expired, before they decide is not confirmed. It answers `410` `grant_revoked`, nothing runs, and the history records the confirmation as `revoked`.
+
+**Proof:** `cargo test -p corvid-cli --test serve_activity`:
+- an assistant's request under a grant survives a restart and is confirmed and run;
+- a request whose grant is revoked first is refused with `410` and recorded;
+- the store's own test that a waiting request survives reopening and ends once.
+
+### Agent activity, AA-2: undo a reversible change, and keep a newer edit
+
+A person can now undo what was done in their name, for any action whose effects allow it. `POST /__activity/<id>/undo`:
+- checks the action's `requires` for them afresh;
+- checks that every row the change wrote still holds the revision the change left it at;
+- restores the rows in one transaction.
+
+If any row moved on, nothing is restored, and the answer is `409` `Conflict.Changed` with the current rows, so a teammate's newer edit is kept.
+
+**Which actions can be undone is the compiler's decision.** An action is undoable when everything it can reach is reversible in the effect system: its tools declare `reversible: true`, and it otherwise only writes tables. The existing effect walk gained a strict mode for this. The scheduling walk treats what it cannot see as reversible and never looks inside fan-out bodies, lambdas or `atomic:` blocks; the strict walk enters all three and counts anything unseen as irreversible.
+
+**Undo restores exactly what changed.** A reversible run carries a `ChangeLog`. The interpreter records each insert, save and delete at the language's one table write point: the row before and the revision after. Nothing is written for undo by the action's author.
+
+**Narrowed:** a table with `Secret` columns never offers undo, because its public form hides the secret and a restore would write the redaction over the real value.
+
+**Found:**
+- the scheduling walk's blind spots, filed on the roadmap;
+- my undo test at first covered only a save, so insert and delete are now proved with a second app.
+
+**Proof:**
+- `serve_activity_undo`, the board's `move_card`: restore, a conflict that keeps the newer edit, and refusal after revocation;
+- `serve_activity_undo_rows`, an expense tracker: an insert and a delete undone;
+- `undo_reversibility`: an irreversible tool reached directly, in a fan-out, or through a helper agent rules undo out.
+
+### A native link never reads a half-written runtime archive
+
+Under the gate's parallel load, the first native build of a test sometimes failed right after the runtime's sources changed. The Mac session saw the same in a ten-way stress run. Cargo rewrites `target/<profile>/libcorvid_runtime.a` in place when any process rebuilds it, and native builds both check that file's stamp and link it, so a check or a link could read half an archive.
+
+**The fix:**
+- A checked development archive is linked from a whole copy named for its runtime stamp. The copy is written to a temporary name and renamed into place, so it is complete the moment it exists.
+- Copies for older stamps are removed. An installed archive, which no build rewrites, is linked where it is.
+- Rebuilds within one process run one at a time, and a stamp check that reads the archive mid-rewrite rebuilds and reads it again, a few times, before the archive is called stale.
+
+**Proof:** a unit test that a checked archive is linked from a settled copy and an older copy is removed; the driver's 44 native tests and the native parity tests through the new path.
+### A source-built CLI deploys with the first nightly that contains it
+
+Nightlies are built once a day now, so the Dockerfile a source-built CLI wrote, pinned to `nightly-<date>-<its commit>`, almost always named a release that does not exist, and `docker build` failed. The pin is now `containing-<date>-<commit>`. When the image is built, the Dockerfile lists the published nightlies on or after that date, oldest first, and asks GitHub's compare API which commit contains the CLI's; the first that does is installed, the closest match. When none contains it yet (the commit is newer than the last nightly, or never reached main), the build stops and says the next nightly comes at 02:37 UTC or a tag can be passed, rather than quietly installing a different Corvid than the one that packaged the app. A hosted release still pins its own tag.
+
+**Found:** the packager's version rule had a second copy in its test, which could drift; both now call `default_corvid_version`.
+
+**Proof:** the Dockerfile test checks the default and that the resolver handles `containing-`; CI runs it (this slice is the first landed through a pull request and GitHub CI).
+
+### OpenAI holds every variant to its fields
+
+The live-provider run caught OpenAI answering the sum type `Tone` with three fields for `Harsh`, which has one. A variant's fields travel as a tuple, which OpenAI's strict mode cannot say, so every reply type holding a sum type was sent without strict mode: the model was shown the shape, not held to it, and the first live run had passed by luck.
+
+For OpenAI and providers speaking its API, a tuple is now asked for as an object with a required `item_0`, `item_1`, ... per position, which strict mode holds, length and types included; a variant with no fields leaves out its always-empty `fields`. `answer_from_openai` turns each back into an array, following the variant the answer names, before traces, replay or decoding read it, so nothing else changes. Pair-maps' `[key, value]` pairs are held the same way. Replies in the old array form still pass through.
+
+**Proof:** unit tests in `openai_strict.rs` (a sum type and a pair-map are sent strictly and read back), the CLI's fake-provider test now sees the strict schema, and the live run on main checks it against the real OpenAI.
+
+### The media models are checked against the real OpenAI
+
+The embedding, transcription, speech and image models were tested only against a fake server, which proves Corvid matches what we believe the API is, not that the API agrees. `live_providers.rs` now also calls OpenAI's real media models through declared models on every live run: an embedding of the declared length, MP3 speech, a transcript of that same speech that keeps its words, and a PNG at `quality: low`, about two cents a run. OpenAI draws with `gpt-image-1` only for a verified organization, so an unverified account skips the image check with a notice saying why, rather than failing every run.
+
+### An image model declares its quality
+
+Found while planning live checks for the media models: `draw` sent no quality, so OpenAI's default (`auto`) decided what each drawing cost, a hidden cost default the laws forbid. A model that `draws:` must now say `quality:`, which is sent to the provider and is part of the identity a replay matches. Leaving it out is an error naming why.
+
+### Images from a prompt, the format and size declared (B3)
+
+A declared model that `draws: png` (or `jpeg`, `webp`) with a `size:` has `draw(prompt)`, which returns the provider's image as `Bytes`. Frontend agreed the design in review item 14.
+
+First, in its own commit, speech and images got one path: `generate_media` traces the call, replays the recorded media and holds the answer to the declared format; `media_kind` reads audio and image files from their bytes against the contract's upload lists; and `MediaFormat` is one list of speech and image formats in `corvid-ast`. Without it, images would have copied speech's code.
+
+Decisions:
+- **`size:` is required,** as width by height: the provider never picks one.
+- **A drawing prompt is a prompt.** Unlike `speak`, `draw` refuses `Tainted` text without `trusted(...)`, since it instructs a model.
+- **The program holds the image.** An answer that is a link instead of the image is refused, so the trace has the image and a replay gives it back.
+
+**Proof:** `crates/corvid-driver/tests/image_generation.rs` against a mock OpenAI server, and unit tests for reading the answer and recognising image files.
+
+### Speech from text, the format and voice declared (B2a)
+
+A declared model that `speaks: mp3` (or `wav`, `flac`) and names its `voice:` has `speak(text)`, which returns the provider's speech as `Bytes`. Frontend agreed the design in review item 14.
+
+Decisions:
+- **One field for the capability and its shape.** `speaks: mp3` reads as `embeds: 1536` does. The formats are one list in `corvid-ast`, read by the checker and the runtime, each one an `Upload<Audio>` accepts (a test holds that), so speech can be sent back in to a transcription model.
+- **The voice is declared, never picked.** Omitting `voice:` is an error.
+- **The answer is held to the format** before the program sees it, read from the bytes with the recogniser transcription uses.
+- **The audio is in the trace.** A replay must give the same audio back, so it is recorded with its media type and SHA-256; the identity hashes the voice and format with the model.
+- **Speaking a transcript needs no `trusted`.** Reading words aloud is not acting on them.
+
+Split off as B2b: a route returns the audio as `Bytes`, which a page receives as base64 text. Serving it with its media type, for an `<audio>` element, changes what the contract describes, so it needs its own proposal and frontend review.
+
+**Proof:** `crates/corvid-driver/tests/speech_synthesis.rs` against a mock OpenAI server: the audio comes back in the declared format; the request names the model, voice and format; the trace holds the text and the audio's media type and hash; a replay gives back the same audio without the provider; a WAV or non-audio answer is refused by name; format, voice, methods and effects are checked; `@budget` charges `$0.015`; a transcript's words can be spoken.
+
+### CI keeps up: superseded runs wait no longer, and the nightly is daily
+
+On 2026-11-30 results on `main` fell hours behind. Every push started about seven workflows in full, and three sessions pushed about fifteen times, against free runners that take about twenty jobs at once, five on macOS. Measured per push: `release` about 205 runner-minutes (it built and published a nightly on every push, two of its six builds on macOS), `ci` about 109, the rest about 31.
+
+- `ci`, `demo-verify`, `app-deploy-smoke` and `reproducible-build` run once at a time per ref, with only the newest push waiting; on a pull request a new push cancels the stale run.
+- The owner chose a daily nightly: `release` runs at 02:37 UTC and on version tags, and a scheduled run builds nothing when `main` has not moved since the last nightly.
+
+Filed: a source-built CLI's Dockerfile pins a nightly of its own commit, which now usually does not exist.
+
+### Agent activity, AA-1: a person reloads what was done in their name
+
+The board's "visible agent activity" was blocked on history the backend kept. Now every action call made for a signed-in person is one durable record, readable through `GET /__activity` and `GET /__activity/<id>`.
+
+**Four parts, never merged:** who asked (the person, or an assistant under a named grant), the person's confirmation, a reviewer's approval, and what happened when it ran. Each part is set where it happens:
+- `propose` records an assistant's request with its confirmation `pending`;
+- the person's decision sets the confirmation;
+- the run sets the execution, or, when it queues, the approval;
+- the reviewer's decision sets the approval, and the run it releases sets the execution.
+
+So a confirmed move that failed reads as confirmed and failed.
+
+**Found and fixed on the way:**
+- The approval endpoint answers `"approved"` with a declared error inside its result. The record keeps that call's approval `approved` and its execution `failed`, apart.
+- Serve's `signed_in()` policy was private to the assistant endpoint, with a second copy in the delegation routes. The activity reads use the assistant endpoint's, now shared. The delegation copy is left for a refactor commit.
+
+**Narrowed and filed (AA-1b):** a pending confirmation is still held in memory, so one waiting at a restart cannot be confirmed afterward, though its record stays.
+
+**Proof:**
+- `cargo test -p corvid-cli --test serve_activity`: a person's own move succeeds, and an assistant's request waits, is confirmed and fails, with every part distinct; the history is identical after a restart; another person sees none of it; revoked access is refused.
+- The store's own tests: the parts kept apart, only the owner's entries, reopening the store.
 ### Table tests never search `public`
 
 Desktop saw `a_missing_table_names_the_migration_commands` fail again under a loaded workspace gate: the program ran, as if its table existed. Each test has its own schema, but its search path also held `public`, added for pgvector's type. A table anything else left in `public`, such as the migration planner's work in a scratch database that is the same database, stood in for the one the test never created.

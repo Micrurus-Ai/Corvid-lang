@@ -272,6 +272,11 @@ impl DefaultJobRuntimeExecutor {
                     output_fingerprint: Some(fingerprint),
                 })
             }
+            // The job waits for something outside the program, such as a
+            // provider's batch (batch requests BR-2): released, not failed.
+            Err(crate::errors::InterpError { kind: crate::errors::InterpErrorKind::Runtime(RuntimeError::JobWaiting { until_ms, reason }), .. }) => {
+                Ok(JobOutcome::Wait { until_ms, reason })
+            }
             Err(err) => Ok(JobOutcome::Failure {
                 failure_kind: "AgentInterpreter".to_string(),
                 failure_fingerprint: err.to_string(),

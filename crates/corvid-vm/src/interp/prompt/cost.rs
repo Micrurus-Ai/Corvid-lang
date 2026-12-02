@@ -174,11 +174,18 @@ impl<'ir> Interpreter<'ir> {
         model_name: &str,
         rendered: &str,
         usage: TokenUsage,
-    ) -> f64 {
+        reply_bytes: u64,
+        span: Span,
+    ) -> Result<super::super::Decimal, InterpError> {
+        // Tokens a provider did not report are bounded by bytes, as the
+        // contract's cost bound counts them: every supported tokenizer makes
+        // at most one token per byte, so a budget is never charged less than
+        // the call cost. A characters-over-four estimate could be four times
+        // too low, and an unreported reply used to be charged nothing.
         let prompt_tokens = if usage.prompt_tokens > 0 {
             usage.prompt_tokens as u64
         } else {
-            super::super::effect_compose::estimate_tokens(rendered)
+            rendered.len() as u64
         };
         let completion_tokens = if usage.completion_tokens > 0 {
             usage.completion_tokens as u64
@@ -187,14 +194,26 @@ impl<'ir> Interpreter<'ir> {
         } else if usage.total_tokens > 0 {
             usage.total_tokens as u64
         } else {
-            0
+            reply_bytes
         };
-        match self
+        // The runtime's one exact formula, with the cache's tokens, so a
+        // budget is charged what the usage ledger records for the same call
+        // (exact money EM-1).
+        let priced = TokenUsage {
+            prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
+            completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
+            total_tokens: 0,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+        };
+        let cost = self
             .runtime
-            .describe_named_model(model_name, prompt_tokens, completion_tokens)
-        {
-            Ok(selection) if selection.cost_estimate > 0.0 => selection.cost_estimate,
-            _ => prompt.effect_cost,
+            .model_call_cost_for(model_name, priced, prompt.batch)
+            .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
+        if cost > super::super::Decimal::ZERO {
+            Ok(cost)
+        } else {
+            super::super::exact_amount(prompt.effect_cost, span)
         }
     }
 
@@ -254,6 +273,7 @@ impl<'ir> Interpreter<'ir> {
         calibration_actual: Option<bool>,
         span: Span,
     ) -> Result<PromptCallResult, InterpError> {
+        let reply_bytes = reply_text_bytes(&response_value);
         let declared_result_ty = match &prompt.return_ty {
             Type::Stream(inner) => inner.as_ref(),
             other => other,
@@ -356,7 +376,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             super::super::effect_compose::estimate_tokens(&self.model_json(&value, &prompt.return_ty, span)?.to_string())
         };
-        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage);
+        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, reply_bytes, span)?;
 
         Ok(PromptCallResult {
             value,
@@ -421,7 +441,9 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
-                );
+                    0,
+                    span,
+                )?;
                 return Ok(PromptCallResult {
                     value,
                     cost,
@@ -497,6 +519,11 @@ impl<'ir> Interpreter<'ir> {
         let start = std::time::Instant::now();
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
             self.call_with_functions(prompt, arg_values, &req, &actual_model, span).await?
+        } else if prompt.batch {
+            // `with batch` (batch requests BR-3): the provider's batch API,
+            // from a durable job, which waits for the answer.
+            self.runtime.call_llm_batch(req).await
+                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
         } else {
             self.runtime.call_llm_cacheable(req, prompt.cacheable).await
                 .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
@@ -540,7 +567,9 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
-                );
+                    0,
+                    span,
+                )?;
                 return Ok(PromptCallResult {
                     value,
                     cost,
@@ -578,7 +607,7 @@ impl<'ir> Interpreter<'ir> {
         let (mut last_err, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
             Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage);
+                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
                 (e, wasted)
             }
             Err(e) => return Err(e),
@@ -600,11 +629,13 @@ impl<'ir> Interpreter<'ir> {
                 sampling: self.resolve_sampling(prompt, &actual_model),
                 messages: Vec::new(),
             };
-            let retry_resp = self
-                .runtime
-                .call_llm_cacheable(retry_req, false)
-                .await
-                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+            // A batch prompt's retry is a batch too, at the batch price.
+            let retry_resp = if prompt.batch {
+                self.runtime.call_llm_batch(retry_req).await
+            } else {
+                self.runtime.call_llm_cacheable(retry_req, false).await
+            }
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
             match match self.decode_prompt_response(
                 prompt,
                 callee_name,
@@ -623,12 +654,12 @@ impl<'ir> Interpreter<'ir> {
                 Err(e) => Err(e),
             } {
                 Ok(mut result) => {
-                    result.cost += wasted_cost;
+                    result.cost = super::super::add_spend(result.cost, wasted_cost, span)?;
                     return Ok(result);
                 }
                 Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                    wasted_cost +=
-                        self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage);
+                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
+                    wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
                     last_err = e;
                 }
@@ -733,5 +764,14 @@ mod tests {
         let mut plain = Vec::new();
         collect_grounded_texts(&Value::String("not retrieved".into()), &mut plain);
         assert!(plain.is_empty(), "nothing ungrounded is citable");
+    }
+}
+
+/// The bytes of a model's reply as it sent it: its text, or the JSON text
+/// of a structured reply. A bound on its tokens when none are reported.
+pub(super) fn reply_text_bytes(reply: &serde_json::Value) -> u64 {
+    match reply {
+        serde_json::Value::String(text) => text.len() as u64,
+        other => other.to_string().len() as u64,
     }
 }

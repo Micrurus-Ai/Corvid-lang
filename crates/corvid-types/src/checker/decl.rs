@@ -169,9 +169,28 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn check_server(&mut self, server: &ServerDecl) {
+        if let Some(retention) = &server.runs_kept {
+            if let Err(message) = crate::run_retention::kept_millis(retention) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RunRetentionInvalid { server: server.name.name.clone(), message },
+                    retention.span,
+                ));
+            }
+        }
+        if let Some(declared) = &server.runs_at_once {
+            if !(1..=super::fan_out::FAN_OUT_MAX_LIMIT).contains(&declared.count) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RunsAtOnceInvalid { server: server.name.name.clone(), count: declared.count },
+                    declared.span,
+                ));
+            }
+        }
         let mut seen = HashSet::new();
         let mut live_names = HashSet::new();
         for route in &server.routes {
+            if let corvid_ast::RouteResponseKind::Media(media) = route.response.kind {
+                self.check_media_route(route, media);
+            }
             if route.is_live() {
                 self.check_http_route(server, route);
                 self.check_live(route, &mut live_names);
@@ -652,24 +671,15 @@ impl<'a> Checker<'a> {
         // Auth credentials are `secret(...)` references — their names must
         // be non-empty (the parser already forbids literals).
         if let Some(auth) = &decl.auth {
-            let mut secret_names: Vec<&str> = Vec::new();
-            match auth {
-                ConnectorAuth::Bearer(s) => secret_names.push(&s.name),
-                ConnectorAuth::Header { name: header, value } => {
-                    if header.trim().is_empty() {
-                        self.errors.push(invalid(
-                            "a `header(...)` auth needs a non-empty header name".into(),
-                            decl.span,
-                        ));
-                    }
-                    secret_names.push(&value.name);
-                }
-                ConnectorAuth::Basic { username, password } => {
-                    secret_names.push(&username.name);
-                    secret_names.push(&password.name);
+            if let ConnectorAuth::Header { name: header, .. } = auth {
+                if header.trim().is_empty() {
+                    self.errors.push(invalid(
+                        "a `header(...)` auth needs a non-empty header name".into(),
+                        decl.span,
+                    ));
                 }
             }
-            if secret_names.iter().any(|n| n.trim().is_empty()) {
+            if auth.secret_names().iter().any(|n| n.trim().is_empty()) {
                 self.errors.push(invalid(
                     "a `secret(...)` reference must name a non-empty secret".into(),
                     decl.span,

@@ -450,7 +450,7 @@ fn normalize_profile(dimensions: &HashMap<String, DimensionValue>) -> EffectProf
         .collect();
     EffectProfile {
         cost: match dimensions.get("cost") {
-            Some(DimensionValue::Cost(value)) => *value,
+            Some(DimensionValue::Cost(value)) => value.to_float(),
             _ => 0.0,
         },
         trust: normalize_trust(dimensions.get("trust")),

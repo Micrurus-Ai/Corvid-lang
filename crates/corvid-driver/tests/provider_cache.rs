@@ -117,7 +117,12 @@ async fn run_priced(model_block: &str, catalog: Option<corvid_runtime::Registere
     let runtime = builder.build();
     let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.map(|v| v.to_string()).map_err(|e| e.to_string());
     let sent = server.received_requests().await.unwrap().len();
-    let cost = runtime.llm_usage_records().iter().map(|record| record.cost_usd).sum::<f64>();
+    let cost = runtime
+        .llm_usage_records()
+        .iter()
+        .map(|record| record.cost_usd)
+        .reduce(|total, cost| total.checked_add(&cost).expect("an exact total"))
+        .map_or(0.0, |total| total.to_float());
     (answer, sent, cost)
 }
 
@@ -165,8 +170,8 @@ async fn a_catalog_price_without_a_write_price_is_refused_before_the_call() {
 #[test]
 fn a_cache_read_with_no_declared_price_is_charged_the_input_price() {
     let usage = corvid_runtime::llm::TokenUsage { prompt_tokens: 1000, completion_tokens: 0, cache_read_tokens: 800, ..Default::default() };
-    let plain = corvid_runtime::CallPrices { per_token_in: 0.000001, per_token_out: 0.0, per_cache_read_token: None, per_cache_write_token: None };
-    assert!((plain.cost(usage) - 1000.0 * 0.000001).abs() < 1e-15);
-    let cheaper = corvid_runtime::CallPrices { per_cache_read_token: Some(0.0000001), ..plain };
-    assert!((cheaper.cost(usage) - (200.0 * 0.000001 + 800.0 * 0.0000001)).abs() < 1e-15);
+    let plain = corvid_runtime::CallPrices::per_token(0.000001, 0.0, None, None).unwrap();
+    assert_eq!(plain.cost(usage).unwrap().to_float(), 0.001);
+    let cheaper = corvid_runtime::CallPrices::per_token(0.000001, 0.0, Some(0.0000001), None).unwrap();
+    assert_eq!(cheaper.cost(usage).unwrap().to_float(), 0.00028, "200 fresh at $1 a million and 800 read at $0.10, exactly");
 }

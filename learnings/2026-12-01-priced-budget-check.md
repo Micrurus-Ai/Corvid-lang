@@ -1,0 +1,1 @@
+`@budget` now counts what an agent's model calls can cost at their declared prices: when a prompt has `with max_tokens N`, bounded arguments and a priced model, an agent whose worst case is over its budget does not compile, and the error names the amount and the prompts.

@@ -1,0 +1,164 @@
+//! What a test of a real `corvid serve` needs: a signed-in person and one
+//! HTTP request. Shared so each serve test signs people in and reads replies
+//! the same way.
+
+#![allow(dead_code)]
+
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::time::Duration;
+
+pub const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
+
+/// Sign `actor` in, with `role`, in the served app's auth store under
+/// `data`; the headers a request from them carries.
+pub fn seed_actor(data: &Path, actor: &str, role: &str) -> Vec<(String, String)> {
+    seed_actor_with(data, actor, Some(role))
+}
+
+/// [`seed_actor`], with no role when `role` is `None`.
+pub fn seed_actor_with(data: &Path, actor: &str, role: Option<&str>) -> Vec<(String, String)> {
+    use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
+    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
+    auth.upsert_actor(AuthActor {
+        id: actor.into(),
+        tenant_id: "public".into(),
+        display_name: actor.into(),
+        actor_kind: "user".into(),
+        auth_method: "oauth".into(),
+        assurance_level: "aal1".into(),
+        role_fingerprint: String::new(),
+        permission_fingerprint: String::new(),
+        created_ms: 0,
+        updated_ms: 0,
+    })
+    .unwrap();
+    if let Some(role) = role {
+        auth.grant_actor_role(actor, role, 1).unwrap();
+    }
+    let token = format!("token-{actor}");
+    let binding = format!("csrf-{actor}");
+    auth.create_session(SessionCreate {
+        id: format!("session-{actor}"),
+        actor_id: actor.into(),
+        tenant_id: "public".into(),
+        raw_token: token.clone(),
+        issued_ms: 1,
+        expires_ms: 9_000_000_000_000,
+        csrf_binding_id: binding.clone(),
+    })
+    .unwrap();
+    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
+    vec![
+        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
+        ("X-CSRF-Token".to_string(), csrf),
+    ]
+}
+
+/// One request; its status, its headers (lowercased names) and its body as
+/// JSON, or as a string when it is not JSON.
+pub fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Vec<(String, String)>, Value)> {
+    request_as(port, method, path, "application/json", body, headers)
+}
+
+/// [`request`], with the body sent as `content_type`.
+pub fn request_as(
+    port: u16,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &str,
+    headers: &[(String, String)],
+) -> Option<(u16, Vec<(String, String)>, Value)> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    write!(stream, "{head}\r\n{body}").ok()?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    let (top, rest) = raw.split_once("\r\n\r\n")?;
+    let mut lines = top.lines();
+    let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
+    let names = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string())).collect();
+    Some((status, names, serde_json::from_str(rest).unwrap_or(Value::String(rest.to_string()))))
+}
+
+/// The same headers with one more.
+pub fn with(headers: &[(String, String)], extra: (&str, &str)) -> Vec<(String, String)> {
+    let mut all = headers.to_vec();
+    all.push((extra.0.to_string(), extra.1.to_string()));
+    all
+}
+
+/// A live `GET /runs/<run>/progress`, read one event at a time.
+pub struct Progress {
+    lines: std::io::BufReader<TcpStream>,
+}
+
+impl Progress {
+    pub fn open(port: u16, path: &str, headers: &[(String, String)]) -> (u16, Self) {
+        use std::io::BufRead;
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut head = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n");
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        write!(stream, "{head}\r\n").unwrap();
+        let mut lines = std::io::BufReader::new(stream);
+        let mut status_line = String::new();
+        lines.read_line(&mut status_line).unwrap();
+        let status = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        loop {
+            let mut line = String::new();
+            lines.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        (status, Self { lines })
+    }
+
+    /// The next `progress` event's ID and data, or `None` once the stream
+    /// ends. Chunked framing lines are skipped.
+    pub fn next(&mut self) -> Option<(u64, Value)> {
+        use std::io::BufRead;
+        let (mut id, mut data) = (None, None);
+        loop {
+            let mut line = String::new();
+            if self.lines.read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            let line = line.trim_end();
+            if let Some(value) = line.strip_prefix("id:") {
+                id = value.trim().parse().ok();
+            } else if let Some(value) = line.strip_prefix("data:") {
+                data = serde_json::from_str(value.trim()).ok();
+            } else if line.is_empty() {
+                if let (Some(id), Some(data)) = (id, data.take()) {
+                    return Some((id, data));
+                }
+            } else if line == "0" {
+                return None;
+            }
+        }
+    }
+
+    /// Events until one satisfies `until`, which is answered.
+    pub fn until(&mut self, until: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let (_, data) = self.next().expect("the stream reaches the expected snapshot");
+            if until(&data) {
+                return data;
+            }
+        }
+    }
+}

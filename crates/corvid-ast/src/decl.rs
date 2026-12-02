@@ -432,6 +432,35 @@ pub struct ScheduleDecl {
 pub struct ServerDecl {
     pub name: Ident,
     pub routes: Vec<HttpRouteDecl>,
+    /// `runs kept: 168 hours` (durable action runs DR-1): how long a finished
+    /// durable run's result stays readable. Declared, never assumed, because
+    /// the result can hold a person's data.
+    #[serde(default)]
+    pub runs_kept: Option<RunRetention>,
+    /// `runs at once: 4` (durable run concurrency DC-1): how many durable
+    /// runs may be busy at once. Declared, never assumed, because it is a
+    /// load and cost choice.
+    #[serde(default)]
+    pub runs_at_once: Option<RunsAtOnce>,
+    pub span: Span,
+}
+
+/// How many durable runs may be busy at once: `runs at once: 4`, as
+/// written. The checker holds it to 1 through 256, as `parallel for`'s
+/// `at most` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsAtOnce {
+    pub count: i64,
+    pub span: Span,
+}
+
+/// How long a finished durable run stays readable: `runs kept: 168 hours`,
+/// a duration literal as written, read by `corvid_types::run_retention`, the
+/// one rule the checker and the lowering share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRetention {
+    pub count: String,
+    pub unit: String,
     pub span: Span,
 }
 
@@ -702,6 +731,20 @@ pub enum ConnectorAuth {
     Header { name: String, value: SecretRef },
     /// `auth: basic(secret("USER"), secret("PASS"))` — HTTP Basic.
     Basic { username: SecretRef, password: SecretRef },
+}
+
+impl ConnectorAuth {
+    /// The names of the secrets this auth reads, in order: what the checker
+    /// validates and what startup must find in the secret store. The lowered
+    /// form answers the same (`IrConnectorAuth::secret_names`); a test
+    /// holds the two equal for every form.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match self {
+            Self::Bearer(secret) => vec![&secret.name],
+            Self::Header { value, .. } => vec![&value.name],
+            Self::Basic { username, password } => vec![&username.name, &password.name],
+        }
+    }
 }
 
 /// An operation's own credential, taken from one of its parameters.
@@ -1234,6 +1277,9 @@ pub enum RouteResponseKind {
     /// `List<Row>`, the snapshot, so the body is checked as a route's
     /// is, and [`RouteResponse::live_row`] gives the declared `Row`.
     Live,
+    /// `-> audio mp3` or `-> image png` (routes with media MR-1): the body
+    /// returns `Bytes`, answered raw with the format's media type.
+    Media(crate::MediaName),
 }
 
 impl RouteResponse {
@@ -1739,6 +1785,18 @@ pub struct ToolDecl {
     /// (file-scoped). Marked `public` to be visible to importers.
     #[serde(default)]
     pub visibility: Visibility,
+    /// `@retired("…")` (retired declarations RD-1): the declaration still
+    /// works, and each call is a warning naming it and the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<Retirement>,
+    pub span: Span,
+}
+
+/// `@retired("reason")` on a tool, prompt, agent or action (retired
+/// declarations RD-1): why it is retired and what to use instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Retirement {
+    pub reason: String,
     pub span: Span,
 }
 
@@ -1787,6 +1845,12 @@ pub struct PromptStreamSettings {
     /// changes what the provider retains.
     #[serde(default)]
     pub provider_cache: Option<Span>,
+    /// `with batch` (batch requests BR-3): the prompt is sent to the
+    /// provider's batch API, which answers within hours at a lower price.
+    /// It runs only in a durable job, which waits for the answer without
+    /// holding a worker.
+    #[serde(default)]
+    pub batch: Option<Span>,
 }
 
 /// A prompt declaration:
@@ -1889,6 +1953,10 @@ pub struct PromptDecl {
     /// (file-scoped). Marked `public` to be visible to importers.
     #[serde(default)]
     pub visibility: Visibility,
+    /// `@retired("…")` (retired declarations RD-1): the declaration still
+    /// works, and each call is a warning naming it and the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<Retirement>,
     pub span: Span,
 }
 
@@ -2105,6 +2173,10 @@ pub struct AgentDecl {
     /// program.
     #[serde(default)]
     pub action: Option<ActionSpec>,
+    /// `@retired("…")` (retired declarations RD-1): the declaration still
+    /// works, and each call is a warning naming it and the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<Retirement>,
     pub span: Span,
 }
 

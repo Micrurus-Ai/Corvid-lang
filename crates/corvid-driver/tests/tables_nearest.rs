@@ -125,6 +125,27 @@ async fn rows_are_ranked_by_closeness_and_a_replay_ranks_them_alike() {
     }
 }
 
+/// Hybrid search (AI breadth B5): a keyword condition and a ranking by
+/// meaning in one query, run by the database on both engines. Of the rows
+/// whose id holds `east`, the one nearest `north` comes first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_keyword_condition_and_a_ranking_by_meaning_run_as_one_query() {
+    for database in TestDatabase::every_engine().await {
+    let source = program(&database.settings()).replace(
+        "agent main() -> String:",
+        "agent hybrid(word: String, question: String) -> String:\n    a = remember(\"east\", \"maps\", \"east\")\n    b = remember(\"north\", \"maps\", \"north\")\n    c = remember(\"northeast\", \"food\", \"northeast\")\n    d = remember(\"west\", \"food\", \"west\")\n    return described(Passage.where(fn (p) -> p.id.contains(word)).nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5))\n\nagent unused() -> String:",
+    );
+    database.create_tables(&source).await;
+    let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+    let server = embeddings_server().await;
+    let answer = run_ir_with_runtime(&ir, Some("hybrid"), vec![Value::String("east".into()), Value::String("north".into())], &runtime_with(&server, None))
+        .await
+        .expect("searches");
+    assert_eq!(answer, Value::String("northeast=0.7071067811865475 east=0.0 ".into()), "on {}", database.label());
+    database.finish().await;
+    }
+}
+
 /// Equal scores keep key order, so the ranking is the same on every run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn equal_scores_keep_key_order() {

@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use corvid_ast::File;
-use corvid_ir::{lower, IrFile};
+use corvid_ir::IrFile;
 use corvid_resolve::{resolve, ModuleResolution, Resolved};
 use corvid_syntax::{lex, parse_file};
 use corvid_types::{typecheck_with_config, Checked, CorvidConfig};
@@ -115,5 +115,18 @@ pub fn compile_to_ir_with_config(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    Ok(lower(&file, &resolved, &checked))
+    // Lowered as a file-backed program is, so the checks that run after
+    // lowering (local prompts, the priced `@budget`) hold here too: a source
+    // with no path has no modules or model files to load.
+    let typechecked = super::DriverTypecheck {
+        checked,
+        modules: None,
+        schema_imports: std::collections::HashMap::new(),
+        import_fingerprint: None,
+        module_checked: std::collections::HashMap::new(),
+        models: Default::default(),
+        module_models: std::collections::HashMap::new(),
+        config: config.cloned(),
+    };
+    lower_driver_file(&file, &resolved, &typechecked)
 }

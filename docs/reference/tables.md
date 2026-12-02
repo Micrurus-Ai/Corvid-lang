@@ -469,6 +469,19 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
   row's embedding fields are left out, as the application contract
   describes the row: a vector never leaves the server.
 
+#### Keywords and meaning together
+
+A keyword condition and a ranking by meaning are one query: the `where`
+keeps the rows that mention the word, and `nearest` ranks those by
+closeness, both run by the database. A reranker can then reorder the best
+of them by how well each answers the question:
+
+```corvid
+agent search(word: String, question: String) -> List<Ranked<Passage>>:
+    found = Passage.where(fn (p) -> p.text.contains(word)).nearest(fn (p) -> p.meaning, text_small.embed(question)).take(20)
+    return ranker.rerank(question, found, fn (p) -> p.text)
+```
+
 #### A table of retrieved knowledge
 
 A table that holds retrieved knowledge says so with `grounded`, and

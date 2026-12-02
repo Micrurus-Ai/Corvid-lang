@@ -194,6 +194,115 @@ agent notes_from(note: VoiceNote) -> List<String>:
 
 Narrowed for now: OpenAI is the one provider, the whole transcript arrives at once rather than segment by segment, and native builds refuse a hosted transcription by name.
 
+### Speaking with a hosted model
+
+```corvid
+effect speech_call:
+    cost: $0.015
+
+model narrator:
+    provider: openai
+    name: "gpt-4o-mini-tts"
+    speaks: mp3
+    voice: "alloy"
+    effects: speech_call
+
+agent read_aloud(text: String) -> Bytes:
+    return narrator.speak(text)
+```
+
+- **`speaks:` names the format** the model gives, `mp3`, `wav` or `flac`, as `embeds:` names a dimension. Each is a format an `Upload<Audio>` accepts, so speech a program makes can be sent back in, to a transcription model too. Any other name is refused.
+- **The voice is declared.** A model that `speaks:` must say `voice:`; the provider never picks one.
+- **The answer is held to the format.** The audio is checked before the program sees it: a provider answering WAV for `speaks: mp3`, or something that is not audio, fails the call by name.
+- **Same as every model call.** The trace has a `model_call` named `narrator.speak` with the text and the model's identity (its provider, id, voice and format hashed, since each changes what is heard), then the audio with its media type and SHA-256. A replay gives back the recorded audio without calling the provider. `@budget` charges each call the model's effects. A model has only the methods it declares.
+- **A transcript's words may be spoken.** `narrator.speak(segment.text)` needs no `trusted(...)`, because reading words aloud is not acting on them.
+
+**Serving it to a page.** A route that answers `-> audio <format>` sends the raw bytes with the format's media type, so an `<audio>` element can play a GET route directly, or a page can keep the `Blob` a POST returns:
+
+```corvid
+route post "/notes/read" body Note -> audio mp3 requires authenticated:
+    return narrator.speak(body.text)
+```
+
+The route's format must be the model's: `speaks: wav` behind `-> audio mp3` is a compile error (`E0259`), and bytes of any other format are refused when the route answers, never sent. The application contract names the exact media type (`audio/mpeg`).
+
+Narrowed for now: OpenAI is the one provider, and native builds refuse `speak` by name.
+
+### Drawing with a hosted model
+
+```corvid
+effect image_call:
+    cost: $0.04
+
+model painter:
+    provider: openai
+    name: "gpt-image-1"
+    draws: png
+    size: "1024x1024"
+    quality: low
+    effects: image_call
+
+agent picture(idea: String) -> Bytes:
+    return painter.draw(idea)
+```
+
+- **`draws:` names the format**, `png`, `jpeg` or `webp`, each one an `Upload<Image>` accepts. **`size:`** is required, as width by height, and so is **`quality:`**, the provider's quality setting (`low`, `medium` or `high` for `gpt-image-1`): it sets what each drawing costs, so the provider's default is never used silently.
+- **The answer is held to the format** before the program sees it: a provider answering JPEG for `draws: png`, or something that is not an image, fails the call by name. A provider that answers with a link instead of the image is refused too, so the program always holds the picture itself.
+- **A prompt instructs a model**, so text someone else wrote, such as a transcript's words, reaches `draw` only through `trusted(...)`, as it reaches any prompt.
+- **Same as every model call.** Traced as `painter.draw` with the prompt and the model's identity (its provider, id, size and format hashed), then the image with its media type and SHA-256; a replay gives back the recorded image without calling the provider; `@budget` charges each call the model's effects.
+
+A route serves the image to a page as `-> image <format>`, raw with its media type, held to the model's `draws:` format as speech is.
+
+Narrowed for now: OpenAI is the one provider, one image per call, and native builds refuse `draw` by name.
+
+## Embedding with a local model
+
+```corvid
+import model "models/all-MiniLM-L6-v2" hash:sha256:"…" as minilm effects: local_inference
+
+table Passage:
+    key id: String
+    text: String
+    meaning: Embedding<minilm>
+
+agent remember(id: String, text: String) -> Result<Passage, Conflict<Passage>>:
+    return Passage.insert(Passage(id, text, minilm.embed(text)))
+```
+
+A sentence-transformers model makes embeddings in-process: no key, no bill, and no text leaving the machine. With a local reranker, a program embeds, searches and reranks with no provider at all.
+
+- **The import is a sentence-transformers folder**, as published: `modules.json` (naming a pooling module), `config.json`, `tokenizer.json`, `1_Pooling/config.json` and the ONNX model (`model.onnx` or `onnx/model.onnx`), with `sentence_bert_config.json` when the export has it. The hash pin covers those files.
+- **`Embedding<minilm>` is as long as the folder says** (`word_embedding_dimension`); the source does not repeat it, and every vector is checked against it.
+- **Pooling is the folder's,** as the model was trained: the mean of the token vectors under the attention mask, or the first token's, normalized when `modules.json` lists `Normalize`. Any other pooling is refused when the program is checked.
+- **A text longer than the model reads is refused,** naming both lengths and pointing to `text.chunks(size)`; it is never cut, because half a text's embedding means something else.
+- **Its identity is the folder's files:** the same files give the same identity on every machine, so vectors stored by one are searchable on another, and a changed folder's vectors are refused as another model's.
+- **Everything after `embed` is an embedding's:** table columns, `nearest`, `searched approximately` on PostgreSQL, trace and replay (a replay serves the recorded vector without running the model), and `@budget` charging the import's effects.
+- **One name across the program.** Two modules may not import embedding models under the same name, since vectors are known by it (`E0339`).
+
+Narrowed for now: CPU only, through tract; native builds refuse `embed` on an import by name.
+
+## Reranking search results
+
+```corvid
+import model "models/ms-marco-MiniLM-L-6-v2" hash:sha256:"…" as ranker effects: local_inference
+
+agent best(question: String) -> List<Grounded<Ranked<Chunk>>>:
+    found = Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(50)
+    return ranker.rerank(question, found, fn (c) -> c.text)
+```
+
+A reranker is a cross-encoder: it reads the question and a passage together and scores how well the passage answers it, which ranks better than comparing embeddings, at the cost of running once per passage. A common pattern is the one above: a fast `nearest` search for candidates, then a rerank of those.
+
+- **The import is a model folder** as a sentence-transformers cross-encoder is exported: `config.json` naming a `...ForSequenceClassification` architecture with one label, `tokenizer.json`, and the ONNX model as `model.onnx` or `onnx/model.onnx`. The hash pin covers the three files, as for a Whisper folder.
+- **`ranker.rerank(query, items, fn (item) -> text)`** scores each item's text, read by the function, and returns the items best first. Any typed record can be reranked; the function says which text to score.
+- **Search results keep what they carry.** Items that are `Ranked<T>` or `Grounded<Ranked<T>>`, as `nearest` returns, come back as the same type with the reranker's score in place of the search's, and a grounded result keeps its sources, so a prompt can still be required to cite it. Any other item becomes `Ranked<T>`. A reranker's scores are on its own scale, not the search's -1 to 1.
+- **Equal scores keep the items' order**, so a run and its replay order alike.
+- **Long passages are cut, queries never are.** Each pair is cut to the model's length by trimming the passage; a query too long to leave room fails the call by name.
+- **Same as any model:** `@budget` charges each call the import's `effects:`. The call is traced as a `model_call` named `ranker.rerank`, with the folder's SHA-256, the query and the texts, and a replay serves the recorded scores without running the model.
+- **Any other use is refused:** calling the model, or any name but `rerank` on it, is `E0243`.
+
+Narrowed for now: the model runs on the CPU through tract, and native builds refuse `rerank` by name. Hosted rerankers (Cohere and others) are later; they need a provider account.
+
 ## Choosing a faster backend
 
 Every model runs on a pure-Rust backend unless `corvid.toml` names another for it, by the name the program imports it as:

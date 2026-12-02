@@ -14,7 +14,7 @@
 //! queue's separate reviewer.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -39,16 +39,6 @@ pub(super) const MCP_PATH: &str = "/mcp";
 /// on-behalf-of authority (B11).
 const CONFIRMATION_WINDOW_MS: u64 = 15 * 60 * 1000;
 
-/// One assistant call waiting for its person.
-pub(super) struct PendingConfirmation {
-    action: String,
-    actor_id: String,
-    tenant_id: String,
-    inputs: Vec<Value>,
-    expires_at_ms: u64,
-}
-
-pub(super) type Confirmations = Arc<Mutex<HashMap<String, PendingConfirmation>>>;
 
 /// An action offered to assistants, with what `tools/list` shows for it.
 struct Offered {
@@ -72,7 +62,13 @@ pub(super) fn routes(
             // The schema's `$ref`s resolve against the components it carries.
             let mut input_schema = corvid_abi::openapi::action_input_schema(action);
             input_schema["components"] = components.clone();
-            Some(Offered { endpoint: endpoint.clone(), description: line.description.clone(), input_schema })
+            // A retired action tells the assistant why and what to prefer
+            // (retired declarations RD-2).
+            let description = match &action.retired {
+                Some(reason) => format!("{} This action is retired: {reason}", line.description),
+                None => line.description.clone(),
+            };
+            Some(Offered { endpoint: endpoint.clone(), description, input_schema })
         })
         .collect();
     if offered.is_empty() {
@@ -101,7 +97,7 @@ pub(super) fn routes(
 }
 
 /// Any signed-in person.
-fn signed_in() -> IrRoutePolicy {
+pub(super) fn signed_in() -> IrRoutePolicy {
     IrRoutePolicy { authenticated: true, roles: Vec::new(), permissions: Vec::new() }
 }
 
@@ -191,7 +187,7 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
                 .as_ref()
                 .is_none_or(|g| g.mode_for(&tool.endpoint.name) == Some(corvid_runtime::DelegationMode::Allow));
             if !(source_allows && grant_allows) {
-                return rpc_result(id, propose(state, tool, &enforced, inputs));
+                return rpc_result(id, propose(state, tool, &enforced, inputs, grant.as_ref()));
             }
             // The action's own `requires`, checked fresh as the call runs.
             let checked = match &grant {
@@ -242,22 +238,44 @@ async fn tool_result(action: &str, answer: Response) -> Json_ {
 }
 
 /// Record a pending confirmation for this person and say what happens next.
-fn propose(state: &ServeState, tool: &Offered, enforced: &EnforcedRouteActor, inputs: Vec<Value>) -> Json_ {
+fn propose(
+    state: &ServeState,
+    tool: &Offered,
+    enforced: &EnforcedRouteActor,
+    inputs: Vec<Value>,
+    grant: Option<&corvid_runtime::DelegationRecord>,
+) -> Json_ {
     let now = epoch_ms();
     let id = crate::serve_auth::pkce::random_token();
-    {
-        let mut pending = state.confirmations.lock().unwrap();
-        pending.retain(|_, waiting| waiting.expires_at_ms > now);
-        pending.insert(
-            id.clone(),
-            PendingConfirmation {
-                action: tool.endpoint.name.clone(),
-                actor_id: enforced.actor.id.clone(),
-                tenant_id: enforced.actor.tenant_id.clone(),
-                inputs,
-                expires_at_ms: now + CONFIRMATION_WINDOW_MS,
-            },
-        );
+    // The request is the person's history from now: who asked, and that it
+    // waits for them.
+    let requested = corvid_runtime::activity::RequestedBy::Assistant {
+        delegation: grant.map(|grant| grant.id.clone()),
+        label: grant.map(|grant| grant.label.clone()),
+    };
+    let activity = super::activity_log::begin(state, &tool.endpoint, enforced, &inputs, requested);
+    if let Some(entry) = &activity {
+        let pending = corvid_runtime::activity::Confirmation { status: "pending".into(), by: None, at_ms: None };
+        if let Err(error) = state.activity.set_confirmation(entry, &pending) {
+            eprintln!("corvid serve: the activity store failed: {error}");
+        }
+    }
+    // The request waits in the durable store (agent activity AA-1b), so a
+    // restart does not lose it; its inputs are kept as the action's own
+    // input decoder reads them back.
+    let waiting = corvid_runtime::activity::WaitingConfirmation {
+        id: id.clone(),
+        action: tool.endpoint.name.clone(),
+        tenant_id: enforced.actor.tenant_id.clone(),
+        actor_id: enforced.actor.id.clone(),
+        inputs: stored_inputs(state, &tool.endpoint, &inputs),
+        expires_ms: now + CONFIRMATION_WINDOW_MS,
+        activity,
+        delegation: grant.map(|grant| grant.id.clone()),
+    };
+    if let Err(error) = state.activity.hold_confirmation(&waiting) {
+        eprintln!("corvid serve: the activity store failed: {error}");
+        return json!({ "isError": true, "content": [{ "type": "text", "text": "the request could not be kept for confirmation" }] });
     }
     trace_confirmation(state, &id, &tool.endpoint.name, &enforced.actor.id, "proposed");
     json!({
@@ -288,41 +306,90 @@ async fn decide(
         Ok(enforced) => enforced,
         Err(refused) => return refused,
     };
-    let pending = {
-        let mut pending = state.confirmations.lock().unwrap();
-        match pending.get(id) {
-            None => None,
-            Some(waiting) if waiting.actor_id != enforced.actor.id || waiting.tenant_id != enforced.actor.tenant_id => {
-                return auth_error(StatusCode::FORBIDDEN, "only the person the assistant acts for may decide");
-            }
-            Some(_) => pending.remove(id),
+    let unknown = || (StatusCode::NOT_FOUND, Json(json!({ "error": "unknown_confirmation" }))).into_response();
+    let pending = match state.activity.waiting_confirmation(id) {
+        Ok(Some(waiting)) => waiting,
+        Ok(None) => return unknown(),
+        Err(error) => {
+            eprintln!("corvid serve: the activity store failed: {error}");
+            return unknown();
         }
     };
-    let Some(pending) = pending else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "unknown_confirmation" }))).into_response();
-    };
-    if pending.expires_at_ms <= epoch_ms() {
+    if pending.actor_id != enforced.actor.id || pending.tenant_id != enforced.actor.tenant_id {
+        return auth_error(StatusCode::FORBIDDEN, "only the person the assistant acts for may decide");
+    }
+    // A decision ends the request once: of two at the same moment, one goes on.
+    if !matches!(state.activity.end_confirmation(id), Ok(true)) {
+        return unknown();
+    }
+    if pending.expires_ms <= epoch_ms() {
         trace_confirmation(state, id, &pending.action, &pending.actor_id, "expired");
+        super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "expired");
         return (StatusCode::GONE, Json(json!({ "error": "confirmation_expired" }))).into_response();
+    }
+    // B11-4: a request made under a grant the person has since revoked, or
+    // that expired, is not theirs to confirm any more.
+    if let Some(delegation) = &pending.delegation {
+        let live = state
+            .auth_context
+            .as_ref()
+            .and_then(|ctx| ctx.auth.get_delegation(delegation).ok().flatten())
+            .is_some_and(|grant| grant.is_live(epoch_ms()));
+        if !live {
+            trace_confirmation(state, id, &pending.action, &pending.actor_id, "revoked");
+            super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "revoked");
+            return (StatusCode::GONE, Json(json!({ "error": "grant_revoked" }))).into_response();
+        }
     }
     if !confirm {
         trace_confirmation(state, id, &pending.action, &pending.actor_id, "declined");
+        super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "declined");
         return Json(json!({ "status": "declined" })).into_response();
     }
     let Some(tool) = offered.iter().find(|o| o.endpoint.name == pending.action) else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "unknown_confirmation" }))).into_response();
+        return unknown();
+    };
+    let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
+    let inputs = match crate::action_calls::decode_json_input(&tool.endpoint, &pending.inputs, &types_by_id) {
+        Ok(inputs) => inputs,
+        Err(refused) => {
+            super::activity_log::refused(state, pending.activity.as_deref(), "its inputs no longer read as the action's");
+            return (StatusCode::CONFLICT, Json(refused)).into_response();
+        }
     };
     // The action's own `requires` is checked again, fresh, as the call runs.
     let enforced = if tool.endpoint.policy.requires_auth() {
         match enforce_route_policy(state, &tool.endpoint.policy, HttpMethod::Post, &tool.endpoint.path, headers) {
             Ok(enforced) => enforced,
-            Err(refused) => return refused,
+            Err(refused) => {
+                super::activity_log::refused(state, pending.activity.as_deref(), "the person may no longer call it");
+                return refused;
+            }
         }
     } else {
         enforced
     };
     trace_confirmation(state, id, &pending.action, &pending.actor_id, "confirmed");
-    execute(state, &tool.endpoint, Some(&enforced), pending.inputs, json!({ "surface": "assistant", "confirmation": id })).await
+    super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "confirmed");
+    let mut trace = json!({ "surface": "assistant", "confirmation": id });
+    if let Some(entry) = &pending.activity {
+        trace["activity"] = json!(entry);
+    }
+    execute(state, &tool.endpoint, Some(&enforced), inputs, trace).await
+}
+
+/// The action's inputs as its own input decoder reads them: the whole-input
+/// record itself, or an object with one field per parameter.
+fn stored_inputs(state: &ServeState, endpoint: &ActionEndpoint, inputs: &[Value]) -> Json_ {
+    let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
+    let encode = |value: &Value, ty: &corvid_types::Type| corvid_vm::encode_public_json(value, ty, &types_by_id).unwrap_or(Json_::Null);
+    if endpoint.whole_input.is_some() {
+        if let (Some(value), Some((_, ty))) = (inputs.first(), endpoint.params.first()) {
+            return encode(value, ty);
+        }
+    }
+    let fields = endpoint.params.iter().zip(inputs).map(|((name, ty), value)| (name.clone(), encode(value, ty))).collect();
+    Json_::Object(fields)
 }
 
 fn trace_confirmation(state: &ServeState, id: &str, action: &str, actor: &str, status: &str) {

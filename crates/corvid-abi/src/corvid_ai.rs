@@ -40,8 +40,10 @@ pub struct AiCallable {
     pub grounding: Option<Grounding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<ConfidenceRouting>,
+    /// The same model-cost bound the page shows (model prices MP-4b): an
+    /// assistant weighs an action by the figure a person sees.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_cost_usd: Option<f64>,
+    pub cost: Option<crate::contract_cost::ContractCost>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latency_class: Option<String>,
     /// An input carries untrusted content (slice 50i) — the client
@@ -129,7 +131,7 @@ fn ai_callable(c: &ContractCallable, is_agent: bool) -> AiCallable {
             minimum,
             below_minimum: "human_review".into(),
         }),
-        max_cost_usd: caps.max_cost_usd,
+        cost: caps.cost.clone(),
         latency_class: caps.latency_class.clone(),
         tainted_input: caps.tainted_input,
         pagination: caps.pagination.clone(),
@@ -184,6 +186,7 @@ mod tests {
             prompts: vec![],
             identities: vec![],
             connectors: vec![],
+            models: Vec::new(),
             actions: vec![],
             connector_wire: Default::default(),
         }

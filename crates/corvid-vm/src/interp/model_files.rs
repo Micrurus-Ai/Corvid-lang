@@ -76,6 +76,45 @@ impl<'ir> Interpreter<'ir> {
         Ok(ExprFlow::Value(Value::Stream(segment_stream(segments, span))))
     }
 
+    /// `ranker.rerank(query, items, fn (item) -> text)` with an imported
+    /// cross-encoder (AI breadth B4): each item's text, read by the
+    /// function, is scored against the query, and the items come back best
+    /// first. A search result (`Ranked`, or `Grounded<Ranked>`) keeps its
+    /// row and its sources with the reranker's score in place of its own;
+    /// any other item becomes `Ranked`. Equal scores keep the items' order,
+    /// so a run and its replay order alike.
+    pub(super) async fn call_rerank(&mut self, name: &str, declared_in: Option<&std::path::Path>, args: Vec<Value>, span: Span) -> Result<ExprFlow, InterpError> {
+        let dispatch = |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
+        let LoadedModel::Reranker(file) = self.opened_model(name, declared_in, span)? else {
+            return Err(dispatch(format!("`{name}` is not a reranker")));
+        };
+        let [Value::String(query), Value::List(items), Value::Closure(text)] = args.as_slice() else {
+            return Err(dispatch(format!("`{name}.rerank` takes a query, a list and a function")));
+        };
+        let items = items.iter_cloned();
+        let mut texts = Vec::with_capacity(items.len());
+        for item in &items {
+            let scored = match reranked_row(item) {
+                Some((row, _)) => row,
+                None => item.clone(),
+            };
+            match self.apply_closure(text, vec![scored], span).await? {
+                Value::String(said) => texts.push(said.to_string()),
+                other => return Err(dispatch(format!("`{name}.rerank`'s function gave `{}`, not text", other.type_name()))),
+            }
+        }
+        let scores = self
+            .runtime
+            .rerank(name, file, query, texts)
+            .await
+            .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        // Best first; a stable sort keeps equal scores in the items' order.
+        order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
+        let reranked = order.into_iter().map(|index| with_score(items[index].clone(), scores[index])).collect::<Vec<_>>();
+        Ok(ExprFlow::Value(Value::List(crate::value::ListValue::new(reranked))))
+    }
+
     /// `scribe.transcribe(audio)` on a declared model that `transcribes:
     /// true` (AI breadth B1): the provider transcribes the recording, and
     /// its segments stream as a local model's do.
@@ -116,6 +155,34 @@ fn segment_stream(mut segments: corvid_runtime::TranscriptStream, span: Span) ->
         }
     });
     stream
+}
+
+/// The row inside a search result, `Ranked<T>` or `Grounded<Ranked<T>>`,
+/// with the result's sources and confidence when it is grounded; `None` for
+/// any other item.
+fn reranked_row(item: &Value) -> Option<(Value, Option<(crate::ProvenanceChain, f64)>)> {
+    let (inner, sources) = match item {
+        Value::Grounded(grounded) => (grounded.inner.get(), Some((grounded.provenance.clone(), grounded.confidence))),
+        other => (other.clone(), None),
+    };
+    match &inner {
+        Value::Struct(record) if record.type_id() == corvid_types::RANKED_TYPE_ID => record.get_field("item").map(|row| (row, sources)),
+        _ => None,
+    }
+}
+
+/// `item` with the reranker's `score`: a search result keeps its row and
+/// sources with the new score; any other item becomes `Ranked`.
+fn with_score(item: Value, score: f64) -> Value {
+    let ranked = |row: Value| {
+        let fields: Vec<String> = corvid_types::Type::ranked_fields(&corvid_types::Type::Unknown).iter().map(|(name, _)| name.to_string()).collect();
+        Value::Struct(crate::value::StructValue::new(corvid_types::RANKED_TYPE_ID, "Ranked", fields.into_iter().zip([row, Value::Float(score)])))
+    };
+    match reranked_row(&item) {
+        Some((row, Some((sources, confidence)))) => Value::Grounded(crate::value::GroundedValue::with_confidence(ranked(row), sources, confidence)),
+        Some((row, None)) => ranked(row),
+        None => ranked(item),
+    }
 }
 
 /// What a model call returns, as the checker types it

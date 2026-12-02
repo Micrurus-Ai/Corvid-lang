@@ -3,10 +3,8 @@
 use super::*;
 
 pub fn run_k8s(app: &Path, out: &Path, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
-    let app_name = app
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("app path must end in a valid directory name")?;
+    let app_name = app_name_of(app)?;
+    let app_name = app_name.as_str();
     let needs = DeployNeeds::for_app(app, connector_mode)?;
     let plan = DeploymentPlan::new(app_name, &needs);
     fs::create_dir_all(out)

@@ -1005,6 +1005,7 @@ dependencies = [
 name = "corvid-ast"
 version = "0.0.1"
 dependencies = [
+ "corvid-decimal",
  "corvid-hex",
  "serde",
  "serde_json",
@@ -1219,6 +1220,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1556,6 +1558,7 @@ dependencies = [
  "ariadne",
  "chumsky",
  "corvid-ast",
+ "corvid-decimal",
  "serde",
 ]
 

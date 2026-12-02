@@ -56,7 +56,6 @@ calls are safe. The Corvid component binding remains pending.
 ```sh
 corvid new <name>                       # scaffold a new project
 corvid new <name> --web                 # scaffold a page, GET / route and rendering test
-corvid init                             # add corvid.toml to existing dir
 corvid build <file>                     # compile to target (default native)
 corvid build <file> --target=wasm       # WASM target
 corvid build <file> --target=server     # rendered axum binary
@@ -86,7 +85,7 @@ corvid audit <file>                     # static report: approvals, replay, budg
 corvid graph [file] [--agent NAME]      # each entry point's steps, approvals and worst-case cost, and what nothing reaches
 corvid graph --format mermaid|json      # the same graph as a flowchart, or the typed document (docs/reference/agent-graph.md)
 corvid contract list                    # registry of compile-time guarantees
-corvid contract list --format=json
+corvid contract list --json
 corvid claim --explain <id>             # human-readable rationale for a guarantee
 ```
 
@@ -95,7 +94,6 @@ corvid claim --explain <id>             # human-readable rationale for a guarant
 ```sh
 corvid tour --list                      # every shipped invention demo
 corvid tour --topic <name>              # run a specific demo
-corvid examples list                    # canonical reference apps
 ```
 
 ## Replay & traces
@@ -118,7 +116,7 @@ corvid bench compare python|js         # published-archive comparison
 ## Jobs (Phase 38)
 
 ```sh
-corvid jobs run --source app.cor --queue=default --workers=4    # --source is required
+corvid jobs run --source app.cor --workers=4    # --source is required
 corvid jobs schedule list
 corvid jobs inspect <id>
 corvid jobs explain <id>                # AI-assisted root-cause from typed trace
@@ -126,27 +124,30 @@ corvid jobs dlq triage                  # AI-assisted DLQ pattern clustering
 corvid jobs retry <id>
 corvid jobs cancel <id>
 corvid jobs export-trace <id>
-corvid jobs pause --queue=default
-corvid jobs drain --workers=all
+corvid jobs pause --reason "<why>"      # stop leasing new work
+corvid jobs drain --reason "<why>"      # pause and release active leases back to pending
 ```
 
 ## Auth (Phase 39)
 
 ```sh
-corvid auth keys generate
-corvid auth keys rotate
-corvid auth jwt verify --jwks <url>
-corvid approvals pending
-corvid approvals approve <id>
-corvid approvals deny <id>
+corvid auth actors                       # who has signed in, with their roles
+corvid auth grant reviewer --to <actor>  # give an actor a role the program declares
+corvid auth revoke reviewer --from <actor>
+corvid auth keys issue|revoke|rotate     # API keys for service actors
+corvid auth migrate
+corvid approvals queue|inspect|approve|deny|expire|comment|delegate|batch|export|explain
 ```
+
+Every `corvid auth` and `corvid approvals` command acts on the stores `corvid serve` keeps in its data directory (`auth.sqlite`, `approvals.sqlite`): named by `CORVID_SERVE_DATA_DIR`, or by `--data-dir` for `actors`, `grant` and `revoke`. `--auth-state` or `--approvals-state` names another file instead. With none of these, the command refuses rather than opening a file serve never reads. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
 
 ## Connectors (Phase 41)
 
 ```sh
 corvid connectors list
-corvid connectors test <connector>      # mock + replay + real-mode self-test
-corvid connectors auth <connector>      # OAuth or API-key setup
+corvid connectors check                 # validate the shipped connector manifests
+corvid connectors run --connector <name> --operation <op> --scope <scope> --mode mock
+corvid connectors oauth                 # OAuth2 token lifecycle
 ```
 
 ## Migrations (Phase 37)
@@ -211,6 +212,6 @@ corvid import-summary <file>
 
 ```sh
 corvid --version
-corvid self update
-corvid self uninstall
 ```
+
+To update, run the installer again; to remove Corvid, run it with `--uninstall` (`install/install.sh`) or `-Uninstall` (`install/install.ps1`).

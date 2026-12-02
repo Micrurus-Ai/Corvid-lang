@@ -28,7 +28,8 @@ impl SessionAuthRuntime {
     ) -> Result<(), RuntimeError> {
         validate_non_empty("actor id", actor_id)?;
         validate_non_empty("role", role)?;
-        self.conn
+        let added = self
+            .conn
             .lock()
             .unwrap()
             .execute(
@@ -37,6 +38,10 @@ impl SessionAuthRuntime {
                 params![actor_id, role, at_ms as i64],
             )
             .map_err(|err| RuntimeError::Other(format!("failed to grant role: {err}")))?;
+        // Every change of authority is on the record, whoever makes it.
+        if added > 0 {
+            self.insert_audit("role.granted", Some(actor_id), None, None, None, None, "granted", role)?;
+        }
         // More authority without a new session: watchers re-check.
         self.watchers.actor_changed(actor_id, super::SessionState::Active);
         Ok(())
@@ -64,6 +69,9 @@ impl SessionAuthRuntime {
                 params![actor_id, role],
             )
             .map_err(|err| RuntimeError::Other(format!("failed to revoke role: {err}")))?;
+        if removed > 0 {
+            self.insert_audit("role.revoked", Some(actor_id), None, None, None, None, "revoked", role)?;
+        }
         // Privilege change → invalidate sessions (slice 52f).
         self.revoke_actor_sessions(actor_id, at_ms)?;
         Ok(removed > 0)

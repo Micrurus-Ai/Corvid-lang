@@ -1,5 +1,6 @@
 use crate::llm::ProviderHealth;
 use crate::usage::LlmUsageRecord;
+use corvid_decimal::Decimal;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -9,7 +10,11 @@ pub struct RuntimeObservationSummary {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
-    pub cost_usd: f64,
+    /// The known spend of the calls whose cost is known, exactly.
+    pub cost_usd: Decimal,
+    /// Calls whose cost is unknown, which `cost_usd` leaves out (model
+    /// prices MP-3), so a total never reads as complete when it is not.
+    pub unknown_cost_calls: u64,
     pub provider_count: u64,
     pub degraded_provider_count: u64,
 }
@@ -52,17 +57,24 @@ pub fn runtime_observation_summary(
     usage: &[LlmUsageRecord],
     health: &[ProviderHealth],
 ) -> RuntimeObservationSummary {
+    // The same exact sum as the ledger's totals: a cost past an exact
+    // total is counted as unknown, never dropped silently.
+    let mut cost_usd = Decimal::ZERO;
+    let mut unknown_cost_calls = 0;
+    for record in usage {
+        match crate::usage::known_total(cost_usd, record) {
+            Some(total) => cost_usd = total,
+            None => unknown_cost_calls += 1,
+        }
+    }
     RuntimeObservationSummary {
         llm_calls: usage.len() as u64,
         local_llm_calls: usage.iter().filter(|record| record.local).count() as u64,
         prompt_tokens: usage.iter().map(|record| record.prompt_tokens).sum(),
         completion_tokens: usage.iter().map(|record| record.completion_tokens).sum(),
         total_tokens: usage.iter().map(|record| record.total_tokens).sum(),
-        cost_usd: usage
-            .iter()
-            .map(|record| record.cost_usd)
-            .filter(|cost| cost.is_finite() && *cost > 0.0)
-            .sum(),
+        cost_usd,
+        unknown_cost_calls,
         provider_count: health.len() as u64,
         degraded_provider_count: health.iter().filter(|provider| provider.degraded).count() as u64,
     }
@@ -160,7 +172,8 @@ mod tests {
                 total_tokens: 15,
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
-                cost_usd: 0.30,
+                cost_usd: Decimal::parse("0.30").unwrap(),
+                cost_known: true,
                 local: false,
             },
             LlmUsageRecord {
@@ -175,7 +188,8 @@ mod tests {
                 total_tokens: 10,
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
-                cost_usd: 0.0,
+                cost_usd: Decimal::ZERO,
+                cost_known: true,
                 local: true,
             },
         ];
@@ -200,7 +214,7 @@ mod tests {
         assert_eq!(summary.llm_calls, 2);
         assert_eq!(summary.local_llm_calls, 1);
         assert_eq!(summary.total_tokens, 25);
-        assert_eq!(summary.cost_usd, 0.30);
+        assert_eq!(summary.cost_usd, Decimal::parse("0.3").unwrap());
         assert_eq!(summary.provider_count, 2);
         assert_eq!(summary.degraded_provider_count, 1);
     }

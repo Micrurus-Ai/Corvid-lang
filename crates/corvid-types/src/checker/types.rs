@@ -229,21 +229,44 @@ impl<'a> Checker<'a> {
             checker.errors.push(TypeError::new(TypeErrorKind::EmbeddingModelInvalid { got: model.name.clone(), reason }, model.span));
             Type::Unknown
         };
+        // An imported sentence-transformers folder says its own length
+        // (embeddings E5).
+        if let Some(crate::LoadedModel::Embedder(encoder)) = self.models.and_then(|models| models.get(&model.name)) {
+            return Type::Embedding(local_embedding(&model.name, encoder));
+        }
         let declared = match self.bindings.get(&model.span) {
             Some(corvid_resolve::Binding::Decl(id)) => self.models_by_id.get(id).copied(),
             _ => None,
         };
         let Some(declared) = declared else {
-            return refuse(self, format!("`{}` is not a declared `model`", model.name));
+            return refuse(self, format!("`{}` is not a declared `model` or an imported embedding model", model.name));
         };
-        let dimension = declared.fields.iter().find_map(|field| match &field.value {
-            corvid_ast::DimensionValue::Number(n) if field.name.name == "embeds" && *n >= 1.0 && n.fract() == 0.0 && *n <= u32::MAX as f64 => Some(*n as u32),
-            _ => None,
-        });
-        match dimension {
-            Some(dimension) => Type::Embedding(crate::EmbeddingOf { model: model.name.clone(), dimension }),
+        match declared_embedding(declared) {
+            Some(embedding) => Type::Embedding(embedding),
             None => refuse(self, format!("the model `{}` does not say `embeds: N`, the length of its vectors", model.name)),
         }
+    }
+
+    /// `Embedding<m>` written in an imported module's signature: `m` is
+    /// that module's model, so the type is that model's wherever the
+    /// signature is read, and a vector from it never passes as another
+    /// model's in the file that imports it.
+    fn imported_embedding_type(&self, model: &corvid_ast::Ident, module: &corvid_resolve::ResolvedModule) -> Type {
+        let declared = module.file.decls.iter().find_map(|decl| match decl {
+            corvid_ast::Decl::Model(declared) if declared.name.name == model.name => Some(declared),
+            _ => None,
+        });
+        if let Some(embedding) = declared.and_then(declared_embedding) {
+            return Type::Embedding(embedding);
+        }
+        // A model folder the module imports is opened with the module, out
+        // of this file's sight: its vectors get an identity of their own,
+        // so they are kept from every other model's rather than let through.
+        Type::Embedding(crate::EmbeddingOf {
+            model: model.name.clone(),
+            dimension: 0,
+            identity: format!("unresolved:{}:{}", module.path.display(), model.name),
+        })
     }
 
     /// `detector.Outputs`, the record a call of a model with several
@@ -452,7 +475,7 @@ impl<'a> Checker<'a> {
                 // widening it to the module's own model is on the roadmap.
                 match context {
                     TypeContext::Root => self.embedding_type(model),
-                    TypeContext::Imported(_) => Type::Unknown,
+                    TypeContext::Imported(module) => self.imported_embedding_type(model, module),
                 }
             }
             "Map" => {
@@ -599,4 +622,36 @@ fn edit_distance(a: &str, b: &str) -> usize {
         std::mem::swap(&mut prev, &mut cur);
     }
     prev[b.len()]
+}
+
+/// A declared model's embedding type: its `embeds: N` length and its
+/// identity from `provider:` and `name:`; `None` when it is not an
+/// embedding model.
+fn declared_embedding(declared: &corvid_ast::ModelDecl) -> Option<crate::EmbeddingOf> {
+    let name_of = |key: &str| {
+        declared.fields.iter().find_map(|field| match &field.value {
+            corvid_ast::DimensionValue::Name(value) if field.name.name == key => Some(value.clone()),
+            _ => None,
+        })
+    };
+    let dimension = declared.fields.iter().find_map(|field| match &field.value {
+        corvid_ast::DimensionValue::Number(n) if field.name.name == "embeds" && *n >= 1.0 && n.fract() == 0.0 && *n <= u32::MAX as f64 => Some(*n as u32),
+        _ => None,
+    })?;
+    let identity = match (name_of("provider"), name_of("name")) {
+        (Some(provider), Some(model_id)) => corvid_models::embedding_model_identity(&provider, &model_id),
+        // No provider says which model, so the declaration is its own model.
+        _ => format!("declared:{}", declared.name.name),
+    };
+    Some(crate::EmbeddingOf { model: declared.name.name.clone(), dimension, identity })
+}
+
+/// An imported sentence-transformers folder's embedding type: its length
+/// and the identity its vectors carry, the folder's files' SHA-256.
+pub(super) fn local_embedding(name: &str, encoder: &corvid_models::SentenceEncoder) -> crate::EmbeddingOf {
+    crate::EmbeddingOf {
+        model: name.to_string(),
+        dimension: encoder.dimension(),
+        identity: corvid_models::embedding_model_identity(corvid_models::LOCAL_EMBEDDING_PROVIDER, &encoder.identity().sha256),
+    }
 }
