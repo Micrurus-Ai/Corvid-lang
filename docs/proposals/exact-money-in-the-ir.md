@@ -1,7 +1,7 @@
 # Exact money from source to every reader
 
-**Status:** proposed 2026-12-02. No grammar change. Agreed in outline with the Windows backend session (native code generation) on 2026-12-02. Frontend development answered which published fields it reads on 2026-12-02.
-**Owner:** backend and AI (Mac session), leading, with the Windows backend session reviewing the native slice.
+**Status:** proposed 2026-12-02. No grammar change. Reviewed and agreed by the Windows backend session (native code generation) on 2026-12-02; its three points are folded into the slices below. Frontend development answered which published fields it reads on 2026-12-02.
+**Owner:** backend and AI (Mac session), building all three slices, with the Windows backend session reviewing the native slice.
 **Roadmap:** "The IR and the published formats carry money as numbers", in the [backend-ai-roadmap](../backend-ai-roadmap.md), filed by [exact money](model-prices.md#exact-money-em) EM-3.
 
 ## The problem
@@ -52,9 +52,9 @@ Every amount written in source survives this today, because a written amount has
 
 ## Slices
 
-- [ ] XM-1. The IR carries `Decimal`: effect costs, `@budget`, model prices and an approval's `max_cost_usd`, lowered from the AST's `Decimal`. The interpreter reads them with no `from_float`. A test: `@budget($0.3)` with `$0.1` and `$0.2` steps passes exactly in the interpreter, and a composed worst case with more than 17 significant digits reaches the runtime unchanged.
-- [ ] XM-2. Native code: money constants as decimal text in read-only data, parsed once by `corvid_budget_scope_begin_text`. A test: the same `$0.1 + $0.2` program, compiled native, stops or passes exactly where the interpreter does. Reviewed with the Windows backend session.
-- [ ] XM-3. Published formats and readers: the ABI, the graph and lineage write money through `json_number`. Lineage and `observe show` read a number or decimal text into `Decimal`. A test: an old recording with a numeric `cost_usd` still reads, and an amount a float cannot hold is written and read back exactly.
+- [ ] XM-1. The IR carries `Decimal`: effect costs, `@budget`, model prices and an approval's `max_cost_usd`, lowered from the AST's `Decimal`. The interpreter reads them with no `from_float`. The priced-budget pass (`corvid-driver` `pipeline/priced_budgets.rs`) reads the IR's `Decimal`, so the contract's cost bound and the IR have one source for the number: a test checks that an agent's `bound_usd` in the contract and its cost in the IR are the same text. A test: `@budget($0.3)` with `$0.1` and `$0.2` steps passes exactly in the interpreter, and a composed worst case with more than 17 significant digits reaches the runtime unchanged.
+- [ ] XM-2. Native code: every money constant goes into read-only data as decimal text and is parsed once. That covers the `@budget` bound (`corvid_budget_scope_begin_text`) and also the per-call charges for a tool's or prompt's declared cost, so native charges and the interpreter's agree to the digit. A test: the same `$0.1 + $0.2` program, compiled native, stops or passes exactly where the interpreter does. Reviewed with the Windows backend session.
+- [ ] XM-3. Published formats and readers: the ABI, the graph and lineage write money through `json_number`. Lineage and `observe show` read a number or decimal text into `Decimal`. The reader refuses a `cost_usd` that is negative or not a finite number by name, as a corrupt recording, never reading it as $0. A test checks that an old numeric `0.1` reads as exactly `Decimal` 0.1, the shortest float text, not 0.1000000000000000055. A test: an old recording with a numeric `cost_usd` still reads, and an amount a float cannot hold is written and read back exactly.
 
 ## Not in scope
 
