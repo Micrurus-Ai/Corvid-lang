@@ -536,13 +536,15 @@ pub(super) fn is_introspection_agent(name: &str) -> bool {
     name.starts_with("__corvid_")
 }
 
+/// The agent's cost bound as the C catalog reports it: a number,
+/// converted from the exact amount at this edge.
 pub(super) fn cost_bound_for(agent: &AbiAgent) -> f64 {
     agent
         .budget
         .as_ref()
         .map(|budget| budget.usd_per_call)
         .or_else(|| agent.effects.cost.as_ref().map(|cost| cost.projected_usd))
-        .unwrap_or(f64::NAN)
+        .map_or(f64::NAN, |bound| bound.to_float())
 }
 
 fn unsupported_message(entry: &AgentCatalogEntry) -> String {
