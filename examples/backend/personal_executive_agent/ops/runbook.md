@@ -1084,7 +1084,10 @@ POST /__approvals/<id>/deny    # deny and discard it
 The reviewer must be signed in with the `approvals.decide` permission (the
 identity block's `reviewer` role), in the approval's tenant, and must not
 be the person who made the request (see `enforce_approval_reviewer` in
-`crates/corvid-cli/src/serve_cmd.rs`).
+`crates/corvid-cli/src/serve_cmd.rs`). Nobody holds the role on sign-in;
+once a reviewer has signed in, grant it with `corvid auth actors` (to find
+their actor id) and `corvid auth grant reviewer --to <actor id>` (see
+`crates/corvid-cli/src/auth_cmd/roles.rs`).
 
 ### From the command line
 

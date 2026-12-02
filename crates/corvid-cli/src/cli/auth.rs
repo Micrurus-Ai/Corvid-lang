@@ -17,6 +17,45 @@ pub enum AuthCommand {
         #[command(subcommand)]
         command: AuthKeysCommand,
     },
+    /// List the actors who have signed in, with their roles: the ids
+    /// `grant` and `revoke` name.
+    Actors {
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Give an actor a role the program declares, in the auth store
+    /// `corvid serve` reads: `corvid auth grant reviewer --to <actor>`.
+    Grant {
+        /// A role the program's `identity` block declares.
+        role: String,
+        /// The actor's id, as `corvid auth actors` lists it.
+        #[arg(long, value_name = "ACTOR")]
+        to: String,
+        /// The program whose roles to check against; defaults to
+        /// `src/main.cor`.
+        #[arg(long, value_name = "FILE")]
+        program: Option<PathBuf>,
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Take a role from an actor and end their sessions, so the change
+    /// applies at once: `corvid auth revoke reviewer --from <actor>`.
+    Revoke {
+        /// A role the program's `identity` block declares.
+        role: String,
+        /// The actor's id, as `corvid auth actors` lists it.
+        #[arg(long, value_name = "ACTOR")]
+        from: String,
+        /// The program whose roles to check against; defaults to
+        /// `src/main.cor`.
+        #[arg(long, value_name = "FILE")]
+        program: Option<PathBuf>,
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]

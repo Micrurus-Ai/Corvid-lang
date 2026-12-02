@@ -875,14 +875,15 @@ real modes and the startup checks above.
    already-decided ones `409`.
 
 In this app the `reviewer` role carries `approvals.decide` (the
-`identity` block's `roles:`). Corvid ships no command that grants a role
-or creates an invitation, and a role reaches a person only through the
-identity block's `default_role` or an invitation (see
-`crates/corvid-runtime/src/auth/provisioning.rs`). This app's identity
-block declares neither, so as written no signed-in person holds
-`reviewer` and no approval can be decided over HTTP. Decide how
-reviewers get the role (for example an `invited` provisioning policy)
-before production.
+`identity` block's `roles:`). This app's identity block declares no
+`default_role` and no invitation, so a person who signs in holds no role
+(see `crates/corvid-runtime/src/auth/provisioning.rs`) and no approval
+can be decided until a reviewer is granted the role.
+Once a person has signed in, grant the role with `corvid auth actors` (to
+find their actor id) and `corvid auth grant reviewer --to <actor id>`,
+which writes the store serve reads and records `role.granted` (see
+`crates/corvid-cli/src/auth_cmd/roles.rs`); `corvid auth revoke reviewer
+--from <actor id>` takes it back and ends their sessions.
 
 ### Inspecting the queue from the command line
 

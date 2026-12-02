@@ -90,6 +90,13 @@ pub struct AuthContext {
 
 const DEFAULT_SESSION_LIFETIME_SECS: u64 = 8 * 3600;
 
+/// The auth store `corvid serve` keeps in its data directory: sessions,
+/// actors, their roles and the auth audit log. `corvid auth grant` and its
+/// siblings open this same file, so a grant is one serve reads.
+pub(crate) fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("auth.sqlite")
+}
+
 impl AuthContext {
     /// Build the auth context from a declared identity block, reading
     /// client credentials + configuration from the process environment.
@@ -105,7 +112,7 @@ impl AuthContext {
             Arc::new(HttpProviderGateway::new()?);
         let jwks_fetcher: Arc<dyn JwksFetcher> = Arc::new(ReqwestJwksFetcher::default());
         let auth = Arc::new(match data_dir {
-            Some(dir) => SessionAuthRuntime::open(dir.join("auth.sqlite"))
+            Some(dir) => SessionAuthRuntime::open(auth_store_in(dir))
                 .map_err(|e| format!("failed to open durable auth store: {e}"))?,
             None => SessionAuthRuntime::open_in_memory()
                 .map_err(|e| format!("failed to open auth store: {e}"))?,

@@ -25,6 +25,7 @@
 //! evolve independently from this slice forward.
 
 pub mod keys;
+pub mod roles;
 #[allow(unused_imports)]
 pub use keys::*;
 

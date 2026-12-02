@@ -133,13 +133,15 @@ corvid jobs drain --workers=all
 ## Auth (Phase 39)
 
 ```sh
-corvid auth keys generate
-corvid auth keys rotate
-corvid auth jwt verify --jwks <url>
-corvid approvals pending
-corvid approvals approve <id>
-corvid approvals deny <id>
+corvid auth actors                       # who has signed in, with their roles
+corvid auth grant reviewer --to <actor>  # give an actor a role the program declares
+corvid auth revoke reviewer --from <actor>
+corvid auth keys issue|revoke|rotate     # API keys for service actors
+corvid auth migrate
+corvid approvals queue|inspect|approve|deny|expire|comment|delegate|batch|export|explain
 ```
+
+`corvid auth actors`, `grant` and `revoke` act on the auth store `corvid serve` keeps in its data directory (`auth.sqlite`), named by `--data-dir` or `CORVID_SERVE_DATA_DIR`; with neither they refuse. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
 
 ## Connectors (Phase 41)
 

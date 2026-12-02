@@ -21,6 +21,42 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
             );
             Ok(0)
         }
+        AuthCommand::Actors { data_dir } => {
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let actors = auth_cmd::roles::run_actors(&dir)?;
+            if actors.is_empty() {
+                println!("no one has signed in yet");
+            } else {
+                println!("{:<40} {:<16} {:<24} roles", "actor", "tenant", "name");
+                for actor in actors {
+                    let roles = if actor.roles.is_empty() { "-".to_string() } else { actor.roles.join(", ") };
+                    println!("{:<40} {:<16} {:<24} {roles}", actor.id, actor.tenant, actor.name);
+                }
+            }
+            Ok(0)
+        }
+        AuthCommand::Grant { role, to, program, data_dir } => {
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let program = crate::project_source::resolve_project_source(program)?;
+            let change = auth_cmd::roles::run_grant(&dir, &program, &role, &to)?;
+            if change.changed {
+                println!("granted `{}` to {} ({})", change.role, change.name, change.actor);
+            } else {
+                println!("{} ({}) already holds `{}`", change.name, change.actor, change.role);
+            }
+            Ok(0)
+        }
+        AuthCommand::Revoke { role, from, program, data_dir } => {
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let program = crate::project_source::resolve_project_source(program)?;
+            let change = auth_cmd::roles::run_revoke(&dir, &program, &role, &from)?;
+            if change.changed {
+                println!("revoked `{}` from {} ({}); their sessions are ended", change.role, change.name, change.actor);
+            } else {
+                println!("{} ({}) did not hold `{}`; their sessions are ended", change.name, change.actor, change.role);
+            }
+            Ok(0)
+        }
         AuthCommand::Keys { command } => match command {
             AuthKeysCommand::Issue {
                 auth_state,
