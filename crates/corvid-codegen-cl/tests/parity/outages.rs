@@ -129,7 +129,7 @@ agent main() -> Int:
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
     assert!(output.stdout.is_empty(), "nothing is printed: {}", String::from_utf8_lossy(&output.stdout));
-    assert!(stderr.contains("corvid: `echo_string`:"), "the failing call is named: {stderr}");
+    assert!(stderr.contains("corvid: unusable reply: tool `echo_string`:"), "the failing call is named: {stderr}");
 }
 
 #[test]
