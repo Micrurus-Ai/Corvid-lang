@@ -55,7 +55,8 @@ pub fn lineage_to_otel_span(event: &LineageEvent) -> OtelSpanMapping {
             "corvid.data_classes".to_string(),
             event.data_classes.join(","),
         ),
-        ("corvid.cost_usd".to_string(), format_float(event.cost_usd)),
+        // Every digit, as text (exact money XM-3); empty for no spend.
+        ("corvid.cost_usd".to_string(), if event.cost_usd.is_zero() { String::new() } else { event.cost_usd.to_string() }),
         ("corvid.tokens_in".to_string(), event.tokens_in.to_string()),
         (
             "corvid.tokens_out".to_string(),
@@ -186,7 +187,7 @@ mod tests {
         event.effect_ids = vec!["send_email".to_string()];
         event.approval_id = "approval-1".to_string();
         event.data_classes = vec!["private".to_string()];
-        event.cost_usd = 0.02;
+        event.cost_usd = corvid_decimal::Decimal::parse("0.02").unwrap();
         event.tokens_in = 11;
         event.tokens_out = 7;
 

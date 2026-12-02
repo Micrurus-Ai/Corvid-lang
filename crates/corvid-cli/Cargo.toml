@@ -26,6 +26,7 @@ corvid-resolve = { workspace = true }
 corvid-syntax = { workspace = true }
 corvid-differential-verify = { workspace = true }
 corvid-types = { workspace = true }
+corvid-decimal = { workspace = true }
 corvid-vm = { workspace = true }
 corvid-repl = { workspace = true }
 corvid-runtime = { workspace = true, features = ["python"] }

@@ -175,7 +175,7 @@ async fn call_llm_records_normalized_usage_by_provider() {
         .expect("the model call is a prompt span");
     assert_eq!(prompt.name, "greet");
     assert_eq!((prompt.tokens_in, prompt.tokens_out), (10, 4));
-    assert_eq!(prompt.cost_usd, records[0].cost_usd.to_float(), "lineage cost matches the ledger");
+    assert_eq!(prompt.cost_usd, records[0].cost_usd, "lineage cost matches the ledger, exactly");
     assert_eq!(prompt.model_id, "gpt");
 }
 
@@ -235,7 +235,7 @@ async fn a_streamed_call_records_its_usage_when_the_stream_ends() {
     let lineage = crate::lineage_from_trace(&events);
     let prompt = lineage.iter().find(|s| s.kind == crate::LineageKind::Prompt).expect("prompt span");
     assert_eq!((prompt.tokens_in, prompt.tokens_out), (12, 30));
-    assert!((prompt.cost_usd - 0.72).abs() < 1e-12);
+    assert_eq!(prompt.cost_usd, corvid_decimal::Decimal::parse("0.72").unwrap());
 }
 
 #[tokio::test]

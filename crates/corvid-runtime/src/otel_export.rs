@@ -352,12 +352,13 @@ fn build_metric_points(events: &[LineageEvent]) -> Vec<MetricPoint> {
                         event.ended_ms,
                     ));
                 }
-                if event.cost_usd > 0.0 {
+                if !event.cost_usd.is_zero() {
+                    // OpenTelemetry carries a number: converted at the edge.
                     points.push(gauge_metric(
                         "corvid.llm.cost_usd",
                         "USD",
                         "LLM cost",
-                        event.cost_usd,
+                        event.cost_usd.to_float(),
                         attrs.clone(),
                         event.ended_ms,
                     ));
@@ -622,7 +623,7 @@ mod tests {
         prompt.prompt_hash = "prompt-sha".to_string();
         prompt.tokens_in = 100;
         prompt.tokens_out = 40;
-        prompt.cost_usd = 0.03;
+        prompt.cost_usd = corvid_decimal::Decimal::parse("0.03").unwrap();
 
         let mut tool = LineageEvent::child(&route, LineageKind::Tool, "send_email", 1, 55)
             .finish(LineageStatus::Failed, 75);

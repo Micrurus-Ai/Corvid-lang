@@ -37,7 +37,8 @@ pub struct EventSummary {
     pub status: String,
     pub guarantee_id: String,
     pub latency_ms: u64,
-    pub cost_usd: f64,
+    /// Exact (exact money XM-3).
+    pub cost_usd: corvid_decimal::Decimal,
     pub trace_id: String,
     pub span_id: String,
 }

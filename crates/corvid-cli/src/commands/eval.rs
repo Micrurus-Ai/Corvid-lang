@@ -28,7 +28,7 @@ pub(crate) fn cmd_observe_explain(trace_id: String, trace_dir: PathBuf) -> Resul
             "status": e.status,
             "guarantee_id": e.guarantee_id,
             "latency_ms": e.latency_ms,
-            "cost_usd": e.cost_usd,
+            "cost_usd": corvid_runtime::lineage::amount_json(e.cost_usd),
             "trace_id": e.trace_id,
             "span_id": e.span_id,
         })),

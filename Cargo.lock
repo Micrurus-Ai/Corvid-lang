@@ -1070,6 +1070,7 @@ dependencies = [
  "corvid-bind",
  "corvid-connector-runtime",
  "corvid-crypto",
+ "corvid-decimal",
  "corvid-differential-verify",
  "corvid-driver",
  "corvid-guarantees",

@@ -97,6 +97,29 @@ pub mod option_pair {
     }
 }
 
+/// A recorded spend, such as lineage's `cost_usd`: written as above, and
+/// read from a number, as recordings before exact money wrote it, or from
+/// decimal text. A negative spend is a corrupt recording and is refused by
+/// name, never read as $0. (JSON has no non-finite numbers, so a reader
+/// never sees one.) Use it with
+/// `#[serde(with = "corvid_decimal::json_number::spend")]`.
+pub mod spend {
+    use super::Decimal;
+    use serde::{de, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error> {
+        super::serialize(value, serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Decimal, D::Error> {
+        let amount = super::deserialize(deserializer)?;
+        if amount.is_negative() {
+            return Err(de::Error::custom(format!("a spend of {amount} is negative: the recording is corrupt")));
+        }
+        Ok(amount)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::Decimal;
@@ -143,5 +166,25 @@ mod tests {
         assert_eq!(serde_json::from_str::<Optional>(&json).unwrap(), some);
         assert_eq!(serde_json::from_str::<Optional>("{}").unwrap(), Optional { read: None, batch: None });
         assert_eq!(serde_json::from_str::<Optional>(r#"{"read":null,"batch":null}"#).unwrap(), Optional { read: None, batch: None });
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+    struct Recorded {
+        #[serde(with = "crate::json_number::spend")]
+        cost_usd: Decimal,
+    }
+
+    /// An old recording's number reads as the amount it was written from,
+    /// the shortest decimal that reads back as it: 0.1 is exactly 0.1.
+    #[test]
+    fn a_recorded_spend_reads_an_old_number_exactly_and_refuses_a_negative_one() {
+        let old: Recorded = serde_json::from_str(r#"{"cost_usd":0.1}"#).unwrap();
+        assert_eq!(old.cost_usd, Decimal::parse("0.1").unwrap());
+        assert_eq!(old.cost_usd.to_string(), "0.1");
+        let text: Recorded = serde_json::from_str(r#"{"cost_usd":"0.3000000000000000001"}"#).unwrap();
+        assert_eq!(text.cost_usd, Decimal::parse("0.3000000000000000001").unwrap());
+        let error = serde_json::from_str::<Recorded>(r#"{"cost_usd":-0.5}"#).unwrap_err().to_string();
+        assert!(error.contains("negative"), "{error}");
+        assert!(serde_json::from_str::<Recorded>(r#"{"cost_usd":"-1"}"#).is_err());
     }
 }

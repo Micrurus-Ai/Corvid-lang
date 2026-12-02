@@ -114,7 +114,12 @@ pub struct LineageEvent {
     pub effect_ids: Vec<String>,
     pub approval_id: String,
     pub data_classes: Vec<String>,
-    pub cost_usd: f64,
+    /// What the span cost, exact (exact money XM-3): written as a number
+    /// where the number reads back exactly and as decimal text otherwise,
+    /// and read from either, so lineage written before reads unchanged. A
+    /// negative amount is a corrupt recording and is refused by name.
+    #[serde(with = "corvid_decimal::json_number::spend")]
+    pub cost_usd: corvid_decimal::Decimal,
     /// Whether `cost_usd` is the span's whole cost: false for a model call
     /// to a billed provider's model with no price, whose cost is unknown
     /// (model prices MP-3). Left out when true, so lineage written before it
@@ -145,6 +150,31 @@ pub struct LineageEvent {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
+}
+
+/// An amount as JSON, by `corvid_decimal::json_number`'s rule: a number
+/// where it reads back exactly, decimal text otherwise. Every published
+/// spend (usage events, lineage) is written through this.
+pub fn amount_json(amount: corvid_decimal::Decimal) -> serde_json::Value {
+    #[derive(Serialize)]
+    struct Amount(#[serde(with = "corvid_decimal::json_number")] corvid_decimal::Decimal);
+    serde_json::to_value(Amount(amount)).unwrap_or(serde_json::Value::Null)
+}
+
+/// A recorded spend read back, by `corvid_decimal::json_number::spend`'s
+/// rule: a number or decimal text, never negative. `None` when it is
+/// neither, so a reader counts the cost as unknown, never as $0.
+pub fn spend_from_json(value: &serde_json::Value) -> Option<corvid_decimal::Decimal> {
+    #[derive(Deserialize)]
+    struct Spend(#[serde(with = "corvid_decimal::json_number::spend")] corvid_decimal::Decimal);
+    serde_json::from_value::<Spend>(value.clone()).ok().map(|spend| spend.0)
+}
+
+/// Spends added exactly. A total past what `Decimal` holds is held at the
+/// largest amount, so a report never shows less than was spent.
+pub fn total_spend(spends: impl IntoIterator<Item = corvid_decimal::Decimal>) -> corvid_decimal::Decimal {
+    let largest = || corvid_decimal::Decimal::from_parts(10_i128.pow(38) - 1, 0).unwrap_or(corvid_decimal::Decimal::ZERO);
+    spends.into_iter().fold(corvid_decimal::Decimal::ZERO, |total, spend| total.checked_add(&spend).unwrap_or_else(|_| largest()))
 }
 
 fn known() -> bool {
@@ -225,7 +255,7 @@ impl LineageEvent {
             effect_ids: Vec::new(),
             approval_id: String::new(),
             data_classes: Vec::new(),
-            cost_usd: 0.0,
+            cost_usd: corvid_decimal::Decimal::ZERO,
             cost_known: true,
             tokens_in: 0,
             tokens_out: 0,
