@@ -11,8 +11,7 @@
 //! kind, reference counting, and the decode plan the runtime builds the
 //! record from (`corvid_outage_failure`).
 
-use corvid_ast::Span;
-use corvid_ir::{IrEnumVariant, IrField, IrFile, IrType};
+use corvid_ir::{IrFile, IrType};
 use corvid_types::{Type, FAILURE_KIND_TYPE_ID, FAILURE_TYPE_ID};
 
 /// Rewrite every `Failure` and `FailureKind` in `ir` as their native
@@ -39,39 +38,21 @@ fn native(ty: &mut Type) -> bool {
     true
 }
 
-/// The record declaration native code uses for `Failure`, its `kind` field
-/// already the native `FailureKind`.
+/// The record declaration native code uses for `Failure`: the public JSON
+/// mapping's own declaration, its `kind` field the native `FailureKind`.
 pub fn failure_record() -> IrType {
-    let span = Span::new(0, 0);
-    IrType {
-        id: FAILURE_TYPE_ID,
-        name: "Failure".into(),
-        fields: corvid_types::failure_fields()
-            .into_iter()
-            .map(|(name, mut ty)| {
-                native(&mut ty);
-                IrField { name: name.into(), ty, refinement: None, json_key: None, span }
-            })
-            .collect(),
-        variants: Vec::new(),
-        span,
+    let mut record = corvid_public_json::failure_decl();
+    for field in &mut record.fields {
+        field.ty.replace_within(&mut native);
     }
+    record
 }
 
-/// The sum type native code uses for `FailureKind`: one unit variant per
-/// kind, each kind's index its variant index.
+/// The sum type native code uses for `FailureKind`: the public JSON
+/// mapping's declaration, one unit variant per kind, each kind's index its
+/// variant index.
 pub fn failure_kind_enum() -> IrType {
-    let span = Span::new(0, 0);
-    IrType {
-        id: FAILURE_KIND_TYPE_ID,
-        name: "FailureKind".into(),
-        fields: Vec::new(),
-        variants: corvid_ast::FailureKind::ALL
-            .into_iter()
-            .map(|kind| IrEnumVariant { name: kind.name().into(), fields: Vec::new(), span })
-            .collect(),
-        span,
-    }
+    corvid_public_json::failure_kind_decl()
 }
 
 #[cfg(test)]
