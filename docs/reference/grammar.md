@@ -131,8 +131,8 @@ json_key_attr     ::= '@' 'json' '(' 'key' ':' STRING_LITERAL ')' NEWLINE
 field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref refinement?)*
 
 # A refinement bounds every value of the field, however it is built or
-# decoded: `between` an `Int` field's value, `len_between` a `String`
-# field's length, both inclusive. It works the same on a record field
+# decoded: `between` an `Int` field's value, `len_between` a `String`'s
+# characters or a `List`'s items, both inclusive. It works the same on a record field
 # and a variant's payload field: `ColumnFull(limit: Int where between(1, 50))`.
 refinement        ::= 'where' ('between' | 'len_between') '(' INT ',' INT ')'
 
