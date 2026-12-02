@@ -2,7 +2,7 @@
 //! model prompts route to, by the name it is imported as; its answer is
 //! traced like any model's, and a replay answers without reading its
 //! weights. A typed answer is generated held to its type. A typed stream is
-//! answered as a hosted one is. A prompt whose own words fill the context
+//! asked for every item, as `{"items": [...]}`, and yields each. A prompt whose own words fill the context
 //! and calling the model directly are compile errors. The model is written in
 //! the test.
 #![cfg(feature = "local-models")]
@@ -166,17 +166,18 @@ fn a_typed_answer_whose_shape_fills_the_context_is_a_compile_error() {
     assert!(found.iter().any(|e| e.starts_with("[E0244]") && e.contains("context holds 40")), "{found:#?}");
 }
 
-/// A typed stream from a local model is answered as a hosted one is: one
-/// value, generated held to the item type's schema, so it is the value the
-/// same words answer as a whole `Review`; replayed without the weights.
+/// A typed stream from a local model is asked for every item at once, as
+/// `{"items": [Review, ...]}` held to that shape (typed prompt streams
+/// TS-2), and yields each item, in order: the items the same file answers
+/// to the same words under the same constraint. A replay yields the same
+/// items without reading the weights.
 #[tokio::test]
-async fn a_typed_stream_answers_values_of_its_type_and_replays() {
+async fn a_typed_stream_yields_every_item_of_its_type_and_replays() {
     let main = format!(
         "{HEADER}{REVIEW}prompt judge_all(text: String) -> Stream<Review>:\n    route:\n        _ -> local_chat\n    \"Judge {{text}}\"\n\n\
-         agent main() -> Int:\n    whole = judge(\"hello\")\n    seen = 0\n    same = true\n    \
-         for review in judge_all(\"hello\"):\n        seen = seen + 1\n        \
-         same = same and review.stars == whole.stars and review.liked == whole.liked and review.tags == whole.tags\n    \
-         if same:\n        return seen\n    return 0\n"
+         agent main() -> String:\n    seen = \"\"\n    \
+         for review in judge_all(\"hello\"):\n        seen = seen + review.stars.to_string() + \";\"\n    \
+         return seen\n"
     );
     let (dir, path) = project(&main, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
     let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
@@ -185,12 +186,37 @@ async fn a_typed_stream_answers_values_of_its_type_and_replays() {
     let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
     let trace = runtime.tracer().path().to_path_buf();
     drop(runtime);
-    assert_eq!(answer.to_string(), "1", "one value, the one the whole prompt answers");
+
+    let types: std::collections::HashMap<_, _> = ir.types.iter().map(|t| (t.id, t)).collect();
+    let judge_all = ir.prompts.iter().find(|p| p.name == "judge_all").unwrap();
+    let schema = corvid_prompt_format::prompt_reply_schema(&judge_all.return_ty, &types).unwrap();
+    assert_eq!(schema["required"], serde_json::json!(["items"]), "asked for every item: {schema}");
+    let rendered = read_events_from_path(&trace)
+        .unwrap()
+        .iter()
+        .find_map(|e| match e {
+            TraceEvent::LlmCall { prompt, rendered: Some(rendered), .. } if prompt == "judge_all" => Some(rendered.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let file = opened(&ir);
+    let asked = format!("{rendered}{}", corvid_models::shape_instruction(&schema));
+    let expected = file
+        .generate_value(
+            &file.prompt_text(&asked).unwrap(),
+            GenerationSettings { temperature: None, top_p: None, max_tokens: None, seed: 0 },
+            &corvid_models::OutputConstraint::new(&schema).unwrap(),
+        )
+        .unwrap()
+        .text;
+    let expected: serde_json::Value = serde_json::from_str(&expected).unwrap();
+    let stars: String = expected["items"].as_array().expect("a list of items").iter().map(|item| format!("{};", item["stars"])).collect();
+    assert_eq!(answer, corvid_vm::Value::String(stars.clone().into()), "every item, in order");
 
     let replay_ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap();
     let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
     let replayed = run_ir_with_runtime(&replay_ir, None, vec![], &replay).await.expect("replays");
-    assert_eq!(replayed.to_string(), "1");
+    assert_eq!(replayed, corvid_vm::Value::String(stars.into()));
     assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
 }
 

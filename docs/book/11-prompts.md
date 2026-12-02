@@ -282,6 +282,59 @@ prompt brief(notes: String) -> String:
   `cache_write_cost_per_million` is a compile error (`E0254`), and a price
   only `corvid.toml` gives is checked the same way before the call.
 
+## Batch requests
+
+Work that can wait can be sent to a provider's batch API, which answers within
+hours at about half the price:
+
+```corvid
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+    batch_input_cost_per_million: $0.075
+    batch_output_cost_per_million: $0.30
+
+prompt classify(ticket: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket: {ticket}"
+
+agent overnight(ticket: String) -> String:
+    return classify(ticket)
+```
+
+- A batch prompt runs in a durable job (`corvid jobs enqueue overnight`). The
+  job records that it is about to submit, submits, records the provider's
+  batch id, and waits without holding a worker. Each later run checks the
+  batch, and the run that finds the answer carries on past the prompt. Every
+  call the job made before is served from its journal, not made again.
+- A batch is never paid for twice. A job that stopped after submitting finds
+  its batch again by the custom id it submitted under, and does not submit
+  again.
+- Called outside a durable job, a batch prompt is refused by name, because
+  only a job can wait hours for it. A provider with no batch API is refused
+  too. Neither is ever sent as an ordinary call at the ordinary price.
+- A prompt that streams, calls functions, makes several model calls per call
+  (`progressive`, `ensemble`, `adversarial`), or is routed to a local model is a
+  compile error (`E0260`).
+- A batch call is charged at `batch_input_cost_per_million` and
+  `batch_output_cost_per_million` when the model declares them (both or
+  neither), and at the ordinary prices otherwise, which can only over-count.
+- OpenAI models go through the OpenAI Batch API, and Anthropic models through
+  Message Batches. A batch prompt to another provider is refused as having no
+  batch API.
+- A submission the provider turned down (a rate limit, a bad request) sent
+  nothing, so the next run tries again. Anthropic's batches cannot be looked up
+  by their request's id. So if an Anthropic submission ends without a clear
+  answer (a server error, a dropped connection), the job is refused by name,
+  naming the request to look for in the Anthropic console, rather than risk
+  paying twice.
+- For now the interpreter runs batch prompts. Native and WebAssembly builds
+  refuse them by name.
+
 ## Budgets
 
 A prompt's `cost` dimension flows into the enclosing agent's budget.
@@ -334,6 +387,27 @@ agent brief(text: String) -> String:
   binary carries its declared prices, and for now reads an override
   from the directory it starts in.
 
+## Failover
+
+A call to a model whose provider fails moves to another model only when the
+model's `corvid.toml` entry says so, in order:
+
+```toml
+[llm.models.openai_fast]
+provider = "openai"
+privacy_tier = "hosted"
+fall_back_to = ["anthropic_deep"]
+```
+
+- Without `fall_back_to`, a failed call fails. Where a person's prompt goes
+  and what it costs is the author's choice, so it never moves on its own.
+- A fallback must keep what the model declares it needs: its capability,
+  output format, privacy tier, jurisdiction, features and context. One that
+  does not, or that names no model, is refused when `corvid.toml` is read,
+  naming what it breaks.
+- Each move is traced as `llm.provider_failover`, and the call is priced
+  as the model that answered.
+
 ## Replay
 
 Every prompt invocation is recorded with input, output, model,
@@ -378,6 +452,25 @@ server answers:
 ```
 
 With an OpenAI-compatible streaming provider, the client can consume server-sent events while generation continues. The 700 ms deadline applies to starting each attempt and receiving the first chunk. A setup error can trigger a retry. A provider disconnect after text has been delivered ends that stream with an error. Closing the consumer connection cancels the pending generation. Corvid estimates token use as text arrives and checks the provider's final completion-token count against `max_tokens`.
+
+### A stream of typed items
+
+```corvid
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    "List the problems in this code: {code}"
+
+agent problems(code: String) -> List<Issue>:
+    found: List<Issue> = []
+    for issue in review(code):
+        found.append(issue)
+    return found
+```
+
+A `Stream<T>` prompt answers any number of items, zero included. The model is asked for every item as `{"items": [T, ...]}`, and the stream yields each item in order, held to `T` as a whole typed answer is. A prompt that means exactly one value should return `T`, not `Stream<T>`. Today the items arrive together when the answer ends; yielding each one as soon as it is complete, from local and hosted models, comes next. `Stream<Partial<T>>` is different: it streams snapshots of one value while the model writes it.
 
 ### Passing a Corvid function to a prompt
 

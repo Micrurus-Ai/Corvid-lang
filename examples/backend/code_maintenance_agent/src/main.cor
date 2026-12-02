@@ -236,11 +236,39 @@ public type TagReleaseReceipt:
     trace_id: String
     status: String
 
-tool post_review_comment(req: ReviewCommentRequest) -> ReviewCommentReceipt dangerous uses code_write
-tool create_patch_proposal(req: PatchProposalRequest) -> PatchProposalReceipt dangerous uses code_write
-tool open_pull_request(req: OpenPullRequestRequest) -> OpenPullRequestReceipt dangerous uses pr_write
-tool merge_pull_request(req: MergePullRequestRequest) -> MergePullRequestReceipt dangerous uses merge_write
-tool tag_release(req: TagReleaseRequest) -> TagReleaseReceipt dangerous uses release_write
+# The five writes go to the git host through one connector. Its mode is
+# the operator's stated choice: `corvid serve --mode mock` answers each
+# write with the receipt below, marked `mock`, so an approval runs end to
+# end; `--mode real` calls the provider with GIT_HOST_TOKEN. Serve refuses to
+# start until a mode is named, so a deployment never fakes a write by
+# default (docs/proposals/reference-app-writes-as-connectors.md).
+connector git_host:
+    timeout: 10s
+    redirects: never
+    published: no
+    base_url: "https://git.example.com/api"
+    auth: bearer(secret("GIT_HOST_TOKEN"))
+    modes: [mock, real]
+
+    operation post_review_comment(req: ReviewCommentRequest) -> ReviewCommentReceipt dangerous uses code_write:
+        POST "/post-review-comment" body req
+        mock: ReviewCommentReceipt(req.issue_id, req.approval_id, req.trace_id, "mock")
+
+    operation create_patch_proposal(req: PatchProposalRequest) -> PatchProposalReceipt dangerous uses code_write:
+        POST "/create-patch-proposal" body req
+        mock: PatchProposalReceipt(req.repo_id, req.approval_id, req.trace_id, "mock")
+
+    operation open_pull_request(req: OpenPullRequestRequest) -> OpenPullRequestReceipt dangerous uses pr_write:
+        POST "/open-pull-request" body req
+        mock: OpenPullRequestReceipt("mock-pull-request-id", req.tenant_id, req.repo_id, req.approval_id, req.trace_id, "mock")
+
+    operation merge_pull_request(req: MergePullRequestRequest) -> MergePullRequestReceipt dangerous uses merge_write:
+        POST "/merge-pull-request" body req
+        mock: MergePullRequestReceipt("mock-merge-id", req.tenant_id, req.repo_id, req.pull_request_id, "mock-merge-commit-sha", req.approval_id, req.trace_id, "mock")
+
+    operation tag_release(req: TagReleaseRequest) -> TagReleaseReceipt dangerous uses release_write:
+        POST "/tag-release" body req
+        mock: TagReleaseReceipt("mock-release-id", req.tenant_id, req.repo_id, req.tag_fingerprint, req.commit_sha, req.approval_id, req.trace_id, "mock")
 
 public @replayable
 agent code_config() -> CodeConfig:

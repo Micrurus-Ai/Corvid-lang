@@ -66,13 +66,24 @@ impl Place<'_> {
         }
     }
 
+    /// Where a form or button naming an action is: in an imported module
+    /// when the search found it there.
+    fn of_site(&self, site: &corvid_driver::agent_graph::ActionUseSite) -> String {
+        match site.module.as_deref() {
+            Some(path) => format!("{}:{}", self.modules.get(path).map_or(path, |module| module.label.as_str()), site.line),
+            None => format!("{}:{}", self.file_name(), site.line),
+        }
+    }
+
     fn file_name(&self) -> String {
         self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 }
 
+/// The line `span` starts on, by the one offset-to-line reading
+/// (`corvid_ast::line_column`), which never slices inside a character.
 fn line_of(source: &str, span: corvid_ast::Span) -> usize {
-    source[..span.start.min(source.len())].matches('\n').count() + 1
+    corvid_ast::line_column(source, span.start).0
 }
 
 /// An entry point's heading: `agent refund_bot` or `action move_card`.
@@ -102,8 +113,8 @@ fn surface_line(name: &str, surface: &ActionSurface, place: &Place<'_>) -> Strin
             None => "not offered to assistants".to_string(),
         },
     ];
-    for (builder, container, span) in &surface.used_by {
-        parts.push(format!("{builder} in {container} ({})", place.at(*span)));
+    for site in &surface.used_by {
+        parts.push(format!("{} in {} ({})", site.builder, site.container, place.of_site(site)));
     }
     parts.join(", ")
 }
@@ -153,8 +164,8 @@ fn detail(node: &CostTreeNode) -> String {
     }
     let mut parts = Vec::new();
     for dim in ["cost", "tokens", "latency_ms"] {
-        let value = node.costs.get(dim).copied().unwrap_or(0.0);
-        if value > f64::EPSILON {
+        let value = node.costs.get(dim).copied().unwrap_or_default();
+        if value > corvid_types::effects::amount::Decimal::ZERO {
             parts.push(corvid_types::format_numeric_dimension(dim, value));
         }
     }

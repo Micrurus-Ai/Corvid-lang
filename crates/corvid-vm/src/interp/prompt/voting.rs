@@ -5,7 +5,6 @@ use crate::value::Value;
 use corvid_ast::Span;
 use corvid_ir::{IrEnsembleWeighting, IrPrompt};
 use corvid_runtime::{majority_vote, weighted_vote, LlmRequest, TraceEvent};
-use corvid_types::Type;
 use tokio::task::JoinSet;
 
 use super::{PromptCallResult, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
@@ -51,7 +50,7 @@ impl<'ir> Interpreter<'ir> {
                     tokens: super::super::effect_compose::estimate_tokens(
                         &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
-                    cost: prompt.effect_cost,
+                    cost: super::super::exact_amount(prompt.effect_cost, span)?,
                     value,
                     cost_charged: false,
                 });
@@ -62,11 +61,7 @@ impl<'ir> Interpreter<'ir> {
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
-        let result_ty = match &prompt.return_ty {
-            Type::Stream(inner) => inner.as_ref(),
-            other => other,
-        };
-        let output_schema = crate::schema::prompt_output_schema(result_ty, &self.types_by_id);
+        let output_schema = crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id);
         let json_args = self.model_args(prompt, arg_values, span)?;
 
         let mut requests = Vec::with_capacity(spec.models.len());
@@ -169,7 +164,9 @@ impl<'ir> Interpreter<'ir> {
         } else {
             majority_vote(&results)
         };
-        let mut total_cost: f64 = member_results.iter().map(|(_, result)| result.cost).sum();
+        let mut total_cost = member_results
+            .iter()
+            .try_fold(super::super::Decimal::ZERO, |total, (_, result)| super::super::add_spend(total, result.cost, span))?;
         let mut total_tokens: u64 = member_results.iter().map(|(_, result)| result.tokens).sum();
         let min_confidence = member_results
             .iter()
@@ -219,7 +216,7 @@ impl<'ir> Interpreter<'ir> {
                     response.calibration.map(|c| c.actual_correct),
                     span,
                 )?;
-                total_cost += result.cost;
+                total_cost = super::super::add_spend(total_cost, result.cost, span)?;
                 total_tokens += result.tokens;
                 escalated_to = Some(selected_model);
                 (result.value, result.confidence)

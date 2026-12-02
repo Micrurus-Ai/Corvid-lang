@@ -345,6 +345,7 @@ An embedding only means something beside embeddings from the same model, so its 
 - **A table stores and searches them.** An `Embedding<m>` column stores each vector with the model's identity. `Table.nearest(fn (r) -> r.column, query)` ranks by cosine similarity inside the database, composing with `.where` and `.take`, so only the best rows are read.
 - **Each result says how close it is.** A search returns `Ranked<Row>`, the row as `item` and its `score`. It has one `{item, score}` shape in every client, and the row's vector is never sent to a page. Only a search makes a score: there is no constructor, and a prompt cannot claim one.
 - **On PostgreSQL** the column is pgvector's `vector(N)` with its model recorded on the column, and `searched approximately` builds an HNSW index. It is written in source because it can return different rows at the margin.
+- **Or no provider at all.** `import model "models/all-MiniLM-L6-v2" as minilm` makes `Embedding<minilm>` from a sentence-transformers folder, in-process and offline, its length read from the folder and its identity the folder's files; with the local reranker a program embeds, searches and reranks with nothing leaving the machine.
 - **A table of retrieved knowledge says so.** `table Chunk grounded:` makes each `nearest` result `Grounded<Ranked<Chunk>>`, with its row as the source, so a prompt can be required to cite the results (`cites found strictly`) and its answer carries the rows it came from.
 - **`text.chunks(size)`** splits a document into overlapping pieces to embed.
 
@@ -387,8 +388,8 @@ agent closest(question: String) -> List<Ranked<Passage>>:
 Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../proposals/embedding-types.md)
 Tour: `corvid tour --topic embeddings`
 Roadmap: [Embedding types with model identity](../proposals/embedding-types.md)
-Proof: [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
-Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. Local sentence-embedding models come next. No model is bundled or downloaded.
+Proof: [local_embeddings](../../crates/corvid-driver/tests/local_embeddings.rs) + [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
+Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
 
 #### Transcripts That Cannot Give Orders
 
@@ -436,6 +437,48 @@ Spec: [dynamic fan-out](../proposals/dynamic-fan-out.md), [grammar](./grammar.md
 Tour: `corvid tour --topic dynamic-fan-out`
 
 Non-scope: native and WebAssembly builds refuse it by name until native fan-out lands; progress events for the UI are a later slice, with frontend development.
+
+#### Overnight AI Work, Paid For Once
+
+Classifying ten thousand tickets overnight should cost half as much as doing it live, and never twice. Provider batch APIs offer the price, but using one means building a queue, a poller, a status table and retry logic, and a job that crashes after submitting either loses the batch or pays for it again. In Corvid it is one word on the prompt:
+
+```corvid
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+    batch_input_cost_per_million: $0.075
+    batch_output_cost_per_million: $0.30
+
+tool save_category(ticket: String, category: String) -> Bool
+
+prompt classify(ticket: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket in one word: {ticket}"
+
+agent sort_overnight(tickets: List<String>) -> Int:
+    sorted = 0
+    for ticket in tickets:
+        saved = save_category(ticket, classify(ticket))
+        sorted = sorted + 1
+    return sorted
+```
+
+- **Waiting costs nothing.** The prompt runs in a durable job. The job submits and waits without holding a worker, and checks the batch after 1, 2 and 4 minutes, then every 10.
+- **Nothing runs twice.** Every model and tool call in a durable job is journaled. A job that runs again, after a wait, a failure or an approval, is served each recorded result instead of calling again, streamed answers included.
+- **A batch is never paid for twice.** The intent is recorded before anything is sent. A job that stopped after submitting finds its batch by its custom id, on OpenAI by the batch's metadata. On Anthropic, whose batches cannot be searched that way, it is refused by name, naming the request to look for. A submission the provider clearly refused is simply sent again.
+- **The batch price, everywhere.** `batch_input_cost_per_million` and `batch_output_cost_per_million` price the call for `@budget`, the usage record and the contract's published cost bound. Without them, the ordinary price, which can only over-count.
+- **Refused, never degraded.** Outside a durable job, to a provider with no batch API, on a prompt that streams or calls functions (`E0260`), or in a native build, the prompt is refused by name. It is never sent as an ordinary call at the ordinary price.
+- **A receipt across the tiers.** An action that can reach a batch prompt is marked `durable` in the contract. `corvid serve` answers it with a run receipt and keeps the run on disk. It runs the action as the person who started it, checking their access before every run, and streams `queued`, `waiting` (with the provider's counts and the next check) and the result, whose expiry the program declares (`runs kept: 168 hours`), as it declares how many runs work at once (`runs at once: 4`). An assistant gets the same receipt through its grant.
+
+Spec: [batch requests](../book/11-prompts.md#batch-requests), [the job journal](../book/10-agents.md), [durable action runs](../proposals/durable-action-runs.md)
+Tour: `corvid tour --topic batch-requests`
+Roadmap: [batch requests](../proposals/batch-requests.md)
+Proof: [batch_prompts](../../crates/corvid-driver/tests/batch_prompts.rs) + [openai_batch](../../crates/corvid-driver/tests/openai_batch.rs) + [anthropic_batch](../../crates/corvid-driver/tests/anthropic_batch.rs) + [job_journal](../../crates/corvid-driver/tests/job_journal.rs) + [contract_cost](../../crates/corvid-driver/tests/contract_cost.rs) + [serve_durable_runs](../../crates/corvid-cli/tests/serve_durable_runs.rs)
+Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; a batch prompt that calls functions, grouping calls into one provider batch, and Gemini's batch mode are later steps; serve's worker takes one durable run at a time.
 
 #### Replay And Receipts
 
@@ -905,6 +948,8 @@ Proof: [end-to-end JSON tests](../../crates/corvid-driver/tests/executing_json_t
 Non-scope: No JSON Path / JSONata / JMESPath query language (nested access via `json_get_object` chains). Native-target support is a follow-up slice.
 
 #### Governed Retrieval
+
+> **Retired in favour of typed tables.** `rag_ingest`, `rag_search` and `rag_search_keywords` are `@retired`, and each call names its replacement. Every guarantee below now holds for a typed table with an embedding column (see [Embeddings That Know Their Model](#embeddings-that-know-their-model)), with the model in the type and each result's sources kept by a `grounded` table. They are removed one release after this one.
 
 `std/rag`'s `rag_ingest` / `rag_search` are retrieval **with the moat attached** — the part every RAG framework leaves to convention, Corvid enforces:
 

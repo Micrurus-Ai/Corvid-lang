@@ -96,7 +96,18 @@ impl Runtime {
                 args: args.clone(),
             });
         }
-        let dispatch_result: Result<serde_json::Value, RuntimeError> = if is_stdlib_secret_tool(name)
+        // In a durable job, a result an earlier attempt recorded is served
+        // instead of running the tool again (batch requests BR-1). Values
+        // that are never recorded anywhere, a secret read or a random
+        // token, are never journaled either.
+        let journaled = if is_stdlib_secret_tool(name) || super::crypto_tools::is_random_token_tool(name) {
+            super::job_journal::Journaled::Off
+        } else {
+            self.journal_lookup("tool", serde_json::json!({ "tool": name, "args": args }))?
+        };
+        let dispatch_result: Result<serde_json::Value, RuntimeError> = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+            Ok(recorded.clone())
+        } else if is_stdlib_secret_tool(name)
         {
             // Secrets RE-READ on replay instead of substituting: the
             // trace deliberately never stores the value (the recorded
@@ -177,6 +188,9 @@ impl Runtime {
         } else {
             self.tools.call(name, implementation_args.to_vec()).await
         };
+        if let (super::job_journal::Journaled::Record(label), Ok(value)) = (&journaled, &dispatch_result) {
+            self.journal_record(label, value)?;
+        }
         // Record a FAILING tool's error as a substitutable ToolResult
         // (slice 52d-3) so replay reproduces it — e.g. a failing
         // `parallel` arm that triggers reversibility-guarded
@@ -1087,8 +1101,61 @@ impl Runtime {
         actual_model: &str,
         adapter: Option<String>,
         usage: crate::llm::TokenUsage,
-    ) -> f64 {
-        let cost_usd = self.model_call_cost(actual_model, usage);
+    ) -> corvid_decimal::Decimal {
+        self.record_model_usage_for(prompt, actual_model, adapter, usage, false)
+    }
+
+    /// [`Self::record_model_usage`] for a call sent ordinarily or, with
+    /// `batch`, through the provider's batch API, priced at its batch prices.
+    pub(crate) fn record_model_usage_for(
+        &self,
+        prompt: &str,
+        actual_model: &str,
+        adapter: Option<String>,
+        usage: crate::llm::TokenUsage,
+        batch: bool,
+    ) -> corvid_decimal::Decimal {
+        self.record_usage(prompt, actual_model, adapter, usage, batch, false)
+    }
+
+    /// Record a call a durable job's journal served (batch requests BR-1):
+    /// it reached no provider and cost nothing this run, so it stays out of
+    /// the usage ledger and its trace event costs $0, marked `journaled`
+    /// with the cost first paid beside it. It still counts toward an open
+    /// `@budget` at that cost, so the agent's whole work stays under its
+    /// budget across every run of the job.
+    pub(crate) fn record_journaled_usage(
+        &self,
+        prompt: &str,
+        actual_model: &str,
+        adapter: Option<String>,
+        usage: crate::llm::TokenUsage,
+        batch: bool,
+    ) -> corvid_decimal::Decimal {
+        self.record_usage(prompt, actual_model, adapter, usage, batch, true)
+    }
+
+    fn record_usage(
+        &self,
+        prompt: &str,
+        actual_model: &str,
+        adapter: Option<String>,
+        usage: crate::llm::TokenUsage,
+        batch: bool,
+        journaled: bool,
+    ) -> corvid_decimal::Decimal {
+        let cost = self.model_call_cost_for(actual_model, usage, batch);
+        let cost_usd = cost.as_ref().map_or(corvid_decimal::Decimal::ZERO, |cost| *cost);
+        // A call's cost is known when its model is priced or its provider
+        // bills nothing; otherwise it is unknown, never $0 (model prices
+        // MP-3), and the event names the rates a known cost came from. A
+        // cost past an exact amount is unknown too (exact money EM-1).
+        let prices = self.model_prices(actual_model).map(|prices| if batch { prices.for_batch() } else { prices });
+        // A billed call that reported no tokens at all cost something no one
+        // counted, so it is unknown too, never a known $0.
+        let billed = self.llms.serving_provider(actual_model).is_some_and(|provider| provider.billed);
+        let unreported = usage.prompt_tokens == 0 && usage.completion_tokens == 0 && usage.total_tokens == 0;
+        let cost_known = cost.is_ok() && (!billed || (prices.is_some() && !unreported));
         let model_metadata = self.model_catalog.get(actual_model);
         let provider = model_metadata.and_then(|model| model.provider.clone());
         let privacy_tier = model_metadata.and_then(|model| model.privacy_tier.clone());
@@ -1106,9 +1173,12 @@ impl Runtime {
             cache_read_tokens: usage.cache_read_tokens as u64,
             cache_write_tokens: usage.cache_write_tokens as u64,
             cost_usd,
+            cost_known,
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
-        self.usage_ledger.record(usage_record.clone());
+        if !journaled {
+            self.usage_ledger.record(usage_record.clone());
+        }
         self.emit_host_event(
             crate::lineage_trace::LLM_USAGE_EVENT,
             serde_json::json!({
@@ -1122,10 +1192,15 @@ impl Runtime {
                 "total_tokens": usage_record.total_tokens,
                 "cache_read_tokens": usage_record.cache_read_tokens,
                 "cache_write_tokens": usage_record.cache_write_tokens,
-                "cost_usd": usage_record.cost_usd,
+                "cost_usd": if journaled { 0.0 } else { usage_record.cost_usd.to_float() },
+                "journaled": journaled,
+                "journal_cost_usd": journaled.then(|| usage_record.cost_usd.to_float()),
+                "cost_known": usage_record.cost_known,
+                "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",
                 "unit": "token",
                 "local": usage_record.local,
+                "batch": batch,
             }),
         );
         crate::observation_handles::record_llm_usage(usage, cost_usd);
@@ -1172,7 +1247,7 @@ impl Runtime {
 
     fn require_cache_write_price(&self, model: &str) -> Result<(), RuntimeError> {
         match self.model_prices(model) {
-            Some(prices) if prices.per_cache_write_token.is_none() => Err(RuntimeError::Other(format!(
+            Some(prices) if prices.cache_write_per_million.is_none() => Err(RuntimeError::Other(format!(
                 "the prompt asks `{model}`'s provider to cache its fixed text, but `{model}` is priced without `{}`; a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget: declare the provider's cache write price",
                 corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
             ))),
@@ -1198,36 +1273,12 @@ impl Runtime {
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
             // re-chunk at the recorded boundaries.
-            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true).await?;
+            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true, false).await?;
             let text = match resp.value {
                 serde_json::Value::String(s) => s,
                 other => other.to_string(),
             };
-            let bounds = resp.chunk_boundaries.unwrap_or_default();
-            let mut chunks: Vec<LlmStreamChunk> = Vec::new();
-            let mut start = 0usize;
-            for b in &bounds {
-                let end = (*b as usize).min(text.len());
-                if end > start {
-                    chunks.push(LlmStreamChunk {
-                        delta: text[start..end].to_string(),
-                        done: false,
-                        usage: None,
-                        confidence: None,
-                    });
-                    start = end;
-                }
-            }
-            if start < text.len() || chunks.is_empty() {
-                chunks.push(LlmStreamChunk {
-                    delta: text[start..].to_string(),
-                    done: true,
-                    usage: None,
-                    confidence: None,
-                });
-            } else if let Some(last) = chunks.last_mut() {
-                last.done = true;
-            }
+            let chunks = rechunk(&text, &resp.chunk_boundaries.unwrap_or_default());
             return Ok(Box::pin(futures::stream::iter(chunks.into_iter().map(Ok))));
         }
 
@@ -1246,6 +1297,38 @@ impl Runtime {
                 sampling: req.sampling.to_trace_json(),
             });
         }
+        // In a durable job a streamed answer is journaled whole when its
+        // stream ends, with its chunk boundaries, and an answer an earlier
+        // attempt recorded is served at those boundaries instead of asking
+        // the provider again (batch requests BR-1).
+        let journaled = self.journal_lookup(
+            "model",
+            serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": req.rendered, "args": req.args }),
+        )?;
+        let journal_label = match journaled {
+            super::job_journal::Journaled::Served(recorded) => {
+                let text = recorded["response"].as_str().map(str::to_owned).unwrap_or_else(|| recorded["response"].to_string());
+                let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
+                let bounds: Vec<u64> = serde_json::from_value(recorded["chunk_boundaries"].clone()).unwrap_or_default();
+                self.record_journaled_usage(&req.prompt, &req.model, self.llms.adapter_name_for_model(&req.model), usage, false);
+                if self.tracer.is_enabled() {
+                    self.tracer.emit(TraceEvent::LlmResult {
+                        ts_ms: now_ms(),
+                        run_id: self.tracer.run_id().to_string(),
+                        prompt: req.prompt.clone(),
+                        model: Some(req.model.clone()),
+                        model_version: trace_model_version.clone(),
+                        result: serde_json::Value::String(text.clone()),
+                        chunk_boundaries: Some(bounds.clone()),
+                        engine: None,
+                        device: None,
+                    });
+                }
+                return Ok(Box::pin(futures::stream::iter(rechunk(&text, &bounds).into_iter().map(Ok))));
+            }
+            super::job_journal::Journaled::Record(label) => Some(label),
+            super::job_journal::Journaled::Off => None,
+        };
         let inner = self.llms.stream(&req.as_ref()).await?;
         // The whole runtime, not just its tracer: a stream records its
         // usage when it ends, through the same path a whole call uses.
@@ -1253,8 +1336,8 @@ impl Runtime {
         let prompt_name = req.prompt.clone();
         let model_name = req.model.clone();
         let accumulate = futures::stream::unfold(
-            (inner, String::new(), Vec::<u64>::new(), false, runtime, prompt_name, model_name, trace_model_version),
-            |(mut inner, mut text, mut bounds, mut finished, runtime, prompt_name, model_name, model_version)| async move {
+            (inner, String::new(), Vec::<u64>::new(), false, runtime, prompt_name, model_name, trace_model_version, journal_label),
+            |(mut inner, mut text, mut bounds, mut finished, runtime, prompt_name, model_name, model_version, journal_label)| async move {
                 if finished {
                     return None;
                 }
@@ -1267,11 +1350,17 @@ impl Runtime {
                             // The provider reports usage on the last
                             // chunk; a provider that reports none
                             // records zero tokens, as a whole call does.
+                            let usage = chunk.usage.unwrap_or_default();
+                            if let Some(label) = &journal_label {
+                                if let Err(error) = runtime.journal_record(label, &serde_json::json!({ "response": text, "usage": usage, "chunk_boundaries": bounds })) {
+                                    return Some((Err(error), (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label)));
+                                }
+                            }
                             runtime.record_model_usage(
                                 &prompt_name,
                                 &model_name,
                                 runtime.llms.adapter_name_for_model(&model_name),
-                                chunk.usage.unwrap_or_default(),
+                                usage,
                             );
                             let tracer = &runtime.tracer;
                             if tracer.is_enabled() {
@@ -1290,20 +1379,25 @@ impl Runtime {
                         }
                         Some((
                             Ok(chunk),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version),
+                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
                         ))
                     }
                     Some(Err(e)) => {
                         finished = true;
                         Some((
                             Err(e),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version),
+                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
                         ))
                     }
                     None => {
                         // Provider ended without a done marker:
                         // record what we have.
                         finished = true;
+                        if let Some(label) = &journal_label {
+                            if let Err(error) = runtime.journal_record(label, &serde_json::json!({ "response": text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": bounds })) {
+                                return Some((Err(error), (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label)));
+                            }
+                        }
                         runtime.record_model_usage(
                             &prompt_name,
                             &model_name,
@@ -1331,7 +1425,7 @@ impl Runtime {
                                 usage: None,
                                 confidence: None,
                             }),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version),
+                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
                         ))
                     }
                 }
@@ -1383,7 +1477,19 @@ impl Runtime {
         trace_rendered_override: Option<&str>,
         cacheable: bool,
     ) -> Result<LlmResponse, RuntimeError> {
-        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false).await
+        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false, false).await
+    }
+
+    /// Call an LLM through the provider's batch API (`with batch`, batch
+    /// requests BR-3), from a durable job: the answer, or
+    /// [`RuntimeError::JobWaiting`] while the batch runs. Refused outside a
+    /// durable job and for a provider with no batch API, never sent as an
+    /// ordinary call. A replay serves the recorded answer.
+    pub async fn call_llm_batch(&self, mut req: LlmRequest) -> Result<LlmResponse, RuntimeError> {
+        if req.model.is_empty() {
+            req.model = self.default_model().to_owned();
+        }
+        self.call_llm_ref_streamed(req.as_ref(), None, false, false, true).await
     }
 
     /// `call_llm_ref_impl`, told whether the call is a streamed prompt's,
@@ -1394,6 +1500,7 @@ impl Runtime {
         trace_rendered_override: Option<&str>,
         cacheable: bool,
         streamed: bool,
+        batch: bool,
     ) -> Result<LlmResponse, RuntimeError> {
         let req = if req.model.is_empty() {
             req.with_model(self.default_model())
@@ -1408,6 +1515,9 @@ impl Runtime {
         if replay.is_none() && crate::observation_handles::budget_open() {
             self.require_billed_price(req.model)?;
         }
+        // A batch call is refused before it is traced or sent when it
+        // cannot be sent as a batch (batch requests BR-3).
+        let batch_adapter = if batch && replay.is_none() { Some(self.batch_adapter(&req)?) } else { None };
         let live_model_override = replay
             .and_then(|source| source.live_model_override())
             .map(str::to_owned);
@@ -1481,7 +1591,23 @@ impl Runtime {
         };
         let mut result_trace_model = trace_model.to_string();
         let mut result_trace_model_version = trace_model_version.clone();
-        let resp = if let Some(replay) = replay {
+        // In a durable job, an answer an earlier attempt recorded is served
+        // instead of asking the provider again (batch requests BR-1). A
+        // streamed prompt is journaled by `call_llm_stream` when its stream
+        // ends; a request with a tool turn belongs to a function-calling
+        // prompt, which journals its own turns.
+        let journaled = if !streamed && req.tool_turn.is_none() {
+            self.journal_lookup(
+                "model",
+                serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
+            )?
+        } else {
+            super::job_journal::Journaled::Off
+        };
+        let resp = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+            let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
+            LlmResponse::new(recorded["response"].clone(), usage)
+        } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
             } else {
@@ -1503,6 +1629,17 @@ impl Runtime {
                     streamed,
                 )
                 .await?
+        } else if let Some(adapter) = &batch_adapter {
+            // A batch call has no fallback: another model would be an
+            // ordinary call at the ordinary price.
+            let super::job_journal::Journaled::Record(label) = &journaled else {
+                return Err(RuntimeError::Other(format!(
+                    "the prompt `{}` is sent `with batch` from inside a function-calling prompt's function, whose calls that prompt journals itself; call it from the agent instead",
+                    req.prompt
+                )));
+            };
+            actual_adapter = Some(adapter.serving_adapter_name().to_string());
+            self.batch_answer(&req, label, adapter.as_ref()).await?
         } else {
             match self.llms.call_with_adapter_name(&req).await {
                 Ok(outcome) => {
@@ -1567,6 +1704,9 @@ impl Runtime {
                 }
             }
         };
+        if let super::job_journal::Journaled::Record(label) = &journaled {
+            self.journal_record(label, &serde_json::json!({ "response": resp.value, "usage": resp.usage }))?;
+        }
         if let Some(fingerprint) = cache_fingerprint.as_deref() {
             self.prompt_cache
                 .insert(fingerprint.to_string(), resp.clone());
@@ -1586,7 +1726,11 @@ impl Runtime {
                 });
             }
         }
-        self.record_model_usage(req.prompt, &actual_model, actual_adapter.clone(), resp.usage);
+        if matches!(journaled, super::job_journal::Journaled::Served(_)) {
+            self.record_journaled_usage(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
+        } else {
+            self.record_model_usage_for(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
+        }
         if self.tracer.is_enabled() {
             self.tracer.emit(TraceEvent::LlmResult {
                 ts_ms: now_ms(),
@@ -2218,4 +2362,26 @@ fn db_query_rows_to_envelope(rows: &crate::db::DbQueryRows) -> serde_json::Value
         })
         .collect();
     serde_json::Value::Array(results)
+}
+
+/// A whole streamed answer cut back into the chunks it arrived in, at the
+/// recorded byte offsets: how a replay and a job journal serve a stream as
+/// it was first delivered.
+fn rechunk(text: &str, bounds: &[u64]) -> Vec<crate::llm::LlmStreamChunk> {
+    use crate::llm::LlmStreamChunk;
+    let mut chunks: Vec<LlmStreamChunk> = Vec::new();
+    let mut start = 0usize;
+    for b in bounds {
+        let end = (*b as usize).min(text.len());
+        if end > start {
+            chunks.push(LlmStreamChunk { delta: text[start..end].to_string(), done: false, usage: None, confidence: None });
+            start = end;
+        }
+    }
+    if start < text.len() || chunks.is_empty() {
+        chunks.push(LlmStreamChunk { delta: text[start..].to_string(), done: true, usage: None, confidence: None });
+    } else if let Some(last) = chunks.last_mut() {
+        last.done = true;
+    }
+    chunks
 }

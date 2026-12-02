@@ -70,8 +70,10 @@ counts that downstream slices must preserve.
 - `traces/demo.lineage.jsonl` is a redacted route/job/approval lineage fixture.
 - `adversarial/` contains negative cases for ungated sends, raw trace data,
   real-provider default mode, missing replay keys, and provider secrets.
-- `deploy/` and `ops/runbook.md` define the local deployment and operator
-  handoff.
+- `ops/runbook.md` is the operator handoff. The deployment files come from
+  the program, so they always match it: `corvid deploy compose .`,
+  `corvid deploy paas .` (Fly and Render) or `corvid deploy k8s .`, each with
+  `--out <dir>`, or `corvid ship --to fly` to deploy.
 
 ## Jobs
 

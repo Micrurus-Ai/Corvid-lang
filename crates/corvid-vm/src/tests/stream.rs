@@ -499,6 +499,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
             top_p: None,
             repair_attempts: None,
             provider_cache: false,
+            batch: false,
             max_tokens: None,
             backpressure: Some(BackpressurePolicy::Bounded(1)),
             escalate_to: None,
@@ -736,6 +737,7 @@ fn history_segments_splice_and_truncate() {
         top_p: None,
         repair_attempts: None,
         provider_cache: false,
+        batch: false,
         backpressure: None,
         escalate_to: None,
         calibrated: false,
@@ -1078,4 +1080,52 @@ agent relay(ctx: String) -> Stream<String>:
         .await
         .expect("the replayed stream reaches its end");
     assert_eq!(replayed, live);
+}
+
+/// Typed prompt streams TS-2: a `Stream<T>` prompt is asked for every item
+/// as `{"items": [...]}` and yields each, in order, each held to `T`.
+#[tokio::test]
+async fn a_typed_stream_yields_every_item_in_order() {
+    let src = "\
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    \"List the problems in {code}\"
+
+agent lines(code: String) -> String:
+    seen = \"\"
+    for issue in review(code):
+        seen = seen + issue.line.to_string() + \":\" + issue.message + \";\"
+    return seen
+";
+    let ir = ir_of(src);
+    let reply = |answer: serde_json::Value| {
+        Runtime::builder()
+            .approver(Arc::new(ProgrammaticApprover::always_yes()))
+            .llm(Arc::new(MockAdapter::new("mock-1").reply("review", answer)))
+            .default_model("mock-1")
+            .build()
+    };
+    let rt = reply(json!({ "items": [
+        { "line": 3, "message": "unused" },
+        { "line": 7, "message": "shadowed" },
+        { "line": 9, "message": "unreachable" }
+    ] }));
+    let value = run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.expect("run");
+    assert_eq!(value, Value::String(Arc::from("3:unused;7:shadowed;9:unreachable;")));
+
+    let rt = reply(json!({ "items": [] }));
+    let value = run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.expect("run");
+    assert_eq!(value, Value::String(Arc::from("")), "no items is a valid answer");
+
+    // One bare item is not a list of items: refused by name, never read as one.
+    let rt = reply(json!({ "line": 3, "message": "unused" }));
+    let error = run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.expect_err("refused");
+    assert!(error.to_string().contains("{\"items\": [...]}"), "{error}");
+
+    // An item that is not an `Issue` is refused as any typed answer is.
+    let rt = reply(json!({ "items": [{ "line": "three", "message": "unused" }] }));
+    assert!(run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.is_err());
 }

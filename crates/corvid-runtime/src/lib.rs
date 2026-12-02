@@ -43,6 +43,7 @@ pub mod calibration;
 pub mod cache;
 pub mod capability_contract;
 pub mod catalog;
+pub mod change_log;
 pub mod catalog_c_api;
 pub mod citation;
 pub mod connectors;
@@ -330,7 +331,7 @@ pub use review_queue::{
     ReviewQueueError, ReviewQueuePolicy, ReviewQueueRecord, ReviewQueueRuntime, ReviewReason,
     ReviewStatus,
 };
-pub use runtime::{audio_media_type, AudioInput, OpenAiTranscriber, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
+pub use runtime::{audio_media_type, image_media_type, AudioInput, ImageModel, OpenAiPainter, OpenAiSpeaker, OpenAiTranscriber, Painter, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Speaker, SpeechModel, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
 pub use secret_arguments::{wipe_json, RevealedToolArguments, CORVID_SECRET_SCRUBBED_KEY, DECODED_KEY_TO_TOOL, REDACTED_SECRET};
 pub use secrets::{SecretAuditMetadata, SecretRead, SecretRuntime};
 #[cfg(feature = "python")]

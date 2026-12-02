@@ -50,7 +50,9 @@ fn render_node(
     if event.latency_ms > 0 {
         out.push_str(&format!(" latency={}ms", event.latency_ms));
     }
-    if event.cost_usd > 0.0 {
+    if !event.cost_known {
+        out.push_str(" cost=unknown");
+    } else if event.cost_usd > 0.0 {
         out.push_str(&format!(" cost=${:.4}", event.cost_usd));
     }
     // A database step's time split into waiting for a connection and
@@ -116,6 +118,22 @@ mod tests {
         assert!(rendered.contains("approval=approval-1"));
         assert!(rendered.contains("data=private"));
         assert!(rendered.contains("    - approval SendEmail [ok] latency=4ms"));
+    }
+
+    /// A model call of unknown cost reads as unknown, never as free (model
+    /// prices MP-3), and lineage written before it reads as it did.
+    #[test]
+    fn a_step_of_unknown_cost_reads_as_unknown() {
+        let mut prompt = LineageEvent::root("trace-1", LineageKind::Prompt, "summarize", 10).finish(LineageStatus::Ok, 20);
+        prompt.cost_known = false;
+        assert!(render_lineage_tree(&[prompt.clone()]).contains("cost=unknown"));
+        let json = serde_json::to_value(&prompt).unwrap();
+        assert_eq!(json["cost_known"], false);
+        prompt.cost_known = true;
+        let json = serde_json::to_value(&prompt).unwrap();
+        assert!(json.get("cost_known").is_none(), "a known cost is left out, as before");
+        let read: LineageEvent = serde_json::from_value(json).unwrap();
+        assert!(read.cost_known, "lineage without the field reads as known");
     }
 
     #[test]

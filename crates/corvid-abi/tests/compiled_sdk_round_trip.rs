@@ -63,7 +63,7 @@ fn contract_of(src: &str) -> corvid_abi::app_contract::ApplicationContract {
         &resolved,
         &checked,
         &registry,
-        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now" },
+        &ContractOptions { source_path: "app.cor", compiler_version: "test", generated_at: "now", pricing: None, cost_imports: None },
     )
 }
 

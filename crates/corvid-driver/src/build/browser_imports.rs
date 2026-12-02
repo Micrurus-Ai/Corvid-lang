@@ -22,10 +22,7 @@ fn check_module(file: &File, source: &str, path: &Path) -> anyhow::Result<()> {
         if import.source == ImportSource::Python
             || matches!(module, "std:env" | "std:secrets" | "std:io" | "std:db")
         {
-            let line = 1 + source[..import.span.start]
-                .bytes()
-                .filter(|&byte| byte == b'\n')
-                .count();
+            let (line, _) = corvid_ast::line_column(source, import.span.start);
             anyhow::bail!(
                 "{}:{line}: browser handlers cannot import server-only module {}",
                 path.display(),

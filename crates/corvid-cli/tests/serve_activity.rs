@@ -3,14 +3,14 @@
 //! with who asked, their own confirmation and what happened when it ran,
 //! each kept apart, and the history survives a restart.
 
+mod serve_support;
+
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use serve_support::CSRF_SECRET;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
 const BOARD: &str = r#"identity users:
     provider google
@@ -19,6 +19,7 @@ const BOARD: &str = r#"identity users:
         tenant: fixed("public")
     roles:
         editor: "board.edit"
+    delegation: up_to 8 hours
 
 type Changed:
     card: Int
@@ -69,59 +70,7 @@ fn start(dir: &Path) -> Served {
     served
 }
 
-fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {
-    use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
-    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
-    auth.upsert_actor(AuthActor {
-        id: actor.into(),
-        tenant_id: "public".into(),
-        display_name: actor.into(),
-        actor_kind: "user".into(),
-        auth_method: "oauth".into(),
-        assurance_level: "aal1".into(),
-        role_fingerprint: String::new(),
-        permission_fingerprint: String::new(),
-        created_ms: 0,
-        updated_ms: 0,
-    })
-    .unwrap();
-    auth.grant_actor_role(actor, "editor", 1).unwrap();
-    let token = format!("token-{actor}");
-    let binding = format!("csrf-{actor}");
-    auth.create_session(SessionCreate {
-        id: format!("session-{actor}"),
-        actor_id: actor.into(),
-        tenant_id: "public".into(),
-        raw_token: token.clone(),
-        issued_ms: 1,
-        expires_ms: 9_000_000_000_000,
-        csrf_binding_id: binding.clone(),
-    })
-    .unwrap();
-    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
-    vec![
-        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
-        ("X-CSRF-Token".to_string(), csrf),
-    ]
-}
 
-fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    write!(stream, "{head}\r\n{body}").ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    let status = raw.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let reply = raw.split("\r\n\r\n").nth(1).unwrap_or("");
-    Some((status, serde_json::from_str(reply).unwrap_or(Value::String(reply.to_string()))))
-}
 
 fn call(served: &Served, method: &str, path: &str, body: Value, headers: &[(String, String)]) -> (u16, Value) {
     request(served.port, method, path, &body.to_string(), headers).expect("the request completes")
@@ -218,4 +167,77 @@ fn another_persons_history_is_hidden_and_revoked_access_is_enforced() {
     assert_eq!(status, 401, "revoking the role ended the session");
     let (status, _) = call(&served, "GET", "/__activity", json!(null), &[]);
     assert_eq!(status, 401, "the history needs a sign-in");
+}
+
+/// A grant for `move_card` at `confirm`, made by the person; its ID and
+/// the headers an assistant presents with it.
+fn grant(served: &Served, person: &[(String, String)]) -> (String, Vec<(String, String)>) {
+    let (status, made) = call(
+        served,
+        "POST",
+        "/__delegations",
+        json!({"label": "Desk assistant", "actions": [{"action": "move_card", "mode": "confirm"}], "expires_in_secs": 3600}),
+        person,
+    );
+    assert_eq!(status, 201, "{made}");
+    let token = made["token"].as_str().unwrap().to_string();
+    (made["id"].as_str().unwrap().to_string(), vec![("Authorization".to_string(), format!("Bearer {token}"))])
+}
+
+fn propose(served: &Served, assistant: &[(String, String)], card: i64) -> String {
+    let tool_call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "move_card", "arguments": {"card": card, "to": "Done"}}});
+    let (_, proposed) = call(served, "POST", "/mcp", tool_call, assistant);
+    proposed["result"]["structuredContent"]["confirm"].as_str().unwrap_or_else(|| panic!("a confirmation is asked for: {proposed}")).to_string()
+}
+
+/// Agent activity AA-1b: a request waiting for its person survives a
+/// restart of the server, and the person can still confirm it.
+#[test]
+fn a_waiting_request_survives_a_restart_and_can_still_be_confirmed() {
+    let (dir, data) = project();
+    let ana = seed_actor(&data, "ana");
+    let served = start(dir.path());
+    let (_, assistant) = grant(&served, &ana);
+    let confirm = propose(&served, &assistant, 3);
+    drop(served);
+
+    let served = start(dir.path());
+    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 200, "the request survived the restart: {answer}");
+    let (_, history) = call(&served, "GET", "/__activity", json!(null), &ana);
+    let entry = &history["activity"][0];
+    assert_eq!(entry["confirmation"]["status"], "confirmed", "{entry}");
+    assert_eq!(entry["execution"]["status"], "succeeded", "{entry}");
+    assert_eq!(entry["requested_by"]["label"], "Desk assistant");
+}
+
+/// B11-4: a request made under a grant the person revoked before deciding
+/// is not confirmed: `410`, nothing runs, and the history says revoked.
+#[test]
+fn a_request_under_a_revoked_grant_is_refused_and_recorded() {
+    let (dir, data) = project();
+    let ana = seed_actor(&data, "ana");
+    let served = start(dir.path());
+    let (grant_id, assistant) = grant(&served, &ana);
+    let confirm = propose(&served, &assistant, 3);
+    let (status, _) = call(&served, "DELETE", &format!("/__delegations/{grant_id}"), json!(null), &ana);
+    assert_eq!(status, 204);
+
+    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!((status, answer["error"].as_str()), (410, Some("grant_revoked")), "{answer}");
+    let (_, history) = call(&served, "GET", "/__activity", json!(null), &ana);
+    let entry = &history["activity"][0];
+    assert_eq!(entry["confirmation"]["status"], "revoked", "{entry}");
+    assert_eq!(entry["execution"]["status"], "refused", "nothing ran: {entry}");
+    let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 404, "a decided request is gone");
+}
+
+fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {
+    serve_support::seed_actor(data, actor, "editor")
+}
+
+/// The reply's status and body, without its headers.
+fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
+    serve_support::request(port, method, path, body, headers).map(|(status, _, body)| (status, body))
 }

@@ -378,6 +378,13 @@ type Node:
 tool wipe_dir(path: String @borrowed) -> Nothing dangerous uses fs_eff
 
 tool read_config(path: String) -> String @owned uses fs_eff
+
+@retired("call `read_config` instead, which owns the text it reads")
+public tool load_config(path: String) -> String uses fs_eff
+
+@retired("call `summarize` instead")
+prompt describe(text: String) -> String:
+    "Describe {text}"
 "#,
     ),
     (
@@ -520,6 +527,7 @@ extend Customer:
 traces: none
 
 server api:
+    runs kept: 168 hours
     route GET "/health" -> json HealthStatus:
         return HealthStatus(true)
     @approval(role: "reviewer", risk: "status_update", data: "internal", expires_ms: 600000, max_cost_usd: $0, irreversible: false)
@@ -527,6 +535,12 @@ server api:
         return body
     route POST "/form" query HealthStatus form HealthStatus -> json HealthStatus:
         return body
+
+    route GET "/badge" -> image png:
+        return "".utf8()
+
+    route GET "/chime" -> audio mp3:
+        return "".utf8()
     @upload(max_mb: 2, retention_days: 1, mime: "text/csv", disk_over_mb: 1)
     route POST "/import" body Upload<Csv> -> json HealthStatus:
         return HealthStatus(true)
@@ -808,6 +822,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("weak_effect_row", "weak_type_refs"),
     ("weak_effect", "weak_type_refs"),
     ("tool_decl", "tools_and_ownership"),
+    ("retired_annotation", "tools_and_ownership"),
     ("params", "tools_and_ownership"),
     ("param", "tools_and_ownership"),
     ("ownership", "tools_and_ownership"),
@@ -840,6 +855,9 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("extend_method", "extend_blocks"),
     ("server_decl", "server_and_schedule"),
     ("route_decl", "server_and_schedule"),
+    ("media_response", "server_and_schedule"),
+    ("runs_kept", "server_and_schedule"),
+    ("runs_at_once", "server_and_schedule"),
     ("route_query", "server_and_schedule"),
     ("live_decl", "server_and_schedule"),
     ("approval_arg", "server_and_schedule"),

@@ -55,6 +55,26 @@ impl Runtime {
         );
     }
 
+    /// Make the sentence-transformers folder the program imports as `name`
+    /// an embedding model its `embed` calls reach (embeddings E5). Its
+    /// identity is the folder's, under [`LOCAL_PROVIDER`], so its vectors
+    /// are stored, searched, traced and replayed as any embedding model's.
+    ///
+    /// [`LOCAL_PROVIDER`]: crate::embedding_column::LOCAL_PROVIDER
+    pub fn register_local_embedding_model(&self, name: &str, encoder: Arc<corvid_models::SentenceEncoder>) {
+        let model_id = encoder.identity().sha256.clone();
+        let dimension = encoder.dimension();
+        self.embedding_models.write().unwrap().insert(
+            name.to_string(),
+            Arc::new(EmbeddingModel {
+                provider: crate::embedding_column::LOCAL_PROVIDER.to_string(),
+                model_id,
+                dimension,
+                embedder: Some(Arc::new(LocalEmbedder { encoder })),
+            }),
+        );
+    }
+
     /// Answer the embedding model `name` with `embedder`, as a test does
     /// against a fake server.
     pub fn set_embedder(&self, name: &str, provider: &str, model_id: &str, dimension: u32, embedder: Arc<dyn RagEmbedder>) {
@@ -167,5 +187,34 @@ fn missing_embedder(name: &str, model: &EmbeddingModel) -> RuntimeError {
             adapter: format!("{name}.embed"),
             message: format!("Corvid embeds with OpenAI and Ollama models for now, not `{}`", model.provider),
         },
+    }
+}
+
+/// A sentence-transformers folder answering `embed` in-process, on a
+/// blocking thread, as the tensor model calls do.
+struct LocalEmbedder {
+    encoder: Arc<corvid_models::SentenceEncoder>,
+}
+
+impl RagEmbedder for LocalEmbedder {
+    fn provider(&self) -> &str {
+        crate::embedding_column::LOCAL_PROVIDER
+    }
+
+    fn model(&self) -> &str {
+        &self.encoder.identity().path
+    }
+
+    fn embed<'a>(&'a self, texts: &'a [String]) -> futures::future::BoxFuture<'a, Result<Vec<crate::rag::EmbeddingVector>, RuntimeError>> {
+        Box::pin(async move {
+            let encoder = self.encoder.clone();
+            let texts = texts.to_vec();
+            let label = encoder.identity().path.clone();
+            let vectors = tokio::task::spawn_blocking(move || encoder.embed(&texts))
+                .await
+                .map_err(|error| RuntimeError::LocalModelFailed { model: label.clone(), message: error.to_string() })?
+                .map_err(|error| RuntimeError::LocalModelFailed { model: label, message: error.to_string() })?;
+            Ok(vectors.into_iter().enumerate().map(|(index, values)| crate::rag::EmbeddingVector { index, values }).collect())
+        })
     }
 }

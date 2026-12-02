@@ -3,9 +3,9 @@
 # Mirrors the existing `ungated_send.cor` pattern; targets the 5th
 # approval contract added in slice 35V2-P42-D-LR-app-maturity-PEA-3.
 #
-# Expected: `corvid check` exits with E0202 (or the typed equivalent)
-# pointing at the unguarded call site and suggesting the missing
-# `approve ExternalCalendarShare(...)` line.
+# Expected: `corvid check` exits with E0101 pointing at the unguarded
+# call site and suggesting the missing `approve ExternalCalendarShare(...)`
+# line.
 
 tool external_calendar_share(req: String) -> String dangerous
 

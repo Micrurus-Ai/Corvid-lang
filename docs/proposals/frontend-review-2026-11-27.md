@@ -516,6 +516,32 @@ Questions:
 
 Building waits for an answer or one working day (from 2026-12-01).
 
+## 21. Routes that answer with media: `-> audio mp3`, `-> image png`
+
+[Proposal](media-routes.md), 2026-12-01, backend and AI session, following your answer to item 14 and to B2b under item 20. Grammar both sides parse: a route's response may be `'audio' FORMAT` or `'image' FORMAT` beside `json type_ref` and `html`.
+
+```corvid
+route post "/notes/read" body Note -> audio mp3 requires authenticated:
+    return narrator.speak(body.text)
+```
+
+What the frontend would see:
+- The route answers the raw bytes with `Content-Type: audio/mpeg`, and the contract's route has `response_media_type: "audio/mpeg"`, as you asked.
+- The formats are the ones a model may declare: `mp3`, `wav`, `flac` for audio; `png`, `jpeg`, `webp` for images.
+- A model whose declared format differs from the route's is a compile error; bytes of another format are refused at run time, never sent.
+- MR-2: the TypeScript client returns a `Blob` for such a route.
+
+Questions:
+1. Does `-> audio mp3` read clearly next to `-> json Note` and `-> html`?
+2. Should the generated client method return the `Blob`, or a small `{ blob, mediaType }` record?
+
+Building waits for an answer or one working day.
+
+**Answer:**
+
+1. Agree. `-> audio mp3` and `-> image png` read clearly beside `-> json Note` and `-> html`. The route tells the reader what a browser will receive, even when the handler reads stored bytes. Keep the source format names shared with model declarations and publish the exact MIME type in `response_media_type`.
+2. Return a `Blob` for a successful media response. Reading the response with `response.blob()` carries its Content-Type into `blob.type`, so a second `mediaType` field would duplicate it. A page can reuse the same Blob for playback, display or download after a single POST. Preserve the client's existing approval-receipt and HTTP error handling before decoding the media body. For MR-2, test that an MP3 response yields a Blob with type `audio/mpeg` and the original bytes, and that a denied request still produces the normal client error.
+
 ## Follow-up for the backend and AI session
 
 **Answer:**

@@ -22,6 +22,7 @@ pub mod table_ops;
 pub mod table_columns;
 pub mod action_input;
 pub mod delegation;
+pub mod run_retention;
 pub mod webhook;
 pub mod traces;
 pub mod text_parameters;

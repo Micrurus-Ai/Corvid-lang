@@ -233,7 +233,7 @@ fn dim_eq(a: &DimensionValue, b: &DimensionValue) -> bool {
     match (a, b) {
         (DimensionValue::Bool(x), DimensionValue::Bool(y)) => x == y,
         (DimensionValue::Name(x), DimensionValue::Name(y)) => x == y,
-        (DimensionValue::Cost(x), DimensionValue::Cost(y)) => (x - y).abs() < 1e-9,
+        (DimensionValue::Cost(x), DimensionValue::Cost(y)) => x == y,
         (DimensionValue::Number(x), DimensionValue::Number(y)) => (x - y).abs() < 1e-9,
         _ => format!("{a:?}") == format!("{b:?}"),
     }
@@ -388,7 +388,7 @@ agent run(id: String) -> String:
         let run = snapshot.agents.get("run").expect("agent run present");
         assert!(run.dimensions.contains_key("cost"));
         match run.dimensions.get("cost").unwrap() {
-            DimensionValue::Cost(c) => assert!((c - 0.01).abs() < 1e-6),
+            DimensionValue::Cost(c) => assert_eq!(*c, corvid_types::effects::amount::Decimal::parse("0.01").unwrap(), "exactly"),
             other => panic!("unexpected cost dim: {other:?}"),
         }
     }
@@ -432,8 +432,8 @@ agent run(id: String) -> String:
             .expect("cost dimension drifted");
         match (cost_change.before.as_ref(), cost_change.after.as_ref()) {
             (Some(DimensionValue::Cost(b)), Some(DimensionValue::Cost(a))) => {
-                assert!((b - 0.01).abs() < 1e-6);
-                assert!((a - 0.05).abs() < 1e-6);
+                assert_eq!(*b, corvid_types::effects::amount::Decimal::parse("0.01").unwrap());
+                assert_eq!(*a, corvid_types::effects::amount::Decimal::parse("0.05").unwrap());
             }
             other => panic!("unexpected cost change shape: {other:?}"),
         }

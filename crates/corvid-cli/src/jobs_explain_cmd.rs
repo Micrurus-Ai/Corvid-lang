@@ -137,6 +137,12 @@ fn render_headline(job: &QueueJob, position: &str) -> String {
             job.max_retries.max(1),
             job.failure_kind.as_deref().unwrap_or("unknown failure"),
         ),
+        "provider_wait" => format!(
+            "Provider-wait: `{}` is waiting for something outside the program ({}); it runs again at `next_run_ms = {}` without using an attempt.",
+            job.task,
+            job.failure_fingerprint.as_deref().unwrap_or("no reason recorded"),
+            job.next_run_ms.unwrap_or(0),
+        ),
         "approval_wait" => format!(
             "Approval-wait: `{}` is paused on approval `{}` — `{}`.",
             job.task,
@@ -201,6 +207,10 @@ fn suggest_next_steps(job: &QueueJob, position: &str) -> Vec<String> {
             "if the failure_kind matches a known transient pattern, no action needed"
                 .to_string(),
             "if the failure recurs, raise `--max-retries` only after confirming the root cause is transient"
+                .to_string(),
+        ],
+        "provider_wait" => vec![
+            "no action needed: the job holds no worker while it waits, and its journal serves every call it already made when it runs again"
                 .to_string(),
         ],
         "approval_wait" => vec![

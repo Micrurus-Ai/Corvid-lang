@@ -1,7 +1,7 @@
 //! An imported model file, opened: what the checker types a call against
 //! and what the program runs, so both use the same file.
 
-use crate::{GgufFile, ModelFile, ModelIdentity, TokenizerFile, WhisperModel};
+use crate::{GgufFile, ModelFile, ModelIdentity, RerankerModel, SentenceEncoder, TokenizerFile, WhisperModel};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -15,6 +15,12 @@ pub enum LoadedModel {
     /// A speech-to-text model (a Whisper folder), used through
     /// `transcribe(audio)`.
     Speech(Arc<WhisperModel>),
+    /// A cross-encoder (a model folder), used through
+    /// `rerank(query, items, text)` (AI breadth B4).
+    Reranker(Arc<RerankerModel>),
+    /// A sentence-transformers embedding model (a model folder), used
+    /// through `embed(text)` and named by `Embedding<model>` (embeddings E5).
+    Embedder(Arc<SentenceEncoder>),
 }
 
 impl LoadedModel {
@@ -25,6 +31,8 @@ impl LoadedModel {
             LoadedModel::Tokenizer(tokenizer) => tokenizer.identity(),
             LoadedModel::Language(model) => model.identity(),
             LoadedModel::Speech(model) => model.identity(),
+            LoadedModel::Reranker(model) => model.identity(),
+            LoadedModel::Embedder(model) => model.identity(),
         }
     }
 }

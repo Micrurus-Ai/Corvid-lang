@@ -219,6 +219,15 @@ pub enum TypeErrorKind {
     /// (embeddings E4c-1).
     GroundedTableNotSearchable { table: String },
 
+    /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
+    /// a model whose declared format differs (routes with media MR-1).
+    MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
+    /// `with batch` on a prompt a batch API cannot answer: one that streams,
+    /// calls functions, makes several model calls per call (`progressive`,
+    /// `ensemble`, `adversarial`), or is routed to a local model (batch
+    /// requests BR-3).
+    BatchPromptUnusable { prompt: String, reason: String },
+
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
     ConfigUnreadable { path: String, message: String },
@@ -474,6 +483,15 @@ pub enum TypeErrorKind {
         model: String,
     },
 
+    /// A prompt routes by `requires:` and could choose a declared model a
+    /// billed provider serves with no price: routing picks the cheapest, and
+    /// an unknown price would rank as free (declared model routing DM-1).
+    RoutingCandidateUnpriced {
+        prompt: String,
+        model: String,
+        capability: String,
+    },
+
     /// `assert <expr>` inside an eval must typecheck to Bool.
     AssertNotBool { got: String },
 
@@ -654,6 +672,13 @@ pub enum TypeErrorKind {
     /// A route declared with `HEAD` or `OPTIONS`, which the server
     /// answers itself (B05: the methods exist for connector operations).
     RouteMethodAnsweredByServer { server: String, method: String, path: String },
+    /// `runs kept:` on a server is not a fixed, positive duration (durable
+    /// action runs DR-1).
+    RunRetentionInvalid { server: String, message: String },
+
+    /// A server's `runs at once:` (durable run concurrency DC-1) is not a
+    /// whole number from 1 to 256.
+    RunsAtOnceInvalid { server: String, count: i64 },
 
     /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
     /// that cannot be served: an unknown scheme, a missing or misplaced
@@ -842,6 +867,8 @@ impl TypeErrorKind {
             Self::PromptResultUnreadable { .. } => "E0255",
             Self::ApproximateSearchUnavailable { .. } => "E0257",
             Self::GroundedTableNotSearchable { .. } => "E0258",
+            Self::MediaRouteFormatMismatch { .. } => "E0259",
+            Self::BatchPromptUnusable { .. } => "E0260",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -893,6 +920,7 @@ impl TypeErrorKind {
             Self::EffectConstraintViolation { .. } => "E0250",
             Self::BudgetUnbounded { .. } => "E0251",
             Self::BudgetModelUnpriced { .. } => "E0256",
+            Self::RoutingCandidateUnpriced { .. } => "E0261",
             Self::AssertNotBool { .. } => "E0230",
             Self::EvalUnknownTool { .. } => "E0906",
             Self::EvalUnknownApproval { .. } => "E0111",
@@ -932,6 +960,8 @@ impl TypeErrorKind {
             Self::DuplicateServerRoute { .. } => "E0720",
             Self::GetRouteBody { .. } => "E0721",
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
+            Self::RunRetentionInvalid { .. } => "E0730",
+            Self::RunsAtOnceInvalid { .. } => "E0731",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::ResponseOutsideCaller { .. } => "E0802",
@@ -1105,6 +1135,9 @@ impl TypeErrorKind {
             Self::ApproximateSearchUnavailable { table, column, reason } => {
                 format!("column `{column}` of table `{table}` cannot be searched approximately: {reason}")
             }
+            Self::MediaRouteFormatMismatch { route, promised, model, gives } => format!(
+                "the route `{route}` answers `{promised}`, and `{model}` gives {gives}"
+            ),
             Self::GroundedTableNotSearchable { table } => format!(
                 "table `{table}` is declared `grounded`, but it has no embedding column, and only a `nearest` search of one makes its results grounded"
             ),
@@ -1120,6 +1153,18 @@ impl TypeErrorKind {
             }
             Self::RankedOutsideSearch { place } => {
                 format!("`Ranked` cannot be {place}: a score is measured by a search or a reranker, never claimed or read back")
+            }
+            Self::RunRetentionInvalid { server, message } => {
+                format!("server `{server}`'s `runs kept:` is not a retention: {message}")
+            }
+            Self::RunsAtOnceInvalid { server, count } => {
+                format!("server `{server}`'s `runs at once: {count}` is not from 1 to 256")
+            }
+            Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
+                "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
+            ),
+            Self::BatchPromptUnusable { prompt, reason } => {
+                format!("`with batch` on the prompt `{prompt}` cannot be sent as a batch: {reason}")
             }
             Self::ProviderCacheUnusable { prompt, reason } => {
                 format!("`with provider_cache` on the prompt `{prompt}` caches nothing: {reason}")
@@ -1732,6 +1777,23 @@ impl TypeErrorKind {
             ),
             Self::ApproximateSearchUnavailable { .. } => Some(
                 "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
+            ),
+            Self::RunRetentionInvalid { .. } => Some(
+                "write how long a finished durable run stays readable as a fixed duration, such as `runs kept: 168 hours`".into(),
+            ),
+            Self::RunsAtOnceInvalid { .. } => Some(
+                "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),
+            ),
+            Self::RoutingCandidateUnpriced { .. } => Some(format!(
+                "declare the model's `{}` and `{}`, as its provider publishes them",
+                corvid_ast::MODEL_INPUT_PRICE_FIELD,
+                corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+            )),
+            Self::BatchPromptUnusable { .. } => Some(
+                "a batch answers one whole request, hours later, from a provider's batch API: remove `with batch`, or make the prompt a single call to a hosted model that answers whole".into(),
+            ),
+            Self::MediaRouteFormatMismatch { .. } => Some(
+                "declare the route with the model's format, or declare the model with the route's".into(),
             ),
             Self::GroundedTableNotSearchable { .. } => Some(
                 "add an `Embedding<model>` column for the table to be searched by, or remove `grounded`".into(),

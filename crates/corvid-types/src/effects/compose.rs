@@ -56,7 +56,7 @@ pub(super) fn compose_dimension(
 ) -> DimensionValue {
     match rule {
         CompositionRule::Sum => match (current, incoming) {
-            (DimensionValue::Cost(a), DimensionValue::Cost(b)) => DimensionValue::Cost(a + b),
+            (DimensionValue::Cost(a), DimensionValue::Cost(b)) => DimensionValue::Cost(super::amount::add(*a, *b)),
             (DimensionValue::Number(a), DimensionValue::Number(b)) => DimensionValue::Number(a + b),
             _ => incoming.clone(),
         },
@@ -65,7 +65,7 @@ pub(super) fn compose_dimension(
             (DimensionValue::Number(a), DimensionValue::Number(b)) => {
                 DimensionValue::Number(a.min(*b))
             }
-            (DimensionValue::Cost(a), DimensionValue::Cost(b)) => DimensionValue::Cost(a.min(*b)),
+            (DimensionValue::Cost(a), DimensionValue::Cost(b)) => DimensionValue::Cost((*a).min(*b)),
             (DimensionValue::Name(a), DimensionValue::Name(b)) => {
                 // Min on Name is lattice-aware for the trust lattice.
                 // For unknown Name values, fall back to lexicographic
@@ -110,7 +110,7 @@ fn compose_max_dimension(
     }
     match (current, incoming) {
         (DimensionValue::Number(a), DimensionValue::Number(b)) => DimensionValue::Number(a.max(*b)),
-        (DimensionValue::Cost(a), DimensionValue::Cost(b)) => DimensionValue::Cost(a.max(*b)),
+        (DimensionValue::Cost(a), DimensionValue::Cost(b)) => DimensionValue::Cost((*a).max(*b)),
         (DimensionValue::Name(a), DimensionValue::Name(b)) => {
             DimensionValue::Name(trust_max(a, b).to_string())
         }
@@ -205,14 +205,8 @@ fn compose_capability_dimension(
     }
 }
 
-fn capability_rank(s: &str) -> u8 {
-    match s {
-        "basic" => 0,
-        "standard" => 1,
-        "expert" => 2,
-        _ => 3,
-    }
-}
+use corvid_ast::capability_rank;
+
 
 pub(super) fn capability_max<'a>(a: &'a str, b: &'a str) -> &'a str {
     let ra = capability_rank(a);
@@ -431,7 +425,7 @@ pub(super) fn infer_composition_rule(name: &str, _value: &DimensionValue) -> Com
 
 pub(super) fn default_for_dimension(name: &str, rule: CompositionRule) -> DimensionValue {
     match name {
-        "cost" => return DimensionValue::Cost(0.0),
+        "cost" => return DimensionValue::Cost(super::amount::Decimal::ZERO),
         "tokens" | "latency_ms" => return DimensionValue::Number(0.0),
         _ => {}
     }
@@ -440,7 +434,7 @@ pub(super) fn default_for_dimension(name: &str, rule: CompositionRule) -> Dimens
 
 fn default_for_rule(rule: CompositionRule) -> DimensionValue {
     match rule {
-        CompositionRule::Sum => DimensionValue::Cost(0.0),
+        CompositionRule::Sum => DimensionValue::Cost(super::amount::Decimal::ZERO),
         CompositionRule::Max => DimensionValue::Name("none".into()),
         CompositionRule::Min => DimensionValue::Number(1.0),
         CompositionRule::Union => DimensionValue::Name("none".into()),
@@ -452,7 +446,9 @@ pub(super) fn format_dim_value(v: &DimensionValue) -> String {
     match v {
         DimensionValue::Bool(b) => b.to_string(),
         DimensionValue::Name(n) => n.clone(),
-        DimensionValue::Cost(c) => format!("${c:.4}"),
+        // The one money format (exact money EM-3): every digit the amount
+        // has, at least three decimals, so a small cost never reads as $0.
+        DimensionValue::Cost(c) => super::format_numeric_dimension("cost", *c),
         DimensionValue::Number(n) => format!("{n}"),
         DimensionValue::Streaming { backpressure } => {
             format!(

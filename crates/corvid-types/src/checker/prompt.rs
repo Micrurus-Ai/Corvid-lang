@@ -56,6 +56,10 @@ impl<'a> Checker<'a> {
             }
         }
 
+        if let Some(span) = p.stream.batch {
+            self.check_batch(p, &return_ty, span);
+        }
+
         if let Some(span) = p.stream.provider_cache {
             self.check_provider_cache(p, span);
             self.check_cache_write_prices(p, span);
@@ -578,12 +582,35 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `with batch` sends one whole request to a provider's batch API and
+    /// takes its answer hours later, so the prompt must be one call that
+    /// answers whole. A prompt that calls functions would need a batch per
+    /// turn, and is refused until that is built (batch requests BR-3).
+    fn check_batch(&mut self, p: &PromptDecl, return_ty: &Type, span: corvid_ast::Span) {
+        let reason = if matches!(return_ty, Type::Stream(_)) {
+            Some("it streams its answer, and a batch answers whole, hours later".to_string())
+        } else if p.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. })) {
+            Some("it calls functions, and each function turn would be another batch; a batch prompt that calls functions is not supported yet".to_string())
+        } else if p.progressive.is_some() {
+            Some("`progressive` asks one model after another, each waiting on the last".to_string())
+        } else if p.ensemble.is_some() {
+            Some("`ensemble` asks several models for one answer".to_string())
+        } else if p.adversarial.is_some() {
+            Some("`adversarial` asks three models in turn".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.errors.push(TypeError::new(TypeErrorKind::BatchPromptUnusable { prompt: p.name.name.clone(), reason }, span));
+        }
+    }
+
     /// `with provider_cache` needs fixed text for the provider to cache:
     /// the prompt's system messages, or its template's text before the
     /// first placeholder, as the runtime's cache point reads them.
     fn check_provider_cache(&mut self, p: &PromptDecl, span: corvid_ast::Span) {
         let has_system = p.messages.iter().any(|message| message.role == "system");
-        let has_prefix = p.messages.is_empty() && !p.template.starts_with('{') && !p.template.is_empty();
+        let has_prefix = p.messages.is_empty() && corvid_ast::prompt_template::fixed_prefix_len(&p.template, &param_names(p)) > 0;
         if !has_system && !has_prefix {
             let reason = if p.messages.is_empty() {
                 "its template begins with a placeholder, so no text is the same on every call".to_string()
@@ -601,6 +628,15 @@ impl<'a> Checker<'a> {
     /// fit the model's context, are checked by the driver after lowering,
     /// where the schema is built (`LocalPrompt`).
     fn check_local_language_prompt(&mut self, prompt: &PromptDecl, model: &Ident) {
+        if let Some(span) = prompt.stream.batch {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::BatchPromptUnusable {
+                    prompt: prompt.name.name.clone(),
+                    reason: format!("it is routed to the local model `{}`, which runs in this process and has no batch API", model.name),
+                },
+                span,
+            ));
+        }
         if let Some(span) = prompt.stream.provider_cache {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ProviderCacheUnusable {
@@ -610,10 +646,16 @@ impl<'a> Checker<'a> {
                 span,
             ));
         }
+        let names = param_names(prompt);
         let fixed_words: String = if prompt.messages.is_empty() {
-            without_placeholders(&prompt.template)
+            corvid_ast::prompt_template::fixed_text(&prompt.template, &names)
         } else {
-            prompt.messages.iter().map(|message| without_placeholders(&message.template)).collect::<Vec<_>>().join("\n")
+            prompt
+                .messages
+                .iter()
+                .map(|message| corvid_ast::prompt_template::fixed_text(&message.template, &names))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
         self.local_prompts.push(crate::LocalPrompt {
             prompt: prompt.name.name.clone(),
@@ -695,9 +737,18 @@ impl<'a> Checker<'a> {
         // History splices structurally; `{history}` in a template is
         // almost always a bug.
         let needle = format!("{{{}}}", history.name.name);
+        let names = param_names(p);
+        let history_part = p
+            .params
+            .iter()
+            .position(|param| std::ptr::eq(param, *history))
+            .map(corvid_ast::prompt_template::TemplatePart::Param);
         let mut templates: Vec<&str> = vec![&p.template];
         templates.extend(p.messages.iter().map(|m| m.template.as_str()));
-        if templates.iter().any(|t| t.contains(&needle)) {
+        let places_history = |template: &&str| {
+            corvid_ast::prompt_template::template_parts(template, &names).into_iter().any(|part| Some(part) == history_part)
+        };
+        if templates.iter().any(places_history) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::PromptHistoryInvalid {
                     prompt: p.name.name.clone(),
@@ -725,18 +776,8 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// A prompt's text with each `{placeholder}` taken out: the words it says
-/// whatever its arguments are.
-fn without_placeholders(template: &str) -> String {
-    let mut words = String::with_capacity(template.len());
-    let mut depth = 0usize;
-    for ch in template.chars() {
-        match ch {
-            '{' => depth += 1,
-            '}' if depth > 0 => depth -= 1,
-            _ if depth == 0 => words.push(ch),
-            _ => {}
-        }
-    }
-    words
+/// The prompt's parameter names, in order, as
+/// `corvid_ast::prompt_template` reads a template against them.
+fn param_names(prompt: &PromptDecl) -> Vec<&str> {
+    prompt.params.iter().map(|param| param.name.name.as_str()).collect()
 }

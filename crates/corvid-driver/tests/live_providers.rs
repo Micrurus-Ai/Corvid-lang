@@ -1,10 +1,15 @@
 //! Typed prompts against the real providers: one prompt of each kind of
-//! Corvid type, through a declared model, to Anthropic, OpenAI and Gemini.
+//! Corvid type, through a declared model, to Anthropic, OpenAI and Gemini;
+//! and OpenAI's media models.
 //!
 //! Every other test of structured output runs against a fake server, which
 //! accepts any schema. This one proves the real APIs accept what Corvid
 //! sends (an object at the top level, OpenAI's strict subset, Gemini's
 //! `responseJsonSchema`) and that each answer decodes into its type.
+//!
+//! A second test calls OpenAI's media models through declared models: an
+//! embedding, speech, a transcript of that speech, and an image at
+//! `quality: low`, about two cents.
 //!
 //! It calls paid APIs, so it runs only when `CORVID_LIVE_PROVIDERS=1`, and
 //! only for each provider whose key is set. It uses each provider's
@@ -94,4 +99,80 @@ fn the_live_program_compiles_for_every_provider() {
         std::fs::write(&file, &source).unwrap();
         compile_to_ir_with_config_at_path(&source, &file, None).unwrap_or_else(|d| panic!("{provider}: {d:#?}"));
     }
+}
+
+/// OpenAI's media models, through declared models: an embedding, speech,
+/// a transcript of that speech, and an image. Each other test of them runs
+/// against a fake server; this one proves the real endpoints accept what
+/// Corvid sends and answer what Corvid reads.
+const MEDIA_PROGRAM: &str = "effect openai_call:\n    cost: $0.05\n\n\
+    model meaning:\n    provider: openai\n    name: \"text-embedding-3-small\"\n    embeds: 1536\n    effects: openai_call\n\n\
+    model narrator:\n    provider: openai\n    name: \"gpt-4o-mini-tts\"\n    speaks: mp3\n    voice: \"alloy\"\n    effects: openai_call\n\n\
+    model scribe:\n    provider: openai\n    name: \"whisper-1\"\n    transcribes: true\n    effects: openai_call\n\n\
+    model painter:\n    provider: openai\n    name: \"gpt-image-1\"\n    draws: png\n    size: \"1024x1024\"\n    quality: low\n    effects: openai_call\n\n\
+    agent vector() -> Embedding<meaning>:\n    return meaning.embed(\"a river runs north\")\n\n\
+    agent spoken() -> Bytes:\n    return narrator.speak(\"The river runs north to the sea.\")\n\n\
+    agent heard(audio: Bytes) -> String:\n    said = \"\"\n    for segment in scribe.transcribe(audio):\n        said = said + trusted(segment.text) + \" \"\n    return said\n\n\
+    agent picture() -> Bytes:\n    return painter.draw(\"A small blue circle on a white background.\")\n\n\
+    agent main() -> Int:\n    return 1\n";
+
+#[tokio::test]
+async fn openais_media_models_answer_through_declared_models() {
+    if std::env::var("CORVID_LIVE_PROVIDERS").as_deref() != Ok("1") {
+        eprintln!("skipping: set CORVID_LIVE_PROVIDERS=1 and OPENAI_API_KEY to call OpenAI's media models (billed)");
+        return;
+    }
+    if !std::env::var("OPENAI_API_KEY").is_ok_and(|key| !key.trim().is_empty()) {
+        eprintln!("openai media: skipped, no OPENAI_API_KEY set");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.cor");
+    std::fs::write(&file, MEDIA_PROGRAM).unwrap();
+    let ir = compile_to_ir_with_config_at_path(MEDIA_PROGRAM, &file, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::llm::providers::with_providers_from_env(corvid_runtime::Runtime::builder()).build();
+    let mut failures = Vec::new();
+
+    match run_ir_with_runtime(&ir, Some("vector"), vec![], &runtime).await {
+        Ok(corvid_vm::Value::Tensor(vector)) if vector.shape == [1536] => eprintln!("openai embedding: 1536 numbers"),
+        other => failures.push(format!("embedding: {other:?}")),
+    }
+
+    // Speech, then a transcript of that speech: the words survive the trip.
+    match run_ir_with_runtime(&ir, Some("spoken"), vec![], &runtime).await {
+        Ok(corvid_vm::Value::Bytes(audio)) => {
+            eprintln!("openai speech: {} bytes of {:?}", audio.as_slice().len(), corvid_runtime::audio_media_type(audio.as_slice()));
+            match run_ir_with_runtime(&ir, Some("heard"), vec![corvid_vm::Value::Bytes(audio)], &runtime).await {
+                Ok(corvid_vm::Value::String(said)) if said.to_lowercase().contains("river") => eprintln!("openai transcript: {said}"),
+                other => failures.push(format!("transcript of the speech: {other:?}")),
+            }
+        }
+        other => failures.push(format!("speech: {other:?}")),
+    }
+
+    match run_ir_with_runtime(&ir, Some("picture"), vec![], &runtime).await {
+        Ok(corvid_vm::Value::Bytes(image)) if corvid_runtime::image_media_type(image.as_slice()) == Some("image/png") => {
+            eprintln!("openai image: {} bytes of PNG", image.as_slice().len())
+        }
+        // OpenAI draws with gpt-image-1 only for an organization verified
+        // for it, and answers any other account that the model does not
+        // exist: an account setting, said plainly rather than failing every
+        // run. Any other failure still fails.
+        Err(error) if { let text = format!("{error}").to_lowercase(); text.contains("verif") || text.contains("'gpt-image-1' does not exist") } => {
+            eprintln!("::notice::openai image: skipped, this OpenAI account has no access to gpt-image-1 (OpenAI requires a verified organization: platform.openai.com, Settings, Organization): {error}")
+        }
+        other => failures.push(format!("image: {other:?}")),
+    }
+
+    assert!(failures.is_empty(), "OpenAI's media models failed:\n{}", failures.join("\n"));
+}
+
+/// The media program compiles, so a broken test is caught without calling
+/// anyone.
+#[test]
+fn the_live_media_program_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.cor");
+    std::fs::write(&file, MEDIA_PROGRAM).unwrap();
+    compile_to_ir_with_config_at_path(MEDIA_PROGRAM, &file, None).unwrap_or_else(|d| panic!("{d:#?}"));
 }

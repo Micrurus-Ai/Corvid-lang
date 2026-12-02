@@ -37,10 +37,24 @@ pub(crate) struct ActionEndpoint {
     pub(crate) whole_input: Option<Type>,
     /// For each declared parameter, in order: whether it is the caller.
     pub(crate) callers: Vec<bool>,
+    /// Whether a run can be undone by restoring the rows it wrote: every
+    /// tool it can reach is reversible, and nothing it reaches is a call the
+    /// strict walk cannot see (agent activity AA-2).
+    pub(crate) reversible: bool,
+    /// The action can reach a `with batch` prompt, so it runs as a durable
+    /// job and is called only for a run receipt (durable action runs
+    /// DR-1). Read from the contract, which decides it.
+    pub(crate) durable: bool,
 }
 
 /// Every declared action.
 pub(crate) fn catalog(ir: &corvid_ir::IrFile) -> anyhow::Result<Vec<Arc<ActionEndpoint>>> {
+    catalog_marking_durable(ir, &|_| false)
+}
+
+/// Every declared action, each marked durable when `durable` says so: the
+/// served contract's `progress.durable`.
+pub(crate) fn catalog_marking_durable(ir: &corvid_ir::IrFile, durable: &dyn Fn(&str) -> bool) -> anyhow::Result<Vec<Arc<ActionEndpoint>>> {
     let mut catalog = Vec::new();
     for action in &ir.actions {
         let agent = ir
@@ -68,9 +82,32 @@ pub(crate) fn catalog(ir: &corvid_ir::IrFile) -> anyhow::Result<Vec<Arc<ActionEn
             whole_input: whole_input_type(params.iter().map(|(_, ty)| ty)).cloned(),
             params,
             callers,
+            reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
+            durable: durable(&action.name),
         }));
     }
     Ok(catalog)
+}
+
+/// The action's inputs as the JSON [`decode_json_input`] reads back: how a
+/// durable run keeps its input with its job (durable action runs DR-2).
+pub(crate) fn encode_json_input(
+    endpoint: &ActionEndpoint,
+    inputs: &[Value],
+    types_by_id: &HashMap<DefId, &IrType>,
+) -> Result<serde_json::Value, String> {
+    if let Some(ty) = &endpoint.whole_input {
+        let value = inputs.first().ok_or_else(|| format!("`{}` was given no input", endpoint.name))?;
+        return corvid_vm::encode_public_json(value, ty, types_by_id);
+    }
+    if inputs.len() != endpoint.params.len() {
+        return Err(format!("`{}` takes {} inputs, and was given {}", endpoint.name, endpoint.params.len(), inputs.len()));
+    }
+    let mut object = serde_json::Map::new();
+    for ((name, ty), value) in endpoint.params.iter().zip(inputs) {
+        object.insert(name.clone(), corvid_vm::encode_public_json(value, ty, types_by_id)?);
+    }
+    Ok(serde_json::Value::Object(object))
 }
 
 /// The action's inputs from a JSON value, or the refusal body naming the
@@ -152,4 +189,31 @@ pub(crate) fn decode_text_input(
         .iter()
         .map(|(name, ty)| urlencoded_value(given, name, ty, types_by_id, source).map_err(TextInputRefusal::Refused))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a durable run keeps as its job's input reads back as the same
+    /// input, for both input shapes.
+    #[test]
+    fn an_encoded_input_decodes_to_the_same_input() {
+        let ir = corvid_driver::compile_to_ir(
+            "type Ticket:\n    text: String\n    urgent: Bool\n\n\
+             action sort(day: String, limit: Int) -> Int requires anyone:\n    return limit\n\n\
+             action file(ticket: Ticket) -> Bool requires anyone:\n    return ticket.urgent\n",
+        )
+        .unwrap_or_else(|d| panic!("{d:#?}"));
+        let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
+        let actions = catalog(&ir).unwrap();
+        for (name, given) in [
+            ("sort", serde_json::json!({ "day": "2026-12-01", "limit": 3 })),
+            ("file", serde_json::json!({ "text": "late", "urgent": true })),
+        ] {
+            let endpoint = actions.iter().find(|a| a.name == name).unwrap();
+            let inputs = decode_json_input(endpoint, &given, &types_by_id).unwrap();
+            assert_eq!(encode_json_input(endpoint, &inputs, &types_by_id).unwrap(), given, "{name}");
+        }
+    }
 }

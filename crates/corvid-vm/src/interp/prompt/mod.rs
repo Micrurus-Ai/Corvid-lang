@@ -24,7 +24,8 @@ pub(super) const DEFAULT_COMPLETION_TOKEN_ESTIMATE: u64 = 256;
 
 struct PromptCallResult {
     value: Value,
-    cost: f64,
+    /// Exact (exact money EM-1).
+    cost: super::Decimal,
     confidence: f64,
     tokens: u64,
     cost_charged: bool,
@@ -83,6 +84,34 @@ impl<'ir> Interpreter<'ir> {
             .map_err(|e| InterpError::new(InterpErrorKind::Marshal(e), span))
     }
 
+    /// A typed stream's answer as the stream it is (typed prompt streams
+    /// TS-2): one chunk per item, in order. The call's cost and tokens ride
+    /// the last item, as a streamed answer's ride its final chunk. A
+    /// grounded answer grounds each item with its sources.
+    fn stream_items(result: PromptCallResult) -> Vec<StreamChunk> {
+        let (items, grounding) = match result.value {
+            Value::Grounded(grounded) => match grounded.inner.get() {
+                Value::List(list) => (list.iter_cloned(), Some((grounded.provenance.clone(), grounded.confidence))),
+                other => (vec![other], Some((grounded.provenance.clone(), grounded.confidence))),
+            },
+            Value::List(list) => (list.iter_cloned(), None),
+            other => (vec![other], None),
+        };
+        let last = items.len().saturating_sub(1);
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let item = match &grounding {
+                    Some((provenance, confidence)) => Value::Grounded(crate::value::GroundedValue::with_confidence(item, provenance.clone(), *confidence)),
+                    None => item,
+                };
+                let (cost, tokens) = if index == last { (result.cost.to_float(), result.tokens) } else { (0.0, 0) };
+                StreamChunk::with_metrics(item, cost, result.confidence, tokens)
+            })
+            .collect()
+    }
+
     async fn finalize_prompt_result(
         &self,
         prompt: &'ir IrPrompt,
@@ -91,10 +120,39 @@ impl<'ir> Interpreter<'ir> {
         result: PromptCallResult,
         span: Span,
     ) -> Result<ExprFlow, InterpError> {
+        if corvid_prompt_format::streamed_item(&prompt.return_ty).is_some() {
+            let tokens = result.tokens;
+            let confidence = result.confidence;
+            let backpressure = super::effect_compose::prompt_backpressure(prompt);
+            let early = |error: InterpErrorKind| InterpError::new(error, span);
+            let refused = match (prompt.max_tokens, prompt.min_confidence) {
+                (Some(limit), _) if tokens > limit => Some(early(InterpErrorKind::TokenLimitExceeded { limit, used: tokens })),
+                (_, Some(floor)) if confidence < floor => Some(early(InterpErrorKind::ConfidenceFloorBreached { floor, actual: confidence })),
+                _ => None,
+            };
+            if let Some(error) = refused {
+                return self.singleton_stream_error(error, backpressure).await.map(ExprFlow::Value);
+            }
+            let chunks = Self::stream_items(result);
+            let (sender, stream) = crate::value::StreamValue::channel(backpressure);
+            stream.spawn_producer(async move {
+                for chunk in chunks {
+                    if !sender.send_chunk(Ok(chunk)).await {
+                        return;
+                    }
+                }
+            });
+            stream.set_resume_context(StreamResumeContext {
+                prompt_name: callee_name.to_string(),
+                args: arg_values.to_vec(),
+                provider_session: None,
+            });
+            return Ok(ExprFlow::Value(Value::Stream(stream)));
+        }
         if matches!(&prompt.return_ty, Type::Stream(_)) {
             let chunk = StreamChunk::with_metrics(
                 result.value,
-                result.cost,
+                result.cost.to_float(),
                 result.confidence,
                 result.tokens,
             );
@@ -224,7 +282,7 @@ impl<'ir> Interpreter<'ir> {
                 span,
             )
             .await?;
-        upgraded.cost += result.cost;
+        upgraded.cost = super::add_spend(upgraded.cost, result.cost, span)?;
         upgraded.tokens += result.tokens;
         Ok(upgraded)
     }
@@ -483,7 +541,10 @@ pub(crate) fn cache_point_for(prompt: &IrPrompt) -> Option<corvid_runtime::llm::
     if prompt.messages.iter().any(|message| message.role == "system") {
         return Some(corvid_runtime::llm::CachePoint::AfterSystem);
     }
-    let bytes = prompt.template.find('{').unwrap_or(prompt.template.len());
+    // The checker's rule for whether there is a prefix to cache, read the
+    // same way.
+    let names: Vec<&str> = prompt.params.iter().map(|param| param.name.as_str()).collect();
+    let bytes = corvid_ast::prompt_template::fixed_prefix_len(&prompt.template, &names);
     (bytes > 0).then_some(corvid_runtime::llm::CachePoint::AfterPrefix { bytes })
 }
 
@@ -612,17 +673,29 @@ fn is_prompt_image(value: &Value) -> bool {
 /// Fill each `{param}` with the argument's JSON form, as the model is
 /// shown it ([`to_model_text`]). An argument with no JSON form is an
 /// error naming the parameter, never a fallback.
+/// The template with each placeholder replaced by its argument, read once
+/// through `corvid_ast::prompt_template`, as native code reads it. An
+/// argument's text is placed as it is and never read again for
+/// placeholders, so a person's input containing `{other}` stays those
+/// characters.
 fn render_template(template: &str, prompt: &IrPrompt, args: &[Value], types: &TypesById) -> Result<String, String> {
-    let mut out = template.to_string();
-    for (param, value) in prompt.params.iter().zip(args) {
-        let needle = format!("{{{}}}", param.name);
-        if out.contains(&needle) {
-            let replacement = if is_prompt_image(value) {
-                "[image]".to_string()
-            } else {
-                to_model_text(value, &param.ty, types).map_err(|e| format!("prompt argument `{}`: {e}", param.name))?
-            };
-            out = out.replace(&needle, &replacement);
+    let names: Vec<&str> = prompt.params.iter().map(|param| param.name.as_str()).collect();
+    let mut out = String::with_capacity(template.len());
+    for part in corvid_ast::prompt_template::template_parts(template, &names) {
+        match part {
+            corvid_ast::prompt_template::TemplatePart::Text(text) => out.push_str(text),
+            corvid_ast::prompt_template::TemplatePart::Param(index) => {
+                let (Some(param), Some(value)) = (prompt.params.get(index), args.get(index)) else {
+                    return Err(format!("prompt `{}` was given too few arguments", prompt.name));
+                };
+                if is_prompt_image(value) {
+                    out.push_str("[image]");
+                } else {
+                    let text = to_model_text(value, &param.ty, types)
+                        .map_err(|e| format!("prompt argument `{}`: {e}", param.name))?;
+                    out.push_str(&text);
+                }
+            }
         }
     }
     Ok(out)
@@ -678,4 +751,35 @@ pub(crate) async fn judge_score(
         .as_f64()
         .or_else(|| resp.value.as_f64())
         .ok_or_else(|| format!("judge returned no numeric score: {}", resp.value))
+}
+
+/// The type a prompt's whole answer decodes to: a prompt that streams
+/// items reads every item at once, `List<T>` (typed prompt streams TS-2);
+/// any other stream reads its item type, and any other prompt its return
+/// type.
+pub(super) fn answer_type(return_ty: &Type) -> Type {
+    match (corvid_prompt_format::streamed_item(return_ty), return_ty) {
+        (Some(item), _) => Type::List(Box::new(item.clone())),
+        (None, Type::Stream(inner)) => inner.as_ref().clone(),
+        (None, other) => other.clone(),
+    }
+}
+
+/// The answer's JSON as [`answer_type`] reads it: a typed stream is
+/// answered `{"items": [...]}`, as `corvid_prompt_format::prompt_reply_schema`
+/// asks, and read as its list. An answer of another shape is refused by
+/// name, never read as one item.
+pub(super) fn answer_json(return_ty: &Type, json: serde_json::Value) -> Result<serde_json::Value, String> {
+    match corvid_prompt_format::streamed_item(return_ty) {
+        Some(_) => match json {
+            serde_json::Value::Object(mut map) if map.get(corvid_prompt_format::STREAM_ITEMS_KEY).is_some_and(serde_json::Value::is_array) => {
+                Ok(map.remove(corvid_prompt_format::STREAM_ITEMS_KEY).unwrap_or_default())
+            }
+            other => Err(format!(
+                "a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}",
+                corvid_prompt_format::STREAM_ITEMS_KEY
+            )),
+        },
+        None => Ok(json),
+    }
 }

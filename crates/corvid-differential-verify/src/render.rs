@@ -230,6 +230,9 @@ fn render_decl(decl: &Decl, indent: usize, out: &mut String) {
                 }
                 match route.response.kind {
                     corvid_ast::RouteResponseKind::Html => out.push_str(" -> html"),
+                    corvid_ast::RouteResponseKind::Media(media) => {
+                        out.push_str(&format!(" -> {} {}", media.kind().word(), media.format().name));
+                    }
                     corvid_ast::RouteResponseKind::Json | corvid_ast::RouteResponseKind::Live => {
                         out.push_str(" -> json ");
                         out.push_str(&render_type_ref(&route.response.ty));
@@ -1036,7 +1039,7 @@ fn render_dimension_value(value: &DimensionValue) -> String {
     match value {
         DimensionValue::Bool(value) => value.to_string(),
         DimensionValue::Name(name) => name.clone(),
-        DimensionValue::Cost(value) => format!("${}", render_float(*value)),
+        DimensionValue::Cost(value) => format!("${value}"),
         DimensionValue::Number(value) => render_float(*value),
         DimensionValue::Streaming { backpressure } => {
             format!("streaming({})", render_backpressure(backpressure))

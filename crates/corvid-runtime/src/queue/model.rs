@@ -20,6 +20,10 @@ pub enum QueueJobStatus {
     LoopStallEscalated,
     LoopStallTerminated,
     RetryWait,
+    /// Waiting for something outside the program, such as a provider's
+    /// batch (batch requests BR-2), until `next_run_ms`; not a failure, so
+    /// it uses no attempt.
+    ProviderWait,
     Running,
     Succeeded,
     Failed,
@@ -38,6 +42,7 @@ impl QueueJobStatus {
             Self::LoopBudgetExceeded => "loop_budget_exceeded",
             Self::LoopStallEscalated => "loop_stall_escalated",
             Self::LoopStallTerminated => "loop_stall_terminated",
+            Self::ProviderWait => "provider_wait",
             Self::RetryWait => "retry_wait",
             Self::Running => "running",
             Self::Succeeded => "succeeded",
@@ -140,6 +145,10 @@ pub enum JobCheckpointKind {
     AgentStep,
     ToolResult,
     PartialOutput,
+    /// One model or tool call's result, journaled so a job that runs again
+    /// serves it instead of calling again (batch requests BR-1). Not a
+    /// step: it uses none of a loop's allowance.
+    CallResult,
 }
 
 impl JobCheckpointKind {
@@ -148,6 +157,7 @@ impl JobCheckpointKind {
             Self::AgentStep => "agent_step",
             Self::ToolResult => "tool_result",
             Self::PartialOutput => "partial_output",
+            Self::CallResult => "call_result",
         }
     }
 }

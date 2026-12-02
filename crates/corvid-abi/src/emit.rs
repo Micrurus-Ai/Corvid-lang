@@ -961,7 +961,7 @@ fn extract_budget(constraints: &[corvid_ast::EffectConstraint]) -> Option<AbiBud
         if constraint.dimension.name == "budget" || constraint.dimension.name == "cost" {
             match &constraint.value {
                 Some(DimensionValue::Cost(value)) => Some(AbiBudget {
-                    usd_per_call: *value,
+                    usd_per_call: value.to_float(),
                 }),
                 Some(DimensionValue::Number(value)) => Some(AbiBudget {
                     usd_per_call: *value,

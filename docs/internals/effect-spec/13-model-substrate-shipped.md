@@ -80,6 +80,8 @@ agent triage(t: String) -> String:
 
 Implementation: `PromptDecl.capability_required` in [crates/corvid-ast/src/decl.rs](../../crates/corvid-ast/src/decl.rs); `IrPrompt.capability_required` in [crates/corvid-ir/src/types.rs](../../crates/corvid-ir/src/types.rs); `collect_body_capabilities` in [crates/corvid-types/src/effects.rs](../../crates/corvid-types/src/effects.rs) walks agent bodies and Max-composes per-prompt requirements into the agent's composed profile.
 
+**Which models a call can reach** (declared model routing DM-1, 2026-12-01). At run time the candidates are the program's declared language models with a provider and the provider's id (`provider:`, `name:`), with the capability, output format, privacy tier, jurisdiction and latency tier they declare and their declared price, together with the deployment's `corvid.toml` catalog, whose entry of the same name overrides a declaration. An embedding, transcription, speech or image model, or a model with no provider, is never chosen. Routing picks the cheapest, so a candidate a billed provider serves with no price is refused when the program is checked (`E0261`), never ranked as free. A call fails over only where its `corvid.toml` entry's `fall_back_to` says. The capability lattice, unknown names ranked above `expert`, is one rule (`corvid_ast::capability_satisfies`) for the checker and the runtime.
+
 ## 13.3 Content-aware routing (slice C)
 
 A prompt can pattern-dispatch to different models per call. Each arm pairs a boolean guard (or the `_` wildcard) with a model reference.

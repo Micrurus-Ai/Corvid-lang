@@ -51,8 +51,9 @@ pub enum DimensionValue {
     Bool(bool),
     /// A string/enum dimension: `trust: human_required`.
     Name(String),
-    /// A cost dimension: `cost: $0.001`.
-    Cost(f64),
+    /// A cost dimension: `cost: $0.001`, exactly as written (exact
+    /// money EM-3), so `@budget` adds worst cases with no float error.
+    Cost(#[serde(with = "corvid_decimal::json_number")] corvid_decimal::Decimal),
     /// A numeric dimension: `latency_ms: 100`.
     Number(f64),
     /// A streaming latency class with a backpressure policy.

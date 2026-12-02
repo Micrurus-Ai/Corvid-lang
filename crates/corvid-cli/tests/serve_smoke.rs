@@ -368,10 +368,15 @@ fn reference_apps_serve_their_schema_route() {
             .join("src")
             .join("main.cor");
         assert!(main.exists(), "{app}: missing {}", main.display());
+        // An app whose writes go through a connector states its mode; serve
+        // never picks one.
+        let source = std::fs::read_to_string(&main).unwrap();
+        let mode: &[&str] = if source.lines().any(|line| line.starts_with("connector ")) { &["--mode", "mock"] } else { &[] };
 
         let child = Command::new(corvid_bin())
             .arg("serve")
             .arg(&main)
+            .args(mode)
             .arg("--listen")
             .arg(format!("127.0.0.1:{port}"))
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "reference-client-id")

@@ -38,7 +38,9 @@ The response types are part of the Corvid source, not hand-written host code.
   value assertions.
 - `traces/demo.lineage.jsonl` is a redacted lineage fixture for replay and eval
   promotion flows.
-- `deploy/docker-compose.yml` and `deploy/Dockerfile` define the local
-  deployment shape.
-- `deploy/env.example` documents the required runtime environment.
+- The deployment files come from the program, so they always match it:
+  `corvid deploy compose . --out deploy` writes the Compose file, the
+  Dockerfile and a `.env.example` naming each variable the program reads;
+  `corvid deploy paas` and `corvid deploy k8s` write Fly, Render and
+  Kubernetes files.
 - `ops/runbook.md` is the operator checklist each reference app extends.

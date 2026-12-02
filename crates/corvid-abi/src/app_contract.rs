@@ -66,6 +66,11 @@ pub struct ApplicationContract {
     /// connector is backend only. Empty when none is published.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connectors: Vec<ContractConnector>,
+    /// Each model a prompt can run on, with its prices per million tokens
+    /// as exact decimal strings and where they come from (model prices
+    /// MP-4b). A served contract carries the deployment's effective prices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<crate::contract_cost::ContractModel>,
     /// What the connector operations send and read. Never serialized:
     /// see [`ConnectorWire`] for why it stays out of every published copy.
     #[serde(skip)]
@@ -521,6 +526,13 @@ pub struct ContractAction {
     /// is bound to the person who starts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<ContractActionProgress>,
+    /// `@retired("…")` (retired declarations RD-2): the action still works,
+    /// and this says why it is retired and what to use instead, for a page
+    /// to show, a client to mark deprecated and an assistant to read.
+    /// A reason, not a replacement's name, since moving off an action can
+    /// mean a query or several calls (frontend's choice, review item 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired: Option<String>,
 }
 
 /// How a caller follows a run of an action: the `Prefer` token that asks
@@ -531,12 +543,17 @@ pub struct ContractActionProgress {
     pub prefer: String,
     pub status: String,
     pub stream: String,
+    /// The action can reach a `with batch` prompt, so it runs as a durable
+    /// job (durable action runs DR-1): a caller must ask for a run receipt
+    /// on its first POST, and a plain POST is `409 respond_async_required`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub durable: bool,
 }
 
 impl ContractActionProgress {
     /// The one way `corvid serve` offers it.
     pub fn served() -> Self {
-        Self { prefer: "respond-async".into(), status: "/runs/{run}".into(), stream: "/runs/{run}/progress".into() }
+        Self { prefer: "respond-async".into(), status: "/runs/{run}".into(), stream: "/runs/{run}/progress".into(), durable: false }
     }
 }
 
@@ -629,9 +646,16 @@ pub struct Capabilities {
     /// Confidence floor, when the callee is confidence-gated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence_min: Option<f64>,
-    /// Worst-case USD cost the checker proved for the callee.
+    /// The most the callee's model calls can cost, or why that is not
+    /// known (model prices MP-4b): the compiler's token and call bounds,
+    /// priced with the contract's `models`. It replaces `max_cost_usd`,
+    /// which read only the callee's own effect row and so understated it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_cost_usd: Option<f64>,
+    pub cost: Option<crate::contract_cost::ContractCost>,
+    /// The callee's `@budget`, the cap a run is stopped at, as an exact
+    /// decimal string: a separate value from `cost`, the bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<String>,
     /// Latency class from the composed effect row (`fast`/`medium`/
     /// `slow`), when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -669,6 +693,12 @@ pub struct ContractOptions<'a> {
     pub source_path: &'a str,
     pub compiler_version: &'a str,
     pub generated_at: &'a str,
+    /// The prices the cost bounds use: the deployment's, when `corvid serve`
+    /// publishes; `None` prices with the source's declared prices.
+    pub pricing: Option<&'a crate::contract_cost::ContractPricing>,
+    /// The program's imported modules, so a call into one is costed there;
+    /// without them such a call's cost is unknown, never free.
+    pub cost_imports: Option<&'a corvid_types::CostImports<'a>>,
 }
 
 /// Emit the application contract from the checked program.
@@ -739,7 +769,7 @@ pub fn emit_application_contract(
     // which composes downstream effects through the call graph.
     let _ = (resolved, compute_worst_case_cost);
 
-    let agents = file
+    let mut agents: Vec<ContractCallable> = file
         .decls
         .iter()
         .filter_map(|decl| match decl {
@@ -767,7 +797,7 @@ pub fn emit_application_contract(
 
     // An action is reachable from outside by declaration, whatever its
     // visibility, so every one is listed.
-    let actions = file
+    let mut actions: Vec<ContractAction> = file
         .decls
         .iter()
         .filter_map(|decl| match decl {
@@ -791,13 +821,14 @@ pub fn emit_application_contract(
                         description: line.description.clone(),
                     }),
                     progress: contract_policy(&spec.policy).is_some().then(ContractActionProgress::served),
+                    retired: a.retired.as_ref().map(|retired| retired.reason.clone()),
                 }
             }),
             _ => None,
         })
         .collect();
 
-    let prompts = file
+    let mut prompts: Vec<ContractCallable> = file
         .decls
         .iter()
         .filter_map(|decl| match decl {
@@ -835,6 +866,29 @@ pub fn emit_application_contract(
         })
         .collect();
 
+    // Each callable's model-cost bound and budget (model prices MP-4b),
+    // priced with the given prices, else the declared ones. The caller
+    // measures the reply schemas from the program's own IR (the driver
+    // does, lowering with its modules); unmeasured, a structured reply's
+    // bound is unknown.
+    let pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file));
+    let costs = CallableCosts { file, resolved, checked, registry, pricing: &pricing, imports: opts.cost_imports };
+    for agent in &mut agents {
+        costs.fill(agent);
+    }
+    for action in &mut actions {
+        // A durable action is marked even when it runs without a sign-in,
+        // which `corvid serve` then refuses to start with, by name: a
+        // durable run is bound to the person who starts it.
+        if costs.fill(&mut action.callable) {
+            action.progress.get_or_insert_with(ContractActionProgress::served).durable = true;
+        }
+    }
+    for prompt in &mut prompts {
+        costs.fill(prompt);
+    }
+    let models = pricing.models();
+
     ApplicationContract {
         contract_version: CONTRACT_VERSION,
         compiler_version: opts.compiler_version.to_string(),
@@ -848,7 +902,60 @@ pub fn emit_application_contract(
         prompts,
         identities,
         connectors,
+        models,
         connector_wire,
+    }
+}
+
+/// What fills a callable's cost bound and budget.
+struct CallableCosts<'a> {
+    file: &'a File,
+    resolved: &'a Resolved,
+    checked: &'a Checked,
+    registry: &'a EffectRegistry,
+    pricing: &'a crate::contract_cost::ContractPricing,
+    imports: Option<&'a corvid_types::CostImports<'a>>,
+}
+
+impl CallableCosts<'_> {
+    /// The callable's bound, from the cost analysis an agent's `@budget` is
+    /// checked with, and its `@budget`. Whether it can reach a `with batch`
+    /// prompt, read from the same analysis.
+    fn fill(&self, callable: &mut ContractCallable) -> bool {
+        let name = callable.name.as_str();
+        let decl = self.file.decls.iter().find_map(|decl| match decl {
+            Decl::Agent(agent) if agent.name.name == name => Some(Ok(agent)),
+            Decl::Prompt(prompt) if prompt.name.name == name => Some(Err(prompt)),
+            _ => None,
+        });
+        match decl {
+            Some(Ok(agent)) => {
+                let estimate = corvid_types::compute_worst_case_cost_with_types(
+                    self.file,
+                    self.resolved,
+                    self.registry,
+                    name,
+                    &self.checked.types,
+                    self.imports,
+                );
+                let reaches_batch = estimate.as_ref().is_some_and(|estimate| estimate.tree.reaches_batch());
+                callable.capabilities.cost = estimate.map(|estimate| self.pricing.bound(&estimate));
+                callable.capabilities.budget_usd = agent
+                    .constraints
+                    .iter()
+                    .filter(|constraint| corvid_types::effects::canonical_dimension_name(&constraint.dimension.name) == "cost")
+                    .filter_map(corvid_types::effects::numeric_constraint_value)
+                    .min()
+                    .map(|budget| budget.to_string());
+                reaches_batch
+            }
+            Some(Err(prompt)) => {
+                let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry);
+                callable.capabilities.cost = Some(self.pricing.bound(&estimate));
+                prompt.stream.batch.is_some()
+            }
+            None => false,
+        }
     }
 }
 
@@ -1399,6 +1506,8 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
             corvid_ast::RouteResponseKind::Html => Some("text/html".into()),
             corvid_ast::RouteResponseKind::Json if names.is_stream(&r.response.ty) => Some("text/event-stream".into()),
             corvid_ast::RouteResponseKind::Json | corvid_ast::RouteResponseKind::Live => None,
+            // The exact media type, as frontend asked (review item 21).
+            corvid_ast::RouteResponseKind::Media(media) => Some(media.format().media_type.into()),
         },
         // A route inherits the permission surface of its effect row;
         // 51h wires named permissions. For 51a we surface the effect
@@ -1498,11 +1607,8 @@ fn contract_callable(
         Some(DimensionValue::Number(v)) if *v < 1.0 => Some(*v),
         _ => None,
     };
-    let max_cost_usd = match composed.dimensions.get("cost") {
-        Some(DimensionValue::Cost(v)) if *v > 0.0 => Some(*v),
-        Some(DimensionValue::Number(v)) if *v > 0.0 => Some(*v),
-        _ => None,
-    };
+    // The cost bound and the budget are filled by `fill_costs`, from the
+    // cost analysis, not this callable's own effect row.
     let approvals_possible = corvid_types::effects::effect_row_trust_requires_approval(
         effect_row, registry,
     )
@@ -1518,7 +1624,8 @@ fn contract_callable(
             tainted_input,
             approvals_possible,
             confidence_min,
-            max_cost_usd,
+            cost: None,
+            budget_usd: None,
             latency_class,
             pagination: names.pagination(return_ty),
         },
@@ -1702,6 +1809,8 @@ mod tests {
                 source_path: "app.cor",
                 compiler_version: "test",
                 generated_at: "now",
+                pricing: None,
+                cost_imports: None,
             },
         )
     }
@@ -1849,7 +1958,10 @@ public type Answer:
     text: String
     score: Int where between(0, 100)
 
+tool look_up(question: String) -> String uses ask
+
 public agent support(question: String) -> Answer uses ask:
+    found = look_up(question)
     return Answer(\"hi\", 90)
 ",
         );
@@ -1862,7 +1974,8 @@ public agent support(question: String) -> Answer uses ask:
         let agent = contract.agents.iter().find(|a| a.name == "support").unwrap();
         assert!(!agent.capabilities.streaming);
         assert_eq!(agent.capabilities.latency_class.as_deref(), Some("fast"));
-        assert_eq!(agent.capabilities.max_cost_usd, Some(0.05));
+        let cost = agent.capabilities.cost.as_ref().expect("an agent has a cost bound");
+        assert_eq!(cost.bound_usd.as_deref(), Some("0.05"), "the $0.05 tool it calls, exactly: {cost:?}");
     }
 
     /// A parameter's refinement is published as a field's is (parameter

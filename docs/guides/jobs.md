@@ -109,7 +109,7 @@ Two runners share the same durable queue and executor:
 corvid schedule run --source app.cor --workers=4
 
 # Plain worker pool over already-enqueued jobs (no cron ticking).
-corvid jobs run --source app.cor --queue=default --workers=4
+corvid jobs run --source app.cor --workers=4
 ```
 
 `corvid schedule run` is how `schedule` declarations execute: each
@@ -140,7 +140,7 @@ jobs limit`).
 
 ```sh
 # Set queue-wide concurrency.
-corvid jobs limit set --queue=default --max-concurrent=4
+corvid jobs limit set --scope global --max-leased=4
 
 # Inspect current limits.
 corvid jobs limit list
@@ -161,16 +161,16 @@ escalates to the dead-letter queue when the budget is exhausted.
 
 ```sh
 corvid jobs schedule list             # list durable cron schedules + last fire
-corvid jobs inspect <id>              # one job + its operational metadata
-corvid jobs retry <id>                # requeue a terminal or delayed job
-corvid jobs cancel <id>               # cancel a job
-corvid jobs export-trace <id>         # redacted JSON trace for one job
-corvid jobs pause --queue=default     # pause leasing new work
-corvid jobs resume --queue=default    # resume leasing work
-corvid jobs drain --workers=all       # pause + release active leases
-corvid jobs dlq list                  # inspect terminally failed jobs
-corvid jobs checkpoint list <id>      # durable step checkpoints for a job
-corvid jobs loop status               # bounded agent-loop usage per job
+corvid jobs inspect --job <id>              # one job + its operational metadata
+corvid jobs retry --job <id>                # requeue a terminal or delayed job
+corvid jobs cancel --job <id>               # cancel a job
+corvid jobs export-trace --job <id>         # redacted JSON trace for one job
+corvid jobs pause                     # pause leasing new work
+corvid jobs resume                    # resume leasing work
+corvid jobs drain                     # pause + release active leases
+corvid jobs dlq                       # inspect terminally failed jobs
+corvid jobs checkpoint list --job <id>      # durable step checkpoints for a job
+corvid jobs loop usage --job <id>     # bounded agent-loop usage for one job
 ```
 
 `corvid jobs explain <id>` (AI-assisted root-cause from typed trace)
@@ -183,15 +183,14 @@ AI-helper layer is the deferred bit.
 
 For agents that include an `approve` step, the runner pauses the
 job at the approve boundary and routes it to the approval queue.
-Use `corvid jobs wait-approval` to inspect the pause, and `corvid
-jobs approval approve <id>` / `corvid jobs approval deny <id>` to
-resolve.
+`corvid jobs approvals` lists the jobs waiting, and `corvid jobs
+approval decide --decision approve|deny` resolves one.
 
 ```sh
 corvid jobs wait-approval                   # lease + pause next approval-bound job
 corvid jobs approvals                       # list jobs paused on approval
-corvid jobs approval approve <id>           # approve a paused job; runner resumes it
-corvid jobs approval deny <id>              # deny + transition to terminal state
+corvid jobs approval decide --job <id> --approval-id <approval> --decision approve --actor <you>   # the runner resumes it
+corvid jobs approval decide --job <id> --approval-id <approval> --decision deny --actor <you>      # terminal
 ```
 
 The approval lives in the same `approve` flow the language already
