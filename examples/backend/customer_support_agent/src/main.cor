@@ -245,11 +245,39 @@ public type ApplyAccountCreditReceipt:
     trace_id: String
     status: String
 
-tool send_support_reply(req: SupportReplySendRequest) -> SupportReplySendReceipt dangerous uses support_write
-tool issue_support_refund(req: SupportRefundRequest) -> SupportRefundReceipt dangerous uses refund_write
-tool escalate_ticket(req: EscalateTicketRequest) -> EscalateTicketReceipt dangerous uses escalate_write
-tool close_ticket(req: CloseTicketRequest) -> CloseTicketReceipt dangerous uses ticket_write
-tool apply_account_credit(req: ApplyAccountCreditRequest) -> ApplyAccountCreditReceipt dangerous uses credit_write
+# The five writes go to the help desk through one connector. Its mode is
+# the operator's stated choice: `corvid serve --mode mock` answers each
+# write with the receipt below, marked `mock`, so an approval runs end to
+# end; `--mode real` calls the help desk with HELPDESK_TOKEN. Serve refuses
+# to start until a mode is named, so a deployment never fakes a write by
+# default (docs/proposals/reference-app-writes-as-connectors.md).
+connector helpdesk:
+    timeout: 10s
+    redirects: never
+    published: no
+    base_url: "https://helpdesk.example.com/api"
+    auth: bearer(secret("HELPDESK_TOKEN"))
+    modes: [mock, real]
+
+    operation send_support_reply(req: SupportReplySendRequest) -> SupportReplySendReceipt dangerous uses support_write:
+        POST "/replies" body req
+        mock: SupportReplySendReceipt(req.ticket_id, req.approval_id, req.trace_id, "mock")
+
+    operation issue_support_refund(req: SupportRefundRequest) -> SupportRefundReceipt dangerous uses refund_write:
+        POST "/refunds" body req
+        mock: SupportRefundReceipt(req.ticket_id, req.approval_id, req.trace_id, "mock")
+
+    operation escalate_ticket(req: EscalateTicketRequest) -> EscalateTicketReceipt dangerous uses escalate_write:
+        POST "/escalations" body req
+        mock: EscalateTicketReceipt("mock-escalation", req.tenant_id, req.ticket_id, req.escalation_tier, req.approval_id, req.trace_id, "mock")
+
+    operation close_ticket(req: CloseTicketRequest) -> CloseTicketReceipt dangerous uses ticket_write:
+        POST "/closures" body req
+        mock: CloseTicketReceipt("mock-closure", req.tenant_id, req.ticket_id, req.approval_id, req.trace_id, "mock")
+
+    operation apply_account_credit(req: ApplyAccountCreditRequest) -> ApplyAccountCreditReceipt dangerous uses credit_write:
+        POST "/credits" body req
+        mock: ApplyAccountCreditReceipt("mock-credit", req.tenant_id, req.customer_fingerprint, req.amount_cents, req.currency, req.approval_id, req.trace_id, "mock")
 
 public @replayable
 agent support_config() -> SupportConfig:

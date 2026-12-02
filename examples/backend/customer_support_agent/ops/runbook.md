@@ -15,20 +15,24 @@ in [`src/main.cor`](../src/main.cor)) fails if the citation is missing.
 The agent answers from policy, and a human approves the send.
 
 **Read this first: what the reference app is, and what it is not.** The
-app's routes return fixed demo values (one ticket, one citation, one SLA
-job); it reads no database, calls no connector and no model, and its five
-dangerous tools have no implementation in the repository. The
-migrations, seeds and mocks describe the schema the app is designed
-against, and the evals and adversarial fixtures prove its compile-time
-guarantees. Every procedure below says which part is the Corvid runtime
+app's read routes return fixed demo values (one ticket, one citation,
+one SLA job); it reads no database and calls no model. Its five writes
+are `dangerous` operations of one connector declared in source,
+`helpdesk` (§2, §12): in `--mode mock` an approved write answers a mock
+receipt, and in `--mode real` it is a real HTTPS call to a placeholder
+helpdesk URL the integrator replaces. The migrations, seeds and mocks
+describe the schema the app is designed against, and the evals and
+adversarial fixtures prove its compile-time guarantees. Every procedure below says which part is the Corvid runtime
 (and cites the code that does it) and which part an operator supplies.
 
 The schema manifest at [`src/main.cor`](../src/main.cor)
 (`support_schema_manifest`) declares the counts the app is designed for
 (5 migrations / 20 tables / 3 connectors / 3 durable jobs / 5 approval
 contracts / policy-grounded). The migrations, tables, jobs and approval
-contracts exist in the app folder; the three connectors are named in the
-design but not declared in source (§2).
+contracts exist in the app folder; the three connectors counted there
+are the designed read connectors, named in the design but not declared
+in source (§2). The one connector the source does declare, `helpdesk`
+for the writes, is not part of that count.
 
 ## Table of contents
 
@@ -102,21 +106,23 @@ aligned with the contracts.
 - **It does not reply without policy grounding.** Every `SupportDraftReply`
   carries a `PolicyCitation`; the draft contract fails without it.
 - **It does not send a reply, issue a refund, escalate, close, or credit
-  without human approval.** Every one of those tools is `dangerous` and
+  without human approval.** Every one of those operations is `dangerous` and
   the compiler rejects a call without a prior `approve <Label>(...)`
   (`E0101`, see [docs/reference/errors.md](../../../../docs/reference/errors.md);
   proved by the five fixtures in [`adversarial/`](../adversarial/)).
   Drafting a reply is allowed; *sending* it without approval does not
   compile.
-- **It does not talk to real provider APIs.** The app declares no
-  `connector`, and its routes return fixed demo values, so `corvid eval`
-  and `corvid replay` stay reproducible.
+- **It does not talk to a real provider unless you say so.** The read
+  routes return fixed demo values, so `corvid eval` and `corvid replay`
+  stay reproducible. The writes go through the `helpdesk` connector, and
+  `corvid serve` refuses to start until the operator names its mode:
+  `mock` answers a mock receipt, `real` calls the helpdesk (§12).
 - **It does not store raw customer PII in its schema.** The migrations
   hold fingerprints (`customer_fingerprint`, `subject_fingerprint`,
   `body_fingerprint`) and provenance ids, not raw ticket bodies.
 - **It does not auto-resolve or auto-refund.** The three scheduled agents
   use only `ticket_read` or `policy_search`; none of them can call a
-  write tool.
+  write operation.
 
 ### Service-level objectives
 
@@ -149,8 +155,9 @@ is a separately built server binary.
 +-----------------------------------+
 +-----------------------------------+
 | corvid serve src/main.cor         |  <-- HTTP routes, Google sign-in,
-|   (state: $CORVID_SERVE_DATA_DIR) |      approval queue, /healthz,
-|                                   |      /readyz, /openapi.json
+|   --mode mock|real                |      approval queue, /healthz,
+|   (state: $CORVID_SERVE_DATA_DIR) |      /readyz, /openapi.json,
+|                                   |      helpdesk writes
 +-----------------------------------+
 ```
 
@@ -212,9 +219,24 @@ The design names three connectors — `tickets_connector` (`ticket_read`),
 `policy_connector` (`policy_search`) and `support_ai_connector`
 (`support_ai`) — and the schema manifest counts them. None is declared
 in `src/main.cor` yet: the effects exist, and the agents that use them
-return fixed values. The write effects have no provider behind them;
-an approved write runs the tool, which has no handler until the
-integrator supplies one (§13).
+return fixed values.
+
+One connector is declared: `helpdesk`, which carries the five writes
+(see the `connector helpdesk` block in [`src/main.cor`](../src/main.cor)):
+
+| Operation | Effect | Real call | Mock receipt |
+|---|---|---|---|
+| `send_support_reply` | `support_write` | `POST /replies` | `status` `"mock"` |
+| `issue_support_refund` | `refund_write` | `POST /refunds` | `status` `"mock"` |
+| `escalate_ticket` | `escalate_write` | `POST /escalations` | id `"mock-escalation"`, `status` `"mock"` |
+| `close_ticket` | `ticket_write` | `POST /closures` | id `"mock-closure"`, `status` `"mock"` |
+| `apply_account_credit` | `credit_write` | `POST /credits` | id `"mock-credit"`, `status` `"mock"` |
+
+The block declares `base_url: "https://helpdesk.example.com/api"` (a
+placeholder the integrator replaces), `auth:
+bearer(secret("HELPDESK_TOKEN"))`, `timeout: 10s`, `redirects: never`,
+`published: no` and `modes: [mock, real]`. Each operation is `dangerous`,
+so it runs only after its `approve` boundary (§13).
 
 ### The triage → draft → approve → send pipeline
 
@@ -264,9 +286,14 @@ cd examples/backend/customer_support_agent
 corvid check src/main.cor
 export CORVID_OAUTH_GOOGLE_CLIENT_ID=local-placeholder
 export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=local-placeholder
-corvid serve src/main.cor --listen 127.0.0.1:8088
+corvid serve src/main.cor --mode mock --listen 127.0.0.1:8088
 ```
 
+- The app declares the `helpdesk` connector, so `corvid serve` refuses
+  to start without `--mode mock` or `--mode real` (`E5205 Connector mode
+  not selected`); there is no default. Use `mock` locally: an approved
+  write answers a mock receipt and calls nothing (tested in
+  crates/corvid-cli/tests/reference_app_writes.rs).
 - The `identity support_users` block declares Google sign-in, so
   `corvid serve` refuses to start until both
   `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`
@@ -284,7 +311,7 @@ The startup banner lists every route, marks the five write routes
 `/auth/...` endpoints (see crates/corvid-cli/src/serve_cmd.rs).
 `GET /config` returns `SupportConfig("customer_support_agent", "mock",
 true)` — `connector_mode` there is a literal in the source, not the
-runtime's mode.
+mode `corvid serve` was started with.
 
 The designed schema and demo rows are separate from `corvid serve`. To
 inspect them, apply them to a scratch database (§6):
@@ -381,20 +408,27 @@ The deployment files come from the program, so they always match what it
 reads. Generate them where you deploy from:
 
 ```
-corvid deploy compose examples/backend/customer_support_agent --out deploy/compose   # Dockerfile, docker-compose.yml, .env.example
-corvid deploy paas examples/backend/customer_support_agent --out deploy/paas         # Dockerfile, fly.toml, render.yaml, secrets.example
-corvid deploy k8s examples/backend/customer_support_agent --out deploy/k8s           # deployment.yaml
+corvid deploy compose examples/backend/customer_support_agent --connector-mode real --out deploy/compose   # Dockerfile, docker-compose.yml, .env.example
+corvid deploy paas examples/backend/customer_support_agent --connector-mode real --out deploy/paas         # Dockerfile, fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/customer_support_agent --connector-mode real --out deploy/k8s           # deployment.yaml
 ```
 
-Each names every variable the program reads at start — for this app
-`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`
-— and nothing else (see crates/corvid-cli/src/deploy_cmd/needs.rs and
-crates/corvid-driver/src/program_requirements.rs; tested in
-crates/corvid-cli/tests/deploy_manifests.rs). The image runs
-`corvid serve /app/src/main.cor` and health-checks `/healthz` and
-`/readyz` (see crates/corvid-cli/src/deploy_cmd/mod.rs). The app declares
-no connectors, so do not pass `--connector-mode`; the generator refuses
-it for a program without connectors.
+The app declares the `helpdesk` connector, so `--connector-mode mock` or
+`--connector-mode real` is required: the generator refuses to write
+files without it and never picks one (see
+crates/corvid-cli/src/deploy_cmd/needs.rs; tested in
+crates/corvid-cli/tests/deploy_manifests.rs). The same holds for
+`corvid deploy package`. Choose `mock` for a staging deploy that must not
+reach the helpdesk, and `real` only when the agent may send replies and
+move money (§12).
+
+Each file names every variable the program reads at start — for this app
+`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`,
+plus `HELPDESK_TOKEN` when the mode is `real` (see
+crates/corvid-cli/src/deploy_cmd/needs.rs and
+crates/corvid-driver/src/program_requirements.rs). The image runs
+`corvid serve /app/src/main.cor` with the chosen mode and health-checks
+`/healthz` and `/readyz` (see crates/corvid-cli/src/deploy_cmd/mod.rs).
 
 Add yourself what the generator does not set:
 
@@ -433,13 +467,16 @@ crates/corvid-cli/src/serve_cmd.rs, `cmd_serve`):
    exit `1` naming them.
 5. Open the approval queue and activity store (on disk under the data
    directory, otherwise in memory).
-6. Build the Application Contract and OpenAPI document served at
+6. Check the connector mode: without `--mode mock` or `--mode real` it
+   refuses to start with `E5205 Connector mode not selected` (tested in
+   crates/corvid-cli/tests/reference_app_writes.rs).
+7. Build the Application Contract and OpenAPI document served at
    `/.well-known/corvid` and `/openapi.json`.
-7. Bind the listener. A bind failure exits non-zero.
+8. Bind the listener. A bind failure exits non-zero.
 
 `corvid serve` does not connect to a database, run migrations, retry a
-connection, start the scheduler, or check a policy index at start; it
-reads no other `CORVID_*` variable for this app. Run migrations as a
+connection, start the scheduler, call the helpdesk, or check a policy
+index at start; it reads no other `CORVID_*` variable for this app. Run migrations as a
 separate step (§6) and the scheduler as a separate process (§15).
 `/healthz` and `/readyz` answer `200` as soon as the listener is up; they
 check nothing deeper.
@@ -463,15 +500,19 @@ What the running app reads:
   tokens. Optional: without it each process generates a random 32-byte
   secret, so tokens stop working after a restart (see
   crates/corvid-cli/src/serve_auth/context.rs).
+- **`HELPDESK_TOKEN`** — the bearer token the `helpdesk` connector sends
+  as `Authorization: Bearer $HELPDESK_TOKEN` on every real write. It is a
+  declared secret (`secret("HELPDESK_TOKEN")` in the `connector helpdesk`
+  block), and must be set when the app runs with `--mode real`. In
+  `--mode mock` nothing is sent.
 - **The data directory** (`CORVID_SERVE_DATA_DIR`) — not a secret, but it
   holds sessions and the approval trail; restrict it to the server's
   user.
 
-What the integrator adds when the design's providers are wired in: the
-ticketing-provider and billing-provider credentials. Corvid reads a
-program's secrets by the literal names its source passes to
-`secret("...")`, and `corvid deploy` then lists them; today the source
-reads none.
+What the integrator adds when the design's read connectors are wired in:
+the ticketing-provider credentials. Corvid reads a program's secrets by
+the literal names its source passes to `secret("...")`, and `corvid
+deploy` then lists them; today the source reads one, `HELPDESK_TOKEN`.
 
 ### Where to store them
 
@@ -487,8 +528,9 @@ reads none.
   the secret, restart `corvid serve`. Existing sessions stay valid.
 - **`CORVID_CSRF_SECRET`** — changing it invalidates outstanding CSRF
   tokens; signed-in pages fetch a fresh one.
-- **Billing-provider credentials** (once wired) — treat a suspected leak
-  as a Sev-1 (it can move money) and rotate immediately.
+- **`HELPDESK_TOKEN`** — in `real` mode it is sent with every write,
+  refunds and credits included, so treat a suspected leak as a Sev-1 (it can move money): rotate
+  it at the helpdesk, update the secret, restart `corvid serve`.
 
 Corvid has no command that rotates these for you.
 
@@ -760,7 +802,7 @@ means a defect or a bypassed binary.
 
 1. In `approvals.sqlite`, every executed write has an `approved` row in
    `approval_queue_audit`. Compare the provider's record of sent replies,
-   refunds and credits (once wired) with those rows; a provider action
+   refunds and credits (the helpdesk, in `real` mode) with those rows; a provider action
    with no matching approval is a confirmed bypass.
 2. Confirm the deployed source matches a `corvid check`-clean commit and
    that `corvid check` still refuses the five `adversarial/` fixtures.
@@ -868,8 +910,8 @@ is below your floor (the demo triage returns `0.9`).
 
 - An approval runs its held request once: a second approve answers `409
   approval_already_decided`. If the approved execution failed, the
-  approval stays `pending` and a retry runs it again, so the tool must be
-  idempotent on the request's `approval_id`.
+  approval stays `pending` and a retry runs it again, so the helpdesk must
+  be idempotent on the request's `approval_id`.
 - Two approvals: the second `POST /replies/send` queued a new approval.
   Deny duplicates at review, and apologize to the customer.
 
@@ -909,23 +951,49 @@ under the old release keeps the role and expiry it was queued with.
 
 ## 12. Connector mode operations
 
-The app declares no `connector`, so connector modes do not apply to it
-today. `corvid serve --mode mock|replay|real` is required only for a
-program that declares connectors, and a program without connectors
-ignores it (see crates/corvid-cli/src/cli/root.rs); `corvid deploy`
-refuses `--connector-mode` for it. There is no `record` mode, and
-`corvid serve` does not read `CORVID_CONNECTOR_MODE` (only a natively
-built program that calls connectors does).
+The app declares one connector, `helpdesk`, which carries the five
+writes (§2), with `modes: [mock, real]`. Connector modes therefore apply
+to it, and there is no default:
 
-When the integrator declares the three designed connectors:
-
-- Every connector program must be started with an explicit mode; there
-  is no default, and an omitted or disallowed mode refuses to start (see
-  crates/corvid-cli/src/serve_cmd.rs, connector startup closure).
-- `corvid deploy ... --connector-mode <mode>` writes the chosen mode into
-  the generated files; the deploy never picks one.
+- `corvid serve src/main.cor --mode mock` or `--mode real` is required.
+  Without it, `corvid serve` refuses to start with `E5205 Connector mode
+  not selected` (see crates/corvid-cli/src/serve_cmd.rs, connector
+  startup closure; tested in
+  crates/corvid-cli/tests/reference_app_writes.rs). A mode the block does
+  not list also refuses to start.
+- **`mock`** — an approved write runs end to end and answers the mock
+  receipt the operation declares, with `status` `"mock"` (escalation,
+  closure and credit receipts also carry the ids `"mock-escalation"`,
+  `"mock-closure"` and `"mock-credit"`). Nothing leaves the process.
+  Tested in crates/corvid-cli/tests/reference_app_writes.rs: `POST
+  /refunds/issue` answers `202` with an approval id, a person granted
+  `reviewer` approves it, and the approve answers `200` with the mock
+  refund receipt.
+- **`real`** — each approved write is an HTTPS `POST` to the block's
+  `base_url` plus the operation's path (`/replies`, `/refunds`,
+  `/escalations`, `/closures`, `/credits`), with `Authorization: Bearer
+  $HELPDESK_TOKEN`. `HELPDESK_TOKEN` must be set (§5). The base URL,
+  `https://helpdesk.example.com/api`, is a placeholder: replace it in the
+  `connector helpdesk` block with your helpdesk's address before using
+  `real`.
+- `corvid deploy compose|paas|k8s|package` requires `--connector-mode
+  mock|real` for this app and writes the chosen mode into the generated
+  files; the deploy never picks one (§4).
 - Switching to `real` is a release-checklist event: it means the agent
   can send customer-facing replies and move money.
+
+Mock is an explicit mode the operator names, never a hidden fake behind
+a real-looking deploy; the decision record is
+[docs/proposals/reference-app-writes-as-connectors.md](../../../../docs/proposals/reference-app-writes-as-connectors.md).
+
+There is no `record` mode, and `corvid serve` does not read
+`CORVID_CONNECTOR_MODE` (only a natively built program that calls
+connectors does).
+
+The three designed read connectors (`tickets_connector`,
+`policy_connector`, `support_ai_connector`) are still not declared in
+source; when the integrator declares them, the same mode applies to
+them.
 
 ### Keeping the policy corpus fresh
 
@@ -998,10 +1066,13 @@ serve process's memory. After a restart, approving an old approval
 answers `409 no_pending_invocation`; deny it and have the requester
 resubmit.
 
-**Tools need handlers.** The five dangerous tools have no implementation
-in this repository. Start `corvid serve` with `--with-tools-cdylib
-<path>` or a `tools.py` beside the source; otherwise an approved request
-fails with "no handler registered for tool" and stays pending.
+**What an approved write does depends on the mode.** The five writes are
+`dangerous` operations of the `helpdesk` connector, so no tool handler is
+needed. With `--mode mock` an approved request answers `200` with the
+mock receipt (tested in
+crates/corvid-cli/tests/reference_app_writes.rs); with `--mode real` it
+calls the helpdesk, and, as above, a failed call leaves the approval
+pending with `last_handler_error` (§12).
 
 ### The approvals CLI
 
@@ -1271,7 +1342,9 @@ true)`:
   `0005_support_operations`.
 - 20 tables: see §2.
 - 3 connectors: `tickets_connector`, `policy_connector`,
-  `support_ai_connector` — designed, not yet declared in source.
+  `support_ai_connector` — designed, not yet declared in source. The
+  one connector declared in source, `helpdesk` (the five writes, §2), is
+  not counted here.
 - 3 scheduled jobs: `sla_breach_scan_job`, `nightly_csat_rollup_job`,
   `policy_reindex_job`.
 - 5 approval contracts: `SendSupportReply`, `IssueSupportRefund`,
@@ -1296,8 +1369,8 @@ the queue, is the approval bottleneck.
 - **Segregation of duties.** The server refuses a requester deciding
   their own approval, for every route (§13).
 - **No autonomous customer contact or money movement.** The three
-  scheduled agents cannot call a write tool, and a write tool cannot be
-  called outside an `approve` boundary (§15).
+  scheduled agents cannot call a write operation, and a write operation
+  cannot be called outside an `approve` boundary (§15).
 - **PII minimization.** Customer identifiers are fingerprints in the
   schema and fixtures.
 
@@ -1430,7 +1503,7 @@ Three promoted fixtures under [`evals/promoted/`](../evals/promoted/):
 
 ### Environment variable reference
 
-Every `CORVID_*` variable that matters for this app, and what reads it:
+Every variable that matters for this app, and what reads it:
 
 | Variable | Default | Read by | Purpose |
 |---|---|---|---|
@@ -1441,6 +1514,7 @@ Every `CORVID_*` variable that matters for this app, and what reads it:
 | `CORVID_PUBLIC_URL` | from the `Host` header | `corvid serve` (serve_auth/context.rs) | External origin for the OAuth callback |
 | `CORVID_POST_LOGIN_REDIRECT` | `/` | `corvid serve` (serve_auth/context.rs) | Where sign-in lands |
 | `CORVID_BUILD_DATE` | `unknown` | `corvid serve` (serve_cmd.rs) | `generated_at` in the served contract |
+| `HELPDESK_TOKEN` | — (required with `--mode real`) | the `helpdesk` connector (`secret("HELPDESK_TOKEN")` in src/main.cor) | Bearer token for the helpdesk writes |
 
 ### Source map
 
@@ -1452,5 +1526,6 @@ Every `CORVID_*` variable that matters for this app, and what reads it:
 - Promoted fixtures: [`evals/promoted/`](../evals/promoted/)
 - Traces: [`traces/`](../traces/)
 - Adversarial: [`adversarial/`](../adversarial/)
-- Deploy files: generated with `corvid deploy compose|paas|k8s` (§4)
+- Deploy files: generated with `corvid deploy compose|paas|k8s
+  --connector-mode mock|real` (§4)
 - Security model: [`../security-model.md`](../security-model.md)

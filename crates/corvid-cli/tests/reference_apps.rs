@@ -590,8 +590,8 @@ fn customer_support_agent_approvals_sla_and_eval_dashboard_work() {
     let source = fs::read_to_string(app.join("src").join("main.cor")).expect("read support source");
     assert!(source.contains("approve SendSupportReply("));
     assert!(source.contains("approve IssueSupportRefund("));
-    assert!(source.contains("tool send_support_reply("));
-    assert!(source.contains("tool issue_support_refund("));
+    assert!(source.contains("operation send_support_reply("));
+    assert!(source.contains("operation issue_support_refund("));
 
     let check = Command::new(corvid_bin())
         .arg("check")
