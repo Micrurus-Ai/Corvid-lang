@@ -101,7 +101,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // interpreter.
                     if let Err(e) = charge_declared_when_unpriced(state, &model, response.usage, declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                        return fail(format!("corvid: prompt `{prompt_name}`: {e}"), false, payload);
+                        return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
                     }
                 }
                 response.value

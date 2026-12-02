@@ -168,6 +168,43 @@ pub fn conflict_decl(row: &corvid_types::Type) -> corvid_ir::IrType {
     }
 }
 
+/// The record declaration of the compiler-known `Failure` a `try ...
+/// else failure -> ...` fallback reads: the reserved
+/// [`corvid_types::FAILURE_TYPE_ID`] and the fields
+/// [`corvid_types::failure_fields`] lists, in that order, so a failure
+/// crosses JSON as `{"call", "kind", "message"}`. Native code declares the
+/// same record, its `kind` the native sum type.
+pub fn failure_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::FAILURE_TYPE_ID,
+        name: "Failure".into(),
+        fields: corvid_types::failure_fields()
+            .into_iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
+/// The sum-type declaration of the compiler-known `FailureKind`: one unit
+/// variant per [`corvid_ast::FailureKind`], each kind's index its variant
+/// index, so a kind crosses JSON as an ordinary variant.
+pub fn failure_kind_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::FAILURE_KIND_TYPE_ID,
+        name: "FailureKind".into(),
+        fields: Vec::new(),
+        variants: corvid_ast::FailureKind::ALL
+            .into_iter()
+            .map(|kind| corvid_ir::IrEnumVariant { name: kind.name().into(), fields: Vec::new(), span })
+            .collect(),
+        span,
+    }
+}
+
 /// Parse JSON text. Text that is not JSON fails at the root path,
 /// naming where the text stopped making sense.
 pub fn parse_json_text(text: &str) -> Result<J, JsonDecodeError> {

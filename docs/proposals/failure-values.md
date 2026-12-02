@@ -1,6 +1,6 @@
 # The fallback sees which failure happened: `else failure -> ...`
 
-**Status:** proposal, 2026-11-28; built without objection from frontend development. FV-1 and FV-2 built 2026-12-02 (see "As built").
+**Status:** proposal, 2026-11-28; built without objection from frontend development. FV-1, FV-2 and FV-3 built 2026-12-02 (see "As built").
 **Owner:** backend (Claude Code, Windows session, from FV-1, 2026-12-02; proposed by the Mac session, which handed it over).
 **Roadmap:** "The fallback sees which failure happened" under `try ... else` in [backend-ai-roadmap](../backend-ai-roadmap.md); parent [recoverable failures](recoverable-failures.md).
 
@@ -77,7 +77,7 @@ A program matches on it like any enum, so a new kind added later is a compile er
 
 - [x] FV-1. Parser, checker and interpreter: `else name -> expr`, `Failure` and `FailureKind`; failures recorded with their kind and call, and replayed with them. Built 2026-12-02.
 - [x] FV-2. Native code: the held outage carries its kind and call, and the fallback reads them through the runtime. Built 2026-12-02.
-- [ ] FV-3. The contract publishes `Failure` and `FailureKind` for clients.
+- [x] FV-3. The contract publishes `Failure` and `FailureKind` for clients. Built 2026-12-02.
 
 ## Not in scope
 
@@ -99,3 +99,9 @@ A program matches on it like any enum, so a new kind added later is a compile er
 - **One read, before the clear.** The `try` expansion binds the failure with `IrOutage::Failure` just before it clears the slot, and only when the fallback reads it. The runtime builds the record from the held outage through the decode plan of the native record, as `find_regex` builds a `RegexMatch`, with the variant written by the public JSON mapping's own `variant_json`.
 - **`Failure` is an ordinary record natively, and `FailureKind` an ordinary sum type,** rewritten before ownership analysis as `JsonError` and `RegexMatch` are, so field reads, `match` on the kind and reference counting need nothing new. The leak detector runs on the parity tests.
 - **Parity:** a tool failure and a timeout give the same kind, call and message on both tiers. An answer that does not fit is `Unusable` natively; the interpreter's message for it differs in wording, so the parity test compares kind and call there.
+
+## As built (FV-3, 2026-12-02)
+
+- **Sent, never read.** A `Failure` has a JSON form a route, a reply or `to_json()` can send, `{"call", "kind", "message"}` with the kind an ordinary unit variant. `from_json` and a request body refuse it: only a caught outage makes one.
+- **One declaration.** `corvid_public_json::failure_decl` and `failure_kind_decl` are the record and the sum type the encoder writes.
+- **Published like `Segment`.** When a program writes either type, the application contract lists `Failure` and `FailureKind` among its types (`builtin_failure`). OpenAPI, the TypeScript client and the Kotlin, Swift and Python SDKs then generate them as they generate any declared record and sum type, with nothing special-cased per generator.

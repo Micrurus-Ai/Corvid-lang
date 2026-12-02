@@ -204,13 +204,16 @@ impl<'a> Checker<'a> {
                     "decode the plain value, then ground it through a retrieval tool",
                 )),
             },
-            // The application contract publishes `Failure` for clients
-            // in failure values FV-3; until then it has no JSON form, so
-            // a client never reads a shape the contract does not state.
-            Type::Failure | Type::FailureKind => Err(NoForm::new(
-                "a `Failure` has no JSON form yet: the application contract publishes it in a later slice (failure values FV-3)",
-                "send the fields you need, such as `failure.message`, or a value you build from `failure.kind`",
-            )),
+            // A route or a reply may send a caught failure, as the
+            // application contract publishes it (failure values FV-3);
+            // only a caught outage makes one, so none is read from JSON.
+            Type::Failure | Type::FailureKind => match direction {
+                Direction::Encode => Ok(false),
+                Direction::Decode => Err(NoForm::new(
+                    "a `Failure` is made by a caught outage, not read from JSON",
+                    "decode the fields you need into a record you declare",
+                )),
+            },
             Type::JsonError => match direction {
                 Direction::Encode => Ok(false),
                 Direction::Decode => Err(NoForm::new(
