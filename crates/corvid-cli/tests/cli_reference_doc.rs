@@ -105,6 +105,13 @@ fn the_cli_docs_name_only_commands_and_flags_that_exist() {
                 wrong.push(format!("`{line}`: `corvid {}` is not a command (only `corvid {}` is)", path.join(" "), known.join(" ")));
                 continue;
             }
+            // A value the line passes by position (`inspect <id>`, or a
+            // trailing word such as `grant reviewer`) needs a command that
+            // takes one; `jobs inspect` takes `--job <id>`, not `<id>`.
+            let line_text = line.split_once(": ").unwrap().1;
+            if (known.len() < path.len() || positional_values(line_text) > 0) && usage_positionals(&text) == 0 {
+                wrong.push(format!("`{line}`: `corvid {}` takes no value by position; name it with its flag", known.join(" ")));
+            }
             for flag in &flags {
                 if flag != "--help" && flag != "--version" && !text.contains(flag.as_str()) {
                     wrong.push(format!("`{line}`: `corvid {}` has no `{flag}`", known.join(" ")));
@@ -113,4 +120,50 @@ fn the_cli_docs_name_only_commands_and_flags_that_exist() {
         }
     }
     assert!(wrong.is_empty(), "the docs name what does not exist:\n{}", wrong.join("\n"));
+}
+
+/// How many `<value>` placeholders a documented line passes by position:
+/// those not right after a `--flag` that takes them.
+fn positional_values(line: &str) -> usize {
+    let tokens: Vec<&str> = line.split_whitespace().skip(1).collect();
+    tokens
+        .iter()
+        .enumerate()
+        .filter(|(at, token)| {
+            let token = token.trim_start_matches('[').trim_end_matches(']');
+            let after_flag = *at > 0 && tokens[at - 1].starts_with("--") && !tokens[at - 1].contains('=');
+            token.starts_with('<') && !after_flag
+        })
+        .count()
+}
+
+/// How many positional arguments a command's `Usage:` line declares.
+fn usage_positionals(help: &str) -> usize {
+    let Some(usage) = help.lines().find_map(|line| line.trim().strip_prefix("Usage:")) else { return 0 };
+    let tokens: Vec<&str> = usage.split_whitespace().collect();
+    tokens
+        .iter()
+        .enumerate()
+        .filter(|(at, token)| {
+            // `<FILE>` or `[FILE]`: an uppercase name that is not a flag's
+            // value and not `[OPTIONS]`.
+            let bare = token.trim_start_matches('[').trim_end_matches(']').trim_end_matches("...").trim_end_matches(']');
+            let name = bare.trim_start_matches('<').trim_end_matches('>');
+            let after_flag = *at > 0 && tokens[at - 1].trim_start_matches('[').starts_with("--");
+            !name.is_empty()
+                && name != "OPTIONS"
+                && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                && !after_flag
+        })
+        .count()
+}
+
+#[test]
+fn the_positional_check_reads_usage_lines() {
+    assert_eq!(positional_values("corvid jobs inspect <id>"), 1);
+    assert_eq!(positional_values("corvid jobs run --source <file> --workers=4"), 0);
+    assert_eq!(usage_positionals("Usage: corvid jobs inspect [OPTIONS] --job <JOB>"), 0);
+    assert_eq!(usage_positionals("Usage: corvid jobs [OPTIONS] <COMMAND>"), 1);
+    assert_eq!(usage_positionals("Usage: corvid check [OPTIONS] [FILE]"), 1);
+    assert_eq!(usage_positionals("Usage: corvid trace dag [OPTIONS] <TRACE_ID>"), 1);
 }

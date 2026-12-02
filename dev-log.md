@@ -6,6 +6,7 @@ The served and exported console now embed the graph used by `corvid graph --form
 
 On the flagship project board, both the exported and served documents matched the compiler JSON. Edge verified all 15 visible nodes and their connections through the served console. [Hosted browser check](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46515641059). Integrating main brings in the trace-diff fix for the seven stacked_driver failures on PR 61 (16a0e7bf).
 
+The [Edge check on PR revision 2a21cb96](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46821920421) ran `python -B scripts/verify_agent_graph_console.py --cli target/debug/corvid.exe --channel msedge` and verified all 15 visible board nodes and their connections. After integrating main at `0e6df3e2`, `cargo +1.98.0 build --locked -p corvid-cli --bin corvid` succeeded and the same verifier confirmed that both exported and served board graphs matched the compiler JSON. Windows denied local Playwright startup. The hosted check covers the same board, compiler graph, console renderer and verifier.
 
 ### Exact money, EM-3: `@budget` adds worst cases exactly at compile time
 
