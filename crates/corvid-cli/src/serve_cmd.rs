@@ -130,9 +130,6 @@ struct ServeState {
     live_queries: Arc<live::SharedQueries>,
     live_shutdown: tokio::sync::watch::Sender<bool>,
     page_scripts: browser_asset::PageScripts,
-    io_policy: corvid_runtime::io::IoToolPolicy,
-    rag_embedder: Option<Arc<dyn corvid_runtime::rag::RagEmbedder>>,
-    http_policy: corvid_runtime::http::HttpEgressPolicy,
     ir: Arc<IrFile>,
     /// The program's declarations, shared with streamed replies, which
     /// encode chunks after the request handler returns.
@@ -155,16 +152,6 @@ struct ServeState {
     /// approval and execution kept apart (agent activity AA-1). Durable in
     /// the data directory.
     activity: Arc<corvid_runtime::activity::ActivityStore>,
-    /// Assistant calls waiting for their person's confirmation (B10-3b).
-    /// Tool handlers registered at startup — typically populated by
-    /// the `--with-tools-cdylib <path>` loader, but could also carry
-    /// handlers from future loader paths (e.g. 33Q1b's tools.py
-    /// autoloader). Cloned into the `/approve` handler's
-    /// `bypass_runtime` builder so the re-executed agent sees the
-    /// same tool registry as the original request, instead of
-    /// failing with "no handler registered for tool `<name>`" — the
-    /// regression anonymous-2026-06-04 round-2 P1.1 documented.
-    host_tools: ToolRegistry,
     /// The Application Contract JSON, served at `/.well-known/corvid`
     /// so clients + tooling discover the surface from the live backend
     /// (slice 51r). `{}` when the contract could not be built.
@@ -590,9 +577,6 @@ pub(crate) fn cmd_serve(
         live_queries: Arc::default(),
         live_shutdown: tokio::sync::watch::channel(false).0,
         page_scripts,
-        io_policy,
-        rag_embedder,
-        http_policy,
         declared_types: Arc::new(ir.types.clone()),
         ir: Arc::new(ir),
         runtime,
@@ -601,7 +585,6 @@ pub(crate) fn cmd_serve(
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
-        host_tools,
         contract_json,
         openapi_json,
         // Share the ONE AuthContext with the app-route enforcement path
@@ -2273,22 +2256,13 @@ async fn approve_approval(
     // boundaries — those would re-queue normally. (Slice MVP
     // assumes a single approve boundary per route — multi-step
     // approval chains are a follow-up.)
-    //
-    // Tool registry is cloned from the host's startup config
-    // (`ServeState::host_tools`) so the re-executed agent sees the
-    // same `--with-tools-cdylib` / `tools.py` handlers as the
-    // original request. Pre-33Q1a this was an empty default
-    // registry, which is the bug anonymous-2026-06-04 P1.1 hit.
-    let mut builder = Runtime::builder();
-    if let Some(embedder) = state.rag_embedder.clone() {
-        builder = builder.rag_embedder(embedder);
-    }
-    let bypass_runtime = builder
-        .io_policy(state.io_policy.clone())
-        .http_policy(state.http_policy.clone())
-        .approver(Arc::new(ProgrammaticApprover::always_yes()))
-        .tool_registry(state.host_tools.clone())
-        .build();
+
+    // The served runtime with only its approver swapped, as each request
+    // gets one: the connector mode, connector calls, model wiring, caller
+    // tokens, tools and policies are all the ones serve started with. A
+    // fresh runtime here dropped the connector mode and the model wiring,
+    // so an approved request that reached a connector or a model failed.
+    let bypass_runtime = state.runtime.with_approver(Arc::new(ProgrammaticApprover::always_yes()));
     let reply = reply_encoding(&state, &invocation.agent);
     let outcome = run_ir_with_runtime(
         &state.ir,
