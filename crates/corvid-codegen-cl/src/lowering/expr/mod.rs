@@ -948,7 +948,7 @@ pub(super) fn lower_expr(
                 }
                 let budget = runtime.agent_budgets.get(def_id).copied();
                 if let Some(bound) = budget {
-                    emit_budget_scope_begin(builder, module, runtime, bound);
+                    emit_budget_scope_begin(builder, module, runtime, bound, expr.span)?;
                 }
                 let call = builder.ins().call(callee_ref, &arg_vals);
                 if budget.is_some() {

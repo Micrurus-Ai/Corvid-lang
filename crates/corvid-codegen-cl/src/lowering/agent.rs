@@ -97,15 +97,19 @@ pub(super) fn define_extern_c_wrapper(
         builder.ins().call(embed_init_ref, &[]);
         let begin_observation_ref =
             module.declare_func_in_func(runtime.begin_direct_observation, builder.func);
-        // A number from the exact amount until native code carries decimal
-        // text (exact money XM-2).
-        let cost_bound = agent.cost_budget.map_or(f64::NAN, |budget| budget.to_float());
-        let bound_value = if cost_bound.is_finite() {
-            builder.ins().f64const(cost_bound)
-        } else {
-            builder.ins().f64const(f64::NAN)
-        };
-        builder.ins().call(begin_observation_ref, &[bound_value]);
+        // An agent with a `@budget` passes it as its exact decimal text, a
+        // string literal (exact money XM-2); one without passes no bound.
+        match agent.cost_budget {
+            Some(budget) => {
+                let begin_budgeted = module.declare_func_in_func(runtime.begin_direct_observation_budgeted, builder.func);
+                let text = super::prompt::emit_string_const(&mut builder, module, runtime, &budget.canonical_text(), agent.span)?;
+                builder.ins().call(begin_budgeted, &[text]);
+            }
+            None => {
+                let no_bound = builder.ins().f64const(f64::NAN);
+                builder.ins().call(begin_observation_ref, &[no_bound]);
+            }
+        }
 
         let mut call_args = Vec::with_capacity(agent.params.len());
         let mut converted_string_params = Vec::new();

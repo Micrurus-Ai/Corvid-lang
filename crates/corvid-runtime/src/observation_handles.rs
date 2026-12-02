@@ -45,10 +45,10 @@ struct ActiveObservation {
 }
 
 impl ActiveObservation {
-    fn new(declared_bound_usd: Option<f64>) -> Self {
+    fn new(declared_bound: Option<Decimal>) -> Self {
         Self {
             started_at: Instant::now(),
-            declared_bound: declared_bound_usd.map(exact_bound),
+            declared_bound,
             cost: Some(Decimal::ZERO),
             tokens_in: 0,
             tokens_out: 0,
@@ -113,10 +113,16 @@ impl Drop for ObservationScope {
 }
 
 pub fn begin_observation(declared_bound_usd: Option<f64>) -> ObservationScope {
+    begin_observation_exact(declared_bound_usd.map(exact_bound))
+}
+
+/// [`begin_observation`] with the bound exact, as native code's compiled
+/// `@budget` gives it (exact money XM-2).
+pub fn begin_observation_exact(declared_bound: Option<Decimal>) -> ObservationScope {
     ACTIVE_OBSERVATIONS.with(|stack| {
         stack
             .borrow_mut()
-            .push(ActiveObservation::new(declared_bound_usd));
+            .push(ActiveObservation::new(declared_bound));
     });
     ObservationScope { finished: false }
 }
@@ -176,6 +182,12 @@ pub fn budget_open() -> bool {
 ///
 /// The bound is read exactly (see [`exact_bound`]).
 pub fn begin_budget_scope(bound: f64) {
+    begin_budget_scope_exact(exact_bound(bound));
+}
+
+/// [`begin_budget_scope`] with the bound exact, as native code's compiled
+/// `@budget` gives it (exact money XM-2).
+pub fn begin_budget_scope_exact(bound: Decimal) {
     ACTIVE_OBSERVATIONS.with(|stack| stack.borrow_mut().push(ActiveObservation::new(Some(bound))));
 }
 
@@ -345,10 +357,15 @@ fn store() -> &'static Mutex<AttestationStore<Observation>> {
 }
 
 pub fn begin_direct_observation(declared_bound_usd: Option<f64>) {
+    begin_direct_observation_exact(declared_bound_usd.map(exact_bound));
+}
+
+/// [`begin_direct_observation`] with the bound exact (exact money XM-2).
+pub fn begin_direct_observation_exact(declared_bound: Option<Decimal>) {
     DIRECT_OBSERVATION_SCOPES.with(|scopes| {
         scopes
             .borrow_mut()
-            .push(begin_observation(declared_bound_usd));
+            .push(begin_observation_exact(declared_bound));
     });
 }
 
