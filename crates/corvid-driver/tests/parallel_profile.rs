@@ -131,3 +131,43 @@ agent worker() -> Bool:
     assert!(one.cost == corvid_decimal::Decimal::parse("0.30").unwrap(), "transitive cost: {}", one.cost);
     assert!(!one.reversible, "transitive irreversibility must propagate");
 }
+
+/// An arm that reaches an irreversible tool through a lambda or a fan-out
+/// is irreversible, so the group never cancels it past that tool. The walk
+/// used to stop at those bodies for scheduling and count the arm
+/// reversible. (An `atomic:` block cannot hold a tool call, E0605.)
+#[test]
+fn an_irreversible_tool_inside_a_lambda_or_fan_out_makes_the_arm_irreversible() {
+    let source = r#"effect cheap_read:
+    cost: $0.01
+    trust: autonomous
+
+effect pricey_write:
+    cost: $0.50
+    trust: autonomous
+    reversible: false
+
+tool do_read() -> Bool uses cheap_read
+tool do_write(n: Int) -> Bool uses pricey_write
+
+agent through_lambda() -> Bool:
+    write = fn (n: Int) -> do_write(n)
+    return write(1)
+
+agent through_fan_out() -> Bool:
+    done = parallel for n in [1, 2], at most 2:
+        do_write(n)
+    return done.length() == 2
+
+agent worker() -> Bool:
+    parallel:
+        a = through_lambda()
+        b = through_fan_out()
+        d = do_read()
+    return d
+"#;
+    let ir = compile(source);
+    let calls = parallel_arm_calls(&ir, "worker");
+    let reversible: Vec<bool> = calls.iter().map(|call| arm_effect_profile(&ir, call).reversible).collect();
+    assert_eq!(reversible, [false, false, true], "only the plain read may be cancelled");
+}
