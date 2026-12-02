@@ -159,6 +159,7 @@ Two processes, both started from `src/main.cor`:
   CORVID_SERVE_DATA_DIR    connector git_host
   (when set): auth.sqlite,  mock: receipt, no network
   approvals.sqlite,         real: HTTPS POST to base_url
+  held_requests.sqlite,
   activity.sqlite — otherwise in memory
 ```
 
@@ -174,10 +175,13 @@ Every effect carries the `code` data class. Read effects: `repo_read`,
 ### Storage surfaces
 
 - **Serve state** — with `CORVID_SERVE_DATA_DIR` set, serve keeps
-  sessions in `auth.sqlite`, the approval queue in `approvals.sqlite`
-  and action history in `activity.sqlite` under that directory;
-  without it, all three are in memory and a restart loses them (see
-  `serve_data_dir` in `crates/corvid-cli/src/serve_cmd.rs`).
+  sessions in `auth.sqlite`, the approval queue in `approvals.sqlite`,
+  each request waiting for its approval (agent and arguments) in
+  `held_requests.sqlite`, and action history in `activity.sqlite`
+  under that directory; without it, all four are in memory and a
+  restart loses them (see `serve_data_dir` in
+  `crates/corvid-cli/src/serve_cmd.rs` and
+  `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
 - **Schedule queue** — `target/corvid-jobs.sqlite` (or `--state`) for
   `corvid schedule run`.
 - **App schema** (5 migrations, 21 tables) — applied by
@@ -267,7 +271,7 @@ corvid migrate up --dir migrations --database target/code.sqlite
 sqlite3 target/code.sqlite < seeds/demo.sql          # optional demo rows
 export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
 export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
-export CORVID_SERVE_DATA_DIR=target/serve            # keep sessions + approvals across restarts
+export CORVID_SERVE_DATA_DIR=target/serve            # keep sessions, approvals + held requests across restarts
 corvid serve src/main.cor --mode mock --listen 127.0.0.1:8089
 ```
 
@@ -356,12 +360,15 @@ later releases can compare against it.
 - **Edge** — TLS termination and rate limiting are yours to provide
   (`nginx`, `envoy`, or the provider's load balancer); `corvid serve`
   has neither.
-- **App** — run **one** `corvid serve` replica. An approval's pending
-  request is held in the memory of the process that queued it, so a
-  decision sent to another replica, or after a restart, answers `409
-  no_pending_invocation` (see `approve_approval` in
-  `crates/corvid-cli/src/serve_cmd.rs`). The generated Kubernetes
-  manifest sets `replicas: 1`.
+- **App** — run **one** `corvid serve` replica. The approval queue and
+  the requests it holds are SQLite files in one host's
+  `CORVID_SERVE_DATA_DIR`, so a replica on another host does not see
+  them. On the same host, with the data
+  directory set, an approval decided after a restart or redeploy still
+  runs the request it approved (tested in
+  `crates/corvid-cli/tests/serve_held_requests.rs`,
+  `an_approval_decided_after_a_restart_runs_the_request_it_held`). The
+  generated Kubernetes manifest sets `replicas: 1`.
 - **Scheduler** — at most one `corvid schedule run` against one state
   file, if you want the schedules.
 
@@ -391,8 +398,9 @@ before the first deploy.
 
 Three things the generated files leave to you:
 
-- **`CORVID_SERVE_DATA_DIR`** is not set by them, so sessions and the
-  approval queue are in memory. Set it to a path on a persistent volume.
+- **`CORVID_SERVE_DATA_DIR`** is not set by them, so sessions, the
+  approval queue and the requests it holds are in memory, and a restart
+  loses them. Set it to a path on a persistent volume.
 - **`CORVID_CSRF_SECRET`** is not set by them; without it each process
   picks a random secret at start (see
   `crates/corvid-cli/src/serve_auth/context.rs`).
@@ -432,7 +440,13 @@ at any failed step (see `cmd_serve` in
    `--mode real` the check also looks for the declared secret
    `GIT_HOST_TOKEN`.
 8. Build the Application Contract and OpenAPI document.
-9. Bind the listener.
+9. Open the held-request store (`held_requests.sqlite` with a data
+   directory, in memory without). With a data directory, an
+   approval-gated route or action whose parameter cannot be stored
+   faithfully (a `Secret` or an upload) exits, naming it; this app has
+   none (see `unholdable_entry_points` in
+   `crates/corvid-cli/src/serve_cmd/held_requests.rs`).
+10. Bind the listener.
 
 Serve does not connect to a database, run migrations, retry anything at
 boot, or validate other `CORVID_*` variables. `/healthz` and `/readyz`
@@ -455,7 +469,8 @@ The variables `corvid serve` reads for this app:
 - **`CORVID_PUBLIC_URL`, `CORVID_POST_LOGIN_REDIRECT`** — optional
   sign-in settings, same file.
 - **`CORVID_SERVE_DATA_DIR`** — not a secret, but the directory holds
-  session tokens and approval records; restrict it to the service user.
+  session tokens, approval records and the arguments of requests
+  waiting for approval; restrict it to the service user.
 
 - **`GIT_HOST_TOKEN`** — required in `--mode real` only; the bearer
   token every write sends to the git host as `Authorization: Bearer
@@ -553,8 +568,11 @@ Corvid ships no backup tooling. What holds state:
 
 - **`CORVID_SERVE_DATA_DIR`** — `auth.sqlite` (sessions, identities,
   roles), `approvals.sqlite` (the approval queue and its audit trail),
-  `activity.sqlite`. Back these up; without a data directory there is
-  nothing on disk to back up.
+  `held_requests.sqlite` (the request each pending approval will run),
+  `activity.sqlite`. Back these up; back up `held_requests.sqlite`
+  together with `approvals.sqlite`, so a restored approval still has
+  its request. Without a data directory there is nothing on disk to
+  back up.
 - **`target/corvid-jobs.sqlite`** (or the `--state` you pass) — the
   schedule queue, if you run `corvid schedule run`.
 - **The migrated SQLite file** and `target/corvid-migrations.json`, if
@@ -659,8 +677,15 @@ generated deploy files do not use it; see
   the requester (see `enforce_approval_reviewer` in
   `crates/corvid-cli/src/serve_cmd.rs`).
 - `202` with `approval_id` — queued, waiting for a reviewer.
-- `409 approval_already_decided` / `no_pending_invocation` — decided
-  already, or the serve process that queued it restarted.
+- `409 approval_already_decided` — decided already.
+- `409 no_pending_invocation` — serve has no request held for it: it
+  runs without `CORVID_SERVE_DATA_DIR` and restarted since the request
+  was queued.
+- `409 held_request_changed` — the program changed since the request
+  was held (its agent is gone, or its parameters no longer read the
+  stored arguments), so the request does not run (tested in
+  `crates/corvid-cli/tests/serve_held_requests.rs`,
+  `a_held_request_the_program_no_longer_reads_does_not_run`).
 - `500 approved_execution_failed` on approve — the `git_host` call
   failed. In `--mode real` that means the HTTPS POST to the connector's
   `base_url` did not succeed: the base URL is still the placeholder, the
@@ -675,8 +700,9 @@ generated deploy files do not use it; see
   `GIT_HOST_TOKEN`, restore reachability). The approval stays `pending`
   after a failed run, so POST `/approve` again once fixed, or `/deny` to
   drop it.
-- `no_pending_invocation`: deny the stale approval and ask the requester
-  to send the request again.
+- `no_pending_invocation` or `held_request_changed`: deny the stale
+  approval and ask the requester to send the request again. Set
+  `CORVID_SERVE_DATA_DIR` so a restart no longer loses held requests.
 
 #### B. A high-severity risk label without a failed CI signal
 
@@ -763,15 +789,21 @@ Forward-only (§6): restore the SQLite file from backup and fix forward.
 ### Rolling back an approval policy
 
 The `@approval` policy lives in `src/main.cor`; rolling back the source
-rolls it back. A request queued before a redeploy cannot be approved
-after it (its pending invocation is gone, `409`), so deny it and have
-the requester send it again.
+rolls it back. With `CORVID_SERVE_DATA_DIR` set, a request queued
+before a redeploy can still be approved after it, and runs against the
+redeployed program. If the redeployed program no longer reads it (the
+agent is gone or its parameters changed), approving answers `409
+held_request_changed` and the request does not run; deny it and have
+the requester send it again. Without a data directory the redeploy
+loses it (`409 no_pending_invocation`); do the same.
 
 ### Rolling back a connector mode switch
 
 Restart serve with the previous `--mode` (or regenerate the deploy files
-with the previous `--connector-mode` and redeploy). Approvals pending
-when serve restarts cannot be approved afterwards (`409`); deny them and
+with the previous `--connector-mode` and redeploy). With
+`CORVID_SERVE_DATA_DIR` set, approvals pending across the restart can
+still be approved, and their requests run in the mode serve now has.
+Without it they are lost (`409 no_pending_invocation`); deny them and
 have requesters send again (§12, §13).
 
 ---
@@ -1008,11 +1040,13 @@ a release on its own.
 ### Loss of the serve data directory
 
 1. Stop serve.
-2. Restore `auth.sqlite`, `approvals.sqlite` and `activity.sqlite` from
-   backup into `CORVID_SERVE_DATA_DIR` (§7).
+2. Restore `auth.sqlite`, `approvals.sqlite`, `held_requests.sqlite`
+   and `activity.sqlite` from backup into `CORVID_SERVE_DATA_DIR` (§7).
 3. Start serve and run the smoke test (§3).
-4. Approvals that were pending at the time cannot be approved after a
-   restart (`409`); deny them and have requesters send again.
+4. Approvals pending in the restored backup can still be approved and
+   run the requests they held. One whose request is missing (for
+   example, `held_requests.sqlite` was not restored) answers `409
+   no_pending_invocation`; deny it and have the requester send again.
 5. Reconcile with the git host: for the data-loss window, compare the
    git host's merges and tags with `corvid approvals export`; any
    git-host change without an approved record is incident C.
@@ -1198,7 +1232,7 @@ Variables `corvid serve` reads for this app:
 |---|---|---|
 | `CORVID_OAUTH_GOOGLE_CLIENT_ID` | — (required) | Google sign-in client id; serve refuses to start without it |
 | `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | — (required) | Google sign-in client secret; same |
-| `CORVID_SERVE_DATA_DIR` | unset: in memory | Directory for `auth.sqlite`, `approvals.sqlite`, `activity.sqlite` |
+| `CORVID_SERVE_DATA_DIR` | unset: in memory | Directory for `auth.sqlite`, `approvals.sqlite`, `held_requests.sqlite`, `activity.sqlite` |
 | `CORVID_CSRF_SECRET` | random per process | CSRF HMAC secret |
 | `CORVID_PUBLIC_URL` | unset | Public base URL for sign-in redirects |
 | `CORVID_POST_LOGIN_REDIRECT` | `/` | Where sign-in lands |

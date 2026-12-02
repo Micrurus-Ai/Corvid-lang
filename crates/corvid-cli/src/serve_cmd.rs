@@ -37,7 +37,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::body::{Body, Bytes};
@@ -69,6 +69,7 @@ use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
 mod action_runs;
 mod durable_runs;
+mod held_requests;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;
@@ -103,12 +104,6 @@ use crate::serve_approval::{ApprovalQueuePolicy, ApprovalRequester, QueueApprove
 /// whether to retry (transient) or `/deny` (permanently broken).
 /// Pre-33Q2 a 500 silently consumed the approval — the bug
 /// anonymous-2026-06-04 P1.2 reported.
-#[derive(Clone)]
-struct PendingInvocation {
-    agent: String,
-    args: Vec<Value>,
-    last_handler_error: Option<String>,
-}
 
 /// Shared, read-only serving state: the lowered app, the interpreter
 /// runtime, and the approval queue the runtime's `QueueApprover` writes
@@ -136,12 +131,13 @@ struct ServeState {
     declared_types: Arc<Vec<IrType>>,
     runtime: Runtime,
     approval_queue: Arc<ApprovalQueueRuntime>,
-    /// `approval_id -> PendingInvocation` so the transition handler
+    /// Requests held for approval, by approval id, stored beside the
+    /// approval queue (durable held requests HR-1) so the transition handler
     /// can re-run the agent on `/approve` without the client re-
     /// POSTing the original request. Populated by the dispatch
     /// handlers on the queued path; drained on either `/approve`
     /// (re-executed) or `/deny` (discarded).
-    pending_invocations: Arc<Mutex<HashMap<String, PendingInvocation>>>,
+    held_requests: Arc<held_requests::HeldRequests>,
     /// Action runs a caller follows with `Prefer: respond-async` (live
     /// fan-out progress FP-2), by run ID.
     action_runs: action_runs::Runs,
@@ -569,6 +565,29 @@ pub(crate) fn cmd_serve(
     if let Some(traces) = &request_traces {
         traces.clone().spawn_sweeper();
     }
+    // A request held for approval is stored beside the approval queue, so an
+    // approval decided after a restart still runs what it approved (durable
+    // held requests HR-1). An approval-gated entry point whose request could
+    // not be stored faithfully refuses to start instead.
+    let held_requests = match data_dir.as_deref() {
+        Some(dir) => {
+            let refusals = held_requests::unholdable_entry_points(&ir);
+            if !refusals.is_empty() {
+                for refusal in &refusals {
+                    eprintln!("error: {refusal}");
+                }
+                return Ok(1);
+            }
+            match held_requests::HeldRequests::open(dir) {
+                Ok(store) => Arc::new(store),
+                Err(error) => {
+                    eprintln!("error: could not open the held-request store: {error}");
+                    return Ok(1);
+                }
+            }
+        }
+        None => Arc::new(held_requests::HeldRequests::in_memory()),
+    };
     let state = Arc::new(ServeState {
         held_uploads,
         request_traces,
@@ -581,7 +600,7 @@ pub(crate) fn cmd_serve(
         ir: Arc::new(ir),
         runtime,
         approval_queue,
-        pending_invocations: Arc::new(Mutex::new(HashMap::new())),
+        held_requests,
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
@@ -1983,14 +2002,16 @@ fn capture_pending_invocation_if_queued(
         },
         _ => return,
     };
-    state.pending_invocations.lock().unwrap().insert(
-        approval_id,
-        PendingInvocation {
-            agent: agent.to_string(),
-            args: args.to_vec(),
-            last_handler_error: None,
-        },
-    );
+    let Some(agent) = state.ir.agents.iter().find(|candidate| candidate.name == agent) else {
+        eprintln!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
+        return;
+    };
+    // Startup refuses an entry point whose request could not be stored, so
+    // a failure here is the store itself; the approval then answers 409
+    // when decided, and the log says why.
+    if let Err(error) = state.held_requests.hold(&approval_id, agent, args) {
+        eprintln!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
+    }
 }
 
 /// Map a handler outcome to an HTTP response: 200 with HTML, JSON or SSE on success,
@@ -2226,7 +2247,7 @@ async fn approve_approval(
     // 33Q2 — peek the pending invocation BEFORE transitioning the
     // queue. If the handler errors, the approval stays at `pending`
     // so the reviewer can retry without re-granting; the invocation
-    // stays in `pending_invocations` for the retry path. Pre-33Q2,
+    // stays held for the retry path. Pre-33Q2,
     // `queue.approve()` ran first and then the invocation was
     // pop'd unconditionally — a handler 500 left the approval
     // permanently `approved` AND the invocation gone, so neither
@@ -2238,15 +2259,37 @@ async fn approve_approval(
     // The invocation is CLONED, not removed; removal only happens
     // after the queue transition succeeds (which itself only runs
     // after the handler succeeds).
-    let invocation = match state.pending_invocations.lock().unwrap().get(&id).cloned() {
-        Some(inv) => inv,
+    // Held beside the approval queue, so it is here after a restart when a
+    // data directory is set (durable held requests HR-1), and read back
+    // against the program as it is now.
+    let invocation = match state.held_requests.get(&id, &state.ir.agents, &state.ir.types) {
+        Some(Ok(held)) => held,
+        Some(Err(held_requests::CannotRestore::Changed(why))) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": "held_request_changed",
+                    "id": id,
+                    "detail": format!("the program changed since this request was held, so it does not run: {why}. Deny it, and send the request again."),
+                })),
+            )
+                .into_response();
+        }
+        Some(Err(held_requests::CannotRestore::Store(why))) => {
+            eprintln!("corvid serve: could not read the request held for approval `{id}`: {why}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "held_request_unreadable", "id": id })),
+            )
+                .into_response();
+        }
         None => {
             return (
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({
                     "error": "no_pending_invocation",
                     "id": id,
-                    "detail": "approval is pending but no pending invocation is linked in this serve process — re-execution is not possible. This happens when the approval id is not one this server queued.",
+                    "detail": "approval is pending but no request is held for it, so there is nothing to run. Without CORVID_SERVE_DATA_DIR a held request lives only in the process that queued it; deny the approval and send the request again.",
                 })),
             )
                 .into_response();
@@ -2312,7 +2355,7 @@ async fn approve_approval(
                 )
                     .into_response();
             }
-            state.pending_invocations.lock().unwrap().remove(&id);
+            state.held_requests.remove(&id);
             activity_log::reviewed(&state, &id, &reviewer.id, true);
             activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
             (
@@ -2344,12 +2387,7 @@ async fn approve_approval(
             let failure = public_failure(&err);
             log_failure("approved execution", &failure, &err.user_facing_detail());
             let detail = failure.detail.clone();
-            {
-                let mut pending = state.pending_invocations.lock().unwrap();
-                if let Some(stored) = pending.get_mut(&id) {
-                    stored.last_handler_error = Some(detail.clone());
-                }
-            }
+            state.held_requests.set_error(&id, &detail);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({
@@ -2402,7 +2440,7 @@ async fn deny_approval(
     }
 
     // Drop the pending invocation; it will never re-execute.
-    state.pending_invocations.lock().unwrap().remove(&id);
+    state.held_requests.remove(&id);
     activity_log::reviewed(&state, &id, &reviewer.id, false);
 
     (
@@ -2436,6 +2474,8 @@ fn refuse_before_running(
     let actor = reviewer_context(reviewer, record);
     if now >= record.expires_ms {
         let _ = state.approval_queue.expire(id, &record.tenant_id, &actor.actor_id, Some("expired before approval"), now);
+        // An expired approval never runs, so its held request is dropped.
+        state.held_requests.remove(id);
         return Some(
             (
                 StatusCode::GONE,
@@ -2491,16 +2531,11 @@ async fn get_approval(
     match state.approval_queue.get(&id) {
         Ok(Some(record)) if record.tenant_id == actor.tenant_id => {
             // 33Q2 — surface the captured `last_handler_error` (if any)
-            // from `PendingInvocation` so a reviewer probing why an
+            // from the held request so a reviewer probing why an
             // approval is still `pending` after they POSTed /approve
             // can see "the handler errored with <message>; you may
             // retry or deny" instead of guessing.
-            let last_handler_error = state
-                .pending_invocations
-                .lock()
-                .unwrap()
-                .get(&id)
-                .and_then(|inv| inv.last_handler_error.clone());
+            let last_handler_error = state.held_requests.last_error(&id);
             let mut body = serde_json::json!({
                 "id": record.id,
                 "action": record.action,
