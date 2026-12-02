@@ -437,11 +437,14 @@ impl Refinement {
 
     /// Whether a `String` satisfies this refinement, counting characters.
     pub fn admits_text(&self, value: &str) -> bool {
+        self.admits_length(value.chars().count() as u64)
+    }
+
+    /// Whether something of `length` (a `String`'s characters, a `List`'s
+    /// items) satisfies this refinement: the one length rule both share.
+    pub fn admits_length(&self, length: u64) -> bool {
         match self {
-            Self::LenBetween { min, max } => {
-                let len = value.chars().count() as u64;
-                (*min..=*max).contains(&len)
-            }
+            Self::LenBetween { min, max } => (*min..=*max).contains(&length),
             Self::Between { .. } => true,
         }
     }
