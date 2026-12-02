@@ -161,15 +161,15 @@ escalates to the dead-letter queue when the budget is exhausted.
 
 ```sh
 corvid jobs schedule list             # list durable cron schedules + last fire
-corvid jobs inspect <id>              # one job + its operational metadata
-corvid jobs retry <id>                # requeue a terminal or delayed job
-corvid jobs cancel <id>               # cancel a job
-corvid jobs export-trace <id>         # redacted JSON trace for one job
+corvid jobs inspect --job <id>              # one job + its operational metadata
+corvid jobs retry --job <id>                # requeue a terminal or delayed job
+corvid jobs cancel --job <id>               # cancel a job
+corvid jobs export-trace --job <id>         # redacted JSON trace for one job
 corvid jobs pause                     # pause leasing new work
 corvid jobs resume                    # resume leasing work
 corvid jobs drain                     # pause + release active leases
-corvid jobs dlq list                  # inspect terminally failed jobs
-corvid jobs checkpoint list <id>      # durable step checkpoints for a job
+corvid jobs dlq                       # inspect terminally failed jobs
+corvid jobs checkpoint list --job <id>      # durable step checkpoints for a job
 corvid jobs loop usage --job <id>     # bounded agent-loop usage for one job
 ```
 
