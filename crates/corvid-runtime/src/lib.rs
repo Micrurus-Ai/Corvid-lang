@@ -29,6 +29,7 @@
 #![deny(unsafe_code)]
 
 pub mod abi;
+pub mod activity;
 pub mod adversarial;
 pub mod approval_authorization;
 pub mod approval_policy;

@@ -68,6 +68,7 @@ use libloading::{Library, Symbol};
 use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
 mod action_runs;
+mod activity_log;
 mod actions;
 mod assistant_endpoint;
 mod browser_asset;
@@ -146,6 +147,10 @@ struct ServeState {
     /// Action runs a caller follows with `Prefer: respond-async` (live
     /// fan-out progress FP-2), by run ID.
     action_runs: action_runs::Runs,
+    /// Every action call made for a signed-in person, with its confirmation,
+    /// approval and execution kept apart (agent activity AA-1). Durable in
+    /// the data directory.
+    activity: Arc<corvid_runtime::activity::ActivityStore>,
     /// Assistant calls waiting for their person's confirmation (B10-3b).
     confirmations: assistant_endpoint::Confirmations,
     /// Tool handlers registered at startup — typically populated by
@@ -272,6 +277,14 @@ pub(crate) fn cmd_serve(
             .context("open durable approval queue for `corvid serve`")?,
         None => ApprovalQueueRuntime::open_in_memory()
             .context("open in-memory approval queue for `corvid serve`")?,
+    });
+    // Agent activity AA-1: one record per action call, durable beside the
+    // approval queue, so a person's history survives a restart.
+    let activity = Arc::new(match &data_dir {
+        Some(dir) => corvid_runtime::activity::ActivityStore::open(dir.join("activity.sqlite"))
+            .context("open the durable activity store for `corvid serve`")?,
+        None => corvid_runtime::activity::ActivityStore::in_memory()
+            .context("open the in-memory activity store for `corvid serve`")?,
     });
     // Tool registry composition (slices 33Q1a + 33Q1b):
     //
@@ -538,6 +551,7 @@ pub(crate) fn cmd_serve(
         approval_queue,
         pending_invocations: Arc::new(Mutex::new(HashMap::new())),
         action_runs: Arc::default(),
+        activity,
         confirmations: Arc::new(Mutex::new(HashMap::new())),
         host_tools,
         contract_json,
@@ -579,6 +593,9 @@ pub(crate) fn cmd_serve(
         // and a standard OpenAPI 3.1 document.
         // A run an action caller follows (live fan-out progress FP-2, FP-3):
         // its status, and its progress as Server-Sent Events.
+        // A signed-in person's own action history (agent activity AA-1).
+        .route("/__activity", on(MethodFilter::GET, activity_log::list))
+        .route("/__activity/:id", on(MethodFilter::GET, activity_log::get))
         .route(action_runs::STATUS_ROUTE, on(MethodFilter::GET, action_runs::status))
         .route(action_runs::PROGRESS_ROUTE, on(MethodFilter::GET, action_runs::progress))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))
@@ -2164,6 +2181,8 @@ async fn approve_approval(
                     .into_response();
             }
             state.pending_invocations.lock().unwrap().remove(&id);
+            activity_log::reviewed(&state, &id, &reviewer.id, true);
+            activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
@@ -2252,6 +2271,7 @@ async fn deny_approval(
 
     // Drop the pending invocation; it will never re-execute.
     state.pending_invocations.lock().unwrap().remove(&id);
+    activity_log::reviewed(&state, &id, &reviewer.id, false);
 
     (
         StatusCode::OK,

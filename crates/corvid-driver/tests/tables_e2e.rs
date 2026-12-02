@@ -120,7 +120,10 @@ async fn a_missing_table_names_the_migration_commands() {
     for database in TestDatabase::every_engine().await {
         let ir = compile_to_ir(&program(&database.settings())).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
         let runtime = Runtime::builder().build();
-        let error = run_ir_with_runtime(&ir, Some("main"), vec![], &runtime).await.expect_err("no table yet");
+        let error = match run_ir_with_runtime(&ir, Some("main"), vec![], &runtime).await {
+            Err(error) => error,
+            Ok(found) => panic!("on {}: no table yet, but the program ran and returned {found:?}", database.label()),
+        };
         let message = format!("{error}");
         assert!(message.contains("corvid migrate plan"), "on {}: {message}", database.label());
         database.finish().await;

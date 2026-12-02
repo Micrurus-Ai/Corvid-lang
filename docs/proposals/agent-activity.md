@@ -92,7 +92,14 @@ Undoes a succeeded, reversible change. It is a mutation, so it needs CSRF.
 
 ## Slices
 
-- [ ] AA-1. The activity store, and one record per call on every surface, with its three parts. Approval and confirmation update their part, pending confirmations become durable, and B11-4 is done as part of it. `GET /__activity` and `GET /__activity/<id>`. Proof: history survives a restart; a confirmed request shows a failed execution; revoked access is refused.
+- [x] AA-1. Built 2026-11-30.
+  - **The store:** `corvid_runtime::activity::ActivityStore`, at `activity.sqlite` in the data directory.
+  - **Recording:** `serve_cmd/activity_log.rs` records every call made for a signed-in person, from a page, `/mcp` with or without a grant, a confirmation and an approval. The confirmation, the approval and the execution are each set where they happen.
+  - **Reads:** `GET /__activity` and `GET /__activity/<id>`.
+  - **Proof:** `cargo test -p corvid-cli --test serve_activity`. A confirmed assistant request that then failed shows both apart, and the history is the same after a restart. Another person sees none of it, and revoked access is refused.
+  - **Narrowed, and filed below as AA-1b:** a confirmation still waiting is held in memory, so a request pending at a restart cannot be confirmed afterward. Its record stays, `pending`.
+- [ ] AA-1b. Durable pending confirmations: a confirmation survives a restart and can still be confirmed, and one whose grant was revoked meanwhile is dropped and answers `410` (B11-4). Stronger than today's in-memory map, which loses a pending request at a restart.
+- [ ] (Original AA-1 plan.) The activity store, and one record per call on every surface, with its three parts. Approval and confirmation update their part, pending confirmations become durable, and B11-4 is done as part of it. `GET /__activity` and `GET /__activity/<id>`. Proof: history survives a restart; a confirmed request shows a failed execution; revoked access is refused.
 - [ ] AA-2. Reversibility in the catalog from the composed effects, the rows a reversible change produced, and `POST /__activity/<id>/undo` with the authority and revision checks. Proof with `move_card`: undo restores the card; a newer edit makes the undo a `409` and the edit is kept; undo after the role is revoked is `403`.
   Build plan, from reading the code on 2026-11-30:
   - **Capture.** Every committed table write goes through `Runtime::wrote`: `table_insert`, `table_save` and `table_delete` in `tables/recorded.rs`, with the row key and the revision it reached. A `ChangeLog` rides on the run's `Runtime`, as `RunProgress` does, and records each change: the database, the table, the key, the op, the revision after, and the row before. Insert has no row before, delete has the deleted row, and save reads the stored row first, only when a change log is attached.

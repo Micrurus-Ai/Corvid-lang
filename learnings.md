@@ -2,7 +2,7 @@
 
 Wrap the action button and its status and result elements in a region with `data-corvid-form-region data-corvid-form-progress` to follow a signed-in action. Each group reports its own running, completed, errored and cancelled branches. A reconnect reads the same run. After success or failure, the form shows the action's HTTP status and JSON body. [Runnable form](scripts/fan_out_progress.cor) and [Action form reference](docs/reference/cli.md)
 
-
+See what was done in your name. `GET /__activity` lists your own action calls, newest first, and `GET /__activity/<id>` reads one. Each entry says who asked (you, or an assistant under a named grant), your confirmation, any reviewer's approval, and what happened when it ran, each separately. So "you confirmed it, and it failed because the card changed" reads as exactly that. The history survives a restart of `corvid serve`.
 
 Transcribe with a hosted model by declaring it: `model scribe:` with `provider: openai`, `name: "whisper-1"`, `transcribes: true` and `effects:`. Then `scribe.transcribe(audio)` gives the same `Stream<Segment>` a local Whisper folder does, so switching between them changes only the declaration.
 Mark a table of retrieved knowledge `grounded` (`table Chunk grounded:`), and each `nearest` result is `Grounded<Ranked<Chunk>>`, with the row as its source. A prompt can then `cites found strictly` the results, and its answer carries the rows it came from. `where` and `get` still return plain rows.

@@ -2,9 +2,47 @@
 
 ### Live fan-out progress in enhanced action forms (frontend increment)
 
-FP-1 through FP-3 now supply the signed-in action capability and both authorized reads. Enhanced forms ask for the contract preference when the author marks the form region for progress. The earlier reader displayed the whole status envelope and treated branch cancellation as a possible run outcome. The reader now uses the action's result status and body, accepts the two served terminal run states and handles denied and missing reads. The browser check uses a held and a quick model branch, as in `serve_action_runs`. Edge verification is pending.
+FP-1 through FP-3 now supply the signed-in action capability and both authorized reads. Enhanced forms ask for the contract preference when the author marks the form region for progress. The earlier reader displayed the whole status envelope and treated branch cancellation as a possible run outcome. The reader now uses the action's result status and body, accepts the two served terminal run states and handles denied and missing reads. The browser check uses a held and a quick model branch, as in `serve_action_runs`. Edge verification passed on the PR head.
 
-The first hosted Edge check reached the midway count, then timed out waiting for Playwright to report a request with `Last-Event-ID`. The revised check closes the first HTTP stream after forwarding that event and checks the next GET at the loopback origin. It compares the run path and event ID before releasing the held branch. A hosted pass on this revision is still pending.
+The first hosted Edge check reached the midway count, then timed out waiting for Playwright to report a request with `Last-Event-ID`. The revised check closes the first HTTP stream after forwarding that event and checks the next GET at the loopback origin. It compares the run path and event ID before releasing the held branch. Hosted Windows built revision 7262fb10 with `cargo build --locked -p corvid-cli --bin corvid` and passed `python -B scripts/verify_fan_out_progress.py --cli target/debug/corvid.exe --channel msedge`. The form showed one of two branches finished before join, reconnected with the same cursor without repeating the action POST, and displayed success and failure with cancelled siblings. The same run verified session loss, a missing run after restart and synchronous submission. [Edge receipt](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46523405661)
+
+### CI keeps up: superseded runs wait no longer, and the nightly is daily
+
+On 2026-11-30 results on `main` fell hours behind. Every push started about seven workflows in full, and three sessions pushed about fifteen times, against free runners that take about twenty jobs at once, five on macOS. Measured per push: `release` about 205 runner-minutes (it built and published a nightly on every push, two of its six builds on macOS), `ci` about 109, the rest about 31.
+
+- `ci`, `demo-verify`, `app-deploy-smoke` and `reproducible-build` run once at a time per ref, with only the newest push waiting; on a pull request a new push cancels the stale run.
+- The owner chose a daily nightly: `release` runs at 02:37 UTC and on version tags, and a scheduled run builds nothing when `main` has not moved since the last nightly.
+
+Filed: a source-built CLI's Dockerfile pins a nightly of its own commit, which now usually does not exist.
+
+### Agent activity, AA-1: a person reloads what was done in their name
+
+The board's "visible agent activity" was blocked on history the backend kept. Now every action call made for a signed-in person is one durable record, readable through `GET /__activity` and `GET /__activity/<id>`.
+
+**Four parts, never merged:** who asked (the person, or an assistant under a named grant), the person's confirmation, a reviewer's approval, and what happened when it ran. Each part is set where it happens:
+- `propose` records an assistant's request with its confirmation `pending`;
+- the person's decision sets the confirmation;
+- the run sets the execution, or, when it queues, the approval;
+- the reviewer's decision sets the approval, and the run it releases sets the execution.
+
+So a confirmed move that failed reads as confirmed and failed.
+
+**Found and fixed on the way:**
+- The approval endpoint answers `"approved"` with a declared error inside its result. The record keeps that call's approval `approved` and its execution `failed`, apart.
+- Serve's `signed_in()` policy was private to the assistant endpoint, with a second copy in the delegation routes. The activity reads use the assistant endpoint's, now shared. The delegation copy is left for a refactor commit.
+
+**Narrowed and filed (AA-1b):** a pending confirmation is still held in memory, so one waiting at a restart cannot be confirmed afterward, though its record stays.
+
+**Proof:**
+- `cargo test -p corvid-cli --test serve_activity`: a person's own move succeeds, and an assistant's request waits, is confirmed and fails, with every part distinct; the history is identical after a restart; another person sees none of it; revoked access is refused.
+- The store's own tests: the parts kept apart, only the owner's entries, reopening the store.
+### Table tests never search `public`
+
+Desktop saw `a_missing_table_names_the_migration_commands` fail again under a loaded workspace gate: the program ran, as if its table existed. Each test has its own schema, but its search path also held `public`, added for pgvector's type. A table anything else left in `public`, such as the migration planner's work in a scratch database that is the same database, stood in for the one the test never created.
+
+The search path is now the test's schema and `corvid_extensions`, where the harness keeps pgvector. It installs pgvector there on a fresh database, or moves it there from `public`, once, under a transaction's advisory lock, because many test processes start at once; installed from a test's own schema it would vanish when that schema is dropped. Schema names also carry the clock, so a schema a killed run left behind cannot collide with a later run under a reused process id. The missing-table test now names the engine when the program wrongly runs.
+
+**Proof:** five concurrent runs on a fresh database install pgvector into `corvid_extensions`; the move from `public` holds with every table test racing for it; ten concurrent full `corvid-driver` runs all pass.
 
 ### Hosted transcription, the same transcript as a local model (B1)
 
