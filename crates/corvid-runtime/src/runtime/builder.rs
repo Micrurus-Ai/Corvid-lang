@@ -34,6 +34,7 @@ pub struct RuntimeBuilder {
     default_model: String,
     model_catalog: ModelCatalog,
     model_catalog_root: Option<PathBuf>,
+    model_catalog_file: Option<PathBuf>,
     rollout_seed: Option<u64>,
     pub(super) replay_trace: Option<PathBuf>,
     pub(super) replay_model_swap: Option<String>,
@@ -88,6 +89,7 @@ impl Default for RuntimeBuilder {
             default_model: String::new(),
             model_catalog: ModelCatalog::default(),
             model_catalog_root: None,
+            model_catalog_file: None,
             rollout_seed: None,
             replay_trace: None,
             replay_model_swap: None,
@@ -308,8 +310,18 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Read the model catalog (`[llm.models.*]`, which overrides declared
+    /// prices) from the `corvid.toml` in `root` or its nearest parent: the
+    /// interpreter's runners name their program's directory.
     pub fn model_catalog_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.model_catalog_root = Some(root.into());
+        self
+    }
+
+    /// Read the model catalog from exactly `file`, when it exists: a native
+    /// executable names the `corvid.toml` beside it.
+    pub fn model_catalog_file(mut self, file: impl Into<PathBuf>) -> Self {
+        self.model_catalog_file = Some(file.into());
         self
     }
 
@@ -361,20 +373,28 @@ impl RuntimeBuilder {
 
     pub fn build(self) -> Runtime {
         let mut model_catalog = self.model_catalog;
+        // Where the configuration lives is named, never discovered from the
+        // working directory (config location CL-1): `CORVID_CONFIG` names a
+        // file that must exist; otherwise the runner's own file or root.
         let model_catalog_error = if model_catalog.is_empty() {
-            let start = self
-                .model_catalog_root
-                .or_else(|| std::env::current_dir().ok());
-            match start {
-                Some(start) => match ModelCatalog::load_walking(&start) {
-                    Ok(Some(loaded)) => {
-                        model_catalog.extend(loaded);
-                        None
-                    }
-                    Ok(None) => None,
-                    Err(err) => Some(err),
-                },
-                None => None,
+            let loaded = match (configured_catalog_file(), self.model_catalog_file, self.model_catalog_root) {
+                (Some(file), _, _) if !file.is_file() => Err(RuntimeError::ModelCatalogParse {
+                    path: file.clone(),
+                    message: "CORVID_CONFIG names this file, which does not exist".to_string(),
+                }),
+                (Some(file), _, _) => ModelCatalog::load_from_path(&file),
+                (None, Some(file), _) if file.is_file() => ModelCatalog::load_from_path(&file),
+                (None, Some(_), _) => Ok(None),
+                (None, None, Some(root)) => ModelCatalog::load_walking(&root),
+                (None, None, None) => Ok(None),
+            };
+            match loaded {
+                Ok(Some(loaded)) => {
+                    model_catalog.extend(loaded);
+                    None
+                }
+                Ok(None) => None,
+                Err(err) => Some(err),
             }
         } else {
             None
@@ -559,4 +579,9 @@ mod tests {
                 if tool == "lookup" && message.contains("response queue exhausted")
         ));
     }
+}
+
+/// The configuration file `CORVID_CONFIG` names, when it names one.
+fn configured_catalog_file() -> Option<PathBuf> {
+    std::env::var_os("CORVID_CONFIG").filter(|value| !value.is_empty()).map(PathBuf::from)
 }

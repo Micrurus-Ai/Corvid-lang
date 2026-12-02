@@ -415,6 +415,11 @@ pub fn interpreter_runtime(
     // every model call and none reaches a provider.
     builder = apply_model_wiring(builder, load_recorded_answers(path).map_err(anyhow::Error::msg)?);
     let rt = builder.build();
+    // A `corvid.toml` that could not be read stops the run here, naming it,
+    // instead of pricing calls as if it were absent (config location CL-1).
+    if let Some(error) = rt.model_catalog_error() {
+        anyhow::bail!("{error}");
+    }
 
     // Slice 52g-3c: the connector startup closure. Prove the selected
     // mode is real and executable for every operation, or refuse to
