@@ -213,7 +213,7 @@ impl<'ir> Interpreter<'ir> {
         if cost > super::super::Decimal::ZERO {
             Ok(cost)
         } else {
-            super::super::exact_amount(prompt.effect_cost, span)
+            Ok(prompt.effect_cost)
         }
     }
 

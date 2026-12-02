@@ -106,7 +106,7 @@ impl<'ir> Interpreter<'ir> {
                     Some((provenance, confidence)) => Value::Grounded(crate::value::GroundedValue::with_confidence(item, provenance.clone(), *confidence)),
                     None => item,
                 };
-                let (cost, tokens) = if index == last { (result.cost.to_float(), result.tokens) } else { (0.0, 0) };
+                let (cost, tokens) = if index == last { (result.cost, result.tokens) } else { (corvid_decimal::Decimal::ZERO, 0) };
                 StreamChunk::with_metrics(item, cost, result.confidence, tokens)
             })
             .collect()
@@ -152,7 +152,7 @@ impl<'ir> Interpreter<'ir> {
         if matches!(&prompt.return_ty, Type::Stream(_)) {
             let chunk = StreamChunk::with_metrics(
                 result.value,
-                result.cost.to_float(),
+                result.cost,
                 result.confidence,
                 result.tokens,
             );

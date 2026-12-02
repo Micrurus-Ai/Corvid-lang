@@ -129,7 +129,8 @@ pub fn lower_file(
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
     for agent in &ir.agents {
         if let Some(budget) = agent.cost_budget {
-            runtime.agent_budgets.insert(agent.id, budget);
+            // A number until native code carries decimal text (XM-2).
+            runtime.agent_budgets.insert(agent.id, budget.to_float());
         }
         if let Some(sig) = &agent.borrow_sig {
             runtime.agent_borrow_sigs.insert(agent.id, sig.clone());

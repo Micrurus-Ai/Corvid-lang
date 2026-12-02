@@ -55,12 +55,12 @@ fn per_arm_profiles_reflect_declared_cost_and_reversibility() {
 
     // Arm `r` calls a cheap, reversible read.
     let read = arm_effect_profile(&ir, calls[0]);
-    assert!((read.cost - 0.01).abs() < 1e-9, "read cost: {}", read.cost);
+    assert!(read.cost == corvid_decimal::Decimal::parse("0.01").unwrap(), "read cost: {}", read.cost);
     assert!(read.reversible, "read must be reversible");
 
     // Arm `w` calls an irreversible write.
     let write = arm_effect_profile(&ir, calls[1]);
-    assert!((write.cost - 0.50).abs() < 1e-9, "write cost: {}", write.cost);
+    assert!(write.cost == corvid_decimal::Decimal::parse("0.50").unwrap(), "write cost: {}", write.cost);
     assert!(!write.reversible, "write must be irreversible");
 }
 
@@ -73,7 +73,7 @@ fn combined_profile_sums_cost_and_ands_reversibility() {
     assert_eq!(per_arm.len(), 2);
     // Costs SUM (every arm runs — the parallel operator's Sum).
     assert!(
-        (combined.cost - 0.51).abs() < 1e-9,
+        combined.cost == corvid_decimal::Decimal::parse("0.51").unwrap(),
         "combined cost: {}",
         combined.cost
     );
@@ -101,7 +101,7 @@ agent worker() -> Bool:
     let ir = compile(source);
     let calls = parallel_arm_calls(&ir, "worker");
     let (combined, _) = block_effect_profile(&ir, &calls);
-    assert!((combined.cost - 0.04).abs() < 1e-9, "combined cost: {}", combined.cost);
+    assert!(combined.cost == corvid_decimal::Decimal::parse("0.04").unwrap(), "combined cost: {}", combined.cost);
     assert!(combined.reversible, "all-reversible block must be reversible");
 }
 
@@ -128,6 +128,6 @@ agent worker() -> Bool:
     let ir = compile(source);
     let calls = parallel_arm_calls(&ir, "worker");
     let one = arm_effect_profile(&ir, calls[0]);
-    assert!((one.cost - 0.30).abs() < 1e-9, "transitive cost: {}", one.cost);
+    assert!(one.cost == corvid_decimal::Decimal::parse("0.30").unwrap(), "transitive cost: {}", one.cost);
     assert!(!one.reversible, "transitive irreversibility must propagate");
 }

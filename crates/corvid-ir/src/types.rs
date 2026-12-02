@@ -434,8 +434,9 @@ pub struct IrTool {
     /// effect row), pre-computed at lower time from the effect registry
     /// (slice 52d-1). Used by effect-aware `parallel` scheduling to
     /// compute a block's combined cost without consulting the registry
-    /// at runtime. Mirrors `produces_grounded`.
-    pub effect_cost: f64,
+    /// at runtime. Mirrors `produces_grounded`. Exact, as written
+    /// (exact money XM-1).
+    pub effect_cost: corvid_decimal::Decimal,
     /// True unless the tool's composed effect row is `reversible:
     /// false` (slice 52d-1). Composed via `LeastReversible` — one
     /// irreversible effect makes the tool irreversible. The
@@ -517,18 +518,19 @@ pub struct IrModelRouting {
     pub latency_tier: Option<String>,
 }
 
-/// What a million tokens cost on a model, in dollars, as providers publish it.
+/// What a million tokens cost on a model, in dollars, as providers publish
+/// it: exact amounts, as the source writes them (exact money XM-1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IrModelPrice {
-    pub input_per_million: f64,
-    pub output_per_million: f64,
+    pub input_per_million: corvid_decimal::Decimal,
+    pub output_per_million: corvid_decimal::Decimal,
     /// A million prompt tokens read from the provider's cache (AI breadth B6c).
-    pub cache_read_per_million: Option<f64>,
+    pub cache_read_per_million: Option<corvid_decimal::Decimal>,
     /// A million prompt tokens written to the provider's cache.
-    pub cache_write_per_million: Option<f64>,
+    pub cache_write_per_million: Option<corvid_decimal::Decimal>,
     /// A million prompt and completion tokens through the provider's batch
     /// API (batch requests BR-3), declared together or not at all.
-    pub batch_per_million: Option<(f64, f64)>,
+    pub batch_per_million: Option<(corvid_decimal::Decimal, corvid_decimal::Decimal)>,
 }
 
 #[derive(Debug, Clone)]
@@ -550,7 +552,8 @@ pub struct IrPrompt {
     /// declaration's system blocks and before the current turn.
     pub history_param: Option<usize>,
     pub effect_names: Vec<String>,
-    pub effect_cost: f64,
+    /// The prompt's composed worst-case cost, exact (exact money XM-1).
+    pub effect_cost: corvid_decimal::Decimal,
     pub effect_confidence: f64,
     /// Provenance Propagation (slice 7b): true when any of this
     /// prompt's declared effects carries `data: grounded`. The
@@ -722,7 +725,8 @@ pub struct IrAgent {
     pub extern_abi: Option<IrExternAbi>,
     pub params: Vec<IrParam>,
     pub return_ty: Type,
-    pub cost_budget: Option<f64>,
+    /// `@budget($...)`, exact as written (exact money XM-1).
+    pub cost_budget: Option<corvid_decimal::Decimal>,
     pub wrapping_arithmetic: bool,
     /// True when the source carries `@replayable` or `@deterministic`
     /// (`@deterministic` implies `@replayable`). Lowered from

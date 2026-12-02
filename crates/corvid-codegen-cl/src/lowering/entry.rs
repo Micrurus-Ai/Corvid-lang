@@ -339,7 +339,9 @@ pub(super) fn emit_entry_main(
         builder.switch_to_block(bench_body_b);
         let trial_idx = builder.block_params(bench_body_b)[0];
         if let Some(bound) = entry_agent.cost_budget {
-            emit_budget_scope_begin(&mut builder, module, runtime, bound);
+            // A number from the exact amount until native code carries
+            // decimal text (exact money XM-2).
+            emit_budget_scope_begin(&mut builder, module, runtime, bound.to_float());
         }
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
         if entry_agent.cost_budget.is_some() {
@@ -406,7 +408,9 @@ pub(super) fn emit_entry_main(
             emit_release(&mut builder, module, runtime, entry_name_val);
         }
         if let Some(bound) = entry_agent.cost_budget {
-            emit_budget_scope_begin(&mut builder, module, runtime, bound);
+            // A number from the exact amount until native code carries
+            // decimal text (exact money XM-2).
+            emit_budget_scope_begin(&mut builder, module, runtime, bound.to_float());
         }
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
         if entry_agent.cost_budget.is_some() {

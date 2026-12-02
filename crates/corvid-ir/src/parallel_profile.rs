@@ -27,14 +27,15 @@ use std::collections::HashSet;
 /// and whether every one of them is reversible.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArmEffectProfile {
-    pub cost: f64,
+    /// Exact (exact money XM-1).
+    pub cost: corvid_decimal::Decimal,
     pub reversible: bool,
 }
 
 impl ArmEffectProfile {
     pub fn zero() -> Self {
         Self {
-            cost: 0.0,
+            cost: corvid_decimal::Decimal::ZERO,
             reversible: true,
         }
     }
@@ -44,13 +45,15 @@ impl ArmEffectProfile {
     /// reversible only if every arm is).
     pub fn combine(self, other: Self) -> Self {
         Self {
-            cost: self.cost + other.cost,
+            // A worst case past what `Decimal` holds is held at the
+            // largest amount, as the cost analysis holds it.
+            cost: corvid_types::effects::amount::add(self.cost, other.cost),
             reversible: self.reversible && other.reversible,
         }
     }
 
     fn irreversible() -> Self {
-        Self { cost: 0.0, reversible: false }
+        Self { cost: corvid_decimal::Decimal::ZERO, reversible: false }
     }
 }
 

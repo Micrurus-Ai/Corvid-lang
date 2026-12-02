@@ -23,7 +23,7 @@ impl<'ir> Interpreter<'ir> {
         if let Some(budget) = saved_budget {
             self.enclosing_budgets.push(super::EnclosingBudget { budget, spent_before: saved_used });
         }
-        self.cost_budget = agent.cost_budget.map(|budget| super::exact_amount(budget, agent.span)).transpose()?;
+        self.cost_budget = agent.cost_budget;
         self.cost_used = super::Decimal::ZERO;
         let flow = self.eval_block(&agent.body).await;
         let spent = self.cost_used;
@@ -62,7 +62,7 @@ impl<'ir> Interpreter<'ir> {
             sub.env = env;
             sub.local_names = local_names;
             sub.stream_sender = Some(sender);
-            sub.stream_cost_budget = agent.cost_budget.and_then(|budget| super::Decimal::from_float(budget).ok());
+            sub.stream_cost_budget = agent.cost_budget;
             let outcome = sub.eval_block(&agent.body).await;
             let maybe_sender = sub.stream_sender.take();
             match outcome {
@@ -175,7 +175,7 @@ impl<'ir> Interpreter<'ir> {
 
     fn stream_limit_violation(&self, chunk: &StreamChunk, span: Span) -> Option<InterpError> {
         let budget = self.stream_cost_budget?;
-        let used = super::exact_amount(chunk.cost, span).and_then(|cost| super::add_spend(self.stream_cost_used, cost, span));
+        let used = super::add_spend(self.stream_cost_used, chunk.cost, span);
         match used {
             Err(error) => Some(error),
             Ok(used) if used > budget => Some(InterpError::new(
@@ -348,7 +348,7 @@ impl<'ir> Interpreter<'ir> {
                     let _ = sender.send_chunk(Err(err)).await;
                     return Ok(Flow::Return(Value::Nothing));
                 }
-                if let Ok(spent) = super::exact_amount(chunk.cost, *span).and_then(|cost| super::add_spend(self.stream_cost_used, cost, *span)) {
+                if let Ok(spent) = super::add_spend(self.stream_cost_used, chunk.cost, *span) {
                     self.stream_cost_used = spent;
                 }
                 if !sender.send_chunk(Ok(chunk)).await {

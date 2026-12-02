@@ -474,9 +474,8 @@ impl<'a> Lowerer<'a> {
                     };
                     let cost = |key: &str| {
                         m.fields.iter().find_map(|f| match &f.value {
-                            // The IR carries the amount as a number; the runtime reads it back
-                            // exactly, since it is the shortest float of an exact amount.
-                            corvid_ast::DimensionValue::Cost(amount) if f.name.name == key => Some(amount.to_float()),
+                            // Exact, as written (exact money XM-1).
+                            corvid_ast::DimensionValue::Cost(amount) if f.name.name == key => Some(*amount),
                             _ => None,
                         })
                     };
@@ -713,7 +712,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let effect_refs: Vec<&str> = effect_names.iter().map(|n| n.as_str()).collect();
         let profile = self.effect_registry.compose(&effect_refs);
-        let effect_cost = numeric_profile_dimension(&profile, "cost");
+        let effect_cost = cost_profile_dimension(&profile);
         let effect_reversible = profile_is_reversible(&profile);
         IrTool {
             // The connector's `circuit_breaker: N` becomes the
@@ -1089,7 +1088,7 @@ impl<'a> Lowerer<'a> {
         // for effect-aware `parallel` scheduling (slice 52d-1).
         let effect_refs: Vec<&str> = effect_names.iter().map(|n| n.as_str()).collect();
         let profile = self.effect_registry.compose(&effect_refs);
-        let effect_cost = numeric_profile_dimension(&profile, "cost");
+        let effect_cost = cost_profile_dimension(&profile);
         let effect_reversible = profile_is_reversible(&profile);
         IrTool {
             python: None,
@@ -1232,7 +1231,7 @@ impl<'a> Lowerer<'a> {
                 .collect(),
             history_param,
             effect_names,
-            effect_cost: numeric_profile_dimension(&profile, "cost"),
+            effect_cost: cost_profile_dimension(&profile),
             effect_confidence: confidence_profile_dimension(&profile),
             produces_grounded,
             cites_strictly_param,
@@ -3049,11 +3048,11 @@ fn lower_connector_auth(auth: &ConnectorAuth) -> IrConnectorAuth {
     }
 }
 
-fn numeric_profile_dimension(profile: &corvid_types::effects::ComposedProfile, dim: &str) -> f64 {
-    match profile.dimensions.get(dim) {
-        Some(corvid_ast::DimensionValue::Cost(value)) => value.to_float(),
-        Some(corvid_ast::DimensionValue::Number(value)) => *value,
-        _ => 0.0,
+/// A composed profile's worst-case cost, exact (exact money XM-1).
+fn cost_profile_dimension(profile: &corvid_types::effects::ComposedProfile) -> corvid_decimal::Decimal {
+    match profile.dimensions.get("cost") {
+        Some(corvid_ast::DimensionValue::Cost(value)) => *value,
+        _ => corvid_decimal::Decimal::ZERO,
     }
 }
 
@@ -3075,14 +3074,13 @@ fn profile_is_reversible(profile: &corvid_types::effects::ComposedProfile) -> bo
     )
 }
 
-fn agent_cost_budget(agent: &AgentDecl) -> Option<f64> {
+fn agent_cost_budget(agent: &AgentDecl) -> Option<corvid_decimal::Decimal> {
     agent
         .constraints
         .iter()
         .filter(|constraint| canonical_dimension_name(&constraint.dimension.name) == "cost")
         .filter_map(numeric_constraint_value)
         .min()
-        .map(|budget| budget.to_float())
 }
 
 fn is_wrapping_int_binop(op: BinaryOp, ty: Option<&Type>) -> bool {
