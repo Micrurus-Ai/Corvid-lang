@@ -1837,6 +1837,7 @@ impl<'a> Lowerer<'a> {
                 backoff,
                 timeout_ms,
                 fallback,
+                failure,
                 ..
             } => IrExprKind::TryRetry {
                 body: Box::new(self.lower_expr(body)),
@@ -1844,6 +1845,10 @@ impl<'a> Lowerer<'a> {
                 backoff: *backoff,
                 timeout_ms: *timeout_ms,
                 fallback: fallback.as_ref().map(|f| Box::new(self.lower_expr(f))),
+                failure: failure.as_ref().and_then(|name| match self.bindings.get(&name.span) {
+                    Some(Binding::Local(local)) => Some(*local),
+                    _ => None,
+                }),
             },
             Expr::Replay {
                 trace,
@@ -2000,6 +2005,12 @@ impl<'a> Lowerer<'a> {
                         args: Vec::new(),
                     }
                 }
+                Some(Binding::BuiltIn(BuiltIn::FailureCase(kind))) => IrPattern::Variant {
+                    owner: corvid_types::FAILURE_KIND_TYPE_ID,
+                    variant_index: kind.index() as _,
+                    variant_name: kind.name().to_string(),
+                    args: Vec::new(),
+                },
                 Some(Binding::BuiltIn(b)) => match conflict_case(*b) {
                     Some(case) => conflict_pattern(case, Vec::new()),
                     None => IrPattern::None_,

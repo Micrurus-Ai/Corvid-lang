@@ -1,7 +1,7 @@
 # The fallback sees which failure happened: `else failure -> ...`
 
-**Status:** proposal, 2026-11-28. Shared grammar: needs a working day without objection from frontend development before it is built (AGENTS.md, "Grammar shared with the frontend").
-**Owner:** backend (Claude Code, Mac session).
+**Status:** proposal, 2026-11-28; built without objection from frontend development. FV-1 built 2026-12-02 (see "As built").
+**Owner:** backend (Claude Code, Windows session, from FV-1, 2026-12-02; proposed by the Mac session, which handed it over).
 **Roadmap:** "The fallback sees which failure happened" under `try ... else` in [backend-ai-roadmap](../backend-ai-roadmap.md); parent [recoverable failures](recoverable-failures.md).
 
 ## The problem
@@ -75,7 +75,7 @@ A program matches on it like any enum, so a new kind added later is a compile er
 
 ## Slices
 
-- [ ] FV-1. Parser, checker and interpreter: `else name -> expr`, `Failure` and `FailureKind`; failures recorded with their kind and call, and replayed with them.
+- [x] FV-1. Parser, checker and interpreter: `else name -> expr`, `Failure` and `FailureKind`; failures recorded with their kind and call, and replayed with them. Built 2026-12-02.
 - [ ] FV-2. Native code: the held outage carries its kind and call, and the fallback reads them through the runtime.
 - [ ] FV-3. The contract publishes `Failure` and `FailureKind` for clients.
 
@@ -83,3 +83,12 @@ A program matches on it like any enum, so a new kind added later is a compile er
 
 - A failure the program raises itself. `Err` already does that, and stays the way to fail on purpose.
 - Bugs and decisions: they are never caught, so they never become a `Failure`.
+
+## As built (FV-1, 2026-12-02)
+
+- **One list of kinds.** `FailureKind` lives in `corvid-trace-schema`, beside the trace that records it, and `corvid-ast` re-exports it. The runtime's outage rule now returns a kind (`RuntimeError::outage_kind`, `InterpErrorKind::outage_kind`), and `is_outage` is "has a kind", so a failure cannot be an outage without a kind or the other way round.
+- **The kinds are patterns, not names in scope.** `Tool`, `Model`, `Database`, `Timeout` and `Unusable` resolve as `FailureKind` cases only in a `match` pattern, and only when the program declares no variant of that name, the precedent `Conflict`'s `Deleted` set. A program that already has a `Timeout` variant keeps it. No expression builds a kind, because only a caught outage makes a failure.
+- **`call` names the call the interpreter saw fail.** `eval_call` tags an outage coming out of a tool, connector, prompt or model call with that call's declared name; an agent in between keeps the innermost call. A timeout names the outside call the attempt was waiting on, shared across agent calls and `parallel` arms. When an attempt expires before any call starts, `call` is empty. A database failure names its database.
+- **The message is scrubbed where the failure starts.** A failing tool that echoed a `Secret` argument returns its error with that text replaced, not only in the record, so an uncaught error printed or logged holds no secret either. The fallback's message also has every secret the run's trace redacts (`Tracer::redact_text`) replaced.
+- **Recorded and replayed with kind and call.** `recorded_failure` writes `__corvid_failure_kind__` and `__corvid_failed_call__`; a trace written before them replays a caught outage as `Tool`, with one warning.
+- **Narrowed, by refusal:** native code refuses a fallback that reads the failure by name (`FailureValueNotNative`, FV-2), and a `Failure` has no JSON form until the contract publishes it (FV-3). Both are on the roadmap.

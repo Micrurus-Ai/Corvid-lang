@@ -76,6 +76,8 @@ fn rewrite(ty: &mut Type) -> bool {
         | Type::JsonValue
         | Type::JsonBuilder
         | Type::RegexMatch
+        | Type::Failure
+        | Type::FailureKind
         | Type::Decimal
         | Type::Duration
         | Type::Instant

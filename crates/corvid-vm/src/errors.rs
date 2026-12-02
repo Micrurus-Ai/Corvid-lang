@@ -18,17 +18,30 @@ pub struct InterpError {
     /// `span` is in: an agent from an imported module has that module's
     /// spans (`IrFile::agent_sources`).
     pub agent: Option<String>,
+    /// The tool, connector, prompt or model call an outage came out of,
+    /// by its declared name, set where the call returns it. A
+    /// `try ... else failure -> ...` fallback reads it as `failure.call`.
+    pub call: Option<String>,
 }
 
 impl InterpError {
     pub fn new(kind: InterpErrorKind, span: Span) -> Self {
-        Self { kind, span, agent: None }
+        Self { kind, span, agent: None, call: None }
     }
 
     /// Whether this failure is the outside world's (see
     /// [`InterpErrorKind::is_outage`]).
     pub fn is_outage(&self) -> bool {
         self.kind.is_outage()
+    }
+
+    /// The call this failure came out of: the one the interpreter saw
+    /// return it, else the one the runtime's error names itself.
+    pub fn failed_call(&self) -> Option<String> {
+        self.call.clone().or_else(|| match &self.kind {
+            InterpErrorKind::Runtime(error) => error.failed_call(),
+            _ => None,
+        })
     }
 }
 
@@ -40,9 +53,16 @@ impl InterpErrorKind {
     /// approval, a budget, a confidence floor, a token ceiling) are never
     /// outages.
     pub fn is_outage(&self) -> bool {
+        self.outage_kind().is_some()
+    }
+
+    /// What kind of outage this is, or `None` when it is not one.
+    pub fn outage_kind(&self) -> Option<corvid_ast::FailureKind> {
+        use corvid_ast::FailureKind;
         match self {
-            Self::Timeout { .. } | Self::UnusableReply(_) => true,
-            Self::Runtime(error) => error.is_outage(),
+            Self::Timeout { .. } => Some(FailureKind::Timeout),
+            Self::UnusableReply(_) => Some(FailureKind::Unusable),
+            Self::Runtime(error) => error.outage_kind(),
             Self::UndefinedLocal(_)
             | Self::TypeMismatch { .. }
             | Self::UnknownField { .. }
@@ -62,7 +82,7 @@ impl InterpErrorKind {
             | Self::CallerLacksAuthority { .. }
             | Self::DispatchFailed(_)
             | Self::Marshal(_)
-            | Self::Other(_) => false,
+            | Self::Other(_) => None,
         }
     }
 }

@@ -365,6 +365,18 @@ pub enum Type {
     /// and `message`. At runtime it is an ordinary record value.
     JsonError,
 
+    /// Compiler-known `Failure` — the outage a `try ... else failure ->
+    /// ...` fallback answers. A read-only record whose fields are listed
+    /// by [`crate::builtin_methods::failure_fields`]: `kind`, `call` and
+    /// `message`. Only a caught outage makes one: there is no constructor
+    /// and no reading one from JSON.
+    Failure,
+
+    /// Compiler-known `FailureKind` — what kind of outage a `Failure` is,
+    /// one case per [`corvid_ast::FailureKind`]. A program matches on it;
+    /// a new kind is a compile error at every exhaustive `match`.
+    FailureKind,
+
     /// Compiler-known `RegexMatch` — one match of a regular
     /// expression (B03). A read-only record whose fields are listed by
     /// [`crate::builtin_methods::regex_match_fields`]: `text`, `start`
@@ -485,6 +497,8 @@ impl Type {
             "JsonValue" => Type::JsonValue,
             "JsonBuilder" => Type::JsonBuilder,
             "JsonError" => Type::JsonError,
+            "Failure" => Type::Failure,
+            "FailureKind" => Type::FailureKind,
             "RegexMatch" => Type::RegexMatch,
             "Segment" => Type::Segment,
             "TextChunk" => Type::TextChunk,
@@ -563,6 +577,8 @@ impl Type {
             Type::JsonValue => "JsonValue".into(),
             Type::JsonBuilder => "JsonBuilder".into(),
             Type::JsonError => "JsonError".into(),
+            Type::Failure => "Failure".into(),
+            Type::FailureKind => "FailureKind".into(),
             Type::RegexMatch => "RegexMatch".into(),
             Type::Segment => "Segment".into(),
             Type::TextChunk => "TextChunk".into(),

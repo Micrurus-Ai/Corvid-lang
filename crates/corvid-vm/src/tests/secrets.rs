@@ -164,7 +164,8 @@ agent failed() -> Result<String, String>:
             })
     });
     // The program receives the tool's real result unchanged. Its error is
-    // scrubbed: an uncaught failure is printed and logged.
+    // scrubbed: an uncaught failure is printed and logged, and a fallback
+    // may show `failure.message` to a person or a model.
     let echoed = run_agent(&ir, "echoed", vec![], &rt).await.expect("run");
     assert_eq!(echoed, Value::ResultOk(crate::value::BoxedValue::new(text("you sent tok_echo_31415"))));
     let error = run_agent(&ir, "failed", vec![], &rt).await.expect_err("the tool fails").to_string();
@@ -182,7 +183,7 @@ agent failed() -> Result<String, String>:
     }
     assert!(trace.contains(r#""result":{"__corvid_secret_scrubbed__":"you sent <redacted>"}"#), "{trace}");
     assert!(
-        trace.contains(r#""result":{"__corvid_outage__":true,"__corvid_secret_scrubbed__":true,"__corvid_tool_error__":"tool `fail` failed: bad key <redacted>"}"#),
+        trace.contains(r#""result":{"__corvid_failed_call__":"fail","__corvid_failure_kind__":"Tool","__corvid_outage__":true,"__corvid_secret_scrubbed__":true,"__corvid_tool_error__":"tool `fail` failed: bad key <redacted>"}"#),
         "{trace}"
     );
 }
