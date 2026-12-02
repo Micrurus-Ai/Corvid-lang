@@ -516,20 +516,18 @@ fn resource_attributes(config: &OtelExporterConfig) -> Vec<Value> {
     attrs
 }
 
+/// The span's attributes from the one list both exporters render
+/// (`otel_schema::span_attributes`), each in its OpenTelemetry type.
 fn span_attributes(event: &LineageEvent) -> Vec<Value> {
-    let mut attrs = lineage_to_otel_span(event)
-        .attributes
+    use crate::otel_schema::OtelAttributeValue;
+    crate::otel_schema::span_attributes(event)
         .into_iter()
-        .map(|(key, value)| string_attr(&key, &value))
-        .collect::<Vec<_>>();
-    attrs.push(string_attr("corvid.name", &event.name));
-    attrs.push(int_attr("corvid.started_ms", event.started_ms));
-    attrs.push(int_attr("corvid.ended_ms", event.ended_ms));
-    attrs.push(int_attr("corvid.latency_ms", event.latency_ms));
-    for (key, value) in crate::otel_schema::db_timing_attributes(event) {
-        attrs.push(int_attr(key, value));
-    }
-    attrs
+        .map(|(key, value)| match value {
+            OtelAttributeValue::Text(text) => string_attr(key, &text),
+            OtelAttributeValue::Int(value) => int_attr(key, value),
+            OtelAttributeValue::Float(value) => json!({ "key": key, "value": { "doubleValue": value } }),
+        })
+        .collect()
 }
 
 fn base_metric_attributes(event: &LineageEvent) -> Vec<Value> {

@@ -52,8 +52,11 @@ Per the Phase 40 audit (`docs/phases/phase-40-audit-2026-05-17.md`):
   `crates/corvid-runtime/src/otel_sdk_export.rs` ships span
   emission through the standard `opentelemetry` +
   `opentelemetry-otlp` SDK. Span attributes carry
-  `corvid.guarantee_id` / `corvid.cost_usd` /
-  `corvid.approval_id` / `corvid.replay_key`. The in-process
+  `corvid.guarantee_id` / `corvid.cost_usd` (every digit, as text) /
+  `corvid.approval_id` / `corvid.replay_key`, with the rest of the
+  one attribute list both exporters send
+  (`otel_schema::span_attributes`): the same keys and types whether
+  a span went through the SDK or the JSON export. The in-process
   OTLP receiver test exercises the wire path; the docker-compose
   Jaeger harness is documented at
   `docs/operations/observability-conformance.md`.
