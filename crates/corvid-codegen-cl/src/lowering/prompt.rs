@@ -404,6 +404,11 @@ pub(super) fn lower_prompt_call(
     // `.rodata`: an immortal string, never released.
     let schema_val = emit_string_const(builder, module, runtime, &schema_text, span)?;
     let repair_attempts = builder.ins().iconst(I64, prompt.repair_attempts.unwrap_or(0) as i64);
+    // The prompt's declared cost as exact decimal text, charged when its
+    // model's price charges nothing, as the interpreter charges it (exact
+    // money XM-2); empty when it declares none.
+    let declared_cost_text = if prompt.effect_cost.is_zero() { String::new() } else { prompt.effect_cost.canonical_text().to_string() };
+    let declared_cost = emit_string_const(builder, module, runtime, &declared_cost_text, span)?;
     let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, reply_ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
@@ -425,6 +430,7 @@ pub(super) fn lower_prompt_call(
             trace_payload.values_ptr,
             schema_val,
             repair_attempts,
+            declared_cost,
             plan,
             plan_len,
             table,

@@ -59,6 +59,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     args_ptr: i64,
     schema_json: CorvidString,
     repair_attempts: i64,
+    declared_cost: CorvidString,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const std::ffi::c_void,
@@ -81,12 +82,22 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         crate::ffi_bridge::typed_json::native_value_from_model_reply(reply, plan, plan_len, typeinfos)
             .map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))
     };
+    // The prompt's declared cost (`uses <effect>` with `cost:`), charged
+    // for a call its model's price charges nothing, as the interpreter
+    // charges it (exact money XM-2).
+    let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
+        .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
     let mut attempt_rendered = rendered.clone();
     let mut last_failure = String::new();
     for _attempt in 0..=repair_attempts.max(0) {
         let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref()) {
-            Ok(reply) => reply,
+            Ok(response) => {
+                if let Some(declared) = declared {
+                    charge_declared_when_unpriced(state, &model, response.usage, declared);
+                }
+                response.value
+            }
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                 super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e);
@@ -110,6 +121,18 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // A reply that never fits its type is an unusable reply: an outage
     // on both tiers.
     fail(format!("corvid: unusable reply: {last_failure}"), true, payload)
+}
+
+/// Charges a call `declared` when its model's price charges nothing for
+/// it, every budget open seeing it: the interpreter's rule
+/// (`prompt_call_cost`), so a budget stops both tiers at the same call.
+fn charge_declared_when_unpriced(state: &super::state::BridgeState, model: &str, usage: crate::llm::TokenUsage, declared: corvid_decimal::Decimal) {
+    let runtime = state.corvid_runtime();
+    let model = if model.is_empty() { runtime.default_model().to_string() } else { model.to_string() };
+    let priced = runtime.model_call_cost(&model, usage).unwrap_or(corvid_decimal::Decimal::ZERO);
+    if priced.is_zero() {
+        crate::observation_handles::record_llm_usage(crate::llm::TokenUsage::default(), declared);
+    }
 }
 
 /// A failed prompt call: stop the program with `message`, as the

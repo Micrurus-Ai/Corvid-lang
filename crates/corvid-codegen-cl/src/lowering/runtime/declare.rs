@@ -722,7 +722,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
 
     // The prompt bridge every native prompt call uses (B1b).
     let mut prompt_typed_sig = module.make_signature();
-    for _ in 0..12 {
+    for _ in 0..13 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
     prompt_typed_sig.returns.push(AbiParam::new(I64));
