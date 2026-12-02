@@ -397,9 +397,12 @@ agent brief(text: String) -> String:
   output_cost_per_million = "$0.60"
   ```
 
-  `corvid run` reads it from the program's directory. A compiled
-  binary carries its declared prices, and for now reads an override
-  from the directory it starts in.
+  `corvid run`, `corvid serve` and the other commands read it from the
+  program's project. A compiled binary reads the `corvid.toml` beside
+  it, which `corvid build` copies there, and never one near the
+  directory it is started in. `CORVID_CONFIG=<file>` names another
+  file; a named file that is missing or broken stops the program at
+  start, naming it, and is never priced as if it were absent.
 
 ## Failover
 
@@ -486,7 +489,7 @@ agent problems(code: String) -> List<Issue>:
 
 A `Stream<T>` prompt answers any number of items, zero included. The model is asked for every item as `{"items": [T, ...]}`, and the stream yields each item in order, held to `T` as a whole typed answer is. A prompt that means exactly one value should return `T`, not `Stream<T>`. `Stream<Partial<T>>` is different: it streams snapshots of one value while the model writes it.
 
-Each item arrives as soon as its text is complete, while the model is still writing the rest, when its model streams: a local model imported with `import model` does, and hosted providers will next. A failure part-way, such as a dropped connection or an item that is not an `Issue`, ends the stream there, after the items already delivered. A prompt that has to judge the whole answer gets its items when the answer ends instead. That covers `with repair`, `cites ... strictly`, `with judged`, `calibrated`, a dispatch clause such as `route:`, and anything grounded, because an item already delivered cannot be taken back.
+Each item arrives as soon as its text is complete, while the model is still writing the rest. That works on OpenAI, Anthropic, Gemini, Ollama and a local model imported with `import model`. A failure part-way, such as a dropped connection or an item that is not an `Issue`, ends the stream there, after the items already delivered. A prompt that has to judge the whole answer gets its items when the answer ends instead. That covers `with repair`, `cites ... strictly`, `with judged`, `calibrated`, a dispatch clause such as `route:`, and anything grounded, because an item already delivered cannot be taken back.
 
 ### Passing a Corvid function to a prompt
 

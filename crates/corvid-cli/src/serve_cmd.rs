@@ -306,6 +306,11 @@ pub(crate) fn cmd_serve(
         }
     };
     let mut builder = Runtime::builder();
+    // The model catalog is the program's project's, wherever serve is
+    // started from, as `corvid run` reads it (config location CL-1).
+    if let Some(dir) = std::fs::canonicalize(file).ok().and_then(|source| source.parent().map(Path::to_path_buf)) {
+        builder = builder.model_catalog_root(dir);
+    }
     if let Some(embedder) = rag_embedder.clone() {
         builder = builder.rag_embedder(embedder);
     }
@@ -338,6 +343,10 @@ pub(crate) fn cmd_serve(
         answers,
     )
     .build();
+    if let Some(error) = runtime.model_catalog_error() {
+        eprintln!("error: {error}");
+        return Ok(1);
+    }
 
     // Encryption at rest (K3): every data key the program's databases
     // declare, in its own module or an imported one, is read now, so a
