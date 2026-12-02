@@ -263,7 +263,7 @@ pub(crate) fn cmd_serve(
     // otherwise. A persisted queue survives a restart, so a dangerous
     // action queued for approval is not lost when the server bounces.
     let approval_queue = Arc::new(match &data_dir {
-        Some(dir) => ApprovalQueueRuntime::open(dir.join("approvals.sqlite"))
+        Some(dir) => ApprovalQueueRuntime::open(approval_store_in(dir))
             .context("open durable approval queue for `corvid serve`")?,
         None => ApprovalQueueRuntime::open_in_memory()
             .context("open in-memory approval queue for `corvid serve`")?,
@@ -989,6 +989,12 @@ fn declared_once<T: PartialEq + Copy>(mut declared: impl Iterator<Item = T>, fie
 /// Resolve the durable serve data directory from `CORVID_SERVE_DATA_DIR`
 /// (slice 52f). Returns `None` for the in-memory default, or `Some(dir)`
 /// after creating the directory. An empty value is treated as unset.
+/// The approval queue `corvid serve` keeps in its data directory.
+/// `corvid approvals` opens this same file when no other is named.
+pub(crate) fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("approvals.sqlite")
+}
+
 pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
     match std::env::var("CORVID_SERVE_DATA_DIR") {
         Ok(value) if !value.trim().is_empty() => {

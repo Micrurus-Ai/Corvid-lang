@@ -7,10 +7,14 @@ pub enum AuthCommand {
     /// OAuth state) and the approval queue store. Idempotent —
     /// safe to re-run on every deploy.
     Migrate {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
     },
     /// Manage API keys for service actors.
     Keys {
@@ -65,8 +69,10 @@ pub enum AuthKeysCommand {
     /// in the deploy pipeline) and stored only as an Argon2id
     /// hash. The raw value is echoed back in the output once.
     Issue {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
         #[arg(long)]
         key_id: String,
         #[arg(long)]
@@ -86,16 +92,20 @@ pub enum AuthKeysCommand {
     },
     /// Revoke a previously-issued API key. Idempotent.
     Revoke {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
         #[arg(long)]
         key_id: String,
     },
     /// Rotate an API key: revoke the old key, create a new key
     /// with the same scope fingerprint for the same service actor.
     Rotate {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
         #[arg(long)]
         key_id: String,
         #[arg(long)]
