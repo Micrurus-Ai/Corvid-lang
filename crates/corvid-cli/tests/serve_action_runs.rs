@@ -7,17 +7,17 @@
 //! which holds the prompt that mentions "held" until the test releases it and
 //! fails the one that mentions "fail", and counts every call.
 
+mod serve_support;
+
 use axum::{extract::State, routing::post, Json, Router};
+use serve_support::{request, with, Progress, CSRF_SECRET};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
 const APP: &str = r#"identity users:
     provider google
@@ -89,8 +89,8 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
     let src = dir.path().join("main.cor");
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
-    let ana = seed_actor(&data, "ana");
-    let bo = seed_actor(&data, "bo");
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let bo = serve_support::seed_actor(&data, "bo", "editor");
     std::fs::write(&src, APP).unwrap();
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
@@ -117,41 +117,6 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
     (provider, served, ana, bo)
 }
 
-fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {
-    use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
-    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
-    auth.upsert_actor(AuthActor {
-        id: actor.into(),
-        tenant_id: "public".into(),
-        display_name: actor.into(),
-        actor_kind: "user".into(),
-        auth_method: "oauth".into(),
-        assurance_level: "aal1".into(),
-        role_fingerprint: String::new(),
-        permission_fingerprint: String::new(),
-        created_ms: 0,
-        updated_ms: 0,
-    })
-    .unwrap();
-    auth.grant_actor_role(actor, "editor", 1).unwrap();
-    let token = format!("token-{actor}");
-    let binding = format!("csrf-{actor}");
-    auth.create_session(SessionCreate {
-        id: format!("session-{actor}"),
-        actor_id: actor.into(),
-        tenant_id: "public".into(),
-        raw_token: token.clone(),
-        issued_ms: 1,
-        expires_ms: 9_000_000_000_000,
-        csrf_binding_id: binding.clone(),
-    })
-    .unwrap();
-    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
-    vec![
-        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
-        ("X-CSRF-Token".to_string(), csrf),
-    ]
-}
 
 /// Run blocking socket work off the async test thread, so the fake provider
 /// keeps answering.
@@ -159,90 +124,7 @@ async fn blocking<T: Send + 'static>(port: u16, work: impl FnOnce(u16) -> T + Se
     tokio::task::spawn_blocking(move || work(port)).await.unwrap()
 }
 
-/// One request; answers its status, its headers (lowercased names) and its
-/// body as JSON.
-fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Vec<(String, String)>, Value)> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    write!(stream, "{head}\r\n{body}").ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    let (top, rest) = raw.split_once("\r\n\r\n")?;
-    let mut lines = top.lines();
-    let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let names = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string())).collect();
-    Some((status, names, serde_json::from_str(rest).unwrap_or(Value::String(rest.to_string()))))
-}
 
-/// A live `GET /runs/<run>/progress`, read one event at a time.
-struct Progress {
-    lines: BufReader<TcpStream>,
-}
-
-impl Progress {
-    fn open(port: u16, path: &str, headers: &[(String, String)]) -> (u16, Self) {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        let mut head = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n");
-        for (name, value) in headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        write!(stream, "{head}\r\n").unwrap();
-        let mut lines = BufReader::new(stream);
-        let mut status_line = String::new();
-        lines.read_line(&mut status_line).unwrap();
-        let status = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
-        loop {
-            let mut line = String::new();
-            lines.read_line(&mut line).unwrap();
-            if line.trim().is_empty() {
-                break;
-            }
-        }
-        (status, Self { lines })
-    }
-
-    /// The next `progress` event's ID and data, or `None` once the stream
-    /// ends. Chunked framing lines are skipped.
-    fn next(&mut self) -> Option<(u64, Value)> {
-        let (mut id, mut data) = (None, None);
-        loop {
-            let mut line = String::new();
-            if self.lines.read_line(&mut line).ok()? == 0 {
-                return None;
-            }
-            let line = line.trim_end();
-            if let Some(value) = line.strip_prefix("id:") {
-                id = value.trim().parse().ok();
-            } else if let Some(value) = line.strip_prefix("data:") {
-                data = serde_json::from_str(value.trim()).ok();
-            } else if line.is_empty() {
-                if let (Some(id), Some(data)) = (id, data.take()) {
-                    return Some((id, data));
-                }
-            } else if line == "0" {
-                return None;
-            }
-        }
-    }
-
-    /// Events until one satisfies `until`, which is answered.
-    fn until(&mut self, until: impl Fn(&Value) -> bool) -> Value {
-        loop {
-            let (_, data) = self.next().expect("the stream reaches the expected snapshot");
-            if until(&data) {
-                return data;
-            }
-        }
-    }
-}
 
 fn counts(snapshot: &Value) -> (u64, u64, u64, u64, u64, bool) {
     let group = &snapshot["groups"][0];
@@ -250,11 +132,6 @@ fn counts(snapshot: &Value) -> (u64, u64, u64, u64, u64, bool) {
     (n("total"), n("running"), n("completed"), n("errored"), n("cancelled"), group["closed"].as_bool().unwrap())
 }
 
-fn with(headers: &[(String, String)], extra: (&str, &str)) -> Vec<(String, String)> {
-    let mut all = headers.to_vec();
-    all.push((extra.0.to_string(), extra.1.to_string()));
-    all
-}
 
 /// Start `action` with `body` for `headers` and answer the receipt.
 async fn start(served: &Served, action: &str, body: Value, headers: &[(String, String)]) -> Value {

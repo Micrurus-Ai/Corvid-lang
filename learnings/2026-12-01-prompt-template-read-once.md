@@ -1,0 +1,1 @@
+A prompt's text is filled in once, the same way when interpreted and compiled. An argument is placed exactly as it is, so a person's input containing `{other}` is never replaced with another argument. `{ name }` with spaces is a placeholder, and a brace that names no parameter, such as a JSON example in the instructions, is sent as written.

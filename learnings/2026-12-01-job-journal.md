@@ -1,0 +1,1 @@
+A durable job that runs again, after a failure or an approval, no longer repeats the model calls and tool calls it already made: each is answered from the job's journal, so nothing is paid for or done twice.

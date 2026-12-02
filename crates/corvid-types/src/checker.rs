@@ -245,7 +245,10 @@ fn typecheck_with_everything(
             .iter()
             .any(|d| matches!(d, Decl::Agent(a) if !a.constraints.is_empty()))
     {
-        let summaries = crate::effects::analyze_effects(file, resolved, &registry);
+        // Through the program's imports, so a tool called in another module
+        // counts toward this agent's constraints.
+        let imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
+        let summaries = crate::effects::analyze_effects_with_imports(file, resolved, &registry, imports.as_ref());
         for summary in &summaries {
             for violation in &summary.violations {
                 if matches!(
@@ -281,6 +284,17 @@ fn typecheck_with_everything(
                 ));
             }
         }
+    }
+
+    // Capability routing ranks candidates by price, so a declared candidate
+    // with no price is refused rather than ranked as free (declared model
+    // routing DM-1).
+    for (prompt, model) in model_prices::unpriced_routing_candidates(file) {
+        let required = prompt.capability_required.as_ref().expect("a routing prompt names its capability");
+        c.errors.push(TypeError::new(
+            TypeErrorKind::RoutingCandidateUnpriced { prompt: prompt.name.name.clone(), model: model.name.name.clone(), capability: required.name.clone() },
+            required.span,
+        ));
     }
 
     // A call into another `.cor` module is costed in that module.
@@ -358,7 +372,9 @@ fn typecheck_with_everything(
 
             for constraint in &budget_constraints {
                 let dim = crate::effects::canonical_dimension_name(&constraint.dimension.name);
-                let actual = estimate.dimensions.get(&dim).copied().unwrap_or(0.0);
+                // Exact (exact money EM-3): `@budget($0.30)` admits three
+                // $0.10 calls and refuses a fourth, with no float error.
+                let actual = estimate.dimensions.get(&dim).copied().unwrap_or(crate::effects::amount::Decimal::ZERO);
                 let Some(limit) = crate::effects::numeric_constraint_value(constraint) else {
                     continue;
                 };
@@ -437,6 +453,10 @@ struct Checker<'a> {
     types: HashMap<Span, Type>,
     errors: Vec<TypeError>,
     warnings: Vec<TypeWarning>,
+    /// Whether the declaration being checked is itself `@retired`, so its
+    /// calls to other retired declarations are not warned (RD-1): a library
+    /// retires a family at once.
+    inside_retired: bool,
     stream_views: HashMap<Span, String>,
     imported_calls: HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7): every value-expression
@@ -886,6 +906,7 @@ impl<'a> Checker<'a> {
             types: HashMap::new(),
             errors: Vec::new(),
             warnings: Vec::new(),
+            inside_retired: false,
             stream_views: HashMap::new(),
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
@@ -1006,7 +1027,11 @@ impl<'a> Checker<'a> {
         }
         for decl in &file.decls {
             match decl {
-                Decl::Agent(a) => self.check_agent(a),
+                Decl::Agent(a) => {
+                    self.inside_retired = a.retired.is_some();
+                    self.check_agent(a);
+                    self.inside_retired = false;
+                }
                 Decl::Fn(f) => self.check_fn(f),
                 Decl::Eval(e) => self.check_eval(e),
                 Decl::Test(t) => self.check_test(t),
@@ -1019,6 +1044,54 @@ impl<'a> Checker<'a> {
                 // `temperature: 20` fails compile, not dispatch.
                 Decl::Model(m) => {
                     self.check_model_provider(m);
+                    // A model that draws says at what size, as width by
+                    // height: the provider is never left to pick one.
+                    if m.fields.iter().any(|f| f.name.name == "draws") {
+                        let size = m.fields.iter().find(|f| f.name.name == "size");
+                        let well_formed = size.is_some_and(|f| match &f.value {
+                            corvid_ast::DimensionValue::Name(size) => size
+                                .split_once('x')
+                                .is_some_and(|(w, h)| [w, h].iter().all(|n| n.parse::<u32>().is_ok_and(|n| n > 0))),
+                            _ => false,
+                        });
+                        if !well_formed {
+                            self.errors.push(TypeError::new(
+                                TypeErrorKind::ModelFieldInvalid {
+                                    model: m.name.name.clone(),
+                                    field: "size".into(),
+                                    message: "a model that `draws:` names its size as width by height, such as `size: \"1024x1024\"`; the provider never picks one".into(),
+                                },
+                                size.map_or(m.span, |f| f.span),
+                            ));
+                        }
+                    }
+                    // A model that draws says at what quality: the provider's
+                    // setting decides what each drawing costs, so it is
+                    // declared, never left to the provider's default.
+                    if m.fields.iter().any(|f| f.name.name == "draws")
+                        && !m.fields.iter().any(|f| f.name.name == "quality" && matches!(f.value, corvid_ast::DimensionValue::Name(_)))
+                    {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::ModelFieldInvalid {
+                                model: m.name.name.clone(),
+                                field: "quality".into(),
+                                message: "a model that `draws:` names the provider's quality, such as `quality: low`: it sets what each drawing costs, so it is never left to the provider's default".into(),
+                            },
+                            m.span,
+                        ));
+                    }
+                    // A model that speaks says in whose voice: the provider
+                    // is never left to pick one.
+                    if m.fields.iter().any(|f| f.name.name == "speaks") && !m.fields.iter().any(|f| f.name.name == "voice") {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::ModelFieldInvalid {
+                                model: m.name.name.clone(),
+                                field: "voice".into(),
+                                message: "a model that `speaks:` names its voice, such as `voice: \"alloy\"`; the provider never picks one".into(),
+                            },
+                            m.span,
+                        ));
+                    }
                     self.check_model_prices(m);
                     for f in &m.fields {
                         // `transcribes:` says whether the model turns audio
@@ -1033,6 +1106,32 @@ impl<'a> Checker<'a> {
                                 },
                                 f.span,
                             ));
+                            continue;
+                        }
+                        // `speaks:` and `draws:` name the format the model
+                        // gives (AI breadth B2, B3), one the contract accepts
+                        // as an upload of its kind.
+                        if f.name.name == "speaks" || f.name.name == "draws" {
+                            let (lookup, all): (fn(&str) -> Option<corvid_ast::MediaFormat>, &[corvid_ast::MediaFormat]) = if f.name.name == "speaks" {
+                                (corvid_ast::speech_format, &corvid_ast::SPEECH_FORMATS)
+                            } else {
+                                (corvid_ast::image_format, &corvid_ast::IMAGE_FORMATS)
+                            };
+                            let named = match &f.value {
+                                corvid_ast::DimensionValue::Name(format) => lookup(format).is_some(),
+                                _ => false,
+                            };
+                            if !named {
+                                let formats: Vec<&str> = all.iter().map(|format| format.name).collect();
+                                self.errors.push(TypeError::new(
+                                    TypeErrorKind::ModelFieldInvalid {
+                                        model: m.name.name.clone(),
+                                        field: f.name.name.clone(),
+                                        message: format!("it names the {} format the model gives: {}", if f.name.name == "speaks" { "audio" } else { "image" }, formats.join(", ")),
+                                    },
+                                    f.span,
+                                ));
+                            }
                             continue;
                         }
                         let corvid_ast::DimensionValue::Number(n) = &f.value else {
@@ -1140,6 +1239,8 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod call;
+mod media_routes;
+mod retired;
 mod model_call;
 mod model_decl_call;
 mod model_prices;

@@ -1,5 +1,27 @@
 # Corvid — learnings
 
+`@budget` is exact at compile time too. Three $0.10 calls fit `@budget($0.30)`, and a budget error shows each amount with all its digits, such as `$0.300`, so a tiny cost never reads as `$0.000`.
+
+Embed with no provider: `import model "models/<sentence-transformers folder>" as minilm effects: ...`, then `Embedding<minilm>` columns and `minilm.embed(text)`. The vector length comes from the folder. A text too long for the model is refused; split it with `text.chunks(size)`.
+
+A compiled native program now holds its `@budget` exactly, as the interpreter does: both stop at the same amount, to the cent.
+
+Money in a run is exact. A model call's cost, the usage totals, `observe` and `@budget` are exact decimal amounts, not floating point. Three $0.10 calls fit a $0.30 budget, and long runs no longer drift by fractions of a cent. A budget is charged the cache-read price for a cached call, as the usage ledger already records it.
+
+The installers no longer fail when GitHub's API rate-limits you. They find the latest release from GitHub's website first, and use the API only as a second try.
+
+Rerank search results with a local cross-encoder: `import model "models/<cross-encoder folder>" as ranker effects: ...`, then `ranker.rerank(question, found, fn (c) -> c.text)`. A grounded search reranked stays grounded, so it can still be cited.
+
+An assistant's request waiting for your confirmation now survives a restart of `corvid serve`. If you revoke the assistant's grant before confirming, the request is refused (`410`) and nothing runs.
+
+A model call with no price is no longer counted as free. Its usage record says `cost_known: false`, `observe` reports how many calls had unknown cost (`unknown_cost_calls`), and lineage shows `cost=unknown`. Give the model `input_cost_per_million` and `output_cost_per_million` to know its cost.
+
+Undo a change made in your name with `POST /__activity/<id>/undo`, when the entry's `undo` says `{"available": true}`. Corvid offers undo for any action that only writes tables or calls tools declared `reversible: true`, with nothing to write. If someone changed a row since, the undo is refused with `409` `Conflict.Changed` and their edit is kept.
+
+Draw an image by declaring a model that `draws: png` (or `jpeg`, `webp`) with a `size: "1024x1024"`: `painter.draw(idea)` returns the image as `Bytes`, checked to be in that format, traced and replayed like any model call. A transcript's words reach it only through `trusted(...)`, as they reach any prompt.
+Turn text into speech by declaring a model that `speaks: mp3` (or `wav`, `flac`) with a `voice:`: `narrator.speak(text)` returns the audio as `Bytes`, checked to be in that format, traced and replayed like any model call.
+See what was done in your name. `GET /__activity` lists your own action calls, newest first, and `GET /__activity/<id>` reads one. Each entry says who asked (you, or an assistant under a named grant), your confirmation, any reviewer's approval, and what happened when it ran, each separately. So "you confirmed it, and it failed because the card changed" reads as exactly that. The history survives a restart of `corvid serve`.
+
 Transcribe with a hosted model by declaring it: `model scribe:` with `provider: openai`, `name: "whisper-1"`, `transcribes: true` and `effects:`. Then `scribe.transcribe(audio)` gives the same `Stream<Segment>` a local Whisper folder does, so switching between them changes only the declaration.
 Mark a table of retrieved knowledge `grounded` (`table Chunk grounded:`), and each `nearest` result is `Grounded<Ranked<Chunk>>`, with the row as its source. A prompt can then `cites found strictly` the results, and its answer carries the rows it came from. `where` and `get` still return plain rows.
 Run `corvid tour --topic embeddings` to see a whole search program: a model pinned by name and dimension, a table of passages, an agent that splits a document with `text.chunks` and stores each piece's embedding, and a `nearest` search that keeps the strong matches by `score`.

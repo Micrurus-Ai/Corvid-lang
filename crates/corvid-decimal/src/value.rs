@@ -29,6 +29,13 @@ pub struct Decimal {
     scale: u8,
 }
 
+/// Zero, so a total starts from nothing.
+impl Default for Decimal {
+    fn default() -> Self {
+        Decimal::ZERO
+    }
+}
+
 impl Decimal {
     pub const ZERO: Decimal = Decimal {
         coefficient: 0,

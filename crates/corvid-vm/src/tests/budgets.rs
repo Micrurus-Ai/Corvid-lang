@@ -44,7 +44,7 @@ fn spend_through_a_helper_counts_toward_the_callers_budget() {
          @budget($0.50)\nagent main() -> String:\n    return helper()\n"
     );
     let (budget, used) = budget_failure(&src);
-    assert!((budget - 0.50).abs() < 1e-9 && (used - 0.60).abs() < 1e-9, "budget {budget}, used {used}");
+    assert_eq!((budget, used), (0.50, 0.60), "exactly, with no float error");
 }
 
 /// The caller's spend before the call and the helper's spend add up.
@@ -55,7 +55,7 @@ fn a_callers_and_its_helpers_spend_add_up() {
          @budget($0.80)\nagent main() -> String:\n    first = answer(\"one\")\n    second = helper()\n    return answer(\"three\")\n"
     );
     let (budget, used) = budget_failure(&src);
-    assert!((budget - 0.80).abs() < 1e-9 && (used - 0.90).abs() < 1e-9, "budget {budget}, used {used}");
+    assert_eq!((budget, used), (0.80, 0.90), "exactly, with no float error");
 }
 
 /// A helper with a budget of its own is held to it, inside a caller whose
@@ -67,7 +67,35 @@ fn a_helpers_own_budget_still_holds() {
          @budget($5.00)\nagent main() -> String:\n    return helper()\n"
     );
     let (budget, used) = budget_failure(&src);
-    assert!((budget - 0.50).abs() < 1e-9 && (used - 0.60).abs() < 1e-9, "budget {budget}, used {used}");
+    assert_eq!((budget, used), (0.50, 0.60), "exactly, with no float error");
+}
+
+/// A budget is spent to the cent (exact money EM-1): three calls of $0.10
+/// fit a $0.30 budget exactly. Added as floats they are
+/// 0.30000000000000004, past the budget, and the run used to stop at the
+/// third call though it was within budget.
+#[test]
+fn a_budget_is_spent_exactly_to_the_cent() {
+    let src = format!(
+        "{PROMPT}@budget($0.30)\nagent main() -> String:\n    first = answer(\"one\")\n    second = answer(\"two\")\n    return answer(\"three\")\n"
+    );
+    let ir = ir_of(&src);
+    let rt = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("priced").reply_with_usage(
+            "answer",
+            json!("an answer"),
+            TokenUsage { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cache_read_tokens: 0, cache_write_tokens: 0 },
+        )))
+        .model(RegisteredModel::new("priced").cost_per_token_in(0.05).cost_per_token_out(0.05))
+        .default_model("priced")
+        .build();
+    assert_ne!(0.1_f64 + 0.1 + 0.1, 0.3, "the float sum this replaces is past the budget");
+    let out = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { run_agent(&ir, "main", vec![], &rt).await });
+    assert!(out.is_ok(), "three $0.10 calls fit $0.30 exactly: {out:?}");
 }
 
 /// Within budget, a call tree runs to its answer.
@@ -115,7 +143,7 @@ fn a_declared_price_prices_the_call_a_budget_is_held_to() {
         .expect_err("the declared price makes the budget stop the run");
     match err.kind {
         InterpErrorKind::BudgetExceeded { budget, used } => {
-            assert!((budget - 0.50).abs() < 1e-9 && (used - 0.60).abs() < 1e-9, "budget {budget}, used {used}");
+            assert_eq!((budget, used), (0.50, 0.60), "exactly, with no float error");
         }
         other => panic!("expected BudgetExceeded, got {other:?}"),
     }

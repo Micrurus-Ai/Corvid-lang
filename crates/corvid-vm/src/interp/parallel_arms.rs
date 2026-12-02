@@ -75,7 +75,7 @@ impl<'ir> Interpreter<'ir> {
         }
         let ir = self.ir;
 
-        let results: Vec<(Result<ExprFlow, InterpError>, f64)> = if self.runtime.is_replay_mode() {
+        let results: Vec<(Result<ExprFlow, InterpError>, super::Decimal)> = if self.runtime.is_replay_mode() {
             // REPLAY (slice 52d-3): run arms SEQUENTIALLY in arm
             // order so the substitution cursor consumes the
             // recorded buffers in the same order they were
@@ -94,7 +94,7 @@ impl<'ir> Interpreter<'ir> {
                 sub.arm_gate = Some(group.gate(i));
                 group.branch_started(arm_rt, i);
                 let outcome = sub.eval_expr(arm.expr).await;
-                group.branch_finished(arm_rt, i, outcome_of(&outcome), sub.cost_used);
+                group.branch_finished(arm_rt, i, outcome_of(&outcome), sub.cost_used.to_float());
                 results.push((outcome, sub.cost_used));
             }
             results
@@ -120,7 +120,7 @@ impl<'ir> Interpreter<'ir> {
                     sub.arm_gate = Some(gate);
                     group.branch_started(arm_rt, i);
                     let outcome = sub.eval_expr(expr).await;
-                    group.branch_finished(arm_rt, i, outcome_of(&outcome), sub.cost_used);
+                    group.branch_finished(arm_rt, i, outcome_of(&outcome), sub.cost_used.to_float());
                     (i, outcome, sub.cost_used)
                 });
             }
@@ -132,7 +132,7 @@ impl<'ir> Interpreter<'ir> {
                     None => break,
                 }
             }
-            let mut settled: Vec<Option<(Result<ExprFlow, InterpError>, f64)>> = (0..arms.len()).map(|_| None).collect();
+            let mut settled: Vec<Option<(Result<ExprFlow, InterpError>, super::Decimal)>> = (0..arms.len()).map(|_| None).collect();
             {
                 use futures::stream::StreamExt;
                 while let Some((i, outcome, cost)) = tasks.next().await {
@@ -149,7 +149,7 @@ impl<'ir> Interpreter<'ir> {
             // cancelled and cost nothing.
             settled
                 .into_iter()
-                .map(|s| s.unwrap_or_else(|| (Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span)), 0.0)))
+                .map(|s| s.unwrap_or_else(|| (Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span)), super::Decimal::ZERO)))
                 .collect()
         };
 
@@ -168,7 +168,7 @@ impl<'ir> Interpreter<'ir> {
         // 3. Record per-arm outcomes (observability + the record
         //    52d-3 replay reproduces). A HostEvent, which replay
         //    classifies as metadata and skips.
-        let outcomes: Vec<(ArmOutcome, f64)> = results.iter().map(|(outcome, cost)| (outcome_of(outcome), *cost)).collect();
+        let outcomes: Vec<(ArmOutcome, f64)> = results.iter().map(|(outcome, cost)| (outcome_of(outcome), cost.to_float())).collect();
         let only: Vec<ArmOutcome> = outcomes.iter().map(|(outcome, _)| *outcome).collect();
         group.finish(self.runtime, &outcomes);
         if ArmGroup::was_cancelled(&only) {

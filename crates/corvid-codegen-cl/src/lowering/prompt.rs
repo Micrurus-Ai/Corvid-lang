@@ -37,51 +37,23 @@ fn render_prompt_constant(
     Some(rendered)
 }
 
-/// Parse a prompt template into literal + `{param_name}` segments.
-/// Param names that aren't in `params` produce a codegen error —
-/// matches what the typechecker should already enforce, kept as
-/// belt-and-braces.
+/// A prompt template's literal and `{param_name}` segments, read through
+/// `corvid_ast::prompt_template`, the one reading the checker and the
+/// interpreter use. A brace that names no parameter is literal text, so a
+/// JSON example in the instructions compiles, as the interpreter runs it.
 fn parse_prompt_template<'a>(
     template: &'a str,
     params: &[corvid_ir::IrParam],
-    span: Span,
+    _span: Span,
 ) -> Result<Vec<TemplateSegment<'a>>, CodegenError> {
-    let mut out: Vec<TemplateSegment<'a>> = Vec::new();
-    let mut cursor = 0;
-    let bytes = template.as_bytes();
-    while cursor < bytes.len() {
-        if let Some(open_rel) = template[cursor..].find('{') {
-            let open = cursor + open_rel;
-            if open > cursor {
-                out.push(TemplateSegment::Literal(&template[cursor..open]));
-            }
-            let close_rel = template[open + 1..].find('}').ok_or_else(|| {
-                CodegenError::cranelift(
-                    format!(
-                        "prompt template has unmatched `{{` near offset {open}: `{template}`"
-                    ),
-                    span,
-                )
-            })?;
-            let close = open + 1 + close_rel;
-            let name = template[open + 1..close].trim();
-            let idx = params.iter().position(|p| p.name == name).ok_or_else(|| {
-                CodegenError::cranelift(
-                    format!(
-                        "prompt template references `{{{name}}}` but no such parameter — typechecker should have caught this; available: {:?}",
-                        params.iter().map(|p| &p.name).collect::<Vec<_>>()
-                    ),
-                    span,
-                )
-            })?;
-            out.push(TemplateSegment::Param(idx));
-            cursor = close + 1;
-        } else {
-            out.push(TemplateSegment::Literal(&template[cursor..]));
-            break;
-        }
-    }
-    Ok(out)
+    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    Ok(corvid_ast::prompt_template::template_parts(template, &names)
+        .into_iter()
+        .map(|part| match part {
+            corvid_ast::prompt_template::TemplatePart::Text(text) => TemplateSegment::Literal(text),
+            corvid_ast::prompt_template::TemplatePart::Param(index) => TemplateSegment::Param(index),
+        })
+        .collect())
 }
 
 pub(super) fn emit_string_const(
@@ -305,6 +277,14 @@ pub(super) fn lower_prompt_call(
         ));
     }
 
+    // `with batch` runs in the interpreter's durable jobs for now (batch
+    // requests BR-3); refused here, never sent as an ordinary call.
+    if prompt.batch {
+        return Err(CodegenError::not_supported(
+            format!("prompt `{}` is sent `with batch`, which runs on the interpreter tier for now; native batch calls are planned", prompt.name),
+            span,
+        ));
+    }
     let pinned_locals = runtime.prompt_pins.get(&span);
     let mut arg_vals: Vec<ClValue> = Vec::with_capacity(args.len());
     let outer_temporaries = runtime.return_temporaries.borrow().len();

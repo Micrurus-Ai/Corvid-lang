@@ -146,6 +146,7 @@ pub(super) fn parse_status(status: &str) -> QueueJobStatus {
         "loop_stall_escalated" => QueueJobStatus::LoopStallEscalated,
         "loop_stall_terminated" => QueueJobStatus::LoopStallTerminated,
         "retry_wait" => QueueJobStatus::RetryWait,
+        "provider_wait" => QueueJobStatus::ProviderWait,
         "running" => QueueJobStatus::Running,
         "succeeded" => QueueJobStatus::Succeeded,
         "failed" => QueueJobStatus::Failed,
@@ -173,6 +174,7 @@ pub(super) fn parse_missed_policy(policy: &str) -> ScheduleMissedPolicy {
 pub(super) fn parse_checkpoint_kind(kind: &str) -> JobCheckpointKind {
     match kind {
         "tool_result" => JobCheckpointKind::ToolResult,
+        "call_result" => JobCheckpointKind::CallResult,
         "partial_output" => JobCheckpointKind::PartialOutput,
         _ => JobCheckpointKind::AgentStep,
     }

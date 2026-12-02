@@ -83,11 +83,7 @@ pub struct TailorSignals {
 pub fn tailor_analyze(app: &Path) -> Result<TailorReport> {
     use corvid_driver::{compile_to_ir_with_config_at_path, load_corvid_config_for};
 
-    let app_name = app
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("app path must end in a valid directory name")?
-        .to_string();
+    let app_name = app_name_of(app)?;
 
     let source_path = app.join("src").join("main.cor");
     let source = fs::read_to_string(&source_path)

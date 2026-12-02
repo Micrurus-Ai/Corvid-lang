@@ -1395,9 +1395,14 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              exactly the surface the compiler checked: only PUBLIC \
              agents/prompts/types appear, each callable's declared \
              inputs + return type + AI-native capabilities (streaming, \
-             grounding, approvals, confidence, cost, latency, \
-             pagination) come from its checked signature and composed \
-             effect row, field refinements and `@ui`/`@status`/`@upload` \
+             grounding, approvals, confidence, latency, pagination) \
+             come from its checked signature and composed effect row, \
+             its cost (`capabilities.cost`) is the upper bound the cost \
+             analysis proves for its model and tool calls, priced with \
+             the contract's `models` (an exact decimal `bound_usd`, or \
+             `null` with the structured `unknown_because` reasons; a \
+             served contract prices with the deployment's prices), its \
+             `@budget` is `budget_usd`, field refinements and `@ui`/`@status`/`@upload` \
              attributes carry through from the checked AST, and a \
              private declaration is never exposed. The OpenAPI 3.1 + \
              `corvid-ai.json` projections and every generated SDK read \

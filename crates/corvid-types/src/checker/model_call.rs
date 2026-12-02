@@ -54,6 +54,29 @@ impl<'a> Checker<'a> {
                 ));
                 return Type::Unknown;
             }
+            LoadedModel::Reranker(_) => {
+                for arg in args {
+                    let _ = self.check_expr(arg);
+                }
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::ModelNotCallable {
+                        model: model.to_string(),
+                        reason: format!("a reranker is used through `{model}.rerank(query, items, fn (item) -> text)`"),
+                    },
+                    span,
+                ));
+                return Type::Unknown;
+            }
+            LoadedModel::Embedder(_) => {
+                for arg in args {
+                    let _ = self.check_expr(arg);
+                }
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::ModelNotCallable { model: model.to_string(), reason: format!("an embedding model is used through `{model}.embed(text)`") },
+                    span,
+                ));
+                return Type::Unknown;
+            }
         };
         let signature = file.signature().clone();
         let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
@@ -143,6 +166,11 @@ impl<'a> Checker<'a> {
         args: &[Expr],
         span: Span,
     ) -> Type {
+        // A reranker's text function is typed from its items, so its
+        // arguments are checked in its own order.
+        if matches!(loaded, LoadedModel::Reranker(_)) {
+            return self.check_rerank(model, member, args, span);
+        }
         let arg_types: Vec<(Type, Span)> = args.iter().map(|arg| (self.check_expr(arg), arg.span())).collect();
         let refuse = |checker: &mut Self, reason: String| {
             checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
@@ -159,6 +187,27 @@ impl<'a> Checker<'a> {
                 );
             }
             LoadedModel::Speech(_) => return self.check_transcribe(model, member, &arg_types, span),
+            LoadedModel::Reranker(_) => unreachable!("checked above"),
+            LoadedModel::Embedder(encoder) => {
+                if member.name != "embed" {
+                    return refuse(self, format!("an embedding model has no `{}`; it has `embed(text)`", member.name));
+                }
+                let embedding = Type::Embedding(super::types::local_embedding(model, &encoder));
+                let [(given, arg_span)] = arg_types.as_slice() else {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::ArityMismatch { callee: format!("{model}.embed"), expected: 1, got: arg_types.len() },
+                        span,
+                    ));
+                    return embedding;
+                };
+                if !matches!(given, Type::Unknown) && !given.untainted().is_assignable_to(&Type::String) {
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::TypeMismatch { expected: "String".into(), got: self.type_name(given), context: format!("the text `{model}.embed` embeds") },
+                        *arg_span,
+                    ));
+                }
+                return embedding;
+            }
             LoadedModel::Tokenizer(_) => {}
         }
         let Some(operation) = corvid_models::TokenizerOperation::named(&member.name) else {
@@ -346,4 +395,85 @@ fn tokenizer_result(operation: corvid_models::TokenizerOperation) -> Type {
 /// file that is not audio Corvid reads is refused then, by name.
 fn is_audio_upload(ty: &Type) -> bool {
     matches!(ty, Type::Upload(_))
+}
+
+/// What a reranker scores in an item: the item itself, or the row inside a
+/// search result (`Ranked<T>`, `Grounded<Ranked<T>>`), and whether the
+/// item already carries a score, which a rerank replaces.
+pub(crate) fn reranked_item(item: &Type) -> (Type, bool) {
+    let inner = match item {
+        Type::Grounded(inner) => inner.as_ref(),
+        other => other,
+    };
+    match inner {
+        Type::Ranked(row) => ((**row).clone(), true),
+        _ => (item.clone(), false),
+    }
+}
+
+impl<'a> super::Checker<'a> {
+    /// `ranker.rerank(query, items, fn (item) -> text)` on an imported
+    /// cross-encoder (AI breadth B4): the items best first, each with the
+    /// reranker's score. Items that are search results keep their type with
+    /// the new score, so a grounded result stays grounded; any other item
+    /// becomes `Ranked<T>`.
+    fn check_rerank(&mut self, model: &str, member: &corvid_ast::Ident, args: &[Expr], span: Span) -> Type {
+        let refuse = |checker: &mut Self, reason: String| {
+            checker.errors.push(TypeError::new(TypeErrorKind::ModelNotCallable { model: model.to_string(), reason }, span));
+            Type::Unknown
+        };
+        if member.name != "rerank" {
+            for arg in args {
+                let _ = self.check_expr(arg);
+            }
+            return refuse(self, format!("a reranker has no `{}`; it has `rerank(query, items, fn (item) -> text)`", member.name));
+        }
+        let [query, items, text] = args else {
+            for arg in args {
+                let _ = self.check_expr(arg);
+            }
+            self.errors.push(TypeError::new(TypeErrorKind::ArityMismatch { callee: format!("{model}.rerank"), expected: 3, got: args.len() }, span));
+            return Type::Unknown;
+        };
+        let mismatch = |problem: String| TypeErrorKind::ModelCallMismatch { model: model.to_string(), problem };
+        let query_ty = self.check_expr(query);
+        if !matches!(query_ty, Type::Unknown) && !query_ty.untainted().is_assignable_to(&Type::String) {
+            let problem = format!("`rerank` takes the query as `String`, but was given `{}`", self.type_name(&query_ty));
+            self.errors.push(TypeError::new(mismatch(problem), query.span()));
+        }
+        let items_ty = self.check_expr(items);
+        let item = match &items_ty {
+            Type::List(item) => (**item).clone(),
+            Type::Unknown => Type::Unknown,
+            other => {
+                let problem = format!("`rerank` takes the items as a `List`, but was given `{}`", self.type_name(other));
+                self.errors.push(TypeError::new(mismatch(problem), items.span()));
+                Type::Unknown
+            }
+        };
+        let (scored, rescored) = reranked_item(&item);
+        let text_ty = self.check_expr_as(
+            text,
+            Some(&Type::Function { params: vec![scored.clone()], ret: Box::new(Type::String), effect: corvid_ast::Effect::Safe }),
+        );
+        match &text_ty {
+            Type::Function { params, ret, .. } => {
+                let param_fits = params.len() == 1 && (matches!(params[0], Type::Unknown) || matches!(scored, Type::Unknown) || params[0] == scored);
+                let ret_fits = matches!(**ret, Type::Unknown) || ret.untainted().is_assignable_to(&Type::String);
+                if !param_fits || !ret_fits {
+                    let problem = format!(
+                        "`rerank` takes a function from each `{}` to the text it scores, such as `fn (c) -> c.text`",
+                        self.type_name(&scored)
+                    );
+                    self.errors.push(TypeError::new(mismatch(problem), text.span()));
+                }
+            }
+            Type::Unknown => {}
+            _ => {
+                let problem = "`rerank` takes a function from each item to the text it scores, such as `fn (c) -> c.text`".to_string();
+                self.errors.push(TypeError::new(mismatch(problem), text.span()));
+            }
+        }
+        Type::List(Box::new(if rescored || matches!(item, Type::Unknown) { item } else { Type::Ranked(Box::new(item)) }))
+    }
 }

@@ -9,7 +9,10 @@
 pub mod decl;
 pub mod effect;
 pub mod expr;
+pub mod model_capability;
 pub mod model_price;
+pub mod prompt_template;
+pub mod media_formats;
 pub mod replay_expr;
 pub mod span;
 pub mod stmt;
@@ -19,7 +22,9 @@ pub mod visit;
 pub use decl::*;
 pub use effect::*;
 pub use expr::*;
+pub use model_capability::*;
 pub use model_price::*;
+pub use media_formats::*;
 pub use replay_expr::*;
 pub use span::*;
 pub use stmt::*;
@@ -52,6 +57,7 @@ mod tests {
         // tool get_order(id: String) -> Order
         let get_order = ToolDecl {
             breaker: None,
+            retired: None,
             name: id("get_order"),
             params: vec![Param {
                 name: id("id"),
@@ -71,6 +77,7 @@ mod tests {
         // tool issue_refund(id: String, amount: Float) -> Receipt dangerous
         let issue_refund = ToolDecl {
             breaker: None,
+            retired: None,
             name: id("issue_refund"),
             params: vec![
                 Param {
@@ -156,6 +163,7 @@ mod tests {
 
         let refund_bot = AgentDecl {
             name: id("refund_bot"),
+            retired: None,
             extern_abi: None,
             params: vec![Param {
                 name: id("ticket"),

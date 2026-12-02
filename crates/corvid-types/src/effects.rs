@@ -63,7 +63,8 @@ pub struct ComposedProfile {
 
 #[derive(Debug, Clone)]
 pub struct CostEstimate {
-    pub dimensions: HashMap<String, f64>,
+    /// Each dimension's worst case, exactly (exact money EM-3).
+    pub dimensions: HashMap<String, amount::Decimal>,
     pub tree: CostTreeNode,
     pub warnings: Vec<CostWarning>,
     pub bounded: bool,
@@ -73,7 +74,8 @@ pub struct CostEstimate {
 pub struct CostTreeNode {
     pub name: String,
     pub kind: CostNodeKind,
-    pub costs: HashMap<String, f64>,
+    /// Each dimension's worst case at this step, exactly.
+    pub costs: HashMap<String, amount::Decimal>,
     pub children: Vec<CostTreeNode>,
     /// Where the step is in the source: the call, the statement, or the
     /// agent's declaration. `corvid graph` shows it.
@@ -83,6 +85,19 @@ pub struct CostTreeNode {
     /// The module the step is in, by path, when it is not the file being
     /// analyzed: an imported agent's steps are in its own file.
     pub file: Option<String>,
+    /// For a prompt step, the model calls one run of it makes, with their
+    /// token bounds (model prices MP-4a); `None` for any other step.
+    pub model_calls: Option<cost::PromptCalls>,
+}
+
+impl CostTreeNode {
+    /// Whether a run of this step can send a `with batch` prompt (batch
+    /// requests BR-3): such a step can wait hours, so an action that
+    /// reaches one runs as a durable job (durable action runs DR-1).
+    pub fn reaches_batch(&self) -> bool {
+        self.model_calls.as_ref().is_some_and(|calls| calls.calls.iter().any(|call| call.batch))
+            || self.children.iter().any(CostTreeNode::reaches_batch)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,7 +225,7 @@ impl EffectRegistry {
             DimensionSchema {
                 name: "cost".into(),
                 composition: CompositionRule::Sum,
-                default: DimensionValue::Cost(0.0),
+                default: DimensionValue::Cost(amount::Decimal::ZERO),
             },
         );
         self.dimensions.insert(
@@ -585,6 +600,24 @@ impl EffectRegistry {
         result
     }
 
+    /// Layer the effects `names`, as `from` declares them, onto `profile`
+    /// with this registry's composition rules: how a call into another
+    /// module adds the callee's effects, read in the module that declares
+    /// them, to its caller's profile.
+    pub fn layer_effects(&self, profile: &mut ComposedProfile, from: &EffectRegistry, names: &[&str]) {
+        for &effect_name in names {
+            let Some(effect) = from.effects.get(effect_name) else { continue };
+            for (dim_name, value) in &effect.dimensions {
+                let Some(schema) = self.dimensions.get(dim_name).or_else(|| from.dimensions.get(dim_name)) else {
+                    continue;
+                };
+                let current = profile.dimensions.entry(dim_name.clone()).or_insert_with(|| schema.default.clone());
+                *current = compose_dimension(schema.composition, current, value, dim_name);
+            }
+            profile.effect_names.push(effect_name.to_string());
+        }
+    }
+
     /// Check a composed profile against a set of constraints. Returns
     /// a list of violations.
     pub fn check_constraints(
@@ -644,6 +677,7 @@ impl std::fmt::Display for ConstraintViolation {
     }
 }
 
+pub mod amount;
 mod analyze;
 mod compose;
 mod cost;
@@ -651,7 +685,7 @@ mod grounded;
 mod trust;
 
 pub(crate) use analyze::python_call_target;
-pub use analyze::{analyze_effects, AgentEffectSummary};
+pub use analyze::{analyze_effects, analyze_effects_with_imports, AgentEffectSummary};
 pub use compose::{canonical_dimension_name, compose_dimension_public};
 use compose::{
     compose_dimension, default_for_dimension, dimension_satisfies, format_dim_value,
@@ -660,6 +694,7 @@ use compose::{
 pub use cost::{
     compute_worst_case_cost, compute_route_cost_with_types, compute_worst_case_cost_with_types, CostImports, cost_path_for_dimension, format_numeric_dimension,
     numeric_constraint_value, render_cost_tree,
+    compute_prompt_cost, cost_bound, prompt_calls, CallModel, CostBound, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
 pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,

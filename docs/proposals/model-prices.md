@@ -77,20 +77,100 @@ agent triage(ticket: Ticket) -> Verdict:
   - **At compile time.** The cost analysis already lists every model a prompt can reach (`dearest_local_model`: route arms, ensemble members, progressive stages, rollout, adversarial roles, `escalate_to`). MP-2 reads that one list. A prompt in a `@budget` agent's call tree that can reach a declared model with a billed provider and no price is an error, naming the model, the agent and the two fields.
   - **At run time.** A prompt that names no model is served by `CORVID_MODEL` or the runtime's default, which the checker cannot see. A call made under an open budget, to a billed provider's model with no price from the declaration or `corvid.toml`, is refused before it is sent, naming the model and the fields. It is never sent and recorded at $0. The test mock and local models are not billed providers, so tests and offline runs are unaffected.
   - **Outside a budget.** An unpriced billed call runs, and its cost is recorded as unknown (MP-3 carries it into `llm.usage`, the ledger and lineage), never as $0.
-- [ ] MP-3. The record. `llm.usage` carries the prices the cost was computed from, and `corvid observe` and lineage show unknown as unknown.
+- [x] MP-3. Built 2026-12-01, as designed below, with the flag named `cost_known`, not `priced`: a call to a model whose provider bills nothing (Ollama, a test mock) is known to cost $0, while an unpriced call to a billed provider's model is unknown.
+  - **The record:** `LlmUsageRecord.cost_known`; the `llm.usage` event's `cost_known` and `prices`, the per-million rates (`CallPrices::per_million_json`).
+  - **Totals:** `unknown_cost_calls` in the ledger's totals and the `observe` summary, which leave those calls out of `cost_usd`.
+  - **Lineage:** a span's `cost_known`, left out when true, so old lineage reads unchanged, and rendered as `cost=unknown`.
+  - **Original plan:** the record. `llm.usage` carries the prices the cost was computed from, and `corvid observe` and lineage show unknown as unknown.
   Design, written 2026-11-30 before building:
   - **One flag beside the amount.** About 70 files read `cost_usd`, so its type stays a number of dollars: the known spend, $0 when nothing is known. Beside it, every record gains `priced`: `LlmUsageRecord`, the `llm.usage` event, and each lineage span with model usage. A reader that shows a cost reads `priced` first, so $0 is never shown for an unknown cost.
   - **Where the cost came from.** `llm.usage` carries `prices`: the per-million rates the cost was computed from (the cache rates when B6c's apply), or `null` when the call was unpriced. A replay or an audit recomputes the cost from the event alone.
   - **Totals say what they do not know.** `LlmUsageTotals` and the `corvid observe` summary gain `unpriced_calls`. A total reads "$0.42, plus 3 calls of unknown cost", never "$0.42" alone, and a lineage group sums its known spend and counts its unpriced calls.
   - **Old traces still read.** `priced` and `prices` are read with defaults: a trace recorded before MP-3 has neither, and reads as priced at its recorded `cost_usd`, as it was.
   - **Not here:** exact decimal money (filed on the backend roadmap), and the contract's estimate (MP-4).
-- [ ] MP-4. The contract and the frontend's cost estimate, with frontend development.
+- [x] MP-4. The contract and the frontend's cost estimate, with frontend development. Built 2026-12-01 as MP-4a to MP-4c, below.
   Frontend development answered review item 18 on 2026-11-30, so MP-4 is built to it:
   - each model's prices are two exact decimal strings, in dollars per million tokens;
   - a served contract carries the deployment's effective rates, the `corvid.toml` override included, so the page and the runtime price a call the same way;
   - unknown is told apart from an explicit zero;
   - each action publishes one model-cost upper bound, for the page and an authorized assistant alike. The compiler sets the token and call bounds, and the contract applies the runtime's own pricing. "Up to $X" is shown only when everything the action can reach is bounded and priced; otherwise the bound is unknown;
   - a configured spending cap and the actual charge after a run are separate values from the bound.
+  Design, written 2026-11-30 before building:
+  - **What is wrong today.** `capabilities.max_cost_usd` is documented as the worst case the checker proved, but it is only the callable's own declared effect row. It leaves out every prompt the action reaches and every model's price. A page that shows it understates the cost. MP-4 replaces it; it is not kept beside the new bound, because two cost figures that disagree are worse than one.
+  - **The bound of one prompt call.** Input tokens times the input price, plus output tokens times the output price, with the cost analysis's own multipliers for repair, tool turns, ensembles, progressive stages, adversarial roles and judges (`effect_node_for_prompt`, one place).
+    - **Output tokens:** the prompt's `max_tokens`, which the runtime sends to the provider, so the provider cannot exceed it.
+    - **Input tokens:** bounded by bytes. Every tokenizer of the supported providers produces at most one token per byte of UTF-8, so the rendered prompt's byte length is a sound bound where a characters-over-four estimate is not. The fixed text is counted exactly; each argument rendered into it needs a declared maximum length (`where len(x) <= N`, at most 4 bytes a character); a fixed per-message allowance covers the chat framing.
+    - **The price:** the model's declared per-million prices, as exact decimals (EM-3). A prompt that can reach several models is bounded by the dearest one.
+  - **Known or unknown, never guessed.** An action's bound is the sum over its worst-case path, as `@budget` computes it, and is known only when every prompt on that path is bounded and priced and every loop is bounded. Otherwise it is unknown, and the contract says why: the first prompt with no `max_tokens`, the argument with no maximum length, the model with no price, or the loop with no bound. A billed model with no price is unknown, never $0; a model whose provider bills nothing (Ollama) costs a known $0.
+  - **The contract fields.**
+    - `capabilities.cost`, as frontend development answered on 2026-11-30:
+      - **Known:** only `bound_usd`, an exact decimal string, `"0"` included for a known zero: `{ "bound_usd": "0.0123" }`.
+      - **Unknown:** `bound_usd` is `null` and `unknown_because` is a nonempty list of reasons, each with a `kind` (`no_max_tokens`, `no_max_length`, `unpriced_model`, `unbounded_loop`), a `subject` and a human-readable `message`: `{ "bound_usd": null, "unknown_because": [{ "kind": "no_max_tokens", "subject": "summarize", "message": "Prompt summarize has no max_tokens." }] }`.
+      - **`subject`** is the declaration's qualified ID or the compiler's existing symbol reference where one exists, so an editor links to the right `summarize` when two modules use the name.
+      - **The list** is in a deterministic order, with repeated causes removed. A client shows `message` for a `kind` it does not know, so a new kind never breaks an older page.
+    - `models`: one entry per declared model: `name`, `provider`, the four per-million prices as decimal strings or `null`, and `priced_by`: `declared`, `configured` (`corvid.toml`) or `unpriced`.
+    - `corvid serve` publishes the contract with the deployment's effective prices, the `corvid.toml` override included, and the bound recomputed from them, so the page, an assistant and the runtime price a call the same way.
+    - A spending cap (`@budget`) and a run's actual charge stay separate values: the cap is `capabilities.budget_usd`, and the charge is on the run's status (FP-2) and the activity log (AA-1).
+  - **The three tiers.**
+    - **Backend:** the compiler already holds the cost tree, the models and the bounds; MP-4 adds prices and the input bound to it, and `@budget` gains the same numbers.
+    - **Frontend:** the page shows the exact string, "Up to $0.0123", beside an action's button, or the first reason's `message`; the developer console lists every reason without parsing English. A page that rounds rounds up (`$0.0123` shows as `$0.013` at three places), since rounding down would understate the compiler's bound.
+    - **AI:** an authorized assistant sees the same bound on each declared action, so it can choose a cheaper action or ask the person first.
+  - **Alternatives considered.**
+    - Estimating input tokens as characters over four: refused, it under-estimates, and an "up to" figure must never be exceeded.
+    - A provider tokenizer per model: exact, but it would need every provider's tokenizer at compile time, and the byte bound is already sound.
+    - Keeping `max_cost_usd` for compatibility: refused, it is wrong. Its one frontend reader, the developer console's cost badge (`crates/corvid-abi/src/dev_console.rs`), moves to `capabilities.cost` when MP-4b lands and shows no estimate for an older contract without it. The `@approval` policy's `max_cost_usd` is a different value, the approved spending limit, and keeps its name and meaning.
+    - One `unknown_because` sentence: replaced by the structured list at frontend development's review, so the console and editor need not parse English.
+  - **MP-4a in detail**, written 2026-11-30 after the review:
+    - **Bounds first, prices later.** The compiler records, on each prompt node of the cost tree, the model calls one run of the prompt makes: for each call, the model (a named one, one of several for `route` and `rollout`, or the deployment's default when the prompt names none), an input token bound and an output token bound. A priced bound is then computed from the tree and a price table, which is how the frontend asked for it: the compiler sets the token and call bounds, and the contract applies the runtime's pricing. `corvid serve` prices with the deployment's effective prices and its default model; `corvid build` prices with declared prices only, so a prompt on the default model is unknown there, with that reason.
+    - **The tree's worst case**, as `@budget` computes it: a sequence adds, a branch takes its dearer side, a bounded loop multiplies, an unbounded loop is unknown (`unbounded_loop`). A choice among models takes the dearest.
+    - **The input bound of one call**, in bytes of UTF-8, at one token per byte at most:
+      - the template's fixed text and system messages, exactly;
+      - each `String` argument it renders, at 4 bytes for each character its `where len(x) <= N` allows;
+      - each other argument, in its JSON form: `Int` and `Bool` exactly by their widest value, a `Float` at its longest printed form, and a record or list only when every part is bounded;
+      - the output schema sent with a structured result, exactly;
+      - a fixed allowance per message for the chat framing.
+    - **Unknown inputs.** An argument with no maximum length (`no_max_length`), a conversation history (`unbounded_history`), an image (`image_input`), and a prompt that calls tools, whose results go back to the model (`tool_results`), make the call's input unknown. The output is unknown without `max_tokens` (`no_max_tokens`).
+    - **Reasons** carry the declaration's qualified ID as `subject`, are kept in source order, and are deduplicated.
+  - **MP-4a built 2026-12-01**, as detailed above, with two more unknown kinds: `reply_fed_back` (repair and the judged guard send the model's reply back, and a reply has no byte bound) and `model_chosen_at_run_time` (capability routing, and the default model when the pricer does not know it). The reply schema's tokens are counted by the pricer, where the IR builds the schema.
+  - **MP-4b built 2026-12-01.** `capabilities.cost`, `capabilities.budget_usd` and the contract's `models`, priced by `corvid serve` with the runtime's effective prices and default model. The bound also counts each tool and connector step's declared `cost:`, which is money the action spends as `@budget` counts it, and takes the dearest of the input and cache prices for input tokens.
+  - **MP-4c built 2026-12-01.** After lowering, a budgeted agent whose priced bound (`ContractPricing`, declared prices, schemas measured from the IR) is known and over its `@budget` does not compile, with the effect-cost check's code and guarantee. An unknown bound is left to the run. The source-only compile path now runs the post-lowering checks too.
+  - **Slices.** MP-4a: the bound in the cost analysis, with the prompt input bound and the unknown reasons, and tests. MP-4b: the contract fields and `corvid serve`'s effective prices, with the frontend told. MP-4c: `@budget` uses the priced bound, so a budgeted agent's worst case includes its model calls.
+  - **Found while designing:** when a provider reports no usage, the interpreter charges a characters-over-four estimate (`effect_compose::estimate_tokens`), which can charge a budget less than the call cost. Filed on the backend roadmap.
+
+## Exact money (EM)
+
+Planned 2026-11-30, from the backend roadmap's "Money is `f64` in the run-time cost path". A call's cost, the ledger and the run-time budget check add floating-point dollars, so a long run can drift and a budget compares with a tolerance, in a language that promises exact `Decimal` and checked arithmetic.
+
+**The design.**
+- **One exact type.** Costs are `corvid_decimal::Decimal`, the type behind the language's own `Decimal`, so there is no second money type.
+- **Amounts enter exactly.** A written amount (`$0.15`, `@budget($0.50)`) is read into the runtime through `Decimal::from_float`, which takes the shortest decimal that reads back as the parsed number, so the amount is exactly what was written. That is why the parser can wait: its `f64` is read back exactly at the boundary.
+- **Exact arithmetic after that.** A call's cost is its tokens times the per-million rate, divided by a million: an exact shift of scale, never rounded. Sums are checked additions; an overflow is an error, never a wrap.
+- **The budget compares exactly.** `used > budget` with no tolerance. The message prints both amounts exactly.
+- **Outside, as today.** Reports and JSON keep `cost_usd` as a number for existing readers, derived from the exact amount, and gain the exact amount as a decimal string where a reader needs it. The contract (MP-4) carries decimal strings, as frontend review item 18 answered.
+
+**Slices.**
+- [x] EM-1. Built 2026-11-30.
+  - **Prices:** `CallPrices` holds exact per-million amounts, built from a declaration's per-million price or a catalog entry's per-token price.
+  - **A call's cost:** `CallPrices::cost` multiplies each rate by its tokens, adds them, and moves the point six places. The result is exact, at the amount's own scale. A price written past 22 decimal places is the one case rounded, at the 28th place.
+  - **Overflow:** `model_call_cost` returns `Result`. A cost past an exact amount is recorded as unknown, never as $0.
+  - **The ledger:** each usage record's `cost_usd`, the totals and the `observe` summary are exact. A call whose cost would carry a total past an exact amount is counted with the unknown-cost calls.
+  - **The interpreter:** budgets, spend, enclosing budgets and each prompt's cost are exact. `charge_cost` compares with no tolerance, and so does the fan-out's up-front check, which had used one of `1e-12`. A spend past an exact amount is an error.
+  - **Outside:** reports, JSON, lineage and `BudgetExceeded` keep their numbers, now read from the exact amount.
+  - **Original plan:** the runtime and the interpreter: `CallPrices` and declared prices as `Decimal` per million, `model_call_cost` exact, the ledger's totals exact, and the interpreter's budgets (`charge_cost`, enclosing budgets) compared exactly.
+- [x] EM-2. Built 2026-11-30.
+  - **Exact spend:** the native observation scopes keep each spend and budget as `Decimal`. `record_llm_usage` takes the exact cost that `model_call_cost` gives, and an arm's `Spend` is exact.
+  - **Overflow stops the run:** a spend past what `Decimal` holds passes every budget, so the program stops rather than wrap. The C interface reads that spend as infinite.
+  - **The C edge:** a budget handed in as a number, from compiled code or a C host, is read exactly. One that is not a finite number holds to nothing. `corvid_observation_cost_usd` and the trace still report a number, now derived from the exact amount.
+  - **Original plan:** native code: the observation scopes' spend and bounds (`observation_handles`) as `Decimal`, so a compiled binary's budget stop is exact too.
+- [x] EM-3. Built 2026-11-30.
+  - **Read as written:** `$0.15` in source is `Decimal` from its digits, never through a float. The AST's `DimensionValue::Cost` is `Decimal`, and so are config defaults.
+  - **The cost analysis:** every worst case (`cost`, `tokens`, `latency_ms`) adds and multiplies exactly. A worst case past what `Decimal` holds is held at the largest amount, an over-estimate that every budget refuses; a budget bound must never under-estimate.
+  - **The budget check:** `@budget` compares with no tolerance, and so do the composition-law checks, which had used `1e-9`.
+  - **One money format:** budget errors, `corvid cost` and `corvid graph` all use `format_numeric_dimension`, which shows every digit and at least three decimals. Before, a budget error rounded to four places, so a $0.00002 cost read as `$0.0000`.
+  - **On the wire:** the AST's JSON keeps a cost as a number when the number reads back as exactly the same amount, and writes decimal text otherwise (`corvid_decimal::json_number`). The ABI, the contract, the graph document and the IR carry numbers derived from the exact amounts.
+  - **Original plan:** the compile-time check: the AST's `Cost` and the cost analysis as `Decimal`, so `@budget` adds worst cases exactly.
+
+**Alternatives.** Integer micro-dollars are exact but fix a precision: a price of $0.075 per million is 0.000000075 a token, below a micro-dollar, and an integer of nano-dollars overflows in long runs. Arbitrary-precision rationals are exact but slow, and print awkwardly. `Decimal` is exact to 28 places, with a 38-digit coefficient, is checked, and is already the language's.
 
 ## Non-scope
 

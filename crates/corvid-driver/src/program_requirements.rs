@@ -140,7 +140,7 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
     let mut computed_secret_names = Vec::new();
     let mut calls_models = false;
     corvid_ir::for_each_expr(&ir, &mut |_, expr| {
-        if matches!(&expr.kind, IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. }, .. }) {
+        if matches!(&expr.kind, IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. }, .. }) {
             calls_models = true;
         }
     });

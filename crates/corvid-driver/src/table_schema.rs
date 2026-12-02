@@ -182,8 +182,7 @@ fn embedding_models(ir: &corvid_ir::IrFile, record: &corvid_ir::IrType) -> Vec<(
                 },
                 _ => return None,
             };
-            let model = ir.models.iter().find(|model| model.name == of.model)?;
-            let identity = corvid_runtime::embedding_column::model_identity(model.provider.as_deref()?, model.provider_model.as_deref()?);
+            let identity = corvid_runtime::embedding_column::ir_embedding_identity(ir, &of.model)?;
             Some((field.name.clone(), identity))
         })
         .collect()

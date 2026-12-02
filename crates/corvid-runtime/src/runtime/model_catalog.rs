@@ -39,17 +39,68 @@ impl Runtime {
             if declaration.transcribes {
                 self.register_transcription_model(&declaration.name, provider, model_id);
             }
+            if let (Some(format), Some(voice)) = (&declaration.speaks, &declaration.voice) {
+                self.register_speech_model(&declaration.name, provider, model_id, format, voice);
+            }
+            if let (Some(format), Some(size), Some(quality)) = (&declaration.draws, &declaration.size, &declaration.quality) {
+                self.register_image_model(&declaration.name, provider, model_id, format, size, quality);
+            }
         }
         if let Some(price) = declaration.price {
             self.declared_prices.write().unwrap().insert(declaration.name.clone(), price);
         }
+        if let Some(candidate) = routing_candidate(declaration) {
+            self.declared_routing.write().unwrap().register(candidate);
+        }
+    }
+
+    /// The models capability routing chooses among (declared model routing
+    /// DM-1): the program's declared language models, beneath the
+    /// deployment's `corvid.toml` catalog. An entry of the same name in
+    /// `corvid.toml` overrides the declaration; one that gives no price
+    /// keeps the declared price, as a call is priced.
+    fn routing_catalog(&self) -> ModelCatalog {
+        let mut merged = self.declared_routing.read().unwrap().clone();
+        for name in self.model_catalog.names() {
+            let Some(configured) = self.model_catalog.get(&name) else { continue };
+            let mut entry = configured.clone();
+            if let (false, Some(declared)) = (entry.priced, merged.get(&name)) {
+                entry.cost_per_token_in = declared.cost_per_token_in;
+                entry.cost_per_token_out = declared.cost_per_token_out;
+                entry.cost_per_cache_read_token = declared.cost_per_cache_read_token;
+                entry.cost_per_cache_write_token = declared.cost_per_cache_write_token;
+                entry.cost_per_batch_token = declared.cost_per_batch_token;
+            }
+            merged.register(entry);
+        }
+        merged
     }
 
     /// What a call to `model` with this usage cost, its cache reads and
     /// writes at their own prices (AI breadth B6c). A model priced by
     /// neither its declaration nor `corvid.toml` costs $0.
-    pub fn model_call_cost(&self, model: &str, usage: crate::llm::TokenUsage) -> f64 {
-        self.model_prices(model).map_or(0.0, |prices| prices.cost(usage))
+    ///
+    /// Exact (exact money EM-1). An amount past what `Decimal` holds is an
+    /// error naming the model, so it is never charged as $0.
+    pub fn model_call_cost(&self, model: &str, usage: crate::llm::TokenUsage) -> Result<corvid_decimal::Decimal, RuntimeError> {
+        self.model_call_cost_for(model, usage, false)
+    }
+
+    /// [`Self::model_call_cost`] for a call sent ordinarily or, with
+    /// `batch`, through the provider's batch API, at the batch prices when
+    /// the model declares them (batch requests BR-3).
+    pub fn model_call_cost_for(&self, model: &str, usage: crate::llm::TokenUsage, batch: bool) -> Result<corvid_decimal::Decimal, RuntimeError> {
+        match self.model_prices(model).map(|prices| if batch { prices.for_batch() } else { prices }) {
+            None => Ok(corvid_decimal::Decimal::ZERO),
+            Some(prices) => prices
+                .cost(usage)
+                .map_err(|error| RuntimeError::Other(format!("the cost of a call to `{model}` is past an exact amount: {error}"))),
+        }
+    }
+
+    /// [`Self::model_call_cost`] as a number, for estimates and routing.
+    fn model_call_cost_estimate(&self, model: &str, usage: crate::llm::TokenUsage) -> f64 {
+        self.model_call_cost(model, usage).map_or(0.0, |cost| cost.to_float())
     }
 
     /// The prices a call to `model` is charged at: a `corvid.toml` price
@@ -58,10 +109,22 @@ impl Runtime {
         if model.is_empty() {
             return None;
         }
-        if let Some(configured) = self.model_catalog.get(model).filter(|entry| entry.priced) {
-            return Some(configured.prices());
+        if self.model_price_is_configured(model) {
+            return self.model_catalog.get(model).and_then(|configured| configured.prices());
         }
-        self.declared_prices.read().unwrap().get(model).map(|price| price.prices())
+        self.declared_prices.read().unwrap().get(model).and_then(|price| price.prices())
+    }
+
+    /// Whether [`Self::model_prices`] takes `model`'s price from the
+    /// deployment's `corvid.toml`, over the program's declaration: what a
+    /// served contract reports as `configured` (model prices MP-4b).
+    pub fn model_price_is_configured(&self, model: &str) -> bool {
+        self.model_catalog.get(model).is_some_and(|entry| entry.priced)
+    }
+
+    /// The provider that serves `model` here, by its provider-table name.
+    pub fn model_provider_name(&self, model: &str) -> Option<&'static str> {
+        self.llms.serving_provider(model).map(|provider| provider.name)
     }
 
     pub fn provider_health(&self) -> Vec<ProviderHealth> {
@@ -84,7 +147,7 @@ impl Runtime {
         if let Some(err) = &self.model_catalog_error {
             return Err(err.clone());
         }
-        self.model_catalog.select_cheapest_by_capability(
+        self.routing_catalog().select_cheapest_by_capability(
             required_capability,
             prompt_tokens,
             completion_tokens,
@@ -101,7 +164,7 @@ impl Runtime {
         if let Some(err) = &self.model_catalog_error {
             return Err(err.clone());
         }
-        self.model_catalog.select_cheapest_by_requirements(
+        self.routing_catalog().select_cheapest_by_requirements(
             required_capability,
             required_output_format,
             prompt_tokens,
@@ -118,11 +181,11 @@ impl Runtime {
         if let Some(err) = &self.model_catalog_error {
             return Err(err.clone());
         }
-        let mut selection = self.model_catalog.describe_named_model(model_name, prompt_tokens, completion_tokens);
+        let mut selection = self.routing_catalog().describe_named_model(model_name, prompt_tokens, completion_tokens);
         // What the call costs comes from the one place every reader asks,
         // so the budget, the ledger and the routing reports agree (model
         // prices MP-1): the catalog alone does not hold declared prices.
-        selection.cost_estimate = self.model_call_cost(
+        selection.cost_estimate = self.model_call_cost_estimate(
             model_name,
             crate::llm::TokenUsage {
                 prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
@@ -179,4 +242,37 @@ impl Runtime {
         let mantissa = next >> 11;
         Ok(mantissa as f64 / ((1_u64 << 53) as f64))
     }
+}
+
+/// A declared model as a routing candidate: a language model with a
+/// provider and the provider's id for it, with what it declares, priced by
+/// its declared price. An embedding, transcription, speech or image model
+/// answers no prompt, and a model with no provider has nowhere to send a
+/// call, so neither is a candidate.
+fn routing_candidate(declaration: &ModelDeclaration) -> Option<crate::models::RegisteredModel> {
+    let provider = declaration.provider.as_ref()?;
+    declaration.model_id.as_ref()?;
+    let answers_prompts = declaration.embeds.is_none() && !declaration.transcribes && declaration.speaks.is_none() && declaration.draws.is_none();
+    if !answers_prompts {
+        return None;
+    }
+    let routing = &declaration.routing;
+    let mut model = crate::models::RegisteredModel::new(declaration.name.clone()).provider(provider.clone());
+    model.capability = routing.capability.clone();
+    model.output_format = routing.output_format.clone();
+    model.privacy_tier = routing.privacy_tier.clone();
+    model.jurisdiction = routing.jurisdiction.clone();
+    model.latency_tier = routing.latency_tier.clone();
+    model.context_window = declaration.context_window;
+    if let Some(price) = declaration.price {
+        model.cost_per_token_in = price.per_token_in();
+        model.cost_per_token_out = price.per_token_out();
+        model.cost_per_cache_read_token = price.cache_read_per_million.map(|rate| rate / corvid_ast::TOKENS_PER_PRICE);
+        model.cost_per_cache_write_token = price.cache_write_per_million.map(|rate| rate / corvid_ast::TOKENS_PER_PRICE);
+        model.cost_per_batch_token = price.batch_per_million.map(|(input, output)| (input / corvid_ast::TOKENS_PER_PRICE, output / corvid_ast::TOKENS_PER_PRICE));
+        // A declared price, not a deployment's: it prices the candidate's
+        // ranking, while `model_price_is_configured` reads the catalog only.
+        model.priced = true;
+    }
+    Some(model)
 }

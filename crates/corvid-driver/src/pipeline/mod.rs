@@ -29,9 +29,10 @@ mod contract_types;
 mod compile;
 mod ir;
 mod local_prompts;
+mod priced_budgets;
 mod model_imports;
 
-pub use abi::{compile_to_abi_with_config, compile_to_application_contract_with_config};
+pub use abi::{compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config};
 pub(crate) use abi::compile_to_application_contract_with_sources;
 pub use compile::{
     analyze_with_config_at_path, analyze_with_open_sources, compile, compile_with_config,
@@ -52,6 +53,9 @@ pub(crate) struct DriverTypecheck {
     pub(crate) models: ModelTable,
     /// The model files each imported module imports, by the module's path.
     pub(crate) module_models: HashMap<PathBuf, ModelTable>,
+    /// The project's `corvid.toml`, for the checks that run after lowering
+    /// with the same effects and imports the checker used.
+    pub(crate) config: Option<CorvidConfig>,
 }
 
 pub(crate) struct DriverTypecheckOutcome {
@@ -96,7 +100,7 @@ pub(crate) fn typecheck_with_sources(
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
         let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
         let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(&modules, source_path, &models, config, open_source);
+            typecheck_imported_modules(file, &modules, source_path, &models, config, open_source);
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
             result: DriverTypecheck {
@@ -107,6 +111,7 @@ pub(crate) fn typecheck_with_sources(
                 schema_imports,
                 models,
                 module_models,
+                config: config.cloned(),
             },
             diagnostics,
         }
@@ -120,6 +125,7 @@ pub(crate) fn typecheck_with_sources(
                 module_checked: HashMap::new(),
                 models,
                 module_models: HashMap::new(),
+                config: config.cloned(),
             },
             diagnostics: model_diagnostics,
         }
@@ -168,6 +174,7 @@ pub(crate) fn lower_driver_file(
             );
         }
     }
+    diagnostics.extend(priced_budgets::priced_budget_diagnostics(file, resolved, typechecked, &ir));
     if diagnostics.is_empty() {
         Ok(ir)
     } else {
@@ -176,6 +183,7 @@ pub(crate) fn lower_driver_file(
 }
 
 fn typecheck_imported_modules(
+    root_file: &corvid_ast::File,
     modules: &ModuleResolution,
     root_path: &Path,
     root_models: &ModelTable,
@@ -188,11 +196,15 @@ fn typecheck_imported_modules(
     let mut diagnostics = Vec::new();
     let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
     loaded.sort_by(|a, b| a.path.cmp(&b.path));
-    // Each language model's name and the file that imports it.
+    // Each declared model's name, the file that declares it and what it
+    // declares, starting with the root file's.
+    let mut declared_models: HashMap<String, (PathBuf, String)> = root_file_models(root_file, root_path);
+    // Each program-wide model name, a language or an embedding model's,
+    // and the file that imports it.
     let mut language_models: HashMap<String, PathBuf> = root_models
         .models
         .iter()
-        .filter(|(_, model)| matches!(model, corvid_types::LoadedModel::Language(_)))
+        .filter(|(_, model)| named_across_the_program(model).is_some())
         .map(|(alias, _)| (alias.clone(), root_path.to_path_buf()))
         .collect();
 
@@ -212,21 +224,48 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..diagnostic
         }));
-        // A prompt routes to a language model by its name, which is one name
-        // across the whole program, so two imports may not give a language
-        // model the same name; each module's own model is otherwise its own.
+        // A declared model is known by its name across the program too: its
+        // agents call it, prompts route to it and its vectors are typed by
+        // it, so two files may declare one name only as the same model.
+        for decl in &module.file.decls {
+            if let Decl::Model(model) = decl {
+                let shape = model_shape(model);
+                match declared_models.get(&model.name.name) {
+                    Some((first, first_shape)) if *first_shape != shape && *first != module.path => diagnostics.push(Diagnostic {
+                        origin: Some((module.path.clone(), module.source.clone())),
+                        span: model.name.span,
+                        message: format!(
+                            "the model name `{}` is also declared, differently, by `{}`; a model is known by its name across the program",
+                            model.name.name,
+                            first.display()
+                        ),
+                        hint: Some("declare it once and import it, or give one of them another name".into()),
+                        code: "E0341",
+                    }),
+                    Some(_) => {}
+                    None => {
+                        declared_models.insert(model.name.name.clone(), (module.path.clone(), shape));
+                    }
+                }
+            }
+        }
+        // A prompt routes to a language model by its name, and an embedding
+        // model's vectors are known by its name (`Embedding<minilm>`), each
+        // one name across the whole program, so two imports may not give
+        // such a model the same name; each module's own model is otherwise
+        // its own.
         for decl in &module.file.decls {
             if let Decl::Import(import) = decl {
                 let Some(alias) = import.alias.as_ref().map(|a| a.name.as_str()) else { continue };
-                if !matches!(module_models.get(alias), Some(corvid_types::LoadedModel::Language(_))) {
+                let Some((kind, why)) = module_models.get(alias).and_then(named_across_the_program) else {
                     continue;
-                }
+                };
                 match language_models.insert(alias.to_string(), module.path.clone()) {
                     Some(first) if first != module.path => diagnostics.push(Diagnostic {
                         origin: Some((module.path.clone(), module.source.clone())),
                         span: import.span,
                         message: format!(
-                            "the language model name `{alias}` is also imported by `{}`; a prompt routes to a language model by its name, which is one name across the program",
+                            "the {kind} name `{alias}` is also imported by `{}`; {why}, which is one name across the program",
                             first.display()
                         ),
                         hint: Some(format!("import one of them under another name, such as `as {alias}_{}`", module.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("module"))),
@@ -431,4 +470,34 @@ fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
         }]
         }
     }
+}
+
+/// What kind of model is known by one name across the whole program, and
+/// why: a language model, which prompts route to by name, and an embedding
+/// model, whose vectors are named by it (`Embedding<minilm>`). `None` for a
+/// model each module keeps to itself.
+fn named_across_the_program(model: &corvid_types::LoadedModel) -> Option<(&'static str, &'static str)> {
+    match model {
+        corvid_types::LoadedModel::Language(_) => Some(("language model", "a prompt routes to a language model by its name")),
+        corvid_types::LoadedModel::Embedder(_) => Some(("embedding model", "an embedding model's vectors are known by its name")),
+        _ => None,
+    }
+}
+
+/// What a model declaration says, without where it says it, so two files
+/// declaring one model are told apart from two declaring different ones.
+fn model_shape(model: &corvid_ast::ModelDecl) -> String {
+    let mut fields: Vec<String> = model.fields.iter().map(|field| format!("{}={:?}", field.name.name, field.value)).collect();
+    fields.sort();
+    fields.join(";")
+}
+
+fn root_file_models(file: &corvid_ast::File, path: &Path) -> HashMap<String, (PathBuf, String)> {
+    file.decls
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Model(model) => Some((model.name.name.clone(), (path.to_path_buf(), model_shape(model)))),
+            _ => None,
+        })
+        .collect()
 }

@@ -578,7 +578,7 @@ fn collect_expr_imports(
                 collect_expr_imports(arg, tools, prompts, plan, agent_name)?;
             }
             match kind {
-                IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } => Err(WasmCodegenError::unsupported(format!(
+                IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => Err(WasmCodegenError::unsupported(format!(
                     "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
                 ))),
                 IrCallKind::EnumConstructor { .. } => Err(WasmCodegenError::unsupported(
@@ -697,6 +697,14 @@ fn add_tool_import(plan: &mut HostImportPlan, tool: &IrTool) -> Result<(), WasmC
 fn add_prompt_import(plan: &mut HostImportPlan, prompt: &IrPrompt) -> Result<(), WasmCodegenError> {
     if plan.prompt_indices.contains_key(&prompt.id) {
         return Ok(());
+    }
+    // `with batch` runs in the interpreter's durable jobs for now (batch
+    // requests BR-3); refused here, never sent as an ordinary call.
+    if prompt.batch {
+        return Err(WasmCodegenError::unsupported(format!(
+            "prompt `{}` is sent `with batch`, which runs on the interpreter tier for now",
+            prompt.name
+        )));
     }
     let import = WasmHostImport {
         kind: HostImportKind::Prompt,
@@ -1195,7 +1203,7 @@ fn emit_expr(
             args,
             callee_name,
         } => match kind {
-            IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } => {
+            IrCallKind::Model { name, .. } | IrCallKind::Tokenizer { name, .. } | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. } | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => {
                 return Err(WasmCodegenError::unsupported(format!(
                     "the model `{name}` runs on the interpreter only; local models in the browser are a placement decision (B37)"
                 )));

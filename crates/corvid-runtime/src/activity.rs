@@ -1,0 +1,461 @@
+//! The activity store (agent activity AA-1): one durable record per action
+//! call, which the person it was made for can reload.
+//!
+//! A record keeps four parts apart, each updated on its own as the call
+//! moves on: who asked and what ([`ActivityRequest`]), the person's
+//! confirmation, a reviewer's approval, and what happened when it ran. So a
+//! confirmed call that then failed reads as exactly that, never as one
+//! status. The store is SQLite in the server's data directory, so the
+//! history survives a restart and does not depend on traces.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::errors::RuntimeError;
+
+/// Who asked for an action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RequestedBy {
+    /// The person, from a page or a live action.
+    Person,
+    /// An assistant: under a grant the person made, named by its ID and
+    /// label, or in the person's own session.
+    Assistant {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delegation: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+}
+
+/// A new call, as it is first recorded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityRequest {
+    pub tenant_id: String,
+    /// The person the call is made for, whose authority it runs under.
+    pub actor_id: String,
+    pub action: String,
+    pub requested_by: RequestedBy,
+    /// The action's inputs, as the call carried them.
+    pub inputs: serde_json::Value,
+    pub requested_ms: u64,
+}
+
+/// The person's decision on an assistant's request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confirmation {
+    /// `pending`, `confirmed`, `declined`, `expired` or `revoked`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
+/// A reviewer's decision, when the action needs approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    /// The approval queue's ID for it.
+    pub id: String,
+    /// `pending`, `approved`, `denied` or `expired`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
+/// What happened when the action ran.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Execution {
+    /// Waiting on a confirmation or an approval.
+    Pending,
+    Succeeded { at_ms: u64, result: serde_json::Value },
+    /// A declared error result, as its JSON form, or `{"public": ...}` for
+    /// any other failure.
+    Failed { at_ms: u64, error: serde_json::Value },
+    /// A check stopped it before it ran.
+    Refused { at_ms: u64, reason: String },
+}
+
+/// One call's whole record, as the person reads it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ActivityEntry {
+    pub id: String,
+    pub action: String,
+    pub requested_by: RequestedBy,
+    pub on_behalf_of: String,
+    pub inputs: serde_json::Value,
+    pub requested_ms: u64,
+    pub confirmation: Option<Confirmation>,
+    pub approval: Option<Approval>,
+    pub execution: Execution,
+    /// Filled by agent activity AA-2, when the change can be undone.
+    pub undo: Option<serde_json::Value>,
+    #[serde(skip)]
+    pub tenant_id: String,
+}
+
+/// An assistant's request waiting for its person's confirmation (agent
+/// activity AA-1b), kept in the store so a restart does not lose it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingConfirmation {
+    /// The confirmation's token, which the person's confirm and decline
+    /// routes name.
+    pub id: String,
+    pub action: String,
+    pub tenant_id: String,
+    pub actor_id: String,
+    /// The action's inputs as its own input decoder reads them.
+    pub inputs: serde_json::Value,
+    pub expires_ms: u64,
+    /// The call's activity entry.
+    pub activity: Option<String>,
+    /// The grant the assistant asked under, rechecked when the person
+    /// decides.
+    pub delegation: Option<String>,
+}
+
+/// The most entries one list answers.
+pub const MOST_LISTED: usize = 200;
+
+pub struct ActivityStore {
+    conn: Mutex<Connection>,
+}
+
+impl ActivityStore {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, RuntimeError> {
+        let conn = Connection::open(path.as_ref()).map_err(store_error)?;
+        Self::with(conn)
+    }
+
+    pub fn in_memory() -> Result<Self, RuntimeError> {
+        Self::with(Connection::open_in_memory().map_err(store_error)?)
+    }
+
+    fn with(conn: Connection) -> Result<Self, RuntimeError> {
+        conn.execute_batch(
+            "create table if not exists action_activity (
+                seq integer primary key autoincrement,
+                tenant_id text not null,
+                actor_id text not null,
+                action text not null,
+                requested_by text not null,
+                inputs text not null,
+                requested_ms integer not null,
+                confirmation text,
+                approval text,
+                execution text not null,
+                undo text
+             );
+             create index if not exists action_activity_person on action_activity (tenant_id, actor_id, seq);",
+        )
+        .map_err(store_error)?;
+        conn.execute_batch(
+            "create table if not exists waiting_confirmation (
+                id text primary key,
+                action text not null,
+                tenant_id text not null,
+                actor_id text not null,
+                inputs text not null,
+                expires_ms integer not null,
+                activity text,
+                delegation text
+             );",
+        )
+        .map_err(store_error)?;
+        // The rows a reversible change wrote (AA-2), kept apart from what a
+        // person reads. A store made before AA-2 gains the column here.
+        let has_changes: bool = conn
+            .prepare("select 1 from pragma_table_info('action_activity') where name = 'changes'")
+            .and_then(|mut statement| statement.exists([]))
+            .map_err(store_error)?;
+        if !has_changes {
+            conn.execute_batch("alter table action_activity add column changes text").map_err(store_error)?;
+        }
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    /// Records a new call, with its execution pending, and answers its ID.
+    pub fn record(&self, request: &ActivityRequest) -> Result<String, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "insert into action_activity (tenant_id, actor_id, action, requested_by, inputs, requested_ms, execution)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                request.tenant_id,
+                request.actor_id,
+                request.action,
+                to_json(&request.requested_by),
+                request.inputs.to_string(),
+                request.requested_ms as i64,
+                to_json(&Execution::Pending),
+            ],
+        )
+        .map_err(store_error)?;
+        Ok(format!("a{}", conn.last_insert_rowid()))
+    }
+
+    pub fn set_confirmation(&self, id: &str, confirmation: &Confirmation) -> Result<(), RuntimeError> {
+        self.set(id, "confirmation", &to_json(confirmation))
+    }
+
+    pub fn set_approval(&self, id: &str, approval: &Approval) -> Result<(), RuntimeError> {
+        self.set(id, "approval", &to_json(approval))
+    }
+
+    pub fn set_execution(&self, id: &str, execution: &Execution) -> Result<(), RuntimeError> {
+        self.set(id, "execution", &to_json(execution))
+    }
+
+    /// The entry's undo part, as the person reads it (AA-2).
+    pub fn set_undo(&self, id: &str, undo: &serde_json::Value) -> Result<(), RuntimeError> {
+        self.set(id, "undo", &undo.to_string())
+    }
+
+    /// The rows a reversible change wrote, which undo restores (AA-2).
+    pub fn set_changes(&self, id: &str, changes: &[crate::change_log::RowChange]) -> Result<(), RuntimeError> {
+        self.set(id, "changes", &to_json(&changes))
+    }
+
+    pub fn changes(&self, id: &str) -> Result<Vec<crate::change_log::RowChange>, RuntimeError> {
+        let Some(seq) = seq_of(id) else { return Ok(Vec::new()) };
+        let conn = self.conn.lock().unwrap();
+        let text: Option<String> = conn
+            .query_row("select changes from action_activity where seq = ?1", params![seq], |row| row.get(0))
+            .optional()
+            .map_err(store_error)?
+            .flatten();
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+    }
+
+    /// Keep an assistant's request until its person decides.
+    pub fn hold_confirmation(&self, waiting: &WaitingConfirmation) -> Result<(), RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "insert into waiting_confirmation (id, action, tenant_id, actor_id, inputs, expires_ms, activity, delegation)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                waiting.id,
+                waiting.action,
+                waiting.tenant_id,
+                waiting.actor_id,
+                waiting.inputs.to_string(),
+                waiting.expires_ms as i64,
+                waiting.activity,
+                waiting.delegation,
+            ],
+        )
+        .map_err(store_error)?;
+        Ok(())
+    }
+
+    /// The waiting request `id`, still waiting.
+    pub fn waiting_confirmation(&self, id: &str) -> Result<Option<WaitingConfirmation>, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "select id, action, tenant_id, actor_id, inputs, expires_ms, activity, delegation from waiting_confirmation where id = ?1",
+            params![id],
+            |row| {
+                let inputs: String = row.get(4)?;
+                Ok(WaitingConfirmation {
+                    id: row.get(0)?,
+                    action: row.get(1)?,
+                    tenant_id: row.get(2)?,
+                    actor_id: row.get(3)?,
+                    inputs: serde_json::from_str(&inputs).unwrap_or(serde_json::Value::Null),
+                    expires_ms: row.get::<_, i64>(5)? as u64,
+                    activity: row.get(6)?,
+                    delegation: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(store_error)
+    }
+
+    /// The request is decided: it waits no more. `true` when this call
+    /// removed it, so of two deciders at once only one goes on.
+    pub fn end_confirmation(&self, id: &str) -> Result<bool, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        let removed = conn.execute("delete from waiting_confirmation where id = ?1", params![id]).map_err(store_error)?;
+        Ok(removed > 0)
+    }
+
+    /// The entry for the approval queue's `approval_id`, so a reviewer's
+    /// decision and the run it releases update the call they belong to.
+    pub fn by_approval(&self, approval_id: &str) -> Result<Option<String>, RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "select seq from action_activity where json_extract(approval, '$.id') = ?1 order by seq desc limit 1",
+            params![approval_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map(|seq| seq.map(|seq| format!("a{seq}")))
+        .map_err(store_error)
+    }
+
+    /// Entry `id`, only when it belongs to `actor_id` in `tenant_id`.
+    pub fn get(&self, id: &str, tenant_id: &str, actor_id: &str) -> Result<Option<ActivityEntry>, RuntimeError> {
+        let Some(seq) = seq_of(id) else { return Ok(None) };
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("{SELECT} where seq = ?1 and tenant_id = ?2 and actor_id = ?3"),
+            params![seq, tenant_id, actor_id],
+            read_entry,
+        )
+        .optional()
+        .map_err(store_error)
+    }
+
+    /// The person's own entries, newest first: at most `limit` (capped at
+    /// [`MOST_LISTED`]), before entry `before` when given.
+    pub fn list(&self, tenant_id: &str, actor_id: &str, limit: usize, before: Option<&str>) -> Result<Vec<ActivityEntry>, RuntimeError> {
+        let before = before.and_then(seq_of).unwrap_or(i64::MAX);
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn
+            .prepare(&format!("{SELECT} where tenant_id = ?1 and actor_id = ?2 and seq < ?3 order by seq desc limit ?4"))
+            .map_err(store_error)?;
+        let rows = statement
+            .query_map(params![tenant_id, actor_id, before, limit.clamp(1, MOST_LISTED) as i64], read_entry)
+            .map_err(store_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
+    }
+
+    fn set(&self, id: &str, column: &str, value: &str) -> Result<(), RuntimeError> {
+        let Some(seq) = seq_of(id) else {
+            return Err(RuntimeError::Other(format!("no activity entry `{id}`")));
+        };
+        let conn = self.conn.lock().unwrap();
+        conn.execute(&format!("update action_activity set {column} = ?1 where seq = ?2"), params![value, seq]).map_err(store_error)?;
+        Ok(())
+    }
+}
+
+const SELECT: &str =
+    "select seq, tenant_id, actor_id, action, requested_by, inputs, requested_ms, confirmation, approval, execution, undo from action_activity";
+
+fn read_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActivityEntry> {
+    let json = |index: usize| -> rusqlite::Result<Option<serde_json::Value>> {
+        Ok(row.get::<_, Option<String>>(index)?.and_then(|text| serde_json::from_str(&text).ok()))
+    };
+    Ok(ActivityEntry {
+        id: format!("a{}", row.get::<_, i64>(0)?),
+        tenant_id: row.get(1)?,
+        on_behalf_of: row.get(2)?,
+        action: row.get(3)?,
+        requested_by: parsed(json(4)?).unwrap_or(RequestedBy::Person),
+        inputs: json(5)?.unwrap_or(serde_json::Value::Null),
+        requested_ms: row.get::<_, i64>(6)? as u64,
+        confirmation: parsed(json(7)?),
+        approval: parsed(json(8)?),
+        execution: parsed(json(9)?).unwrap_or(Execution::Pending),
+        undo: json(10)?,
+    })
+}
+
+/// A stored part, read back as its type.
+fn parsed<T: serde::de::DeserializeOwned>(value: Option<serde_json::Value>) -> Option<T> {
+    value.and_then(|value| serde_json::from_value(value).ok())
+}
+
+fn seq_of(id: &str) -> Option<i64> {
+    id.strip_prefix('a')?.parse().ok()
+}
+
+fn to_json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).expect("an activity part serializes")
+}
+
+fn store_error(error: rusqlite::Error) -> RuntimeError {
+    RuntimeError::Other(format!("the activity store failed: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(actor: &str, by: RequestedBy) -> ActivityRequest {
+        ActivityRequest {
+            tenant_id: "public".into(),
+            actor_id: actor.into(),
+            action: "move_card".into(),
+            requested_by: by,
+            inputs: serde_json::json!({"card": 7}),
+            requested_ms: 1,
+        }
+    }
+
+    #[test]
+    fn a_confirmed_call_that_failed_keeps_both_apart() {
+        let store = ActivityStore::in_memory().unwrap();
+        let id = store.record(&request("ana", RequestedBy::Assistant { delegation: Some("d1".into()), label: Some("Desk assistant".into()) })).unwrap();
+        store.set_confirmation(&id, &Confirmation { status: "confirmed".into(), by: Some("ana".into()), at_ms: Some(2) }).unwrap();
+        let conflict = serde_json::json!({"tag": "variant", "type": "Conflict", "variant": "Changed", "fields": [{"id": 7, "revision": 4}]});
+        store.set_execution(&id, &Execution::Failed { at_ms: 3, error: conflict.clone() }).unwrap();
+
+        let entry = store.get(&id, "public", "ana").unwrap().expect("ana's entry");
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["requested_by"], serde_json::json!({"kind": "assistant", "delegation": "d1", "label": "Desk assistant"}));
+        assert_eq!(json["confirmation"]["status"], "confirmed");
+        assert_eq!(json["approval"], serde_json::Value::Null);
+        assert_eq!(json["execution"], serde_json::json!({"status": "failed", "at_ms": 3, "error": conflict}));
+        assert!(json.get("tenant_id").is_none());
+    }
+
+    #[test]
+    fn only_the_person_reads_their_entries_newest_first() {
+        let store = ActivityStore::in_memory().unwrap();
+        let first = store.record(&request("ana", RequestedBy::Person)).unwrap();
+        let second = store.record(&request("ana", RequestedBy::Person)).unwrap();
+        store.record(&request("bo", RequestedBy::Person)).unwrap();
+        assert!(store.get(&first, "public", "bo").unwrap().is_none(), "another person's entry is not theirs");
+        let ids: Vec<String> = store.list("public", "ana", 50, None).unwrap().into_iter().map(|entry| entry.id).collect();
+        assert_eq!(ids, [second.clone(), first.clone()]);
+        let older: Vec<String> = store.list("public", "ana", 50, Some(&second)).unwrap().into_iter().map(|entry| entry.id).collect();
+        assert_eq!(older, [first]);
+    }
+
+    #[test]
+    fn a_waiting_confirmation_survives_reopening_the_store_and_ends_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activity.sqlite");
+        let waiting = WaitingConfirmation {
+            id: "c1".into(),
+            action: "move_card".into(),
+            tenant_id: "public".into(),
+            actor_id: "ana".into(),
+            inputs: serde_json::json!({"card": 7}),
+            expires_ms: 99,
+            activity: Some("a1".into()),
+            delegation: Some("d1".into()),
+        };
+        ActivityStore::open(&path).unwrap().hold_confirmation(&waiting).unwrap();
+        let reopened = ActivityStore::open(&path).unwrap();
+        assert_eq!(reopened.waiting_confirmation("c1").unwrap(), Some(waiting));
+        assert!(reopened.end_confirmation("c1").unwrap());
+        assert!(!reopened.end_confirmation("c1").unwrap(), "a decision ends it once");
+        assert_eq!(reopened.waiting_confirmation("c1").unwrap(), None);
+    }
+
+    #[test]
+    fn the_history_survives_reopening_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activity.sqlite");
+        let id = {
+            let store = ActivityStore::open(&path).unwrap();
+            let id = store.record(&request("ana", RequestedBy::Person)).unwrap();
+            store.set_execution(&id, &Execution::Succeeded { at_ms: 5, result: serde_json::json!({"id": 7}) }).unwrap();
+            id
+        };
+        let reopened = ActivityStore::open(&path).unwrap();
+        let entry = reopened.get(&id, "public", "ana").unwrap().expect("kept across a restart");
+        assert_eq!(entry.execution, Execution::Succeeded { at_ms: 5, result: serde_json::json!({"id": 7}) });
+    }
+}

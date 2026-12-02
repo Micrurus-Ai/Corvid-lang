@@ -49,6 +49,11 @@ ships `TOPICS` — 20 `TourTopic` entries, each with:
 - `test` — the test file that backs the claim
 - `non_scope` — what the demo deliberately does NOT prove
 - `source` — the baked `.cor` program, compiles through the normal driver
+- `try_this` — optional (added 2026-12-01): the topic's own next step,
+  `{ says, input, shows }`. `input` is what to type after the demo loads,
+  and `shows` is the diagnostic code the compiler answers with. The
+  playground can offer it as a "try this" edit; `corvid tour` prints it in
+  place of its generic line, and a test types every one in.
 
 That is *exactly* an examples corpus. The CLAUDE.md invention-
 shipping contract already *requires* every invention to ship a

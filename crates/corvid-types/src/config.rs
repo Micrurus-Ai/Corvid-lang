@@ -487,16 +487,15 @@ fn parse_default(
         (DimensionValueType::Bool, None) => Ok(DimensionValue::Bool(true)),
         (DimensionValueType::Name, Some(v)) => Ok(DimensionValue::Name(v.to_string())),
         (DimensionValueType::Name, None) => Ok(DimensionValue::Name("none".into())),
-        (DimensionValueType::Cost, Some(v)) => v
-            .trim_start_matches('$')
-            .parse::<f64>()
+        // Read as written, exactly (exact money EM-3).
+        (DimensionValueType::Cost, Some(v)) => corvid_decimal::Decimal::parse(v.trim_start_matches('$'))
             .map(DimensionValue::Cost)
             .map_err(|_| DimensionConfigError::BadDefault {
                 dimension: dimension.to_string(),
                 ty: "cost".into(),
                 got: v.to_string(),
             }),
-        (DimensionValueType::Cost, None) => Ok(DimensionValue::Cost(0.0)),
+        (DimensionValueType::Cost, None) => Ok(DimensionValue::Cost(corvid_decimal::Decimal::ZERO)),
         (DimensionValueType::Number | DimensionValueType::Timestamp, Some(v)) => v
             .parse::<f64>()
             .map(DimensionValue::Number)

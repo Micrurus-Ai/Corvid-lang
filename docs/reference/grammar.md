@@ -211,7 +211,12 @@ through registered-tool dispatch (executing stdlib, Rust FFI cdylib,
 or Python host tools) — there is no tool body form.
 
 ```ebnf
-tool_decl         ::= 'tool' IDENT params '->' type_ref ownership? 'dangerous'? uses_clause? NEWLINE
+# Retired declarations RD-1: `@retired("why, and what to use instead")`
+# keeps a declaration working and makes each call a warning (W0210). A
+# tool or a prompt takes it alone; an agent or an action takes it among
+# its annotations. `retired` stays an ordinary name elsewhere.
+retired_annotation ::= '@' 'retired' '(' STRING ')' NEWLINE
+tool_decl         ::= retired_annotation? 'tool' IDENT params '->' type_ref ownership? 'dangerous'? uses_clause? NEWLINE
 
 params            ::= '(' (param (',' param)*)? ')'
 
@@ -240,7 +245,7 @@ field may be `null` or absent, and undeclared fields are ignored. A
 "value": …}` or `{"tag": "streaming"}`, with the value in the public form.
 
 ```ebnf
-prompt_decl       ::= 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT
+prompt_decl       ::= retired_annotation? 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT
 
 # A prompt body is EITHER one or more role blocks (46b) OR a single
 # template line — mixing them is a parse error (give the final
@@ -269,7 +274,11 @@ N extra attempts, each fully traced (replay reproduces the
 sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
 (AI breadth B6b) lets the provider keep the prompt's fixed text, its `system:`
 messages or the template before its first placeholder, in its prompt cache; a
-prompt with no such text, or one routed to a local model, is `E0248`. Precedence at dispatch is
+prompt with no such text, or one routed to a local model, is `E0248`. `with batch`
+(batch requests BR-3) sends the prompt to the provider's batch API from a durable
+job, which waits for the answer; a prompt that streams, calls functions, makes
+several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
+routed to a local model is `E0260`. Precedence at dispatch is
 prompt override > model declaration field > provider default; the
 resolved values are recorded in the trace's `llm_call` event.
 
@@ -374,13 +383,32 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once)+ DEDENT
+
+# Durable action runs DR-1: how long a finished durable run's result stays
+# readable, at most once per server. A program with an action that can reach
+# a `with batch` prompt must declare it to be served. `runs` and `kept` are
+# contextual: ordinary names elsewhere.
+# The duration is the language's duration literal, so a day (no fixed
+# length) is refused (E0730).
+runs_kept         ::= 'runs' 'kept' ':' INT duration_unit
+
+# Durable run concurrency DC-1: how many durable runs may be busy at once,
+# from 1 to 256 (E0731), at most once per server. Required beside
+# `runs kept:` for a program with a durable action; there is no default.
+# `at` and `once` are contextual, as `runs` and `kept` are.
+runs_at_once      ::= 'runs' 'at' 'once' ':' INT
 
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?
                       'route' http_method route_path
                       (route_query route_payload? | route_payload route_query?)? route_verified?
-                      '->' ('json' type_ref | 'html') uses_clause? route_policy? ':' INDENT block DEDENT
+                      '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT block DEDENT
+
+# Routes with media MR-1: the body returns `Bytes`, answered raw with the
+# format's media type. The formats are those a model may declare.
+# `audio` and `image` are contextual: ordinary names elsewhere.
+media_response    ::= 'audio' ('mp3' | 'wav' | 'flac') | 'image' ('png' | 'jpeg' | 'webp')
 
 # B14: a `live` names one table query; a subscriber receives the rows it
 # matches, then each committed change. `live` is contextual: an ordinary

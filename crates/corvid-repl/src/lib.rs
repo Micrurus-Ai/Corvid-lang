@@ -1,5 +1,6 @@
 //! Interactive Corvid REPL.
 
+mod carried_function;
 mod file_watch;
 mod replay;
 mod session_source;
@@ -128,7 +129,9 @@ impl Repl {
         }
     }
 
-    pub fn run_tour_stdio(title: &str, source: &str) -> io::Result<()> {
+    /// Play a tour topic: load its demo, then say what to try next, the
+    /// topic's own `next_step` when it has one.
+    pub fn run_tour_stdio(title: &str, source: &str, next_step: Option<&str>) -> io::Result<()> {
         let mut repl = Self::new()?;
         {
             let stdout = io::stdout();
@@ -136,7 +139,7 @@ impl Repl {
             writeln!(writer, "Corvid tour: {title}")?;
             writeln!(writer, "Loading demo into the REPL:\n")?;
             writeln!(writer, "{source}")?;
-            repl.load_source(source, &mut writer)?;
+            repl.load_source(source, next_step, &mut writer)?;
             let failed = repl.failed_turns.get();
             if failed > 0 {
                 writeln!(
@@ -167,8 +170,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     }
 
     /// Load a demo the way a file is compiled: all its declarations at
-    /// once, so one may use a name declared below it.
-    fn load_source<W: Write>(&mut self, source: &str, output: &mut W) -> io::Result<()> {
+    /// once, so one may use a name declared below it. Then say what to try:
+    /// `next_step` when the demo has its own, else [`Self::what_to_try`].
+    fn load_source<W: Write>(&mut self, source: &str, next_step: Option<&str>, output: &mut W) -> io::Result<()> {
         let parsed = match source_import::parse_text(source.to_string(), &session_source::session_path()) {
             Ok(parsed) => parsed,
             Err(message) => {
@@ -180,7 +184,10 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         let result = source_import::import_all(&parsed);
         if let Some(names) = self.accept_decls(result.decls, output)? {
             writeln!(output, "loaded: {}", names.join(", "))?;
-            write!(output, "{}", self.what_to_try())?;
+            match next_step {
+                Some(step) => write!(output, "{step}")?,
+                None => write!(output, "{}", self.what_to_try())?,
+            }
         }
         output.flush()
     }
@@ -668,11 +675,8 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         };
         let result_name = expression.then_some(session_source::TURN_VALUE_NAME);
         let (result, not_kept) = self.commit_turn_locals(&program, &env, result_name);
-        for (name, ty) in not_kept {
-            writeln!(
-                output,
-                "`{name}` is not kept for later turns: a `{ty}` cannot be written as a parameter yet"
-            )?;
+        for (name, reason) in not_kept {
+            writeln!(output, "`{name}` is not kept for later turns: {reason}")?;
         }
         if let Some(value) = result {
             writeln!(output, "{}", render_value(&value))?;
@@ -1227,18 +1231,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             format_typeref(&agent.return_ty)
         )?;
 
-        let effect_decls: Vec<_> = turn
-            .file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Effect(effect) => Some(effect.clone()),
-                _ => None,
-            })
-            .collect();
-        let registry = corvid_types::EffectRegistry::from_decls(&effect_decls);
-        let summaries = corvid_types::analyze_effects(&turn.file, &turn.resolved, &registry);
-        if let Some(summary) = summaries.iter().find(|summary| summary.agent_name == name) {
+        // From the session compiled as a turn is, so an imported tool's
+        // effects are listed, as the checker counts them.
+        if let Some(summary) = session_source::agent_effects(&self.session, name) {
             if summary.composed.dimensions.is_empty() {
                 writeln!(output, "  effects: none")?;
             } else {
@@ -1254,15 +1249,12 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         }
 
         if let Some(estimate) =
-            corvid_types::compute_worst_case_cost_with_types(&turn.file, &turn.resolved, &registry, name, &corvid_types::typecheck(&turn.file, &turn.resolved).types, None)
+            session_source::cost_estimate(&self.session, name)
         {
-            let cost = estimate.dimensions.get("cost").copied().unwrap_or(0.0);
-            let tokens = estimate.dimensions.get("tokens").copied().unwrap_or(0.0);
-            let latency = estimate
-                .dimensions
-                .get("latency_ms")
-                .copied()
-                .unwrap_or(0.0);
+            let dimension = |name: &str| estimate.dimensions.get(name).map_or(0.0, |value| value.to_float());
+            let cost = dimension("cost");
+            let tokens = dimension("tokens");
+            let latency = dimension("latency_ms");
             writeln!(
                 output,
                 "  cost: ${cost:.4}, tokens: {tokens:.0}, latency_ms: {latency:.0}"
@@ -1501,19 +1493,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             return Ok(());
         };
 
-        let effect_decls: Vec<_> = turn
-            .file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Effect(effect) => Some(effect.clone()),
-                _ => None,
-            })
-            .collect();
-        let registry = corvid_types::EffectRegistry::from_decls(&effect_decls);
-        let Some(estimate) =
-            corvid_types::compute_worst_case_cost_with_types(&turn.file, &turn.resolved, &registry, name, &corvid_types::typecheck(&turn.file, &turn.resolved).types, None)
-        else {
+        // Costed from the session compiled as a turn is, with its imports,
+        // so an agent that calls an imported tool gets its estimate.
+        let Some(estimate) = session_source::cost_estimate(&self.session, name) else {
             writeln!(output, "no cost estimate available for `{name}`")?;
             output.flush()?;
             return Ok(());
@@ -1733,8 +1715,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
 
     /// Keep the turn's locals for the next turn: its parameters and every
     /// binding it made. A local whose type cannot be written as a
-    /// parameter is not kept, and is returned with its type so the person
-    /// is told. Returns the expression's value too, when there is one.
+    /// parameter, or a function that uses more than built-in operations
+    /// (`carried_function`), is not kept, and is returned with the reason
+    /// so the person is told. Returns the expression's value too, when there is one.
     fn commit_turn_locals(
         &mut self,
         program: &CompiledProgram,
@@ -1778,15 +1761,22 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         let mut not_kept = Vec::new();
         self.locals = committed
             .into_iter()
-            .filter_map(|mut local| match corvid_types::type_source(&local.ty, symbols, &imported) {
-                Some(source) => {
-                    local.ty_source = source;
-                    Some(local)
-                }
-                None => {
-                    not_kept.push((local.name, local.ty.display_name()));
-                    None
-                }
+            .filter_map(|mut local| {
+                let reason = match corvid_types::type_source(&local.ty, symbols, &imported) {
+                    None if local.ty.mentions(&|ty| matches!(ty, Type::Function { .. })) => {
+                        "annotate the lambda's parameters, as in `fn (x: Int) -> x * 2`".to_string()
+                    }
+                    None => format!("a `{}` cannot be written as a parameter yet", local.ty.display_name()),
+                    Some(source) => match carried_function::why_not_carried(&local.value) {
+                        Some(reason) => format!("{reason}, and a function carried to a later turn may use only built-in operations yet"),
+                        None => {
+                            local.ty_source = source;
+                            return Some(local);
+                        }
+                    },
+                };
+                not_kept.push((local.name, reason));
+                None
             })
             .collect();
         (result, not_kept)
@@ -2396,6 +2386,67 @@ p.x\n",
         let text = String::from_utf8(output).unwrap();
         assert!(text.trim_end().ends_with("42"), "{text}");
         assert_eq!(repl.locals.iter().map(|l| l.ty_source.as_str()).collect::<Vec<_>>(), ["Int", "Int"]);
+    }
+
+    fn turns(lines: &[&str]) -> (Repl, String) {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        for line in lines {
+            repl.process_source(line, &mut output, false).unwrap();
+        }
+        (repl, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn a_lambda_bound_at_the_prompt_is_called_on_a_later_turn() {
+        let (repl, text) = turns(&["step = 10", "add_step = fn (x: Int) -> x + step", "add_step(32)"]);
+        assert!(text.trim_end().ends_with("42"), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        let kept = repl.locals.iter().find(|l| l.name == "add_step").expect("kept");
+        assert_eq!(kept.ty_source, "(Int) -> Int");
+    }
+
+    #[test]
+    fn a_function_built_from_a_carried_function_is_carried_too() {
+        let (_, text) = turns(&[
+            "double = fn (x: Int) -> x * 2",
+            "twice = fn (x: Int) -> double(double(x))",
+            "[1, 2].map(twice)",
+        ]);
+        assert!(text.trim_end().ends_with("[4, 8]"), "{text}");
+    }
+
+    /// A later turn checks its own body, not a carried function's, so a
+    /// function that calls a declaration would run that call unchecked.
+    #[test]
+    fn a_lambda_that_calls_a_declaration_is_not_carried_and_says_why() {
+        let (repl, text) = turns(&[
+            "tool send(to: String) -> String",
+            "notify = fn (to: String) -> send(to)",
+        ]);
+        assert!(
+            text.contains("`notify` is not kept for later turns: it calls `send`, and a function carried to a later turn may use only built-in operations yet"),
+            "{text}"
+        );
+        assert!(repl.locals.iter().all(|l| l.name != "notify"));
+    }
+
+    #[test]
+    fn a_lambda_capturing_a_function_that_calls_a_declaration_is_not_carried() {
+        let (repl, text) = turns(&[
+            "fn shout(s: String) -> String:\n    return s + \"!\"\n",
+            "with_echo = fn (f: (String) -> String) -> fn (s: String) -> f(s) + s",
+            "both = with_echo(fn (s: String) -> shout(s))",
+        ]);
+        assert!(text.contains("`both` is not kept for later turns: it calls `shout`"), "{text}");
+        assert!(repl.locals.iter().all(|l| l.name != "both"));
+        assert!(repl.locals.iter().any(|l| l.name == "with_echo"), "a function that calls only its parameter is kept: {text}");
+    }
+
+    #[test]
+    fn a_lambda_with_unannotated_parameters_asks_for_annotations() {
+        let (_, text) = turns(&["double = fn (x) -> x * 2"]);
+        assert!(text.contains("`double` is not kept for later turns: annotate the lambda's parameters"), "{text}");
     }
 
     #[test]

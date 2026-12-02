@@ -31,10 +31,30 @@ pub struct AgentEffectSummary {
 }
 
 /// Analyze all agents in the file and produce per-agent effect summaries.
+///
+/// A call into another `.cor` module is not followed: use
+/// [`analyze_effects_with_imports`] for a program with imports, as the
+/// checker does, so an imported tool's effects count.
 pub fn analyze_effects(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
     registry: &EffectRegistry,
+) -> Vec<AgentEffectSummary> {
+    analyze_effects_with_imports(file, resolved, registry, None)
+}
+
+/// [`analyze_effects`], following each call into an imported module, through
+/// a `use` name or `alias.name`: the callee's effects are read in its own
+/// module, with that module's registry, so a private effect a public tool
+/// uses still counts, and an agent's effect constraints hold across a
+/// project. Without it an `@trust(autonomous)` agent could reach a tool that
+/// needs a person by importing it. A module that did not load leaves no
+/// effects to add; the cost analysis already reports it as unbounded.
+pub fn analyze_effects_with_imports(
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+    registry: &EffectRegistry,
+    imports: Option<&super::cost::CostImports<'_>>,
 ) -> Vec<AgentEffectSummary> {
     let mut direct = HashMap::new();
     let mut agents = Vec::new();
@@ -52,6 +72,7 @@ pub fn analyze_effects(
         let mut pending = vec![def_id];
         let mut seen = HashSet::new();
         let mut effect_names = Vec::new();
+        let mut imported_calls = Vec::new();
         while let Some(id) = pending.pop() {
             if !seen.insert(id) {
                 continue;
@@ -59,6 +80,7 @@ pub fn analyze_effects(
             if let Some(body) = direct.get(&id) {
                 effect_names.extend(body.names.iter().cloned());
                 pending.extend(body.agents.iter().copied());
+                imported_calls.extend(body.imported.iter().cloned());
             }
         }
         effect_names.sort();
@@ -67,6 +89,19 @@ pub fn analyze_effects(
         // Compose the dimensional profile.
         let refs: Vec<&str> = effect_names.iter().map(|s| s.as_str()).collect();
         let mut composed = registry.compose(&refs);
+        // Each imported callee's effects, read in its own module.
+        if let Some(imports) = imports {
+            let mut visited = HashSet::new();
+            for call in &imported_calls {
+                for (module_registry, names) in imported_effects(call, imports, &mut visited) {
+                    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                    registry.layer_effects(&mut composed, &module_registry, &refs);
+                    effect_names.extend(names);
+                }
+            }
+            effect_names.sort();
+            effect_names.dedup();
+        }
 
         // Phase 20h: collect capability requirements from every
         // prompt call in the body and Max-compose them into the
@@ -116,6 +151,124 @@ pub fn analyze_effects(
 struct BodyEffects {
     names: Vec<String>,
     agents: Vec<DefId>,
+    /// Calls into another `.cor` module, resolved after the walk.
+    imported: Vec<ImportedCall>,
+}
+
+/// A call into another `.cor` module, as written.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ImportedCall {
+    /// `name(...)`, for a name `import ... use name` lifted.
+    Use(String),
+    /// `alias.name(...)`, for `import ... as alias`.
+    Alias { alias: String, name: String },
+}
+
+/// The effect names an imported call's callee uses, each with the registry
+/// of the module that declares them: a tool's or prompt's effect row, or
+/// an agent's whole body in its module, its own imported calls followed.
+fn imported_effects(
+    call: &ImportedCall,
+    imports: &super::cost::CostImports<'_>,
+    visited: &mut HashSet<(std::path::PathBuf, String)>,
+) -> Vec<(EffectRegistry, Vec<String>)> {
+    let target = match call {
+        ImportedCall::Use(name) => imports
+            .here
+            .uses
+            .get(name)
+            .and_then(|used| Some((imports.module(&used.module_path)?, used.export.name.clone(), used.export.kind))),
+        ImportedCall::Alias { alias, name } => imports.here.aliases.get(alias).and_then(|path| {
+            let module = imports.module(path)?;
+            let export = module.exports.get(name)?;
+            Some((module, export.name.clone(), export.kind))
+        }),
+    };
+    let Some((module, name, kind)) = target else { return Vec::new() };
+    if !visited.insert((module.path.clone(), name.clone())) {
+        return Vec::new();
+    }
+    let imported: Vec<&corvid_resolve::ResolvedModule> = module
+        .imports
+        .aliases
+        .values()
+        .chain(module.imports.uses.values().map(|used| &used.module_path))
+        .filter_map(|path| imports.module(path))
+        .collect();
+    let module_registry = crate::checker::effect_registry_from(&module.file, imported, imports.config);
+    let file = module.file.as_ref();
+    let mut names = Vec::new();
+    let mut nested = Vec::new();
+    match kind {
+        corvid_resolve::DeclKind::Tool => {
+            if let Some(tool) = find_tool(file, &name) {
+                names.extend(tool.effect_row.effects.iter().map(|e| e.name.name.clone()));
+                if matches!(tool.effect, corvid_ast::Effect::Dangerous) {
+                    names.push("dangerous".into());
+                }
+            }
+        }
+        corvid_resolve::DeclKind::Prompt => {
+            if let Some(prompt) = find_prompt(file, &name) {
+                names.extend(prompt.effect_row.effects.iter().map(|e| e.name.name.clone()));
+            }
+        }
+        corvid_resolve::DeclKind::Agent => {
+            // The agent and every agent of its module it reaches.
+            let mut pending = vec![name.clone()];
+            let mut seen = HashSet::new();
+            while let Some(agent_name) = pending.pop() {
+                if !seen.insert(agent_name.clone()) {
+                    continue;
+                }
+                let Some(agent) = find_agent(file, &agent_name) else { continue };
+                let mut body = BodyEffects::default();
+                collect_body_effects(&agent.body, file, &module.resolved, &mut body);
+                names.extend(agent.effect_row.effects.iter().map(|e| e.name.name.clone()));
+                names.extend(body.names);
+                pending.extend(body.agents.iter().map(|id| module.resolved.symbols.get(*id).name.clone()));
+                nested.extend(body.imported);
+            }
+        }
+        _ => {}
+    }
+    let mut found = vec![(module_registry, names)];
+    if !nested.is_empty() {
+        let there = super::cost::CostImports { all_modules: imports.all_modules, here: module.imports.clone(), config: imports.config };
+        for call in &nested {
+            found.extend(imported_effects(call, &there, visited));
+        }
+    }
+    found
+}
+
+/// The call `callee` makes into another `.cor` module, if it is one.
+fn imported_call(callee: &corvid_ast::Expr, file: &corvid_ast::File, resolved: &corvid_resolve::Resolved) -> Option<ImportedCall> {
+    use corvid_resolve::{Binding, DeclKind};
+    let decl_of = |ident: &corvid_ast::Ident| match resolved.bindings.get(&ident.span) {
+        Some(Binding::Decl(id)) => Some(resolved.symbols.get(*id)),
+        _ => None,
+    };
+    match callee {
+        corvid_ast::Expr::Ident { name, .. } => {
+            let entry = decl_of(name)?;
+            (entry.kind == DeclKind::ImportedUse).then(|| ImportedCall::Use(entry.name.clone()))
+        }
+        corvid_ast::Expr::FieldAccess { target, field, .. } => {
+            let corvid_ast::Expr::Ident { name: alias, .. } = target.as_ref() else { return None };
+            let entry = decl_of(alias)?;
+            if entry.kind != DeclKind::Import {
+                return None;
+            }
+            let corvid_import = file.decls.iter().any(|decl| {
+                matches!(decl, corvid_ast::Decl::Import(import)
+                    if import.span == entry.span
+                        && !matches!(import.source, corvid_ast::ImportSource::Python | corvid_ast::ImportSource::Model))
+            });
+            corvid_import.then(|| ImportedCall::Alias { alias: alias.name.clone(), name: field.name.clone() })
+        }
+        _ => None,
+    }
 }
 
 fn collect_body_effects(
@@ -347,6 +500,9 @@ fn collect_expr_effects(
             }
             if let Some((import, _)) = python_call_target(callee, file, &resolved.symbols, &resolved.bindings) {
                 effects.names.extend(import.effect_row.effects.iter().map(|e| e.name.name.clone()));
+            }
+            if let Some(call) = imported_call(callee, file, resolved) {
+                effects.imported.push(call);
             }
             // Check if callee resolves to a tool/prompt/agent with effects.
             if let corvid_ast::Expr::Ident { span, .. } = &**callee {

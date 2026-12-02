@@ -329,6 +329,8 @@ fn tempdir_with_all_optional_paths() -> tempfile::TempDir {
     std::fs::create_dir(dir.path().join("traces")).expect("create traces/");
     std::fs::write(dir.path().join("tools.py"), b"# fixture tools.py\n")
         .expect("write tools.py");
+    std::fs::write(dir.path().join("corvid.toml"), b"# fixture corvid.toml\n")
+        .expect("write corvid.toml");
     dir
 }
 
@@ -419,17 +421,15 @@ fn deploy_dockerfile_omits_copy_lines_for_missing_optional_paths() {
         "Dockerfile must always emit `COPY src` — that's the \
          structural minimum of any Corvid app. got:\n{dockerfile}"
     );
-    assert!(
-        dockerfile.contains("COPY corvid.toml ./corvid.toml"),
-        "Dockerfile must always emit `COPY corvid.toml` — every \
-         Corvid app has one. got:\n{dockerfile}"
-    );
 
     // Optional COPYs MUST be absent when the source path doesn't
     // exist — the load-bearing 33Q4 assertion. If these fire,
     // `docker build` would fail for a bare `corvid new` app and
-    // the reviewer's P3.a regression is back.
+    // the reviewer's P3.a regression is back. `corvid.toml` is optional
+    // too: an app that declares its models in source has none, as every
+    // reference app does (found 2026-12-01).
     for missing_optional in &[
+        "COPY corvid.toml",
         "COPY tools.py",
         "COPY migrations",
         "COPY evals",
@@ -459,6 +459,7 @@ fn deploy_dockerfile_emits_copy_lines_for_present_optional_paths() {
         render_dockerfile_with_plan(DeploymentPlan::new("test_app", &DeployNeeds::default()), app_root.path());
 
     for present_optional in &[
+        "COPY corvid.toml ./corvid.toml",
         "COPY tools.py ./tools.py",
         "COPY migrations ./migrations",
         "COPY evals ./evals",
@@ -480,15 +481,14 @@ fn deploy_dockerfile_pins_corvid_version_to_rendering_binary_sha() {
     let dockerfile =
         render_dockerfile_with_plan(DeploymentPlan::new("test_app", &DeployNeeds::default()), app_root.path());
 
-    let build_sha = env!("CORVID_BUILD_SHA");
-    let build_date = env!("CORVID_BUILD_DATE");
-    let expected_default = if let Some(tag) = option_env!("CORVID_RELEASE_TAG") {
-        tag.to_owned()
-    } else if build_sha == "unknown" || build_date == "unknown" {
-        "nightly".to_string()
-    } else {
-        format!("nightly-{build_date}-{build_sha}")
-    };
+    let expected_default = super::package::default_corvid_version();
+    if option_env!("CORVID_RELEASE_TAG").is_none() && env!("CORVID_BUILD_SHA") != "unknown" && env!("CORVID_BUILD_DATE") != "unknown" {
+        assert_eq!(
+            expected_default,
+            format!("containing-{}-{}", env!("CORVID_BUILD_DATE"), env!("CORVID_BUILD_SHA")),
+            "a source build pins the first nightly that contains its commit, never a nightly named for it"
+        );
+    }
     let expected_arg_line = format!("ARG CORVID_VERSION={expected_default}");
 
     assert!(
@@ -503,6 +503,8 @@ fn deploy_dockerfile_pins_corvid_version_to_rendering_binary_sha() {
     for branch in &[
         r#"$CORVID_VERSION" = "latest""#,
         r#"$CORVID_VERSION" = "nightly""#,
+        r#"${CORVID_VERSION#containing-}"#,
+        r#"/compare/${sha}...${tag_sha}"#,
         r#"releases/download/${CORVID_VERSION}/"#,
     ] {
         assert!(

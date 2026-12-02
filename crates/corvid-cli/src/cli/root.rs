@@ -239,10 +239,11 @@ pub enum Command {
         access_log: bool,
         /// Source file. Defaults to `src/main.cor` in a Corvid project.
         file: Option<PathBuf>,
-        /// Address to bind, `host:port`. Honors `CORVID_HOST`/`CORVID_PORT`
-        /// when unset. Composes with `--host` and `--port` — when either
-        /// is provided, the explicit value wins over the corresponding
-        /// half of `--listen`.
+        /// Address to bind, `host:port`. Composes with `--host` and
+        /// `--port` — when either is provided, the explicit value wins over
+        /// the corresponding half of `--listen`. `corvid serve` reads no
+        /// `CORVID_HOST`/`CORVID_PORT`; those configure only a
+        /// `corvid build --target=server` binary.
         #[arg(long, default_value = "127.0.0.1:8080")]
         listen: String,
         /// Slice 33Q17b: ergonomic alias for the host half of `--listen`.
@@ -760,11 +761,12 @@ pub enum Command {
         /// `StackReceipt` with normal-form (cancelled) + history
         /// (preserved) views and `introduced_at` provenance per
         /// surviving delta. Without a value, the commit range is
-        /// derived from the positional `<base>..<head>` (or CI
-        /// env vars `GITHUB_BASE_REF` / `CI_MERGE_REQUEST_DIFF_BASE_SHA`
-        /// when set). With a value, accepts either a git range
-        /// expression (e.g. `main..feature`, `HEAD~5..HEAD`) or
-        /// a comma-separated list of SHAs. Currently only emits
+        /// the positional `<base>..<head>`, always. `--stack=ci`
+        /// takes the CI job's pull-request boundaries instead
+        /// (`GITHUB_BASE_REF` / `CI_MERGE_REQUEST_DIFF_BASE_SHA`),
+        /// and is refused outside such a job. Any other value is a
+        /// git range expression (e.g. `main..feature`,
+        /// `HEAD~5..HEAD`) or a comma-separated list of SHAs. Currently only emits
         /// `--format=json`; other renderers and `--sign` /
         /// `--traces` integration land in later commits of
         /// `21-inv-H-5-stacked`.
@@ -957,9 +959,10 @@ pub enum Command {
     },
     /// Manage Corvid's auth surface: initialize the session / API
     /// key / approval stores, issue / revoke / rotate API keys.
-    /// Stores live in SQLite files under `target/` by default; the
-    /// `--auth-state` and `--approvals-state` flags accept a
-    /// production-grade location.
+    /// The stores are the ones `corvid serve` keeps in
+    /// `CORVID_SERVE_DATA_DIR`, unless `--auth-state` or
+    /// `--approvals-state` names another file; with neither, the command
+    /// refuses.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,

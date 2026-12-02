@@ -150,25 +150,6 @@ fn missing_transcriber(name: &str, model: &TranscriptionModel) -> RuntimeError {
     }
 }
 
-/// The audio's media type, read from its bytes, when it is one the
-/// application contract accepts for an `Upload<Audio>`; the provider is
-/// told the matching file name, since it reads the format from it.
-pub fn audio_media_type(bytes: &[u8]) -> Option<&'static str> {
-    let media = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE".as_slice()) {
-        "audio/wav"
-    } else if bytes.starts_with(b"OggS") {
-        "audio/ogg"
-    } else if bytes.starts_with(b"fLaC") {
-        "audio/flac"
-    } else if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0) {
-        "audio/mpeg"
-    } else {
-        return None;
-    };
-    // The contract is the one list of audio an application accepts.
-    corvid_abi::app_contract::default_mime_for_format("Audio").iter().any(|accepted| accepted == media).then_some(media)
-}
-
 fn file_name_for(media: &str) -> &'static str {
     match media {
         "audio/wav" => "audio.wav",
@@ -205,7 +186,7 @@ impl OpenAiTranscriber {
 impl Transcriber for OpenAiTranscriber {
     fn transcribe<'a>(&'a self, audio: &'a AudioInput) -> BoxFuture<'a, Result<Vec<TranscriptSegment>, String>> {
         Box::pin(async move {
-            let media = audio_media_type(&audio.bytes).ok_or_else(|| {
+            let media = super::media_kind::audio_media_type(&audio.bytes).ok_or_else(|| {
                 format!("the recording is not audio a transcription model reads: send {}", corvid_abi::app_contract::default_mime_for_format("Audio").join(", "))
             })?;
             let file = reqwest::multipart::Part::bytes(audio.bytes.to_vec())
@@ -285,18 +266,5 @@ mod tests {
         assert!(segments_from_answer(r#"{"text":"hello"}"#).unwrap_err().contains("without segment times"));
         assert!(segments_from_answer(r#"{"segments":[{"start":2.0,"end":1.0,"text":"x"}]}"#).unwrap_err().contains("before it starts"));
         assert!(segments_from_answer(r#"{"segments":[{"start":-1.0,"end":1.0,"text":"x"}]}"#).unwrap_err().contains("not a time"));
-    }
-
-    #[test]
-    fn audio_is_recognised_from_its_bytes_as_the_contract_lists_it() {
-        assert_eq!(audio_media_type(b"RIFF\0\0\0\0WAVEfmt "), Some("audio/wav"));
-        assert_eq!(audio_media_type(b"OggS\0"), Some("audio/ogg"));
-        assert_eq!(audio_media_type(b"fLaC\0"), Some("audio/flac"));
-        assert_eq!(audio_media_type(b"ID3\x04"), Some("audio/mpeg"));
-        assert_eq!(audio_media_type(&[0xFF, 0xFB, 0x90]), Some("audio/mpeg"));
-        assert_eq!(audio_media_type(b"%PDF-1.7"), None);
-        for media in ["audio/wav", "audio/ogg", "audio/flac", "audio/mpeg"] {
-            assert!(corvid_abi::app_contract::default_mime_for_format("Audio").iter().any(|accepted| accepted == media), "{media}");
-        }
     }
 }

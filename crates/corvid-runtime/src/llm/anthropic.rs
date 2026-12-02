@@ -29,9 +29,9 @@ pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 
 pub struct AnthropicAdapter {
-    api_key: String,
-    base_url: String,
-    client: reqwest::Client,
+    pub(super) api_key: String,
+    pub(super) base_url: String,
+    pub(super) client: reqwest::Client,
 }
 
 impl AnthropicAdapter {
@@ -194,17 +194,27 @@ impl LlmAdapter for AnthropicAdapter {
                     message: format!("response body is not JSON: {e} (body: {body_text})"),
                 }
             })?;
-            let mut response = extract_response(&parsed, req.output_schema.is_some())?;
-            if let Some(schema) = &req.output_schema {
-                response.value = super::object_root::answer_within(schema, response.value)
-                    .map_err(|message| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message })?;
-            }
-            Ok(response)
+            answer_from_message(req, &parsed)
         })
+    }
+
+    fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
+        Some(self)
     }
 }
 
-fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
+/// A message's answer to `req`, read through the request's schema: one
+/// reading for an ordinary call and a batch's answer alike.
+pub(super) fn answer_from_message(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
+    let mut response = extract_response(parsed, req.output_schema.is_some())?;
+    if let Some(schema) = &req.output_schema {
+        response.value = super::object_root::answer_within(schema, response.value)
+            .map_err(|message| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message })?;
+    }
+    Ok(response)
+}
+
+pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
     // Multi-message form (46b): system messages become Anthropic's
     // top-level `system` string (concatenated if several); user and
     // assistant messages become the messages array.

@@ -38,10 +38,8 @@ pub(crate) fn deploy_signing_key() -> Result<corvid_abi::SigningKey> {
 }
 
 pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>, connector_mode: Option<corvid_ast::ConnectorMode>) -> Result<()> {
-    let app_name = app
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("app path must end in a valid directory name")?;
+    let app_name = app_name_of(app)?;
+    let app_name = app_name.as_str();
     let needs = DeployNeeds::for_app(app, connector_mode)?;
     let plan = DeploymentPlan::new(app_name, &needs);
     let source = app.join("src").join("main.cor");
@@ -207,6 +205,24 @@ pub fn run_package(app: &Path, out: &Path, cdylib: Option<&Path>, connector_mode
 /// HEALTHCHECK uses `corvid check` against the app's source as the
 /// liveness probe — if `corvid` cannot lex/parse/typecheck the
 /// shipped source, the binary is broken regardless of HTTP state.
+/// The release a packaged app's image installs by default: a hosted build's
+/// own release tag; for a CLI built from source, the first published
+/// nightly that contains its commit, as `containing-<date>-<commit>`, which
+/// the Dockerfile resolves when the image is built. Nightlies are built once
+/// a day, so a nightly named for the CLI's own commit rarely exists. A build
+/// without commit metadata takes the newest nightly.
+pub(crate) fn default_corvid_version() -> String {
+    let build_sha = env!("CORVID_BUILD_SHA");
+    let build_date = env!("CORVID_BUILD_DATE");
+    if let Some(tag) = option_env!("CORVID_RELEASE_TAG") {
+        tag.to_owned()
+    } else if build_sha == "unknown" || build_date == "unknown" {
+        "nightly".to_string()
+    } else {
+        format!("containing-{build_date}-{build_sha}")
+    }
+}
+
 pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &Path) -> String {
     // The connector mode the deploy stated, when the program has connectors.
     let mode_args: String = plan.needs.serve_mode_args().iter().map(|arg| format!(", \"{arg}\"")).collect();
@@ -258,16 +274,7 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     // future deploy variant needs in-container codegen, the release
     // archive must ship the staticlib alongside the binary.
     //
-    // Hosted builds carry their release tag. Source builds use their nightly metadata.
-    let build_sha = env!("CORVID_BUILD_SHA");
-    let build_date = env!("CORVID_BUILD_DATE");
-    let default_corvid_version = if let Some(tag) = option_env!("CORVID_RELEASE_TAG") {
-        tag.to_owned()
-    } else if build_sha == "unknown" || build_date == "unknown" {
-        "nightly".to_string()
-    } else {
-        format!("nightly-{build_date}-{build_sha}")
-    };
+    let default_corvid_version = default_corvid_version();
 
     // Slice 33Q4 (anonymous-2026-06-04 round-2 P3.a): COPY lines for
     // optional paths (`migrations/`, `evals/`, `traces/`, `tools.py`)
@@ -290,7 +297,11 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     // root.
     let mut copy_lines = String::new();
     copy_lines.push_str("COPY src ./src\n");
-    copy_lines.push_str("COPY corvid.toml ./corvid.toml\n");
+    // `corvid.toml` is optional too: an app that declares its models and
+    // prices in source has none, and copying a missing file fails the build.
+    if app_root.join("corvid.toml").is_file() {
+        copy_lines.push_str("COPY corvid.toml ./corvid.toml\n");
+    }
     if app_root.join("tools.py").is_file() {
         copy_lines.push_str("COPY tools.py ./tools.py\n");
     }
@@ -307,7 +318,9 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     format!(
         r#"# syntax=docker/dockerfile:1
 #
-# Hosted builds use the release that produced this CLI. Source builds use a nightly.
+# Hosted builds use the release that produced this CLI. A CLI built from
+# source pins the first published nightly that contains its commit
+# (`containing-<date>-<commit>`), found when the image is built.
 # Override with `--build-arg CORVID_VERSION=<tag>` to select another release.
 ARG CORVID_VERSION={default_corvid_version}
 ARG CORVID_REPO=Micrurus-Ai/Corvid-lang
@@ -340,6 +353,28 @@ RUN set -eux; \
         exit 1; \
       fi; \
       url="https://github.com/${{CORVID_REPO}}/releases/download/${{nightly_tag}}/${{asset}}"; \
+    elif [ "${{CORVID_VERSION#containing-}}" != "$CORVID_VERSION" ]; then \
+      # A CLI built from source: the first published nightly, on or after \
+      # its build date, whose commit contains the CLI's, asked of GitHub's \
+      # compare API. None yet is a stop, never a different release. \
+      pinned="${{CORVID_VERSION#containing-}}"; since="${{pinned%-*}}"; sha="${{pinned##*-}}"; \
+      api="https://api.github.com/repos/${{CORVID_REPO}}"; \
+      tags="$(curl -fsSL --proto '=https' --tlsv1.2 "$api/releases?per_page=100" \
+        | grep -E '"tag_name"[[:space:]]*:[[:space:]]*"nightly-[^"]+"' \
+        | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' | sort)"; \
+      chosen=""; \
+      for tag in $tags; do \
+        stamp="${{tag#nightly-}}"; day="${{stamp%-*}}"; tag_sha="${{stamp##*-}}"; \
+        if [ "$day" \< "$since" ]; then continue; fi; \
+        status="$(curl -fsSL --proto '=https' --tlsv1.2 "$api/compare/${{sha}}...${{tag_sha}}" \
+          | grep -m1 -E '"status"[[:space:]]*:' | sed -E 's/.*"status"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"; \
+        if [ "$status" = "ahead" ] || [ "$status" = "identical" ]; then chosen="$tag"; break; fi; \
+      done; \
+      if [ -z "$chosen" ]; then \
+        echo "no published nightly contains commit $sha yet: nightlies are built daily at 02:37 UTC from main. Pass --build-arg CORVID_VERSION=<tag> to choose a release." >&2; \
+        exit 1; \
+      fi; \
+      url="https://github.com/${{CORVID_REPO}}/releases/download/${{chosen}}/${{asset}}"; \
     else \
       url="https://github.com/${{CORVID_REPO}}/releases/download/${{CORVID_VERSION}}/${{asset}}"; \
     fi; \
@@ -383,11 +418,10 @@ WORKDIR /app
 COPY --from=corvid-distribution /opt/corvid/bin/corvid /usr/local/bin/corvid
 COPY --from=corvid-distribution /opt/corvid/std /opt/corvid/std
 
-# User app sources. `src/` and `corvid.toml` are always emitted
-# because they are the structural minimum a `corvid new` app
-# produces. `tools.py`, `migrations/`, `evals/`, and `traces/`
-# are emitted ONLY when present at render time — see slice 33Q4
-# in the function's doc comment for the rationale.
+# User app sources. `src/` is always emitted; `corvid.toml`,
+# `tools.py`, `migrations/`, `evals/`, and `traces/` are emitted ONLY
+# when present at render time — see slice 33Q4 in the function's doc
+# comment for the rationale.
 {copy_block}
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \

@@ -62,6 +62,14 @@ impl LlmAdapter for DeclaredModel {
         self.target.as_ref().is_some_and(|target| target.supports_tool_turns())
     }
 
+    fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
+        // With no key set, the call reaches `target()`, which names the key.
+        match &self.target {
+            None => Some(self),
+            Some(target) => target.batch().map(|_| self as &dyn crate::llm::batch::BatchApi),
+        }
+    }
+
     fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
             let forwarded = req.with_model(&self.model_id);
@@ -73,6 +81,36 @@ impl LlmAdapter for DeclaredModel {
         Box::pin(async move {
             let forwarded = req.with_model(&self.model_id);
             self.target()?.stream(&forwarded).await
+        })
+    }
+}
+
+/// A declared model's batch API is its provider's, asked with the provider's
+/// id for the model.
+impl crate::llm::batch::BatchApi for DeclaredModel {
+    fn submit<'a>(&'a self, req: &'a LlmRequestRef<'a>, custom_id: &'a str) -> BoxFuture<'a, Result<String, RuntimeError>> {
+        Box::pin(async move {
+            let forwarded = req.with_model(&self.model_id);
+            let target = self.target()?;
+            let api = target.batch().ok_or_else(|| RuntimeError::Other(format!("`{}` has no batch API", self.provider.name)))?;
+            api.submit(&forwarded, custom_id).await
+        })
+    }
+
+    fn find<'a>(&'a self, custom_id: &'a str) -> BoxFuture<'a, Result<Option<String>, RuntimeError>> {
+        Box::pin(async move {
+            let target = self.target()?;
+            let api = target.batch().ok_or_else(|| RuntimeError::Other(format!("`{}` has no batch API", self.provider.name)))?;
+            api.find(custom_id).await
+        })
+    }
+
+    fn check<'a>(&'a self, req: &'a LlmRequestRef<'a>, batch_id: &'a str, custom_id: &'a str) -> BoxFuture<'a, Result<crate::llm::batch::BatchState, RuntimeError>> {
+        Box::pin(async move {
+            let forwarded = req.with_model(&self.model_id);
+            let target = self.target()?;
+            let api = target.batch().ok_or_else(|| RuntimeError::Other(format!("`{}` has no batch API", self.provider.name)))?;
+            api.check(&forwarded, batch_id, custom_id).await
         })
     }
 }

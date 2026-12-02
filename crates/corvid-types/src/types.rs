@@ -91,12 +91,46 @@ impl ConflictCases {
 }
 
 /// The model an embedding came from, as `Type::Embedding` holds it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+///
+/// Two embedding types are the same when their models are, by identity,
+/// not by the name a file gives the model: two modules may each call their
+/// model `text_small` and mean different ones, and two names for the same
+/// provider model make vectors that compare. `model` is the name shown.
+#[derive(Debug, Clone)]
 pub struct EmbeddingOf {
-    /// The model declaration's name.
+    /// The model declaration's name, as the program writes it.
     pub model: String,
     /// The vector's length, the model's `embeds: N`.
     pub dimension: u32,
+    /// The model's identity, `corvid_models::embedding_model_identity`.
+    pub identity: String,
+}
+
+impl PartialEq for EmbeddingOf {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity && self.dimension == other.dimension
+    }
+}
+
+impl Eq for EmbeddingOf {}
+
+impl std::hash::Hash for EmbeddingOf {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.identity.hash(state);
+        self.dimension.hash(state);
+    }
+}
+
+impl PartialOrd for EmbeddingOf {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for EmbeddingOf {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (&self.identity, self.dimension).cmp(&(&other.identity, other.dimension))
+    }
 }
 
 /// The outputs of one imported model, as `Type::ModelOutputs` holds them.

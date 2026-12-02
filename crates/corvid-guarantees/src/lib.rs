@@ -204,8 +204,10 @@ mod tests {
             "code_maintenance_agent",
         ];
         const REQUIRED_SUBDIRS: &[&str] = &[
+            // No `deploy`: an app's deployment files are generated from it
+            // (`corvid deploy compose|paas|k8s`), never committed, so they
+            // cannot go stale. `deploy_manifests.rs` checks what they hold.
             "adversarial",
-            "deploy",
             "evals",
             "migrations",
             "mocks",

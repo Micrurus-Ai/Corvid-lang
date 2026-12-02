@@ -1,3 +1,9 @@
+# Adversarial: a `send_follow_up_email` call without a prior
+# `approve SendFollowUpEmail(...)` boundary must not compile.
+#
+# Expected: `corvid check` exits with E0101 pointing at the unguarded
+# call site.
+
 tool send_follow_up_email(req: String) -> String dangerous
 
 agent bad() -> String:
