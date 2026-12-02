@@ -1196,9 +1196,10 @@ impl Runtime {
                 "total_tokens": usage_record.total_tokens,
                 "cache_read_tokens": usage_record.cache_read_tokens,
                 "cache_write_tokens": usage_record.cache_write_tokens,
-                "cost_usd": if journaled { 0.0 } else { usage_record.cost_usd.to_float() },
+                // Exact, by `json_number`'s rule (exact money XM-3).
+                "cost_usd": crate::lineage::amount_json(if journaled { corvid_decimal::Decimal::ZERO } else { usage_record.cost_usd }),
                 "journaled": journaled,
-                "journal_cost_usd": journaled.then(|| usage_record.cost_usd.to_float()),
+                "journal_cost_usd": journaled.then(|| crate::lineage::amount_json(usage_record.cost_usd)),
                 "cost_known": usage_record.cost_known,
                 "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",

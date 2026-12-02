@@ -70,7 +70,9 @@ pub fn run_observe_cost_optimise(args: ObserveCostOptimiseArgs) -> Result<CostOp
                 )
         })
         .collect();
-    let total_cost: f64 = agent_events.iter().map(|e| e.cost_usd).sum();
+    // An estimate tool: shares and savings are numbers, converted from each
+    // exact spend at this edge.
+    let total_cost: f64 = agent_events.iter().map(|e| e.cost_usd.to_float()).sum();
 
     // Group by (kind, name).
     let mut groups: BTreeMap<(String, String), (f64, u64, BTreeMap<String, u64>)> = BTreeMap::new();
@@ -80,7 +82,7 @@ pub fn run_observe_cost_optimise(args: ObserveCostOptimiseArgs) -> Result<CostOp
             event.name.clone(),
         );
         let entry = groups.entry(key).or_insert((0.0, 0, BTreeMap::new()));
-        entry.0 += event.cost_usd;
+        entry.0 += event.cost_usd.to_float();
         entry.1 += 1;
         if !event.input_fingerprint.is_empty() {
             *entry
@@ -148,7 +150,7 @@ pub fn run_observe_cost_optimise(args: ObserveCostOptimiseArgs) -> Result<CostOp
                         && format!("{:?}", e.kind).to_lowercase() == *kind
                         && matches!(e.status, LineageStatus::Failed | LineageStatus::Denied)
                 })
-                .map(|e| e.cost_usd)
+                .map(|e| e.cost_usd.to_float())
                 .sum();
             if failed_cost > 0.0 {
                 suggestions.push(CostSuggestion {

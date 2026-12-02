@@ -52,8 +52,9 @@ fn render_node(
     }
     if !event.cost_known {
         out.push_str(" cost=unknown");
-    } else if event.cost_usd > 0.0 {
-        out.push_str(&format!(" cost=${:.4}", event.cost_usd));
+    } else if !event.cost_usd.is_zero() {
+        // Every digit, never rounded (exact money XM-3).
+        out.push_str(&format!(" cost=${}", event.cost_usd));
     }
     // A database step's time split into waiting for a connection and
     // running, so a pool that is too small shows as a growing wait.
@@ -104,7 +105,7 @@ mod tests {
         route.replay_key = "route:trace-1".to_string();
         let mut tool = LineageEvent::child(&route, LineageKind::Tool, "send_email", 0, 15)
             .finish(LineageStatus::Ok, 25);
-        tool.cost_usd = 0.02;
+        tool.cost_usd = corvid_decimal::Decimal::parse("0.02").unwrap();
         tool.approval_id = "approval-1".to_string();
         tool.guarantee_id = "approval.reachable_entrypoints_require_contract".to_string();
         tool.data_classes = vec!["private".to_string()];
@@ -113,7 +114,7 @@ mod tests {
 
         let rendered = render_lineage_tree(&[route, tool, approval]);
         assert!(rendered.contains("- route POST /actions [ok] latency=20ms"));
-        assert!(rendered.contains("  - tool send_email [ok] latency=10ms cost=$0.0200"));
+        assert!(rendered.contains("  - tool send_email [ok] latency=10ms cost=$0.02"));
         assert!(rendered.contains("guarantee=approval.reachable_entrypoints_require_contract"));
         assert!(rendered.contains("approval=approval-1"));
         assert!(rendered.contains("data=private"));

@@ -273,8 +273,9 @@ pub fn corvid_span_attributes(event: &LineageEvent) -> Vec<KeyValue> {
     if !event.replay_key.is_empty() {
         attrs.push(KeyValue::new("corvid.replay_key", event.replay_key.clone()));
     }
-    if event.cost_usd != 0.0 {
-        attrs.push(KeyValue::new("corvid.cost_usd", event.cost_usd));
+    if !event.cost_usd.is_zero() {
+        // OpenTelemetry carries a number: converted at the edge.
+        attrs.push(KeyValue::new("corvid.cost_usd", event.cost_usd.to_float()));
     }
     if !event.effect_ids.is_empty() {
         attrs.push(KeyValue::new(
@@ -322,7 +323,7 @@ mod tests {
             approval_id: String::new(),
             effect_ids: vec!["network.read".to_string()],
             data_classes: vec!["public".to_string()],
-            cost_usd: cost.unwrap_or(0.0),
+            cost_usd: cost.map(|cost| corvid_decimal::Decimal::from_float(cost).unwrap()).unwrap_or(corvid_decimal::Decimal::ZERO),
             cost_known: true,
             tokens_in: 0,
             tokens_out: 0,
