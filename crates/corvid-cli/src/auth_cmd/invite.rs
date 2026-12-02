@@ -82,9 +82,16 @@ pub fn run_invite(data_dir: &Path, program: &Path, email: &str, role: &str, tena
         (TenantAssignment::FromInvitation, None) => {
             bail!("`{}` takes the tenant from the invitation (`tenant: from_invitation`); name it with `--tenant <id>`", program.display())
         }
-        (TenantAssignment::ClaimMapping { claim, .. }, _) => bail!(
-            "`{}` takes the tenant from the sign-in claim `{claim}`, which an invitation cannot set; \
-             invitations for a claim-mapped tenant are not supported yet",
+        (TenantAssignment::ClaimMapping { allowlist, .. }, Some(given)) if allowlist.iter().any(|allowed| allowed == given) => {
+            given.to_string()
+        }
+        (TenantAssignment::ClaimMapping { claim, allowlist }, Some(given)) => bail!(
+            "`{}` admits only the tenants {} from the sign-in claim `{claim}`; `--tenant {given}` is not one",
+            program.display(),
+            allowlist.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", ")
+        ),
+        (TenantAssignment::ClaimMapping { claim, .. }, None) => bail!(
+            "`{}` takes the tenant from the sign-in claim `{claim}`; name the tenant this invitation admits to with `--tenant <id>`, and a sign-in whose claim names another is refused",
             program.display()
         ),
     };
@@ -161,6 +168,21 @@ mod tests {
         let error = run_invite(dir.path(), &from_invitation, "a@b.c", "reviewer", None, Lifetime::Never).unwrap_err().to_string();
         assert!(error.contains("--tenant"), "{error}");
         assert_eq!(run_invite(dir.path(), &from_invitation, "a@b.c", "reviewer", Some("t1"), Lifetime::Never).unwrap().tenant, "t1");
+    }
+
+    /// A claim-mapped tenant: the invitation names an allowed tenant, and
+    /// provisioning refuses a sign-in whose claim names another.
+    #[test]
+    fn an_invitation_under_a_claim_mapped_tenant_names_an_allowed_tenant() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = program(dir.path(), "        first_login: invited
+        tenant: from_claim(\"org\") allow \"acme, globex\"
+");
+        assert_eq!(run_invite(dir.path(), &program, "a@b.c", "reviewer", Some("acme"), Lifetime::Never).unwrap().tenant, "acme");
+        let error = run_invite(dir.path(), &program, "a@b.c", "reviewer", Some("initech"), Lifetime::Never).unwrap_err().to_string();
+        assert!(error.contains("`acme`, `globex`") && error.contains("initech"), "{error}");
+        let error = run_invite(dir.path(), &program, "a@b.c", "reviewer", None, Lifetime::Never).unwrap_err().to_string();
+        assert!(error.contains("--tenant"), "{error}");
     }
 
     #[test]

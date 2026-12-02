@@ -228,6 +228,17 @@ impl SessionAuthRuntime {
                         "provisioning denied: tenant claim `{claim}` value is not in the allowlist"
                     )));
                 }
+                // An invitation names the tenant it admits to; a sign-in
+                // whose claim names another is not the person invited there.
+                if let Some(invitation) = invitation {
+                    if invitation.tenant_id != value {
+                        self.audit_provision_denied(req, "tenant claim differs from the invitation's tenant");
+                        return Err(RuntimeError::Other(format!(
+                            "provisioning denied: the invitation is for tenant `{}`, but the sign-in's `{claim}` names another",
+                            invitation.tenant_id
+                        )));
+                    }
+                }
                 Ok(value.to_string())
             }
         }
@@ -345,6 +356,37 @@ mod tests {
             .find_open_invitation_by_email("ada@example.com", now)
             .unwrap()
             .is_none());
+    }
+
+    /// Under a claim-mapped tenant, an invitation names the tenant it admits
+    /// to, and a sign-in whose claim names another is refused.
+    #[test]
+    fn an_invitation_under_a_claim_mapped_tenant_admits_only_its_tenant() {
+        let auth = SessionAuthRuntime::open_in_memory().unwrap();
+        let iss = "https://accounts.google.com";
+        let now = now_ms();
+        let claim = || TenantSource::Claim { claim: "org".into(), allowlist: vec!["acme".into(), "globex".into()] };
+        auth.create_invitation(InvitationCreate {
+            id: "inv-claim".to_string(),
+            email: "ada@example.com".to_string(),
+            tenant_id: "acme".to_string(),
+            role: "member".to_string(),
+            expires_ms: Some(now + 60_000),
+        })
+        .unwrap();
+
+        let mut other = req("login-x", iss, "sub-9", FirstLoginPolicy::Invited, claim());
+        other.verified_email = Some("ada@example.com");
+        other.tenant_claim_value = Some("globex");
+        other.at_ms = now;
+        let error = auth.provision_login(other).unwrap_err().to_string();
+        assert!(error.contains("invitation is for tenant `acme`"), "{error}");
+
+        let mut same = req("login-y", iss, "sub-9", FirstLoginPolicy::Invited, claim());
+        same.verified_email = Some("ada@example.com");
+        same.tenant_claim_value = Some("acme");
+        same.at_ms = now;
+        assert_eq!(auth.provision_login(same).unwrap().actor.tenant_id, "acme");
     }
 
     #[test]
