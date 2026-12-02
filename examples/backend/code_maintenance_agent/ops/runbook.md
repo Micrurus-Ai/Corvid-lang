@@ -17,11 +17,14 @@ checks this.
 
 **What the app is today.** Every read is a mock agent that returns fixed
 demo values (`demo_repo`, `demo_ci_signal`, `triage_issue_mock`); nothing
-contacts a CI system or a git host. The five write tools are declared
-`dangerous` but the app ships no implementation for them, so an approved
-write fails until the operator supplies one (§10 A). The app declares no
-`database` and no `connector`, so the migrations under `migrations/`
-describe a schema the program itself never reads or writes. Each
+contacts a CI system. The five writes are `dangerous` operations of one
+declared connector, `git_host` (search `connector git_host` in
+[`src/main.cor`](../src/main.cor)), with two modes: `mock` answers each
+approved write with a receipt whose `status` is `"mock"`, and `real`
+sends it to the git host (§12). Serve refuses to start until you name
+the mode. The app declares no `database`, so the migrations under
+`migrations/` describe a schema the program itself never reads or
+writes. Each
 procedure below says what the runtime does, with the code or test that
 makes it true.
 
@@ -30,7 +33,7 @@ The schema manifest at [`src/main.cor`](../src/main.cor)
 / 3 connectors / 3 durable jobs / 5 approval contracts /
 writes-require-approval). The migration and table counts match
 `migrations/`; "3 connectors" is a number in the manifest, not three
-declared connectors.
+declared connectors: the source declares one, `git_host`.
 
 ## Table of contents
 
@@ -101,8 +104,10 @@ what serve checks (see the `@approval` lines in `src/main.cor` and
   the label it checks is the fixed mock from `triage_issue_mock`.
 - **It does not merge or tag from a schedule.** The three scheduled
   agents use only `ci_read` / `repo_read` and return a job description.
-- **It does not reach a provider.** No connector is declared and no
-  read agent makes a network call.
+- **It does not reach a provider unless you choose `real`.** No read
+  agent makes a network call. The only declared connector, `git_host`,
+  carries the five writes; in `--mode mock` it answers with a mock
+  receipt and contacts nothing (§12).
 - **It does not store raw source.** The types and fixtures carry
   fingerprints (`sha256:...`), never code.
 
@@ -126,12 +131,14 @@ two integrity properties are checkable today:
 
 Two processes, both started from `src/main.cor`:
 
-- **`corvid serve src/main.cor`** — the HTTP routes, the sign-in routes
+- **`corvid serve src/main.cor --mode mock`** (or `--mode real`) — the
+  HTTP routes, the sign-in routes
   for the `identity` block, the approval queue at `/__approvals`, and
   `/healthz`, `/readyz`, `/openapi.json`, `/.well-known/corvid` (see
   `crates/corvid-cli/src/serve_cmd.rs`). The generated deploy files run
-  exactly this (see `crates/corvid-cli/src/deploy_cmd/package.rs`;
-  tested in `crates/corvid-cli/tests/deploy_manifests.rs`).
+  this, with the connector mode you pass to `--connector-mode` (see
+  `crates/corvid-cli/src/deploy_cmd/package.rs`; tested in
+  `crates/corvid-cli/tests/deploy_manifests.rs`).
 - **`corvid schedule run --source src/main.cor`** — registers the three
   `schedule`s in a SQLite queue (default `target/corvid-jobs.sqlite`)
   and runs them on a worker pool (see
@@ -140,17 +147,19 @@ Two processes, both started from `src/main.cor`:
 
 ```
 +-----------------------------+      +-------------------------------+
-| corvid serve                |      | corvid schedule run           |
+| corvid serve --mode <mode>  |      | corvid schedule run           |
 |  app routes (mock reads,    |      |  3 schedules -> SQLite queue  |
 |  approval-gated writes)     |      |  (target/corvid-jobs.sqlite)  |
 |  /auth/google/* sign-in     |      +-------------------------------+
 |  /__approvals queue         |
 |  /healthz /readyz           |
 +-----------------------------+
-        |
-        v
-  CORVID_SERVE_DATA_DIR (when set): auth.sqlite, approvals.sqlite,
-  activity.sqlite  — otherwise all of it is in memory
+        |                \
+        v                 v
+  CORVID_SERVE_DATA_DIR    connector git_host
+  (when set): auth.sqlite,  mock: receipt, no network
+  approvals.sqlite,         real: HTTPS POST to base_url
+  activity.sqlite — otherwise in memory
 ```
 
 There is no OTLP exporter, `/metrics` endpoint, or database connection
@@ -186,10 +195,24 @@ Every effect carries the `code` data class. Read effects: `repo_read`,
 
 ### Connector layout
 
-The app declares no `connector`. The read agents (`demo_repo`,
-`demo_issue`, `demo_ci_signal`, `triage_issue_mock`) return fixed
-values. A real repository or CI read would be added as a declared
-connector, which serve would then require a `--mode` for (§12).
+The app declares one connector, `git_host`, for the five writes
+(`connector git_host` in [`src/main.cor`](../src/main.cor)):
+
+- `base_url: "https://git.example.com/api"` — a placeholder an
+  integrator replaces with the real git host's API.
+- `auth: bearer(secret("GIT_HOST_TOKEN"))`.
+- `modes: [mock, real]`.
+- Operations `post_review_comment`, `create_patch_proposal`,
+  `open_pull_request`, `merge_pull_request`, `tag_release`, each
+  `dangerous` and each `POST "/<name-with-dashes>" body req` (for
+  example `POST "/merge-pull-request"`). Each `mock:` receipt has
+  `status` `"mock"`; any id it generates reads `mock-<field>` (for
+  example `mock-merge-id`).
+
+The read agents (`demo_repo`, `demo_issue`, `demo_ci_signal`,
+`triage_issue_mock`) return fixed values and use no connector. A real
+repository or CI read would be added as another declared connector; no
+such connector is declared today.
 
 ### The triage → draft → approve → write pipeline
 
@@ -206,11 +229,16 @@ connector, which serve would then require a `--mode` for (§12).
    `crates/corvid-cli/src/serve_cmd.rs`).
 4. **Approve and write** (`POST /__approvals/<id>/approve`). A different
    signed-in person with the `reviewer` role decides; serve re-runs the
-   request with the approval granted, which calls the tool (§13).
+   request with the approval granted, which calls the `git_host`
+   operation (§13). In `--mode mock` the answer is `200` with the mock
+   receipt (`status` `"mock"`); in `--mode real` it is the git host's
+   receipt. This path is tested end to end in mock mode in
+   `crates/corvid-cli/tests/reference_app_writes.rs`
+   (`a_review_comment_is_approved_and_answered_by_the_mock_git_host`).
 
 A failure at any step stops the write: no session is `401`, a missing
-role or CSRF token is `403`, and a failed tool leaves the approval
-pending.
+role or CSRF token is `403`, and a failed git-host call leaves the
+approval pending.
 
 ---
 
@@ -240,8 +268,13 @@ sqlite3 target/code.sqlite < seeds/demo.sql          # optional demo rows
 export CORVID_OAUTH_GOOGLE_CLIENT_ID=<client id>
 export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=<client secret>
 export CORVID_SERVE_DATA_DIR=target/serve            # keep sessions + approvals across restarts
-corvid serve src/main.cor --listen 127.0.0.1:8089
+corvid serve src/main.cor --mode mock --listen 127.0.0.1:8089
 ```
+
+`--mode` is required: without it serve exits with E5205 "Connector mode
+not selected", because the app declares the `git_host` connector. There
+is no default. Use `--mode mock` locally; approved writes then return
+mock receipts and nothing contacts a git host.
 
 The migrations and the seed file apply cleanly in order (tested in
 `crates/corvid-cli/tests/reference_apps.rs`,
@@ -337,17 +370,23 @@ The deployment files come from the program, so they always match what it
 reads. Generate them where you deploy from:
 
 ```
-corvid deploy compose examples/backend/code_maintenance_agent --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
-corvid deploy paas examples/backend/code_maintenance_agent --out deploy/paas         # fly.toml, render.yaml, Dockerfile, secrets.example
-corvid deploy k8s examples/backend/code_maintenance_agent --out deploy/k8s           # deployment.yaml
+corvid deploy compose examples/backend/code_maintenance_agent --connector-mode real --out deploy/compose   # docker-compose.yml, Dockerfile, .env.example
+corvid deploy paas examples/backend/code_maintenance_agent --connector-mode real --out deploy/paas         # fly.toml, render.yaml, Dockerfile, secrets.example
+corvid deploy k8s examples/backend/code_maintenance_agent --connector-mode real --out deploy/k8s           # deployment.yaml
 ```
 
-Each names every variable the program reads, and nothing else (see
-`crates/corvid-cli/src/deploy_cmd/needs.rs`; tested in
+`--connector-mode mock|real` is required for this app, because it
+declares the `git_host` connector; `corvid deploy package` requires it
+too. Use `mock` for a staging deployment whose approved writes should
+return mock receipts, and `real` where writes must reach the git host.
+
+Each names every variable the program reads in that mode, and nothing
+else (see `crates/corvid-cli/src/deploy_cmd/needs.rs`; tested in
 `crates/corvid-cli/tests/deploy_manifests.rs` and
 `crates/corvid-cli/src/deploy_cmd/tests.rs`). For this app that is the
-Google OAuth client id and secret. Set them in the platform's secret
-store before the first deploy.
+Google OAuth client id and secret, plus `GIT_HOST_TOKEN` with
+`--connector-mode real` only. Set them in the platform's secret store
+before the first deploy.
 
 Three things the generated files leave to you:
 
@@ -356,13 +395,13 @@ Three things the generated files leave to you:
 - **`CORVID_CSRF_SECRET`** is not set by them; without it each process
   picks a random secret at start (see
   `crates/corvid-cli/src/serve_auth/context.rs`).
-- **`--connector-mode`** is refused for this app, because it declares no
-  connectors (see `DeployNeeds::from_requirements`).
+- **The git host's address.** `base_url` in the `git_host` connector is
+  the placeholder `https://git.example.com/api`; before a `real`
+  deployment, replace it in `src/main.cor` with your git host's API.
 
-The container runs `corvid serve /app/src/main.cor --listen
-0.0.0.0:8000`. The Kubernetes manifest names its Deployment and Service
-after the app directory, `code_maintenance_agent`; Kubernetes object
-names may not contain `_`, so rename them before `kubectl apply`.
+The container runs `corvid serve /app/src/main.cor` on `0.0.0.0:8000`
+with the connector mode you chose. Deployment names are DNS labels: the
+Kubernetes Deployment and Service are named `code-maintenance-agent`.
 
 - Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to fly`
   to build and deploy in one step.
@@ -385,9 +424,14 @@ at any failed step (see `cmd_serve` in
 5. Open the approval queue and activity store (on disk with a data
    directory, in memory without).
 6. Load tool handlers from a `tools.py` beside the source and from
-   `--with-tools-cdylib`, when given. The app ships neither.
-7. Build the Application Contract and OpenAPI document.
-8. Bind the listener.
+   `--with-tools-cdylib`, when given. The app needs neither: its writes
+   are `git_host` connector operations.
+7. Check the connector mode (`check_connector_startup`): without
+   `--mode`, serve exits with E5205 "Connector mode not selected". In
+   `--mode real` the check also looks for the declared secret
+   `GIT_HOST_TOKEN`.
+8. Build the Application Contract and OpenAPI document.
+9. Bind the listener.
 
 Serve does not connect to a database, run migrations, retry anything at
 boot, or validate other `CORVID_*` variables. `/healthz` and `/readyz`
@@ -412,9 +456,13 @@ The variables `corvid serve` reads for this app:
 - **`CORVID_SERVE_DATA_DIR`** — not a secret, but the directory holds
   session tokens and approval records; restrict it to the service user.
 
-The app holds no git-host or CI credentials: it declares no connector
-and no write-tool implementation. Whoever supplies the tool
-implementation (§10 A) owns those credentials.
+- **`GIT_HOST_TOKEN`** — required in `--mode real` only; the bearer
+  token every write sends to the git host as `Authorization: Bearer
+  $GIT_HOST_TOKEN` (declared `secret("GIT_HOST_TOKEN")` in the
+  `git_host` connector). `--mode mock` does not read it, and the deploy
+  files list it only with `--connector-mode real`.
+
+The app holds no CI credentials: no CI connector is declared.
 
 ### Where to store them
 
@@ -427,6 +475,8 @@ implementation (§10 A) owns those credentials.
 
 - **Google OAuth client secret** — rotate in the Google console, update
   the secret, restart serve. Serve reads it once at start.
+- **`GIT_HOST_TOKEN`** — issue a new token at the git host, update the
+  secret, restart serve, then revoke the old token.
 - **`CORVID_CSRF_SECRET`** — changing it makes CSRF tokens minted under
   the old secret fail verification; signed-in browsers need a fresh
   token.
@@ -558,7 +608,8 @@ schema `corvid.trace.lineage.v1`, whose span `kind` is one of `route`,
 |---|---|
 | A write route returns `401` / `403` | serve's response body names the reason; then the auth store's authorization decisions |
 | A write route returns `202` and nothing happens | `GET /__approvals` — the request is waiting for a reviewer (§13) |
-| `POST /__approvals/<id>/approve` returns `500` | serve's stderr for the handler error; the approval stays pending (§10 A) |
+| `POST /__approvals/<id>/approve` returns `500` | serve's stderr for the git-host call's error (`--mode real`); the approval stays pending (§10 A) |
+| serve exits at start with E5205 | `--mode` was not given (§12) |
 | A scheduled job did not run | is `corvid schedule run` running? then `corvid jobs inspect --job <id>` and `corvid jobs dlq` (§15) |
 
 ### Promoting a trace to an eval fixture
@@ -609,19 +660,20 @@ generated deploy files do not use it; see
 - `202` with `approval_id` — queued, waiting for a reviewer.
 - `409 approval_already_decided` / `no_pending_invocation` — decided
   already, or the serve process that queued it restarted.
-- `500 approved_execution_failed` on approve — the tool failed. With
-  this app as shipped the cause is always the same: no handler is
-  registered for the tool, because the app has no `tools.py` and serve
-  was started without `--with-tools-cdylib`.
+- `500 approved_execution_failed` on approve — the `git_host` call
+  failed. In `--mode real` that means the HTTPS POST to the connector's
+  `base_url` did not succeed: the base URL is still the placeholder, the
+  git host is unreachable, or it rejected `GIT_HOST_TOKEN`. In
+  `--mode mock` an approved write returns the mock receipt with `200`
+  (tested in `crates/corvid-cli/tests/reference_app_writes.rs`).
 
 **Recover:**
 
-- Missing tool implementation: start serve with
-  `--with-tools-cdylib <path>` to a library exporting
-  `__corvid_tool_<name>` for each of the five tools, or add a
-  `tools.py` beside the source (see `cmd_serve`). The approval stays
-  `pending` after a failed run, so POST `/approve` again once fixed, or
-  `/deny` to drop it.
+- Failed git-host call: read serve's stderr, fix the cause (set the real
+  `base_url` in the `git_host` connector, set or rotate
+  `GIT_HOST_TOKEN`, restore reachability). The approval stays `pending`
+  after a failed run, so POST `/approve` again once fixed, or `/deny` to
+  drop it.
 - `no_pending_invocation`: deny the stale approval and ask the requester
   to send the request again.
 
@@ -646,7 +698,7 @@ hard constraint.
 3. Compare with the git host's own record of merges and tags.
 
 **Recover:** a git-host change with no approved record is an
-unauthorized write. Revoke the tool credentials, revert on the git host
+unauthorized write. Revoke `GIT_HOST_TOKEN` at the git host, revert on the git host
 with a new commit, and redeploy from a checked build.
 
 #### D. A scheduled job did not run
@@ -667,9 +719,9 @@ job with `corvid jobs retry --job <id>`.
 
 #### E. An approved merge or tag failed at the git host
 
-Whether a conflict is reported, and how, depends on the tool
-implementation you supply. Serve leaves the approval `pending` after any
-tool failure. Resolve the conflict on the git host, then retry the
+This happens only in `--mode real`. Whether a conflict is reported, and
+how, depends on the git host behind `base_url`. Serve answers `500` and
+leaves the approval `pending` after any failed git-host call. Resolve the conflict on the git host, then retry the
 approval, or deny it and request again. Never force a merge outside the
 approval.
 
@@ -695,7 +747,7 @@ than deleting the tag, through a new `TagRelease` request and approval.
 Roll back with your platform's own release history, for example:
 
 ```
-fly releases --app code_maintenance_agent
+fly releases --app code-maintenance-agent
 fly deploy --image <prior image>
 kubectl rollout undo deployment/<deployment name>
 ```
@@ -716,24 +768,67 @@ the requester send it again.
 
 ### Rolling back a connector mode switch
 
-Not applicable: the app declares no connectors (§12).
+Restart serve with the previous `--mode` (or regenerate the deploy files
+with the previous `--connector-mode` and redeploy). Approvals pending
+when serve restarts cannot be approved afterwards (`409`); deny them and
+have requesters send again (§12, §13).
 
 ---
 
 ## 12. Connector mode operations
 
-The app declares no `connector`, so there is no connector mode to
-operate. `corvid serve --mode` is ignored for a program without
-connectors, `corvid deploy ... --connector-mode` is refused, and no
-`CORVID_CONNECTOR_MODE` variable is read by serve (see `Serve` in
-`crates/corvid-cli/src/cli/root.rs` and
+The app declares one connector, `git_host` (§2), with
+`modes: [mock, real]`. Its five `dangerous` operations are the five
+writes. Mock is an explicit mode, never a hidden fake (decision record:
+[`docs/proposals/reference-app-writes-as-connectors.md`](../../../../docs/proposals/reference-app-writes-as-connectors.md)).
+
+### Choosing the mode
+
+Serve refuses to start until a mode is named; there is no default.
+Without `--mode`, it exits with E5205 "Connector mode not selected"
+(see `check_connector_startup`, called from `cmd_serve` in
+`crates/corvid-cli/src/serve_cmd.rs`).
+
+```
+corvid serve src/main.cor --mode mock    # writes return mock receipts; no network
+corvid serve src/main.cor --mode real    # writes go to the git host
+```
+
+`corvid deploy compose|paas|k8s|package` require the same choice as
+`--connector-mode mock|real`, and the generated files list
+`GIT_HOST_TOKEN` only with `--connector-mode real` (see
 `crates/corvid-cli/src/deploy_cmd/needs.rs`).
 
-When the reads become real, declare connectors for the git host and CI
-system in `src/main.cor`. Serve then refuses to start until a mode
-(`mock`, `replay` or `real`) is chosen with `--mode`, and the deploy
-files carry the mode you pass to `--connector-mode` (see the connector
-startup check in `crates/corvid-cli/src/serve_cmd.rs`).
+### Mock mode
+
+An approved write runs end to end without contacting anything:
+`POST /comments/post` answers `202` with an approval id; a reviewer
+(granted with `corvid auth grant reviewer --to <actor id>`, §13) POSTs
+`/__approvals/<id>/approve` and gets `200` with the mock receipt, whose
+`status` is `"mock"` (tested in
+`crates/corvid-cli/tests/reference_app_writes.rs`,
+`a_review_comment_is_approved_and_answered_by_the_mock_git_host`).
+Generated ids read `mock-<field>`, so a mock receipt is never mistaken
+for a real one.
+
+### Real mode
+
+Each approved write is an HTTPS `POST` to the connector's `base_url`
+plus the operation's path (for example
+`https://git.example.com/api/merge-pull-request`), with the request
+body and `Authorization: Bearer $GIT_HOST_TOKEN`. Before using it:
+
+- replace the placeholder `base_url` in `src/main.cor` with your git
+  host's API;
+- set `GIT_HOST_TOKEN` (§5).
+
+In `--mode real`, `corvid serve` also refuses to start unless the `git_host`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
+
+A failed real call leaves the approval pending: serve answers `500`
+and the reviewer can retry once the cause is fixed (§10 A).
 
 ---
 
@@ -950,7 +1045,8 @@ define them.
   `0003_auth`, `0004_approvals_and_durable_jobs`, `0005_code_operations`
   — matches `migrations/`.
 - 21 tables: see §2 — matches `migrations/`.
-- 3 connectors: a number only; no `connector` is declared.
+- 3 connectors: a number only; the source declares one connector,
+  `git_host` (§12).
 - 3 scheduled jobs: `hourly_ci_signal_scan_job`,
   `nightly_repo_reindex_job`, `weekly_stale_issue_sweep_job`.
 - 5 approval labels: `PostReviewComment`, `CreatePatchProposal`,
@@ -1075,10 +1171,11 @@ All five route policies say `irreversible: true`.
    `GET /__approvals`, works the checklist (§13), and POSTs
    `/__approvals/<id>/approve`.
 5. Serve re-runs the request with the approval granted, which calls
-   `merge_pull_request`. With the tool implementation supplied, the
-   receipt comes back in the `200` body and the approval is recorded as
-   `approved`; without it, the answer is `500` and the approval stays
-   pending.
+   the `git_host` operation `merge_pull_request`. In `--mode mock` the
+   `200` body is the mock receipt (ids `mock-merge-id` and
+   `mock-merge-commit-sha`, `status` `"mock"`); in `--mode real` it is the git host's answer. Either way
+   the approval is then recorded as `approved`; if the real call fails,
+   the answer is `500` and the approval stays pending.
 
 At no point can automation merge on its own: the compiler requires the
 `approve`, and serve requires a human who is not the requester.
@@ -1104,11 +1201,14 @@ Variables `corvid serve` reads for this app:
 | `CORVID_CSRF_SECRET` | random per process | CSRF HMAC secret |
 | `CORVID_PUBLIC_URL` | unset | Public base URL for sign-in redirects |
 | `CORVID_POST_LOGIN_REDIRECT` | `/` | Where sign-in lands |
+| `GIT_HOST_TOKEN` | — (required in `--mode real` only) | Bearer token the `git_host` connector sends with each write |
 
 Sources: `crates/corvid-cli/src/serve_cmd.rs`,
 `crates/corvid-cli/src/serve_auth/context.rs`,
-`crates/corvid-cli/src/serve_auth/provider.rs`. The listen address comes
-from `--listen` (default `127.0.0.1:8080`) or `--host` / `--port`.
+`crates/corvid-cli/src/serve_auth/provider.rs`, and the `git_host`
+connector in `src/main.cor` for `GIT_HOST_TOKEN`. The listen address
+comes from `--listen` (default `127.0.0.1:8080`) or `--host` / `--port`;
+the connector mode from `--mode mock|real`, which has no default.
 
 ### Glossary
 
@@ -1144,5 +1244,7 @@ from `--listen` (default `127.0.0.1:8080`) or `--host` / `--port`.
 - Promoted fixtures: [`evals/promoted/`](../evals/promoted/)
 - Traces: [`traces/`](../traces/)
 - Adversarial: [`adversarial/`](../adversarial/)
-- Deploy files: generated with `corvid deploy compose|paas|k8s` (§4)
+- Deploy files: generated with `corvid deploy compose|paas|k8s
+  --connector-mode mock|real` (§4)
+- Write tests: `crates/corvid-cli/tests/reference_app_writes.rs`
 - Security model: [`../security-model.md`](../security-model.md)
