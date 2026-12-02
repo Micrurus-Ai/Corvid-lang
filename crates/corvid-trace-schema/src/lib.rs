@@ -17,9 +17,11 @@
 //! format.
 
 pub mod event;
+pub mod failure_kind;
 pub mod io;
 
 pub use event::TraceEvent;
+pub use failure_kind::FailureKind;
 pub use io::{
     append_event, parse_event_line, read_events, read_events_from_path, schema_version_of,
     serialize_event_line, source_path_of, validate_supported_schema, ReadError,

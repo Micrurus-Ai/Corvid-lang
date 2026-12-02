@@ -234,6 +234,9 @@ fn schema_for_inner(
         // matched; a model has no such text to point into, so it is
         // not a prompt return type. Permissive, like `DbHandle`.
         Type::RegexMatch => json!({}),
+        // Only a caught outage makes a `Failure`; a model cannot answer
+        // one, and the checker refuses it as a prompt result.
+        Type::Failure | Type::FailureKind => json!({}),
         // A chunk's offsets point into a text the program cut; a model has
         // no such text, so it is not a prompt result either.
         Type::TextChunk => json!({}),

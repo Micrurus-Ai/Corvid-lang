@@ -105,6 +105,7 @@ impl<'a> Checker<'a> {
                 .cases()
                 .map(|case| named(case.name(), case.field().map(|_| (**row).clone()).into_iter().collect()))
                 .collect(),
+            Type::FailureKind => corvid_ast::FailureKind::ALL.iter().map(|kind| named(kind.name(), Vec::new())).collect(),
             Type::Bool => vec![
                 Constructor { kind: ConstructorKind::Bool(true), fields: Vec::new() },
                 Constructor { kind: ConstructorKind::Bool(false), fields: Vec::new() },

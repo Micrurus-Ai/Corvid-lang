@@ -108,6 +108,8 @@ pub fn mangle_type_name(ty: &Type) -> String {
         Type::JsonValue => "JsonValue".into(),
         Type::JsonBuilder => "JsonBuilder".into(),
         Type::JsonError => "JsonError".into(),
+        Type::Failure => "Failure".into(),
+        Type::FailureKind => "FailureKind".into(),
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
         Type::TextChunk => "TextChunk".into(),
@@ -622,6 +624,9 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // A transcript comes from a speech model, which runs on the
         // interpreter, like a tensor.
         Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) | Type::TextChunk => false,
+        // A caught failure has no native form until failure values FV-2;
+        // a program that reads one runs on the interpreter.
+        Type::Failure | Type::FailureKind => false,
         Type::Map(_, _) => crate::native_string_map(ty),
         Type::Int | Type::Bool | Type::Float | Type::String => true,
         Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Weak(_, _) => true,

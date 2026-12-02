@@ -1405,6 +1405,7 @@ pub(super) fn lower_expr(
             backoff,
             timeout_ms,
             fallback,
+            failure: _,
         } => {
             if fallback.is_some() {
                 // The expansion pass turned every `try ... else` native code

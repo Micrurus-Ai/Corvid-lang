@@ -459,6 +459,10 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             "`RegexMatch` reached lowering before `compile_to_object` rewrote it as its record",
             span,
         )),
+        Type::Failure | Type::FailureKind => Err(CodegenError::not_supported(
+            "a caught `Failure` has no native form yet (failure values FV-2); the tier picker runs a program that reads one on the interpreter",
+            span,
+        )),
         // B06, B04 — a native `Decimal`, time, currency, locale or
         // `Bytes` value is a String holding its canonical text.
         Type::Decimal | Type::Duration | Type::Instant | Type::TimeZone | Type::ZonedTime | Type::Currency | Type::Locale | Type::Bytes => Ok(I64),

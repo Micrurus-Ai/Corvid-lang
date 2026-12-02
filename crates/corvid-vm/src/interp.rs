@@ -158,6 +158,11 @@ struct Interpreter<'ir> {
     /// tool registry. The value is the owning connector plus the
     /// operation's declarative HTTP/mock metadata.
     connector_ops_by_id: HashMap<DefId, (&'ir IrConnector, &'ir IrOperation)>,
+    /// The call to the world outside most recently started, shared with
+    /// the agents this one calls and the arms of its `parallel` blocks.
+    /// When a `try ... timeout` expires, the call it was waiting on is
+    /// this one, which its fallback reads as `failure.call`.
+    waiting_on: Arc<std::sync::Mutex<Option<String>>>,
     mock_tools: HashMap<DefId, &'ir IrMock>,
     /// Circuit-breaker state (slice 50k): per-tool CONSECUTIVE
     /// failure counts, shared across sub-interpreters within a run.
@@ -238,6 +243,7 @@ impl<'ir> Interpreter<'ir> {
             connector_ops_by_id,
             mock_tools: HashMap::new(),
             breaker_state: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            waiting_on: Arc::new(std::sync::Mutex::new(None)),
             runtime,
             local_names: HashMap::new(),
             stepper: None,
@@ -1580,6 +1586,7 @@ impl<'ir> Interpreter<'ir> {
                 backoff: _,
                 timeout_ms,
                 fallback,
+                failure,
             } => {
                 let total = (*attempts).max(1);
                 let timeout_ms = *timeout_ms;
@@ -1589,6 +1596,7 @@ impl<'ir> Interpreter<'ir> {
                 let mut last_stream_start_chunk: Option<StreamChunk> = None;
                 let mut saw_option_retry = false;
                 for _ in 0..total {
+                    *self.waiting_on.lock().expect("waiting-on marker poisoned") = None;
                     // Per-attempt wall-clock bound (slice 50k):
                     // expiry counts as a retryable error, so
                     // `timeout` + `retry` compose naturally.
@@ -1601,11 +1609,16 @@ impl<'ir> Interpreter<'ir> {
                         Ok((value, first))
                     };
                     let attempt = match timeout_ms {
-                        Some(ms) => tokio::time::timeout(
-                            std::time::Duration::from_millis(ms), start_attempt,
-                        ).await.unwrap_or_else(|_| Err(InterpError::new(
-                            InterpErrorKind::Timeout { milliseconds: ms }, body.span,
-                        ))),
+                        Some(ms) => match tokio::time::timeout(std::time::Duration::from_millis(ms), start_attempt).await {
+                            Ok(attempt) => attempt,
+                            // The call the attempt was waiting on is the
+                            // one that took too long.
+                            Err(_) => {
+                                let mut expired = InterpError::new(InterpErrorKind::Timeout { milliseconds: ms }, body.span);
+                                expired.call = self.waiting_on.lock().expect("waiting-on marker poisoned").clone();
+                                Err(expired)
+                            }
+                        },
                         None => start_attempt.await,
                     };
                     match attempt {
@@ -1663,7 +1676,13 @@ impl<'ir> Interpreter<'ir> {
                     // serves the recorded outage, so it takes the same
                     // fallback.
                     match fallback {
-                        Some(fallback) => self.eval_expr(fallback).await,
+                        Some(fallback) => {
+                            if let Some(local) = failure {
+                                let caught = self.failure_value(&err);
+                                self.env.bind(*local, caught);
+                            }
+                            self.eval_expr(fallback).await
+                        }
                         None => Err(err),
                     }
                 } else {
@@ -1916,6 +1935,32 @@ impl<'ir> Interpreter<'ir> {
             }
         }
 
+        // A call to the world outside: while it runs, it is the call an
+        // expiring `try ... timeout` was waiting on, and an outage it
+        // returns names it as `failure.call`.
+        let outside = calls_outside(kind);
+        if outside {
+            *self.waiting_on.lock().expect("waiting-on marker poisoned") = Some(callee_name.to_string());
+        }
+        let mut result = self.dispatch_evaluated_call(kind, callee_name, arg_values, result_ty, span).await;
+        if let Err(error) = &mut result {
+            if outside && error.call.is_none() && error.is_outage() {
+                error.call = Some(callee_name.to_string());
+            }
+        }
+        result
+    }
+
+    /// Dispatch a call whose arguments [`Self::eval_call`] evaluated.
+    #[async_recursion]
+    async fn dispatch_evaluated_call(
+        &mut self,
+        kind: &IrCallKind,
+        callee_name: &str,
+        arg_values: Vec<Value>,
+        result_ty: &Type,
+        span: Span,
+    ) -> Result<ExprFlow, InterpError> {
         match kind {
             IrCallKind::Tool { def_id, .. } => {
                 let tool = self.tools_by_id.get(def_id).copied().ok_or_else(|| {
@@ -2381,6 +2426,7 @@ impl<'ir> Interpreter<'ir> {
                 let mut sub = Interpreter::new(self.ir, self.runtime);
                 sub.mock_tools = self.mock_tools.clone();
                 sub.breaker_state = Arc::clone(&self.breaker_state);
+                sub.waiting_on = Arc::clone(&self.waiting_on);
                 // Propagate the `parallel` arm's reversibility + cancel
                 // flags into sub-agent calls (slice 52d-2), so an arm
                 // that reaches an irreversible tool THROUGH an agent call
@@ -2445,6 +2491,7 @@ impl<'ir> Interpreter<'ir> {
                 })?;
                 let mut sub = Interpreter::new(self.ir, self.runtime);
                 sub.mock_tools = self.mock_tools.clone();
+                sub.waiting_on = Arc::clone(&self.waiting_on);
                 sub.bind_ir_params(callee_name, &fixture.params, arg_values, span)?;
                 sub.eval_block(&fixture.body)
                     .await
@@ -2578,6 +2625,47 @@ impl<'ir> Interpreter<'ir> {
                 ))
             }
         }
+    }
+}
+
+impl Interpreter<'_> {
+    /// The `Failure` a fallback reads for the outage `error`: its kind,
+    /// the call it came out of (empty when the attempt expired before any
+    /// call started), and its message as a trace records it, every secret
+    /// it holds replaced, so a fallback that shows it to a person or a
+    /// model shows no secret.
+    fn failure_value(&self, error: &InterpError) -> Value {
+        let kind = error
+            .kind
+            .outage_kind()
+            .expect("only an outage reaches a fallback, and every outage has a kind");
+        let message = self.runtime.tracer().redact_text(&error.kind.to_string());
+        Value::failure(kind, error.failed_call().unwrap_or_default(), message)
+    }
+}
+
+/// Whether a call reaches the world outside the program: a tool, a
+/// connector operation, a prompt or a model. Only such a call can be the
+/// one a timeout waited on, or the call a `Failure` names. Every kind is
+/// listed, so a new one is decided here.
+fn calls_outside(kind: &IrCallKind) -> bool {
+    match kind {
+        IrCallKind::Tool { .. }
+        | IrCallKind::Prompt { .. }
+        | IrCallKind::Model { .. }
+        | IrCallKind::Tokenizer { .. }
+        | IrCallKind::Transcribe { .. }
+        | IrCallKind::Embed { .. }
+        | IrCallKind::TranscribeHosted { .. }
+        | IrCallKind::Speak { .. }
+        | IrCallKind::Draw { .. }
+        | IrCallKind::Rerank { .. } => true,
+        IrCallKind::Agent { .. }
+        | IrCallKind::Fixture { .. }
+        | IrCallKind::EnumConstructor { .. }
+        | IrCallKind::StructConstructor { .. }
+        | IrCallKind::ClosureLocal { .. }
+        | IrCallKind::Unknown => false,
     }
 }
 

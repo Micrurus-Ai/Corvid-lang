@@ -581,6 +581,8 @@ fn type_label(t: &Type) -> String {
         Type::JsonValue => "JsonValue".into(),
         Type::JsonBuilder => "JsonBuilder".into(),
         Type::JsonError => "JsonError".into(),
+        Type::Failure => "Failure".into(),
+        Type::FailureKind => "FailureKind".into(),
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
         Type::TextChunk => "TextChunk".into(),

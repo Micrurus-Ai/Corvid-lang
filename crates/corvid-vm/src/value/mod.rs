@@ -310,6 +310,22 @@ impl Value {
         ))
     }
 
+    /// The `Failure` a `try ... else failure -> ...` fallback reads: a
+    /// record of the reserved [`corvid_types::FAILURE_TYPE_ID`] whose
+    /// `kind` is a `FailureKind` value, built from
+    /// [`corvid_types::failure_fields`].
+    pub fn failure(kind: corvid_ast::FailureKind, call: String, message: String) -> Value {
+        let kind = Value::Enum(EnumValue::new(
+            corvid_types::FAILURE_KIND_TYPE_ID,
+            "FailureKind".to_string(),
+            kind.index() as _,
+            kind.name().to_string(),
+            Vec::new(),
+        ));
+        let names = corvid_types::failure_fields().map(|(name, _)| name.to_string());
+        Value::new_struct(corvid_types::FAILURE_TYPE_ID, "Failure", names.into_iter().zip([kind, Value::String(call.into()), Value::String(message.into())]))
+    }
+
     pub fn type_name(&self) -> String {
         match self {
             Value::Int(_) => "Int".into(),

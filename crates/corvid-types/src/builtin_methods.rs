@@ -875,6 +875,23 @@ pub fn text_chunk_fields() -> [(&'static str, Type); 3] {
 /// The type id runtime `TextChunk` records carry, just below `Ranked`'s.
 pub const TEXT_CHUNK_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5 - 65_536 - 2);
 
+/// The fields of the compiler-known `Failure` record a fallback reads
+/// (`try ... else failure -> ...`), in display order: what kind of outage
+/// it was, the tool, connector or prompt that failed, and the runtime's
+/// message with every secret's text replaced. The checker types
+/// `failure.kind` from this list and the runtime builds `Failure` values
+/// from it.
+pub fn failure_fields() -> [(&'static str, Type); 3] {
+    [("kind", Type::FailureKind), ("call", Type::String), ("message", Type::String)]
+}
+
+/// The type id runtime `Failure` records carry, just below `TextChunk`'s.
+pub const FAILURE_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5 - 65_536 - 3);
+
+/// The type id runtime `FailureKind` values carry. Its variants are
+/// [`corvid_ast::FailureKind::ALL`], each kind's index its variant index.
+pub const FAILURE_KIND_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5 - 65_536 - 4);
+
 /// The type id runtime `Segment` records carry, reserved like
 /// [`JSON_ERROR_TYPE_ID`], just below the `Response` record band.
 pub const SEGMENT_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 4);
@@ -938,7 +955,9 @@ pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::
 /// compiler-known record takes the next free id below these and joins
 /// this list; the test beside it fails if two share an id, which would
 /// make the interpreter mistake one record for the other.
-pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 8] = [
+pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 10] = [
+    ("Failure", FAILURE_TYPE_ID),
+    ("FailureKind", FAILURE_KIND_TYPE_ID),
     ("JsonError", JSON_ERROR_TYPE_ID),
     ("RegexMatch", REGEX_MATCH_TYPE_ID),
     ("Response", RESPONSE_TYPE_ID),

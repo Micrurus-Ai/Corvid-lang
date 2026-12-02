@@ -1007,6 +1007,7 @@ version = "0.0.1"
 dependencies = [
  "corvid-decimal",
  "corvid-hex",
+ "corvid-trace-schema",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -281,6 +281,24 @@ use corvid_ast::{Backoff, BackpressurePolicy, BinaryOp, Expr, Literal, ToolDecl,
     }
 
     #[test]
+    fn parses_a_fallback_that_names_the_failure() {
+        match parse("try fetch_order(id) else failure -> describe(failure)") {
+            Expr::TryRetry { failure: Some(name), fallback: Some(fallback), .. } => {
+                assert_eq!(name.name, "failure");
+                assert!(matches!(*fallback, Expr::Call { .. }));
+            }
+            other => panic!("expected a named failure, got {other:?}"),
+        }
+        // The plain form names nothing, even when its fallback is a name.
+        match parse("try fetch_order(id) else cached") {
+            Expr::TryRetry { failure: None, fallback: Some(fallback), .. } => {
+                assert!(matches!(*fallback, Expr::Ident { .. }));
+            }
+            other => panic!("expected an unnamed fallback, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn parses_try_retry_with_exponential_backoff() {
         let e = parse("try maybe_send() on error retry 5 times backoff exponential 125");
         match e {

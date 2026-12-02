@@ -110,6 +110,20 @@ impl<'a> Checker<'a> {
                     Some(Binding::BuiltIn(corvid_resolve::BuiltIn::Deleted)) => {
                         self.check_conflict_case(crate::types::ConflictCase::Deleted, scrut_ty, name.span);
                     }
+                    // `Timeout` and the other failure kinds, over a
+                    // `FailureKind`.
+                    Some(Binding::BuiltIn(corvid_resolve::BuiltIn::FailureCase(kind))) => {
+                        if !matches!(scrut_ty, Type::FailureKind | Type::Unknown) {
+                            self.errors.push(TypeError::new(
+                                TypeErrorKind::TypeMismatch {
+                                    expected: self.type_name(&scrut_ty),
+                                    got: format!("the failure kind `{}`", kind.name()),
+                                    context: "pattern".into(),
+                                },
+                                name.span,
+                            ));
+                        }
+                    }
                     // `None` pattern over Option.
                     Some(Binding::BuiltIn(_)) => {
                         if !matches!(scrut_ty, Type::Option(_) | Type::Unknown) {

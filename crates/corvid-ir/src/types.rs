@@ -1346,6 +1346,9 @@ pub enum IrExprKind {
         /// `else <fallback>`, evaluated only when the last attempt failed
         /// with an outage (`InterpError::is_outage`).
         fallback: Option<Box<IrExpr>>,
+        /// `else failure -> ...`: the local the fallback reads the caught
+        /// outage from, a `Failure` record.
+        failure: Option<LocalId>,
     },
     /// `trusted(expr)` (slice 50i) — compile-time taint unwrap;
     /// runtime identity.
