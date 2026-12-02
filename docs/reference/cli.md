@@ -56,7 +56,6 @@ calls are safe. The Corvid component binding remains pending.
 ```sh
 corvid new <name>                       # scaffold a new project
 corvid new <name> --web                 # scaffold a page, GET / route and rendering test
-corvid init                             # add corvid.toml to existing dir
 corvid build <file>                     # compile to target (default native)
 corvid build <file> --target=wasm       # WASM target
 corvid build <file> --target=server     # rendered axum binary
@@ -86,7 +85,7 @@ corvid audit <file>                     # static report: approvals, replay, budg
 corvid graph [file] [--agent NAME]      # each entry point's steps, approvals and worst-case cost, and what nothing reaches
 corvid graph --format mermaid|json      # the same graph as a flowchart, or the typed document (docs/reference/agent-graph.md)
 corvid contract list                    # registry of compile-time guarantees
-corvid contract list --format=json
+corvid contract list --json
 corvid claim --explain <id>             # human-readable rationale for a guarantee
 ```
 
@@ -95,7 +94,6 @@ corvid claim --explain <id>             # human-readable rationale for a guarant
 ```sh
 corvid tour --list                      # every shipped invention demo
 corvid tour --topic <name>              # run a specific demo
-corvid examples list                    # canonical reference apps
 ```
 
 ## Replay & traces
@@ -118,7 +116,7 @@ corvid bench compare python|js         # published-archive comparison
 ## Jobs (Phase 38)
 
 ```sh
-corvid jobs run --source app.cor --queue=default --workers=4    # --source is required
+corvid jobs run --source app.cor --workers=4    # --source is required
 corvid jobs schedule list
 corvid jobs inspect <id>
 corvid jobs explain <id>                # AI-assisted root-cause from typed trace
@@ -126,8 +124,8 @@ corvid jobs dlq triage                  # AI-assisted DLQ pattern clustering
 corvid jobs retry <id>
 corvid jobs cancel <id>
 corvid jobs export-trace <id>
-corvid jobs pause --queue=default
-corvid jobs drain --workers=all
+corvid jobs pause --reason "<why>"      # stop leasing new work
+corvid jobs drain --reason "<why>"      # pause and release active leases back to pending
 ```
 
 ## Auth (Phase 39)
@@ -147,8 +145,9 @@ Every `corvid auth` and `corvid approvals` command acts on the stores `corvid se
 
 ```sh
 corvid connectors list
-corvid connectors test <connector>      # mock + replay + real-mode self-test
-corvid connectors auth <connector>      # OAuth or API-key setup
+corvid connectors check                 # validate the shipped connector manifests
+corvid connectors run --connector <name> --operation <op> --scope <scope> --mode mock
+corvid connectors oauth                 # OAuth2 token lifecycle
 ```
 
 ## Migrations (Phase 37)
@@ -211,6 +210,6 @@ corvid import-summary <file>
 
 ```sh
 corvid --version
-corvid self update
-corvid self uninstall
 ```
+
+To update, run the installer again; to remove Corvid, run it with `--uninstall` (`install/install.sh`) or `-Uninstall` (`install/install.ps1`).
