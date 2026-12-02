@@ -181,7 +181,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             .zip(&fields)
             .map(|(field, field_value)| self.encode(field_value, &field.ty))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(json!({ "tag": "variant", "type": decl.name, "variant": variant.name, "fields": encoded }))
+        Ok(variant_json(&decl.name, &variant.name, encoded))
     }
 
     fn record(&mut self, decl: &IrType, value: &R::Value) -> Result<J, String> {
@@ -210,4 +210,12 @@ fn no_json_form(ty: &Type) -> String {
         Type::ResumeToken(_) => "a resume token has no JSON form".into(),
         other => format!("`{}` has no JSON form", other.display_name()),
     }
+}
+
+/// The public JSON of one variant of the sum type `type_name`, its fields
+/// already encoded in declaration order. The encoder writes every variant
+/// through this, and a runtime that builds a variant's JSON itself (a
+/// caught failure's kind) calls it too, so the shape has one definition.
+pub fn variant_json(type_name: &str, variant: &str, fields: Vec<J>) -> J {
+    json!({ "tag": "variant", "type": type_name, "variant": variant, "fields": fields })
 }

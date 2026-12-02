@@ -795,6 +795,15 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let outage_pending_for_id = module
         .declare_function("corvid_outage_pending_for", Linkage::Import, &pending_for_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_outage_pending_for: {e}"), Span::new(0, 0)))?;
+    // corvid_outage_failure(plan, plan_len, typeinfos) -> Failure record.
+    let mut outage_failure_sig = module.make_signature();
+    for _ in 0..3 {
+        outage_failure_sig.params.push(AbiParam::new(I64));
+    }
+    outage_failure_sig.returns.push(AbiParam::new(I64));
+    let outage_failure_id = module
+        .declare_function("corvid_outage_failure", Linkage::Import, &outage_failure_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_outage_failure: {e}"), Span::new(0, 0)))?;
     let mut deadline_begin_sig = module.make_signature();
     deadline_begin_sig.params.push(AbiParam::new(I64));
     let deadline_begin_id = module
@@ -902,6 +911,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         trace_run_completed: trace_run_completed_id,
         outage_pending: outage_pending_id,
         outage_clear: outage_clear_id,
+        outage_failure: outage_failure_id,
         outage_stop_if_pending: outage_stop_if_pending_id,
         outage_catching: outage_catching_id,
         parallel_run: parallel_run_id,

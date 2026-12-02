@@ -176,6 +176,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub outage_pending: FuncId,
     /// `corvid_outage_clear()`: a `try` took the outage.
     pub outage_clear: FuncId,
+    /// `corvid_outage_failure(plan, plan_len, typeinfos) -> i64`: the
+    /// `Failure` record of the outage a fallback is taking.
+    pub outage_failure: FuncId,
     /// `corvid_outage_stop_if_pending()`: stop on an outage nothing can catch.
     pub outage_stop_if_pending: FuncId,
     /// `corvid_outage_catching()`: the program has a `try` that catches.

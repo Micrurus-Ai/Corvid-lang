@@ -82,10 +82,6 @@ pub enum NotNativeReason {
     /// A `try` native code cannot catch exactly yet (recoverable
     /// failures TE-3), with the reason from the shared outage plan.
     TryElseNotNative { reason: String },
-    /// A `try ... else failure -> ...` fallback reads the failure. Native
-    /// code holds an outage without its kind or call yet (failure values
-    /// FV-2), so the program runs on the interpreter.
-    FailureValueNotNative,
     /// An agent takes a `Caller`. The interpreter checks a called
     /// action's `requires` against the actor passed in (B10); native code
     /// does not yet, so it refuses rather than skip the check.
@@ -175,10 +171,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::TryElseNotNative { reason } => write!(
                 f,
                 "a `try` in this program runs on the interpreter: {reason} (recoverable failures TE-3, on the roadmap)"
-            ),
-            Self::FailureValueNotNative => write!(
-                f,
-                "a `try` fallback in this program reads the failure (`else failure -> ...`), which native code does not carry yet;                  it runs on the interpreter (failure values FV-2, on the roadmap)"
             ),
             Self::TaggedUnionRetryNotNative => write!(
                 f,
@@ -760,7 +752,6 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::TrustBoundary { inner } => scan_expr(inner, current_return_ty, context),
         // Built only by native lowering, after this check runs.
         IrExprKind::Outage(_) => Ok(()),
-        IrExprKind::TryRetry { failure: Some(_), .. } => Err(NotNativeReason::FailureValueNotNative),
         IrExprKind::TryRetry { body, fallback, .. } if context.outages.catches_natively(expr) => {
             scan_expr(body, current_return_ty, context)?;
             match fallback {
@@ -836,19 +827,6 @@ agent main() -> Int:
         for reason in [NotNativeReason::Destructure, NotNativeReason::NamedStructLiteral] {
             assert!(!reason.to_string().contains("place assignment"), "{reason}");
         }
-    }
-
-    /// A fallback that reads the failure runs on the interpreter, by name,
-    /// until native code carries an outage's kind and call (FV-2).
-    #[test]
-    fn a_fallback_that_reads_the_failure_is_refused_by_name() {
-        let ir = crate::compile_to_ir(
-            "tool lookup() -> String\n\nagent main() -> String:\n    return try lookup() else failure -> failure.message\n",
-        )
-        .expect("valid program");
-        let reason = native_ability_with_tools(&ir, true).unwrap_err();
-        assert_eq!(reason, NotNativeReason::FailureValueNotNative);
-        assert!(reason.to_string().contains("FV-2"), "{reason}");
     }
 
     #[test]

@@ -186,7 +186,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
         Err(err) => {
             runtime.record_connector_call(&name, false);
             crate::ffi_bridge::panic_if_replay_runtime_error(&format!("corvid: `{name}`"), &err);
-            crate::ffi_bridge::outage::fail_error(format!("corvid: `{name}`: {err}"), &err);
+            crate::ffi_bridge::outage::fail_error(format!("corvid: `{name}`: {err}"), &err, &name);
             unsafe { payload.write(0) };
             return RESULT_TAG_OK;
         }
@@ -208,9 +208,11 @@ pub unsafe extern "C" fn corvid_runtime_call(
                 // An answer that does not fit its type is an unusable
                 // reply, an outage on both tiers.
                 runtime.record_connector_call(&name, false);
+                let problem = format!("the answer does not match the declared type {}", error.message());
+                let unusable = format!("unusable reply: tool `{name}`: {problem}");
                 crate::ffi_bridge::outage::fail(
-                    format!("corvid: `{name}`: the answer does not match the declared type {}", error.message()),
-                    true,
+                    format!("corvid: `{name}`: {problem}"),
+                    Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );
                 unsafe { payload.write(0) };
                 return RESULT_TAG_OK;

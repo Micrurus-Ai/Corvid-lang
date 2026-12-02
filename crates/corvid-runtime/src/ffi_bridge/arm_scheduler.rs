@@ -496,7 +496,10 @@ mod tests {
             ArmBody::new(move || {
                 super::super::outage::corvid_deadline_begin(1_000);
                 wait(&handle, tokio::time::sleep(Duration::from_millis(10)));
-                super::super::outage::fail("corvid: the lookup failed".to_string(), true);
+                super::super::outage::fail(
+                    "corvid: the lookup failed".to_string(),
+                    Some(super::super::outage::Caught::new(corvid_ast::FailureKind::Tool, "lookup", "the lookup failed")),
+                );
                 0
             })
         };

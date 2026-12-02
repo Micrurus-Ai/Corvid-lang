@@ -1159,6 +1159,9 @@ pub enum IrOutage {
     /// depth at its start may catch: any outage but a timeout of a
     /// deadline set outside that `try`.
     PendingFor(Box<IrExpr>),
+    /// The `Failure` record of the outage a `try ... else failure -> ...`
+    /// is taking, read before the slot is cleared (failure values FV-2).
+    Failure,
 }
 
 #[derive(Debug, Clone)]

@@ -1573,6 +1573,20 @@ fn lower_outage(
             builder.ins().call(end, &[]);
             Ok(builder.ins().iconst(I64, 0))
         }
+        // The runtime builds the `Failure` record from the held outage
+        // through the decode plan of the native record, as
+        // `find_regex` builds a `RegexMatch`.
+        corvid_ir::IrOutage::Failure => {
+            let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &expr.ty, expr.span)?;
+            let plan = module.declare_data_in_func(plan, builder.func);
+            let plan = builder.ins().symbol_value(I64, plan);
+            let plan_len = builder.ins().iconst(I64, plan_len);
+            let table = module.declare_data_in_func(table, builder.func);
+            let table = builder.ins().symbol_value(I64, table);
+            let failure = module.declare_func_in_func(runtime.outage_failure, builder.func);
+            let call = builder.ins().call(failure, &[plan, plan_len, table]);
+            Ok(builder.inst_results(call)[0])
+        }
     }
 }
 
