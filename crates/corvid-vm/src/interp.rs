@@ -639,7 +639,7 @@ impl<'ir> Interpreter<'ir> {
                         Err(problem) => match &on_failure {
                             Some(variant) => connector_json::failure_value(variant, &problem, &event_ty, &types_by_id)
                                 .map_err(|e| InterpError::new(InterpErrorKind::Marshal(format!("connector `{name}`: {e}")), span)),
-                            None => Err(InterpError::new(InterpErrorKind::UnusableReply(format!("connector `{name}`: {problem}")), span)),
+                            None => Err(InterpError::new(InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("connector", &name, &problem)), span)),
                         },
                     },
                     Err(e) => Err(InterpError::new(InterpErrorKind::Runtime(e), span)),
@@ -684,7 +684,7 @@ impl<'ir> Interpreter<'ir> {
                 Some(variant) => connector_json::failure_value(variant, &problem, result_decode_ty, &self.types_by_id)
                     .map_err(|e| InterpError::new(InterpErrorKind::Marshal(format!("connector `{callee_name}`: {e}")), span)),
                 None => Err(InterpError::new(
-                    InterpErrorKind::UnusableReply(format!("connector `{callee_name}`: {problem}")),
+                    InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("connector", callee_name, &problem)),
                     span,
                 )),
             },
@@ -2267,7 +2267,7 @@ impl<'ir> Interpreter<'ir> {
                     let result = outcome?;
                     tool_json::tool_result(result, result_decode_ty, &self.types_by_id).map_err(|e| {
                         InterpError::new(
-                            InterpErrorKind::UnusableReply(format!("tool `{callee_name}`: {e}")),
+                            InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("tool", callee_name, &e.to_string())),
                             span,
                         )
                     })?
@@ -2758,7 +2758,7 @@ async fn dispatch_stdlib_db_tool(
                     let ok_value =
                         json_to_value(json, ok_decode_ty, types_by_id).map_err(|e| {
                             InterpError::new(
-                                InterpErrorKind::UnusableReply(format!("tool `{callee_name}`: {e}")),
+                                InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("tool", callee_name, &e.to_string())),
                                 span,
                             )
                         })?;

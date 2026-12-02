@@ -372,6 +372,12 @@ impl Runtime {
         self.http_policy.is_configured()
     }
 
+    /// Whether `name` is a connector operation, so a failure names it as
+    /// one, as the interpreter does.
+    pub(crate) fn is_connector_call(&self, name: &str) -> bool {
+        self.connector_calls.contains_key(name)
+    }
+
     /// The `on failure` variant of connector operation `name`, and whether
     /// it carries the reason; `None` for an operation without one.
     pub(crate) fn connector_failure_variant(&self, name: &str) -> Option<(String, bool)> {
