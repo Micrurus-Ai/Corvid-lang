@@ -920,9 +920,8 @@ case:
 - `raw_text_committed.json` — a declared rule (`must_reject: true`) that
   fixtures commit hashes, not raw notes; it is not a compiler check.
 
-No automated test runs these fixtures through `corvid check`;
-`crates/corvid-cli/tests/reference_apps.rs` only checks that at least five
-exist. Run them by hand before a release.
+CI runs each fixture through `corvid check`: `every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs`
+requires the code its `Expected:` line names.
 
 ### Trace lineage schema reference
 

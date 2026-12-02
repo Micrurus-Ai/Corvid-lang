@@ -368,7 +368,7 @@ corvid check adversarial/ungated_apply_account_credit.cor    # → E0101
 ```
 
 Each must fail with `E0101` (a `dangerous` tool called without a matching
-prior `approve`). The declarative `adversarial/ungrounded_reply.json` is
+prior `approve`); CI checks it (`every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs`). The declarative `adversarial/ungrounded_reply.json` is
 the sixth named threat (no ungrounded reply); no command runs it — it
 states the rule the draft contract and eval case 11 enforce.
 

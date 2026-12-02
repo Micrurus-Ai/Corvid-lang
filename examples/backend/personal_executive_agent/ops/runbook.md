@@ -338,6 +338,7 @@ Six cases live under [`adversarial/`](../adversarial/):
   corvid check adversarial/ungated_send.cor
   # expects: error E0101 — dangerous tool called without a prior approve
   ```
+  CI checks both (`every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs`).
 - `missing_replay_key.json`, `provider_secret_in_source.json`,
   `real_connector_default.json`, `unredacted_trace.json` — case records
   (`case`, `must_reject`, `reason`). No command runs them. The one checked

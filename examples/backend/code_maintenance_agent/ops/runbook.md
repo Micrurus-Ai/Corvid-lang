@@ -297,8 +297,9 @@ corvid check adversarial/ungated_tag_release.cor            # → E0101
 ```
 
 Each must fail with E0101, a dangerous tool called without a prior
-`approve`. No automated test runs these five files today; run them in
-your release checks. `adversarial/raw_patch_committed.json` is a
+`approve`. CI checks each one: `every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs` runs every
+fixture through `corvid check` and requires the code its `Expected:` line
+names. `adversarial/raw_patch_committed.json` is a
 declarative description of the sixth threat (raw source committed), not
 an executable check.
 
