@@ -145,7 +145,7 @@ impl<'ir> Interpreter<'ir> {
             // ends, so the last one can carry the call's cost and tokens.
             // A whole item is never lost: a failure delivers it first.
             let mut held: Option<Value> = None;
-            let item = |value: Value, cost: f64, tokens: u64| Ok(crate::value::StreamChunk::with_metrics(value, cost, confidence, tokens));
+            let item = |value: Value, cost: corvid_decimal::Decimal, tokens: u64| Ok(crate::value::StreamChunk::with_metrics(value, cost, confidence, tokens));
             let failure = loop {
                 let Some(next) = futures::StreamExt::next(&mut chunks).await else {
                     break unusable("the answer ended before its list of items did".to_string());
@@ -171,7 +171,7 @@ impl<'ir> Interpreter<'ir> {
                     match super::from_model_json(json, &item_ty, &types) {
                         Ok(decoded) => {
                             if let Some(previous) = held.replace(decoded) {
-                                if !sender.send_chunk(item(previous, 0.0, 0)).await {
+                                if !sender.send_chunk(item(previous, corvid_decimal::Decimal::ZERO, 0)).await {
                                     return;
                                 }
                             }
@@ -196,7 +196,7 @@ impl<'ir> Interpreter<'ir> {
                 }
             };
             if let Some(last) = held.take() {
-                if !sender.send_chunk(item(last, 0.0, 0)).await {
+                if !sender.send_chunk(item(last, corvid_decimal::Decimal::ZERO, 0)).await {
                     return;
                 }
             }
@@ -309,7 +309,7 @@ impl<'ir> Interpreter<'ir> {
                             // Cost rides the final chunk; deltas are
                             // free so mid-stream budget checks see
                             // the whole cost exactly once.
-                            let cost = if done { per_call_cost } else { 0.0 };
+                            let cost = if done { per_call_cost } else { corvid_decimal::Decimal::ZERO };
                             let sc = crate::value::StreamChunk::with_metrics(
                                 Value::String(chunk.delta.into()),
                                 cost,

@@ -61,7 +61,8 @@ struct ResumeHistory {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StreamChunk {
     pub value: Value,
-    pub cost: f64,
+    /// What producing this chunk cost, exact (exact money XM-1).
+    pub cost: corvid_decimal::Decimal,
     pub confidence: f64,
     pub tokens: u64,
 }
@@ -264,12 +265,12 @@ impl StreamChunk {
         Self {
             confidence: value_confidence(&value),
             value,
-            cost: 0.0,
+            cost: corvid_decimal::Decimal::ZERO,
             tokens: 0,
         }
     }
 
-    pub fn with_metrics(value: Value, cost: f64, confidence: f64, tokens: u64) -> Self {
+    pub fn with_metrics(value: Value, cost: corvid_decimal::Decimal, confidence: f64, tokens: u64) -> Self {
         Self {
             value,
             cost,

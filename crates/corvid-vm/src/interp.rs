@@ -134,15 +134,6 @@ fn add_spend(spent: Decimal, cost: Decimal, span: Span) -> Result<Decimal, Inter
     })
 }
 
-/// A dollar amount the IR still carries as a number (a `@budget`, a
-/// declared effect cost), read exactly: the shortest decimal that reads
-/// back as it, so `$0.10` is exactly 0.10.
-fn exact_amount(amount: f64, span: Span) -> Result<Decimal, InterpError> {
-    Decimal::from_float(amount).map_err(|error| {
-        InterpError::new(InterpErrorKind::Other(format!("the amount `{amount}` is not an exact dollar amount: {error}")), span)
-    })
-}
-
 struct Interpreter<'ir> {
     ir: &'ir IrFile,
     env: Env,
@@ -1288,10 +1279,10 @@ impl<'ir> Interpreter<'ir> {
                     let count = i64::try_from(items.len()).unwrap_or(i64::MAX);
                     // Exact, so a fan-out that fits to the cent is let through
                     // without a tolerance, and one a cent over is not.
-                    let worst = exact_amount(per_item, expr.span)?.checked_mul(&Decimal::from_int(count));
+                    let worst = per_item.checked_mul(&Decimal::from_int(count));
                     if worst.map_or(true, |worst| worst > remaining) {
                         return Err(InterpError::new(
-                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item, remaining: remaining.to_float() },
+                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item: per_item.to_float(), remaining: remaining.to_float() },
                             expr.span,
                         ));
                     }

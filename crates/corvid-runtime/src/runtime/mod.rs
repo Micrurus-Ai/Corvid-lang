@@ -710,8 +710,8 @@ mod tests {
             routing: Default::default(),
             context_window: None,
             price: Some(crate::model_declarations::DeclaredPrice {
-                input_per_million: input,
-                output_per_million: output,
+                input_per_million: corvid_decimal::Decimal::from_float(input).unwrap(),
+                output_per_million: corvid_decimal::Decimal::from_float(output).unwrap(),
                 cache_read_per_million: None,
                 cache_write_per_million: None,
                 batch_per_million: None,

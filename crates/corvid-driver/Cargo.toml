@@ -50,6 +50,7 @@ semver = "1"
 ed25519-dalek = "3"
 
 [dev-dependencies]
+corvid-decimal = { workspace = true }
 # Test fixtures that sign releases write keys as hex.
 hex = "0.4"
 tempfile = "3"

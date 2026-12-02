@@ -50,6 +50,53 @@ impl<'de> Visitor<'de> for AmountVisitor {
     }
 }
 
+/// One amount, with the rules above, for use inside an `Option` or a pair.
+#[derive(Clone, Copy)]
+struct Amount(Decimal);
+
+impl serde::Serialize for Amount {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize(&self.0, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Amount {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize(deserializer).map(Amount)
+    }
+}
+
+/// An optional amount: `null`, or an amount written as above. Use it with
+/// `#[serde(default, with = "corvid_decimal::json_number::option")]`.
+pub mod option {
+    use super::{Amount, Decimal};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Option<Decimal>, serializer: S) -> Result<S::Ok, S::Error> {
+        value.map(Amount).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Decimal>, D::Error> {
+        Ok(Option::<Amount>::deserialize(deserializer)?.map(|amount| amount.0))
+    }
+}
+
+/// An optional pair of amounts, `[input, output]`, as a batch price is
+/// written. Use it with
+/// `#[serde(default, with = "corvid_decimal::json_number::option_pair")]`.
+pub mod option_pair {
+    use super::{Amount, Decimal};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Option<(Decimal, Decimal)>, serializer: S) -> Result<S::Ok, S::Error> {
+        value.map(|(a, b)| (Amount(a), Amount(b))).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<(Decimal, Decimal)>, D::Error> {
+        Ok(Option::<(Amount, Amount)>::deserialize(deserializer)?.map(|(a, b)| (a.0, b.0)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::Decimal;
@@ -78,5 +125,23 @@ mod tests {
         let json = serde_json::to_string(&priced(long)).unwrap();
         assert_eq!(json, format!(r#"{{"cost":"{long}"}}"#));
         assert_eq!(serde_json::from_str::<Priced>(&json).unwrap(), priced(long));
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+    struct Optional {
+        #[serde(default, with = "crate::json_number::option")]
+        read: Option<Decimal>,
+        #[serde(default, with = "crate::json_number::option_pair")]
+        batch: Option<(Decimal, Decimal)>,
+    }
+
+    #[test]
+    fn optional_amounts_and_pairs_keep_the_same_rules() {
+        let some = Optional { read: Some(Decimal::parse("0.075").unwrap()), batch: Some((Decimal::parse("0.5").unwrap(), Decimal::parse("0.1234567890123456789012345678").unwrap())) };
+        let json = serde_json::to_string(&some).unwrap();
+        assert_eq!(json, r#"{"read":0.075,"batch":[0.5,"0.1234567890123456789012345678"]}"#);
+        assert_eq!(serde_json::from_str::<Optional>(&json).unwrap(), some);
+        assert_eq!(serde_json::from_str::<Optional>("{}").unwrap(), Optional { read: None, batch: None });
+        assert_eq!(serde_json::from_str::<Optional>(r#"{"read":null,"batch":null}"#).unwrap(), Optional { read: None, batch: None });
     }
 }

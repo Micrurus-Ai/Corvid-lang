@@ -97,7 +97,9 @@ pub(super) fn define_extern_c_wrapper(
         builder.ins().call(embed_init_ref, &[]);
         let begin_observation_ref =
             module.declare_func_in_func(runtime.begin_direct_observation, builder.func);
-        let cost_bound = agent.cost_budget.unwrap_or(f64::NAN);
+        // A number from the exact amount until native code carries decimal
+        // text (exact money XM-2).
+        let cost_bound = agent.cost_budget.map_or(f64::NAN, |budget| budget.to_float());
         let bound_value = if cost_bound.is_finite() {
             builder.ins().f64const(cost_bound)
         } else {

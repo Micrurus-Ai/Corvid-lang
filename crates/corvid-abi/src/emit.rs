@@ -376,7 +376,9 @@ fn emit_ir_only_agent(agent: &IrAgent, resolved: &Resolved, names: &StructNames)
         },
         budget: agent
             .cost_budget
-            .map(|usd_per_call| AbiBudget { usd_per_call }),
+            // A number derived from the exact amount, until the published
+            // formats carry decimal text (exact money XM-3).
+            .map(|budget| AbiBudget { usd_per_call: budget.to_float() }),
         required_capability: None,
         dispatch: None,
         approval_contract: AbiApprovalContract {
@@ -441,9 +443,9 @@ fn emit_prompt(
         required_capability: prompt.capability_required.clone(),
         dispatch: emit_prompt_dispatch(prompt),
         cost_envelope: Some(AbiCostEnvelope {
-            min_usd: prompt.effect_cost,
-            typical_usd: prompt.effect_cost,
-            max_usd: prompt.effect_cost,
+            min_usd: prompt.effect_cost.to_float(),
+            typical_usd: prompt.effect_cost.to_float(),
+            max_usd: prompt.effect_cost.to_float(),
         }),
         confidence_floor: if prompt.effect_confidence > 0.0 {
             Some(prompt.effect_confidence)

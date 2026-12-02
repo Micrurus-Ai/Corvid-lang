@@ -279,9 +279,12 @@ fn routing_candidate(declaration: &ModelDeclaration) -> Option<crate::models::Re
     if let Some(price) = declaration.price {
         model.cost_per_token_in = price.per_token_in();
         model.cost_per_token_out = price.per_token_out();
-        model.cost_per_cache_read_token = price.cache_read_per_million.map(|rate| rate / corvid_ast::TOKENS_PER_PRICE);
-        model.cost_per_cache_write_token = price.cache_write_per_million.map(|rate| rate / corvid_ast::TOKENS_PER_PRICE);
-        model.cost_per_batch_token = price.batch_per_million.map(|(input, output)| (input / corvid_ast::TOKENS_PER_PRICE, output / corvid_ast::TOKENS_PER_PRICE));
+        // Per-token numbers rank candidates; a call is charged from the
+        // declaration's exact prices (`model_prices`).
+        let per_token = |rate: corvid_decimal::Decimal| rate.to_float() / corvid_ast::TOKENS_PER_PRICE;
+        model.cost_per_cache_read_token = price.cache_read_per_million.map(per_token);
+        model.cost_per_cache_write_token = price.cache_write_per_million.map(per_token);
+        model.cost_per_batch_token = price.batch_per_million.map(|(input, output)| (per_token(input), per_token(output)));
         // A declared price, not a deployment's: it prices the candidate's
         // ranking, while `model_price_is_configured` reads the catalog only.
         model.priced = true;

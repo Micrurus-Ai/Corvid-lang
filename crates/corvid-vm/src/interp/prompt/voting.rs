@@ -50,7 +50,7 @@ impl<'ir> Interpreter<'ir> {
                     tokens: super::super::effect_compose::estimate_tokens(
                         &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
-                    cost: super::super::exact_amount(prompt.effect_cost, span)?,
+                    cost: prompt.effect_cost,
                     value,
                     cost_charged: false,
                 });
