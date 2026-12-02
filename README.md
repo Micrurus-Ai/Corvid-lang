@@ -207,6 +207,7 @@ Each entry has a runnable tour, a specification and tests. The [full catalog](do
 | Adaptive Routing | [Jurisdiction And Privacy Routing](./docs/reference/invention-catalog.md#jurisdiction-and-privacy-routing) | `corvid tour --topic privacy-routing` |
 | Streaming | [Streaming Effects](./docs/reference/invention-catalog.md#streaming-effects) | `corvid tour --topic streaming-effects` |
 | Streaming | [Progressive Structured Streams](./docs/reference/invention-catalog.md#progressive-structured-streams) | `corvid tour --topic partial-streams` |
+| Streaming | [Typed Items As The Model Writes Them](./docs/reference/invention-catalog.md#typed-items-as-the-model-writes-them) | `corvid tour --topic typed-item-streams` |
 | Streaming | [Typed Stream Resumption](./docs/reference/invention-catalog.md#typed-stream-resumption) | `corvid tour --topic stream-resume` |
 | Streaming | [Declarative Fan-Out / Fan-In](./docs/reference/invention-catalog.md#declarative-fan-out--fan-in) | `corvid tour --topic stream-fanout` |
 | Verification | [Proof-Carrying Dimension Registry](./docs/reference/invention-catalog.md#proof-carrying-dimension-registry) | `corvid tour --topic effect-registry` |

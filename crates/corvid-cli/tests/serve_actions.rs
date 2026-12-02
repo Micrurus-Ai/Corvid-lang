@@ -287,14 +287,17 @@ fn an_action_that_reaches_approve_queues_it_for_the_declared_reviewer() {
 fn an_expired_approval_does_not_run_its_request() {
     let mut editor = Vec::new();
     let mut reviewer = Vec::new();
-    let app = serve(&APPROVED.replace("expires_ms: 900000", "expires_ms: 1"), |data| {
+    // Long enough that the approval is still open when it is queued (an
+    // already-expired contract is refused at creation), short enough to
+    // lapse before the reviewer decides.
+    let app = serve(&APPROVED.replace("expires_ms: 900000", "expires_ms: 400"), |data| {
         editor = seed_actor(data, "editor-1", Some("editor"));
         reviewer = seed_actor(data, "reviewer-1", Some("reviewer"));
     });
     let (status, queued) = post_json(&app, "/actions/wipe_column", &json!({"column": 2}), &editor);
     assert_eq!(status, 202, "{queued}");
     let id = queued["approval_id"].as_str().expect("an approval id").to_string();
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::thread::sleep(std::time::Duration::from_millis(800));
 
     let (status, decided) =
         request(app.port, "POST", &format!("/__approvals/{id}/approve"), "application/json", "", &reviewer).unwrap();
