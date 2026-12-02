@@ -149,12 +149,21 @@ fn a_failure_is_made_only_by_a_caught_outage() {
 }
 
 #[test]
-fn a_failure_has_no_json_form_until_the_contract_publishes_it() {
-    let errors = kinds(
+fn a_failure_is_sent_as_json_but_never_read_from_it() {
+    let checked = check(
         "agent show(failure: Failure) -> String:
     return failure.to_json()
 ",
     );
-    assert!(!errors.is_empty(), "a `Failure` cannot be written as JSON yet");
-    assert!(format!("{errors:?}").contains("FV-3"), "the refusal names the slice that lifts it: {errors:?}");
+    assert!(checked.errors.is_empty(), "a route or a reply may send a failure: {:?}", checked.errors);
+    let errors = kinds(
+        "type Saved:
+    failure: Failure
+
+agent read(text: String) -> Int:
+    saved = Saved.from_json(text)
+    return 0
+",
+    );
+    assert!(format!("{errors:?}").contains("caught outage"), "only a caught outage makes one: {errors:?}");
 }

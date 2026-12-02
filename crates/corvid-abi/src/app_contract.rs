@@ -723,6 +723,7 @@ pub fn emit_application_contract(
         })
         .chain(builtin_segment(checked))
         .chain(builtin_text_chunk(checked))
+        .chain(builtin_failure(checked))
         .chain(model_outputs(checked))
         .collect();
     let connector_wire = connector_wire(file, &names);
@@ -1287,24 +1288,52 @@ fn builtin_text_chunk(checked: &Checked) -> Option<ContractType> {
     builtin_record(checked, "TextChunk", corvid_types::Type::TextChunk, &corvid_types::text_chunk_fields())
 }
 
+/// The compiler-known `Failure` a `try ... else failure -> ...` fallback
+/// reads, and its `FailureKind`, when the program writes either type
+/// (failure values FV-3): a route that answers with a failure, a page and
+/// an assistant see one shape, and a client renders a notice for each
+/// kind exhaustively. A program's own type of either name resolves to
+/// that type instead, so it is not counted.
+fn builtin_failure(checked: &Checked) -> Vec<ContractType> {
+    let used = |ty: corvid_types::Type| checked.type_refs.values().any(|found| found.mentions(&|inner| *inner == ty));
+    if !used(corvid_types::Type::Failure) && !used(corvid_types::Type::FailureKind) {
+        return Vec::new();
+    }
+    let record = ContractType {
+        name: "Failure".to_string(),
+        fields: corvid_types::failure_fields().iter().map(|(name, ty)| builtin_field(name, ty)).collect(),
+        variants: Vec::new(),
+    };
+    let kind = ContractType {
+        name: "FailureKind".to_string(),
+        fields: Vec::new(),
+        variants: corvid_ast::FailureKind::ALL
+            .iter()
+            .map(|kind| ContractVariant { name: kind.name().to_string(), fields: Vec::new(), status: None, ui: Default::default() })
+            .collect(),
+    };
+    vec![record, kind]
+}
+
+/// One field of a compiler-known record, as the contract states it.
+fn builtin_field(name: &str, ty: &corvid_types::Type) -> ContractField {
+    ContractField {
+        json_key: None,
+        name: name.to_string(),
+        type_name: ty.display_name(),
+        bounds: ContractBounds::default(),
+        ui: Default::default(),
+        upload: None,
+    }
+}
+
 /// A compiler-known record the program uses, as a contract type with the
 /// fields the checker types it by.
 fn builtin_record(checked: &Checked, name: &str, ty: corvid_types::Type, fields: &[(&str, corvid_types::Type)]) -> Option<ContractType> {
     let used = checked.type_refs.values().any(|found| found.mentions(&|inner| *inner == ty));
     used.then(|| ContractType {
         name: name.to_string(),
-        fields: fields
-            .iter()
-            .cloned()
-            .map(|(name, ty)| ContractField {
-                json_key: None,
-                name: name.to_string(),
-                type_name: ty.display_name(),
-                bounds: ContractBounds::default(),
-                ui: Default::default(),
-                upload: None,
-            })
-            .collect(),
+        fields: fields.iter().map(|(name, ty)| builtin_field(name, ty)).collect(),
         variants: Vec::new(),
     })
 }

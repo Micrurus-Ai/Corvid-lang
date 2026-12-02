@@ -139,6 +139,8 @@ impl<R: ValueReader> Encoder<'_, R> {
             }
             Type::Conflict(row, _) => self.sum(&crate::conflict_decl(row), value)?,
             Type::JsonError => self.record(&crate::json_error_decl(), value)?,
+            Type::Failure => self.record(&crate::failure_decl(), value)?,
+            Type::FailureKind => self.sum(&crate::failure_kind_decl(), value)?,
             Type::Segment => self.record(&crate::segment_decl(), value)?,
             Type::TextChunk => self.record(&crate::text_chunk_decl(), value)?,
             Type::Ranked(item) => self.record(&crate::ranked_decl(item), value)?,
