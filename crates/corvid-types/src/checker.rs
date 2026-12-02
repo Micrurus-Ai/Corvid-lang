@@ -752,7 +752,7 @@ impl<'a> Checker<'a> {
         for param in params {
             let Some(refinement) = &param.refinement else { continue };
             let type_name = match &param.ty {
-                corvid_ast::TypeRef::Named { name, .. } => name.name.as_str(),
+                corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => name.name.as_str(),
                 _ => "",
             };
             if let Some(message) = refinement_problem(refinement, type_name, "parameter") {
@@ -775,7 +775,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let field_type_name = match &field.ty {
-                corvid_ast::TypeRef::Named { name, .. } => name.name.as_str(),
+                corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => name.name.as_str(),
                 _ => "",
             };
             let message = refinement_problem(refinement, field_type_name, "field");
@@ -1302,8 +1302,8 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
             "refinement `{}` requires an Int {what}, but the {what} is `{type_name}`",
             refinement.describe()
         )),
-        corvid_ast::Refinement::LenBetween { .. } if type_name != "String" => Some(format!(
-            "refinement `{}` requires a String {what}, but the {what} is `{type_name}`",
+        corvid_ast::Refinement::LenBetween { .. } if type_name != "String" && type_name != "List" => Some(format!(
+            "refinement `{}` requires a String or List {what}, but the {what} is `{type_name}`",
             refinement.describe()
         )),
         corvid_ast::Refinement::Between { min, max } if min > max => {

@@ -787,6 +787,12 @@ pub fn refinement_breach(field: &corvid_ir::IrField, value: &Value) -> Option<St
 /// [`refinement_breach`] for any refinement, a parameter's included: the
 /// value as shown in a message when `refinement` refuses it.
 pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) -> Option<String> {
+    // A list is shown by its length: its items may be large, and the
+    // length is what the refinement measures.
+    if let Value::List(list) = value {
+        let length = list.len() as u64;
+        return (!refinement.admits_length(length)).then(|| format!("a list of {length} items"));
+    }
     let admitted = match value {
         Value::Int(n) => refinement.admits_int(*n),
         Value::String(s) => refinement.admits_text(s),

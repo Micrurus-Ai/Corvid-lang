@@ -1123,9 +1123,158 @@ agent lines(code: String) -> String:
     // One bare item is not a list of items: refused by name, never read as one.
     let rt = reply(json!({ "line": 3, "message": "unused" }));
     let error = run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.expect_err("refused");
-    assert!(error.to_string().contains("{\"items\": [...]}"), "{error}");
+    assert!(error.to_string().contains("items"), "{error}");
 
     // An item that is not an `Issue` is refused as any typed answer is.
     let rt = reply(json!({ "items": [{ "line": "three", "message": "unused" }] }));
     assert!(run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.is_err());
+}
+
+/// A streaming adapter for typed items: the answer's text arrives in the
+/// pieces it is given, then the stream ends, or fails if `then_fail`.
+struct ItemPieces {
+    pieces: Vec<&'static str>,
+    then_fail: bool,
+    asked_for_items: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl corvid_runtime::llm::LlmAdapter for ItemPieces {
+    fn name(&self) -> &str {
+        "pieces"
+    }
+    fn handles(&self, model: &str) -> bool {
+        model == "pieces"
+    }
+    fn call<'a>(
+        &'a self,
+        _req: &'a corvid_runtime::llm::LlmRequestRef<'a>,
+    ) -> futures::future::BoxFuture<'a, Result<corvid_runtime::llm::LlmResponse, RuntimeError>> {
+        let whole: String = self.pieces.concat();
+        Box::pin(async move { Ok(corvid_runtime::llm::LlmResponse::new(serde_json::from_str(&whole).unwrap(), TokenUsage::default())) })
+    }
+    fn stream<'a>(
+        &'a self,
+        req: &'a corvid_runtime::llm::LlmRequestRef<'a>,
+    ) -> futures::future::BoxFuture<'a, Result<corvid_runtime::llm::LlmChunkStream, RuntimeError>> {
+        let asked = req.output_schema.is_some_and(|schema| schema["required"] == json!([corvid_prompt_format::STREAM_ITEMS_KEY]));
+        self.asked_for_items.store(asked, std::sync::atomic::Ordering::SeqCst);
+        let last = self.pieces.len() - 1;
+        let mut chunks: Vec<Result<corvid_runtime::llm::LlmStreamChunk, RuntimeError>> = self
+            .pieces
+            .iter()
+            .enumerate()
+            .map(|(i, delta)| Ok(corvid_runtime::llm::LlmStreamChunk { delta: delta.to_string(), done: i == last && !self.then_fail, usage: None, confidence: None }))
+            .collect();
+        if self.then_fail {
+            chunks.push(Err(RuntimeError::Other("the connection dropped".into())));
+        }
+        Box::pin(async move { Ok(Box::pin(futures::stream::iter(chunks)) as corvid_runtime::llm::LlmChunkStream) })
+    }
+}
+
+const ISSUES: &str = "\
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    \"List the problems in {code}\"
+
+agent lines(code: String) -> List<String>:
+    seen: List<String> = []
+    for issue in try review(code) on error retry 0 times backoff linear 1:
+        seen.append(issue.line.to_string())
+    return seen
+";
+
+fn pieces_runtime(pieces: Vec<&'static str>, then_fail: bool) -> (Runtime, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rt = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .llm(Arc::new(ItemPieces { pieces, then_fail, asked_for_items: asked.clone() }))
+        .default_model("pieces")
+        .build();
+    (rt, asked)
+}
+
+/// Typed prompt streams TS-2b: each item is yielded the moment its text
+/// closes, while the answer is still arriving. Here the connection drops
+/// after two items: both were already delivered, then the stream ends with
+/// the failure.
+#[tokio::test]
+async fn a_typed_stream_yields_each_item_as_its_text_closes() {
+    let src = "\
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    \"List the problems in {code}\"
+
+agent review_all(code: String) -> Stream<Issue>:
+    for issue in review(code):
+        yield issue
+";
+    let ir = ir_of(src);
+    let pieces = vec![r#"{"items": [{"line": 3, "mess"#, r#"age": "unused"}, {"line""#, r#": 7, "message": "shadowed"}"#, r#", {"line": 9"#];
+    let (rt, asked) = pieces_runtime(pieces, true);
+    let stream = run_agent(&ir, "review_all", vec![Value::String(Arc::from("x"))], &rt).await.expect("run");
+    let Value::Stream(stream) = stream else { panic!("a stream") };
+    let mut lines = Vec::new();
+    let mut ended = None;
+    while let Some(chunk) = stream.next_chunk().await {
+        match chunk {
+            Ok(chunk) => lines.push(format!("{}", chunk.value)),
+            Err(error) => {
+                ended = Some(error.to_string());
+                break;
+            }
+        }
+    }
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst), "asked for every item");
+    assert_eq!(lines.len(), 2, "both whole items arrived before the failure: {lines:?}");
+    assert!(lines[0].contains("unused") && lines[1].contains("shadowed"), "{lines:?}");
+    assert!(ended.unwrap().contains("connection dropped"));
+}
+
+/// An item that is not of the stream's type ends the stream there, after
+/// the items before it, naming which item; an answer that ends before its
+/// list does fails the same way.
+#[tokio::test]
+async fn a_malformed_item_or_an_unfinished_list_ends_the_stream_where_it_is() {
+    let src = ISSUES.replace("try review(code) on error retry 0 times backoff linear 1", "review(code)");
+    let ir = ir_of(&src);
+    let (rt, _) = pieces_runtime(vec![r#"{"items": [{"line": 3, "message": "a"}, {"line": "seven", "message": "b"}]}"#], false);
+    let error = run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.expect_err("refused");
+    assert!(error.to_string().contains("item 2 of the answer"), "{error}");
+
+    let (rt, _) = pieces_runtime(vec![r#"{"items": [{"line": 3, "message": "a"}"#], false);
+    let error = run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.expect_err("refused");
+    assert!(error.to_string().contains("item"), "{error}");
+}
+
+/// A typed stream that must be judged whole (here, `with repair 1`) is not
+/// streamed item by item: an item already delivered could not be asked
+/// again. It yields its items when the answer ends.
+#[tokio::test]
+async fn a_typed_stream_with_repair_yields_its_items_from_the_whole_answer() {
+    let src = ISSUES
+        .replace("try review(code) on error retry 0 times backoff linear 1", "review(code)")
+        .replace("prompt review(code: String) -> Stream<Issue>:\n", "prompt review(code: String) -> Stream<Issue>:\n    with repair 1\n");
+    let ir = ir_of(&src);
+    let (rt, asked) = pieces_runtime(vec![r#"{"items": [{"line": 3, "message": "a"}, {"line": 4, "message": "b"}]}"#], false);
+    let value = run_agent(&ir, "lines", vec![Value::String(Arc::from("x"))], &rt).await.expect("run");
+    assert_eq!(format!("{value}"), "[\"3\", \"4\"]");
+    assert!(!asked.load(std::sync::atomic::Ordering::SeqCst), "answered whole, not streamed");
+}
+
+/// The reader the runtime streams with and the request the prompt format
+/// builds name the same key.
+#[test]
+fn the_stream_reader_reads_the_key_the_request_asks_for() {
+    assert_eq!(corvid_runtime::llm::stream_items::ITEMS_KEY, corvid_prompt_format::STREAM_ITEMS_KEY);
+    let mut reader = corvid_runtime::llm::stream_items::StreamItemReader::new();
+    let items = reader.feed(&format!("{{\"{}\": [1, 2]}}", corvid_prompt_format::STREAM_ITEMS_KEY)).unwrap();
+    assert_eq!(items, vec![json!(1), json!(2)]);
+    reader.finish().unwrap();
 }

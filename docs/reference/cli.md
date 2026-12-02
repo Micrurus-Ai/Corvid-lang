@@ -134,12 +134,13 @@ corvid jobs drain --reason "<why>"      # pause and release active leases back t
 corvid auth actors                       # who has signed in, with their roles
 corvid auth grant reviewer --to <actor>  # give an actor a role the program declares
 corvid auth revoke reviewer --from <actor>
+corvid auth invite <email> --role reviewer --expires-in 7d   # for `first_login: invited`
 corvid auth keys issue|revoke|rotate     # API keys for service actors
 corvid auth migrate
 corvid approvals queue|inspect|approve|deny|expire|comment|delegate|batch|export|explain
 ```
 
-Every `corvid auth` and `corvid approvals` command acts on the stores `corvid serve` keeps in its data directory (`auth.sqlite`, `approvals.sqlite`): named by `CORVID_SERVE_DATA_DIR`, or by `--data-dir` for `actors`, `grant` and `revoke`. `--auth-state` or `--approvals-state` names another file instead. With none of these, the command refuses rather than opening a file serve never reads. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
+Every `corvid auth` and `corvid approvals` command acts on the stores `corvid serve` keeps in its data directory (`auth.sqlite`, `approvals.sqlite`): named by `CORVID_SERVE_DATA_DIR`, or by `--data-dir` for `actors`, `grant` and `revoke`. `--auth-state` or `--approvals-state` names another file instead. With none of these, the command refuses rather than opening a file serve never reads. `corvid auth invite` is for a program with `first_login: invited`: the person's first sign-in with that email redeems it and starts them with the role. The lifetime is stated (`--expires-in 7d`, `12h` or `never`), the role must be declared, and the tenant follows the program's provisioning (fixed, or `--tenant` for `tenant: from_invitation`); an open-signup program, or a claim-mapped tenant, is refused by name. A grant names a role the program's `identity` block declares (the program defaults to `src/main.cor`) and an actor that has signed in, and refuses either by name otherwise. Every grant and revoke is recorded in the auth audit log (`role.granted`, `role.revoked`), and a revoke ends the actor's sessions so the change applies at once. [Operator role grants](../proposals/operator-role-grants.md)
 
 ## Connectors (Phase 41)
 

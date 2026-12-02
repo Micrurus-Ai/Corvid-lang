@@ -85,6 +85,31 @@ fn a_computed_argument_outside_a_parameter_refinement_stops_the_call() {
     );
 }
 
+/// A `List` parameter's length refinement holds on both tiers: a list in
+/// range runs, and one too long stops the call with its count.
+#[test]
+fn a_list_parameter_holds_its_length_refinement_on_both_tiers() {
+    let text = assert_parity_text(
+        "agent count(names: List<String> where len_between(1, 3)) -> Int:
+    return names.length()
+
+agent main() -> Int:
+    return count([\"a\", \"b\"])
+",
+    );
+    assert_eq!(text, "2");
+    assert_parity_stop(
+        "agent count(names: List<String> where len_between(1, 3)) -> Int:
+    return names.length()
+
+agent main() -> Int:
+    names = [\"a\", \"b\", \"c\", \"d\"]
+    return count(names)
+",
+        "`names` is a list of 4 items, outside `len_between(1, 3)`, in this call to `count`",
+    );
+}
+
 /// A tool's refined parameter is checked before the tool runs, natively
 /// through the runtime call as on the interpreter.
 #[test]

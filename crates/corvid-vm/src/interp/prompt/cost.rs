@@ -668,7 +668,7 @@ impl<'ir> Interpreter<'ir> {
 /// holds: itself, or inside a list, an option, a result, a record, a sum
 /// type's fields or a map's values (provenance through collections P2).
 /// Whether it held any.
-fn merge_held_provenance(value: &Value, chain: &mut crate::ProvenanceChain) -> bool {
+pub(super) fn merge_held_provenance(value: &Value, chain: &mut crate::ProvenanceChain) -> bool {
     match value {
         Value::Grounded(grounded) => {
             chain.merge(&grounded.provenance);
