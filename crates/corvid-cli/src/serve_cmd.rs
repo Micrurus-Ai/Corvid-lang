@@ -69,7 +69,7 @@ use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
 mod action_runs;
 mod durable_runs;
-mod held_requests;
+pub(crate) mod held_requests;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;
