@@ -135,15 +135,18 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub sleep_ms: FuncId,
     pub string_into_cstr: FuncId,
     pub begin_direct_observation: FuncId,
+    /// `corvid_begin_direct_observation_text(bound)`: the observation of an
+    /// agent with a `@budget`, its bound as exact decimal text (XM-2).
+    pub begin_direct_observation_budgeted: FuncId,
     pub finish_direct_observation: FuncId,
-    /// `corvid_budget_stops()`, `corvid_budget_scope_begin(bound)` and
+    /// `corvid_budget_stops()`, `corvid_budget_scope_begin_text(bound)` and
     /// `corvid_budget_scope_end()`: the run-time `@budget` stop (native
-    /// parallel arms NP-4a).
+    /// parallel arms NP-4a), the bound as exact decimal text (XM-2).
     pub budget_stops: FuncId,
     pub budget_scope_begin: FuncId,
     pub budget_scope_end: FuncId,
-    /// Each agent's `@budget`, for the scope around a call to it.
-    pub agent_budgets: HashMap<DefId, f64>,
+    /// Each agent's `@budget`, exact, for the scope around a call to it.
+    pub agent_budgets: HashMap<DefId, corvid_decimal::Decimal>,
     pub grounded_capture_scalar_handle: FuncId,
     pub grounded_capture_string_handle: FuncId,
     pub grounded_attest_int: FuncId,

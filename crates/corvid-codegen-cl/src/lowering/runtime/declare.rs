@@ -518,10 +518,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let budget_stops_id = module
         .declare_function("corvid_budget_stops", Linkage::Import, &module.make_signature())
         .map_err(|e| CodegenError::cranelift(format!("declare budget_stops: {e}"), Span::new(0, 0)))?;
+    // The bound is the compiled amount's exact decimal text, a string
+    // literal, never a float (exact money XM-2).
     let mut budget_scope_begin_sig = module.make_signature();
-    budget_scope_begin_sig.params.push(AbiParam::new(F64));
+    budget_scope_begin_sig.params.push(AbiParam::new(I64));
     let budget_scope_begin_id = module
-        .declare_function("corvid_budget_scope_begin", Linkage::Import, &budget_scope_begin_sig)
+        .declare_function("corvid_budget_scope_begin_text", Linkage::Import, &budget_scope_begin_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare budget_scope_begin: {e}"), Span::new(0, 0)))?;
     let budget_scope_end_id = module
         .declare_function("corvid_budget_scope_end", Linkage::Import, &module.make_signature())
@@ -540,6 +542,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
                 Span::new(0, 0),
             )
         })?;
+
+    let mut begin_direct_observation_budgeted_sig = module.make_signature();
+    begin_direct_observation_budgeted_sig.params.push(AbiParam::new(I64));
+    let begin_direct_observation_budgeted_id = module
+        .declare_function("corvid_begin_direct_observation_text", Linkage::Import, &begin_direct_observation_budgeted_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare begin_direct_observation_text: {e}"), Span::new(0, 0)))?;
 
     let mut finish_direct_observation_sig = module.make_signature();
     finish_direct_observation_sig
@@ -871,6 +879,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         sleep_ms: sleep_ms_id,
         string_into_cstr: string_into_cstr_id,
         begin_direct_observation: begin_direct_observation_id,
+        begin_direct_observation_budgeted: begin_direct_observation_budgeted_id,
         budget_stops: budget_stops_id,
         budget_scope_begin: budget_scope_begin_id,
         budget_scope_end: budget_scope_end_id,

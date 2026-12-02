@@ -125,3 +125,22 @@ fn a_compiled_budgeted_call_to_an_unpriced_billed_model_is_refused_before_it_is_
         "stderr={stderr}"
     );
 }
+
+/// Exact money XM-2: the binary holds a budget and a price to every digit
+/// the source writes, past what a float holds. At $150.00000000000000005 a
+/// million each way, a call costs $0.3000000000000000001. A budget of
+/// exactly that runs; a budget one unit in the twentieth place under it
+/// stops the binary. A float would read both budgets and the price as
+/// $0.3 and $150, and let both run.
+#[test]
+fn a_compiled_budget_and_price_hold_to_the_last_digit() {
+    let prompt = PROMPT.replace("$150", "$150.00000000000000005");
+    let program = |budget: &str| format!("{prompt}@budget(${budget})\nagent main() -> String:\n    return answer(\"one\")\n");
+
+    let exact = run_priced(&program("0.3000000000000000001"));
+    assert!(exact.status.success(), "spent exactly: stderr={}", String::from_utf8_lossy(&exact.stderr));
+
+    let under = run_priced(&program("0.30000000000000000009"));
+    let stderr = String::from_utf8_lossy(&under.stderr);
+    assert!(!under.status.success() && stderr.contains("budget exceeded"), "one unit over stops: stderr={stderr}");
+}
