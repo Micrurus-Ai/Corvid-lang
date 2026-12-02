@@ -233,7 +233,12 @@ effect_name       ::= IDENT
 
 The prompt body is a single template string; parameters interpolate
 with `{param}` inside the string (any typed parameter renders as its
-JSON form) — in the single template and in every role block.
+JSON form) — in the single template and in every role block. Any other
+brace is text, except a brace whose contents are a near miss of a
+parameter's name: name-shaped, and differing from it only in letter
+case or by at most two edits (one for a name of three characters or
+fewer). That is `E0262`, naming the parameter meant
+(`corvid_ast::prompt_template::near_miss_placeholders`).
 
 The JSON form is the public one, the form `T.to_json()` writes and HTTP
 bodies carry: a `String` is quoted, an `Option` is its value or `null`,
@@ -243,6 +248,10 @@ is described to the model in the same form, and read in it: an `Option`
 field may be `null` or absent, and undeclared fields are ignored. A
 `Stream<Partial<T>>` reply gives each field as `{"tag": "complete",
 "value": …}` or `{"tag": "streaming"}`, with the value in the public form.
+Any other `Stream<T>` reply, other than `Stream<String>`, lists its items
+as `{"items": [T, ...]}`: the prompt yields each item, in order, held to
+`T`, and an answer of another shape is refused
+(`corvid_prompt_format::prompt_reply_schema`, typed prompt streams TS-2).
 
 ```ebnf
 prompt_decl       ::= retired_annotation? 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT

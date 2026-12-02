@@ -5,7 +5,6 @@ use crate::value::Value;
 use corvid_ast::Span;
 use corvid_ir::{IrEnsembleWeighting, IrPrompt};
 use corvid_runtime::{majority_vote, weighted_vote, LlmRequest, TraceEvent};
-use corvid_types::Type;
 use tokio::task::JoinSet;
 
 use super::{PromptCallResult, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
@@ -62,11 +61,7 @@ impl<'ir> Interpreter<'ir> {
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
-        let result_ty = match &prompt.return_ty {
-            Type::Stream(inner) => inner.as_ref(),
-            other => other,
-        };
-        let output_schema = crate::schema::prompt_output_schema(result_ty, &self.types_by_id);
+        let output_schema = crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id);
         let json_args = self.model_args(prompt, arg_values, span)?;
 
         let mut requests = Vec::with_capacity(spec.models.len());

@@ -539,7 +539,7 @@ impl<'a> Checker<'a> {
                     ];
                     let suggestion = HEADS
                         .iter()
-                        .find(|h| edit_distance(&h.to_lowercase(), &name.to_lowercase()) <= 2)
+                        .find(|h| corvid_ast::spelling::edit_distance(&h.to_lowercase(), &name.to_lowercase()) <= 2)
                         .map(|h| h.to_string());
                     self.errors.push(TypeError::new(
                         TypeErrorKind::UnknownGenericHead {
@@ -607,22 +607,6 @@ fn imported_module_alias_target<'a>(
 }
 
 
-/// Small Levenshtein distance for did-you-mean suggestions (45q).
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0usize; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
-}
 
 /// A declared model's embedding type: its `embeds: N` length and its
 /// identity from `provider:` and `name:`; `None` when it is not an

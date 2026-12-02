@@ -38,6 +38,20 @@ The body is a template, not an expression — `"Score is " + score`
 is not a prompt body. Everything the model should see goes inside
 the one template string.
 
+A brace that names no parameter is sent as written, so a JSON example
+in the instructions reaches the model unchanged. A brace that is a near
+miss of a parameter's name is a compile error instead, because it is
+almost always a typo the model would otherwise be sent:
+
+```text
+error[E0262]: prompt `summarize` has no parameter `artcle`; did you mean `article`?
+```
+
+A near miss differs from a parameter's name only in letter case, or is
+at most two edits away from it (one for a name of three letters or
+fewer). An edit is one inserted, deleted or changed letter, or two
+neighbouring letters swapped.
+
 ## Typed return values
 
 ```corvid
@@ -452,6 +466,25 @@ server answers:
 ```
 
 With an OpenAI-compatible streaming provider, the client can consume server-sent events while generation continues. The 700 ms deadline applies to starting each attempt and receiving the first chunk. A setup error can trigger a retry. A provider disconnect after text has been delivered ends that stream with an error. Closing the consumer connection cancels the pending generation. Corvid estimates token use as text arrives and checks the provider's final completion-token count against `max_tokens`.
+
+### A stream of typed items
+
+```corvid
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    "List the problems in this code: {code}"
+
+agent problems(code: String) -> List<Issue>:
+    found: List<Issue> = []
+    for issue in review(code):
+        found.append(issue)
+    return found
+```
+
+A `Stream<T>` prompt answers any number of items, zero included. The model is asked for every item as `{"items": [T, ...]}`, and the stream yields each item in order, held to `T` as a whole typed answer is. A prompt that means exactly one value should return `T`, not `Stream<T>`. Today the items arrive together when the answer ends; yielding each one as soon as it is complete, from local and hosted models, comes next. `Stream<Partial<T>>` is different: it streams snapshots of one value while the model writes it.
 
 ### Passing a Corvid function to a prompt
 
