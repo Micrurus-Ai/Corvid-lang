@@ -293,6 +293,30 @@ agent read(snapshot: Partial<Plan>) -> Option<String>:
         try_this: None,
     },
     TourTopic {
+        name: "typed-item-streams",
+        title: "Typed Items As The Model Writes Them",
+        category: "Streaming",
+        pitch: "A prompt that returns `Stream<Issue>` yields every issue the model lists, each one the moment its text is complete, held to `Issue` as a whole typed answer is. The model is asked for `{\"items\": [...]}`, and one reader reads it as it streams, from OpenAI, Anthropic, Gemini, Ollama or a local model, turning each provider's own form back to Corvid's on the way, so a page lists the first issue while the model writes the rest. A failure part-way ends the stream after the items already delivered. A replay yields the same items at the same points. A prompt that must be judged whole, with repair, strict citations, a judge, calibration, a dispatch clause or anything grounded, yields its items when the answer ends instead, so none of those guarantees is weakened.",
+        spec: "docs/book/11-prompts.md#a-stream-of-typed-items",
+        roadmap: "docs/proposals/typed-prompt-streams.md",
+        test: "crates/corvid-vm/src/tests/stream.rs + crates/corvid-driver/tests/hosted_typed_streams.rs + crates/corvid-driver/tests/language_model_imports.rs + crates/corvid-runtime/src/llm/stream_items.rs + crates/corvid-runtime/src/llm/item_relay.rs",
+        non_scope: "The interpreter only: native and WebAssembly builds do not stream prompts. Items of a nested list (`Stream<List<T>>`) arrive as whole lists, and `Stream<Partial<T>>` streams snapshots of one value instead.",
+        source: r#"type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    "List the problems in this code, one issue per problem: {code}"
+
+agent problems(code: String) -> List<Issue>:
+    found: List<Issue> = []
+    for issue in review(code):
+        found.append(issue)
+    return found
+"#,
+        try_this: None,
+    },
+    TourTopic {
         name: "stream-resume",
         title: "Typed Stream Resumption",
         category: "Streaming",
@@ -1349,7 +1373,7 @@ prompt judge(text: String) -> Review:
         spec: "docs/book/11-prompts.md#batch-requests",
         roadmap: "docs/proposals/batch-requests.md + docs/proposals/durable-action-runs.md",
         test: "crates/corvid-driver/tests/batch_prompts.rs + crates/corvid-driver/tests/openai_batch.rs + crates/corvid-driver/tests/anthropic_batch.rs + crates/corvid-driver/tests/job_journal.rs + crates/corvid-cli/tests/serve_durable_runs.rs",
-        non_scope: "The interpreter only: native and WebAssembly builds refuse a batch prompt by name. A batch prompt that calls functions, grouping calls into one provider batch, and Gemini's batch mode are later steps; serve's worker takes one durable run at a time.",
+        non_scope: "The interpreter only: native and WebAssembly builds refuse a batch prompt by name. A batch prompt that calls functions, grouping calls into one provider batch, and Gemini's batch mode are later steps; how many durable runs work at once is one count for the program (`runs at once:`), not yet one per action.",
         source: r#"model fast:
     provider: openai
     name: "gpt-4o-mini"

@@ -716,7 +716,28 @@ Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic streaming-effects`
 Roadmap: [Phase 20f](../../ROADMAP.md)
 Proof: [stream tests](../../crates/corvid-vm/src/tests/stream.rs)
-Non-scope: Provider token streaming is REAL as of slice 46d — a plain `-> Stream<String>` prompt streams SSE deltas from all four provider adapters through this algebra (mid-stream token limits, confidence floors, budget termination), and the trace records chunk boundaries so replay re-chunks identically. Structured `Stream<T>` and prompts using multi-model dispatch clauses (route/progressive/rollout/ensemble/adversarial) still make one whole call and yield it as a single chunk; provider-native continuation additionally depends on provider APIs.
+Non-scope: Provider token streaming is real as of slice 46d. A plain `-> Stream<String>` prompt streams deltas from every provider adapter, and from local models, through this algebra: mid-stream token limits, confidence floors and budget termination. The trace records chunk boundaries, so replay re-chunks identically. A typed `Stream<T>` yields each item as it is written ([Typed Items As The Model Writes Them](#typed-items-as-the-model-writes-them)). A prompt with a multi-model dispatch clause (route, progressive, rollout, ensemble, adversarial) makes one whole call. Provider-native continuation depends on provider APIs.
+
+#### Typed Items As The Model Writes Them
+
+A prompt returning `Stream<Issue>` yields every issue the model lists, each one as soon as its text is complete, and each checked as an `Issue`.
+
+Other stacks parse half-written JSON by hand or wait for the whole answer. In Corvid, one reader serves OpenAI, Anthropic, Gemini, Ollama and local models, and a replay yields the same items at the same points.
+
+```corvid
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    "List the problems in this code, one issue per problem: {code}"
+```
+
+Spec: [prompts](../book/11-prompts.md#a-stream-of-typed-items)
+Tour: `corvid tour --topic typed-item-streams`
+Roadmap: [typed prompt streams](../proposals/typed-prompt-streams.md)
+Proof: [interpreter stream tests](../../crates/corvid-vm/src/tests/stream.rs), [hosted providers](../../crates/corvid-driver/tests/hosted_typed_streams.rs), [local models](../../crates/corvid-driver/tests/language_model_imports.rs)
+Non-scope: the interpreter only. A prompt that must be judged whole (repair, strict citations, a judge, calibration, a dispatch clause, anything grounded) yields its items when the answer ends. `Stream<List<T>>` yields whole lists.
 
 #### Progressive Structured Streams
 
