@@ -71,8 +71,7 @@ pub fn parse_program_source(path: &Path) -> Result<(IrFile, HashMap<String, Agen
                 replayable: AgentAttribute::is_replayable(&attrs),
                 deterministic: AgentAttribute::is_deterministic(&attrs),
                 grounded_return: matches!(agent.return_ty, Type::Grounded(_)),
-                // A number until the published formats carry decimal text (exact money XM-3).
-                budget_declared: agent.cost_budget.map(|budget| budget.to_float()),
+                budget_declared: agent.cost_budget,
                 dangerous_tools: dangerous_tools.clone(),
             },
         );

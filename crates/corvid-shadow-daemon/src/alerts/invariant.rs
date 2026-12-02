@@ -46,8 +46,8 @@ pub fn evaluate(outcome: &ShadowReplayOutcome) -> Vec<Alert> {
                 "budget",
                 "shadow replay exceeded declared budget invariant",
                 json!({
-                    "budget": budget,
-                    "shadow_cost": outcome.shadow_dimensions.cost,
+                    "budget": corvid_runtime::lineage::amount_json(budget),
+                    "shadow_cost": corvid_runtime::lineage::amount_json(outcome.shadow_dimensions.cost),
                 }),
             ));
         }

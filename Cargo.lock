@@ -1528,6 +1528,7 @@ dependencies = [
  "async-trait",
  "clap",
  "corvid-ast",
+ "corvid-decimal",
  "corvid-driver",
  "corvid-ir",
  "corvid-resolve",
