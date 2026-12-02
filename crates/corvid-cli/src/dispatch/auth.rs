@@ -46,6 +46,21 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
             }
             Ok(0)
         }
+        AuthCommand::Invite { email, role, expires_in, tenant, program, data_dir } => {
+            let lifetime = auth_cmd::invite::Lifetime::parse(&expires_in)?;
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let program = crate::project_source::resolve_project_source(program)?;
+            let invited = auth_cmd::invite::run_invite(&dir, &program, &email, &role, tenant.as_deref(), lifetime)?;
+            let until = match invited.expires_ms {
+                Some(ms) => format!("until {ms} (ms since the epoch)"),
+                None => "with no expiry".to_string(),
+            };
+            println!(
+                "invited {} as `{}` in tenant `{}`, {until}; their first sign-in redeems it ({})",
+                invited.email, invited.role, invited.tenant, invited.id
+            );
+            Ok(0)
+        }
         AuthCommand::Revoke { role, from, program, data_dir } => {
             let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
             let program = crate::project_source::resolve_project_source(program)?;

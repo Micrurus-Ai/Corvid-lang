@@ -44,6 +44,30 @@ pub enum AuthCommand {
         #[arg(long, value_name = "DIR")]
         data_dir: Option<PathBuf>,
     },
+    /// Invite a person to an app that admits only invited people
+    /// (`first_login: invited`): `corvid auth invite ada@example.com
+    /// --role reviewer --expires-in 7d`. Their first sign-in with that
+    /// email redeems it and gives them the role.
+    Invite {
+        /// The email the person signs in with.
+        email: String,
+        /// A role the program's `identity` block declares.
+        #[arg(long, value_name = "ROLE")]
+        role: String,
+        /// How long the invitation stays open: `7d`, `12h` or `never`.
+        #[arg(long, value_name = "DURATION")]
+        expires_in: String,
+        /// The tenant to join, when the program takes it from the
+        /// invitation (`tenant: from_invitation`).
+        #[arg(long, value_name = "TENANT")]
+        tenant: Option<String>,
+        /// The program to check against; defaults to `src/main.cor`.
+        #[arg(long, value_name = "FILE")]
+        program: Option<PathBuf>,
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
     /// Take a role from an actor and end their sessions, so the change
     /// applies at once: `corvid auth revoke reviewer --from <actor>`.
     Revoke {
