@@ -65,6 +65,152 @@ impl<'ir> Interpreter<'ir> {
             && prompt.escalate_to.is_none()
     }
 
+    /// A prompt yields its typed items as they arrive (typed prompt streams
+    /// TS-2b) when it streams items and needs nothing that only the whole
+    /// answer can give: no dispatch clause, no repair (an item already
+    /// delivered cannot be asked again), no strict citation, judge or
+    /// calibration, and nothing grounded in or out. Any other typed stream
+    /// yields its items when the answer ends, through the whole-answer
+    /// path, so none of those guarantees is weakened.
+    fn prompt_streams_items_live(prompt: &IrPrompt, arg_values: &[Value]) -> bool {
+        let Some(item) = corvid_prompt_format::streamed_item(&prompt.return_ty) else { return false };
+        let mut sources = crate::ProvenanceChain::new();
+        let grounded_input = arg_values.iter().fold(false, |held, arg| super::cost::merge_held_provenance(arg, &mut sources) | held);
+        prompt.route.is_empty()
+            && prompt.progressive.is_empty()
+            && prompt.rollout.is_none()
+            && prompt.ensemble.is_none()
+            && prompt.adversarial.is_none()
+            && prompt.escalate_to.is_none()
+            && prompt.repair_attempts.unwrap_or(0) == 0
+            && prompt.cites_strictly_param.is_none()
+            && prompt.judged_guard.is_none()
+            && !prompt.calibrated
+            && !prompt.produces_grounded
+            && !grounded_input
+            && !matches!(item, Type::Grounded(_))
+            && !super::super::grounding::holds_grounded_below_top(item)
+    }
+
+    /// Live typed-item dispatch (typed prompt streams TS-2b): the model is
+    /// asked for `{"items": [...]}`, its text is read as it streams through
+    /// the one reader every tier shares (`StreamItemReader`), and each item
+    /// is decoded and held to its type the moment it closes. Token limits
+    /// apply as the text arrives; the call's cost and tokens ride the last
+    /// item. A malformed item, or an answer that does not finish its list,
+    /// ends the stream with the reason after the items already delivered.
+    async fn dispatch_streaming_items(
+        &mut self,
+        prompt: &'ir IrPrompt,
+        callee_name: &str,
+        arg_values: &[Value],
+        span: Span,
+    ) -> Result<ExprFlow, InterpError> {
+        let rendered = self.render_prompt_text(prompt, arg_values, span)?;
+        let json_args = self.model_args(prompt, arg_values, span)?;
+        let model = self.select_prompt_model(prompt, callee_name, &rendered, arg_values, span)
+            .await?.unwrap_or_default();
+        let sampling = self.resolve_sampling(prompt, &model);
+        let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        let req = corvid_runtime::llm::LlmRequest {
+            cache_point: super::cache_point_for(prompt),
+            prompt: callee_name.to_string(),
+            model,
+            rendered: if segments.is_empty() { rendered.clone() } else { segments.concat() },
+            args: json_args,
+            output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
+            sampling,
+            messages: segments.flatten(),
+        };
+        self.require_price_under_budget(&req.model, span)?;
+        let chunk_stream = self.runtime.call_llm_stream(req).await
+            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
+
+        let item_ty = corvid_prompt_format::streamed_item(&prompt.return_ty).cloned().unwrap_or(Type::Nothing);
+        let types: std::collections::HashMap<DefId, corvid_ir::IrType> =
+            self.types_by_id.iter().map(|(id, ty)| (*id, (*ty).clone())).collect();
+        let backpressure = super::super::effect_compose::prompt_backpressure(prompt);
+        let (sender, stream) = crate::value::StreamValue::channel(backpressure);
+        let token_limit = prompt.max_tokens;
+        let confidence = prompt.effect_confidence;
+        let per_call_cost = prompt.effect_cost;
+        let name = callee_name.to_string();
+        stream.spawn_producer(async move {
+            let types: std::collections::HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|(id, ty)| (*id, ty)).collect();
+            let unusable = |problem: String| InterpErrorKind::UnusableReply(format!("prompt `{name}`: {problem}"));
+            let mut reader = corvid_runtime::llm::stream_items::StreamItemReader::new();
+            let mut chunks = chunk_stream;
+            let mut characters = 0u64;
+            // The latest item, held until the next arrives or the answer
+            // ends, so the last one can carry the call's cost and tokens.
+            // A whole item is never lost: a failure delivers it first.
+            let mut held: Option<Value> = None;
+            let item = |value: Value, cost: f64, tokens: u64| Ok(crate::value::StreamChunk::with_metrics(value, cost, confidence, tokens));
+            let failure = loop {
+                let Some(next) = futures::StreamExt::next(&mut chunks).await else {
+                    break unusable("the answer ended before its list of items did".to_string());
+                };
+                let chunk = match next {
+                    Ok(chunk) => chunk,
+                    Err(error) => break InterpErrorKind::Runtime(error),
+                };
+                characters = characters.saturating_add(chunk.delta.chars().count() as u64);
+                let tokens = match &chunk.usage {
+                    Some(usage) => u64::from(usage.completion_tokens),
+                    None => characters.div_ceil(4),
+                };
+                if let Some(limit) = token_limit.filter(|limit| tokens > *limit) {
+                    break InterpErrorKind::TokenLimitExceeded { limit, used: tokens };
+                }
+                let items = match reader.feed(&chunk.delta) {
+                    Ok(items) => items,
+                    Err(error) => break unusable(error.to_string()),
+                };
+                let mut malformed = None;
+                for json in items {
+                    match super::from_model_json(json, &item_ty, &types) {
+                        Ok(decoded) => {
+                            if let Some(previous) = held.replace(decoded) {
+                                if !sender.send_chunk(item(previous, 0.0, 0)).await {
+                                    return;
+                                }
+                            }
+                        }
+                        Err(problem) => {
+                            malformed = Some(unusable(format!("item {} of the answer: {problem}", reader.read())));
+                            break;
+                        }
+                    }
+                }
+                if let Some(failure) = malformed {
+                    break failure;
+                }
+                if chunk.done {
+                    if let Err(error) = reader.finish() {
+                        break unusable(error.to_string());
+                    }
+                    if let Some(last) = held.take() {
+                        let _ = sender.send_chunk(item(last, per_call_cost, tokens)).await;
+                    }
+                    return;
+                }
+            };
+            if let Some(last) = held.take() {
+                if !sender.send_chunk(item(last, 0.0, 0)).await {
+                    return;
+                }
+            }
+            let _ = sender.send_chunk(Err(InterpError::new(failure, span))).await;
+        });
+
+        stream.set_resume_context(crate::value::StreamResumeContext {
+            prompt_name: callee_name.to_string(),
+            args: arg_values.to_vec(),
+            provider_session: None,
+        });
+        Ok(ExprFlow::Value(Value::Stream(stream)))
+    }
+
     /// Live streaming dispatch (slice 46d): sets up the provider
     /// stream, then feeds deltas into a Corvid stream as they
     /// arrive. Token limits apply CUMULATIVELY mid-stream; cost is
@@ -240,6 +386,9 @@ impl<'ir> Interpreter<'ir> {
             return self
                 .dispatch_streaming_prompt(prompt, callee_name, arg_values, span)
                 .await;
+        }
+        if Self::prompt_streams_items_live(prompt, arg_values) {
+            return self.dispatch_streaming_items(prompt, callee_name, arg_values, span).await;
         }
         let result = self
             .dispatch_prompt(prompt, callee_name, arg_values, span)
