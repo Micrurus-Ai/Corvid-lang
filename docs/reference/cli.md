@@ -118,12 +118,12 @@ corvid bench compare python|js         # published-archive comparison
 ```sh
 corvid jobs run --source app.cor --workers=4    # --source is required
 corvid jobs schedule list
-corvid jobs inspect <id>
-corvid jobs explain <id>                # AI-assisted root-cause from typed trace
-corvid jobs dlq triage                  # AI-assisted DLQ pattern clustering
-corvid jobs retry <id>
-corvid jobs cancel <id>
-corvid jobs export-trace <id>
+corvid jobs inspect --job <id>
+corvid jobs explain --job <id>                # AI-assisted root-cause from typed trace
+corvid jobs dlq                         # inspect terminally failed jobs
+corvid jobs retry --job <id>
+corvid jobs cancel --job <id>
+corvid jobs export-trace --job <id>
 corvid jobs pause --reason "<why>"      # stop leasing new work
 corvid jobs drain --reason "<why>"      # pause and release active leases back to pending
 ```
