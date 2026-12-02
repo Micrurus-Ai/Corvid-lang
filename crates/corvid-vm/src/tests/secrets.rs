@@ -138,7 +138,7 @@ agent main() -> Result<Bool, String>:
 }
 
 #[tokio::test]
-async fn a_tool_that_echoes_a_secret_is_scrubbed_only_in_the_trace() {
+async fn a_tool_that_echoes_a_secret_is_scrubbed_from_its_records_and_its_error() {
     std::env::set_var("CORVID_VM_ECHOED_KEY", "tok_echo_31415");
     let src = format!(
         "{SECRET_TOOL}
@@ -163,11 +163,12 @@ agent failed() -> Result<String, String>:
                 Err(RuntimeError::ToolFailed { tool: "fail".into(), message: format!("bad key {}", args[0].as_str().unwrap()) })
             })
     });
-    // The program receives the tool's real result and error, unchanged.
+    // The program receives the tool's real result unchanged. Its error is
+    // scrubbed: an uncaught failure is printed and logged.
     let echoed = run_agent(&ir, "echoed", vec![], &rt).await.expect("run");
     assert_eq!(echoed, Value::ResultOk(crate::value::BoxedValue::new(text("you sent tok_echo_31415"))));
     let error = run_agent(&ir, "failed", vec![], &rt).await.expect_err("the tool fails").to_string();
-    assert!(error.contains("bad key tok_echo_31415"), "{error}");
+    assert!(error.contains("bad key <redacted>") && !error.contains("tok_echo"), "{error}");
     // The records of the tool calls hold `<redacted>`, marked as
     // scrubbed, and never the text. (The program's copy is an ordinary
     // `String` once the tool returns it, so the run's own recorded result
