@@ -104,3 +104,73 @@ mod tests {
         assert!(other.exists(), "a file that is not a trace is never touched");
     }
 }
+
+/// A program's `traces:` declaration as a compiled program embeds it
+/// (lineage L5): the compiler writes it with [`traces_declaration_json`],
+/// and the runtime reads it back to decide where a run is recorded.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TracesDeclaration {
+    /// `traces: none`.
+    Off,
+    /// A `traces:` block.
+    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64 },
+}
+
+/// The JSON a compiled program embeds for its `traces:` declaration, or
+/// `None` when it declares none.
+pub fn traces_declaration_json(ir: &corvid_ir::IrFile) -> Option<String> {
+    let declared = match ir.traces.as_ref()? {
+        corvid_ir::IrTraces::Off => TracesDeclaration::Off,
+        corvid_ir::IrTraces::Record { location, keep_seconds } => {
+            TracesDeclaration::Record { location: location.clone(), keep_seconds: *keep_seconds }
+        }
+    };
+    Some(serde_json::to_string(&declared).expect("a traces declaration serializes"))
+}
+
+/// The tracer a compiled run records with when no operator override is
+/// set: nothing for `traces: none` or no declaration, else a new run under
+/// the declared directory, after deleting the traces past `keep:`.
+pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, String> {
+    match declared {
+        None | Some(TracesDeclaration::Off) => Ok(Tracer::null()),
+        Some(TracesDeclaration::Record { location, keep_seconds }) => {
+            let directory = TraceDirectory::open(location, Duration::from_secs(*keep_seconds))?;
+            directory.sweep();
+            Ok(directory.open_run())
+        }
+    }
+}
+
+#[cfg(test)]
+mod declaration_tests {
+    use super::*;
+
+    #[test]
+    fn no_declaration_or_none_records_nothing_and_a_block_records_under_its_location() {
+        assert!(!declared_tracer(None).unwrap().is_enabled(), "no declaration: nothing written anywhere");
+        assert!(!declared_tracer(Some(&TracesDeclaration::Off)).unwrap().is_enabled());
+        let dir = tempfile::tempdir().unwrap();
+        let traces = dir.path().join("traces");
+        let declared = TracesDeclaration::Record {
+            location: corvid_ast::DatabaseLocation::Path(traces.display().to_string()),
+            keep_seconds: 3600,
+        };
+        let text = serde_json::to_string(&declared).unwrap();
+        let read: TracesDeclaration = serde_json::from_str(&text).unwrap();
+        let tracer = declared_tracer(Some(&read)).unwrap();
+        assert!(tracer.is_enabled());
+        assert!(tracer.path().starts_with(&traces), "{}", tracer.path().display());
+    }
+
+    #[test]
+    fn a_location_whose_variable_is_unset_is_refused_by_name() {
+        let declared = TracesDeclaration::Record {
+            location: corvid_ast::DatabaseLocation::Env("CORVID_TEST_UNSET_TRACE_DIR_L5".into()),
+            keep_seconds: 3600,
+        };
+        let Err(error) = declared_tracer(Some(&declared)) else { panic!("an unset location must be refused") };
+        assert!(error.contains("CORVID_TEST_UNSET_TRACE_DIR_L5"), "{error}");
+    }
+}

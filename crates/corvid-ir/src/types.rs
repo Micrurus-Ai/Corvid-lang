@@ -48,6 +48,20 @@ pub struct IrFile {
     /// `IrAgent` in `agents` of the same name, so Corvid code calls it
     /// as any agent.
     pub actions: Vec<IrAction>,
+    /// The program's `traces:` declaration (lineage L3, L5): whether its
+    /// runs are recorded, where and for how long. `None` when the program
+    /// declares none. `corvid serve` and a compiled binary both follow it.
+    pub traces: Option<IrTraces>,
+}
+
+/// A `traces:` declaration as a run follows it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IrTraces {
+    /// `traces: none`: nothing is recorded.
+    Off,
+    /// A `traces:` block: each run is recorded under `location`, and a
+    /// trace older than `keep_seconds` is deleted.
+    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64 },
 }
 
 /// An `action` (B10): the agent `name`, callable from outside the program

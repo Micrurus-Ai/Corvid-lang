@@ -560,6 +560,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
         models: Vec::new(),
         connectors: vec![],
         actions: vec![],
+        traces: None,
     };
     let rt = Runtime::builder()
         .approver(Arc::new(ProgrammaticApprover::always_yes()))

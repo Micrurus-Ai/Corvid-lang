@@ -116,10 +116,21 @@ traces:
 - [x] L3b, built 2026-11-28: each request is its own run under `location:`, named in `Corvid-Run` and rooted at its route; traces past `keep:` (1 to 8784 hours) are deleted at start and hourly; the directory is private on Unix.
 - [x] L3. The `traces:` block (`location:`, `keep:`, `none`) parsed and checked, and required with a `server` block. `corvid serve` records one run per request, with the route as root, and deletes traces older than `keep:`. Served examples declare it. Needs the frontend review.
 - [ ] L4. `export: otlp(env(...))`, exporting each finished run's redacted lineage. Needs the frontend review.
-- [ ] L5. Compiled binaries follow the `traces:` block, not the working directory.
+- [x] L5. Compiled binaries follow the `traces:` block, not the working directory. Built 2026-12-02 (see "As built (L5)").
 
 ## Non-scope
 
 - The source-level `obs.log` and `obs.span` API: a later slice, once runs produce lineage.
 - Sampling. Every request is recorded once L3 lands. A `sample:` item can follow when a measurement shows the cost matters.
 - Shipping traces anywhere but disk and an OTLP collector.
+
+## As built (L5, 2026-12-02)
+
+- **The declaration travels with the program.** The IR keeps `traces:` (`IrFile::traces`), and a compiled binary's `main`, or a library's first call, registers it with the runtime before the runtime starts (`corvid_register_traces`), as model declarations are registered.
+- **Where a compiled run is recorded:**
+  1. `CORVID_TRACE_DISABLE=1` records nothing (the operator's off switch).
+  2. `CORVID_TRACE_PATH` names the one file to write; the replay, differential and shadow tools set it, and so does `corvid run`, which keeps recording under the project's `target/trace`.
+  3. Otherwise the program's declaration decides: a `traces:` block records under its location after deleting traces past `keep:`, and `traces: none` or no declaration records nothing.
+- **No declaration records nothing.** A binary that never declared `traces:` used to write into `target/trace` under whatever directory it was started in. Recording what people send is a privacy choice, so it now happens only where the program says.
+- **An unreadable location stops the program by name,** as it stops `corvid serve`.
+- **One directory implementation.** `corvid_runtime::trace_directory::TraceDirectory` (resolving the location, a private directory, the sweep) moved out of `corvid serve`'s request traces, and both use it.

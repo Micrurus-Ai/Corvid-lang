@@ -22,7 +22,11 @@
 > run of its own under that directory. Its id comes back in the
 > `Corvid-Run` response header, and its lineage is rooted at the route
 > (`POST /cards`). Traces older than `keep:` are deleted at start and
-> hourly.
+> hourly. A compiled binary follows the same declaration: a `traces:`
+> block records each run under its location, and `traces: none` or no
+> declaration records nothing. `corvid run` keeps recording under the
+> project's `target/trace`. `CORVID_TRACE_DISABLE=1` turns recording off,
+> and `CORVID_TRACE_PATH` names the file one run writes.
 >
 > Not built yet:
 > - In compiled native code, calls from one agent to another are not nested:

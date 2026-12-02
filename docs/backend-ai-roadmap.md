@@ -363,7 +363,7 @@ Task branches use descriptive names such as `backend/typed-json` and `ai/model-r
   - [x] L3b. `corvid serve` records one run per request under `location:`, returns `Corvid-Run`, roots the run at its route, and deletes traces older than `keep:` (1 to 8784 hours). Built 2026-11-28, with L3a.
   - [ ] Refuse a `traces:` in an imported module whose importer also declares one. Today the rule applies per file, which covers every served program, because only the root file's servers are lowered. The frontend asked for the check across the whole loaded program, imports included. Filed by L3a, 2026-11-28.
   - [ ] L4. `export: otlp(env(...))` sends each finished run's redacted lineage. Shared grammar: item 9 of the review brief.
-  - [ ] L5. Compiled binaries follow `traces:` instead of writing into their working directory by default.
+  - [x] L5. Compiled binaries follow `traces:` instead of writing into their working directory by default. Done 2026-12-02: a binary or library registers its program's declaration with the runtime; `traces: none` or no declaration records nothing, a block records under its location after sweeping old traces, and an unreadable location stops the program by name. `CORVID_TRACE_DISABLE` and `CORVID_TRACE_PATH` stay as operator overrides, and `corvid run` keeps recording under `target/trace` through the latter.
 - [ ] Aggregates and joins in table queries. [Proposal](proposals/query-aggregates-and-joins.md), 2026-11-26.
   - [x] J1. `count`, `sum`, `min`, `max`, with exact `Decimal` and `Duration` sums and a trap on `Int` overflow. Built 2026-11-26.
   - [x] J2. `count_by` and `sum_by` to a `Map`. Built 2026-11-26.

@@ -64,6 +64,8 @@ mod decimal;
 mod time;
 #[path = "parity/currency.rs"]
 mod currency;
+#[path = "parity/traces.rs"]
+mod traces;
 #[path = "parity/crypto.rs"]
 mod crypto;
 #[path = "parity/parallel.rs"]
