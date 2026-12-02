@@ -484,7 +484,9 @@ agent problems(code: String) -> List<Issue>:
     return found
 ```
 
-A `Stream<T>` prompt answers any number of items, zero included. The model is asked for every item as `{"items": [T, ...]}`, and the stream yields each item in order, held to `T` as a whole typed answer is. A prompt that means exactly one value should return `T`, not `Stream<T>`. Today the items arrive together when the answer ends; yielding each one as soon as it is complete, from local and hosted models, comes next. `Stream<Partial<T>>` is different: it streams snapshots of one value while the model writes it.
+A `Stream<T>` prompt answers any number of items, zero included. The model is asked for every item as `{"items": [T, ...]}`, and the stream yields each item in order, held to `T` as a whole typed answer is. A prompt that means exactly one value should return `T`, not `Stream<T>`. `Stream<Partial<T>>` is different: it streams snapshots of one value while the model writes it.
+
+Each item arrives as soon as its text is complete, while the model is still writing the rest, when its model streams: a local model imported with `import model` does, and hosted providers will next. A failure part-way, such as a dropped connection or an item that is not an `Issue`, ends the stream there, after the items already delivered. A prompt that has to judge the whole answer gets its items when the answer ends instead. That covers `with repair`, `cites ... strictly`, `with judged`, `calibrated`, a dispatch clause such as `route:`, and anything grounded, because an item already delivered cannot be taken back.
 
 ### Passing a Corvid function to a prompt
 

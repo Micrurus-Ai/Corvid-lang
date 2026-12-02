@@ -161,7 +161,22 @@ impl GgufFile {
     /// the chat template). The weights are read on the first answer and
     /// kept; one answer is generated at a time.
     pub fn generate(&self, prompt: &str, settings: GenerationSettings) -> Result<Generated, ModelError> {
-        self.generate_with(prompt, settings, None)
+        self.generate_with(prompt, settings, None, &mut |_| {})
+    }
+
+    /// [`Self::generate`] or, with a `constraint`, [`Self::generate_value`],
+    /// handing `on_text` the answer's text as it is generated, in pieces
+    /// that join to the whole answer's text (typed prompt streams TS-2b).
+    /// A piece never ends inside a character: the bytes of a character
+    /// split across tokens are held until it is whole.
+    pub fn generate_streaming(
+        &self,
+        prompt: &str,
+        settings: GenerationSettings,
+        constraint: Option<&OutputConstraint>,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Generated, ModelError> {
+        self.generate_with(prompt, settings, constraint, on_text)
     }
 
     /// Answer `prompt` with a value `constraint` allows, and nothing else:
@@ -175,7 +190,7 @@ impl GgufFile {
         settings: GenerationSettings,
         constraint: &OutputConstraint,
     ) -> Result<Generated, ModelError> {
-        self.generate_with(prompt, settings, Some(constraint))
+        self.generate_with(prompt, settings, Some(constraint), &mut |_| {})
     }
 
     fn generate_with(
@@ -183,6 +198,7 @@ impl GgufFile {
         prompt: &str,
         settings: GenerationSettings,
         constraint: Option<&OutputConstraint>,
+        on_text: &mut dyn FnMut(&str),
     ) -> Result<Generated, ModelError> {
         let failed = |reason: String| ModelError::RunFailed { path: self.identity().path.clone(), reason };
         let prompt_ids = self.encode(prompt)?;
@@ -220,10 +236,14 @@ impl GgufFile {
             Weights::LlamaCpp(model) => Forward::LlamaCpp(model.answer(context).map_err(&failed)?),
             candle => Forward::Candle(candle),
         };
+        let mut text_so_far = TextSoFar::default();
         let answer = answer_tokens(&prompt_ids, context, &end_tokens, settings.max_tokens, |tokens, position| {
+            // The token the model just chose, unless it was the first call.
+            if position > 0 {
+                text_so_far.add(tokens[0], |ids| self.decode(ids).map_err(|error| error.to_string()), on_text)?;
+            }
             let mut logits = forward.next_logits(tokens, position, &device)?;
             if let Some(matcher) = matcher.as_mut() {
-                // The token the model just chose, unless it was the first call.
                 if position > 0 {
                     matcher.consume_token(tokens[0]).map_err(|error| error.to_string())?;
                 }
@@ -253,6 +273,9 @@ impl GgufFile {
             }
         }
         let text = self.decode(&answer.tokens)?;
+        // The last token chosen is never given back to the model, so its
+        // text, and any character held whole, is handed on here.
+        text_so_far.flush(&text, on_text);
         Ok(Generated {
             text,
             prompt_tokens: prompt_ids.len() as u64,
@@ -260,6 +283,42 @@ impl GgufFile {
             stop: answer.stop,
             device: kind,
         })
+    }
+}
+
+/// The answer's text handed on as tokens arrive: decoded whole each time,
+/// since a token's text can depend on the ones before it, and handed on
+/// from where the last piece ended, holding back a character still split
+/// across tokens (decoded as U+FFFD until its last byte arrives).
+#[derive(Default)]
+struct TextSoFar {
+    tokens: Vec<u32>,
+    handed: usize,
+}
+
+impl TextSoFar {
+    fn add(
+        &mut self,
+        token: u32,
+        decode: impl Fn(&[u32]) -> Result<String, String>,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<(), String> {
+        self.tokens.push(token);
+        let text = decode(&self.tokens)?;
+        let whole = text.trim_end_matches('\u{FFFD}');
+        if whole.len() > self.handed && whole.is_char_boundary(self.handed) {
+            on_text(&whole[self.handed..]);
+            self.handed = whole.len();
+        }
+        Ok(())
+    }
+
+    /// Hand on the rest of the whole answer's `text`.
+    fn flush(&mut self, text: &str, on_text: &mut dyn FnMut(&str)) {
+        if text.len() > self.handed && text.is_char_boundary(self.handed) {
+            on_text(&text[self.handed..]);
+            self.handed = text.len();
+        }
     }
 }
 
@@ -373,5 +432,24 @@ mod tests {
         assert!(matches!(sampling(&settings(Some(0.0), None)), Sampling::ArgMax));
         assert!(matches!(sampling(&settings(Some(0.7), Some(0.9))), Sampling::TopP { .. }));
         assert!(matches!(sampling(&settings(Some(0.7), None)), Sampling::All { .. }));
+    }
+
+    /// Text handed on as tokens arrive joins to the whole answer, and a
+    /// character whose bytes are split across tokens is handed on whole.
+    #[test]
+    fn text_is_handed_on_in_pieces_that_join_to_the_answer() {
+        // Each token is one byte of "a é b": `é` is two bytes, split.
+        let bytes = "a é b".as_bytes().to_vec();
+        let decode = |ids: &[u32]| Ok(String::from_utf8_lossy(&ids.iter().map(|id| bytes[*id as usize]).collect::<Vec<u8>>()).into_owned());
+        let mut pieces: Vec<String> = Vec::new();
+        let mut so_far = TextSoFar::default();
+        // The last token is never given back to the model: the flush hands it on.
+        for id in 0..bytes.len() as u32 - 1 {
+            so_far.add(id, decode, &mut |piece| pieces.push(piece.to_string())).unwrap();
+        }
+        assert!(pieces.iter().all(|piece| !piece.contains('\u{FFFD}')), "{pieces:?}");
+        assert!(pieces.contains(&"é".to_string()), "the split character arrives whole: {pieces:?}");
+        so_far.flush("a é b", &mut |piece| pieces.push(piece.to_string()));
+        assert_eq!(pieces.concat(), "a é b");
     }
 }

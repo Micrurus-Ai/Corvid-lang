@@ -220,6 +220,63 @@ async fn a_typed_stream_yields_every_item_of_its_type_and_replays() {
     assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
 }
 
+/// A typed stream from a local model the program runs on by default is
+/// streamed (typed prompt streams TS-2b): the model's text is handed on as
+/// it is generated, and each item is yielded as its text closes. The items
+/// are the ones the same constrained generation answers whole, and a replay
+/// yields them again without the weights.
+#[tokio::test]
+async fn a_streamed_local_answer_yields_the_same_items_as_the_whole_answer() {
+    let main = format!(
+        "{HEADER}{REVIEW}prompt judge_all(text: String) -> Stream<Review>:\n    \"Judge {{text}}\"\n\n\
+         agent main() -> String:\n    seen = \"\"\n    \
+         for review in judge_all(\"hello\"):\n        seen = seen + review.stars.to_string() + \";\"\n    \
+         return seen\n"
+    );
+    let (dir, path) = project(&main, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let traces = dir.path().join("traces");
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&traces).default_model("local_chat").build();
+    let answer = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+
+    let events = read_events_from_path(&trace).unwrap();
+    let (rendered, bounds) = (
+        events.iter().find_map(|e| match e {
+            TraceEvent::LlmCall { prompt, rendered: Some(rendered), .. } if prompt == "judge_all" => Some(rendered.clone()),
+            _ => None,
+        }),
+        events.iter().find_map(|e| match e {
+            TraceEvent::LlmResult { prompt, chunk_boundaries: Some(bounds), .. } if prompt == "judge_all" => Some(bounds.clone()),
+            _ => None,
+        }),
+    );
+    assert!(bounds.expect("streamed, with its chunk boundaries").len() > 1, "handed on in pieces, not whole");
+    let types: std::collections::HashMap<_, _> = ir.types.iter().map(|t| (t.id, t)).collect();
+    let judge_all = ir.prompts.iter().find(|p| p.name == "judge_all").unwrap();
+    let schema = corvid_prompt_format::prompt_reply_schema(&judge_all.return_ty, &types).unwrap();
+    let file = opened(&ir);
+    let asked = format!("{}{}", rendered.unwrap(), corvid_models::shape_instruction(&schema));
+    let expected = file
+        .generate_value(
+            &file.prompt_text(&asked).unwrap(),
+            GenerationSettings { temperature: None, top_p: None, max_tokens: None, seed: 0 },
+            &corvid_models::OutputConstraint::new(&schema).unwrap(),
+        )
+        .unwrap()
+        .text;
+    let expected: serde_json::Value = serde_json::from_str(&expected).unwrap();
+    let stars: String = expected["items"].as_array().unwrap().iter().map(|item| format!("{};", item["stars"])).collect();
+    assert_eq!(answer, corvid_vm::Value::String(stars.clone().into()));
+
+    let replay_ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap();
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).default_model("local_chat").build();
+    let replayed = run_ir_with_runtime(&replay_ir, None, vec![], &replay).await.expect("replays");
+    assert_eq!(replayed, corvid_vm::Value::String(stars.into()));
+    assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
+}
+
 /// A typed stream's shape line counts against the model's context, as a
 /// whole typed answer's does.
 #[test]
