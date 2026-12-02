@@ -591,7 +591,10 @@ pub struct ContractApprovalPolicy {
     pub risk: String,
     pub data: String,
     pub expires_ms: u64,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b): a JSON number where the number reads
+    /// back exactly, as every written amount does, decimal text otherwise.
+    #[serde(with = "corvid_decimal::json_number")]
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub irreversible: bool,
 }
 
@@ -2208,7 +2211,7 @@ server payments:
         assert_eq!(policy.risk, "financial_transfer");
         assert_eq!(policy.data, "financial");
         assert_eq!(policy.expires_ms, 600_000);
-        assert_eq!(policy.max_cost_usd, 2_500.0);
+        assert_eq!(policy.max_cost_usd, corvid_decimal::Decimal::parse("2500.0").unwrap());
         assert!(policy.irreversible);
         let json = serde_json::to_value(&contract).expect("serialize application contract");
         assert_eq!(

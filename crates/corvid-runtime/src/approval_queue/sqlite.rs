@@ -84,7 +84,30 @@ impl ApprovalQueueRuntime {
                 );
                 create index if not exists approval_queue_audit_approval on approval_queue_audit(approval_id);",
             )
-            .map_err(sqlite_error)
+            .map_err(sqlite_error)?;
+        self.add_exact_cost_columns()
+    }
+
+    /// Exact money XM-3b: each table keeps the cost limit as its exact
+    /// decimal text in `max_cost`, beside the number `max_cost_usd`, which
+    /// a store written before keeps and an older reader reads. A row
+    /// written before has no text and reads its number exactly, as the
+    /// shortest decimal that reads back as it.
+    fn add_exact_cost_columns(&self) -> Result<(), RuntimeError> {
+        let conn = self.conn.lock().unwrap();
+        for table in ["approval_contracts", "approval_queue"] {
+            let has = conn
+                .prepare(&format!("pragma table_info({table})"))
+                .and_then(|mut info| {
+                    let names = info.query_map([], |row| row.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
+                    Ok(names.iter().any(|name| name == "max_cost"))
+                })
+                .map_err(sqlite_error)?;
+            if !has {
+                conn.execute(&format!("alter table {table} add column max_cost text"), []).map_err(sqlite_error)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -105,13 +128,23 @@ pub(super) fn read_approval_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<App
         risk_level: row.get(12)?,
         data_class: row.get(13)?,
         irreversible: row.get::<_, i64>(14)? != 0,
-        max_cost_usd: row.get(15)?,
+        max_cost_usd: stored_cost(row.get(21)?, row.get(15)?)?,
         expires_ms: row.get::<_, i64>(16)? as u64,
         trace_id: row.get(17)?,
         replay_key: row.get(18)?,
         created_ms: row.get::<_, i64>(19)? as u64,
         updated_ms: row.get::<_, i64>(20)? as u64,
     })
+}
+
+/// A stored cost limit: its exact text where the row has one, otherwise
+/// the number a store written before exact money kept, read exactly.
+pub(super) fn stored_cost(text: Option<String>, number: f64) -> rusqlite::Result<corvid_decimal::Decimal> {
+    let unreadable = |problem: String| rusqlite::Error::FromSqlConversionFailure(15, rusqlite::types::Type::Real, problem.into());
+    match text {
+        Some(text) => corvid_decimal::Decimal::parse(&text).map_err(|error| unreadable(format!("cost limit `{text}`: {error}"))),
+        None => corvid_decimal::Decimal::from_float(number).map_err(|error| unreadable(format!("cost limit {number}: {error}"))),
+    }
 }
 
 pub(super) fn sqlite_error(err: rusqlite::Error) -> RuntimeError {

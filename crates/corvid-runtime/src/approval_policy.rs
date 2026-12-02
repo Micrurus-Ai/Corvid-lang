@@ -28,7 +28,7 @@ pub fn validate_approval_contract_policy_at(
     if contract.required_role.trim().is_empty() {
         violations.push("missing_required_role".to_string());
     }
-    if !contract.max_cost_usd.is_finite() || contract.max_cost_usd < 0.0 {
+    if contract.max_cost_usd.is_negative() {
         violations.push("invalid_max_cost".to_string());
     }
     if contract.data_class.trim().is_empty() {
@@ -68,7 +68,7 @@ mod tests {
             target_id: "order-1".to_string(),
             tenant_id: "org-1".to_string(),
             required_role: "Reviewer".to_string(),
-            max_cost_usd: 10.0,
+            max_cost_usd: corvid_decimal::Decimal::from_int(10),
             data_class: "financial".to_string(),
             irreversible: true,
             expires_ms: now + 60_000,

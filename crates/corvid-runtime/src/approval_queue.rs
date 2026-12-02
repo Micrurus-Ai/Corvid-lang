@@ -45,8 +45,8 @@ impl ApprovalQueueRuntime {
         let tx = conn.transaction().map_err(sqlite_error)?;
         tx.execute(
             "insert into approval_contracts
-             (id, version, action, target_kind, target_id, tenant_id, required_role, max_cost_usd, data_class, irreversible, expires_ms, replay_key, created_ms)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             (id, version, action, target_kind, target_id, tenant_id, required_role, max_cost_usd, data_class, irreversible, expires_ms, replay_key, created_ms, max_cost)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              on conflict(id, version) do update set
                action = excluded.action,
                target_kind = excluded.target_kind,
@@ -54,6 +54,7 @@ impl ApprovalQueueRuntime {
                tenant_id = excluded.tenant_id,
                required_role = excluded.required_role,
                max_cost_usd = excluded.max_cost_usd,
+               max_cost = excluded.max_cost,
                data_class = excluded.data_class,
                irreversible = excluded.irreversible,
                expires_ms = excluded.expires_ms,
@@ -66,19 +67,20 @@ impl ApprovalQueueRuntime {
                 input.contract.target_id,
                 input.contract.tenant_id,
                 input.contract.required_role,
-                input.contract.max_cost_usd,
+                input.contract.max_cost_usd.to_float(),
                 input.contract.data_class,
                 input.contract.irreversible as i64,
                 input.contract.expires_ms as i64,
                 input.contract.replay_key,
                 now as i64,
+                input.contract.max_cost_usd.to_string(),
             ],
         )
         .map_err(sqlite_error)?;
         tx.execute(
             "insert into approval_queue
-             (id, tenant_id, requester_actor_id, approver_actor_id, delegated_to_actor_id, contract_id, contract_version, action, target_kind, target_id, status, required_role, risk_level, data_class, irreversible, max_cost_usd, expires_ms, trace_id, replay_key, created_ms, updated_ms)
-             values (?1, ?2, ?3, null, null, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)",
+             (id, tenant_id, requester_actor_id, approver_actor_id, delegated_to_actor_id, contract_id, contract_version, action, target_kind, target_id, status, required_role, risk_level, data_class, irreversible, max_cost_usd, expires_ms, trace_id, replay_key, created_ms, updated_ms, max_cost)
+             values (?1, ?2, ?3, null, null, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, ?18)",
             params![
                 input.id,
                 input.tenant_id,
@@ -92,11 +94,12 @@ impl ApprovalQueueRuntime {
                 input.risk_level,
                 input.contract.data_class,
                 input.contract.irreversible as i64,
-                input.contract.max_cost_usd,
+                input.contract.max_cost_usd.to_float(),
                 input.contract.expires_ms as i64,
                 input.trace_id,
                 input.contract.replay_key,
                 now as i64,
+                input.contract.max_cost_usd.to_string(),
             ],
         )
         .map_err(sqlite_error)?;
@@ -123,7 +126,7 @@ impl ApprovalQueueRuntime {
             .lock()
             .unwrap()
             .query_row(
-                "select id, tenant_id, requester_actor_id, approver_actor_id, delegated_to_actor_id, contract_id, contract_version, action, target_kind, target_id, status, required_role, risk_level, data_class, irreversible, max_cost_usd, expires_ms, trace_id, replay_key, created_ms, updated_ms
+                "select id, tenant_id, requester_actor_id, approver_actor_id, delegated_to_actor_id, contract_id, contract_version, action, target_kind, target_id, status, required_role, risk_level, data_class, irreversible, max_cost_usd, expires_ms, trace_id, replay_key, created_ms, updated_ms, max_cost
                  from approval_queue where id = ?1",
                 params![id],
                 read_approval_row,
@@ -139,7 +142,7 @@ impl ApprovalQueueRuntime {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
             .prepare(
-                "select id, tenant_id, requester_actor_id, approver_actor_id, delegated_to_actor_id, contract_id, contract_version, action, target_kind, target_id, status, required_role, risk_level, data_class, irreversible, max_cost_usd, expires_ms, trace_id, replay_key, created_ms, updated_ms
+                "select id, tenant_id, requester_actor_id, approver_actor_id, delegated_to_actor_id, contract_id, contract_version, action, target_kind, target_id, status, required_role, risk_level, data_class, irreversible, max_cost_usd, expires_ms, trace_id, replay_key, created_ms, updated_ms, max_cost
                  from approval_queue where tenant_id = ?1 order by created_ms, id",
             )
             .map_err(sqlite_error)?;
@@ -450,7 +453,7 @@ fn validate_create(input: &ApprovalCreate) -> Result<(), RuntimeError> {
             return Err(RuntimeError::Other(format!("{label} must not be empty")));
         }
     }
-    if !input.contract.max_cost_usd.is_finite() || input.contract.max_cost_usd < 0.0 {
+    if input.contract.max_cost_usd.is_negative() {
         return Err(RuntimeError::Other(
             "approval max cost must be finite and non-negative".to_string(),
         ));
@@ -479,7 +482,7 @@ mod tests {
             target_id: "thread-1".to_string(),
             tenant_id: "org-1".to_string(),
             required_role: "Reviewer".to_string(),
-            max_cost_usd: 0.25,
+            max_cost_usd: corvid_decimal::Decimal::parse("0.25").unwrap(),
             data_class: "private".to_string(),
             irreversible: true,
             expires_ms,
@@ -550,6 +553,42 @@ mod tests {
         assert_eq!(audit[0].event_kind, "created");
         assert_eq!(audit[0].status_after, "pending");
         assert_eq!(audit[0].trace_id, "trace-1");
+    }
+
+    /// Exact money XM-3b: a cost limit no float holds is stored and read
+    /// back exactly, across a reopen; a store written before exact money,
+    /// whose rows hold only the number, still reads them, exactly.
+    #[test]
+    fn a_cost_limit_is_stored_exactly_and_an_older_store_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("approvals.sqlite");
+        let exact = corvid_decimal::Decimal::parse("0.30000000000000000001").unwrap();
+        {
+            let queue = ApprovalQueueRuntime::open(&path).unwrap();
+            let mut limit = contract(now_ms().saturating_add(60_000));
+            limit.max_cost_usd = exact;
+            queue
+                .create(ApprovalCreate {
+                    id: "approval-exact".to_string(),
+                    tenant_id: "org-1".to_string(),
+                    requester_actor_id: "user-1".to_string(),
+                    contract: limit,
+                    risk_level: "external_side_effect".to_string(),
+                    trace_id: "trace-exact".to_string(),
+                })
+                .unwrap();
+        }
+        let queue = ApprovalQueueRuntime::open(&path).unwrap();
+        assert_eq!(queue.get("approval-exact").unwrap().unwrap().max_cost_usd, exact);
+
+        // A row as a store written before exact money holds it: the number
+        // only, no text.
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("update approval_queue set max_cost = null, max_cost_usd = 0.1 where id = 'approval-exact'", [])
+            .unwrap();
+        let older = ApprovalQueueRuntime::open(&path).unwrap().get("approval-exact").unwrap().unwrap();
+        assert_eq!(older.max_cost_usd, corvid_decimal::Decimal::parse("0.1").unwrap(), "the number read exactly, never 0.1000000000000000055");
     }
 
     #[test]

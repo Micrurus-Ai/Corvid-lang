@@ -2436,7 +2436,9 @@ pub enum EvalAssert {
     /// `assert cost < $0.50`
     Cost {
         op: BinaryOp,
-        bound: f64,
+        /// Exact, as written (exact money XM-3b).
+        #[serde(with = "corvid_decimal::json_number")]
+        bound: corvid_decimal::Decimal,
         span: Span,
     },
     /// `assert called <A> before <B>`

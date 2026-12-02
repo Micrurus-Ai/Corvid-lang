@@ -110,7 +110,7 @@ mod tests {
             target_id: "ord_42".to_string(),
             tenant_id: tenant.to_string(),
             required_role: role.to_string(),
-            max_cost_usd: 100.0,
+            max_cost_usd: corvid_decimal::Decimal::from_int(100),
             data_class: "financial".to_string(),
             irreversible: true,
             expires_ms: now_ms + 60_000,
