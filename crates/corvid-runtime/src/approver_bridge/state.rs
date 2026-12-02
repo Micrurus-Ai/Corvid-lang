@@ -39,7 +39,8 @@ pub fn register_approver_from_source(
         .abi
         .budget
         .as_ref()
-        .map(|budget| budget.usd_per_call)
+        // The C interface shows a number: converted at the edge.
+        .map(|budget| budget.usd_per_call.to_float())
         .or_else(|| {
             if max_budget_usd_per_call > 0.0 {
                 Some(max_budget_usd_per_call)

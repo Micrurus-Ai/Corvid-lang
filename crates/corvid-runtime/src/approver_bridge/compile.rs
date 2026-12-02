@@ -154,18 +154,20 @@ pub(super) fn validate_approver_safety(
         });
     }
     if max_budget_usd_per_call > 0.0 {
+        // Compared exactly: the host's ceiling crosses the C interface as
+        // a number and is read as the amount it was written as (exact
+        // money XM-3b); a ceiling that is not an amount holds to nothing.
+        let ceiling = corvid_decimal::Decimal::from_float(max_budget_usd_per_call).unwrap_or(corvid_decimal::Decimal::ZERO);
         let budget = abi
             .budget
             .as_ref()
             .map(|budget| budget.usd_per_call)
             .or_else(|| abi.effects.cost.as_ref().map(|cost| cost.projected_usd))
-            .unwrap_or(0.0);
-        if budget > max_budget_usd_per_call {
+            .unwrap_or(corvid_decimal::Decimal::ZERO);
+        if budget > ceiling {
             return Err(ApproverLoadError {
                 status: CorvidApproverLoadStatus::OverBudget,
-                message: format!(
-                    "approver budget ${budget:.3} exceeds host ceiling ${max_budget_usd_per_call:.3}"
-                ),
+                message: format!("approver budget ${budget} exceeds host ceiling ${ceiling}"),
             });
         }
     }

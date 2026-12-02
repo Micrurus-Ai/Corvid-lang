@@ -149,7 +149,9 @@ pub struct AbiGeneratedApprovalContract {
     pub version: String,
     pub expected_action: String,
     pub target_resource: String,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub data_touched: String,
     pub irreversible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -406,7 +408,9 @@ pub struct AbiEffects {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AbiProjectedUsd {
-    pub projected_usd: f64,
+    /// Exact (exact money XM-3b).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub projected_usd: corvid_decimal::Decimal,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -434,7 +438,9 @@ pub struct AbiAttributes {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AbiBudget {
-    pub usd_per_call: f64,
+    /// Exact (exact money XM-3b).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub usd_per_call: corvid_decimal::Decimal,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -449,8 +455,9 @@ pub struct AbiApprovalLabel {
     pub label: String,
     #[serde(default)]
     pub args: Vec<AbiParam>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cost_at_site: Option<f64>,
+    /// Exact (exact money XM-3b).
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "corvid_decimal::json_number::option")]
+    pub cost_at_site: Option<corvid_decimal::Decimal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reversibility: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -511,7 +518,11 @@ pub struct AbiProgressiveStage {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AbiCostEnvelope {
-    pub min_usd: f64,
-    pub typical_usd: f64,
-    pub max_usd: f64,
+    /// Exact (exact money XM-3b).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub min_usd: corvid_decimal::Decimal,
+    #[serde(with = "corvid_decimal::json_number")]
+    pub typical_usd: corvid_decimal::Decimal,
+    #[serde(with = "corvid_decimal::json_number")]
+    pub max_usd: corvid_decimal::Decimal,
 }
