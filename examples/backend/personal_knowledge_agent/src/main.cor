@@ -639,9 +639,15 @@ server personal_knowledge_agent_api:
     route POST "/actions/share/cross-tenant" body CrossTenantIndexShareRequest -> json CrossTenantIndexShareReceipt uses cross_tenant_share requires authenticated:
         return execute_approved_cross_tenant_index_share(body)
 
-schedule "0 2 * * *" zone "America/New_York" -> nightly_reindex_job("tenant-1", "notes") uses files_read, local_embed, index_write
-schedule "0 6 * * 1" zone "America/New_York" -> weekly_feedback_batch_job("tenant-1", "business_week") uses knowledge_llm
-schedule "0 3 * * *" zone "America/New_York" -> daily_provenance_audit_job("tenant-1", "business_day") uses files_read
+schedule "0 2 * * *" zone "America/New_York" -> nightly_reindex_job("tenant-1", "notes") uses files_read, local_embed, index_write:
+    missed: run once
+    retries: 3
+schedule "0 6 * * 1" zone "America/New_York" -> weekly_feedback_batch_job("tenant-1", "business_week") uses knowledge_llm:
+    missed: run once
+    retries: 3
+schedule "0 3 * * *" zone "America/New_York" -> daily_provenance_audit_job("tenant-1", "business_day") uses files_read:
+    missed: run once
+    retries: 3
 
 # Directly-embeddable C-ABI entrypoint. A host loads the cdylib and
 # calls `ask` for a provenance-keyed answer; the richer struct-typed

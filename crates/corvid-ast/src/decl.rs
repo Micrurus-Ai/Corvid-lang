@@ -418,7 +418,28 @@ pub struct ScheduleDecl {
     pub args: Vec<Expr>,
     #[serde(default)]
     pub effect_row: EffectRow,
+    /// `missed:` (schedule policy SP-1): what happens to the runs missed
+    /// while the scheduler was down. Required; a schedule without it is
+    /// `E0283`, since the source must choose.
+    #[serde(default)]
+    pub missed: Option<MissedRuns>,
+    /// `retries:` (SP-1): how many times a failed run is retried before it
+    /// is dead-lettered, `0` included. Required, as `missed:` is.
+    #[serde(default)]
+    pub retries: Option<u32>,
     pub span: Span,
+}
+
+/// What a schedule does with the runs it missed (schedule policy SP-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MissedRuns {
+    /// `missed: skip`: the missed runs never happen.
+    Skip,
+    /// `missed: run once`: one run stands for all that were missed.
+    RunOnce,
+    /// `missed: run each, up to N`: each missed run fires, the most recent
+    /// `up_to` of them, so a long outage never floods the queue.
+    RunEach { up_to: u32 },
 }
 
 /// A backend server surface:

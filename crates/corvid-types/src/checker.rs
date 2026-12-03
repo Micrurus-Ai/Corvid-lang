@@ -1191,6 +1191,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.check_traces(file);
+        self.check_schedule_policies(file);
     }
 
     fn has_known_approval_label(&self, label: &str) -> bool {
@@ -1248,6 +1249,7 @@ mod case;
 mod decl;
 mod decl_eval;
 mod traces;
+mod schedule_policy;
 mod decl_extern_c;
 mod decimal;
 mod bytes;
