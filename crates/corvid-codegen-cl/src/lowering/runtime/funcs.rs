@@ -341,6 +341,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
 }
 
 impl RuntimeFuncs {
+    /// `ty` named as the program declares it, for a message: `Note`,
+    /// never `struct`.
+    pub fn type_name(&self, ty: &Type) -> String {
+        corvid_ir::type_name_among(self.ir_types.values(), ty)
+    }
+
     pub fn declare_variable(&self, builder: &mut FunctionBuilder, ty: clir::Type) -> Variable {
         let index = self.next_variable.get();
         self.next_variable.set(index + 1);

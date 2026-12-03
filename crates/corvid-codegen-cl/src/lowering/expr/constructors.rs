@@ -33,7 +33,7 @@ pub fn emit_grounded_value_attestation(
                 return Err(CodegenError::not_supported(
                     format!(
                         "grounded return `{}` is not yet supported at the native ABI boundary",
-                        other.display_name()
+                        runtime.type_name(&other)
                     ),
                     span,
                 ))
@@ -198,7 +198,7 @@ pub fn emit_result_wrapper_value(
             CodegenError::cranelift(
                 format!(
                     "no typeinfo pre-emitted for Result type `{}`",
-                    result_ty.display_name()
+                    runtime.type_name(&result_ty)
                 ),
                 span,
             )
@@ -246,7 +246,7 @@ pub fn emit_option_wrapper_value(
             CodegenError::cranelift(
                 format!(
                     "no typeinfo pre-emitted for wide Option type `{}`",
-                    option_ty.display_name()
+                    runtime.type_name(&option_ty)
                 ),
                 span,
             )

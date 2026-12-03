@@ -103,7 +103,7 @@ fn emit_stringify_arg(
         other => Err(CodegenError::not_supported(
             format!(
                 "prompt argument type `{}` is not yet supported in template interpolation — the native prompt bridge currently supports only Int / Bool / Float / String; Struct / List interpolation is not implemented yet",
-                other.display_name()
+                runtime.type_name(&other)
             ),
             span,
         )),
@@ -138,7 +138,7 @@ fn emit_citation_text(
         other => Err(CodegenError::not_supported(
             format!(
                 "`cites ... strictly` for `{}` is not yet supported by native codegen; use Grounded<String> or a scalar grounded context",
-                other.display_name()
+                runtime.type_name(&other)
             ),
             span,
         )),
@@ -220,7 +220,7 @@ fn emit_grounded_prompt_attestation(
                 return Err(CodegenError::not_supported(
                     format!(
                         "prompt grounded return `{}` is not yet supported at the native ABI boundary",
-                        other.display_name()
+                        runtime.type_name(&other)
                     ),
                     span,
                 ))
@@ -327,7 +327,7 @@ pub(super) fn lower_prompt_call(
             return Err(CodegenError::not_supported(
                 format!(
                     "prompt `{callee_name}` takes a `{}`, which has no native JSON form; use the interpreter tier",
-                    shown.display_name()
+                    runtime.type_name(&shown)
                 ),
                 arg.span,
             ));
@@ -380,7 +380,7 @@ pub(super) fn lower_prompt_call(
         return Err(CodegenError::not_supported(
             format!(
                 "prompt `{callee_name}` returns `{}`, which has no native JSON form; use the interpreter tier",
-                reply_ty.display_name()
+                runtime.type_name(&reply_ty)
             ),
             span,
         ));
