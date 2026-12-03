@@ -92,28 +92,21 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
     let ana = serve_support::seed_actor(&data, "ana", "editor");
     let bo = serve_support::seed_actor(&data, "bo", "editor");
     std::fs::write(&src, APP).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", &data)
-        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .env("CORVID_MODEL", model)
-        .env_remove("CORVID_TEST_MOCK_LLM")
-        .current_dir(dir.path())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_SERVE_DATA_DIR", &data)
+            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_MODEL", model)
+            .env_remove("CORVID_TEST_MOCK_LLM")
+            .current_dir(dir.path()),
+    );
     let served = Served { child, port, data, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while blocking(served.port, move |port| request(port, "GET", "/healthz", "", &[])).await.is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
     (provider, served, ana, bo)
 }
 

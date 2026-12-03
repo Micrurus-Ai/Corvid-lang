@@ -6,12 +6,14 @@
 //! body the schema rejects receives a 400 naming the offending path.
 //! The validator below covers the JSON Schema keywords Corvid emits.
 
+mod serve_support;
+
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn corvid_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_corvid"))
@@ -34,23 +36,15 @@ fn serve(source: &str) -> ServedApp {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
     std::fs::write(&src, source).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(dir.path())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let app = ServedApp { child, port, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while request(port, "GET", "/openapi.json", None).is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    app
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(dir.path()),
+    );
+    ServedApp { child, port, _dir: dir }
 }
 
 fn request(port: u16, method: &str, path: &str, body: Option<&str>) -> Option<(u16, Value)> {

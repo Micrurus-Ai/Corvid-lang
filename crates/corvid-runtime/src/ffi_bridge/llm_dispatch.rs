@@ -18,6 +18,7 @@ pub(super) fn call_llm_structured(
     let runtime = state.corvid_runtime();
     let req = LlmRequestRef {
         cache_point: None,
+        declared_in: None,
         tool_turn: None,
         prompt: prompt_name,
         model,

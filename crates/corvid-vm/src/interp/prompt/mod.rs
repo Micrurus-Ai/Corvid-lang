@@ -726,6 +726,7 @@ pub(crate) async fn judge_score(
 ) -> Result<f64, String> {
     let req = corvid_runtime::llm::LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "__corvid_eval_judge".to_string(),
         model: String::new(),
         rendered: format!(
