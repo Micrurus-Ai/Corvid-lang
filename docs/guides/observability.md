@@ -22,7 +22,9 @@
 > Every reader, replay included, gets the value back after its hash is
 > checked, so a changed or missing value is an error naming the hash.
 > Copying a run means copying both its `.jsonl` file and its `.values`
-> directory.
+> directory: a trace whose `.values` directory is missing is refused,
+> naming the directory. The `traces:` block's `keep:` sweep deletes a
+> run's `.values` directory together with its trace.
 >
 > A served program declares whether its requests are recorded. With
 > `traces: none` nothing is recorded. With a `traces:` block naming a
