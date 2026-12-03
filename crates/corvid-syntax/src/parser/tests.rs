@@ -280,6 +280,23 @@ use corvid_ast::{Backoff, BackpressurePolicy, BinaryOp, Expr, Literal, ToolDecl,
         }
     }
 
+    /// A `traces:` item decides something consequential, so a second one
+    /// is refused rather than silently replacing the first (lineage L4).
+    #[test]
+    fn a_repeated_traces_item_is_refused() {
+        for item in ["location: \"a\"", "keep: 1 hours", "export: otlp(env(\"A\"))"] {
+            let src = format!("traces:
+    location: \"t\"
+    keep: 2 hours
+    export: otlp(env(\"B\"))
+    {item}
+");
+            let tokens = crate::lex(&src).expect("lex");
+            let (_, errors) = crate::parse_file(&tokens);
+            assert!(errors.iter().any(|e| format!("{e:?}").contains("a second")), "{item}: {errors:?}");
+        }
+    }
+
     #[test]
     fn parses_a_fallback_that_names_the_failure() {
         match parse("try fetch_order(id) else failure -> describe(failure)") {

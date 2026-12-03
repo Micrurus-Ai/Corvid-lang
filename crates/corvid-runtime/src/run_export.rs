@@ -42,7 +42,9 @@ impl RunExporter {
             metrics_endpoint: format!("{base}/v1/metrics"),
             ..OtelExporterConfig::local(service_name)
         };
-        let exporter = OtelHttpExporter::new(config).map_err(|e| format!("cannot reach the collector at `{base}`: {e}"))?;
+        // The address can carry credentials, so it is never printed.
+        let exporter = OtelHttpExporter::new(config)
+            .map_err(|e| format!("cannot set up the client for the collector `{endpoint_env}` names: {e}"))?;
         Ok(Self { exporter })
     }
 
@@ -56,7 +58,11 @@ impl RunExporter {
             return Ok(());
         }
         let redacted = redact_lineage_events(&lineage, &LineageRedactionPolicy::production_default());
-        self.exporter.export_lineage(&redacted).await.map(|_| ()).map_err(|e| e.to_string())
+        self.exporter.export_lineage(&redacted).await.map(|_| ()).map_err(|error| match error {
+            // An HTTP error names the address, which can carry credentials.
+            crate::otel_export::OtelExportError::Http(error) => format!("OTLP HTTP export failed: {}", error.without_url()),
+            other => other.to_string(),
+        })
     }
 
     /// Send the run recorded at `trace` from a program that is exiting, and

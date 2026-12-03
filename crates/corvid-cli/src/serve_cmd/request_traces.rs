@@ -32,9 +32,63 @@ pub(super) const RUN_HEADER: &str = "corvid-run";
 #[derive(Debug)]
 pub(super) struct RequestTraces {
     directory: TraceDirectory,
-    /// The collector each finished request's run is sent to, when the
-    /// block declares `export:` (lineage L4).
-    exporter: Option<corvid_runtime::run_export::RunExporter>,
+    /// The queue each finished request's run is sent to its collector
+    /// through, when the block declares `export:` (lineage L4).
+    exports: Option<ExportQueue>,
+}
+
+/// How many finished runs may wait to be sent. A slow or absent collector
+/// must not grow the server's memory without bound, so past this many the
+/// newest are dropped and counted.
+const EXPORT_QUEUE: usize = 256;
+
+/// One task sends finished runs to the collector, in order, from a bounded
+/// queue; it starts with the first export, inside the server's runtime.
+#[derive(Debug)]
+struct ExportQueue {
+    exporter: corvid_runtime::run_export::RunExporter,
+    sender: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<std::path::PathBuf>>>,
+    worker: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    dropped: std::sync::atomic::AtomicUsize,
+}
+
+impl ExportQueue {
+    fn new(exporter: corvid_runtime::run_export::RunExporter) -> Self {
+        Self { exporter, sender: Default::default(), worker: Default::default(), dropped: Default::default() }
+    }
+
+    fn send(&self, trace: std::path::PathBuf) {
+        let mut sender = self.sender.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut worker = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if sender.is_none() && worker.is_none() {
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<std::path::PathBuf>(EXPORT_QUEUE);
+            let exporter = self.exporter.clone();
+            *worker = Some(tokio::spawn(async move {
+                while let Some(trace) = rx.recv().await {
+                    if let Err(error) = exporter.export_run(&trace).await {
+                        eprintln!("corvid serve: could not export the run `{}`: {error}", trace.display());
+                    }
+                }
+            }));
+            *sender = Some(tx);
+        }
+        let Some(tx) = sender.as_ref() else { return };
+        if tx.try_send(trace).is_err() {
+            let dropped = self.dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if dropped == 1 || dropped.is_power_of_two() {
+                eprintln!("corvid serve: the collector is behind; {dropped} finished run(s) were not exported");
+            }
+        }
+    }
+
+    /// Stop taking runs and wait for the ones queued to be sent.
+    async fn drain(&self) {
+        drop(self.sender.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take());
+        let worker = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        if let Some(worker) = worker {
+            let _ = worker.await;
+        }
+    }
 }
 
 impl RequestTraces {
@@ -53,23 +107,29 @@ impl RequestTraces {
             return Err("the `traces:` block has no `location:` or `keep:`".into());
         };
         let keep = Duration::from_secs(corvid_types::traces::keep_seconds(count, unit)?);
-        let exporter = match &recording.export {
-            Some(export) => Some(corvid_runtime::run_export::RunExporter::from_endpoint_env(&export.endpoint_env, "corvid-serve")?),
+        let exports = match &recording.export {
+            Some(export) => {
+                Some(ExportQueue::new(corvid_runtime::run_export::RunExporter::from_endpoint_env(&export.endpoint_env, "corvid-serve")?))
+            }
             None => None,
         };
-        Ok(Some(RequestTraces { directory: TraceDirectory::open(location, keep)?, exporter }))
+        Ok(Some(RequestTraces { directory: TraceDirectory::open(location, keep)?, exports }))
     }
 
-    /// Send the finished run recorded at `trace` to the declared collector,
-    /// in the background, so the response never waits on it. A failure is
-    /// reported and the request is unaffected.
+    /// Queue the finished run recorded at `trace` for the declared
+    /// collector, so the response never waits on it. A failure, or a full
+    /// queue, is reported and the request is unaffected.
     pub(super) fn export_finished(&self, trace: std::path::PathBuf) {
-        let Some(exporter) = self.exporter.clone() else { return };
-        tokio::spawn(async move {
-            if let Err(error) = exporter.export_run(&trace).await {
-                eprintln!("corvid serve: could not export the run `{}`: {error}", trace.display());
-            }
-        });
+        if let Some(exports) = &self.exports {
+            exports.send(trace);
+        }
+    }
+
+    /// Send the runs still queued before the server stops.
+    pub(super) async fn drain_exports(&self) {
+        if let Some(exports) = &self.exports {
+            exports.drain().await;
+        }
     }
 
     /// A new run's tracer, writing one file under the location.

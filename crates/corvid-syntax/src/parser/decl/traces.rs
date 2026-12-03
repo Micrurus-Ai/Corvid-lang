@@ -57,6 +57,24 @@ impl<'a> Parser<'a> {
     fn parse_traces_item(&mut self, recording: &mut TraceRecording) -> Result<(), ParseError> {
         let (item, item_span) = self.expect_ident()?;
         self.expect(TokKind::Colon, "`:` after a `traces` item")?;
+        // Each item decides something consequential (where people's data
+        // goes, how long it stays, who receives it), so a second one is an
+        // error, never a silent replacement.
+        let given = match item.as_str() {
+            "location" => recording.location.is_some(),
+            "keep" => recording.keep.is_some(),
+            "export" => recording.export.is_some(),
+            _ => false,
+        };
+        if given {
+            return Err(ParseError {
+                kind: ParseErrorKind::UnexpectedToken {
+                    got: format!("a second `{item}:`"),
+                    expected: format!("one `{item}:` in a `traces:` block; remove the other"),
+                },
+                span: item_span,
+            });
+        }
         match item.as_str() {
             "location" => recording.location = Some(self.parse_database_location()?),
             "keep" => {
