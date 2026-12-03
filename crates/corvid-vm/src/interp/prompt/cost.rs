@@ -517,7 +517,7 @@ impl<'ir> Interpreter<'ir> {
         }
         let start = std::time::Instant::now();
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
-            self.call_with_functions(prompt, arg_values, &req, &actual_model, span).await?
+            self.call_with_functions(prompt, arg_values, &req, &actual_model, prompt.batch, span).await?
         } else if prompt.batch {
             // `with batch` (batch requests BR-3): the provider's batch API,
             // from a durable job, which waits for the answer.

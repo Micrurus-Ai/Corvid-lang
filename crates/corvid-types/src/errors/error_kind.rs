@@ -223,9 +223,8 @@ pub enum TypeErrorKind {
     /// a model whose declared format differs (routes with media MR-1).
     MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
     /// `with batch` on a prompt a batch API cannot answer: one that streams,
-    /// calls functions, makes several model calls per call (`progressive`,
-    /// `ensemble`, `adversarial`), or is routed to a local model (batch
-    /// requests BR-3).
+    /// makes several model calls per call (`progressive`, `ensemble`,
+    /// `adversarial`), or is routed to a local model (batch requests BR-3).
     BatchPromptUnusable { prompt: String, reason: String },
 
     /// A brace in a prompt's template that is a near miss of one of its

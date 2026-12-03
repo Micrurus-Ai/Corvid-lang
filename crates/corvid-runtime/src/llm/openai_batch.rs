@@ -14,7 +14,7 @@ use futures::future::BoxFuture;
 use serde_json::{json, Value};
 
 use super::batch::{BatchApi, BatchState};
-use super::openai::{answer_from_completion, build_request_body, OpenAiAdapter};
+use super::openai::{build_request_body, completion_answer, OpenAiAdapter};
 use super::LlmRequestRef;
 use crate::errors::RuntimeError;
 
@@ -156,7 +156,7 @@ impl BatchApi for OpenAiAdapter {
                         if let Some(file_id) = batch[file].as_str() {
                             if let Some(line) = self.result_line(file_id, custom_id).await? {
                                 return Ok(match answer_from_line(&line) {
-                                    Ok(body) => BatchState::Answered(answer_from_completion(req, &body)?),
+                                    Ok(body) => BatchState::Answered(completion_answer(req, &body)?),
                                     Err(reason) => BatchState::Failed(reason),
                                 });
                             }

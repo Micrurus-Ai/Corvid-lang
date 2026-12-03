@@ -331,9 +331,14 @@ agent overnight(ticket: String) -> String:
 - Called outside a durable job, a batch prompt is refused by name, because
   only a job can wait hours for it. A provider with no batch API is refused
   too. Neither is ever sent as an ordinary call at the ordinary price.
-- A prompt that streams, calls functions, makes several model calls per call
-  (`progressive`, `ensemble`, `adversarial`), or is routed to a local model is a
-  compile error (`E0260`).
+- A prompt that calls functions sends each model turn as its own batch: the job
+  waits for the turn's answer, runs the functions it asks for, journals their
+  results, then sends the next turn. Each turn has its own custom id, so none is
+  paid for twice. Its provider must answer with function calls: OpenAI does, and
+  Anthropic is refused by name until Corvid calls its functions natively.
+- A prompt that streams, makes several model calls per call (`progressive`,
+  `ensemble`, `adversarial`), or is routed to a local model is a compile error
+  (`E0260`).
 - A batch call is charged at `batch_input_cost_per_million` and
   `batch_output_cost_per_million` when the model declares them (both or
   neither), and at the ordinary prices otherwise, which can only over-count.
