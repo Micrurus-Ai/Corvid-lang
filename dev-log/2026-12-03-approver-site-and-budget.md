@@ -10,3 +10,7 @@ OA-2 gave approvers `ApprovalContext.budget_left: Option<Decimal>`, but in a lib
 **Decisions:** the budget is read from the running code's observation scopes rather than passed through the C API, because the library already tracks it exactly; a C field would be a second copy a host could get wrong.
 
 **Proof:** `an_approver_in_a_library_sees_the_site_and_the_budget_left` builds a library with a `@budget($0.50)` agent whose approval argument is computed inside it, so the approval itself asks. The approver allows it only when the agent, line and file are right and the budget left is exactly `0.50`. Expecting `0.49` instead refuses it, which shows the test reads the value. `budget_left_is_the_tightest_open_budget` covers nested budgets and an overspend. The ABI crate, the runtime unit tests and `cdylib_catalog` pass.
+
+**Also fixed (own commits):**
+- A pre-approval the agent never used stayed at the front of the queue, which is matched from the front only. Every later call was then asked twice: before its agent ran, and again at the approval itself. The call now forgets its own unused pre-approval when it ends. `an_unused_pre_approval_does_not_make_later_calls_ask_twice` counts a host approver's answers: without the fix the third call was asked twice.
+- The approver's error for an argument that does not decode named a record `struct`; it now uses `IrFile::type_name`.

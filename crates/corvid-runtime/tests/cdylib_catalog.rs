@@ -1024,3 +1024,86 @@ agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext)
         std::mem::forget(lib);
     }
 }
+
+static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe extern "C" fn counting_approver(
+    _request: *const CorvidApprovalRequired,
+    _user_data: *mut std::ffi::c_void,
+) -> i32 {
+    ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    CorvidApprovalDecision::Accept as i32
+}
+
+/// A pre-approval the agent never used is forgotten when the call ends.
+/// The queue is matched from its front only, so before, a call whose
+/// approval is computed inside the agent left its pre-approval at the
+/// front, and every later call was asked twice: before its agent ran and
+/// again at the approval itself.
+#[test]
+fn an_unused_pre_approval_does_not_make_later_calls_ask_twice() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+tool echo_string(value: String) -> String dangerous
+
+pub extern "c"
+agent shout(value: String) -> String:
+    approve EchoString(value + "!")
+    return echo_string(value + "!")
+
+pub extern "c"
+agent echo(value: String) -> String:
+    approve EchoString(value)
+    return echo_string(value)
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        register_echo_string_callback(&lib);
+        type Approver = unsafe extern "C" fn(*const CorvidApprovalRequired, *mut std::ffi::c_void) -> i32;
+        let register: libloading::Symbol<unsafe extern "C" fn(Option<Approver>, *mut std::ffi::c_void)> =
+            lib.get(b"corvid_register_approver").expect("resolve corvid_register_approver");
+        register(Some(counting_approver), std::ptr::null_mut());
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, value: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(format!("[\"{value}\"]")).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let before = ASKED.load(std::sync::atomic::Ordering::SeqCst);
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            assert_eq!(status, CorvidCallStatus::Ok, "{name}");
+            ASKED.load(std::sync::atomic::Ordering::SeqCst) - before
+        };
+        assert_eq!(call("shout", "guest"), 2, "asked before the agent ran, and at the computed approval");
+        assert_eq!(call("echo", "vip"), 1, "asked once: the approval finds its own pre-approval");
+        assert_eq!(call("echo", "ops"), 1);
+        register(None, std::ptr::null_mut());
+        std::mem::forget(lib);
+    }
+}
