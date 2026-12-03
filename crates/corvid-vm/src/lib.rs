@@ -17,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod approver_engine;
 pub mod conv;
 pub mod cycle_collector;
 /// Effect-aware `parallel` profiles. The walk is `corvid_ir::parallel_profile`,
