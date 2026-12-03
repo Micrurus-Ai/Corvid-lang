@@ -87,6 +87,24 @@ pub fn append_event<W: Write>(writer: &mut W, event: &TraceEvent) -> Result<(), 
     Ok(())
 }
 
+/// Append `event` as one line to `writer`, the trace whose large values
+/// are kept in `values` ([`crate::large_values`]): a string longer than
+/// [`crate::large_values::LARGE_VALUE_BYTES`] is stored there and the line
+/// holds its reference.
+pub fn append_event_beside<W: Write>(writer: &mut W, event: &TraceEvent, values: &Path) -> Result<(), std::io::Error> {
+    let line = serialize_event_line(event).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    // Most lines hold nothing large and no reserved shape: written as is.
+    let line = if line.len() <= crate::large_values::LARGE_VALUE_BYTES && !line.contains("\"$corvid_") {
+        line
+    } else {
+        let value = serde_json::to_value(event).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        crate::large_values::keep_large_values_beside(value, values)?.to_string()
+    };
+    writer.write_all(line.as_bytes())?;
+    writer.write_all(b"\n")?;
+    Ok(())
+}
+
 /// Write every event in `events` to `path`, one per line.
 /// Overwrites the file if it already exists.
 pub fn write_events_to_path(
@@ -100,8 +118,9 @@ pub fn write_events_to_path(
     }
     let file = std::fs::File::create(path)?;
     let mut writer = BufWriter::new(file);
+    let values = crate::large_values::values_dir(path);
     for event in events {
-        append_event(&mut writer, event)?;
+        append_event_beside(&mut writer, event, &values)?;
     }
     writer.flush()?;
     Ok(())
@@ -130,10 +149,40 @@ pub fn read_events<R: Read>(reader: R) -> Result<Vec<TraceEvent>, ReadError> {
     Ok(out)
 }
 
-/// Convenience: read every event from a trace file at `path`.
+/// Read every event from the trace file at `path`, with each large value
+/// read back from beside it ([`crate::large_values`]) and checked against
+/// its hash.
 pub fn read_events_from_path(path: &Path) -> Result<Vec<TraceEvent>, ReadError> {
     let file = std::fs::File::open(path)?;
-    read_events(file)
+    let values = crate::large_values::values_dir(path);
+    let mut out = Vec::new();
+    for (line_idx, line) in BufReader::new(file).lines().enumerate() {
+        let line = line?;
+        let line_number = line_idx + 1;
+        let parsed = if line.contains("\"$corvid_") {
+            parse_line_beside(&line, &values)
+        } else {
+            parse_event_line(&line)
+        };
+        match parsed {
+            Ok(Some(event)) => out.push(event),
+            Ok(None) => continue,
+            Err(source) => return Err(ReadError::Parse { line_number, line, source }),
+        }
+    }
+    Ok(out)
+}
+
+/// [`parse_event_line`] for a line that may hold references to large
+/// values kept in `values`.
+fn parse_line_beside(line: &str, values: &Path) -> Result<Option<TraceEvent>, serde_json::Error> {
+    let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed)?;
+    let value = crate::large_values::read_large_values_from(value, values).map_err(serde_json::Error::custom)?;
+    serde_json::from_value(value).map(Some)
 }
 
 /// Pull the `SchemaHeader` version out of a trace, if present.

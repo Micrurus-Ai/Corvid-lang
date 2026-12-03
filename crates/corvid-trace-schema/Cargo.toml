@@ -8,3 +8,7 @@ description = "Shared JSONL trace schema for Corvid interpreter and native tiers
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -42,7 +42,7 @@ Large values leave the trace file at the one place it is written and come back a
 
 ## Slices
 
-- [ ] LV-1. Writer and reader in `corvid-trace-schema` and `JsonlTraceWriter`: the 64 KiB rule, the reference, the escaping and hash-checked reading. Tests:
+- [x] LV-1 (built 2026-12-03). Writer and reader in `corvid-trace-schema` and `JsonlTraceWriter`: the 64 KiB rule, the reference, the escaping and hash-checked reading. Tests:
   - a run with a 1 MB `Bytes` result writes a small line and replays the same bytes on both tiers;
   - an altered sidecar value is refused naming the hash;
   - a program value shaped like a reference reads back as written.
