@@ -510,9 +510,14 @@ impl<'ir> Interpreter<'ir> {
             req.model.clone()
         };
         self.require_price_under_budget(&actual_model, span)?;
+        // A cancelled run, or arm, makes no further model call (cancel a run
+        // CR-1). A model call undoes nothing, so it never crosses a gate.
+        if self.arm_gate.as_ref().is_some_and(|gate| gate.is_cancelled()) {
+            return Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span));
+        }
         let start = std::time::Instant::now();
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
-            self.call_with_functions(prompt, arg_values, &req, &actual_model, span).await?
+            self.call_with_functions(prompt, arg_values, &req, &actual_model, prompt.batch, span).await?
         } else if prompt.batch {
             // `with batch` (batch requests BR-3): the provider's batch API,
             // from a durable job, which waits for the answer.

@@ -145,3 +145,43 @@ fn the_contract_declares_the_record_and_typescript_writes_it_in_a_namespace() {
     let kotlin = corvid_abi::sdk_gen::emit_sdk(&contract, corvid_abi::sdk_gen::SdkLanguage::Kotlin).expect("Kotlin writes it").remove(0).contents;
     assert!(kotlin.contains("object pair {\n    @Serializable(with = OutputsSerializer::class)\n    data class Outputs("), "{kotlin}");
 }
+
+/// Native local models NL-2c: a native build calls a model with several
+/// outputs and holds its `pair.Outputs` as a record: fields read by name,
+/// passed to a function, and written as the interpreter writes them. The
+/// run's trace records the call once, and a native replay of that trace
+/// answers the same.
+#[test]
+fn a_native_build_holds_a_model_s_outputs_as_its_record_and_replays_it() {
+    let main = format!(
+        "{HEADER}agent negated(found: pair.Outputs) -> List<Float>:\n    return found.negated.to_list()\n\n\
+         agent main() -> String:\n    found = pair(Tensor.float32([1.0, 2.5], [1, 2]))\n    \
+         doubled = found.doubled.to_list()\n    \
+         return found.to_json() + \"|\" + doubled.to_json() + \"|\" + negated(found).to_json()\n"
+    );
+    let (dir, path) = project(&main, &two_output_model("doubled", "negated"));
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let binary = built.output_path.expect("a binary");
+    let trace = dir.path().join("native.jsonl");
+    let run = |replay: Option<&Path>| {
+        let mut command = std::process::Command::new(&binary);
+        command.env("CORVID_TRACE_PATH", if replay.is_some() { dir.path().join("replayed.jsonl") } else { trace.clone() });
+        if let Some(replay) = replay {
+            command.env("CORVID_REPLAY_TRACE_PATH", replay);
+        }
+        command.output().expect("runs")
+    };
+    let expected = r#"{"doubled":{"data":[2.0,5.0],"element":"Float32","shape":[1,2]},"negated":{"data":[-1.0,-2.5],"element":"Float32","shape":[1,2]}}|[2.0,5.0]|[-1.0,-2.5]"#;
+
+    let output = run(None);
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+    let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+    let calls = events.iter().filter(|e| matches!(e, corvid_trace_schema::TraceEvent::ModelCall { .. })).count();
+    assert_eq!(calls, 1, "the model runs once for every output");
+
+    let replayed = run(Some(&trace));
+    assert!(replayed.status.success(), "stderr={}", String::from_utf8_lossy(&replayed.stderr));
+    assert_eq!(String::from_utf8_lossy(&replayed.stdout).trim(), expected);
+}

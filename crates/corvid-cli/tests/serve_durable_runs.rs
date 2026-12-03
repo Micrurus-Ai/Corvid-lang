@@ -156,8 +156,8 @@ fn a_plain_post_to_a_durable_action_is_refused_by_name() {
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
     let ana = seed_actor(&data, "ana", "sorter");
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let _served = Served(serve_command(dir.path(), Some(&data), port).stdout(std::process::Stdio::null()).spawn().unwrap());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut serve_command(dir.path(), Some(&data), 0));
+    let _served = Served(child);
     let deadline = Instant::now() + Duration::from_secs(60);
     while request(port, "GET", "/healthz", "", &[]).is_none() {
         assert!(Instant::now() < deadline, "server did not start");
@@ -201,22 +201,22 @@ impl App {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("main.cor"), source).unwrap();
         std::fs::create_dir_all(dir.path().join("state")).unwrap();
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        let mut app = Self { dir, port, served: None, latency };
+        let mut app = Self { dir, port: 0, served: None, latency };
         app.restart();
         app
     }
 
-    /// Stop the server, if it runs, and start it again on the same data.
+    /// Stop the server, if it runs, and start it again on the same data,
+    /// on a port it binds itself.
     fn restart(&mut self) {
         self.served = None;
-        let child = serve_command(self.dir.path(), Some(&self.data()), self.port)
-            .env("CORVID_TEST_MOCK_LLM", "1")
-            .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
-            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", self.latency.to_string())
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let (child, port) = serve_support::serve_on_its_own_port(
+            serve_command(self.dir.path(), Some(&self.data()), 0)
+                .env("CORVID_TEST_MOCK_LLM", "1")
+                .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
+                .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", self.latency.to_string()),
+        );
+        self.port = port;
         self.served = Some(Served(child));
         let deadline = Instant::now() + Duration::from_secs(60);
         while request(self.port, "GET", "/healthz", "", &[]).is_none() {
@@ -473,4 +473,28 @@ fn a_durable_runs_fan_out_is_kept_across_a_restart_and_never_goes_back() {
     // single reply for `classify`, so only the first is "shipping".
     assert_eq!(done["result"]["body"].as_array().map(Vec::len), Some(2), "{done}");
     assert_eq!(done["result"]["body"][0], "shipping", "{done}");
+}
+
+/// Cancel a run CR-1: a durable run waiting on its provider's batch is
+/// cancelled in the queue and ends `cancelled` at once; a restart never runs
+/// it again.
+#[test]
+fn a_waiting_durable_run_is_cancelled_and_never_runs_again() {
+    let mut app = App::start();
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let run = app.start_run(&ana);
+    app.status_until(&run, &ana, |s| s["state"] == "waiting");
+    let (status, _, cancelled) = request(app.port, "POST", &format!("/runs/{run}/cancel"), "", &ana).unwrap();
+    assert_eq!(status, 200, "{cancelled}");
+    assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+    assert_eq!(cancelled["result"]["status"], 499, "{cancelled}");
+
+    app.restart();
+    app.check_now();
+    std::thread::sleep(Duration::from_millis(1500));
+    let after = app.status_until(&run, &ana, |s| s["state"] != "waiting");
+    assert_eq!(after["state"], "cancelled", "the queue never runs it again: {after}");
+    let queue = rusqlite::Connection::open(app.data().join("durable_runs").join("durable_jobs.sqlite")).unwrap();
+    let status: String = queue.query_row("select status from queue_jobs", [], |row| row.get(0)).unwrap();
+    assert_eq!(status, "canceled");
 }

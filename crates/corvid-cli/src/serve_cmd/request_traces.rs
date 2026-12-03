@@ -109,7 +109,10 @@ impl RequestTraces {
         let keep = Duration::from_secs(corvid_types::traces::keep_seconds(count, unit)?);
         let exports = match &recording.export {
             Some(export) => {
-                Some(ExportQueue::new(corvid_runtime::run_export::RunExporter::from_endpoint_env(&export.endpoint_env, "corvid-serve")?))
+                // The collector's credential, by the lowering every tier
+                // uses (collector credentials CC-2).
+                let auth = export.auth.as_ref().map(|auth| corvid_runtime::connectors::auth_from_ir(&corvid_ir::lower_connector_auth(auth)));
+                Some(ExportQueue::new(corvid_runtime::run_export::RunExporter::from_endpoint_env(&export.endpoint_env, auth.as_ref(), "corvid-serve")?))
             }
             None => None,
         };

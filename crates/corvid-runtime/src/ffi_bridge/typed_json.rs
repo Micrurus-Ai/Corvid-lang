@@ -85,6 +85,26 @@ pub(crate) unsafe fn native_value_from_json(json: &J, plan: *const u8, plan_len:
     }
 }
 
+/// [`native_value_from_json`] for a value the runtime did not make itself,
+/// such as a model's outputs, which can fail the type the program declared:
+/// the decoder's message instead of a panic.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_value_from_json_checked(
+    json: &J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> Result<i64, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder)
+        .map(|value| value.bits)
+        .map_err(|error| error.message().to_string())
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring

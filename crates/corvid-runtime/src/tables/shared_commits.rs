@@ -45,9 +45,8 @@ pub fn listener_name(schema: &str) -> String {
 
 /// A fresh tag for one runtime: 128 random bits as hex.
 pub(crate) fn new_instance_id() -> std::sync::Arc<str> {
-    use rand_core::RngCore;
     let mut bytes = [0u8; 16];
-    rand_core::OsRng.fill_bytes(&mut bytes);
+    corvid_crypto::fill_random(&mut bytes).expect("the operating system supplies entropy");
     corvid_hex::encode(&bytes).into()
 }
 

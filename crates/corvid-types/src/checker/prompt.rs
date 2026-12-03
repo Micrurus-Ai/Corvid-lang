@@ -583,15 +583,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `with batch` sends one whole request to a provider's batch API and
-    /// takes its answer hours later, so the prompt must be one call that
-    /// answers whole. A prompt that calls functions would need a batch per
-    /// turn, and is refused until that is built (batch requests BR-3).
+    /// `with batch` sends each request to a provider's batch API and takes
+    /// its answer hours later. A prompt that calls functions sends each
+    /// model turn as its own batch (batch requests BR-6); one that streams,
+    /// or asks several models in turn, cannot be batched.
     fn check_batch(&mut self, p: &PromptDecl, return_ty: &Type, span: corvid_ast::Span) {
         let reason = if matches!(return_ty, Type::Stream(_)) {
             Some("it streams its answer, and a batch answers whole, hours later".to_string())
-        } else if p.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. })) {
-            Some("it calls functions, and each function turn would be another batch; a batch prompt that calls functions is not supported yet".to_string())
         } else if p.progressive.is_some() {
             Some("`progressive` asks one model after another, each waiting on the last".to_string())
         } else if p.ensemble.is_some() {

@@ -65,9 +65,6 @@ pub(super) fn build_corvid_runtime() -> Runtime {
         b = b.approver(Arc::new(StdinApprover::new()));
     }
 
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        b = b.default_model(&model);
-    }
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {
             b = b.rollout_seed(parsed);
@@ -103,11 +100,10 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     // `CORVID_TEST_MOCK_LLM=1`, the mock handles every model spec
     // (its `handles` returns true unconditionally), avoiding real
     // API calls in CI even when keys leak into the env.
-    if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
-        b = b.llm(Arc::new(EnvVarMockAdapter::from_env()));
-    }
-    // Every provider, from the one table both tiers wire from.
-    b = crate::llm::providers::with_providers_from_env(b);
+    // The models, through the one wiring the interpreter takes too: the
+    // test stand-in, the recorded answers `corvid run` hands over (first
+    // run offline F3b), `CORVID_MODEL`, then every provider.
+    b = crate::llm::providers::with_model_wiring(b, crate::llm::providers::recorded_answers_from_env());
 
     // Test-only mock-tool registration. Format:
     //   CORVID_TEST_MOCK_INT_TOOLS="name1:value1;name2:value2"
@@ -325,8 +321,8 @@ pub(super) fn build_tracer_from_env_or_default() -> Tracer {
     });
     // A block that exports names its collector; one that is not set stops
     // the program now, as it stops `corvid serve` (lineage L4).
-    if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), .. }) = &declared {
-        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, "corvid-native") {
+    if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), export_auth, .. }) = &declared {
+        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, export_auth.as_ref(), "corvid-native") {
             Ok(exporter) => {
                 let _ = RUN_EXPORTER.set(exporter);
             }

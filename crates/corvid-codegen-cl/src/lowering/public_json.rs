@@ -65,6 +65,9 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         Type::Secret => rules.secrets,
         // Native local models NL-1 — a tensor travels in its one JSON form.
         Type::Tensor { .. } => true,
+        // NL-2c — a model's `Outputs`, before its rewrite into a record,
+        // has a JSON form when each output does.
+        Type::ModelOutputs(outputs) => outputs.fields.iter().all(|(_, ty)| decodable(ty, rules, seen)),
         // Native dispatch N4 — before the rewrite into its record, a
         // `Response<Body>` decodes wherever its body does.
         Type::Response(body) => decodable(body, rules, seen),

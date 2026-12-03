@@ -120,6 +120,70 @@ pub(super) fn open_registered_models() {
     }
 }
 
+/// Run the model `alias`, imported by `declared_in`, on `count` native
+/// tensors at `inputs`, through `Runtime::call_model`; its outputs, named
+/// as the file names them. A call the model refuses, or that fails, stops
+/// the program with the interpreter's message.
+unsafe fn run_model(
+    alias: crate::abi::CorvidString,
+    declared_in: crate::abi::CorvidString,
+    inputs: *const *const c_void,
+    count: i64,
+) -> Vec<(String, TensorValue)> {
+    let alias = unsafe { alias.as_str() }.to_string();
+    let declared_in = unsafe { declared_in.as_str() }.to_string();
+    let Some((file, name)) = OPENED.get().and_then(|opened| opened.get(&(declared_in.clone(), alias.clone()))).cloned() else {
+        eprintln!("corvid: internal compiler error: the model `{alias}` was called but never opened");
+        std::process::abort()
+    };
+    let inputs: Vec<TensorValue> = (0..count.max(0) as usize)
+        .map(|index| unsafe { super::tensor_object::tensor_of(*inputs.add(index)) }.as_ref().clone())
+        .collect();
+    let names: Vec<String> = file.signature().outputs.iter().map(|output| output.name.clone()).collect();
+    let state = super::state::bridge();
+    let runtime = state.corvid_runtime();
+    // Within the deadline of any `try ... timeout` around the call.
+    let model = name.clone();
+    let called = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_model(&model, file, inputs).await });
+    match called {
+        Ok(outputs) if outputs.len() == names.len() => names.into_iter().zip(outputs).collect(),
+        Ok(outputs) => super::native_scalar::runtime_trap(&format!(
+            "internal compiler error: the model `{name}` gave {} outputs where its file declares {}",
+            outputs.len(),
+            names.len()
+        )),
+        Err(error) => super::native_scalar::runtime_trap(&error),
+    }
+}
+
+/// `detector(x)` for a model with several outputs (NL-2c): its
+/// `detector.Outputs` record, built from the decode plan of the record
+/// native code holds it as, with a field per output in the file's order.
+/// An output that does not fit its declared tensor type stops the program,
+/// naming the model.
+///
+/// # Safety
+/// As for [`corvid_model_call`]; `plan`, `plan_len` and `typeinfos` as for
+/// `corvid_json_decode_typed`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_model_call_record(
+    alias: crate::abi::CorvidString,
+    declared_in: crate::abi::CorvidString,
+    inputs: *const *const c_void,
+    count: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    let model = unsafe { alias.as_str() }.to_string();
+    let outputs = unsafe { run_model(alias, declared_in, inputs, count) };
+    let record: serde_json::Map<String, serde_json::Value> = outputs.iter().map(|(name, tensor)| (name.clone(), tensor.to_json())).collect();
+    match unsafe { super::typed_json::native_value_from_json_checked(&serde_json::Value::Object(record), plan, plan_len, typeinfos) } {
+        Ok(bits) => bits,
+        Err(reason) => super::native_scalar::runtime_trap(&format!("the model `{model}` answered with outputs that do not fit `{model}.Outputs`: {reason}")),
+    }
+}
+
 /// `scorer(x)` for a model with one output: run the model `alias`,
 /// imported by `declared_in` (empty for the program's own file), on the
 /// `count` native tensors at `inputs`, and return its output as a new
@@ -136,28 +200,11 @@ pub unsafe extern "C" fn corvid_model_call(
     inputs: *const *const c_void,
     count: i64,
 ) -> *mut c_void {
-    let alias = unsafe { alias.as_str() }.to_string();
-    let declared_in = unsafe { declared_in.as_str() }.to_string();
-    let Some((file, name)) = OPENED.get().and_then(|opened| opened.get(&(declared_in.clone(), alias.clone()))).cloned() else {
-        eprintln!("corvid: internal compiler error: the model `{alias}` was called but never opened");
-        std::process::abort()
-    };
-    let inputs: Vec<TensorValue> = (0..count.max(0) as usize)
-        .map(|index| unsafe { super::tensor_object::tensor_of(*inputs.add(index)) }.as_ref().clone())
-        .collect();
-    let state = super::state::bridge();
-    let runtime = state.corvid_runtime();
-    // Within the deadline of any `try ... timeout` around the call.
-    let model = name.clone();
-    let called = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_model(&model, file, inputs).await });
-    match called {
-        Ok(mut outputs) if outputs.len() == 1 => super::tensor_object::new_tensor_object(Arc::new(outputs.remove(0))),
-        Ok(outputs) => super::native_scalar::runtime_trap(&format!(
-            "internal compiler error: the model `{name}` gave {} outputs to a call compiled for one",
-            outputs.len()
-        )),
-        Err(error) => super::native_scalar::runtime_trap(&error),
+    let mut outputs = unsafe { run_model(alias, declared_in, inputs, count) };
+    if outputs.len() != 1 {
+        super::native_scalar::runtime_trap(&format!("internal compiler error: a call compiled for one output got {}", outputs.len()));
     }
+    super::tensor_object::new_tensor_object(Arc::new(outputs.remove(0).1))
 }
 
 #[cfg(test)]

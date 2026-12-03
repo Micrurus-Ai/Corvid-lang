@@ -517,6 +517,7 @@ extend Customer:
         r#"traces:
     location: env("TRACE_DIR")
     keep: 720 hours
+    export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"), auth: header("x-honeycomb-team", secret("HONEYCOMB_API_KEY")))
 "#,
     ),
     (

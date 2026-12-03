@@ -14,6 +14,7 @@
 //! holding the work up, and sending never blocks a branch. A snapshot names
 //! each group's label and counts only, never a branch's name, payload or cost.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -177,6 +178,9 @@ pub struct RunProgress {
     run: String,
     state: Mutex<State>,
     published: watch::Sender<ProgressSnapshot>,
+    /// Whether the person who started the run asked to cancel it (cancel a
+    /// run CR-1): the run's gate, which every branch it schedules asks.
+    cancel: Arc<AtomicBool>,
 }
 
 impl RunProgress {
@@ -184,7 +188,29 @@ impl RunProgress {
         let run = run.into();
         let first = ProgressSnapshot { id: 0, run: run.clone(), state: RunState::Running, groups: Vec::new() };
         let (published, _) = watch::channel(first);
-        Arc::new(Self { run, state: Mutex::new(State { version: 0, state: RunState::Running, groups: Vec::new() }), published })
+        Arc::new(Self {
+            run,
+            state: Mutex::new(State { version: 0, state: RunState::Running, groups: Vec::new() }),
+            published,
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Ask the run to stop (cancel a run CR-1): no branch starts its next
+    /// call, unless it is past a non-reversible step, and the run's own code
+    /// stops at its next call. Nothing in flight is interrupted.
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether cancelling was asked for.
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// The run's gate, every arm it schedules running inside it.
+    pub fn run_gate(&self) -> Arc<crate::parallel_group::ArmGate> {
+        crate::parallel_group::ArmGate::for_run(self.cancel.clone())
     }
 
     pub fn run(&self) -> &str {

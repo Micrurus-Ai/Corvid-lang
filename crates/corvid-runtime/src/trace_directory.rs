@@ -44,16 +44,35 @@ impl TraceDirectory {
     }
 }
 
-/// Delete each `.jsonl` file under `dir` last written before `now - keep`.
+/// Delete each run under `dir` last written before `now - keep`: its
+/// `.jsonl` trace and the `.values` directory of large values kept beside
+/// it (large values LV-2), which belongs to that run alone. A `.values`
+/// directory whose trace is already gone, left by a sweep before LV-2,
+/// goes once it is as old. Returns how many runs went.
 fn sweep_older_than(dir: &Path, keep: Duration, now: SystemTime) -> usize {
     let Some(cutoff) = now.checked_sub(keep) else { return 0 };
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    entries
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
-        .filter(|entry| entry.metadata().and_then(|m| m.modified()).is_ok_and(|written| written < cutoff))
-        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
-        .count()
+    let old = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|written| written < cutoff);
+    let mut swept = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("jsonl") if old(&path) => {
+                if std::fs::remove_file(&path).is_ok() {
+                    swept += 1;
+                    let values = corvid_trace_schema::large_values::values_dir(&path);
+                    if values.is_dir() {
+                        let _ = std::fs::remove_dir_all(values);
+                    }
+                }
+            }
+            Some("values") if path.is_dir() && !path.with_extension("jsonl").exists() && old(&path) => {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+            _ => {}
+        }
+    }
+    swept
 }
 
 #[cfg(unix)]
@@ -103,6 +122,33 @@ mod tests {
         assert!(!old.exists() && fresh.exists(), "only the old trace goes");
         assert!(other.exists(), "a file that is not a trace is never touched");
     }
+
+    /// A run's large values go with it (large values LV-2): its `.values`
+    /// directory is removed with its trace, an orphaned one past its keep
+    /// goes too, and a fresh run's stays.
+    #[test]
+    fn the_sweep_removes_a_runs_large_values_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let two_days_ago = SystemTime::now() - Duration::from_secs(48 * 3600);
+        let age = |path: &Path| std::fs::File::open(path).unwrap().set_modified(two_days_ago).unwrap();
+        let old = dir.path().join("old.jsonl");
+        let fresh = dir.path().join("fresh.jsonl");
+        let orphan = dir.path().join("gone.values");
+        for trace in [&old, &fresh] {
+            std::fs::write(trace, b"{}").unwrap();
+            let values = corvid_trace_schema::large_values::values_dir(trace);
+            std::fs::create_dir(&values).unwrap();
+            std::fs::write(values.join("ab"), b"value").unwrap();
+        }
+        std::fs::create_dir(&orphan).unwrap();
+        age(&old);
+        age(&orphan);
+        let removed = sweep_older_than(dir.path(), Duration::from_secs(24 * 3600), SystemTime::now());
+        assert_eq!(removed, 1, "one run went");
+        assert!(!old.exists() && !dir.path().join("old.values").exists(), "the old run's values go with it");
+        assert!(fresh.exists() && dir.path().join("fresh.values").join("ab").exists(), "a fresh run keeps its values");
+        assert!(!orphan.exists(), "values whose trace is gone go once they are old");
+    }
 }
 
 /// A program's `traces:` declaration as a compiled program embeds it
@@ -120,6 +166,10 @@ pub enum TracesDeclaration {
         keep_seconds: u64,
         #[serde(default)]
         export: Option<String>,
+        /// The collector's credential, by secret name only (collector
+        /// credentials CC-1); `None` sends none.
+        #[serde(default)]
+        export_auth: Option<crate::connectors::ConnectorAuthSpec>,
     },
 }
 
@@ -128,9 +178,12 @@ pub enum TracesDeclaration {
 pub fn traces_declaration_json(ir: &corvid_ir::IrFile) -> Option<String> {
     let declared = match ir.traces.as_ref()? {
         corvid_ir::IrTraces::Off => TracesDeclaration::Off,
-        corvid_ir::IrTraces::Record { location, keep_seconds, export } => {
-            TracesDeclaration::Record { location: location.clone(), keep_seconds: *keep_seconds, export: export.clone() }
-        }
+        corvid_ir::IrTraces::Record { location, keep_seconds, export, export_auth } => TracesDeclaration::Record {
+            location: location.clone(),
+            keep_seconds: *keep_seconds,
+            export: export.clone(),
+            export_auth: export_auth.as_ref().map(crate::connectors::auth_from_ir),
+        },
     };
     Some(serde_json::to_string(&declared).expect("a traces declaration serializes"))
 }
@@ -163,6 +216,7 @@ mod declaration_tests {
             location: corvid_ast::DatabaseLocation::Path(traces.display().to_string()),
             keep_seconds: 3600,
             export: None,
+            export_auth: None,
         };
         let text = serde_json::to_string(&declared).unwrap();
         let read: TracesDeclaration = serde_json::from_str(&text).unwrap();
@@ -177,6 +231,7 @@ mod declaration_tests {
             location: corvid_ast::DatabaseLocation::Env("CORVID_TEST_UNSET_TRACE_DIR_L5".into()),
             keep_seconds: 3600,
             export: None,
+            export_auth: None,
         };
         let Err(error) = declared_tracer(Some(&declared)) else { panic!("an unset location must be refused") };
         assert!(error.contains("CORVID_TEST_UNSET_TRACE_DIR_L5"), "{error}");

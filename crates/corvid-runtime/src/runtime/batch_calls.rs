@@ -56,6 +56,15 @@ impl Runtime {
                 provider: adapter.serving_adapter_name().to_string(),
             });
         }
+        // A function-calling prompt's turn needs a provider that answers
+        // with function calls (batch requests BR-6).
+        if req.tool_turn.is_some() && !adapter.supports_tool_turns() {
+            return Err(RuntimeError::Other(format!(
+                "the prompt `{}` calls functions `with batch`, and `{}` cannot answer with function calls yet; send it to a model whose provider can (OpenAI), or call it without `with batch`",
+                req.prompt,
+                adapter.serving_adapter_name()
+            )));
+        }
         Ok(adapter)
     }
 

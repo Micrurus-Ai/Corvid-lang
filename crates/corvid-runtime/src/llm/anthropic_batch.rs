@@ -75,7 +75,7 @@ impl AnthropicAdapter {
 impl BatchApi for AnthropicAdapter {
     fn submit<'a>(&'a self, req: &'a LlmRequestRef<'a>, custom_id: &'a str) -> BoxFuture<'a, Result<String, RuntimeError>> {
         Box::pin(async move {
-            let body = json!({ "requests": [{ "custom_id": custom_id, "params": build_request_body(req) }] });
+            let body = json!({ "requests": [{ "custom_id": custom_id, "params": build_request_body(req)? }] });
             let batch = self.submit_json(self.client.post(self.batches_url("")).json(&body), "creating the message batch").await?;
             batch["id"].as_str().map(str::to_owned).ok_or_else(|| failed(format!("the created message batch has no id: {batch}")))
         })

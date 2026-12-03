@@ -167,11 +167,14 @@ table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # redacted lineage to the OTLP/HTTP collector whose base address the
 # variable holds; leaving it out exports nothing. The address always comes
 # from the environment.
+# Collector credentials CC-1: `, auth:` takes a connector's credential
+# forms (`connector_auth`), each value a named secret read from the secret
+# store at startup; leaving it out sends no credential.
 traces_decl       ::= 'traces' ':' 'none' NEWLINE
                     | 'traces' ':' INDENT traces_item+ DEDENT
 traces_item       ::= 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'keep' ':' INT IDENT NEWLINE
-                    | 'export' ':' 'otlp' '(' 'env' '(' STRING ')' ')' NEWLINE
+                    | 'export' ':' 'otlp' '(' 'env' '(' STRING ')' [',' 'auth' ':' connector_auth] ')' NEWLINE
 database_decl     ::= 'database' IDENT ':' INDENT database_setting+ DEDENT
 database_setting  ::= 'engine' ':' IDENT NEWLINE
                     | 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
@@ -296,8 +299,8 @@ sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
 messages or the template before its first placeholder, in its prompt cache; a
 prompt with no such text, or one routed to a local model, is `E0248`. `with batch`
 (batch requests BR-3) sends the prompt to the provider's batch API from a durable
-job, which waits for the answer; a prompt that streams, calls functions, makes
-several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
+job, which waits for the answer, one batch per model turn when the prompt calls
+functions (BR-6); a prompt that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
 routed to a local model is `E0260`. Precedence at dispatch is
 prompt override > model declaration field > provider default; the
 resolved values are recorded in the trace's `llm_call` event.

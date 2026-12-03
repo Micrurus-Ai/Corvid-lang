@@ -53,6 +53,7 @@ mod json_error_record;
 mod response_record;
 mod route_parameter_record;
 mod regex_match_record;
+mod model_outputs_record;
 mod text_chunk_record;
 mod scalar_compound;
 pub use scalar_compound::native_scalar_compound;
@@ -120,6 +121,9 @@ pub fn compile_to_object(
     // so a body holding one already names its record (native dispatch N4).
     response_record::represent_responses_as_records(&mut ir);
     regex_match_record::represent_regex_match_as_record(&mut ir);
+    // A model's `Outputs` becomes a record per model (native local models
+    // NL-2c).
+    model_outputs_record::represent_model_outputs_as_records(&mut ir);
     text_chunk_record::represent_text_chunk_as_record(&mut ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
     failure_record::represent_failure_as_record(&mut ir);
