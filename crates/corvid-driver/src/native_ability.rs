@@ -590,7 +590,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 }
                 IrCallKind::EnumConstructor { .. } => {}
                 IrCallKind::ClosureLocal { signature, .. } if corvid_codegen_cl::native_callback_type(signature) => {}
-                IrCallKind::ClosureLocal { .. } => {
+                IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                     return Err(NotNativeReason::CallbackNotNative)
                 }
                 // A connector operation is a runtime-owned call; it needs

@@ -609,7 +609,9 @@ pub enum TypeErrorKind {
     DurationLiteralInvalid { message: String },
     /// A method call on a type that has no method of that name: neither a
     /// builtin method nor, for a record, one added with `extend`.
-    UnknownMethod { receiver: String, method: String, suggestion: Option<String> },
+    /// `field_holds_function`: the record has a field of that name holding
+    /// a function, which is called once bound to a name, not as a method.
+    UnknownMethod { receiver: String, method: String, suggestion: Option<String>, field_holds_function: bool },
     /// An integer literal where a `Float` is meant that no `Float` holds
     /// exactly (beyond 2^53), so reading it as one would round it.
     FloatLiteralInexact { literal: i64 },
@@ -2062,7 +2064,10 @@ impl TypeErrorKind {
             Self::FloatLiteralInexact { .. } => Some(
                 "a `Float` holds every whole number up to 9007199254740992 (2^53) exactly; write the nearest value you mean as a `Float` literal, or keep it an `Int`".into(),
             ),
-            Self::UnknownMethod { receiver, method, suggestion } => Some(match suggestion {
+            Self::UnknownMethod { receiver, method, suggestion, field_holds_function } => Some(match suggestion {
+                _ if *field_holds_function => format!(
+                    "`{method}` is a field holding a function, not a method: bind it first, `f = value.{method}`, then call `f(...)`"
+                ),
                 Some(suggestion) => format!("did you mean `{suggestion}`?"),
                 None if receiver.starts_with("Option<") => format!(
                     "an `Option` may hold nothing: take the value out first, with `value.unwrap_or(default).{method}()` or a `match`"

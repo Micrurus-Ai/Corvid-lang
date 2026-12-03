@@ -2610,6 +2610,20 @@ impl<'ir> Interpreter<'ir> {
                 let result = self.apply_closure(&closure, arg_values, span).await?;
                 Ok(ExprFlow::Value(result))
             }
+            // A function value that is not a name: its value is the first
+            // argument, already evaluated with the others.
+            IrCallKind::ClosureValue { .. } => {
+                let mut arg_values = arg_values;
+                let callee = if arg_values.is_empty() { Value::Nothing } else { arg_values.remove(0) };
+                let Value::Closure(closure) = callee else {
+                    return Err(InterpError::new(
+                        InterpErrorKind::DispatchFailed(format!("a call's callee is a `{}`, not a function", callee.type_name())),
+                        span,
+                    ));
+                };
+                let result = self.apply_closure(&closure, arg_values, span).await?;
+                Ok(ExprFlow::Value(result))
+            }
             IrCallKind::Unknown => {
                 let _ = result_ty;
                 Err(InterpError::new(
@@ -2660,6 +2674,7 @@ fn calls_outside(kind: &IrCallKind) -> bool {
         | IrCallKind::EnumConstructor { .. }
         | IrCallKind::StructConstructor { .. }
         | IrCallKind::ClosureLocal { .. }
+        | IrCallKind::ClosureValue { .. }
         | IrCallKind::Unknown => false,
     }
 }
