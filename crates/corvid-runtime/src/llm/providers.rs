@@ -104,6 +104,37 @@ pub fn provider_for_model(model: &str) -> Option<&'static ModelProvider> {
 /// none. A provider whose required key is unset is left out, so a call to
 /// one of its models fails with `ModelKeyMissing`, naming the key, instead
 /// of sending a request the provider would refuse.
+/// The models a runtime answers with, the one wiring the interpreter and
+/// native code both take: the test stand-in when `CORVID_TEST_MOCK_LLM=1`,
+/// the project's recorded answers when it chose them (first run offline
+/// B21; they are the model, so none has to be named), `CORVID_MODEL` as
+/// the default model, then every provider.
+pub fn with_model_wiring(
+    mut builder: RuntimeBuilder,
+    answers: Option<Arc<crate::llm::recorded::RecordedAnswers>>,
+) -> RuntimeBuilder {
+    if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
+        builder = builder.llm(Arc::new(crate::llm::mock::EnvVarMockAdapter::from_env()));
+    }
+    if let Some(answers) = answers {
+        builder = builder.llm(answers).default_model(crate::llm::recorded::RECORDED_ANSWERS);
+    }
+    if let Ok(model) = std::env::var("CORVID_MODEL") {
+        builder = builder.default_model(&model);
+    }
+    with_providers_from_env(builder)
+}
+
+/// The variable `corvid run` hands a native binary the project's recorded
+/// answers in (first run offline F3b). Only `corvid run` sets it, so a
+/// binary run on its own, or shipped, never answers from them.
+pub const RECORDED_ANSWERS_DIR_ENV: &str = "CORVID_RECORDED_ANSWERS_DIR";
+
+/// The recorded answers `corvid run` handed this native binary, if any.
+pub fn recorded_answers_from_env() -> Option<Arc<crate::llm::recorded::RecordedAnswers>> {
+    std::env::var_os(RECORDED_ANSWERS_DIR_ENV).map(|dir| Arc::new(crate::llm::recorded::RecordedAnswers::new(std::path::PathBuf::from(dir))))
+}
+
 pub fn with_providers_from_env(mut builder: RuntimeBuilder) -> RuntimeBuilder {
     for provider in &PROVIDERS {
         let key = provider.key_from_env();

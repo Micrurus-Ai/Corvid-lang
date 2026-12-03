@@ -72,9 +72,13 @@
 >   reported. Runs still queued are sent when the server stops.
 > - A durable action that pauses (waiting for an approval or a job) is sent
 >   when it finishes, not when it pauses.
-> - Not yet: a collector that needs an authorization header, as most hosted
->   collectors do. Only the address can be configured today; headers are on
->   the roadmap.
+> - A collector that needs a credential, as most hosted ones do, gets it
+>   with `auth:`, written as a connector's is:
+>   `export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"), auth: header("x-honeycomb-team", secret("HONEYCOMB_API_KEY")))`,
+>   or `bearer(secret("TOKEN"))`, or `basic(secret("USER"), secret("PASS"))`.
+>   The secret is read when the program starts, and a missing one stops it,
+>   naming the secret. The header goes with both traces and metrics, and its
+>   value is never printed or traced. Without `auth:`, nothing is sent.
 
 The observability surface is the OTel-conformant lineage model, the
 `corvid observe` CLI, and the `corvid eval`, `corvid eval-drift` and

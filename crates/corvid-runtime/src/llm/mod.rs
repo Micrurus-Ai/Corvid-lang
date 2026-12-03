@@ -11,6 +11,7 @@
 
 pub mod anthropic;
 mod anthropic_batch;
+mod anthropic_tools;
 pub mod declared_model;
 pub mod gemini;
 pub mod local_model;

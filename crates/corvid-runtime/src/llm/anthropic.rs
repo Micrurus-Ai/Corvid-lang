@@ -95,7 +95,7 @@ impl LlmAdapter for AnthropicAdapter {
                 })) as crate::llm::LlmChunkStream);
             }
             let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
-            let mut body = build_request_body(req);
+            let mut body = build_request_body(req)?;
             body["stream"] = json!(true);
             let resp = self
                 .client
@@ -171,7 +171,7 @@ impl LlmAdapter for AnthropicAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
             let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
-            let body = build_request_body(req);
+            let body = build_request_body(req)?;
             let resp = self
                 .client
                 .post(&url)
@@ -212,11 +212,23 @@ impl LlmAdapter for AnthropicAdapter {
     fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
         Some(self)
     }
+
+    /// Function calling, live and through Message Batches alike
+    /// (`anthropic_tools`).
+    fn supports_tool_turns(&self) -> bool {
+        true
+    }
 }
 
 /// A message's answer to `req`, read through the request's schema: one
 /// reading for an ordinary call and a batch's answer alike.
 pub(super) fn answer_from_message(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
+    // A function-calling turn that asks for calls answers with them.
+    if req.tool_turn.is_some() {
+        if let Some(message) = super::anthropic_tools::tool_call_message(parsed) {
+            return Ok(LlmResponse::new(message, extract_usage(parsed)));
+        }
+    }
     let mut response = extract_response(parsed, req.output_schema.is_some())?;
     if let Some(schema) = &req.output_schema {
         response.value = super::object_root::answer_within(schema, response.value)
@@ -225,7 +237,7 @@ pub(super) fn answer_from_message(req: &LlmRequestRef<'_>, parsed: &Value) -> Re
     Ok(response)
 }
 
-pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
+pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Result<Value, RuntimeError> {
     // Multi-message form (46b): system messages become Anthropic's
     // top-level `system` string (concatenated if several); user and
     // assistant messages become the messages array.
@@ -283,8 +295,18 @@ pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
         ]);
         body["tool_choice"] = json!({ "type": "tool", "name": tool_name });
     }
+    // A function-calling turn: its functions as tools, and the turns so far
+    // after the prompt's own messages (`anthropic_tools`).
+    if let Some(turn) = req.tool_turn {
+        body["tools"] = super::anthropic_tools::tools(turn);
+        if turn.final_answer_only {
+            body["tool_choice"] = json!({ "type": "none" });
+        }
+        let history = super::anthropic_tools::history(turn)?;
+        body["messages"].as_array_mut().expect("the messages array").extend(history);
+    }
 
-    body
+    Ok(body)
 }
 
 fn extract_response(parsed: &Value, expect_structured: bool) -> Result<LlmResponse, RuntimeError> {
@@ -440,12 +462,12 @@ mod tests {
         let ephemeral = json!({"type": "ephemeral"});
         let body = build_request_body(
             &request("", vec![message("system", "Long rules."), message("user", "Q?")], Some(crate::llm::CachePoint::AfterSystem)).as_ref(),
-        );
+        ).unwrap();
         assert_eq!(body["system"], json!([{"type": "text", "text": "Long rules.", "cache_control": ephemeral}]));
 
         let body = build_request_body(
             &request("Rules: be brief. Notes: milk", vec![], Some(crate::llm::CachePoint::AfterPrefix { bytes: "Rules: be brief. Notes: ".len() })).as_ref(),
-        );
+        ).unwrap();
         assert_eq!(
             body["messages"][0]["content"],
             json!([
@@ -454,7 +476,7 @@ mod tests {
             ])
         );
 
-        let body = build_request_body(&request("Rules. milk", vec![], None).as_ref());
+        let body = build_request_body(&request("Rules. milk", vec![], None).as_ref()).unwrap();
         assert_eq!(body["messages"][0]["content"], "Rules. milk", "no declaration, no marking");
     }
 
@@ -483,7 +505,7 @@ mod tests {
                 "required": ["x"],
             })),
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert_eq!(body["model"], "claude-opus-4-6");
         assert_eq!(body["messages"][0]["content"], "decide pls");
         assert_eq!(body["tools"][0]["name"], "respond_with_decide");
@@ -517,7 +539,7 @@ mod tests {
                 },
             ],
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert_eq!(body["system"], json!("Be terse."));
         assert_eq!(body["messages"], json!([{"role": "user", "content": "hi"}]));
     }
@@ -540,7 +562,7 @@ mod tests {
             },
             messages: Vec::new(),
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert_eq!(body["temperature"], json!(0.2));
         assert_eq!(body["top_p"], json!(0.9));
         assert_eq!(body["max_tokens"], json!(512));
@@ -558,7 +580,7 @@ mod tests {
             sampling: Default::default(),
             messages: Vec::new(),
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert!(body.get("temperature").is_none());
         assert!(body.get("top_p").is_none());
         assert_eq!(body["max_tokens"], json!(u64::from(DEFAULT_MAX_TOKENS)));
@@ -576,7 +598,7 @@ mod tests {
             messages: Vec::new(),
             output_schema: None,
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert!(body.get("tools").is_none());
         assert!(body.get("tool_choice").is_none());
     }

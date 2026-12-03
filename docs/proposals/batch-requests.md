@@ -103,7 +103,7 @@ A prompt that calls functions is a conversation: the model asks for function cal
 
 - The turn's label is its place in the prompt's conversation, `<conversation>/turn<n>`. Its custom id comes from that label, as any batch call's does, so each turn has its own id, and no turn is submitted twice.
 - The job waits for each turn as for any batch call. The functions a turn asks for run when its answer arrives, and their results are committed to the conversation journal, so a job that runs again serves every finished turn and function from the journal.
-- The provider must answer with function calls. OpenAI does: its batch answer is read through the same `completion_answer` as a live call. Anthropic does not yet, because Corvid has no native function calling for it, so such a prompt to an Anthropic model is refused by name before anything is sent. That narrowing is on the roadmap.
+- The provider must answer with function calls. OpenAI does: its batch answer is read through the same `completion_answer` as a live call. Anthropic does too since 2026-12-03 (`anthropic_tools`): a turn's definitions become Anthropic tools, the history becomes `tool_use` and `tool_result` blocks, and a `tool_use` answer is read back into the shared shape, live and through Message Batches alike. A provider that cannot is refused by name before anything is sent.
 - A prompt of N turns waits N times, at least about a minute each, which suits overnight work.
 
 Alternatives considered: grouping all turns into one batch (impossible, since each turn depends on the last one's answer); running the function turns live and only the final turn as a batch (that pays the ordinary price for every turn but the last, which defeats `with batch`).

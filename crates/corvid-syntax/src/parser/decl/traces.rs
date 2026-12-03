@@ -130,8 +130,27 @@ impl<'a> Parser<'a> {
                         })
                     }
                 };
+                // `, auth: <connector auth>` (collector credentials CC-1):
+                // the connector forms, through the connector rule.
+                let auth = if matches!(self.peek(), TokKind::Comma) {
+                    self.bump();
+                    let (word, word_span) = self.expect_ident()?;
+                    if word != "auth" {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: format!("`{word}`"),
+                                expected: "`auth:`, the collector's credential, as in `auth: header(\"x-honeycomb-team\", secret(\"HONEYCOMB_API_KEY\"))`".into(),
+                            },
+                            span: word_span,
+                        });
+                    }
+                    self.expect(TokKind::Colon, "`:` after `auth`")?;
+                    Some(self.parse_connector_auth()?)
+                } else {
+                    None
+                };
                 self.expect(TokKind::RParen, "`)` to close `otlp(...)`")?;
-                recording.export = Some(TraceExport { endpoint_env, span: at.merge(self.prev_span()) });
+                recording.export = Some(TraceExport { endpoint_env, auth, span: at.merge(self.prev_span()) });
             }
             other => {
                 return Err(ParseError {

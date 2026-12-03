@@ -1,0 +1,10 @@
+### A `traces:` export can send its collector a credential (CC-1, CC-2)
+
+This was handed over by Desktop once frontend development agreed to the [proposal](../docs/proposals/collector-credentials.md). Lineage L4's `export: otlp(env(...))` set only the collector's address, so Honeycomb, Grafana Cloud and the other hosted collectors, which refuse a request without an API key, could not be reached.
+
+**Now:**
+- **Grammar (CC-1).** `export: otlp(env("ENDPOINT"), auth: header("x-honeycomb-team", secret("KEY")))`, and `bearer(secret(...))` or `basic(secret(...), secret(...))`, parsed by the connector rule (`parse_connector_auth`) and kept as the connector's `ConnectorAuth`. The browser takes it through the same shared parser. The checker's connector-auth checks moved into one function, `connector_auth_problems`, which connectors and `traces:` both call. `docs/reference/grammar.md` and the grammar-drift evidence carry it.
+- **Lowering.** `IrTraces::Record` carries `export_auth` through `lower_connector_auth`, and the compiled program's `TracesDeclaration` carries it as `ConnectorAuthSpec` through `connectors::auth_from_ir`. `corvid serve`, which reads the source's declaration, uses the same two functions, so no tier maps a credential its own way.
+- **Runtime (CC-2).** `RunExporter::from_endpoint_env` reads the secret from the secret store at startup and builds the header with the connector's own `build_auth_header`, through the new `connectors::credential_header`. A missing secret stops startup, naming it. The header goes into `OtelExporterConfig.headers`, which both the traces and the metrics posts send. The value is never printed, traced or put in an error.
+
+**Proof:** `an_export_takes_a_connector_credential` (all three forms, none, and a wrong word); the grammar-drift test; `the_collector_credential_is_sent_in_its_header` and `a_missing_collector_secret_stops_the_server_by_name` (serve, against a local collector); `a_compiled_run_sends_the_collector_credential_and_a_missing_secret_is_refused` (a compiled binary, which also checks that the value never reaches its output). The serve traces tests (6) and native traces tests (7) pass.

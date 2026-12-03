@@ -193,11 +193,15 @@ fn collector() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
             let mut request_line = String::new();
             let _ = reader.read_line(&mut request_line);
             let mut length = 0usize;
+            // The request line, then each header lower-cased, one a line.
+            let mut head = request_line.trim().to_string();
             loop {
                 let mut header = String::new();
                 if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
                     break;
                 }
+                head.push('\n');
+                head.push_str(header.trim().to_ascii_lowercase().as_str());
                 if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap_or(0);
                 }
@@ -205,7 +209,7 @@ fn collector() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
             let mut body = vec![0u8; length];
             let _ = reader.read_exact(&mut body);
             let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
-            let _ = seen.send((request_line.trim().to_string(), String::from_utf8_lossy(&body).into_owned()));
+            let _ = seen.send((head, String::from_utf8_lossy(&body).into_owned()));
         }
     });
     (port, received)
@@ -247,4 +251,44 @@ fn a_compiled_run_is_sent_to_the_declared_collector_and_an_unset_one_is_refused(
         .expect("run");
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("CORVID_TEST_L4_COLLECTOR"));
+}
+
+/// Collector credentials CC-2: a compiled program sends the credential its
+/// `export:` names, from the secret store, in its header; with the secret
+/// unset it does not run, naming the secret.
+#[test]
+fn a_compiled_run_sends_the_collector_credential_and_a_missing_secret_is_refused() {
+    let build = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let runs = build.path().join("runs");
+    let src = format!(
+        "traces:\n    location: \"{}\"\n    keep: 24 hours\n    export: otlp(env(\"CORVID_TEST_CC_COLLECTOR\"), auth: bearer(secret(\"CORVID_TEST_CC_TOKEN\")))\n\n{CALL}",
+        runs.display().to_string().replace('\\', "/")
+    );
+    let ir = ir_of(&src);
+    let binary = build_native_to_disk(&ir, "corvid_export_auth_test", &build.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+
+    let (port, received) = collector();
+    let output = crate::native_command(&binary)
+        .current_dir(cwd.path())
+        .env_remove("CORVID_TRACE_PATH")
+        .env("CORVID_TEST_CC_COLLECTOR", format!("http://127.0.0.1:{port}"))
+        .env("CORVID_TEST_CC_TOKEN", "token-5678")
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let (head, _) = received.recv_timeout(std::time::Duration::from_secs(30)).expect("the collector receives the run");
+    assert!(head.lines().any(|line| line == "authorization: bearer token-5678"), "{head}");
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("token-5678"), "the value is never printed");
+
+    let output = crate::native_command(&binary)
+        .current_dir(cwd.path())
+        .env_remove("CORVID_TRACE_PATH")
+        .env("CORVID_TEST_CC_COLLECTOR", format!("http://127.0.0.1:{port}"))
+        .env_remove("CORVID_TEST_CC_TOKEN")
+        .output()
+        .expect("run");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("CORVID_TEST_CC_TOKEN"));
 }
