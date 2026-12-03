@@ -177,7 +177,7 @@ A Corvid caller of a changed action fails to compile at the call. For the caller
 
 `corvid jobs enqueue --task <action> --payload '<json>' --source app.cor` queues a declared action, and the workers of `corvid jobs run --source app.cor` run it. The payload is the action's input as the HTTP endpoint takes it, public JSON (`{"card": 7, "label": "urgent"}` for an action taking a `Label` record). With `--source`, it is checked against the action's input before the job is stored, and a bad one is refused with the field it got wrong. A worker checks it again before running it, so a job queued without `--source` fails with `ActionInput` instead of running on a bad input. The call is traced as `surface: "worker"`, with the job's id.
 
-A worker runs as no one, so an action that requires a signed-in caller is refused (`ActionNeedsSignedInCaller`) until B11 carries the enqueuing person's authority with the job. A job whose task names an action's body rather than the action is refused (`ActionNotRunAsAgent`), so a payload can never supply the `Caller` an action's `requires` is checked against.
+A worker runs as no one, so an action that requires a signed-in caller is refused (`ActionNeedsSignedInCaller`). Work done as a person runs on the server: `corvid act --server <url> --token-file <file> <action> ...` starts it there as a run with your grant, checked against your authority at every step, durably when the action is durable. A job whose task names an action's body rather than the action is refused (`ActionNotRunAsAgent`), so a payload can never supply the `Caller` an action's `requires` is checked against.
 
 ## Assistants
 
