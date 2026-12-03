@@ -234,3 +234,56 @@ fn all_rendered(trace: &std::path::Path) -> Vec<String> {
         })
         .collect()
 }
+
+/// A prompt's sampling reaches the model the same way on both tiers: its
+/// own `with max_tokens` and the routed model's declared `temperature`,
+/// resolved by the one rule both use (`IrPrompt::sampling`). Native code
+/// once refused a sampling setting, and silently ignored a model's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sampling_reaches_the_model_on_both_tiers() {
+    let program = "model fast:\n    temperature: 0.3\n\nprompt answer(question: String) -> String:\n    route:\n        _ -> fast\n    with max_tokens 50\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    return answer(\"why\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a sampling setting runs natively");
+    let sampling = |trace: &std::path::Path| {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .find_map(|event| match event {
+                TraceEvent::LlmCall { sampling, .. } => Some(sampling),
+                _ => None,
+            })
+            .expect("the prompt call is recorded")
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("fast").reply("answer", serde_json::json!("because"))))
+        .trace_to(traces.path())
+        .build();
+    run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted = sampling(runtime.tracer().path());
+    assert_eq!(interpreted, Some(serde_json::json!({"temperature": 0.3, "max_tokens": 50})));
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "because"}"#)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(sampling(&native_trace), interpreted, "native code sends the same sampling");
+}

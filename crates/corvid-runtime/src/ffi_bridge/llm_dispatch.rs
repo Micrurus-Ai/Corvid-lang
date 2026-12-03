@@ -14,6 +14,7 @@ pub(super) fn call_llm_structured(
     args: &[serde_json::Value],
     schema: Option<&serde_json::Value>,
     batch: bool,
+    sampling: crate::llm::SamplingParams,
 ) -> Result<crate::llm::LlmResponse, crate::RuntimeError> {
     let runtime = state.corvid_runtime();
     let req = LlmRequestRef {
@@ -25,7 +26,7 @@ pub(super) fn call_llm_structured(
         rendered,
         args,
         output_schema: schema,
-        sampling: Default::default(),
+        sampling,
         messages: &[],
     };
     // Within the deadline of any `try ... timeout` around the call.

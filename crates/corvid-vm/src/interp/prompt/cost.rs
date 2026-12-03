@@ -20,14 +20,11 @@ impl<'ir> Interpreter<'ir> {
         model_name: &str,
     ) -> corvid_runtime::llm::SamplingParams {
         let model = self.ir.models.iter().find(|m| m.name == model_name);
+        let sampling = prompt.sampling(model);
         corvid_runtime::llm::SamplingParams {
-            temperature: prompt
-                .temperature
-                .or_else(|| model.and_then(|m| m.temperature)),
-            top_p: prompt.top_p.or_else(|| model.and_then(|m| m.top_p)),
-            max_tokens: prompt
-                .max_tokens
-                .or_else(|| model.and_then(|m| m.max_tokens)),
+            temperature: sampling.temperature,
+            top_p: sampling.top_p,
+            max_tokens: sampling.max_tokens,
         }
     }
 

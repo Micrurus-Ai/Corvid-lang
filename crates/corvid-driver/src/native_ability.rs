@@ -850,7 +850,8 @@ agent main() -> Int:
             other => panic!("{body}: expected a refusal naming {clause}, got {other:?}"),
         };
         refused("    route:\n        question.length() > 40 -> careful\n        _ -> fast\n", "guards");
-        refused("    with temperature 0.2\n", "sampling");
+        assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
+        refused("    with provider_cache\n", "cache");
     }
 
     /// Each form native code does not run yet is named for what it is. These

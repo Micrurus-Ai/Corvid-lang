@@ -306,6 +306,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// offsets, constructor arity checks, destructor lookup) without
     /// threading `&IrFile` through every call site.
     pub ir_types: HashMap<DefId, corvid_ir::IrType>,
+    /// The program's `model` declarations, whose sampling fields a prompt
+    /// routed to one of them uses (`IrPrompt::sampling`).
+    pub ir_models: Vec<corvid_ir::IrModel>,
     /// The runtime-owned tools, by id: connector operations and the
     /// tools the runtime implements (`is_native_runtime_tool`). Native code
     /// calls them through `corvid_runtime_call`, which runs
