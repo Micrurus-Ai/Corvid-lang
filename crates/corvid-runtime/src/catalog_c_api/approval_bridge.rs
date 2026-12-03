@@ -120,6 +120,19 @@ pub(crate) fn mark_preapproved_request(
     PREAPPROVED_REQUESTS.with(|queue| queue.borrow_mut().push_back((label, args, detail)));
 }
 
+/// Forget the pre-approval a call recorded before its agent ran, if the
+/// agent never reached that approval with those arguments. Pre-approvals
+/// are matched from the front of the queue only, so one left behind would
+/// stop every later one from matching, and the host would be asked again.
+pub(crate) fn forget_preapproved_request(label: &str, args: &[serde_json::Value]) {
+    PREAPPROVED_REQUESTS.with(|queue| {
+        let mut queue = queue.borrow_mut();
+        if let Some(index) = queue.iter().position(|(l, a, _)| l == label && a == args) {
+            queue.remove(index);
+        }
+    });
+}
+
 pub(crate) fn decide_registered_approval(req: &ApprovalRequest) -> ApprovalDecision {
     let preapproved = PREAPPROVED_REQUESTS.with(|queue| {
         let mut queue = queue.borrow_mut();

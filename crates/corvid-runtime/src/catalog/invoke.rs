@@ -201,6 +201,9 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
         }
     };
     begin_catalog_run(agent_name, &validated.args)?;
+    // The pre-approval this call records, forgotten after the agent runs
+    // if the agent never reached it.
+    let mut preapproved: Option<(String, Vec<serde_json::Value>)> = None;
     if entry.abi.approval_contract.required {
         let (approval, approval_args) = build_approval_required(entry, args_json, &validated.args)?;
         match crate::catalog_c_api::request_host_approval(&approval) {
@@ -215,7 +218,8 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
                 });
             }
             crate::catalog_c_api::ApprovalRequestOutcome::Accepted(detail) => {
-                crate::catalog_c_api::mark_preapproved_request(approval.site_name.clone(), approval_args, detail);
+                crate::catalog_c_api::mark_preapproved_request(approval.site_name.clone(), approval_args.clone(), detail);
+                preapproved = Some((approval.site_name.clone(), approval_args));
             }
         }
     }
@@ -231,6 +235,9 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
             .map(|invocation| (invocation.result, invocation.observation_handle)),
         CatalogInvoker::Unsupported { .. } => unreachable!(),
     };
+    if let Some((label, args)) = &preapproved {
+        crate::catalog_c_api::forget_preapproved_request(label, args);
+    }
     let (result, observation_handle) = match invocation {
         Ok(values) => values,
         Err(err) => {
