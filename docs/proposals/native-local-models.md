@@ -44,7 +44,7 @@ The interpreter's model path stays the one implementation. Native code reaches i
 
 ## Slices
 
-- [ ] NL-1. Native tensors: the heap object and typeinfo, the constructor and method exports, crossing entry boundaries as JSON, `native_ability` allowing a program with tensors but no model call, and the size check. Tests: tensor round trips and refusals match the interpreter (parity), and a binary that uses no tensor gains no `tract` symbols.
+- [x] NL-1 (2026-12-03). Native tensors: the heap object and typeinfo, the constructor and method exports, crossing entry boundaries as JSON, `native_ability` allowing a program with tensors but no model call, and the size check. Tests: tensor round trips and refusals match the interpreter (parity), and a binary that uses no tensor gains no `tract` symbols.
 - [ ] NL-2. Native model calls: models registered and opened at startup with the SHA-256 refusal, `corvid_model_call`, `model.Outputs` records, and trace and replay parity with the interpreter. Tests: a native run, its trace, replay without the weights, a wrong file refused at startup by name, and a missing file refused with its resolved path.
 - [ ] NL-3. Tokenizers, `embed`, `rerank`, and hosted `speak`, `draw` and `transcribe` natively.
 - [ ] NL-4. Prompts routed to a local GGUF model natively, with the local adapter registered at startup. A test compares answers and traces with the interpreter.
