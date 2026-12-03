@@ -2,6 +2,7 @@
 
 mod carried_function;
 mod carried_source;
+mod display;
 mod file_watch;
 mod replay;
 mod session_source;
@@ -27,6 +28,7 @@ use corvid_vm::{
     RecordingHook, ReplayForkHook, StepAction, StepEvent, StepHook, StepMode, Value,
 };
 use carried_source::{carried_lambda, declaration_order, shown_local_name, CarriedLambda};
+use display::{append_confidence_gate_reason, display_type_rich, format_confidence_gate, format_dimension_value, format_typeref};
 use replay::ReplaySession;
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
@@ -2020,64 +2022,6 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         }
         output.flush()
     }
-}
-
-fn display_type_rich(ty: &Type, symbols: &corvid_resolve::SymbolTable) -> String {
-    match ty {
-        Type::Struct(def_id) => {
-            let entry = symbols.get(*def_id);
-            entry.name.clone()
-        }
-        other => other.display_name(),
-    }
-}
-
-fn format_confidence_gate(gate: &corvid_vm::ConfidenceGateStep) -> String {
-    let status = if gate.triggered { "triggered" } else { "clear" };
-    format!(
-        " gate={:.3}/{:.3}:{status}",
-        gate.actual.clamp(0.0, 1.0),
-        gate.threshold.clamp(0.0, 1.0)
-    )
-}
-
-fn append_confidence_gate_reason(line: &mut String, gate: &corvid_vm::ConfidenceGateStep) {
-    if gate.triggered {
-        line.push_str(&format!(
-            "; confidence gate triggered because {:.3} < {:.3}",
-            gate.actual.clamp(0.0, 1.0),
-            gate.threshold.clamp(0.0, 1.0)
-        ));
-    } else {
-        line.push_str(&format!(
-            "; confidence gate stayed clear because {:.3} >= {:.3}",
-            gate.actual.clamp(0.0, 1.0),
-            gate.threshold.clamp(0.0, 1.0)
-        ));
-    }
-}
-
-fn format_dimension_value(value: &corvid_ast::DimensionValue) -> String {
-    match value {
-        corvid_ast::DimensionValue::Bool(value) => value.to_string(),
-        corvid_ast::DimensionValue::Name(value) => value.clone(),
-        corvid_ast::DimensionValue::Cost(value) => format!("${value:.4}"),
-        corvid_ast::DimensionValue::Number(value) => format!("{value}"),
-        corvid_ast::DimensionValue::Streaming { backpressure } => {
-            format!("streaming({})", backpressure.label())
-        }
-        corvid_ast::DimensionValue::ConfidenceGated {
-            threshold,
-            above,
-            below,
-        } => {
-            format!("autonomous_if_confident({threshold:.3}, above={above}, below={below})")
-        }
-    }
-}
-
-fn format_typeref(ty: &corvid_ast::TypeRef) -> String {
-    ty.source_text()
 }
 
 fn collect_turn_locals(
