@@ -61,7 +61,6 @@ rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 # B09 P4b: `corvid migrate` applies and plans migrations on Postgres.
 postgres = "0.19"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
