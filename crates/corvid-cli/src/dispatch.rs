@@ -159,9 +159,11 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             }
             Ok(code)
         }
-        Some(Command::Act { action, file, json, mode, fields }) => {
+        Some(Command::Act { action, file, json, mode, server, token_file, fields }) => {
             let file = resolve_project_source(file)?;
-            crate::act_cmd::cmd_act(&file, &action, json.as_deref(), mode.as_deref(), &fields)
+            let remote = server.zip(token_file);
+            let remote = remote.as_ref().map(|(server, token)| crate::act_remote::Remote { server: server.as_str(), token_file: token.as_path() });
+            crate::act_cmd::cmd_act(&file, &action, json.as_deref(), mode.as_deref(), remote, &fields)
         }
         Some(Command::Serve {
             access_log,
