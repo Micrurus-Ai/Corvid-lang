@@ -344,6 +344,11 @@ jobs:
       - name: cargo test -p corvid-runtime --test trace_record
         run: cargo test -p corvid-runtime --test trace_record
 
+      # Uploads held on disk get a private directory on Windows through its
+      # access list, not Unix modes; the rule is checked on Windows itself.
+      - name: cargo test -p corvid-runtime --lib held_upload
+        run: cargo test -p corvid-runtime --lib held_upload
+
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity
     # harness must stay green on every supported desktop OS. The
