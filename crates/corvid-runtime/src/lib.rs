@@ -138,6 +138,7 @@ pub mod string;
 pub mod store;
 pub mod test_from_traces;
 pub mod tools;
+pub mod run_export;
 pub mod trace_directory;
 pub mod tracing;
 pub mod usage;

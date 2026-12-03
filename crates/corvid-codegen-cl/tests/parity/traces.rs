@@ -179,3 +179,72 @@ agent main() -> String:
     assert!(expected.contains(&"start wrapped".to_string()) && expected.contains(&"start hello".to_string()), "{expected:?}");
     assert_eq!(agents(&native_trace), expected);
 }
+
+/// A local OTLP/HTTP collector: answers every POST with 200 and sends the
+/// request line and body of each to the receiver.
+fn collector() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (seen, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            let _ = reader.read_line(&mut request_line);
+            let mut length = 0usize;
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            let _ = seen.send((request_line.trim().to_string(), String::from_utf8_lossy(&body).into_owned()));
+        }
+    });
+    (port, received)
+}
+
+/// A compiled program whose `traces:` block declares `export:` sends its
+/// run to the collector when it ends (lineage L4), and one whose collector
+/// variable is not set does not run, naming the variable.
+#[test]
+fn a_compiled_run_is_sent_to_the_declared_collector_and_an_unset_one_is_refused() {
+    let build = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let runs = build.path().join("runs");
+    let src = format!(
+        "traces:\n    location: \"{}\"\n    keep: 24 hours\n    export: otlp(env(\"CORVID_TEST_L4_COLLECTOR\"))\n\n{CALL}",
+        runs.display().to_string().replace('\\', "/")
+    );
+    let ir = ir_of(&src);
+    let binary = build_native_to_disk(&ir, "corvid_export_test", &build.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+
+    let (port, received) = collector();
+    let output = crate::native_command(&binary)
+        .current_dir(cwd.path())
+        .env_remove("CORVID_TRACE_PATH")
+        .env("CORVID_TEST_L4_COLLECTOR", format!("http://127.0.0.1:{port}"))
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let (line, body) = received.recv_timeout(std::time::Duration::from_secs(30)).expect("the collector receives the run");
+    assert!(line.starts_with("POST /v1/traces"), "{line}");
+    assert!(body.contains("greet_string"), "the exported run holds its tool call: {body}");
+
+    let output = crate::native_command(&binary)
+        .current_dir(cwd.path())
+        .env_remove("CORVID_TRACE_PATH")
+        .env_remove("CORVID_TEST_L4_COLLECTOR")
+        .output()
+        .expect("run");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("CORVID_TEST_L4_COLLECTOR"));
+}

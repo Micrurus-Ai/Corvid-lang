@@ -437,6 +437,7 @@ impl<'a> Lowerer<'a> {
                             (Some(location), Some((count, unit, _))) => crate::types::IrTraces::Record {
                                 location: location.clone(),
                                 keep_seconds: corvid_types::traces::keep_seconds(count, unit).unwrap_or(0),
+                                export: recording.export.as_ref().map(|export| export.endpoint_env.clone()),
                             },
                             _ => crate::types::IrTraces::Off,
                         },

@@ -61,7 +61,9 @@ pub enum IrTraces {
     Off,
     /// A `traces:` block: each run is recorded under `location`, and a
     /// trace older than `keep_seconds` is deleted.
-    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64 },
+    /// `export` names the variable holding the collector each finished
+    /// run is sent to (lineage L4), when the block declares one.
+    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64, export: Option<String> },
 }
 
 /// An `action` (B10): the agent `name`, callable from outside the program

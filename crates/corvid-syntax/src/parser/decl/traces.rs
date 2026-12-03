@@ -5,6 +5,7 @@
 //! traces:
 //!     location: env("TRACE_DIR")
 //!     keep: 30 days
+//!     export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"))
 //! ```
 //!
 //! `traces` is contextual: only `traces:` at the start of a declaration
@@ -13,7 +14,7 @@
 use crate::errors::{ParseError, ParseErrorKind};
 use crate::parser::{describe_token, Parser};
 use crate::token::TokKind;
-use corvid_ast::{TraceRecording, TracesDecl};
+use corvid_ast::{DatabaseLocation, TraceExport, TraceRecording, TracesDecl};
 
 impl<'a> Parser<'a> {
     /// Whether the next tokens begin a `traces:` declaration.
@@ -33,7 +34,7 @@ impl<'a> Parser<'a> {
         }
         self.expect_newline()?;
         self.expect_block_start()?;
-        let mut recording = TraceRecording { location: None, keep: None, span: start };
+        let mut recording = TraceRecording { location: None, keep: None, export: None, span: start };
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
@@ -83,11 +84,42 @@ impl<'a> Parser<'a> {
                 };
                 recording.keep = Some((count, unit, at.merge(self.prev_span())));
             }
+            // `export: otlp(env("NAME"))` (lineage L4). The collector's
+            // address always comes from the deployment's environment.
+            "export" => {
+                let at = self.peek_span();
+                let (kind, kind_span) = self.expect_ident()?;
+                if kind != "otlp" {
+                    return Err(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: format!("`{kind}`"),
+                            expected: "`otlp(env(\"OTEL_EXPORTER_OTLP_ENDPOINT\"))`, the one export a `traces:` block takes".into(),
+                        },
+                        span: kind_span,
+                    });
+                }
+                self.expect(TokKind::LParen, "`(` after `otlp`")?;
+                let address_at = self.peek_span();
+                let endpoint_env = match self.parse_database_location()? {
+                    DatabaseLocation::Env(name) => name,
+                    DatabaseLocation::Path(_) => {
+                        return Err(ParseError {
+                            kind: ParseErrorKind::UnexpectedToken {
+                                got: "a written address".into(),
+                                expected: "the collector's address from the environment, as `env(\"OTEL_EXPORTER_OTLP_ENDPOINT\")`, so each deployment names its own".into(),
+                            },
+                            span: address_at.merge(self.prev_span()),
+                        })
+                    }
+                };
+                self.expect(TokKind::RParen, "`)` to close `otlp(...)`")?;
+                recording.export = Some(TraceExport { endpoint_env, span: at.merge(self.prev_span()) });
+            }
             other => {
                 return Err(ParseError {
                     kind: ParseErrorKind::UnexpectedToken {
                         got: format!("`traces` item `{other}`"),
-                        expected: "`location` or `keep`".into(),
+                        expected: "`location`, `keep` or `export`".into(),
                     },
                     span: item_span,
                 })

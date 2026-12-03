@@ -163,10 +163,15 @@ table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # `traces` is contextual.
 # The block form records each request as its own run under `location:`,
 # deleted after `keep:` (1 to 8784 hours; both required, no default).
+# Lineage L4: `export: otlp(env("NAME"))` sends each finished run's
+# redacted lineage to the OTLP/HTTP collector whose base address the
+# variable holds; leaving it out exports nothing. The address always comes
+# from the environment.
 traces_decl       ::= 'traces' ':' 'none' NEWLINE
                     | 'traces' ':' INDENT traces_item+ DEDENT
 traces_item       ::= 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'keep' ':' INT IDENT NEWLINE
+                    | 'export' ':' 'otlp' '(' 'env' '(' STRING ')' ')' NEWLINE
 database_decl     ::= 'database' IDENT ':' INDENT database_setting+ DEDENT
 database_setting  ::= 'engine' ':' IDENT NEWLINE
                     | 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE

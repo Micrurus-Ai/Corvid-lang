@@ -32,6 +32,9 @@ pub(super) const RUN_HEADER: &str = "corvid-run";
 #[derive(Debug)]
 pub(super) struct RequestTraces {
     directory: TraceDirectory,
+    /// The collector each finished request's run is sent to, when the
+    /// block declares `export:` (lineage L4).
+    exporter: Option<corvid_runtime::run_export::RunExporter>,
 }
 
 impl RequestTraces {
@@ -50,7 +53,23 @@ impl RequestTraces {
             return Err("the `traces:` block has no `location:` or `keep:`".into());
         };
         let keep = Duration::from_secs(corvid_types::traces::keep_seconds(count, unit)?);
-        Ok(Some(RequestTraces { directory: TraceDirectory::open(location, keep)? }))
+        let exporter = match &recording.export {
+            Some(export) => Some(corvid_runtime::run_export::RunExporter::from_endpoint_env(&export.endpoint_env, "corvid-serve")?),
+            None => None,
+        };
+        Ok(Some(RequestTraces { directory: TraceDirectory::open(location, keep)?, exporter }))
+    }
+
+    /// Send the finished run recorded at `trace` to the declared collector,
+    /// in the background, so the response never waits on it. A failure is
+    /// reported and the request is unaffected.
+    pub(super) fn export_finished(&self, trace: std::path::PathBuf) {
+        let Some(exporter) = self.exporter.clone() else { return };
+        tokio::spawn(async move {
+            if let Err(error) = exporter.export_run(&trace).await {
+                eprintln!("corvid serve: could not export the run `{}`: {error}", trace.display());
+            }
+        });
     }
 
     /// A new run's tracer, writing one file under the location.
