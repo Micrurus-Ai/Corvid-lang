@@ -53,7 +53,56 @@ struct StoredLocal {
 #[derive(Clone)]
 struct CarriedLambda {
     lambda: String,
+    /// The lambda as the person typed it, shown in an error, and where
+    /// each rename in `lambda` is: its start, the hidden name's length and
+    /// the typed name's, so an error's column maps back to `written`.
+    written: String,
+    renames: Vec<(usize, usize, usize)>,
     captures: Vec<StoredLocal>,
+    /// The functions carried as their source that this one calls, each a
+    /// snapshot taken when this one was made, under a hidden name its
+    /// `lambda` was rewritten to use. Each is declared again just before
+    /// this one, so a later turn checks its calls too, and binding the
+    /// original name to another function later does not change this one.
+    uses: Vec<StoredLocal>,
+}
+
+/// Each local in the order a turn agent declares it: a function carried
+/// as its source comes after every function it uses, which come first in
+/// their own order.
+/// Each comes with the function that uses it, when it is a snapshot.
+fn declaration_order(locals: &[StoredLocal]) -> Vec<(&StoredLocal, Option<&str>)> {
+    fn push<'a>(local: &'a StoredLocal, user: Option<&'a str>, order: &mut Vec<(&'a StoredLocal, Option<&'a str>)>) {
+        if let Some(function) = &local.source {
+            for used in &function.uses {
+                push(used, Some(shown_local_name(&local.name)), order);
+            }
+        }
+        order.push((local, user));
+    }
+    let mut order = Vec::new();
+    for local in locals {
+        push(local, None, &mut order);
+    }
+    order
+}
+
+/// The name a person gave a local: a used function's snapshot shows the
+/// name it was bound to.
+fn shown_local_name(name: &str) -> &str {
+    name.strip_prefix("__repl_uses")
+        .and_then(|rest| rest.split_once('_'))
+        .filter(|(number, _)| number.chars().all(|c| c.is_ascii_digit()))
+        .map_or(name, |(_, used)| used)
+}
+
+/// A name for a used function's snapshot that no other local has: hidden,
+/// so it is never the person's, and numbered, so two snapshots of
+/// functions once bound to the same name never meet in one turn.
+fn snapshot_name(used: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("__repl_uses{number}_{used}")
 }
 
 pub struct Repl {
@@ -660,7 +709,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     ) -> (session_source::Layout, Result<CompiledProgram, Vec<Diagnostic>>) {
         let mut params: Vec<(String, String)> = Vec::new();
         let mut carried = Vec::new();
-        for local in &self.locals {
+        for (local, user) in declaration_order(&self.locals) {
             match &local.source {
                 None => params.push((local.name.clone(), local.ty_source.clone())),
                 Some(function) => {
@@ -669,6 +718,12 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                     }
                     carried.push(session_source::CarriedSource {
                         name: &local.name,
+                        label: match user {
+                            None => format!("<carried `{}`>", local.name),
+                            Some(user) => format!("<carried `{}`, as `{user}` uses it>", shown_local_name(&local.name)),
+                        },
+                        written: &function.written,
+                        renames: &function.renames,
                         lambda: &function.lambda,
                         captures: function.captures.iter().map(|c| (c.name.as_str(), c.ty_source.as_str())).collect(),
                     });
@@ -686,7 +741,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     /// carried as its source captured.
     fn turn_args(&self) -> Vec<Value> {
         let mut args = Vec::new();
-        for local in &self.locals {
+        for (local, _) in declaration_order(&self.locals) {
             match &local.source {
                 None => args.push(local.value.clone()),
                 Some(function) => args.extend(function.captures.iter().map(|c| c.value.clone())),
@@ -1805,7 +1860,17 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         // A function carried as its source stays unless this turn bound its
         // name again.
         let previous: Vec<StoredLocal> = self.locals.iter().filter(|local| local.source.is_some()).cloned().collect();
-        let earlier_sources: HashSet<String> = previous.iter().map(|local| local.name.clone()).collect();
+        // The lines that declared each earlier carried function again, by
+        // the local each bound, so a new function that captured one can
+        // take a snapshot of it.
+        let mut declared_again = std::collections::HashMap::new();
+        for stmt in agent.body.stmts.iter().take(layout.preamble_statements()) {
+            if let IrStmt::Let { local_id, name, .. } = stmt {
+                if let Some(local) = previous.iter().find(|local| local.name == *name) {
+                    declared_again.insert(*local_id, local.clone());
+                }
+            }
+        }
 
         let symbols = &program.resolved.symbols;
         let modules = program.modules.as_ref();
@@ -1826,7 +1891,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                             kept.push(local);
                             continue;
                         }
-                        Some(reason) => match carried_lambda(&typed, &local, agent, &program.checked, layout, &write_type, &earlier_sources) {
+                        Some(reason) => match carried_lambda(&typed, &local, agent, &program.checked, layout, &write_type, &declared_again) {
                             Ok(function) => {
                                 local.source = Some(Box::new(function));
                                 kept.push(local);
@@ -2082,20 +2147,19 @@ fn carried_lambda(
     checked: &Checked,
     layout: &session_source::Layout,
     write_type: &dyn Fn(&Type) -> Option<String>,
-    earlier_sources: &HashSet<String>,
+    declared_again: &std::collections::HashMap<corvid_resolve::LocalId, StoredLocal>,
 ) -> Result<CarriedLambda, Option<String>> {
     let Value::Closure(closure) = &local.value else { return Err(None) };
-    let lambda = typed
+    let lambda_expr = typed
         .stmts
         .iter()
         .rev()
         .find_map(|stmt| match stmt {
-            IrStmt::Let { name, value, .. } if *name == local.name && matches!(value.kind, corvid_ir::IrExprKind::Lambda { .. }) => {
-                layout.text.get(value.span.start..value.span.end)
-            }
+            IrStmt::Let { name, value, .. } if *name == local.name && matches!(value.kind, corvid_ir::IrExprKind::Lambda { .. }) => Some(value),
             _ => None,
         })
         .ok_or(None)?;
+    let lambda = layout.text.get(lambda_expr.span.start..lambda_expr.span.end).ok_or(None)?;
     if lambda.contains('\n') {
         return Err(Some("a function carried as its source must be written on one line".into()));
     }
@@ -2109,13 +2173,25 @@ fn carried_lambda(
         }
     }
     let mut captures = Vec::new();
+    let mut uses = Vec::new();
+    let mut renames = Vec::new();
     for (local_id, value) in carried_function::captured(closure) {
         let Some((name, ty)) = names.get(&local_id).cloned() else {
             return Err(Some("it captures a value the REPL cannot name".into()));
         };
+        // A function carried as its source that this one calls: an earlier
+        // turn's, declared again at the top of this turn. (A turn is one
+        // statement, so no function this turn made can be captured.)
+        if let Some(mut used) = declared_again.get(&local_id).cloned() {
+            let hidden = snapshot_name(&name);
+            renames.push((local_id, name.clone(), hidden.clone()));
+            used.name = hidden;
+            uses.push(used);
+            continue;
+        }
         let ty = checked.local_types.get(&local_id).cloned().unwrap_or(ty);
-        if session_source::is_hidden(&name) || earlier_sources.contains(&name) {
-            return Err(Some(format!("it captures `{name}`, which is carried as its source; capturing such a function is not supported yet")));
+        if session_source::is_hidden(&name) {
+            return Err(Some(format!("it captures `{name}`, a name the REPL keeps for itself")));
         }
         if let Some(reason) = carried_function::why_not_carried(&value) {
             return Err(Some(format!("it captures `{name}`: {reason}")));
@@ -2125,7 +2201,48 @@ fn carried_lambda(
         };
         captures.push(StoredLocal { name, ty, ty_source, value, source: None });
     }
-    Ok(CarriedLambda { lambda: lambda.to_string(), captures })
+    let written = lambda.to_string();
+    let (lambda, renames) = rename_uses(lambda, lambda_expr, &renames)?;
+    Ok(CarriedLambda { lambda, written, renames, captures, uses })
+}
+
+/// `lambda`'s text with each read or call of a used function renamed to
+/// its snapshot's hidden name, found by the local it reads, so a string or
+/// another name that merely spells the same word is left alone.
+fn rename_uses(
+    lambda: &str,
+    lambda_expr: &corvid_ir::IrExpr,
+    renames: &[(corvid_resolve::LocalId, String, String)],
+) -> Result<(String, Vec<(usize, usize, usize)>), Option<String>> {
+    let mut places = Vec::new();
+    corvid_ir::for_each_subexpr(lambda_expr, &mut |expr| {
+        let read = match &expr.kind {
+            corvid_ir::IrExprKind::Local { local_id, .. } => Some(*local_id),
+            corvid_ir::IrExprKind::Call { kind: corvid_ir::IrCallKind::ClosureLocal { local_id, .. }, .. } => Some(*local_id),
+            _ => None,
+        };
+        if let Some((_, name, hidden)) = read.and_then(|read| renames.iter().find(|(local_id, _, _)| *local_id == read)) {
+            places.push((expr.span.start - lambda_expr.span.start, name.clone(), hidden.clone()));
+        }
+    });
+    places.sort_by(|a, b| b.0.cmp(&a.0));
+    places.dedup_by_key(|place| place.0);
+    // Renamed from the end, so each earlier start still holds.
+    let mut text = lambda.to_string();
+    for (start, name, hidden) in &places {
+        if text.get(*start..start + name.len()) != Some(name.as_str()) {
+            return Err(Some(format!("it calls `{name}` in a way the REPL cannot carry yet")));
+        }
+        text.replace_range(*start..start + name.len(), hidden);
+    }
+    // Where each rename sits in the renamed text, first to last.
+    let mut shift = 0;
+    let mut renames = Vec::new();
+    for (start, name, hidden) in places.iter().rev() {
+        renames.push((start + shift, hidden.len(), name.len()));
+        shift += hidden.len() - name.len();
+    }
+    Ok((text, renames))
 }
 
 fn collect_turn_locals(
@@ -2573,6 +2690,62 @@ p.x\n",
             "welcome(\"ada\")",
         ]);
         assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+    }
+
+    /// A function that calls a function carried as its source is carried
+    /// too, with a snapshot of the one it calls under a hidden name.
+    #[test]
+    fn a_function_that_calls_a_carried_function_is_carried() {
+        let greet = "agent greet(name: String) -> String:
+    return \"hello \" + name
+";
+        let (repl, text) = turns(&[
+            greet,
+            "welcome = fn (name: String) -> greet(name) + \"!\"",
+            "twice = fn (name: String) -> welcome(welcome(name))",
+            "twice(\"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"hello hello ada!!\""), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        let twice = repl.locals.iter().find(|l| l.name == "twice").and_then(|l| l.source.as_ref()).expect("carried as its source");
+        assert_eq!(twice.uses.len(), 1);
+        assert!(twice.lambda.contains(&twice.uses[0].name) && !twice.lambda.contains("-> welcome("), "{}", twice.lambda);
+    }
+
+    /// A function keeps the carried function it called when it was made,
+    /// with that function's own captured values, even after the name is
+    /// bound to another function, as a closure passed along would.
+    #[test]
+    fn a_carried_function_keeps_the_function_it_used() {
+        let (_, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "mark = \"!\"",
+            "welcome = fn (name: String) -> greet(name) + mark",
+            "twice = fn (name: String) -> welcome(welcome(name))",
+            "welcome = fn (name: String) -> greet(name) + \"?\"",
+            "mark = \"#\"",
+            "twice(\"ada\")",
+            "welcome(\"ada\")",
+        ]);
+        assert!(text.contains("\"hello hello ada!!\""), "{text}");
+        assert!(text.trim_end().ends_with("\"hello ada?\""), "{text}");
+    }
+
+    /// The function a carried function uses is checked in each later turn
+    /// too: a tool it reaches that has become `dangerous` refuses the turn.
+    #[test]
+    fn a_used_carried_function_is_still_checked() {
+        let (_, text) = turns(&[
+            "tool refund(id: String) -> String",
+            "pay = fn (id: String) -> refund(id)",
+            "pay_twice = fn (id: String) -> pay(pay(id))",
+            "tool refund(id: String) -> String dangerous",
+            "pay_twice(\"r1\")",
+        ]);
+        assert!(text.contains("E0101"), "{text}");
+        assert!(text.contains("<carried `pay`, as `pay_twice` uses it>") && !text.contains("__repl_"), "{text}");
     }
 
     /// Binding the name again replaces the carried function.
