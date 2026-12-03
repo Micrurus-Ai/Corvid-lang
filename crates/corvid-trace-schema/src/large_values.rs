@@ -99,6 +99,14 @@ pub fn read_large_values_from(value: Value, dir: &Path) -> Result<Value, String>
                 .and_then(|reference| reference.strip_prefix("sha256:"))
                 .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
                 .ok_or_else(|| "a trace value reference does not name a SHA-256".to_string())?;
+            // The whole directory missing is one fact, named once: the
+            // trace was moved or copied without it (large values LV-2).
+            if !dir.is_dir() {
+                return Err(format!(
+                    "the trace keeps its large values in `{}`, which is missing; a trace's `.values` directory travels with it, so copy or restore it beside the trace",
+                    dir.display()
+                ));
+            }
             let path = dir.join(hash);
             let bytes = std::fs::read(&path)
                 .map_err(|e| format!("the trace's value sha256:{hash} is missing from `{}`: {e}", dir.display()))?;

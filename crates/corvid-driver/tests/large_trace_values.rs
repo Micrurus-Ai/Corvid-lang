@@ -44,4 +44,13 @@ async fn a_large_tool_result_is_kept_beside_the_trace_and_replayed_exactly() {
     std::fs::write(&stored, "altered").unwrap();
     let error = corvid_trace_schema::read_events_from_path(&trace).unwrap_err().to_string();
     assert!(error.contains(&hash), "{error}");
+
+    // A trace copied without its values directory names the directory and
+    // says it travels with the trace (large values LV-2).
+    std::fs::remove_dir_all(&values).unwrap();
+    let error = corvid_trace_schema::read_events_from_path(&trace).unwrap_err().to_string();
+    assert!(error.contains("which is missing") && error.contains(&values.display().to_string()), "{error}");
+    let replay = Runtime::builder().replay_from(&trace).build();
+    let error = run_ir_with_runtime(&ir, Some("main"), vec![], &replay).await.expect_err("no values, no replay").to_string();
+    assert!(error.contains("which is missing"), "{error}");
 }

@@ -46,7 +46,7 @@ Large values leave the trace file at the one place it is written and come back a
   - a run with a 1 MB `Bytes` result writes a small line and replays the same bytes on both tiers;
   - an altered sidecar value is refused naming the hash;
   - a program value shaped like a reference reads back as written.
-- [ ] LV-2. The `traces:` sweep and `corvid replay`: the directory goes with its run, and a missing one is named.
+- [x] LV-2 (2026-12-03). The `traces:` sweep and `corvid replay`: the directory goes with its run, and a missing one is named.
 
 ## Non-scope
 
