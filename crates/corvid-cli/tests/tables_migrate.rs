@@ -396,6 +396,45 @@ agent main() -> String:
     assert!(out.contains("cake 10.0,tea 9.50,"), "{out}");
 }
 
+/// The planner records the model each embedding column is made for, and
+/// refuses a model swapped under the same declared name at the same length,
+/// before any migration is written (embedding models MI-1). A rename keeps
+/// the record.
+#[test]
+fn an_embedding_column_records_its_model_and_a_swapped_model_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    let program = |model_id: &str, column: &str| {
+        format!(
+            "effect embedding_call:\n    cost: $0.00002\n\n\
+             model text_small:\n    provider: openai\n    name: \"{model_id}\"\n    embeds: 3\n    effects: embedding_call\n\n\
+             database notes:\n    engine: sqlite\n    location: \"notes.sqlite\"\n\n\
+             table Passage:\n    key id: String\n    {column}\n\n\
+             agent main() -> Int:\n    return 1\n"
+        )
+    };
+    let write = |text: String| std::fs::write(dir.path().join("src/main.cor"), text).unwrap();
+    let engine = Engine::Sqlite { database: "notes.sqlite".into() };
+    let plan = || corvid(&["migrate", "plan", "src/main.cor"], dir.path(), &engine);
+
+    write(program("text-embedding-3-small", "meaning: Embedding<text_small>"));
+    ok(&plan());
+    let migration = std::fs::read_dir(dir.path().join("migrations")).unwrap().next().unwrap().unwrap().path();
+    let sql = std::fs::read_to_string(migration).unwrap();
+    assert!(sql.contains("CREATE TABLE IF NOT EXISTS \"corvid_embedding_models\""), "{sql}");
+    assert!(sql.contains("VALUES ('Passage', 'meaning', '"), "{sql}");
+    assert!(ok(&plan()).contains("already match"), "the record is part of the history");
+
+    write(program("text-embedding-3-large", "meaning: Embedding<text_small>"));
+    let refusal = refused(&plan());
+    assert!(refusal.contains("column `meaning` was made for another embedding model"), "{refusal}");
+
+    write(program("text-embedding-3-small", "vector: Embedding<text_small> renamed from meaning"));
+    let renamed = ok(&plan());
+    assert!(renamed.contains("plan: wrote"), "{renamed}");
+    assert!(ok(&plan()).contains("already match"), "the rename moved the record");
+}
+
 #[test]
 fn planned_migrations_follow_a_postgres_table_through_its_changes() {
     let (Ok(base), Ok(scratch)) = (std::env::var("CORVID_TEST_POSTGRES_URL"), std::env::var(SCRATCH_ENV)) else {
