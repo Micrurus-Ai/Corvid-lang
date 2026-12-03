@@ -580,10 +580,12 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 // local one its own file imports (other imports are refused
                 // where they are imported).
                 IrCallKind::Embed { .. } => {}
+                // NL-3c: hosted speech and images on a declared model.
+                IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {}
                 IrCallKind::Model { name, .. }
                 | IrCallKind::Tokenizer { name, .. }
                 | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. }
-                | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => {
+                | IrCallKind::TranscribeHosted { model: name } => {
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
                 }
                 IrCallKind::EnumConstructor { .. } => {}

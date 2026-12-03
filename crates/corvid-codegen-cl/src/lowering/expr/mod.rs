@@ -1011,12 +1011,19 @@ pub(super) fn lower_expr(
             // NL-3b: `model.embed(text)` on a hosted model the program
             // declares or a local one its own file imports, through the
             // runtime's embedding path.
-            IrCallKind::Embed { model } if !runtime.tools_via_registry => {
+            // NL-3c: hosted `speak` and `draw` take the same shape, a model
+            // name and one text, and answer `Bytes`.
+            IrCallKind::Embed { model } | IrCallKind::Speak { model } | IrCallKind::Draw { model } if !runtime.tools_via_registry => {
                 let (text, borrowed) = lower_container_maybe_borrowed(
                     builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
                 )?;
                 let name = super::prompt::emit_string_const(builder, module, runtime, model, expr.span)?;
-                let call_ref = module.declare_func_in_func(runtime.embed, builder.func);
+                let callee = match kind {
+                    IrCallKind::Speak { .. } => runtime.speak,
+                    IrCallKind::Draw { .. } => runtime.draw,
+                    _ => runtime.embed,
+                };
+                let call_ref = module.declare_func_in_func(callee, builder.func);
                 let call = builder.ins().call(call_ref, &[name, text]);
                 let vector = builder.inst_results(call)[0];
                 if !borrowed {

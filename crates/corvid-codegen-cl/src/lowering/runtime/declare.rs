@@ -484,6 +484,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let embed_id = module
         .declare_function("corvid_embed", Linkage::Import, &embed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare embed: {e}"), Span::new(0, 0)))?;
+    // corvid_speak(model, text) and corvid_draw(model, prompt) -> Bytes (NL-3c)
+    let speak_id = module
+        .declare_function("corvid_speak", Linkage::Import, &embed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare speak: {e}"), Span::new(0, 0)))?;
+    let draw_id = module
+        .declare_function("corvid_draw", Linkage::Import, &embed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare draw: {e}"), Span::new(0, 0)))?;
     // corvid_tokenizer_{encode,decode,count}(alias, declared_in, input) (NL-3a)
     let mut tokenizer_sig = module.make_signature();
     for _ in 0..3 {
@@ -953,6 +960,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         model_call_record: model_call_record_id,
         tokenizer_calls,
         embed: embed_id,
+        speak: speak_id,
+        draw: draw_id,
         traces_declaration: None,
         secret_eq,
         int_to_string,
