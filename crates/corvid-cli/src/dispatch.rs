@@ -604,6 +604,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             MigrateCommand::Plan { source, dir, dry_run, scratch } => {
                 cmd_migrate_plan(&source, &dir, dry_run, scratch.as_deref())
             }
+            MigrateCommand::Rekey { program, dry_run, batch } => crate::migrate_rekey_cmd::cmd_migrate_rekey(&program, dry_run, batch),
             MigrateCommand::Status { dir, state, database, dry_run, program } => migrate_target::run(
                 MigrateRequest { action: "status", dir: &dir, down_dir: None, state: &state, dry_run },
                 &database,

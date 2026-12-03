@@ -30,6 +30,7 @@ mod stmt;
 #[path = "interp/stream_ops.rs"]
 mod stream_ops;
 mod tables;
+mod rekey;
 mod undo;
 #[path = "interp/test_runner.rs"]
 mod test_runner;
@@ -59,6 +60,7 @@ pub use run_validate::{
     run_agent_with_env,
 };
 pub use tables::WrittenKeys;
+pub use rekey::{rekey_table, RekeyOutcome};
 pub use undo::{undo_changes, UndoOutcome};
 pub use test_runner::{
     run_all_tests, run_all_tests_with_options, run_test, SnapshotOptions, TestAssertionExecution,

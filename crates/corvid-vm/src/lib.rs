@@ -49,7 +49,7 @@ pub use env::Env;
 pub use errors::{InterpError, InterpErrorKind};
 pub use interp::{
     bind_and_run_agent, build_struct, run_agent, run_agent_reading_written_rows, run_agent_stepping,
-    run_agent_with_env, undo_changes, UndoOutcome, WrittenKeys,
+    run_agent_with_env, undo_changes, rekey_table, RekeyOutcome, UndoOutcome, WrittenKeys,
     run_all_tests, run_all_tests_with_options, run_test, SnapshotOptions, TestAssertionExecution,
     TestAssertionStatus, TestExecution, TestRunOptions, TraceFixtureOptions,
 };

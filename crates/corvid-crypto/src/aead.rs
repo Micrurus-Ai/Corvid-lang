@@ -179,6 +179,13 @@ impl Keyring {
         }
     }
 
+    /// The id of the key being rotated away from, if there is one. Every
+    /// value it sealed starts `corvid:v1:<id>:`, which is how a rekey finds
+    /// the rows still under it.
+    pub fn previous_id(&self) -> Option<&str> {
+        self.previous.as_deref().map(DataKey::id)
+    }
+
     /// Whether `sealed` is under the previous key, so a rekey would seal it
     /// again under the current one.
     pub fn is_under_previous(&self, sealed: &str) -> bool {
