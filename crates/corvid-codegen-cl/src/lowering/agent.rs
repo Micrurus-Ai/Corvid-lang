@@ -391,8 +391,9 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
     match ty {
         // Native local models NL-1 — a tensor is a pointer to the
         // runtime's object.
-        Type::Tensor { .. } => Ok(I64),
-        Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
+        // NL-3b — an embedding is held as the runtime's tensor object.
+        Type::Tensor { .. } | Type::Embedding(_) => Ok(I64),
+        Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         Type::Map(_, _) if crate::native_string_map(ty) => Ok(I64),
         Type::Map(_, _) => Err(CodegenError::not_supported(
             crate::NATIVE_MAP_REQUIREMENTS,

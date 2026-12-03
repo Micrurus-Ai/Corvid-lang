@@ -53,10 +53,12 @@ impl TensorOperation {
     }
 }
 
-/// Whether native code lowers `kind`: the five constructors, `shape()` and
-/// `to_list()`.
+/// Whether native code lowers `kind`: the five constructors, `shape()`,
+/// `to_list()`, and an embedding's `values()` (NL-3b), which is its
+/// tensor's `to_list()`.
 pub fn is_native_tensor_method(kind: BuiltinMethodKind) -> bool {
-    kind.tensor_constructor_element().is_some() || matches!(kind, BuiltinMethodKind::TensorShape | BuiltinMethodKind::TensorToList)
+    kind.tensor_constructor_element().is_some()
+        || matches!(kind, BuiltinMethodKind::TensorShape | BuiltinMethodKind::TensorToList | BuiltinMethodKind::EmbeddingValues)
 }
 
 /// The element code the runtime's constructor takes, from the one
@@ -83,6 +85,6 @@ mod tests {
         for kind in [TensorFromFloat32, TensorFromFloat64, TensorFromInt64, TensorFromInt32, TensorFromBool, TensorShape, TensorToList] {
             assert!(is_native_tensor_method(kind), "{kind:?}");
         }
-        assert!(!is_native_tensor_method(EmbeddingValues));
+        assert!(is_native_tensor_method(EmbeddingValues), "an embedding's values are its tensor's list");
     }
 }

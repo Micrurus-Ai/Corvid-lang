@@ -66,7 +66,7 @@ impl LayoutTable<'_, '_> {
             Type::Secret => (Layout::Secret, vec![]),
             // Native local models NL-1 — a tensor compares by element
             // type, shape and elements in the runtime.
-            Type::Tensor { .. } => (Layout::Tensor, vec![]),
+            Type::Tensor { .. } | Type::Embedding(_) => (Layout::Tensor, vec![]),
             Type::List(item) => (Layout::List, vec![item.as_ref().clone()]),
             Type::Option(item) => (
                 if option_uses_wrapper(ty) {
@@ -112,6 +112,7 @@ pub fn uses_structural_equality(op: BinaryOp, ty: &Type) -> bool {
                 | Type::Result(_, _)
                 // Native local models NL-1 — compared by the runtime.
                 | Type::Tensor { .. }
+                | Type::Embedding(_)
         )
 }
 
