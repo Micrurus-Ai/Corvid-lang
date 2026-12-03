@@ -58,6 +58,33 @@ impl RunExporter {
         let redacted = redact_lineage_events(&lineage, &LineageRedactionPolicy::production_default());
         self.exporter.export_lineage(&redacted).await.map(|_| ()).map_err(|e| e.to_string())
     }
+
+    /// Send the run recorded at `trace` from a program that is exiting, and
+    /// wait until it is sent.
+    ///
+    /// A compiled program's shutdown runs as an `atexit` handler, and glibc's
+    /// `exit` destroys the exiting thread's thread-locals before it runs
+    /// those handlers, so that thread can no longer enter a Tokio runtime.
+    /// The send runs on a fresh thread, with fresh thread-locals and a
+    /// runtime of its own. That thread is never a `parallel:` arm, so
+    /// blocking it holds up nothing else.
+    pub fn export_run_from_exit(&self, trace: &Path) -> Result<(), String> {
+        let exporter = self.clone();
+        let trace = trace.to_path_buf();
+        let sender = std::thread::Builder::new()
+            .name("corvid-run-export".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| format!("cannot start the export runtime: {e}"))?;
+                runtime
+                    .block_on(exporter.export_run(&trace))
+                    .map_err(|error| format!("could not export the run `{}`: {error}", trace.display()))
+            })
+            .map_err(|e| format!("cannot start the export thread: {e}"))?;
+        sender.join().unwrap_or_else(|_| Err("the export thread panicked".to_string()))
+    }
 }
 
 #[cfg(test)]

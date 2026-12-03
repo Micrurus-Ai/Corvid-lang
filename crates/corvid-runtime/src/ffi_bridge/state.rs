@@ -249,7 +249,9 @@ pub extern "C" fn corvid_runtime_shutdown() {
     if let Some(exporter) = super::tokio_handle::run_exporter() {
         let tracer = bridge.corvid.tracer().clone();
         if tracer.is_enabled() {
-            export_finished_run(exporter, tracer.path());
+            if let Err(reason) = exporter.export_run_from_exit(tracer.path()) {
+                eprintln!("corvid: {reason}");
+            }
         }
     }
     if let Some(path) = std::env::var_os("CORVID_REPLAY_DIFFERENTIAL_REPORT_PATH") {
@@ -271,31 +273,6 @@ pub extern "C" fn corvid_runtime_shutdown() {
     drop(bridge);
     crate::grounded_handles::emit_debug_leak_warning();
     crate::observation_handles::emit_debug_leak_warning();
-}
-
-/// Send the finished run recorded at `trace` to the declared collector.
-///
-/// Shutdown runs as an `atexit` handler, and glibc's `exit` destroys the
-/// calling thread's thread-locals before it runs those handlers, so the
-/// exiting thread can no longer enter a Tokio runtime. The send runs on a
-/// fresh thread, with fresh thread-locals and a runtime of its own, and
-/// shutdown waits for it.
-fn export_finished_run(exporter: &'static crate::run_export::RunExporter, trace: &std::path::Path) {
-    let trace = trace.to_path_buf();
-    let sent = std::thread::Builder::new().name("corvid-run-export".into()).spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| format!("cannot start the export runtime: {e}"))?;
-        runtime.block_on(exporter.export_run(&trace)).map_err(|error| format!("could not export the run `{}`: {error}", trace.display()))
-    });
-    let outcome = match sent {
-        Ok(handle) => handle.join().unwrap_or_else(|_| Err("the export thread panicked".to_string())),
-        Err(e) => Err(format!("cannot start the export thread: {e}")),
-    };
-    if let Err(reason) = outcome {
-        eprintln!("corvid: {reason}");
-    }
 }
 
 /// Clone of the process-global `Arc<Runtime>`.
