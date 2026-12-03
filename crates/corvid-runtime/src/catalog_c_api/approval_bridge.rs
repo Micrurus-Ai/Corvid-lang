@@ -328,8 +328,15 @@ pub unsafe extern "C" fn corvid_mark_preapproved_request(
     true
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn corvid_register_approver_from_source(
+/// `corvid_register_approver_from_source`, the C entry point a host loads
+/// an approver from source with. The symbol itself is exported by
+/// `corvid-native-runtime`, which installs the interpreter first: an
+/// approver runs on it, and the runtime cannot hold it.
+///
+/// # Safety
+/// `source_path` is a NUL-terminated string, and `out_error_message` is
+/// null or points to writable storage for one pointer.
+pub unsafe fn register_approver_from_source_c(
     source_path: *const c_char,
     max_budget_usd_per_call: f64,
     out_error_message: *mut *mut c_char,

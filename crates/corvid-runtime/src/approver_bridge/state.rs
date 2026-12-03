@@ -4,7 +4,8 @@ use super::*;
 pub(super) struct RegisteredApprover {
     pub(super) source_path: PathBuf,
     pub(super) abi: AbiAgent,
-    pub(super) program: MiniApproverProgram,
+    /// The approver lowered, run by the installed engine.
+    pub(super) ir: corvid_ir::IrFile,
     pub(super) display_budget_usd: f64,
     pub(super) signature_json: String,
     pub(super) name_c: CString,
@@ -80,13 +81,15 @@ pub fn evaluate_registered_approver(
     let Some(approver) = approver else {
         return Ok(None);
     };
-    let decision = approver.program.evaluate(site, args)?;
+    let engine = super::engine::approver_engine().map_err(|err| err.message)?;
+    let values: Vec<String> = args.iter().map(|value| value.to_string()).collect();
+    let decision = engine.decide(&approver.ir, site, &values)?;
     Ok(Some(ApprovalDecisionInfo {
         accepted: decision.accepted,
         decider: format!(
             "corvid-agent:{}",
             approver.source_path.to_string_lossy().replace('\\', "/")
         ),
-        rationale: decision.rationale,
+        rationale: Some(decision.rationale),
     }))
 }
