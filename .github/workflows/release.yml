@@ -193,7 +193,11 @@ jobs:
       # never lands and the install script can't ship it.
       - name: Build corvid-native-runtime (must precede CLI build so staticlib lands)
         if: runner.os != 'Linux'
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-native-runtime
+        # Built with the model engines the CLI below is built with, so a
+        # native binary runs the models the interpreter runs; the archive's
+        # stamp covers them, and the compiler refuses an archive whose
+        # engines differ from its own.
+        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-native-runtime --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime,corvid-native-runtime/metal' || 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime' }}
 
       # `CORVID_BUILD_SHA` + `CORVID_BUILD_DATE` are env-var
       # overrides honored by `crates/corvid-cli/build.rs` (slice

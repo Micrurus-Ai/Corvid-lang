@@ -15,6 +15,15 @@ description = "The one archive every native Corvid build links: the runtime and 
 # archive and the generator reads its stamp.
 crate-type = ["lib", "staticlib"]
 
+[features]
+# The model engines the archive holds, matching the compiler's own
+# (`corvid-cli`'s features of the same names): a native binary that calls
+# a local model runs it with these. Each is part of the archive's stamp.
+local-models = ["corvid-runtime/local-models"]
+onnxruntime = ["local-models", "corvid-runtime/onnxruntime"]
+metal = ["local-models", "corvid-runtime/metal"]
+llama-cpp = ["local-models", "corvid-runtime/llama-cpp"]
+
 [build-dependencies]
 # The archive's stamp, over the runtime, the interpreter and every
 # workspace crate they build from.

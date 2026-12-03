@@ -24,6 +24,16 @@ The interpreter's model path stays the one implementation. Native code reaches i
 5. **A prompt routed to a local language model.** The runtime registers the opened GGUF model as its local adapter (`register_local_language_model`) in `build_embedded_corvid_runtime`. Prompts route exactly as they do on the interpreter, and the compile-time context and schema checks in `pipeline/local_prompts.rs` already run before code generation.
 6. **The archive links models only when a program uses one.** `corvid-native-runtime` is built with the runtime's `local-models` feature. As with the interpreter in OA-1, a binary that calls no model never references those exports, so the linker leaves `tract`, `candle` and the tokenizers out, and executables that use no model do not grow. NL-1 measures this, using the same `nm` check as OA-1.
 
+## Building with model engines
+
+Added 2026-12-03 while starting NL-2. A native binary runs a model with the engines its runtime archive holds, so the archive must hold the engines the compiler holds:
+
+- **The same features, end to end.** `corvid-native-runtime` has the features `local-models`, `onnxruntime`, `metal` and `llama-cpp`. The driver's features of those names turn on the code generator's, which turn on the archive crate's. A compiler built with `--features corvid-cli/local-models` therefore links an archive built with it.
+- **The stamp covers the engines.** The archive's stamp is taken over its sources and the features it is compiled with (`closure_stamp_with_features`). An archive built with other engines is stale: in the development target directory it is rebuilt, and anywhere else it is refused by name, by the stamp check that already guards sources. Nothing links a runtime that cannot run the program's model.
+- **One list.** The archive crate lists the features it was compiled with (`ENGINE_FEATURES`), and the code generator rebuilds a stale archive with exactly that list. With Cargo's feature unification, the code generator's own flags and the archive crate's could disagree; the archive crate's list is the one its stamp names.
+- **Releases** build the archive with the engines they build the CLI with (`local-models` and `onnxruntime`, plus `metal` on macOS), in `release.yml` and `build_linux_release.sh`. A source install builds both without engines, so they agree too.
+- **Size.** Executables that call no model do not grow, because the linker takes only the archive members a program references (see OA-1).
+
 ## What stays refused, and why
 
 - **A local `transcribe`.** It returns `Stream<Segment>`, and native code has no streams yet (`lowering/agent.rs:426`, "Stream lowering is not yet implemented"). It stays refused by name until native streams land. The roadmap gets a `- [ ]` item placed after native streams, saying so.
@@ -45,7 +55,8 @@ The interpreter's model path stays the one implementation. Native code reaches i
 ## Slices
 
 - [x] NL-1 (2026-12-03). Native tensors: the heap object and typeinfo, the constructor and method exports, crossing entry boundaries as JSON, `native_ability` allowing a program with tensors but no model call, and the size check. Tests: tensor round trips and refusals match the interpreter (parity), and a binary that uses no tensor gains no `tract` symbols.
-- [ ] NL-2. Native model calls: models registered and opened at startup with the SHA-256 refusal, `corvid_model_call`, `model.Outputs` records, and trace and replay parity with the interpreter. Tests: a native run, its trace, replay without the weights, a wrong file refused at startup by name, and a missing file refused with its resolved path.
+- [x] NL-2a (2026-12-03). The archive holds the compiler's model engines, stamped with them ([above](#building-with-model-engines)).
+- [ ] NL-2b. Native model calls: models registered and opened at startup with the SHA-256 refusal, `corvid_model_call`, `model.Outputs` records, and trace and replay parity with the interpreter. Tests: a native run, its trace, replay without the weights, a wrong file refused at startup by name, and a missing file refused with its resolved path.
 - [ ] NL-3. Tokenizers, `embed`, `rerank`, and hosted `speak`, `draw` and `transcribe` natively.
 - [ ] NL-4. Prompts routed to a local GGUF model natively, with the local adapter registered at startup. A test compares answers and traces with the interpreter.
 - Filed on the roadmap rather than sliced here: a local `transcribe` once native streams exist, and WebAssembly once B37 is decided.
