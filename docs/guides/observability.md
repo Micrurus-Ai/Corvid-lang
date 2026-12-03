@@ -16,6 +16,14 @@
 > sits under its tool. A lineage file (`*.lineage.jsonl`) is still read as
 > written.
 >
+> A value longer than 64 KiB, such as a generated image, a recording or a
+> long document, is kept once beside its trace, in
+> `<run_id>.values/<sha256>`, and the trace line holds a reference to it.
+> Every reader, replay included, gets the value back after its hash is
+> checked, so a changed or missing value is an error naming the hash.
+> Copying a run means copying both its `.jsonl` file and its `.values`
+> directory.
+>
 > A served program declares whether its requests are recorded. With
 > `traces: none` nothing is recorded. With a `traces:` block naming a
 > `location:` and how long to `keep:` each trace, every request becomes a
