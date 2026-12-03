@@ -59,6 +59,7 @@ has no defaults:
 | `location:` | For SQLite, a path, `"library.sqlite"`, or `env("NAME")`, the environment variable that holds the path; a path is opened relative to the directory the program runs in. For Postgres, `env("NAME")` holding the connection string. |
 | `tls:` | Postgres only: `required` or `disabled`. |
 | `connections:` | Postgres only: how many connections the program may open, from 1 to 1000. |
+| `encryption:` | Optional: `key(secret("NAME"))`, the data key that seals the database's `Secret` columns. See [Sealed columns](#sealed-columns). |
 
 Leaving out a setting is a compile error that names it and its allowed
 values.
@@ -733,6 +734,55 @@ and is why a lookup compares a hash, never the secret itself. A raw
 `std.db` query still reports a binary cell as `<blob:redacted>`, so the
 bytes reach an agent only through a table's declared type. A recorded
 run keeps them in the trace as base64url text.
+
+### Sealed columns
+
+A column that holds something to use again, such as a customer's API key
+for another service, is declared `Secret` or `Option<Secret>`. It is
+allowed only in a database that names a data key:
+
+```corvid
+database billing:
+    engine: postgres
+    location: env("BILLING_DATABASE_URL")
+    tls: required
+    connections: 10
+    encryption: key(secret("BILLING_DATA_KEY"))
+
+table Customer:
+    key id: Int
+    name: String
+    stripe_key: Secret
+```
+
+The key is 32 random bytes in base64; `corvid keys new` prints one.
+Each value is sealed with authenticated encryption bound to its table,
+column and row, so the database and a recorded trace hold only
+ciphertext, and a value copied to another row does not open. A sealed
+column cannot be compared, ordered, grouped, made `unique` or sent by a
+`live` route: the database holds ciphertext, so it could not answer
+honestly. `corvid serve` reads every declared key at start and stops,
+naming the secret, if one is missing or not 32 bytes. A replay needs the
+key too.
+
+**Rotating the key.** Name the new key as the current one and the old
+one as `previous:`:
+
+```corvid
+    encryption: key(secret("BILLING_DATA_KEY_2027"), previous: secret("BILLING_DATA_KEY"))
+```
+
+Rows sealed under either key read; every write seals under the current
+key. Each sealed value names its key by id, so a read picks the right
+key without trying both, and a value under a key the program does not
+hold is refused with that key's id, never read as missing. One
+`previous:` key at a time: a third key is a compile error.
+
+Not yet: reading a row does not seal it again under the new key, so
+`previous:` stays until every row has been written since the rotation.
+`corvid migrate rekey`, which seals every remaining row under the
+current key and reports how many, is encryption at rest K4b on the
+roadmap.
 
 ## Migrations
 

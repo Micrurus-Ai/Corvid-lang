@@ -103,7 +103,7 @@ fn emit_stringify_arg(
         other => Err(CodegenError::not_supported(
             format!(
                 "prompt argument type `{}` is not yet supported in template interpolation — the native prompt bridge currently supports only Int / Bool / Float / String; Struct / List interpolation is not implemented yet",
-                other.display_name()
+                runtime.type_name(&other)
             ),
             span,
         )),
@@ -138,7 +138,7 @@ fn emit_citation_text(
         other => Err(CodegenError::not_supported(
             format!(
                 "`cites ... strictly` for `{}` is not yet supported by native codegen; use Grounded<String> or a scalar grounded context",
-                other.display_name()
+                runtime.type_name(&other)
             ),
             span,
         )),
@@ -220,7 +220,7 @@ fn emit_grounded_prompt_attestation(
                 return Err(CodegenError::not_supported(
                     format!(
                         "prompt grounded return `{}` is not yet supported at the native ABI boundary",
-                        other.display_name()
+                        runtime.type_name(&other)
                     ),
                     span,
                 ))
@@ -266,6 +266,14 @@ pub(super) fn lower_prompt_call(
             )
         })?;
 
+    // A clause native code does not honour is refused by name, never
+    // ignored (see `prompt_support`).
+    if let Some(clause) = crate::prompt_support::native_prompt_refusal(&prompt) {
+        return Err(CodegenError::not_supported(
+            format!("prompt `{}` declares {clause}, which runs on the interpreter tier for now", prompt.name),
+            span,
+        ));
+    }
     if prompt.params.len() != args.len() {
         return Err(CodegenError::cranelift(
             format!(
@@ -327,7 +335,7 @@ pub(super) fn lower_prompt_call(
             return Err(CodegenError::not_supported(
                 format!(
                     "prompt `{callee_name}` takes a `{}`, which has no native JSON form; use the interpreter tier",
-                    shown.display_name()
+                    runtime.type_name(&shown)
                 ),
                 arg.span,
             ));
@@ -357,7 +365,9 @@ pub(super) fn lower_prompt_call(
     };
 
     let prompt_name_val = emit_string_const(builder, module, runtime, &prompt.name, span)?;
-    let model_val = emit_string_const(builder, module, runtime, "", span)?;
+    // The model an unconditional `route: _ -> model` names, else the
+    // runtime's default; every other clause was refused above.
+    let model_val = emit_string_const(builder, module, runtime, crate::prompt_support::native_prompt_model(&prompt).unwrap_or(""), span)?;
     let trace_payload = super::runtime::json_trace_payload(builder, module, runtime, &arg_json, span)?;
 
     let bridge_return_ty = match return_ty {
@@ -380,7 +390,7 @@ pub(super) fn lower_prompt_call(
         return Err(CodegenError::not_supported(
             format!(
                 "prompt `{callee_name}` returns `{}`, which has no native JSON form; use the interpreter tier",
-                reply_ty.display_name()
+                runtime.type_name(&reply_ty)
             ),
             span,
         ));

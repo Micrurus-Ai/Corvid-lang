@@ -19,6 +19,7 @@
 
 pub mod bytes_methods;
 pub mod tensor_methods;
+pub mod prompt_support;
 pub use bytes_methods::is_native_bytes_method;
 pub mod cdylib;
 pub mod dataflow;

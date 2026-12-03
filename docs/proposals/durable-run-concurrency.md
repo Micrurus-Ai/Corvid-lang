@@ -38,12 +38,64 @@ server app:
 
 ## Question for frontend development
 
-1. `runs at once: <INT>` in a `server` block, from 1 to 256, beside `runs kept:`: is it safe for your parser?
+1. (Answered yes, 2026-12-02.) `runs at once: <INT>` in a `server` block, from 1 to 256, beside `runs kept:`: is it safe for your parser?
 
 ## Slices
 
 - [x] DC-1 (2026-12-02). The grammar, the range check and the startup refusal. The worker leases up to N runs at once, each renewing its own lease. A test shows N busy runs working at once and the next one queued.
 
+## DC-2: a count for one action (proposed 2026-12-03)
+
+### The problem
+
+`runs at once: 4` is shared by every durable action. One heavy action, such as re-summarizing a whole archive with a batch prompt per document, can be started many times and fill every slot, so a light, urgent action, such as a single customer's report, waits behind it. The program can say how many runs work at once, but not that one action may use only some of them.
+
+### The design
+
+```corvid
+server app:
+    runs kept: 168 hours
+    runs at once: 4
+
+@approval(...)
+action summarize_archive(folder: String) -> ArchiveReport requires role("staff"):
+    runs at once: 1
+    assistants: confirm "Summarize every document in the folder"
+    ...
+
+action customer_report(customer: CustomerId) -> Report requires role("staff"):
+    ...
+```
+
+- **Where it reads.** `runs at once: N` among an action's first lines, beside `assistants:`, in either order. It is a fact about that action, so it sits on the action, and it uses the same words as the server's line, so a reader who knows one knows the other.
+- **What it means.** At most N runs of this action are busy at once. They still count toward the server's `runs at once:`. A ready run of an action at its count stays `queued`, and the worker leases the next ready run of another action, so `customer_report` above always has three slots it can use.
+- **Checked.** N is from 1 to the server's `runs at once:` (a larger number could never be reached, so it is an error naming both lines). Only a durable action's runs wait in the queue, so on any other action the line is an error that says so.
+- **Optional, and not a hidden default.** Leaving it out means the action shares the program's declared count, which the author wrote. No limit is invented.
+- **Order.** Ready runs are still leased in queue order, skipping only actions at their count, so no run is passed over once its action has a free slot.
+
+### Across the tiers
+
+- **Backend:** the queue skips a run whose action is at its count, using the action name each durable run already records.
+- **Frontend:** nothing new to parse in the contract. A run waiting for its action's slot reads `queued`, as a run waiting for any slot does today. The action's line is grammar the shared parser reads.
+- **AI:** an assistant offered `summarize_archive` can start it many times, and the runs queue one at a time. It cannot crowd out the actions people use, and it cannot change the count, which is in the source.
+
+### Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| In the server block: `runs at once: 4, summarize_archive: 1` | It puts an action's limit away from the action, and the line grows with every limited action. |
+| `at most 1 run` on the action's header line | The header already carries the inputs, the type, `uses` and `requires`; a limit there is hard to find. |
+| A weight per action (`summarize_archive` takes 2 slots) | Harder to reason about, and a count answers the problem this solves. |
+| Priorities | A larger design that needs starvation rules; a count per action is the simple form that removes the failure. |
+
+### Question for frontend development
+
+2. `runs at once: <INT>` as one of an action's first lines, beside `assistants:` and in either order: is it safe for your parser? `runs`, `at` and `once` stay contextual words.
+
+### Slices
+
+- [ ] DC-2. The grammar, the checks (range, at most the server's count, durable actions only), the lease that skips an action at its count, and a test where a heavy action at its count leaves a light action's run free to start.
+
 ## Not in scope
 
-- A per-action count. One count for the program's durable runs comes first.
+- Weights and priorities between actions.

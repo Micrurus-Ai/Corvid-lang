@@ -64,7 +64,7 @@ fn record_type<'t>(inner: &Type, types: &HashMap<DefId, &'t IrType>) -> Result<&
     let def_id = match inner {
         Type::Struct(def_id) => *def_id,
         Type::ImportedStruct(imported) => imported.def_id,
-        other => return Err(format!("a partial value must describe a record, not {}", other.display_name())),
+        other => return Err(format!("a partial value must describe a record, not {}", corvid_ir::type_name_among(types.values().copied(), other))),
     };
     types.get(&def_id).copied().ok_or_else(|| format!("unknown record type {def_id:?}"))
 }

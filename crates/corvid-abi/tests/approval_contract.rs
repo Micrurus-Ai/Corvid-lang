@@ -131,3 +131,30 @@ agent noop() -> Bool:
     assert_eq!(generated.expiry_ms, Some(86_400_000));
     assert_eq!(generated.required_role, "FinanceReviewer");
 }
+
+/// An approval not tied to a tool lists each argument as the checker typed
+/// it, named by the variable it passes, so an approver reads each as its
+/// type (approvers OA-2). It once listed every argument as `String`.
+#[test]
+fn an_approval_without_a_tool_lists_its_arguments_typed() {
+    let abi = emit_descriptor(
+        r#"
+pub extern "c"
+agent refund_bot(order_id: String, amount: Float, count: Int) -> Bool:
+    approve ReviewRefund(amount, order_id, count + 1)
+    return true
+"#,
+    );
+    let label = &abi.agents[0].approval_contract.labels[0];
+    assert_eq!(label.label, "ReviewRefund");
+    let args: Vec<(String, serde_json::Value)> =
+        label.args.iter().map(|arg| (arg.name.clone(), serde_json::to_value(&arg.ty).unwrap())).collect();
+    assert_eq!(
+        args,
+        vec![
+            ("amount".to_string(), serde_json::json!({"scalar": "Float"})),
+            ("order_id".to_string(), serde_json::json!({"scalar": "String"})),
+            ("arg_2".to_string(), serde_json::json!({"scalar": "Int"})),
+        ]
+    );
+}

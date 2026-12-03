@@ -27,7 +27,7 @@ mod secret;
 mod signature;
 mod token;
 
-pub use aead::{DataKey, SealError, DATA_KEY_BYTES};
+pub use aead::{DataKey, Keyring, SealError, DATA_KEY_BYTES};
 pub use bytes::Bytes;
 pub use constant_time::constant_time_eq;
 pub use digest::{sha256, sha384, sha512};
