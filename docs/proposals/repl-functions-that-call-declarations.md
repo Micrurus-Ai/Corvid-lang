@@ -58,10 +58,12 @@ The rules:
 
 - [x] RC-1. Carry a lambda binding that calls a declaration as its source with frozen captures; re-declare it at the start of each later turn; rebinding replaces it; `:locals` shows it. Built 2026-12-02, with tests for a call in a later turn, frozen captures, rebinding, a changed declaration shown in the carried function's text, a tool that became `dangerous`, and a function that is not a lambda binding.
 
+- [x] RC-2, 2026-12-03. A list, a record or an option of lambdas built at the prompt, such as `both = [fn (name: String) -> greet(name), fn (name: String) -> greet(name) + "!"]` or `handlers = Handlers(fn (name: String) -> greet(name), 2)`, is carried as its source the same way. The binding's whole right side is carried, not each function on its own: building it again makes the same value and calls nothing (`carried_function::builds_only`: lambdas, literals, list, option and record literals and record constructors only), and each later turn's checks see every call inside its lambdas. Its captures are every value any of its functions read (`carried_function::captured_in`). A list made by a call, or one holding a function read from another local, is still refused by name. Tests: `functions_in_a_list_an_option_or_a_record_built_at_the_prompt_are_carried`, `functions_in_a_carried_list_keep_the_values_they_captured` and `a_list_of_functions_made_by_a_call_is_not_kept`.
+
 ## Not in scope
 
-- Functions held inside records, lists or options that call declarations.
-- A function capturing another source-carried function (filed as the widening).
+- A function read from another local inside a carried list or record (`[f, fn ...]`): write it at the prompt instead.
+- A function capturing another source-carried function (built since, as the widening).
 - Effect rows in function types.
 
 ## As built (RC-1, 2026-12-02)
