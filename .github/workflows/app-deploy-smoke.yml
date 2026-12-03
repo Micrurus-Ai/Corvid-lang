@@ -75,18 +75,18 @@ jobs:
 
       # The L50 step below builds a cdylib for each reference app
       # via `corvid_driver::build_target_to_disk(BuildTarget::Cdylib)`,
-      # which needs `libcorvid_runtime.a` on disk to link against.
+      # which needs `libcorvid_native_runtime.a` on disk to link against.
       # Same constraint that bit the `effect-system-gates` workflow
       # at commit `fcf4ce4`: cargo only emits the `staticlib`
-      # crate-type output when corvid-runtime is the build TARGET,
+      # crate-type output when corvid-native-runtime is the build TARGET,
       # not when it's pulled in as an rlib dep. The prior test
       # steps don't trigger the staticlib emit because `corvid
       # serve` / `corvid deploy package` don't link cdylibs. Build
-      # corvid-runtime explicitly here BEFORE the L50 step so the
-      # staticlib lands at `target/debug/libcorvid_runtime.a`
+      # corvid-native-runtime explicitly here BEFORE the L50 step so the
+      # staticlib lands at `target/debug/libcorvid_native_runtime.a`
       # (the L50 test uses the debug build path, not release).
-      - name: Build corvid-runtime staticlib for L50 cdylib link
-        run: cargo build -p corvid-runtime
+      - name: Build corvid-native-runtime staticlib for L50 cdylib link
+        run: cargo build -p corvid-native-runtime
 
       # v1.0 launch criterion L50 — bilateral verifier green across the
       # production-backend surface. Builds the cdylib for each of the 5

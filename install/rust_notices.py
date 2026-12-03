@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 
-PRODUCTS = {"corvid-cli", "corvid-lsp", "corvid-runtime"}
+PRODUCTS = {"corvid-cli", "corvid-lsp", "corvid-native-runtime"}
 NOTICE_PREFIXES = ("license", "licence", "copying", "copyright", "notice")
 # Some crates omit the license files from their published Cargo package.
 # These copies come from the repository revision recorded by Cargo packaging.

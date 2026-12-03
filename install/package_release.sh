@@ -41,8 +41,8 @@ cp dist/corvid.vsix "$stage/extensions/"
 # `staticlib_discovery::SiblingLibDir` finds it after install
 # (`$CORVID_HOME/lib/<name>`) with no environment setup.
 case "$target" in
-  *windows-msvc*) cp "$release/corvid_runtime.lib" "$stage/lib/" ;;
-  *)              cp "$release/libcorvid_runtime.a" "$stage/lib/" ;;
+  *windows-msvc*) cp "$release/corvid_native_runtime.lib" "$stage/lib/" ;;
+  *)              cp "$release/libcorvid_native_runtime.a" "$stage/lib/" ;;
 esac
 # Python on demand: the plugin the runtime opens on the first Python call.
 case "$target" in

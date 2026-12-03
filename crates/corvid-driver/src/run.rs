@@ -778,7 +778,7 @@ agent main() -> String:
         // wrapped by anyhow context as it bubbles up from
         // `run_via_native_tier`.
         let err = anyhow::anyhow!(
-            "build native binary: link failed: corvid-runtime staticlib missing at `/dev/null/corvid_runtime.lib`. To fix this, ..."
+            "build native binary: link failed: corvid-runtime staticlib missing at `/dev/null/corvid_native_runtime.lib`. To fix this, ..."
         );
         assert!(
             is_missing_staticlib_error(&err),

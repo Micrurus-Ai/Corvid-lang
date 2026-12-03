@@ -2,7 +2,7 @@
 //! checking that it holds the runtime this compiler was built against.
 //!
 //! Every archive holding the runtime exports
-//! `corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL`, named after a
+//! `corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL`, named after a
 //! stamp of the runtime's sources. Before a link, the archive's symbol
 //! index is searched for this compiler's stamp. A stale archive in the
 //! development target directory is rebuilt; any other stale archive is
@@ -41,9 +41,9 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
         return Ok(path);
     }
     let runtime_lib_name = if compiler.is_like_msvc() {
-        "corvid_runtime.lib"
+        "corvid_native_runtime.lib"
     } else {
-        "libcorvid_runtime.a"
+        "libcorvid_native_runtime.a"
     };
     let dev_dir = crate::staticlib_discovery::guess_dev_target_profile_dir();
     // Fast path: the staticlib is already on disk in a location we
@@ -111,9 +111,9 @@ const REBUILD_ATTEMPTS: usize = 3;
 /// moment it exists, and it is checked again before it is used.
 fn settled_copy(path: &Path) -> Result<PathBuf, CodegenError> {
     let Some(dir) = path.parent() else { return Ok(path.to_path_buf()) };
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("corvid_runtime");
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("corvid_native_runtime");
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, "a"));
-    let stamp = corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL.trim_start_matches("corvid_runtime_stamp_");
+    let stamp = corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL.trim_start_matches("corvid_runtime_stamp_");
     let settled = dir.join(format!("{stem}-{stamp}.{extension}"));
     if settled.exists() && holds_this_runtime(&settled)? {
         return Ok(settled);
@@ -187,7 +187,7 @@ fn holds_this_runtime(path: &Path) -> Result<bool, CodegenError> {
             return Ok(holds);
         }
     }
-    let holds = archive_holds_symbol(path, corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL)
+    let holds = archive_holds_symbol(path, corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL)
         .map_err(|err| CodegenError::link(format!("read the symbol index of `{}`: {err}", path.display())))?;
     checked.insert(path.to_path_buf(), (identity.0, identity.1, holds));
     Ok(holds)
@@ -258,16 +258,16 @@ mod tests {
     #[test]
     fn a_checked_archive_is_linked_from_a_settled_copy() {
         let dir = tempfile::tempdir().unwrap();
-        let symbol = corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL;
+        let symbol = corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL;
         let index = format!("   {symbol} ");
-        let path = dir.path().join("libcorvid_runtime.a");
+        let path = dir.path().join("libcorvid_native_runtime.a");
         std::fs::write(&path, archive(&[("/", index.as_bytes()), ("stamp.o/", b"code")])).unwrap();
-        let older = dir.path().join("libcorvid_runtime-0000.a");
+        let older = dir.path().join("libcorvid_native_runtime-0000.a");
         std::fs::write(&older, b"an older runtime").unwrap();
 
         let settled = crate::runtime_staticlib::settled_copy(&path).unwrap();
         let stamp = symbol.trim_start_matches("corvid_runtime_stamp_");
-        assert_eq!(settled, dir.path().join(format!("libcorvid_runtime-{stamp}.a")));
+        assert_eq!(settled, dir.path().join(format!("libcorvid_native_runtime-{stamp}.a")));
         assert_eq!(std::fs::read(&settled).unwrap(), std::fs::read(&path).unwrap());
         assert!(!older.exists(), "a copy for another runtime is removed");
         assert_eq!(crate::runtime_staticlib::settled_copy(&path).unwrap(), settled, "the copy is reused");
@@ -293,7 +293,7 @@ fn build_runtime_staticlib(
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     let mut cmd = Command::new("cargo");
-    cmd.arg("build").arg("-p").arg("corvid-runtime");
+    cmd.arg("build").arg("-p").arg("corvid-native-runtime");
     if profile.eq_ignore_ascii_case("release") {
         cmd.arg("--release");
     }

@@ -6,11 +6,11 @@ license.workspace = true
 description = "Native runtime for Corvid: tool dispatch, approvals, LLM adapters, tracing."
 
 [lib]
-# `lib` (rlib) keeps Rust crates (corvid-driver, corvid-vm, etc.) able to
-# depend on us as a normal Rust crate. `staticlib` produces a `.lib`/`.a`
-# that the native codegen links into every compiled Corvid binary so
-# generated code can call into tokio and the Corvid runtime.
-crate-type = ["lib", "staticlib"]
+# The runtime as a Rust crate. The archive native builds link is
+# `corvid-native-runtime`'s staticlib, which holds this crate and the
+# interpreter; the runtime cannot hold the interpreter itself, because
+# the interpreter depends on it.
+crate-type = ["lib"]
 
 [build-dependencies]
 # corvid-runtime's build.rs compiles the C runtime files (`runtime/*.c`)
@@ -20,8 +20,6 @@ crate-type = ["lib", "staticlib"]
 # `corvid_release`, `corvid_string_from_bytes`, etc.) the ABI and FFI
 # bridge layers use.
 cc = "1"
-# The runtime stamp a native build checks the linked archive against.
-corvid-source-stamp = { workspace = true }
 
 [dependencies]
 corvid-models = { workspace = true }
