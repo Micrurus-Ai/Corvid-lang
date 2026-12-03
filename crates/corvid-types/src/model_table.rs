@@ -4,16 +4,26 @@
 //! program.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 pub use corvid_models::LoadedModel;
 
 #[derive(Debug, Clone, Default)]
 pub struct ModelTable {
     pub models: HashMap<String, LoadedModel>,
+    /// The model files each imported module opens, by the module's path,
+    /// so a signature read from that module (`Embedding<minilm>` where the
+    /// module imports `minilm`) is typed against the module's own model.
+    pub imported: HashMap<PathBuf, HashMap<String, LoadedModel>>,
 }
 
 impl ModelTable {
     pub fn get(&self, name: &str) -> Option<&LoadedModel> {
         self.models.get(name)
+    }
+
+    /// The model the module at `module` imports as `name`.
+    pub fn imported_by(&self, module: &Path, name: &str) -> Option<&LoadedModel> {
+        self.imported.get(module).and_then(|models| models.get(name))
     }
 
     pub fn is_empty(&self) -> bool {

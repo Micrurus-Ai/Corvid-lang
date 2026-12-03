@@ -259,9 +259,15 @@ impl<'a> Checker<'a> {
         if let Some(embedding) = declared.and_then(declared_embedding) {
             return Type::Embedding(embedding);
         }
-        // A model folder the module imports is opened with the module, out
-        // of this file's sight: its vectors get an identity of their own,
-        // so they are kept from every other model's rather than let through.
+        // A model folder the module imports: the driver opens every module's
+        // folders before checking, so its type is the folder's, the same
+        // identity the module itself sees.
+        if let Some(crate::LoadedModel::Embedder(encoder)) = self.models.and_then(|models| models.imported_by(&module.path, &model.name)) {
+            return Type::Embedding(local_embedding(&model.name, encoder));
+        }
+        // A folder that did not open (its error is reported with the
+        // module) gets an identity of its own, so its vectors are kept from
+        // every other model's rather than let through.
         Type::Embedding(crate::EmbeddingOf {
             model: model.name.clone(),
             dimension: 0,

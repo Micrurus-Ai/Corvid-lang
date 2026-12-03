@@ -98,9 +98,16 @@ pub(crate) fn typecheck_with_sources(
         let (modules, load_errors, digest) = resolve_module_graph(file, source_path, open_source);
         let mut diagnostics = model_diagnostics;
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
+        // Every module's model files open before any file is checked, so a
+        // signature read from a module is typed against the module's own
+        // models wherever it is read.
+        let (opened, opening_diagnostics) = open_module_models(&modules, config);
+        diagnostics.extend(opening_diagnostics);
+        let mut models = models;
+        models.imported = imported_model_files(&opened);
         let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
         let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(file, &modules, source_path, &models, config, open_source);
+            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source);
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
             result: DriverTypecheck {
@@ -182,11 +189,39 @@ pub(crate) fn lower_driver_file(
     }
 }
 
+/// Each imported module's model files, opened relative to the module's
+/// file, and the errors opening them, shown in the module.
+fn open_module_models(modules: &ModuleResolution, config: Option<&CorvidConfig>) -> (HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
+    let mut opened = HashMap::new();
+    let mut diagnostics = Vec::new();
+    let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
+    loaded.sort_by(|a, b| a.path.cmp(&b.path));
+    for module in loaded {
+        if !model_imports::has_model_imports(&module.file) {
+            continue;
+        }
+        let (models, errors) = model_imports::load_model_imports(&module.file, &module.path, config);
+        diagnostics.extend(errors.into_iter().map(|diagnostic| Diagnostic {
+            origin: Some((module.path.clone(), module.source.clone())),
+            ..diagnostic
+        }));
+        opened.insert(module.path.clone(), models);
+    }
+    (opened, diagnostics)
+}
+
+/// The model files each module opened, as a checker reads them through
+/// [`ModelTable::imported_by`].
+fn imported_model_files(opened: &HashMap<PathBuf, ModelTable>) -> HashMap<PathBuf, HashMap<String, corvid_types::LoadedModel>> {
+    opened.iter().map(|(path, table)| (path.clone(), table.models.clone())).collect()
+}
+
 fn typecheck_imported_modules(
     root_file: &corvid_ast::File,
     modules: &ModuleResolution,
     root_path: &Path,
     root_models: &ModelTable,
+    mut opened: HashMap<PathBuf, ModelTable>,
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> (HashMap<PathBuf, Checked>, HashMap<PathBuf, contract_types::Imports>, HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
@@ -213,17 +248,11 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..Diagnostic::from(err)
         }));
-        // Each module's model imports open with the module, relative to its
-        // file, so its calls are typed against its own model files.
-        let (module_models, model_diagnostics) = if model_imports::has_model_imports(&module.file) {
-            model_imports::load_model_imports(&module.file, &module.path, config)
-        } else {
-            (ModelTable::default(), Vec::new())
-        };
-        diagnostics.extend(model_diagnostics.into_iter().map(|diagnostic| Diagnostic {
-            origin: Some((module.path.clone(), module.source.clone())),
-            ..diagnostic
-        }));
+        // Each module's calls are typed against its own model files, opened
+        // relative to its file by `open_module_models`, and it reads the
+        // modules it imports with theirs.
+        let mut module_models = opened.remove(&module.path).unwrap_or_default();
+        module_models.imported = root_models.imported.clone();
         // A declared model is known by its name across the program too: its
         // agents call it, prompts route to it and its vectors are typed by
         // it, so two files may declare one name only as the same model.
