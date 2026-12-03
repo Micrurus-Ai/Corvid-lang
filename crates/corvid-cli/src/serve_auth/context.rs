@@ -221,9 +221,8 @@ fn random_csrf_secret() -> Vec<u8> {
             return secret.into_bytes();
         }
     }
-    use rand_core::{OsRng, RngCore};
     let mut secret = vec![0u8; 32];
-    OsRng.fill_bytes(&mut secret);
+    corvid_crypto::fill_random(&mut secret).expect("the operating system supplies entropy");
     secret
 }
 

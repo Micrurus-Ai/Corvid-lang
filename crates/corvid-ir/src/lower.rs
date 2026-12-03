@@ -438,6 +438,7 @@ impl<'a> Lowerer<'a> {
                                 location: location.clone(),
                                 keep_seconds: corvid_types::traces::keep_seconds(count, unit).unwrap_or(0),
                                 export: recording.export.as_ref().map(|export| export.endpoint_env.clone()),
+                                export_auth: recording.export.as_ref().and_then(|export| export.auth.as_ref()).map(lower_connector_auth),
                             },
                             _ => crate::types::IrTraces::Off,
                         },
@@ -3048,7 +3049,7 @@ fn upload_format_tag(ty: &TypeRef) -> Option<String> {
 /// Lower a connector's `auth:` clause (slice 52g-3). Only the secret
 /// reference NAMES are carried — never a literal value — so a trace can
 /// name which secret was used without ever revealing it.
-fn lower_connector_auth(auth: &ConnectorAuth) -> IrConnectorAuth {
+pub fn lower_connector_auth(auth: &ConnectorAuth) -> IrConnectorAuth {
     match auth {
         ConnectorAuth::Bearer(secret) => IrConnectorAuth::Bearer {
             secret: secret.name.clone(),

@@ -321,8 +321,8 @@ pub(super) fn build_tracer_from_env_or_default() -> Tracer {
     });
     // A block that exports names its collector; one that is not set stops
     // the program now, as it stops `corvid serve` (lineage L4).
-    if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), .. }) = &declared {
-        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, "corvid-native") {
+    if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), export_auth, .. }) = &declared {
+        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, export_auth.as_ref(), "corvid-native") {
             Ok(exporter) => {
                 let _ = RUN_EXPORTER.set(exporter);
             }

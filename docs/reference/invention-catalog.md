@@ -478,7 +478,7 @@ Spec: [batch requests](../book/11-prompts.md#batch-requests), [the job journal](
 Tour: `corvid tour --topic batch-requests`
 Roadmap: [batch requests](../proposals/batch-requests.md)
 Proof: [batch_prompts](../../crates/corvid-driver/tests/batch_prompts.rs) + [openai_batch](../../crates/corvid-driver/tests/openai_batch.rs) + [anthropic_batch](../../crates/corvid-driver/tests/anthropic_batch.rs) + [job_journal](../../crates/corvid-driver/tests/job_journal.rs) + [contract_cost](../../crates/corvid-driver/tests/contract_cost.rs) + [serve_durable_runs](../../crates/corvid-cli/tests/serve_durable_runs.rs)
-Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; a batch prompt that calls functions on Anthropic (OpenAI sends each turn as its own batch), grouping calls into one provider batch, and Gemini's batch mode are later steps; serve's worker takes one durable run at a time.
+Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; grouping calls into one provider batch, and Gemini's batch mode are later steps; serve's worker takes one durable run at a time.
 
 #### Replay And Receipts
 
