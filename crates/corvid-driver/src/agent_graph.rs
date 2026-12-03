@@ -302,21 +302,18 @@ pub fn agent_graph(
         }
     }
 
-    let mut per_agent: BTreeMap<&str, usize> = BTreeMap::new();
-    let all_schedules: Vec<ScheduleRoot> = file
+    let declared_schedules: Vec<&corvid_ast::ScheduleDecl> = file
         .decls
         .iter()
         .filter_map(|decl| match decl {
             Decl::Schedule(schedule) => Some(schedule),
             _ => None,
         })
-        .map(|schedule| {
-            let count = per_agent.entry(schedule.target.name.as_str()).or_insert(0);
-            *count += 1;
-            let id = match *count {
-                1 => format!("schedule:{}", schedule.target.name),
-                n => format!("schedule:{}#{n}", schedule.target.name),
-            };
+        .collect();
+    let all_schedules: Vec<ScheduleRoot> = declared_schedules
+        .iter()
+        .zip(corvid_ast::schedule_ids(declared_schedules.iter().copied()))
+        .map(|(schedule, id)| {
             ScheduleRoot {
                 id,
                 cron: schedule.cron.clone(),
