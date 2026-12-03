@@ -465,6 +465,12 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
   search's, and on PostgreSQL the column records its model, so a search
   over vectors another model made is refused by name rather than ranked
   as if comparable, even in rows it does not return.
+- `corvid migrate plan` records the model each embedding column is made
+  for, in a `corvid_embedding_models` table its migrations write. A model
+  changed under the same declared name, even at the same length, is
+  refused when planning, before any migration is written or any row is
+  read: add a new column, embed the text into it, then retire the old
+  one. A `renamed from` keeps the record.
 - A page receives each result as `{"item": ..., "score": ...}`. The
   row's embedding fields are left out, as the application contract
   describes the row: a vector never leaves the server.

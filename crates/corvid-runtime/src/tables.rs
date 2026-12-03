@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 mod conflict;
 mod dialect;
+mod embedding_record;
 mod live;
 mod live_order;
 pub mod exact_columns;
@@ -47,6 +48,7 @@ pub use dialect::TableEngine;
 pub use indexes::{approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, QueryShape, TableIndex};
 pub use exact_columns::{parse_zoned_time_column_text, register_sqlite_collations, zoned_time_column_text};
 pub use transaction::TableTransaction;
+pub use embedding_record::{create_record_table_sql, plan_embedding_records, RECORD_TABLE as EMBEDDING_RECORD_TABLE};
 pub use migration::{plan_table_change, StoredColumn, TableChange};
 pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, NearestOrder, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
 pub use nearest::{cosine_similarity, rank_nearest};

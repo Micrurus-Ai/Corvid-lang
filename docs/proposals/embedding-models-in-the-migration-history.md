@@ -51,7 +51,7 @@ This is the same table on both engines, written in one place and read by the pla
 
 ## Slices
 
-- [ ] MI-1. The record table and the planner: created and filled by planned migrations on both engines, compared at plan time, with renames, retirement and older histories (PostgreSQL comments read once). Tests: a swapped model is refused with the new-column advice, a rename keeps its record, an older history is recorded once, and the plan stays a no-op after `migrate up`.
+- [x] MI-1 (built 2026-12-03). The record table and the planner: created and filled by planned migrations on both engines, compared at plan time, with renames, retirement and older histories (PostgreSQL comments read once). Tests: a swapped model is refused with the new-column advice, a rename keeps its record, an older history is recorded once, and the plan stays a no-op after `migrate up`.
 - [ ] MI-2. The runtime's PostgreSQL first-use check reads the record table, and new migrations stop writing the column comment.
 
 ## Non-scope
