@@ -1588,6 +1588,9 @@ pub struct IrDatabase {
     /// key(secret("NAME"))` (encryption at rest K2). Its `Secret` columns
     /// are sealed with it.
     pub encryption_key_secret: Option<String>,
+    /// The secret naming the key being rotated away from, from
+    /// `previous: secret("NAME")` (K4). It still opens rows sealed under it.
+    pub encryption_previous_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -344,7 +344,7 @@ type Order:
         r#"database library:
     engine: sqlite
     location: env("LIBRARY_DATABASE")
-    encryption: key(secret("LIBRARY_DATA_KEY"))
+    encryption: key(secret("LIBRARY_DATA_KEY"), previous: secret("LIBRARY_DATA_KEY_2025"))
 
 table Shelf:
     key shelf: Int

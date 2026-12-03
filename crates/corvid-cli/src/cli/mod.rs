@@ -36,6 +36,7 @@ pub mod release;
 pub mod review_queue;
 pub mod root;
 pub mod schedule;
+pub mod keys;
 pub mod trace;
 pub mod upgrade;
 

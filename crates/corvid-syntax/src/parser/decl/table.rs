@@ -251,9 +251,8 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `encryption: key(secret("NAME"))` (encryption at rest K2). A
-    /// rotation's `previous:` key is K4, so it is refused by name rather
-    /// than read and ignored.
+    /// `encryption: key(secret("NAME"))` (encryption at rest K2), with
+    /// `previous: secret("OLD")` while rotating (K4): one previous key.
     fn parse_database_encryption(&mut self) -> Result<corvid_ast::DatabaseEncryption, ParseError> {
         let start = self.peek_span();
         self.bump(); // encryption
@@ -283,19 +282,48 @@ impl<'a> Parser<'a> {
             other => return Err(expected(&other, self.peek_span())),
         };
         self.expect(TokKind::RParen, "`)` after the secret's name")?;
+        let mut previous = None;
         if matches!(self.peek(), TokKind::Comma) {
-            return Err(ParseError {
+            self.bump();
+            let previous_expected = |got: &TokKind, span| ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
-                    got: "a second argument to `key(...)`".into(),
-                    expected: "one key for now; reading rows under a `previous:` key while rotating is encryption at rest K4, on the roadmap".into(),
+                    got: describe_token(got),
+                    expected: "`previous: secret(\"NAME\")`, the key being rotated away from".into(),
                 },
-                span: self.peek_span(),
+                span,
+            };
+            if !self.peek_ident_is("previous") {
+                return Err(previous_expected(self.peek(), self.peek_span()));
+            }
+            self.bump(); // previous
+            self.expect(TokKind::Colon, "`:` after `previous`")?;
+            if !self.peek_ident_is("secret") {
+                return Err(previous_expected(self.peek(), self.peek_span()));
+            }
+            self.bump(); // secret
+            self.expect(TokKind::LParen, "`(` after `secret`")?;
+            previous = Some(match self.peek().clone() {
+                TokKind::StringLit(name) if !name.trim().is_empty() => {
+                    self.bump();
+                    name
+                }
+                other => return Err(previous_expected(&other, self.peek_span())),
             });
+            self.expect(TokKind::RParen, "`)` after the previous secret's name")?;
+            if matches!(self.peek(), TokKind::Comma) {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: "a third argument to `key(...)`".into(),
+                        expected: "the current key and one `previous:` key; finish one rotation, with every row sealed again under the current key, before starting the next".into(),
+                    },
+                    span: self.peek_span(),
+                });
+            }
         }
         self.expect(TokKind::RParen, "`)` after `key(...)`")?;
         let span = start.merge(self.prev_span());
         self.expect_newline()?;
-        Ok(corvid_ast::DatabaseEncryption { secret, span })
+        Ok(corvid_ast::DatabaseEncryption { secret, previous, span })
     }
 
     fn parse_database_setting(
