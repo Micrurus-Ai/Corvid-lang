@@ -538,6 +538,13 @@ pub(super) fn define_agent(
         let mut scope_stack: Vec<Vec<(LocalId, Variable)>> = vec![Vec::new()];
         let mut loop_stack: Vec<LoopCtx> = Vec::new();
 
+        // The agent's trace frame (native agent nesting NN-1): entered here,
+        // left by each return of its body.
+        let name = super::prompt::emit_string_const(&mut builder, module, runtime, &agent.name, agent.span)?;
+        let enter = module.declare_func_in_func(runtime.agent_enter, builder.func);
+        builder.ins().call(enter, &[name]);
+        let outer_body = runtime.in_agent_body.replace(true);
+
         for (i, p) in agent.params.iter().enumerate() {
             let block_arg = builder.block_params(entry)[i];
             let ty = cl_type_for(&p.ty, p.span)?;
@@ -615,6 +622,7 @@ pub(super) fn define_agent(
             }
             BlockOutcome::Terminated => {}
         }
+        runtime.in_agent_body.set(outer_body);
 
         builder.finalize();
     }

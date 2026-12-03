@@ -17,8 +17,15 @@
 //! work polled in one task keeps its own frame. Before a `parallel:`
 //! block hands its arms buffered tracers, pending starts are written (see
 //! [`crate::tracing::Tracer::buffered`]), so an arm's buffer never holds an
-//! ancestor's start. Native code keeps no frames yet: its steps sit
-//! directly under the run.
+//! ancestor's start.
+//!
+//! Native code keeps the same frames on a thread-local stack (native
+//! agent nesting NN-1, `docs/proposals/native-agent-nesting.md`): a
+//! compiled agent enters and leaves through `corvid_agent_enter` and
+//! `corvid_agent_leave`, and the tracer reads that stack when there is no
+//! task-local frame. A call's future runs on the native thread through
+//! `wait`, so its events see the stack directly. Agents inside a parallel
+//! arm keep no frames yet (NN-2).
 
 use crate::tracing::{now_ms, Tracer};
 use corvid_trace_schema::TraceEvent;
@@ -30,10 +37,43 @@ struct Frame {
     agent: String,
     parent: Option<Arc<Frame>>,
     started: AtomicBool,
+    /// A compiled run's entry agent, which the run stands for: it writes no
+    /// start or finish of its own.
+    root: bool,
 }
 
 tokio::task_local! {
     static CURRENT: Arc<Frame>;
+}
+
+thread_local! {
+    /// The frames of the compiled agents running on this native thread,
+    /// innermost last.
+    static NATIVE: std::cell::RefCell<Vec<Arc<Frame>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A compiled agent `agent` begins: push its frame, which writes nothing
+/// until a traced event is written inside it. The first agent on an empty
+/// stack is the run's own entry, which the run itself stands for, as on the
+/// interpreter: its frame counts as written, so it never writes a start or
+/// a finish.
+pub(crate) fn native_enter(agent: &str) {
+    NATIVE.with(|stack| {
+        let mut stack = stack.borrow_mut();
+        let parent = stack.last().cloned();
+        let root = parent.is_none();
+        stack.push(Arc::new(Frame { agent: agent.to_string(), parent, started: AtomicBool::new(root), root }));
+    });
+}
+
+/// The innermost compiled agent ends, `ok` unless an outage is unwinding
+/// out of it: pop its frame, and write `AgentFinished` if its start was
+/// written.
+pub(crate) fn native_leave(tracer: &Tracer, ok: bool) {
+    let Some(frame) = NATIVE.with(|stack| stack.borrow_mut().pop()) else { return };
+    if !frame.root && frame.started.load(Ordering::Acquire) {
+        tracer.emit(TraceEvent::AgentFinished { ts_ms: now_ms(), run_id: tracer.run_id().to_string(), agent: frame.agent.clone(), ok });
+    }
 }
 
 /// Run an agent's `body` as a frame. With tracing off this only awaits
@@ -49,6 +89,7 @@ where
         agent: agent.to_string(),
         parent: CURRENT.try_with(Arc::clone).ok(),
         started: AtomicBool::new(false),
+        root: false,
     });
     let outcome = CURRENT.scope(Arc::clone(&frame), body).await;
     if frame.started.load(Ordering::Acquire) {
@@ -66,7 +107,8 @@ where
 /// task, outermost first, through `write`. Called by the tracer before
 /// any other event, and before arms get buffered tracers.
 pub(crate) fn write_pending_starts(run_id: &str, mut write: impl FnMut(TraceEvent)) {
-    let Ok(innermost) = CURRENT.try_with(Arc::clone) else { return };
+    let innermost = CURRENT.try_with(Arc::clone).ok().or_else(|| NATIVE.with(|stack| stack.borrow().last().cloned()));
+    let Some(innermost) = innermost else { return };
     let mut pending = Vec::new();
     let mut frame = Some(innermost);
     while let Some(current) = frame {

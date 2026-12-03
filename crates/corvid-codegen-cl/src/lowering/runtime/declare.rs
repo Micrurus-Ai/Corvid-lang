@@ -442,6 +442,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let register_connectors_id = module
         .declare_function("corvid_register_connectors", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_connectors: {e}"), Span::new(0, 0)))?;
+    let agent_enter_id = module
+        .declare_function("corvid_agent_enter", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare agent_enter: {e}"), Span::new(0, 0)))?;
+    let agent_leave_id = module
+        .declare_function("corvid_agent_leave", Linkage::Import, &module.make_signature())
+        .map_err(|e| CodegenError::cranelift(format!("declare agent_leave: {e}"), Span::new(0, 0)))?;
     let register_models_id = module
         .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
@@ -940,6 +946,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         // stabilized in production.
         in_match_operand: Default::default(),
         next_variable: Default::default(),
+        agent_enter: agent_enter_id,
+        agent_leave: agent_leave_id,
+        in_agent_body: Default::default(),
         dup_drop_enabled: crate::dup_drop_pass_enabled(),
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
