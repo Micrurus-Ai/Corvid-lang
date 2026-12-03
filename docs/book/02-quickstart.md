@@ -1,77 +1,75 @@
 # Quickstart
 
-Run a Corvid application, replay its first result, then write a typed model call and read a file through the standard library. You can complete the starter, replay and file examples offline.
+Run a Corvid application with an AI step, offline and with no account, replay it, then ask a new question and connect a real model. You can complete the first two steps with nothing but the `corvid` binary.
 
-## Step 1 — Make a project
+## Step 1 — Make a project and run it
 
 ```sh
 corvid new hello-corvid
 cd hello-corvid
-```
-
-Open `src/main.cor` to edit your app. Project settings live in `corvid.toml`. Import standard modules directly, for example `import "std:time" use time_now_utc`. The compiler supplies these modules. Use `corvid new --with-python-tools` to include a Python tool example.
-
-The scaffolded `corvid.toml` declares the executing-I/O security
-boundaries from day one: `[io] root = "."` confines file access to the
-project directory, and `[http] allow = []` fails HTTP egress closed
-until you name trusted hosts.
-
-Check and run the starter before editing it.
-
-```sh
-corvid check
 corvid run
-corvid trace list
 ```
 
-The starter greets you with the current UTC time. Copy the JSONL path from the last column of the trace list and pass it to replay while the original source is still in place. Replace `TRACE_PATH` below with that path.
+```text
+Hello, Corvid! It is 2026-12-03T12:51:41.023Z
+Summary: The report is due Friday, and you also need to call the bank and buy milk.
+```
+
+The starter in `src/main.cor` greets you, then asks a typed prompt to summarize some notes:
+
+```text
+type Summary:
+    text: String
+    urgent: Bool
+
+prompt summarize(notes: String) -> Summary:
+    """
+    Summarize these notes in one sentence and say whether anything is urgent: {notes}
+    """
+```
+
+No model was called. The project's `corvid.toml` says where answers come from:
+
+```toml
+[models]
+answers = "recorded"
+```
+
+`recorded` answers each model call from `answers/`, here `answers/summarize.jsonl`, which holds the question the prompt asked and its typed answer. The answer is decoded through the prompt's return type, `Summary`, exactly as a live model's would be, so `summary.text` and `summary.urgent` are checked by the compiler either way.
+
+The scaffolded `corvid.toml` also declares the security boundaries from day one: `[io] root = "."` confines file access to the project directory, and `[http] allow = []` fails HTTP egress closed until you name trusted hosts.
+
+Every run is recorded. List the runs, then replay the last one while the source is still in place, replacing `TRACE_PATH` with the path from the list's last column:
 
 ```sh
+corvid trace list
 corvid replay TRACE_PATH --source src/main.cor
 ```
 
-The replay prints the greeting with the **same timestamp**. It reads the clock result recorded by the first run.
+The replay prints the same greeting with the **same timestamp**, because it reads the clock result the first run recorded.
 
-## Step 2 — Write the entry point
+## Step 2 — Ask a different question
 
-Replace
-`src/main.cor` with an LLM-backed program:
-
-```corvid
-effect llm_call:
-    cost: $0.005
-    latency: medium
-    confidence: 0.9
-
-prompt summarize(text: String) -> String uses llm_call:
-    "Summarize the following in one sentence: {text}"
-
-agent main() -> String:
-    article = "The compiler should see what your AI is doing."
-    return summarize(article)
-```
-
-- `effect llm_call` declares a named effect with three dimensions: cost,
-  latency, confidence. Every prompt that uses this effect inherits these
-  bounds.
-- `prompt summarize` is a function backed by an LLM call. Its body is a
-  single template string — `{text}` interpolates the parameter. Its
-  return type is `String`, its effect row says it uses `llm_call`.
-- `agent main` is the program entry. Agents compose prompts and tools.
-
-## Step 3 — Run the prompt
-
-Select your provider and model through `CORVID_MODEL` and configure its credential in the environment. For an OpenAI-compatible local server, use `CORVID_MODEL=openai-compat:http://127.0.0.1:PORT/v1:MODEL`, replacing `PORT` and `MODEL` with the server's values. To check the program offline, use `corvid check src/main.cor`.
+In `src/main.cor`, change the notes, for example `Buy milk.` to `Buy bread.`, and run again:
 
 ```sh
-corvid run src/main.cor --target interp
+corvid run
 ```
 
-The interpreter displays the generated text with its source information. The text depends on the model's response.
+The run stops, naming the prompt and the question it has no recorded answer for, and showing how to record one. It never guesses an answer or quietly calls a model. You have two ways forward:
 
-```text
-Grounded("The compiler can track what an AI application does.", sources: [])
+- add a line to `answers/summarize.jsonl` by hand, with the new question and the answer you want; or
+- record a real model's answer, as in Step 3.
+
+## Step 3 — Connect a model
+
+Set a provider's key, such as `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and record the model's answer:
+
+```sh
+corvid run --live --record
 ```
+
+The model answers, and its answer is written to `answers/summarize.jsonl`, so the next `corvid run` answers offline again. To ask the model on every run, change `answers = "recorded"` to `answers = "live"` in `corvid.toml`. `corvid run` then prints which provider and model answered. To pick a model, set `CORVID_MODEL`. For an OpenAI-compatible local server, use `CORVID_MODEL=openai-compat:http://127.0.0.1:PORT/v1:MODEL`.
 
 ## Step 4 — Read a real file (the executing-I/O surface)
 
