@@ -39,6 +39,8 @@ pub enum NotNativeReason {
         module: String,
     },
     /// A local model file (B51), which runs on the interpreter for now.
+    /// A prompt clause native code does not honour yet, by name.
+    PromptClauseNotNative { prompt: String, clause: String },
     /// A model import native code cannot call yet (NL-2b), and why.
     ModelNotNative { file: String, reason: String },
     ModelImport {
@@ -140,6 +142,9 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses the model `{file}` - tokenizers, speech, embedding, reranking and language models run on the interpreter; native calls of them are planned (native local models NL-3, NL-4)"
             ),
+            Self::PromptClauseNotNative { prompt, clause } => {
+                write!(f, "prompt `{prompt}` declares {clause}, which runs on the interpreter for now")
+            }
             Self::ModelNotNative { file, reason } => write!(f, "program imports the model `{file}`, which {reason}"),
             Self::EntryBoundary { reason } => write!(f, "{reason}"),
             Self::HostNotSupported { reason } => write!(f, "{reason}"),
@@ -288,6 +293,7 @@ struct ScanContext<'a> {
     has_tools_lib: bool,
     connectors: &'a [corvid_ir::IrConnector],
     tools: &'a [corvid_ir::IrTool],
+    prompts: &'a [corvid_ir::IrPrompt],
 }
 
 /// Why native code cannot call connector operation `tool_id` yet, or
@@ -337,7 +343,7 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
-    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools };
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts };
     if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: module.clone() });
     }
@@ -625,6 +631,15 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 IrCallKind::Prompt { .. } if args.iter().any(|arg| matches!(arg.ty, Type::Function { .. })) => {
                     return Err(NotNativeReason::PromptToolsRequireInterpreter);
                 }
+                // A prompt clause native code does not honour sends the
+                // program to the interpreter, by name, never degraded.
+                IrCallKind::Prompt { def_id } if context.prompts.iter().find(|prompt| prompt.id == *def_id).and_then(corvid_codegen_cl::prompt_support::native_prompt_refusal).is_some() => {
+                    let prompt = context.prompts.iter().find(|prompt| prompt.id == *def_id).expect("checked above");
+                    return Err(NotNativeReason::PromptClauseNotNative {
+                        prompt: prompt.name.clone(),
+                        clause: corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt).expect("checked above").to_string(),
+                    });
+                }
                 IrCallKind::Prompt { .. } => {
                     // Prompt calls compile and run natively: arguments and
                     // replies cross in the public JSON form through the
@@ -815,6 +830,26 @@ agent main() -> Int:
 "#).expect("valid program using a tool and list sorting");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
+    }
+
+    /// A prompt clause native code does not honour sends the program to the
+    /// interpreter, naming the clause, instead of being dropped from the
+    /// native call; an unconditional `route: _ -> model` is honoured.
+    #[test]
+    fn a_prompt_clause_native_code_ignores_is_refused_by_name() {
+        let models = "model fast:\n    provider: openai\n    name: \"gpt-4o-mini\"\n\nmodel careful:\n    provider: openai\n    name: \"gpt-4o\"\n\n";
+        let ability = |prompt_body: &str| {
+            let src = format!("{models}prompt answer(question: String) -> String:\n{prompt_body}    \"Answer {{question}}\"\n\nagent main() -> String:\n    return answer(\"why\")\n");
+            native_ability(&crate::compile_to_ir(&src).unwrap_or_else(|e| panic!("{e:#?}")))
+        };
+        assert!(ability("").is_ok(), "a plain prompt runs natively");
+        assert!(ability("    route:\n        _ -> fast\n").is_ok(), "an unconditional route runs natively");
+        let refused = |body: &str, clause: &str| match ability(body) {
+            Err(NotNativeReason::PromptClauseNotNative { clause: found, .. }) => assert!(found.contains(clause), "{found}"),
+            other => panic!("{body}: expected a refusal naming {clause}, got {other:?}"),
+        };
+        refused("    route:\n        question.length() > 40 -> careful\n        _ -> fast\n", "guards");
+        refused("    with temperature 0.2\n", "sampling");
     }
 
     /// Each form native code does not run yet is named for what it is. These
