@@ -52,8 +52,8 @@ How typed arguments read in a policy is settled in OA-2. Each approval site has 
 
 ## Slices
 
-- [ ] OA-1a. `corvid-native-runtime` becomes the one archive native builds link, renamed everywhere it is named, including the installers and the release archive. No behaviour changes.
-- [ ] OA-1b. `ApproverEngine` in the runtime, `corvid-vm`'s implementation, its installer called by library targets, `corvid approver simulate` on the same engine, the mini evaluator deleted, and the size cost measured. Tests: a policy using `match`, a method call and a loop decides the same in simulate and in a loaded `cdylib`; a library without the engine refuses loading by name; the existing `approval_bridge.rs` and `cdylib_catalog.rs` pass unchanged.
+- [x] OA-1a (2026-12-03). `corvid-native-runtime` becomes the one archive native builds link, renamed everywhere it is named, including the installers and the release archive. No behaviour changes.
+- [x] OA-1b (2026-12-03). `ApproverEngine` in the runtime, `corvid-vm`'s implementation, its installer called by library targets, `corvid approver simulate` on the same engine, the mini evaluator deleted, and the size cost measured. Tests: a policy using `match`, a method call and a loop decides the same in simulate and in a loaded `cdylib`; a library without the engine refuses loading by name; the existing `approval_bridge.rs` and `cdylib_catalog.rs` pass unchanged.
 - [ ] OA-2. A `Decimal` `budget_remaining_usd`, with the C API's money given as decimal text next to the existing number, and typed arguments in the form this proposal's OA-2 section settles first. Changing how a policy reads its arguments is a breaking change, so it is written up before it is built.
 
 ## Not in scope
