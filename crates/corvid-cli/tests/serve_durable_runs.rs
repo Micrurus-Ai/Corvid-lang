@@ -156,8 +156,8 @@ fn a_plain_post_to_a_durable_action_is_refused_by_name() {
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
     let ana = seed_actor(&data, "ana", "sorter");
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let _served = Served(serve_command(dir.path(), Some(&data), port).stdout(std::process::Stdio::null()).spawn().unwrap());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut serve_command(dir.path(), Some(&data), 0));
+    let _served = Served(child);
     let deadline = Instant::now() + Duration::from_secs(60);
     while request(port, "GET", "/healthz", "", &[]).is_none() {
         assert!(Instant::now() < deadline, "server did not start");
@@ -201,22 +201,22 @@ impl App {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("main.cor"), source).unwrap();
         std::fs::create_dir_all(dir.path().join("state")).unwrap();
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        let mut app = Self { dir, port, served: None, latency };
+        let mut app = Self { dir, port: 0, served: None, latency };
         app.restart();
         app
     }
 
-    /// Stop the server, if it runs, and start it again on the same data.
+    /// Stop the server, if it runs, and start it again on the same data,
+    /// on a port it binds itself.
     fn restart(&mut self) {
         self.served = None;
-        let child = serve_command(self.dir.path(), Some(&self.data()), self.port)
-            .env("CORVID_TEST_MOCK_LLM", "1")
-            .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
-            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", self.latency.to_string())
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let (child, port) = serve_support::serve_on_its_own_port(
+            serve_command(self.dir.path(), Some(&self.data()), 0)
+                .env("CORVID_TEST_MOCK_LLM", "1")
+                .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
+                .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", self.latency.to_string()),
+        );
+        self.port = port;
         self.served = Some(Served(child));
         let deadline = Instant::now() + Duration::from_secs(60);
         while request(self.port, "GET", "/healthz", "", &[]).is_none() {
