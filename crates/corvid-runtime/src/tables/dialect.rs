@@ -212,19 +212,6 @@ impl TableEngine {
         }
     }
 
-    /// The statement recording an embedding column's model on Postgres, or
-    /// `None` on SQLite, where each stored value carries it.
-    pub fn embedding_model_comment(self, table: &str, column: &str, identity: &str) -> Option<String> {
-        self.is_postgres().then(|| {
-            format!(
-                "COMMENT ON COLUMN {}.{} IS '{}';",
-                quote(table),
-                quote(column),
-                crate::embedding_column::model_comment(identity)
-            )
-        })
-    }
-
     /// Whether a column's type or nullability changes by rebuilding the
     /// table (SQLite, which cannot alter a column) or in place.
     pub fn rebuilds_to_alter(self) -> bool {
@@ -253,7 +240,8 @@ fn postgres_type(kind: ColumnKind) -> std::borrow::Cow<'static, str> {
         // column holds a secret and a value that is not sealed is refused.
         ColumnKind::Sealed => "corvid_sealed",
         // Embeddings E3b: pgvector's `vector(N)`, its model recorded in the
-        // column's comment (`embedding_model_comment`).
+        // migration history's `corvid_embedding_models` (embedding models
+        // MI-2); older histories recorded it in the column's comment.
         ColumnKind::Embedding { dimension } => return std::borrow::Cow::Owned(format!("vector({dimension})")),
     })
 }
@@ -302,9 +290,6 @@ mod embedding_column_tests {
         assert_eq!(postgres.bind(kind, DbValue::Bytes(stored.clone())).unwrap(), DbValue::Text("[0.5,-0.25,1]".into()));
         assert_eq!(TableEngine::Sqlite.bind(kind, DbValue::Bytes(stored.clone())).unwrap(), DbValue::Bytes(stored));
         assert!(postgres.mark(1, kind, &DbValue::Text(String::new())).contains("::vector(3)"));
-        let comment = postgres.embedding_model_comment("Chunk", "meaning", &identity).unwrap();
-        assert!(comment.contains(&format!("corvid embedding {identity}")), "{comment}");
-        assert_eq!(TableEngine::Sqlite.embedding_model_comment("Chunk", "meaning", &identity), None);
     }
 
     /// pgvector's text form reads back exactly, held to the dimension.
