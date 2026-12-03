@@ -222,6 +222,7 @@ fn collect_sites_from_block(
                                 start: span.start,
                                 end: span.end,
                             },
+                            source_line: 0,
                         },
                         agent_context: agent_name.to_string(),
                         predicate: Some(serde_json::json!({

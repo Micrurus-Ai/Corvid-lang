@@ -116,6 +116,12 @@ pub(crate) fn catalog_approval_sites() -> Result<Vec<AbiApprovalSite>, RuntimeEr
     Ok(catalog()?.approval_sites.clone())
 }
 
+/// The source file the library was built from, as its descriptor names it.
+pub(crate) fn catalog_source_path() -> Option<String> {
+    let descriptor: serde_json::Value = serde_json::from_str(&catalog().ok()?.descriptor_json).ok()?;
+    descriptor.get("source_path")?.as_str().map(str::to_string)
+}
+
 /// Each approval the library's agents ask for, with its arguments' names
 /// and types, once per distinct label and argument list: what an
 /// approver's per-site agents are checked against (approvers OA-2).

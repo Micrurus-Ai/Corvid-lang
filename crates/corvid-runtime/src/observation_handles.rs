@@ -175,6 +175,26 @@ pub fn budget_open() -> bool {
     ACTIVE_OBSERVATIONS.with(|stack| stack.borrow().iter().any(|open| open.declared_bound.is_some()))
 }
 
+/// What the running code may still spend, exact: the least that any open
+/// budget leaves, never below zero; `None` when no budget is open. An
+/// approver reads it as `ApprovalContext.budget_left` (approvers OA-2).
+pub fn budget_left() -> Option<Decimal> {
+    ACTIVE_OBSERVATIONS.with(|stack| {
+        stack
+            .borrow()
+            .iter()
+            .filter_map(|open| {
+                let bound = open.declared_bound?;
+                let left = open.cost.and_then(|spent| bound.checked_sub(&spent).ok()).unwrap_or(Decimal::ZERO);
+                Some(if left < Decimal::ZERO { Decimal::ZERO } else { left })
+            })
+            .fold(None, |least: Option<Decimal>, left| Some(match least {
+                Some(least) if least <= left => least,
+                _ => left,
+            }))
+    })
+}
+
 /// Opens the budget scope of a call to an agent with a `@budget` of
 /// `bound`: everything the call spends is held to it, as well as to every
 /// budget open around it. Closed by [`end_budget_scope`] when the call
@@ -385,6 +405,24 @@ mod tests {
 
     fn usd(text: &str) -> Decimal {
         Decimal::parse(text).unwrap()
+    }
+
+    /// The budget left is the least any open budget leaves, exact, never
+    /// below zero, and `None` with no budget open.
+    #[test]
+    fn budget_left_is_the_tightest_open_budget() {
+        assert_eq!(budget_left(), None);
+        let usage = TokenUsage { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cache_read_tokens: 0, cache_write_tokens: 0 };
+        begin_budget_scope_exact(usd("1.00"));
+        begin_budget_scope_exact(usd("0.30"));
+        record_llm_usage(usage.clone(), usd("0.10"));
+        assert_eq!(budget_left(), Some(usd("0.20")), "0.30 - 0.10 is tighter than 1.00 - 0.10");
+        record_llm_usage(usage, usd("0.25"));
+        assert_eq!(budget_left(), Some(usd("0")), "spent past the inner budget: nothing left");
+        end_budget_scope();
+        assert_eq!(budget_left(), Some(usd("0.65")));
+        end_budget_scope();
+        assert_eq!(budget_left(), None);
     }
 
     #[test]
