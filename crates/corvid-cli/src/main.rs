@@ -82,6 +82,7 @@ mod routing_report;
 mod run_cmd;
 mod serve_approval;
 mod act_cmd;
+mod act_remote;
 mod action_calls;
 mod jobs_actions;
 mod request_text;

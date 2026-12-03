@@ -93,6 +93,9 @@ The roadmap's earlier B11 line said omitting the exposure should be a compile er
 - [x] B11-3. Bearer authority on `/mcp` and `/actions/<name>`: the three-way intersection read fresh, `allow` without confirmation through a grant or session, grant id and label in the trace. Built 2026-11-27.
 - [x] B11-4. Revocation: pending confirmations under a revoked or expired grant are dropped and answer `410`; tests revoke mid-flow. Done 2026-12-03. Revoking a grant ends every request still waiting under it at once (`ActivityStore::end_confirmations_under`): each is recorded as revoked in the person's history and the trace, and its confirm link answers `404` as any decided request does. A request under a grant that expired is refused with `410 grant_revoked` when someone tries to decide it; a request waits at most 15 minutes in any case. Tests: `revoking_a_grant_ends_the_requests_made_under_it` and `ending_a_grants_requests_leaves_the_others_waiting`.
 - [ ] B11-5. `corvid act --server --token-file`, and workers carrying the grant (B10-4b).
+  - [x] B11-5a. `corvid act --server <url> --token-file <file>`, built 2026-12-03 (`act_remote.rs`): the input is checked locally through the shared decoders and encoded by `encode_json_input`, then posted to `/actions/<name>` with the grant as a bearer token, which the server authorizes as any grant call. The token goes only over `https` or to this machine, and a token file others can read is refused on Unix. Test: `an_operator_calls_a_signed_in_action_with_a_grant_they_made`.
+  - [ ] B11-5b. Workers carrying the enqueuing person's grant, so `jobs enqueue` of a signed-in action runs as them within the grant.
+  - [ ] Check a token file's Windows access list as the Unix mode is checked, with the private-directory code `held_upload_windows.rs` already has.
 
 ## Non-scope
 
