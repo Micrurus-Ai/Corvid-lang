@@ -3137,7 +3137,9 @@ pub fn param_is_history(p: &Param) -> bool {
 }
 
 /// A `database` block as table operations and `atomic:` blocks run it.
-fn ir_database(database: &corvid_ast::DatabaseDecl) -> Option<crate::types::IrDatabase> {
+/// A `database` block as table operations reach it. `None` when a
+/// required setting is missing, which the checker has already reported.
+pub fn ir_database(database: &corvid_ast::DatabaseDecl) -> Option<crate::types::IrDatabase> {
     Some(crate::types::IrDatabase {
         name: database.name.name.clone(),
         engine: database.engine.as_ref()?.name.clone(),

@@ -225,3 +225,45 @@ fn a_rotation_names_one_previous_key() {
     let unnamed = with(&format!("key(secret(\"{KEY_SECRET}\"), secret(\"OLD\"))"));
     assert!(errors(&unnamed).iter().any(|e| e.contains("previous: secret")), "{:#?}", errors(&unnamed));
 }
+
+/// K4b: `corvid migrate rekey` seals every row still under the previous
+/// key again under the current one, in batches, after which a program
+/// without `previous:` reads every row; a second run finds nothing to do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rekey_moves_every_old_row_to_the_current_key() {
+    const OLD: &str = "CORVID_TEST_KEY_REKEY_OLD";
+    const NEW: &str = "CORVID_TEST_KEY_REKEY_NEW";
+    std::env::set_var(OLD, corvid_crypto::DataKey::generate_base64().unwrap());
+    std::env::set_var(NEW, corvid_crypto::DataKey::generate_base64().unwrap());
+    let new_id = corvid_crypto::DataKey::from_base64(&std::env::var(NEW).unwrap()).unwrap().id().to_string();
+    for database in TestDatabase::every_engine().await {
+        let before = program_with(&database.settings(), OLD);
+        database.create_tables(&before).await;
+        let old_ir = compile_to_ir(&before).unwrap();
+        for id in 1..=3 {
+            run(&old_ir, "store", vec![Value::Int(id), secret(&format!("sk_live_{id}"))], &Runtime::builder().build()).await.unwrap();
+        }
+
+        let rotating = before.replace(&format!("key(secret(\"{OLD}\"))"), &format!("key(secret(\"{NEW}\"), previous: secret(\"{OLD}\"))"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("billing.cor");
+        std::fs::write(&path, &rotating).unwrap();
+        let (ir, tables) = corvid_driver::sealed_tables(&rotating, &path).unwrap_or_else(|e| panic!("{e:#?}"));
+        assert_eq!(tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Customer"]);
+        let runtime = Runtime::builder().build();
+        let rekey = |dry_run| corvid_vm::rekey_table(&ir, &runtime, &tables[0], 2, dry_run);
+        assert_eq!(rekey(true).await.unwrap(), corvid_vm::RekeyOutcome::Pending(3), "{}", database.label());
+        assert_eq!(rekey(false).await.unwrap(), corvid_vm::RekeyOutcome::Done { sealed_again: 3, changed_meanwhile: 0 }, "{}", database.label());
+        for id in 1..=3 {
+            assert_eq!(corvid_crypto::DataKey::sealed_key_id(&stored_column(&database, id).await).unwrap(), new_id, "{}: row {id}", database.label());
+        }
+        assert_eq!(rekey(false).await.unwrap(), corvid_vm::RekeyOutcome::Done { sealed_again: 0, changed_meanwhile: 0 }, "{}: nothing left", database.label());
+
+        let after = compile_to_ir(&program_with(&database.settings(), NEW)).unwrap();
+        for id in 1..=3 {
+            let read = run(&after, "holds", vec![Value::Int(id), secret(&format!("sk_live_{id}"))], &Runtime::builder().build()).await;
+            assert!(matches!(read, Ok(Value::Bool(true))), "{}: row {id} reads without `previous:`: {read:?}", database.label());
+        }
+        database.finish().await;
+    }
+}

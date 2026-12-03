@@ -778,11 +778,21 @@ key without trying both, and a value under a key the program does not
 hold is refused with that key's id, never read as missing. One
 `previous:` key at a time: a third key is a compile error.
 
-Not yet: reading a row does not seal it again under the new key, so
-`previous:` stays until every row has been written since the rotation.
-`corvid migrate rekey`, which seals every remaining row under the
-current key and reports how many, is encryption at rest K4b on the
-roadmap.
+A read never rewrites a row. To move the rows still under the old key,
+deploy the rotated program everywhere it runs, then:
+
+```sh
+corvid migrate rekey app.cor --dry-run   # how many rows are still under the previous key
+corvid migrate rekey app.cor             # seal them again under the current key
+```
+
+The database finds those rows itself, by the key id each sealed value
+starts with, and the command saves them again in batches of 500
+(`--batch`). Each save checks the row's revision, so a row another writer
+saved meanwhile is left alone: that write already sealed it under the
+current key. A rekey that stops part way leaves every row readable, and
+running it again carries on. When it reports every row of the database
+under its current key, remove `previous:`.
 
 ## Migrations
 
