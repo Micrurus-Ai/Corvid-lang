@@ -148,6 +148,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
 - **The trace says what answered:** each answer's `llm_result` records `engine` (`candle` or `llama-cpp`) and `device` (`cpu` or `metal`).
 - **GPU and CPU can answer differently.** Their arithmetic rounds differently, so even a greedy answer can change between them. A Mac whose GPU Metal cannot open, such as a virtual machine without one, answers on the CPU. A replay always gives back the recorded answer.
 - **Calling it is refused:** a language model is routed to, never called (`E0243`).
+- **Each file's models are its own.** A module that imports a GGUF model as `local_chat` routes its prompts to that model, even when another file of the program imports a different one as `local_chat`. Each is checked against its own file's model and answered by it, so a team names its models without knowing the rest of the program's. The trace names the alias alone, as for any model. (An embedding model is different: its name is part of the `Embedding<minilm>` type every module shares, so it is one name across the program.)
 
 ## Transcribing speech
 
@@ -344,7 +345,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 ## Not yet, refused by name
 
 - A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
-- Two files importing a language model under the same name (`E0339`): a prompt routes to a language model by its name, one name across the program, so give each its own name. Planned: each module's routes resolve to its own models.
 - Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, tokenizers, `embed`, `rerank`, speech and local GGUF prompts (NL-3, NL-4), and model calls from a native library. WebAssembly waits on where a browser app runs its models (B37). [Native local models](../proposals/native-local-models.md).
 
 [Proposal](../proposals/native-model-inference.md).
