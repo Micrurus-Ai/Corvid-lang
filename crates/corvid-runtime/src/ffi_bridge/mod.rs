@@ -47,6 +47,7 @@ use std::path::PathBuf;
 mod equality;
 mod number_text;
 pub(crate) mod outage;
+mod agent_frame_exports;
 pub(crate) mod budget_exports;
 // Where corosensei has a backend; see the dependency in Cargo.toml.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]

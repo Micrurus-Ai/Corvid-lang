@@ -58,3 +58,67 @@ fn a_location_that_names_an_unset_variable_stops_the_binary_by_name() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("CORVID_TEST_L5_UNSET_DIR"), "{stderr}");
 }
+
+/// A compiled run nests its steps under the agents that took them, as the
+/// interpreted run does (native agent nesting NN-1): the same
+/// `AgentStarted` and `AgentFinished` events, in the same order, a helper
+/// that records nothing left out, and an agent an outage ends marked so.
+#[test]
+fn a_native_run_nests_its_steps_under_the_same_agents_as_the_interpreter() {
+    let src = "\
+tool greet_string(name: String) -> String
+tool echo_string(s: String) -> Int
+
+agent pure_helper(n: Int) -> Int:
+    return n + 1
+
+agent inner(name: String) -> String:
+    return greet_string(name)
+
+agent failing() -> Int:
+    return echo_string(\"x\")
+
+agent main() -> String:
+    n = pure_helper(1)
+    caught = try failing() else 0
+    return inner(\"ada\") + n.to_string() + caught.to_string()
+";
+    let ir = ir_of(src);
+    let agents = |path: &Path| -> Vec<String> {
+        corvid_trace_schema::read_events_from_path(path)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                corvid_trace_schema::TraceEvent::AgentStarted { agent, .. } => Some(format!("start {agent}")),
+                corvid_trace_schema::TraceEvent::AgentFinished { agent, ok, .. } => Some(format!("end {agent} {ok}")),
+                corvid_trace_schema::TraceEvent::ToolCall { tool, .. } => Some(format!("tool {tool}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let interpreted_trace = dir.path().join("interpreted.jsonl");
+    let runtime = corvid_runtime::Runtime::builder()
+        .tool("greet_string", |args| async move { Ok(serde_json::json!(format!("hi {}", args[0].as_str().unwrap_or_default()))) })
+        .tool("echo_string", |args| async move { Ok(args[0].clone()) })
+        .tracer(corvid_runtime::tracing::Tracer::open_path(&interpreted_trace, "run-interpreted"))
+        .build();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(&ir, "main", vec![], &runtime).await })
+        .expect("interpreter run");
+
+    let native_trace = dir.path().join("native.jsonl");
+    let binary = build_native_to_disk(&ir, "corvid_nesting_test", &dir.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let output = crate::native_command(binary).env("CORVID_TRACE_PATH", &native_trace).output().expect("run");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let expected = agents(&interpreted_trace);
+    assert!(expected.contains(&"start inner".to_string()) && !expected.iter().any(|e| e.contains("pure_helper")), "{expected:?}");
+    assert!(expected.contains(&"end failing false".to_string()), "{expected:?}");
+    assert_eq!(agents(&native_trace), expected);
+}

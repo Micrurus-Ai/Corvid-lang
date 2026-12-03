@@ -32,8 +32,8 @@
 > names the file one run writes.
 >
 > Not built yet:
-> - In compiled native code, calls from one agent to another are not nested:
->   a native run's steps sit directly under the run.
+> - In compiled native code, an agent inside a `parallel:` arm is not
+>   nested yet: the arm's steps sit under the agent around the block.
 > - A running program exports nothing to OpenTelemetry. The
 >   `CORVID_OTEL_*` variables and a `corvid run --trace-out` flag do not
 >   exist.

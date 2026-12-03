@@ -26,7 +26,16 @@ pub(super) fn emit_function_return(
             }
         }
     }
+    leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[value]);
+}
+
+/// An agent's return leaves its trace frame (native agent nesting NN-1).
+fn leave_agent_frame(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    if runtime.in_agent_body.get() {
+        let leave = module.declare_func_in_func(runtime.agent_leave, builder.func);
+        builder.ins().call(leave, &[]);
+    }
 }
 
 pub(super) fn emit_function_return_void(
@@ -46,6 +55,7 @@ pub(super) fn emit_function_return_void(
             }
         }
     }
+    leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[]);
 }
 

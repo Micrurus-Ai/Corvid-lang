@@ -218,6 +218,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub dup_drop_enabled: bool,
     pub in_match_operand: std::cell::Cell<bool>,
     pub next_variable: std::cell::Cell<u32>,
+    /// `corvid_agent_enter(name)` and `corvid_agent_leave()`: a compiled
+    /// agent begins and ends, so a run nests its steps under the agents
+    /// that took them (native agent nesting NN-1).
+    pub agent_enter: FuncId,
+    pub agent_leave: FuncId,
+    /// Set while an agent's body is lowered, so its returns leave its frame;
+    /// other functions lowered with the same helpers have none.
+    pub in_agent_body: std::cell::Cell<bool>,
     /// When true (library targets: cdylib/staticlib), a tool call is
     /// dispatched through the runtime registry
     /// (`corvid_invoke_tool_<type>`) so the binary links without the
