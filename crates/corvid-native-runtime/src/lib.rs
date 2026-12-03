@@ -13,6 +13,21 @@
 pub use corvid_runtime;
 pub use corvid_vm;
 
+/// The features this crate is compiled with, as `cargo build --features`
+/// takes them: the model engines the archive holds. The code generator
+/// rebuilds a stale archive with exactly these, so the rebuilt archive's
+/// stamp, which covers them, is the one this crate's stamp names.
+pub const ENGINE_FEATURES: &[&str] = &[
+    #[cfg(feature = "local-models")]
+    "corvid-native-runtime/local-models",
+    #[cfg(feature = "onnxruntime")]
+    "corvid-native-runtime/onnxruntime",
+    #[cfg(feature = "metal")]
+    "corvid-native-runtime/metal",
+    #[cfg(feature = "llama-cpp")]
+    "corvid-native-runtime/llama-cpp",
+];
+
 /// The stamp of the runtime and interpreter sources this archive holds
 /// (`corvid-source-stamp`). The archive exports `RUNTIME_STAMP_SYMBOL`; a
 /// native build checks the archive it links for it, so it never links a

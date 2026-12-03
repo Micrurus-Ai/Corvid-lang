@@ -18,4 +18,6 @@ agent extract_reserved(lease: ExtractionLease) -> Result<String, String>:
 agent main() -> Result<String, String>:
     return extract_next()
 
-schedule "* * * * *" zone "UTC" -> extract_next()
+schedule "* * * * *" zone "UTC" -> extract_next():
+    missed: run once
+    retries: 3

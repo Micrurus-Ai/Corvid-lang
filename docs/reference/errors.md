@@ -114,6 +114,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0260` | `TypeErrorKind::BatchPromptUnusable` | `with batch` on a prompt a batch API cannot answer: one that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is routed to a local model (batch requests BR-3). |
 | `E0261` | `TypeErrorKind::RoutingCandidateUnpriced` | A prompt routes by `requires:` and could choose a declared model a billed provider serves with no price: routing picks the cheapest, and an unknown price would rank as free (declared model routing DM-1). |
 | `E0262` | `TypeErrorKind::PromptPlaceholderTypo` | A brace in a prompt's template that is a near miss of one of its parameters, such as `{nmae}` beside `name` (prompt placeholder typos PT-1). Every other brace is text, so the model would be sent the typo. |
+| `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one (schedule policy SP-1). `missing` names each line. |
 
 ## E03xx: Names and imports
 

@@ -27,6 +27,7 @@ mod connector;
 mod identity;
 mod import;
 mod model;
+mod schedule;
 mod server_route;
 mod store;
 mod table;

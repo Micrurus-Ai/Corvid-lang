@@ -1469,6 +1469,18 @@ impl Runtime {
         self.call_llm_ref_impl(req, trace_rendered, false).await
     }
 
+    /// `with batch` from native code (batch requests BR-5a): the path
+    /// [`Self::call_llm_batch`] takes, with its refusals outside a durable
+    /// job and to a provider with no batch API, for a request the native
+    /// bridge holds borrowed.
+    pub async fn call_llm_ref_batch_with_trace_rendered(
+        &self,
+        req: LlmRequestRef<'_>,
+        trace_rendered: Option<&str>,
+    ) -> Result<LlmResponse, RuntimeError> {
+        self.call_llm_ref_streamed(req, trace_rendered, false, false, true).await
+    }
+
     /// Borrowed LLM-call path for native bridges that already hold prompt and
     /// rendered text as borrowed strings and only need owned clones when
     /// tracing or provider JSON construction requires them.

@@ -475,8 +475,14 @@ http_method       ::= 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OP
 route_path        ::= '"' (PATH_TEXT | path_placeholder)* '"'
 path_placeholder  ::= '{' IDENT (':' IDENT)? '}'
 
+# Schedule policy SP-1: what happens to a missed run and a failed one is
+# declared, each line once; a schedule without both is E0283. `missed`,
+# `retries`, `skip`, `run`, `once`, `each`, `up` and `to` are contextual.
 schedule_decl     ::= 'schedule' STRING_LITERAL 'zone' STRING_LITERAL
-                      '->' IDENT '(' arg_list? ')' uses_clause? NEWLINE
+                      '->' IDENT '(' arg_list? ')' uses_clause? ':' NEWLINE
+                      INDENT schedule_policy+ DEDENT
+schedule_policy   ::= 'missed' ':' ('skip' | 'run' 'once' | 'run' 'each' ',' 'up' 'to' INT) NEWLINE
+                    | 'retries' ':' INT NEWLINE
 ```
 
 ## Identity declarations

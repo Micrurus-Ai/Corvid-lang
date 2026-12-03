@@ -39,7 +39,9 @@ Backend owns the observer, receipt and authorized reads. Frontend owns the subsc
 
 ## Backend, as built (2026-11-30)
 
-FP-1 to FP-3 are on `main`. FP-4 (durable jobs) and FP-5 (native fan-out) remain.
+FP-1 to FP-4 are on `main`; FP-5 (native fan-out) remains.
+
+- **Durable runs (FP-4, 2026-12-03):** a durable run reports the same `groups` an in-memory run does. They are kept with the run, in its `progress_groups`, so a page that reopens or reads after a restart sees them, and each change raises the run's revision, the stream's event id. A durable run that runs again replays from its journal, so its live groups restart from pending. Each group keeps the furthest it reached, so a reader never sees its counts fall.
 
 - **Contract:** every action that requires a sign-in carries `"progress": {"prefer": "respond-async", "status": "/runs/{run}", "stream": "/runs/{run}/progress"}`. An action that runs without a sign-in has no one to bind a run to, so `Prefer: respond-async` on one answers `400` `respond_async_needs_sign_in`.
 - **Receipt:** `POST /actions/<name>` with `Prefer: respond-async` runs every check as before, then answers `202` with `{"kind":"action_run","run":"r…","progress":"/runs/r…/progress"}`, `Location: /runs/r…` and `Cache-Control: private, no-store`. A run ID is a random URL-safe token after `r`.

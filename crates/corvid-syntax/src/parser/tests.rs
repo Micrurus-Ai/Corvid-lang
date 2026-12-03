@@ -3521,6 +3521,39 @@ schedule "0 8 * * *" zone "America/New_York" -> daily_brief(every_user()) uses s
         assert_eq!(schedule.target.name, "daily_brief");
         assert_eq!(schedule.args.len(), 1);
         assert_eq!(schedule.effect_row.effects[0].name.name, "send_email");
+        assert_eq!((schedule.missed, schedule.retries), (None, None), "the checker names what is missing");
+    }
+
+    #[test]
+    fn a_schedule_declares_what_happens_to_missed_and_failed_runs() {
+        let schedule_of = |policy: &str| {
+            let src = format!("schedule \"0 2 * * *\" zone \"UTC\" -> nightly(\"t\"):\n{policy}");
+            let tokens = lex(&src).expect("lex failed");
+            let (file, errors) = parse_file(&tokens);
+            let schedule = file.decls.iter().find_map(|decl| match decl {
+                Decl::Schedule(schedule) => Some(schedule.clone()),
+                _ => None,
+            });
+            (schedule, errors)
+        };
+        let (schedule, errors) = schedule_of("    missed: run each, up to 7\n    retries: 2\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        let schedule = schedule.expect("schedule");
+        assert_eq!(schedule.missed, Some(corvid_ast::MissedRuns::RunEach { up_to: 7 }));
+        assert_eq!(schedule.retries, Some(2));
+        let (schedule, _) = schedule_of("    retries: 0\n    missed: skip\n");
+        assert_eq!(schedule.expect("schedule").missed, Some(corvid_ast::MissedRuns::Skip));
+        let (schedule, _) = schedule_of("    missed: run once\n    retries: 3\n");
+        assert_eq!(schedule.expect("schedule").missed, Some(corvid_ast::MissedRuns::RunOnce));
+        for (bad, says) in [
+            ("    missed: run twice\n    retries: 1\n", "`skip`, `run once` or `run each, up to N`"),
+            ("    missed: run each, up to 0\n    retries: 1\n", "missed: skip"),
+            ("    missed: skip\n    missed: run once\n    retries: 1\n", "a second `missed:`"),
+            ("    retries: -1\n    missed: skip\n", "retried"),
+        ] {
+            let (_, errors) = schedule_of(bad);
+            assert!(errors.iter().any(|e| format!("{e:?}").contains(says)), "{bad}: {errors:?}");
+        }
     }
 
 #[test]

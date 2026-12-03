@@ -24,7 +24,7 @@ fn schedule_run_fires_due_jobs_through_the_worker_pool() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join("sched.cor"),
-        "agent heartbeat(label: String) -> String:\n    return label + \"-fired\"\n\nschedule \"* * * * * *\" zone \"UTC\" -> heartbeat(\"tick\")\n",
+        "agent heartbeat(label: String) -> String:\n    return label + \"-fired\"\n\nschedule \"* * * * * *\" zone \"UTC\" -> heartbeat(\"tick\"):\n    missed: run once\n    retries: 3\n",
     )
     .expect("write source");
 
@@ -79,7 +79,7 @@ fn schedule_run_refuses_non_literal_arguments() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join("bad.cor"),
-        "agent heartbeat(label: String) -> String:\n    return label\n\nagent make_label() -> String:\n    return \"x\"\n\nschedule \"* * * * * *\" zone \"UTC\" -> heartbeat(make_label())\n",
+        "agent heartbeat(label: String) -> String:\n    return label\n\nagent make_label() -> String:\n    return \"x\"\n\nschedule \"* * * * * *\" zone \"UTC\" -> heartbeat(make_label()):\n    missed: run once\n    retries: 3\n",
     )
     .expect("write source");
 

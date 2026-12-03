@@ -1,6 +1,6 @@
 # A schedule declares what happens to a missed run and a failed one
 
-**Status:** proposed 2026-12-02. **Shared grammar:** this changes `schedule_decl`, which frontend development parses too, so it is posted here first and built after one working day without objection.
+**Status:** proposed 2026-12-02; SP-1 built 2026-12-03 after one working day without objection. **Shared grammar:** this changes `schedule_decl`, which frontend development parses too, so it is posted here first and built after one working day without objection.
 
 **Problem.** `corvid schedule run` registers every schedule with two choices the source never made (`crates/corvid-cli/src/commands/schedule.rs`):
 - **Missed runs:** `fire_once_on_recovery`. After the scheduler was down, one run fires for all the runs it missed.

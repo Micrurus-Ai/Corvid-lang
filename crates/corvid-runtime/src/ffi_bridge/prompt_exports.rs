@@ -64,6 +64,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     plan_len: i64,
     typeinfos: *const *const std::ffi::c_void,
     payload: *mut i64,
+    batch: i64,
 ) -> i64 {
     let bridge_start = Instant::now();
     let prompt_wait_before = bench_prompt_wait_ns();
@@ -91,7 +92,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let mut attempt_rendered = rendered.clone();
     let mut last_failure = String::new();
     for _attempt in 0..=repair_attempts.max(0) {
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref()) {
+        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0) {
             Ok(response) => {
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never

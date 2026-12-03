@@ -421,3 +421,56 @@ fn runs_at_once_runs_that_many_beside_each_other_and_queues_the_next() {
     // the third runs.
     app.status_until(&runs[2], &ana, |s| s["state"] == "running" || s["state"] == "waiting");
 }
+
+/// Live fan-out progress FP-4: a durable run that fans out reports its
+/// group, the same `groups` an in-memory run reports, and keeps it: a page
+/// that reads after a restart sees the counts the run reached, never fewer,
+/// and the run ends with every branch counted.
+#[test]
+fn a_durable_runs_fan_out_is_kept_across_a_restart_and_never_goes_back() {
+    let source = program(KEPT).replace(
+        "traces: none",
+        "action sort_all(texts: List<String>) -> List<String> requires permission(\"tickets.sort\"):\n    return parallel for text in texts, at most 2:\n        classify(text)\n\ntraces: none",
+    );
+    let mut app = App::start_source(&source);
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let body = json!({ "texts": ["late", "broken"] }).to_string();
+    let (status, _, receipt) = request(app.port, "POST", "/actions/sort_all", &body, &with(&ana, ("Prefer", "respond-async"))).unwrap();
+    assert_eq!(status, 202, "{receipt}");
+    let run = receipt["run"].as_str().unwrap().to_string();
+
+    let waiting = app.status_until(&run, &ana, |s| s["state"] == "waiting" && s["groups"].as_array().is_some_and(|g| !g.is_empty()));
+    let group = &waiting["groups"][0];
+    assert_eq!((group["id"].clone(), group["total"].clone()), (json!("g1"), json!(2)), "the fan-out's group: {waiting}");
+    assert_eq!(group["label"], "parallel for text", "{waiting}");
+
+    app.restart();
+    let reopened = app.status_until(&run, &ana, |s| s["state"] == "waiting");
+    assert_eq!(reopened["groups"][0]["total"], 2, "the group read after a restart: {reopened}");
+    let ended_before = |s: &serde_json::Value| {
+        let g = &s["groups"][0];
+        g["completed"].as_u64().unwrap_or(0) + g["errored"].as_u64().unwrap_or(0) + g["cancelled"].as_u64().unwrap_or(0)
+    };
+    assert!(ended_before(&reopened) >= ended_before(&waiting), "never fewer ended after a restart: {waiting} then {reopened}");
+
+    // A waiting run's unwound branches are not failures.
+    assert_eq!((reopened["groups"][0]["errored"].clone(), reopened["groups"][0]["closed"].clone()), (json!(0), json!(false)), "{reopened}");
+
+    // Each check of the provider's batches moves the run on, until it ends.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let done = loop {
+        app.check_now();
+        let (_, _, now) = request(app.port, "GET", &format!("/runs/{run}"), "", &ana).unwrap();
+        if now["state"] == "succeeded" || now["state"] == "failed" {
+            break now;
+        }
+        assert!(Instant::now() < deadline, "the run never ended: {now}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let group = &done["groups"][0];
+    assert_eq!((group["completed"].clone(), group["closed"].clone()), (json!(2), json!(true)), "every branch counted at the end: {done}");
+    // One answer per item, in input order. The test's stand-in model holds a
+    // single reply for `classify`, so only the first is "shipping".
+    assert_eq!(done["result"]["body"].as_array().map(Vec::len), Some(2), "{done}");
+    assert_eq!(done["result"]["body"][0], "shipping", "{done}");
+}

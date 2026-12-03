@@ -102,10 +102,19 @@ impl DurableRuns {
                     result_status integer,
                     result_body text,
                     expires_at_ms integer,
-                    revision integer not null default 1
+                    revision integer not null default 1,
+                    progress_groups text
                 )",
             )
             .map_err(|e| e.to_string())?;
+        // A store made before live progress for durable runs (FP-4).
+        let has_groups: bool = store
+            .query_row("select count(*) from pragma_table_info('durable_runs') where name = 'progress_groups'", [], |row| row.get::<_, i64>(0))
+            .map(|n| n > 0)
+            .map_err(|e| e.to_string())?;
+        if !has_groups {
+            store.execute("alter table durable_runs add column progress_groups text", []).map_err(|e| e.to_string())?;
+        }
         Ok(Self {
             store: Mutex::new(store),
             queue: Arc::new(queue),
@@ -183,6 +192,38 @@ impl DurableRuns {
         );
     }
 
+    /// The fan-out groups recorded for the run, as a reader last saw them.
+    fn groups(&self, run: &str) -> Vec<corvid_runtime::run_progress::GroupProgress> {
+        let stored: Option<String> = self
+            .store
+            .lock()
+            .unwrap()
+            .query_row("select progress_groups from durable_runs where run = ?1", params![run], |row| row.get(0))
+            .optional()
+            .ok()
+            .flatten()
+            .flatten();
+        stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    /// Record the groups of a run still going (`ended` false), as
+    /// [`run_progress::in_flight`] reads them, brought forward from what is
+    /// stored and never back; or, once it ended, its final groups exactly.
+    /// Readers wake when that changed them.
+    fn record_groups(&self, run: &str, live: &[corvid_runtime::run_progress::GroupProgress], ended: bool) {
+        use corvid_runtime::run_progress;
+        let stored = self.groups(run);
+        let recorded = if ended { live.to_vec() } else { run_progress::merge_forward(&stored, &run_progress::in_flight(live)) };
+        if recorded == stored {
+            return;
+        }
+        let text = serde_json::to_string(&recorded).unwrap_or_else(|_| "[]".into());
+        let _ = self.store.lock().unwrap().execute(
+            "update durable_runs set progress_groups = ?2, revision = revision + 1 where run = ?1",
+            params![run, text],
+        );
+    }
+
     /// What a reader sees of the run changed: it started running, or it
     /// waits again.
     fn changed(&self, run: &str) {
@@ -244,7 +285,7 @@ pub(super) fn status(runs: &DurableRuns, run: &DurableRun) -> Response {
 /// What a reader sees of the run: its state, what it waits on, and, for the
 /// status read (`with_result`), its result and expiry once it ended.
 fn read(runs: &DurableRuns, run: &DurableRun, with_result: bool) -> serde_json::Value {
-    let mut body = serde_json::json!({ "run": run.run, "action": run.action, "groups": [] });
+    let mut body = serde_json::json!({ "run": run.run, "action": run.action, "groups": runs.groups(&run.run) });
     match &run.ended {
         Some(ended) => {
             body["state"] = ended.state.into();
@@ -361,6 +402,26 @@ pub(super) fn spawn_worker(state: Arc<ServeState>) {
     });
 }
 
+/// How long the recorder gathers changes before it writes them, so a group
+/// of many branches costs a few writes a second, not one per branch.
+const PROGRESS_RECORD_EVERY: Duration = Duration::from_millis(250);
+
+/// Record each change of a running run's fan-out until the run stops it.
+fn record_progress(
+    runs: Arc<DurableRuns>,
+    run: String,
+    mut changes: tokio::sync::watch::Receiver<corvid_runtime::run_progress::ProgressSnapshot>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while changes.changed().await.is_ok() {
+            tokio::time::sleep(PROGRESS_RECORD_EVERY).await;
+            let groups = changes.borrow_and_update().groups.clone();
+            let (runs, run) = (runs.clone(), run.clone());
+            let _ = tokio::task::spawn_blocking(move || runs.record_groups(&run, &groups, false)).await;
+        }
+    })
+}
+
 async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob) {
     let worker = runs.worker_id.clone();
     let release = |problem: String| {
@@ -408,8 +469,18 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
         })
     };
     let trace = serde_json::json!({ "surface": "durable_run", "run": run.run, "activity": run.activity });
-    let admitted = super::actions::run_admitted_in_job(state, &endpoint, &enforced, inputs, trace, runs.queue.clone(), job.id.clone()).await;
+    // The run's fan-out, recorded as it happens (live fan-out progress
+    // FP-4), so a page that reopens, or reads after a restart, sees it.
+    let progress = corvid_runtime::run_progress::RunProgress::new(run.run.clone());
+    let recorder = record_progress(runs.clone(), run.run.clone(), progress.subscribe());
+    let admitted =
+        super::actions::run_admitted_in_job(state, &endpoint, &enforced, inputs, trace, runs.queue.clone(), job.id.clone(), progress.clone()).await;
     heartbeat.abort();
+    recorder.abort();
+    // A run that waits or retries keeps its groups open; one that ended
+    // shows how its branches ended.
+    let ended = matches!(&admitted, super::actions::JobRun::Ended { failed_to_run, .. } if !*failed_to_run || job.attempts >= job.max_retries);
+    runs.record_groups(&run.run, &progress.snapshot().groups, ended);
     match admitted {
         super::actions::JobRun::Waiting { until_ms, reason } => {
             if let Err(error) = runs.queue.wait_leased(&job.id, &worker, until_ms, reason) {
