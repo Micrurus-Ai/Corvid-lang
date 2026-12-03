@@ -79,8 +79,8 @@ impl Runtime {
 impl Runtime {
     /// Make the GGUF language model the program imports as `name` a model
     /// its prompts can route to (B51 N3), replacing one of the same name.
-    pub fn register_local_language_model(&self, name: &str, file: Arc<corvid_models::GgufFile>) {
-        self.llms.register_local(Arc::new(crate::llm::local_model::LocalLanguageModel::new(name, file)));
+    pub fn register_local_language_model(&self, name: &str, file: Arc<corvid_models::GgufFile>, imported_by: Option<&std::path::Path>) {
+        self.llms.register_local(Arc::new(crate::llm::local_model::LocalLanguageModel::new(name, file, imported_by.map(Into::into))));
     }
 
     /// Make the model the program declares as `name`, served by `provider`

@@ -440,6 +440,7 @@ mod tests {
     fn request(rendered: &str, messages: Vec<crate::llm::LlmMessage>, cache_point: Option<crate::llm::CachePoint>) -> LlmRequest {
         LlmRequest {
             cache_point,
+            declared_in: None,
             prompt: "brief".into(),
             model: "claude-haiku-4-5".into(),
             rendered: rendered.into(),
@@ -493,6 +494,7 @@ mod tests {
     fn body_includes_tools_when_schema_present() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "decide".into(),
             model: "claude-opus-4-6".into(),
             rendered: "decide pls".into(),
@@ -519,6 +521,7 @@ mod tests {
         // string; user/assistant stay in the messages array.
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "ask".into(),
             model: "claude-opus-4-6".into(),
             rendered: "[system] Be terse.
@@ -550,6 +553,7 @@ mod tests {
         // replaces the adapter default.
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),
@@ -572,6 +576,7 @@ mod tests {
     fn body_omits_sampling_when_default() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),
@@ -590,6 +595,7 @@ mod tests {
     fn body_omits_tools_when_no_schema() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),

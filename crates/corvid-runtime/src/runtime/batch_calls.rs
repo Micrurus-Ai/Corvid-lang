@@ -48,7 +48,7 @@ impl Runtime {
         if self.durable_job().is_none() {
             return Err(RuntimeError::BatchOutsideDurableJob { prompt: req.prompt.to_string() });
         }
-        let adapter = self.llms.adapter_for_model(req.model)?;
+        let adapter = self.llms.adapter_for_model(req)?;
         if adapter.batch().is_none() {
             return Err(RuntimeError::BatchUnsupported {
                 prompt: req.prompt.to_string(),
