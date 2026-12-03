@@ -591,6 +591,8 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         | Type::Bytes
         // Native dispatch N3 — the runtime's reference-counted secret.
         | Type::Secret
+        // Native local models NL-1 — the runtime's reference-counted tensor.
+        | Type::Tensor { .. }
         | Type::Struct(_)
         | Type::ImportedStruct(_)
         | Type::List(_)
@@ -629,7 +631,12 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
     match ty {
         // A transcript comes from a speech model, which runs on the
         // interpreter, like a tensor.
-        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => false,
+        // Native local models NL-1 — a tensor is the runtime's opaque
+        // object; only the runtime's exports read it.
+        Type::Tensor { .. } => true,
+        // A transcript, a model's outputs record and an embedding come
+        // from model calls, which run on the interpreter until NL-2/NL-3.
+        Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => false,
         // `compile_to_object` rewrites both before lowering (see
         // `failure_record`), so lowering never meets them.
         Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,

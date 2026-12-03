@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bytes_methods;
+pub mod tensor_methods;
 pub use bytes_methods::is_native_bytes_method;
 pub mod cdylib;
 pub mod dataflow;

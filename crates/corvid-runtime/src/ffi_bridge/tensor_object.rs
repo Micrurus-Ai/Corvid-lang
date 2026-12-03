@@ -19,7 +19,6 @@ extern "C" {
     fn corvid_alloc_typed(payload_bytes: i64, typeinfo: *const c_void) -> *mut u8;
     fn corvid_list_append(list: *mut c_void, slot: i64);
     fn corvid_list_slots(payload: u64) -> *const u64;
-    fn corvid_release(payload: *const u8);
     static corvid_typeinfo_Tensor: u8;
 }
 
@@ -93,9 +92,8 @@ unsafe fn slots(list: u64) -> Vec<u64> {
 /// `Tensor.float32(values, shape)` and the other constructors: a new
 /// tensor of `element` (see [`element_code`]) from a native list of its
 /// items and a native `List<Int>` of sizes, by the rules the interpreter
-/// uses (`TensorValue::build`). A tensor that breaks them is reported and
-/// null is returned, which the compiled code turns into the program's
-/// failure, as `split` does.
+/// uses (`TensorValue::build`). A tensor that breaks them stops the
+/// program with a runtime error carrying the interpreter's message.
 ///
 /// # Safety
 /// `items` must be a live native list of `Float`s for a float element,
@@ -105,7 +103,7 @@ unsafe fn slots(list: u64) -> Vec<u64> {
 pub unsafe extern "C" fn corvid_tensor_new(element: i64, items: u64, shape: u64) -> *mut c_void {
     let Some(element) = element_of(element) else {
         eprintln!("corvid: internal compiler error: unknown tensor element code {element}");
-        return std::ptr::null_mut();
+        std::process::abort()
     };
     let held = unsafe { slots(items) };
     let items = match element {
@@ -116,16 +114,13 @@ pub unsafe extern "C" fn corvid_tensor_new(element: i64, items: u64, shape: u64)
     let sizes: Vec<i64> = unsafe { slots(shape) }.into_iter().map(|bits| bits as i64).collect();
     match TensorValue::build(element, items, &sizes) {
         Ok(tensor) => new_tensor_object(Arc::new(tensor)),
-        Err(reason) => {
-            eprintln!("corvid: {reason}");
-            std::ptr::null_mut()
-        }
+        Err(reason) => super::native_scalar::runtime_trap(&reason),
     }
 }
 
 /// `tensor.shape()`: the sizes, appended to `list`, a fresh native
-/// `List<Int>`, which is returned; null, with `list` released, when a size
-/// is beyond `Int`.
+/// `List<Int>`, which is returned. A size beyond `Int` stops the program
+/// with a runtime error, as on the interpreter.
 ///
 /// # Safety
 /// `tensor` must be a live native tensor and `list` a fresh native
@@ -139,11 +134,7 @@ pub unsafe extern "C" fn corvid_tensor_shape(tensor: *const c_void, list: *mut c
             }
             list
         }
-        Err(reason) => {
-            eprintln!("corvid: {reason}");
-            unsafe { corvid_release(list.cast_const().cast()) };
-            std::ptr::null_mut()
-        }
+        Err(reason) => super::native_scalar::runtime_trap(&reason),
     }
 }
 
@@ -182,4 +173,15 @@ pub unsafe extern "C" fn corvid_tensor_eq(a: *const c_void, b: *const c_void) ->
 /// Both slots must hold live native tensor objects.
 pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
     unsafe { corvid_tensor_eq(left as *const c_void, right as *const c_void) == 1 }
+}
+
+/// A tensor as a program's printed result shows it,
+/// `Tensor<Float32, [1, 2]> [1.5, 2]`: the interpreter's form, from the
+/// same `Display`.
+///
+/// # Safety
+/// `tensor` must be a live native tensor.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_tensor_display(tensor: *const c_void) -> crate::abi::CorvidString {
+    super::strings::string_from_rust(unsafe { tensor_of(tensor) }.to_string())
 }

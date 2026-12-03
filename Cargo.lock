@@ -1126,6 +1126,7 @@ dependencies = [
  "corvid-c-header",
  "corvid-decimal",
  "corvid-ir",
+ "corvid-models",
  "corvid-native-runtime",
  "corvid-prompt-format",
  "corvid-public-json",

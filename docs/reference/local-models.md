@@ -51,6 +51,8 @@ A tensor is built by a constructor that names its element, so narrowing a `Float
 - `tensor.shape()` gives the sizes as `List<Int>`.
 - `tensor.to_list()` gives the elements in order, as `Float`, `Int` or `Bool`.
 
+**Native builds** hold tensors too. The constructors, `shape()`, `to_list()`, `==`, a record or list holding a tensor, its JSON form and a printed tensor result are the interpreter's code, run by the native runtime, so both tiers give the same answers and stop with the same messages. A tensor cannot be an entry agent's command-line argument on either tier; build it inside the program. Native builds do not call models yet (see below).
+
 In JSON, in traces and in the application contract, a tensor is `{"element", "shape", "data"}`. `Int64` elements are decimal strings, because a JavaScript reader's `JSON.parse` rounds an integer beyond 2^53. The contract describes a tensor's type as its element and ordered dimensions, a named dimension kept by name, so a form or a camera can check a tensor it prepared before sending it.
 
 ## Calling a model
@@ -335,6 +337,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 
 - A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
 - Two files importing a language model under the same name (`E0339`): a prompt routes to a language model by its name, one name across the program, so give each its own name. Planned: each module's routes resolve to its own models.
-- Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
+- Calling a model from native code or WebAssembly. A program with one runs on the interpreter. Native builds already hold tensors; native model calls, tokenizers, `embed`, `rerank` and local GGUF prompts are next ([native local models](../proposals/native-local-models.md), NL-2 to NL-4). WebAssembly waits on where a browser app runs its models (B37).
 
 [Proposal](../proposals/native-model-inference.md).

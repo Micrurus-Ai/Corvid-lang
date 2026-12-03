@@ -82,6 +82,8 @@ mod refinements;
 mod comparison_literals;
 #[path = "parity/outages.rs"]
 mod outages;
+#[path = "parity/tensors.rs"]
+mod tensors;
 
 /// Path to the `corvid-test-tools` staticlib. The parity harness links
 /// this into every compiled Corvid binary so `#[tool]`-declared mocks
