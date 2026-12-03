@@ -206,8 +206,9 @@ pub(super) async fn run_admitted_in_job(
     trace: serde_json::Value,
     queue: Arc<corvid_runtime::queue::DurableQueueRuntime>,
     job_id: String,
+    progress: Arc<corvid_runtime::run_progress::RunProgress>,
 ) -> JobRun {
-    run_with(state, endpoint, Some(enforced), inputs, trace, None, Some((queue, job_id))).await
+    run_with(state, endpoint, Some(enforced), inputs, trace, Some(progress), Some((queue, job_id))).await
 }
 
 async fn run_with(
