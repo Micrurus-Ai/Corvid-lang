@@ -389,7 +389,7 @@ Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../pro
 Tour: `corvid tour --topic embeddings`
 Roadmap: [Embedding types with model identity](../proposals/embedding-types.md)
 Proof: [local_embeddings](../../crates/corvid-driver/tests/local_embeddings.rs) + [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
-Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
+Non-scope: The interpreter only, for now: native builds refuse embedding tables and `Ranked` by name (`TextChunk` and `chunks` run natively since 2026-12-03). A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
 
 #### Transcripts That Cannot Give Orders
 
