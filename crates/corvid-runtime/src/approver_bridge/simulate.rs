@@ -16,7 +16,7 @@ pub fn simulate_approver_source(
     max_budget_usd_per_call: f64,
 ) -> Result<SimulatedApproverDecision, ApproverLoadError> {
     let compiled = compile_approver_source(source_path)?;
-    validate_approver_safety(&compiled.abi, max_budget_usd_per_call)?;
+    validate_approver_safety(&compiled.policy, max_budget_usd_per_call)?;
     let args = parse_args_array(args_json).map_err(|message| ApproverLoadError {
         status: CorvidApproverLoadStatus::BadSignature,
         message,
