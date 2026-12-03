@@ -576,10 +576,14 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 IrCallKind::Model { declared_in: None, .. } if matches!(expr.ty, Type::Tensor { .. } | Type::ModelOutputs(_)) => {}
                 // NL-3a: a tokenizer the program's own file imports.
                 IrCallKind::Tokenizer { declared_in: None, .. } => {}
+                // NL-3b: `embed` on a hosted model the program declares or a
+                // local one its own file imports (other imports are refused
+                // where they are imported).
+                IrCallKind::Embed { .. } => {}
                 IrCallKind::Model { name, .. }
                 | IrCallKind::Tokenizer { name, .. }
                 | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. }
-                | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => {
+                | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => {
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
                 }
                 IrCallKind::EnumConstructor { .. } => {}
@@ -1093,8 +1097,8 @@ fn model_import_not_native(import: &corvid_ir::IrImport) -> Option<String> {
                 None
             }
         }
-        Some(corvid_models::LoadedModel::Tokenizer(_)) => None,
-        Some(_) => Some("is a speech, embedding, reranking or language model; native calls of those are planned (native local models NL-3, NL-4)".into()),
+        Some(corvid_models::LoadedModel::Tokenizer(_) | corvid_models::LoadedModel::Embedder(_)) => None,
+        Some(_) => Some("is a speech, reranking or language model; native calls of those are planned (native local models NL-3b, NL-4)".into()),
         None => Some("was not opened when the program was checked".into()),
     }
 }

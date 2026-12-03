@@ -165,3 +165,27 @@ fn a_folder_imported_in_a_module_keeps_its_identity_in_the_file_that_imports_it(
         "another folder's vectors are refused, naming both: {found:#?}"
     );
 }
+
+/// Native local models NL-3b: a native build embeds with the local model
+/// folder the program imports, placed beside the binary, and its vectors,
+/// their values and `==` are the interpreter's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_native_build_embeds_with_a_local_model() {
+    let main = "import model \"models/minilm\" as minilm effects: local_inference\n\n\
+                effect local_inference:\n    cost: $0.001\n\n\
+                agent main() -> String:\n    river = minilm.embed(\"the river runs north\")\n    \
+                return river.values().to_json() + \"|\" + (minilm.embed(\"sea\") == minilm.embed(\"sea\")).to_string() + \"|\" + (river == minilm.embed(\"sea\")).to_string()\n";
+    let (_dir, path) = project(main);
+    let ir = compile_to_ir_with_config_at_path(main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let Value::String(interpreted) = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs") else { panic!("text") };
+
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let binary = built.output_path.expect("a binary");
+    assert!(binary.parent().unwrap().join("models").join("minilm").is_dir(), "the model folder is placed beside the binary");
+    let output = std::process::Command::new(&binary).output().expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), &*interpreted);
+    assert!(interpreted.ends_with("|true|false"), "{interpreted}");
+}

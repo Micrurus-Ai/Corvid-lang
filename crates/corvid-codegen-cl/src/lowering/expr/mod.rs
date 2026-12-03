@@ -1008,6 +1008,22 @@ pub(super) fn lower_expr(
                 }
                 Ok(output)
             }
+            // NL-3b: `model.embed(text)` on a hosted model the program
+            // declares or a local one its own file imports, through the
+            // runtime's embedding path.
+            IrCallKind::Embed { model } if !runtime.tools_via_registry => {
+                let (text, borrowed) = lower_container_maybe_borrowed(
+                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                )?;
+                let name = super::prompt::emit_string_const(builder, module, runtime, model, expr.span)?;
+                let call_ref = module.declare_func_in_func(runtime.embed, builder.func);
+                let call = builder.ins().call(call_ref, &[name, text]);
+                let vector = builder.inst_results(call)[0];
+                if !borrowed {
+                    emit_release(builder, module, runtime, text);
+                }
+                Ok(vector)
+            }
             IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }

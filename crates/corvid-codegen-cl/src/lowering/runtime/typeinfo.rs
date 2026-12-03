@@ -307,7 +307,8 @@ pub fn typeinfo_data_for_refcounted_payload(
         // Native dispatch N3 — a secret is the runtime's own object.
         Type::Secret => Some(runtime.secret_typeinfo),
         // Native local models NL-1 — a tensor is the runtime's own object.
-        Type::Tensor { .. } => Some(runtime.tensor_typeinfo),
+        // NL-3b — an embedding is a tensor with its model's identity.
+        Type::Tensor { .. } | Type::Embedding(_) => Some(runtime.tensor_typeinfo),
         Type::Function { .. } if crate::native_callback_type(ty) => Some(runtime.callback_typeinfo),
         Type::Struct(def_id) => runtime.struct_typeinfos.get(def_id).copied(),
         Type::List(inner_inner) => runtime.list_typeinfos.get(&(**inner_inner)).copied(),

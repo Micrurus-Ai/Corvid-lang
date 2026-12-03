@@ -291,7 +291,7 @@ A sentence-transformers model makes embeddings in-process: no key, no bill, and 
 - **Everything after `embed` is an embedding's:** table columns, `nearest`, `searched approximately` on PostgreSQL, trace and replay (a replay serves the recorded vector without running the model), and `@budget` charging the import's effects.
 - **One name across the program.** Two modules may not import embedding models under the same name, since vectors are known by it (`E0339`).
 
-Narrowed for now: CPU only, through tract; native builds refuse `embed` on an import by name.
+Narrowed for now: CPU only, through tract. Native builds embed too, with the model folder placed beside the binary.
 
 ## Reranking search results
 
@@ -346,6 +346,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 ## Not yet, refused by name
 
 - A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
-- Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Native builds also encode, decode and count with a tokenizer the program's own file imports. Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, `embed`, `rerank`, speech and local GGUF prompts (NL-3b, NL-4), and model calls from a native library. WebAssembly waits on where a browser app runs its models (B37). [Native local models](../proposals/native-local-models.md).
+- Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Native builds also encode, decode and count with a tokenizer, and `embed` with a hosted embedding model the program declares or a local one its own file imports. Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, `rerank`, hosted `speak`, `draw` and `transcribe`, speech and local GGUF prompts (NL-3c, NL-4), and model calls from a native library. WebAssembly waits on where a browser app runs its models (B37). [Native local models](../proposals/native-local-models.md).
 
 [Proposal](../proposals/native-model-inference.md).

@@ -139,7 +139,10 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     }
 
     b = install_connectors(b);
-    with_model_declarations(b.build())
+    let runtime = with_model_declarations(b.build());
+    // The local embedding models the program imports (NL-3b).
+    super::model_exports::register_opened_embedders(&runtime);
+    runtime
 }
 
 /// The connector specs the compiled program embeds, installed by its

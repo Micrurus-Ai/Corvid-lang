@@ -61,7 +61,8 @@ Added 2026-12-03 while starting NL-2. A native binary runs a model with the engi
 - [x] NL-2b (2026-12-03). Native model calls for a model with one output: models placed beside the binary, registered and opened at startup with the SHA-256 refusal, `corvid_model_call`, and trace and replay parity with the interpreter.
 - [x] NL-2c (2026-12-03). `model.Outputs` records natively, for a model with several outputs. With it, a native-tier replay test of a model call: the native trace replayed without the weights, as `replay_native.rs` replays prompts. Tests: a native run, its trace, replay without the weights, a wrong file refused at startup by name, and a missing file refused with its resolved path.
 - [x] NL-3a (2026-12-03). Tokenizers natively: `encode`, `decode` and `count` through the runtime's tokenizer path, the tokenizer opened beside the binary by the one opener the driver uses (`LoadedModel::open`).
-- [ ] NL-3b. `embed`, `rerank`, and hosted `speak`, `draw` and `transcribe` natively.
+- [x] NL-3b (2026-12-03). `embed` natively, on a hosted model the program declares or a local folder its own file imports: an `Embedding` is the runtime's tensor object, the local model is registered at startup, and a model folder is placed beside the binary file by file.
+- [ ] NL-3c. `rerank` (a `Ranked` record per item type), and hosted `speak`, `draw` and `transcribe` natively.
 - [ ] NL-4. Prompts routed to a local GGUF model natively, with the local adapter registered at startup. A test compares answers and traces with the interpreter.
 - Filed on the roadmap rather than sliced here: a local `transcribe` once native streams exist, and WebAssembly once B37 is decided.
 

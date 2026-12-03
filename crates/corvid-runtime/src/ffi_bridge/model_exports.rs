@@ -48,7 +48,9 @@ pub fn native_model_imports_json(ir: &corvid_ir::IrFile) -> Option<String> {
         .filter(|import| import.declared_in.is_none())
         .filter_map(|import| match (&import.model, &import.alias) {
             // A tensor model (NL-2) or a tokenizer (NL-3a).
-            (Some(model @ (LoadedModel::Tensors(_) | LoadedModel::Tokenizer(_))), Some(alias)) => Some(serde_json::json!({
+            // A tensor model (NL-2), a tokenizer (NL-3a) or a local
+            // embedding model (NL-3b).
+            (Some(model @ (LoadedModel::Tensors(_) | LoadedModel::Tokenizer(_) | LoadedModel::Embedder(_))), Some(alias)) => Some(serde_json::json!({
                 "alias": alias,
                 "path": import.module,
                 "sha256": model.identity().sha256,
@@ -119,6 +121,36 @@ pub(super) fn open_registered_models() {
             eprintln!("corvid: {reason}");
             std::process::exit(1);
         }
+    }
+}
+
+/// Make each local embedding model the program imports one its `embed`
+/// calls reach, as the interpreter registers it (NL-3b).
+pub(super) fn register_opened_embedders(runtime: &crate::Runtime) {
+    for (model, name) in OPENED.get().into_iter().flat_map(|opened| opened.values()) {
+        if let LoadedModel::Embedder(encoder) = model {
+            runtime.register_local_embedding_model(name, encoder.clone());
+        }
+    }
+}
+
+/// `model.embed(text)` (NL-3b): the vector as a new native tensor, from
+/// `Runtime::embed`, the interpreter's path, for a hosted model the program
+/// declares and a local one it imports alike. A failure stops the program
+/// with the interpreter's message.
+///
+/// # Safety
+/// Both must be live Corvid strings.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_embed(model: crate::abi::CorvidString, text: crate::abi::CorvidString) -> *mut c_void {
+    let model = unsafe { model.as_str() }.to_string();
+    let text = unsafe { text.as_str() }.to_string();
+    let state = super::state::bridge();
+    let runtime = state.corvid_runtime();
+    let embedded = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.embed(&model, &text).await });
+    match embedded {
+        Ok(vector) => super::tensor_object::new_tensor_object(Arc::new(vector)),
+        Err(error) => super::native_scalar::runtime_trap(&error),
     }
 }
 
