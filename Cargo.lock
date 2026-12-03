@@ -1126,6 +1126,7 @@ dependencies = [
  "corvid-c-header",
  "corvid-decimal",
  "corvid-ir",
+ "corvid-native-runtime",
  "corvid-prompt-format",
  "corvid-public-json",
  "corvid-resolve",
@@ -1378,6 +1379,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "corvid-native-runtime"
+version = "0.0.1"
+dependencies = [
+ "corvid-runtime",
+ "corvid-source-stamp",
+ "corvid-vm",
+]
+
+[[package]]
 name = "corvid-prompt-format"
 version = "0.0.1"
 dependencies = [
@@ -1469,7 +1479,6 @@ dependencies = [
  "corvid-public-json",
  "corvid-resolve",
  "corvid-runtime-core",
- "corvid-source-stamp",
  "corvid-syntax",
  "corvid-test-paths",
  "corvid-text",
@@ -1576,6 +1585,7 @@ name = "corvid-test-tools"
 version = "0.0.1"
 dependencies = [
  "corvid-macros",
+ "corvid-native-runtime",
  "corvid-runtime",
  "tokio",
 ]

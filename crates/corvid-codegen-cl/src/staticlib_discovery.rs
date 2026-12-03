@@ -38,13 +38,13 @@
 //! 3. Walk up from `current_exe().parent()`, checking each
 //!    ancestor directory for the staticlib. Covers:
 //!    - `cargo run --bin corvid` (binary at `target/<profile>/corvid`,
-//!      staticlib at `target/<profile>/corvid_runtime.lib`).
+//!      staticlib at `target/<profile>/corvid_native_runtime.lib`).
 //!    - `cargo test -p corvid-cli` (test binary at
 //!      `target/<profile>/deps/<name>-<hash>`, staticlib at
-//!      `target/<profile>/corvid_runtime.lib` one level up).
+//!      `target/<profile>/corvid_native_runtime.lib` one level up).
 //!    - Shipped installs that place the binary and staticlib in
 //!      the same directory (`<prefix>/bin/corvid` +
-//!      `<prefix>/bin/corvid_runtime.lib`, or any layout that
+//!      `<prefix>/bin/corvid_native_runtime.lib`, or any layout that
 //!      keeps them in the same dir).
 //! 4. Documented sibling-dir layouts: `<exe_parent>/lib/`,
 //!    `<exe_parent>/../lib/`, and `<exe_parent>/../lib/corvid/`.
@@ -100,8 +100,8 @@ impl ResolutionStrategy {
 }
 
 /// Discovers a path to the `corvid-runtime` staticlib given its
-/// platform-specific filename (`corvid_runtime.lib` on MSVC,
-/// `libcorvid_runtime.a` on Unix). Returns `None` if no strategy
+/// platform-specific filename (`corvid_native_runtime.lib` on MSVC,
+/// `libcorvid_native_runtime.a` on Unix). Returns `None` if no strategy
 /// finds it.
 pub fn discover_staticlib(staticlib_name: &str) -> Option<StaticlibLocation> {
     // Override env var: takes a full path to a *file*.
@@ -274,7 +274,7 @@ mod tests {
         std::fs::write(&temp, b"stub").unwrap();
         std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", &temp);
         std::env::remove_var("CORVID_STATICLIB_DIR");
-        let resolved = discover_staticlib("corvid_runtime.lib");
+        let resolved = discover_staticlib("corvid_native_runtime.lib");
         std::env::remove_var("CORVID_RUNTIME_STATICLIB_OVERRIDE");
         let _ = std::fs::remove_file(&temp);
         let resolved = resolved.expect("override env var should resolve");
@@ -290,11 +290,11 @@ mod tests {
         let _g = env_guard();
         let dir = std::env::temp_dir().join("corvid_staticlib_dir_test");
         let _ = std::fs::create_dir_all(&dir);
-        let file = dir.join("corvid_runtime.lib");
+        let file = dir.join("corvid_native_runtime.lib");
         std::fs::write(&file, b"stub").unwrap();
         std::env::remove_var("CORVID_RUNTIME_STATICLIB_OVERRIDE");
         std::env::set_var("CORVID_STATICLIB_DIR", &dir);
-        let resolved = discover_staticlib("corvid_runtime.lib");
+        let resolved = discover_staticlib("corvid_native_runtime.lib");
         std::env::remove_var("CORVID_STATICLIB_DIR");
         let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_dir(&dir);
@@ -311,10 +311,10 @@ mod tests {
         let _g = env_guard();
         std::env::set_var(
             "CORVID_RUNTIME_STATICLIB_OVERRIDE",
-            "/nonexistent/path/to/corvid_runtime.lib",
+            "/nonexistent/path/to/corvid_native_runtime.lib",
         );
         std::env::remove_var("CORVID_STATICLIB_DIR");
-        let resolved = discover_staticlib("corvid_runtime.lib");
+        let resolved = discover_staticlib("corvid_native_runtime.lib");
         std::env::remove_var("CORVID_RUNTIME_STATICLIB_OVERRIDE");
         // Whatever happens after fall-through is workspace-state-
         // dependent — we only care that the override didn't claim
