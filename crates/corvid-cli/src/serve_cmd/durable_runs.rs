@@ -79,6 +79,9 @@ pub(super) struct DurableRuns {
     /// `runs at once:`: how many runs may be busy at once.
     at_once: u32,
     worker_id: String,
+    /// The progress of each run busy in this process, by run, which a
+    /// cancel asks to stop (cancel a run CR-1).
+    busy: Mutex<std::collections::HashMap<String, Arc<corvid_runtime::run_progress::RunProgress>>>,
 }
 
 impl DurableRuns {
@@ -121,6 +124,7 @@ impl DurableRuns {
             kept_ms,
             at_once: at_once.max(1),
             worker_id: format!("serve-{}", crate::serve_auth::pkce::random_token()),
+            busy: Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -145,7 +149,11 @@ impl DurableRuns {
             .query_row(&sql, params![value], |row| {
                 let ended = match row.get::<_, Option<String>>(6)? {
                     Some(state) => Some(Ended {
-                        state: if state == "succeeded" { "succeeded" } else { "failed" },
+                        state: match state.as_str() {
+                            "succeeded" => "succeeded",
+                            "cancelled" => "cancelled",
+                            _ => "failed",
+                        },
                         status: row.get::<_, i64>(7)? as u16,
                         body: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
                         expires_at_ms: row.get::<_, i64>(9)? as u64,
@@ -430,6 +438,27 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     let Some(run) = runs.by_job(&job.id) else {
         return release("no durable run is bound to this job".into());
     };
+    // The run is busy from now, unless a cancel ended it first (cancel a
+    // run CR-1). Registering and checking under the lock a cancel takes
+    // means a cancel either finds the run busy and asks it to stop, or ends
+    // it before this worker runs anything.
+    let progress = corvid_runtime::run_progress::RunProgress::new(run.run.clone());
+    {
+        let mut busy = runs.busy.lock().unwrap();
+        if runs.by_run(&run.run).map_or(true, |current| current.ended.is_some()) {
+            drop(busy);
+            return release("the run already ended".into());
+        }
+        busy.insert(run.run.clone(), progress.clone());
+    }
+    // Every way out of the worker below forgets the run as busy.
+    struct Forget<'a>(&'a DurableRuns, String);
+    impl Drop for Forget<'_> {
+        fn drop(&mut self) {
+            self.0.busy.lock().unwrap().remove(&self.1);
+        }
+    }
+    let _busy = Forget(runs, run.run.clone());
     let Some(endpoint) = state.action_catalog.iter().find(|action| action.name == run.action).cloned() else {
         runs.end(&run.run, "failed", 500, &serde_json::json!({ "error": "unknown_action", "detail": format!("no action `{}`", run.action) }));
         return release(format!("no action `{}`", run.action));
@@ -471,12 +500,20 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     let trace = serde_json::json!({ "surface": "durable_run", "run": run.run, "activity": run.activity });
     // The run's fan-out, recorded as it happens (live fan-out progress
     // FP-4), so a page that reopens, or reads after a restart, sees it.
-    let progress = corvid_runtime::run_progress::RunProgress::new(run.run.clone());
     let recorder = record_progress(runs.clone(), run.run.clone(), progress.subscribe());
     let admitted =
         super::actions::run_admitted_in_job(state, &endpoint, &enforced, inputs, trace, runs.queue.clone(), job.id.clone(), progress.clone()).await;
     heartbeat.abort();
     recorder.abort();
+    // A run asked to stop ends cancelled, unless it finished first (cancel
+    // a run CR-1): it neither waits again nor retries.
+    let finished_first = matches!(&admitted, super::actions::JobRun::Ended { ended: corvid_runtime::run_progress::RunState::Succeeded, .. });
+    if progress.cancel_requested() && !finished_first {
+        runs.record_groups(&run.run, &progress.snapshot().groups, true);
+        runs.end(&run.run, "cancelled", super::action_runs::CANCELLED_STATUS, &super::action_runs::cancelled_result());
+        let _ = runs.queue.complete_leased(&job.id, &worker, Some("cancelled".into()), None);
+        return;
+    }
     // A run that waits or retries keeps its groups open; one that ended
     // shows how its branches ended.
     let ended = matches!(&admitted, super::actions::JobRun::Ended { failed_to_run, .. } if !*failed_to_run || job.attempts >= job.max_retries);
@@ -518,10 +555,47 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
 /// holds for them now, and they are the person in the tenant who started
 /// it. Anyone else is told there is no such run.
 pub(super) fn readable(state: &Arc<ServeState>, id: &str, headers: &HeaderMap) -> Option<Result<(Arc<DurableRuns>, DurableRun), Response>> {
+    reachable(state, id, headers, super::HttpMethod::Get)
+}
+
+/// [`readable`] for a request of `method`, a session's POST carrying its
+/// CSRF token.
+pub(super) fn reachable(
+    state: &Arc<ServeState>,
+    id: &str,
+    headers: &HeaderMap,
+    method: super::HttpMethod,
+) -> Option<Result<(Arc<DurableRuns>, DurableRun), Response>> {
     let runs = state.durable_runs.clone()?;
     let run = runs.by_run(id)?;
     let endpoint = state.action_catalog.iter().find(|action| action.name == run.action)?.clone();
-    Some(super::action_runs::reader_is_starter(state, &endpoint, &run.actor_id, &run.tenant_id, headers).map(|()| (runs, run)))
+    Some(super::action_runs::caller_is_starter(state, &endpoint, &run.actor_id, &run.tenant_id, headers, method).map(|()| (runs, run)))
+}
+
+/// Cancel a durable run (cancel a run CR-1). One busy in this process is
+/// asked to stop at its next call and answers `202`; one queued or waiting
+/// is cancelled in the queue, so no worker takes it again, and ends now; one
+/// that ended is left as it is. The latter two answer `200`.
+pub(super) fn cancel(runs: &DurableRuns, run: &DurableRun) -> Response {
+    let mut status = StatusCode::OK;
+    if run.ended.is_none() {
+        // Under the lock a worker takes to start the run (see `run_one`).
+        let busy = runs.busy.lock().unwrap();
+        match busy.get(&run.run) {
+            Some(progress) => {
+                progress.request_cancel();
+                status = StatusCode::ACCEPTED;
+            }
+            None => {
+                let _ = runs.queue.cancel(&run.job);
+                runs.end(&run.run, "cancelled", super::action_runs::CANCELLED_STATUS, &super::action_runs::cancelled_result());
+            }
+        }
+    }
+    let current = runs.by_run(&run.run).unwrap_or_else(|| run.clone());
+    let mut response = (status, Json(read(runs, &current, true))).into_response();
+    super::action_runs::private(response.headers_mut());
+    response
 }
 
 fn refusal(status: StatusCode, error: &str, detail: String) -> Response {
