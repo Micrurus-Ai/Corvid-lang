@@ -109,29 +109,13 @@ fn regex_match_value(found: corvid_text::regex::RegexMatch) -> Value {
 /// cuts a document, through the runtime's one chunker, each piece a
 /// compiler-known `TextChunk` with the fields
 /// `corvid_types::text_chunk_fields` declares, in that order. A size below
-/// 1 traps by name, as `split("")` does.
+/// 1 traps by name, as `split("")` does, with the message native code
+/// gives (`corvid_runtime::rag::text_chunks`).
 pub(super) fn chunks(text: &str, size: &Value, span: Span) -> Result<Value, InterpError> {
-    let size = match size {
-        Value::Int(n) if *n >= 1 => *n,
-        Value::Int(n) => {
-            return Err(InterpError::new(
-                InterpErrorKind::TypeMismatch {
-                    expected: "a chunk size of at least 1 character for `chunks`".into(),
-                    got: format!("{n}"),
-                },
-                span,
-            ))
-        }
-        other => {
-            return Err(InterpError::new(
-                InterpErrorKind::TypeMismatch { expected: "Int".into(), got: other.type_name() },
-                span,
-            ))
-        }
+    let Value::Int(size) = size else {
+        return Err(InterpError::new(InterpErrorKind::TypeMismatch { expected: "Int".into(), got: size.type_name() }, span));
     };
-    let size = usize::try_from(size).unwrap_or(usize::MAX);
-    let pieces = corvid_runtime::rag::chunk_text(text, size)
-        .map_err(|e| InterpError::new(InterpErrorKind::Other(e.to_string()), span))?;
+    let pieces = corvid_runtime::rag::text_chunks(text, *size).map_err(|e| InterpError::new(InterpErrorKind::Other(e), span))?;
     let to_int = |n: usize| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
     let items = pieces.into_iter().map(|piece| {
         let mut text = Some(piece.text);

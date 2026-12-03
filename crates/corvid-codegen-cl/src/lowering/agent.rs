@@ -390,7 +390,6 @@ fn emit_grounded_handle_store(
 pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenError> {
     match ty {
         Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
-        Type::TextChunk => Err(CodegenError::not_supported(crate::NATIVE_TEXT_CHUNK_REQUIREMENTS, span)),
         Type::Map(_, _) if crate::native_string_map(ty) => Ok(I64),
         Type::Map(_, _) => Err(CodegenError::not_supported(
             crate::NATIVE_MAP_REQUIREMENTS,
@@ -470,6 +469,10 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
         )),
         Type::RegexMatch => Err(CodegenError::cranelift(
             "`RegexMatch` reached lowering before `compile_to_object` rewrote it as its record",
+            span,
+        )),
+        Type::TextChunk => Err(CodegenError::cranelift(
+            "internal compiler error: a `TextChunk` reached native lowering; `compile_to_object` represents it as a record first",
             span,
         )),
         Type::Failure | Type::FailureKind => Err(CodegenError::cranelift(

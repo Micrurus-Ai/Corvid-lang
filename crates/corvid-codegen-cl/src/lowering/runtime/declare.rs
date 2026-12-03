@@ -130,7 +130,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             NativeTextShape::Decoder => &char_at_sig,
             NativeTextShape::RegexSearch => &search_sig,
             NativeTextShape::RegexReplace | NativeTextShape::RegexSplit => &substring_sig,
-            NativeTextShape::RegexFind => &regex_find_sig,
+            // Both take two words, then the result type's decode plan.
+            NativeTextShape::RegexFind | NativeTextShape::Chunks => &regex_find_sig,
         };
         let id = module
             .declare_function(symbol, Linkage::Import, sig)

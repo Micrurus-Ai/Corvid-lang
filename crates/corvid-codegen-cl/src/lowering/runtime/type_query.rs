@@ -613,6 +613,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         // `compile_to_object` rewrites `RegexMatch` as a record (see
         // `regex_match_record`).
         Type::RegexMatch => question == NativeTypeQuestion::Program,
+        // `compile_to_object` rewrites `TextChunk` as a record (see
+        // `text_chunk_record`).
+        Type::TextChunk => question == NativeTypeQuestion::Program,
         _ => false,
     }
 }
@@ -626,7 +629,7 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
     match ty {
         // A transcript comes from a speech model, which runs on the
         // interpreter, like a tensor.
-        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) | Type::TextChunk => false,
+        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => false,
         // `compile_to_object` rewrites both before lowering (see
         // `failure_record`), so lowering never meets them.
         Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,
@@ -667,6 +670,8 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // `compile_to_object` rewrites `RegexMatch` as an ordinary record
         // before lowering (see `regex_match_record`).
         Type::RegexMatch => question == NativeTypeQuestion::Program,
+        // ... and `TextChunk` likewise (see `text_chunk_record`).
+        Type::TextChunk => question == NativeTypeQuestion::Program,
         // B06 — a native `Decimal`, time, currency or locale value is a
         // String holding its canonical text; every operation calls the
         // runtime's `corvid-decimal`, `corvid-time` or `corvid-currency`.

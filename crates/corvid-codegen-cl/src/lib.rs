@@ -44,9 +44,6 @@ pub use time_methods::is_native_time_method;
 
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_local_compound, native_record_assignment};
-/// Why native code refuses a `TextChunk` (embeddings E4b): `chunks`
-/// runs on the interpreter for now, and `corvid run` picks it.
-pub const NATIVE_TEXT_CHUNK_REQUIREMENTS: &str = "`TextChunk` - `text.chunks(size)` runs on the interpreter until native code gains it (embeddings E4b); `corvid run` picks the interpreter for it.";
 
 pub use lowering::{native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
@@ -55,6 +52,7 @@ mod json_error_record;
 mod response_record;
 mod route_parameter_record;
 mod regex_match_record;
+mod text_chunk_record;
 mod scalar_compound;
 pub use scalar_compound::native_scalar_compound;
 mod map_support;
@@ -121,6 +119,7 @@ pub fn compile_to_object(
     // so a body holding one already names its record (native dispatch N4).
     response_record::represent_responses_as_records(&mut ir);
     regex_match_record::represent_regex_match_as_record(&mut ir);
+    text_chunk_record::represent_text_chunk_as_record(&mut ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
     failure_record::represent_failure_as_record(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);

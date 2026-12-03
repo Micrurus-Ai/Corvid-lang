@@ -493,7 +493,6 @@ fn prints_as_json(ty: &Type) -> bool {
 fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
     match ty {
         Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
-        Type::TextChunk => Err(CodegenError::not_supported(crate::NATIVE_TEXT_CHUNK_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
             if native_public_json_type(ty, types) {
                 Ok(())
@@ -563,6 +562,12 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::RegexMatch => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `RegexMatch` - a match has no native command-line representation; return its `text` or positions instead, or use the interpreter tier (`corvid run --tier interp`)."
+            ),
+            span,
+        )),
+        Type::TextChunk => Err(CodegenError::not_supported(
+            format!(
+                "entry agent {role} of type `TextChunk` - a chunk has no native command-line representation; return its `text` or `to_json()` instead, or use the interpreter tier (`corvid run --tier interp`)."
             ),
             span,
         )),

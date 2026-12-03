@@ -23,6 +23,10 @@ pub enum NativeTextShape {
     /// `Option<RegexMatch>` or `List<RegexMatch>` the runtime builds from
     /// the decode plan of the method's result type.
     RegexFind,
+    /// `(text, size, plan, plan_len, typeinfos) -> value`: the
+    /// `List<TextChunk>` the runtime builds from the decode plan of the
+    /// method's result type.
+    Chunks,
 }
 
 /// The runtime symbol and call shape of a text method, or `None` when
@@ -46,6 +50,7 @@ pub fn native_text_symbol(kind: BuiltinMethodKind) -> Option<(&'static str, Nati
         StringSplitRegex => ("corvid_string_split_regex", RegexSplit),
         StringFindRegex => ("corvid_string_find_regex", RegexFind),
         StringFindAllRegex => ("corvid_string_find_all_regex", RegexFind),
+        StringChunks => ("corvid_string_chunks", Chunks),
         _ => return None,
     })
 }
@@ -65,7 +70,7 @@ pub fn native_regex_method(kind: BuiltinMethodKind) -> bool {
 }
 
 /// Every text method with a native form, for declaring the imports.
-pub(crate) const NATIVE_TEXT_METHODS: [BuiltinMethodKind; 15] = {
+pub(crate) const NATIVE_TEXT_METHODS: [BuiltinMethodKind; 16] = {
     use BuiltinMethodKind::*;
     [
         StringEncodeBase64,
@@ -83,6 +88,7 @@ pub(crate) const NATIVE_TEXT_METHODS: [BuiltinMethodKind; 15] = {
         StringSplitRegex,
         StringFindRegex,
         StringFindAllRegex,
+        StringChunks,
     ]
 };
 
@@ -106,5 +112,6 @@ mod tests {
         }
         assert!(native_text_method(BuiltinMethodKind::StringFindRegex));
         assert!(native_text_method(BuiltinMethodKind::StringFindAllRegex));
+        assert!(native_text_method(BuiltinMethodKind::StringChunks));
     }
 }
