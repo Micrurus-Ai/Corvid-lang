@@ -75,7 +75,7 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
         IrExprKind::Call { kind, args, .. } => {
             // A model call runs in the runtime, which opens the program's
             // models when it is built (native local models NL-2b).
-            let self_needs = matches!(kind, IrCallKind::Tool { .. } | IrCallKind::Prompt { .. } | IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Embed { .. });
+            let self_needs = matches!(kind, IrCallKind::Tool { .. } | IrCallKind::Prompt { .. } | IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Embed { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. });
             self_needs || args.iter().any(expr_uses_runtime)
         }
         IrExprKind::FieldAccess { target, .. } => expr_uses_runtime(target),

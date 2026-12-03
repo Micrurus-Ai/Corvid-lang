@@ -144,6 +144,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub tokenizer_calls: [FuncId; 3],
     /// `corvid_embed(model, text) -> tensor` (NL-3b).
     pub embed: FuncId,
+    /// `corvid_speak(model, text)` and `corvid_draw(model, prompt)`, each
+    /// answering native `Bytes` (NL-3c).
+    pub speak: FuncId,
+    pub draw: FuncId,
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,
