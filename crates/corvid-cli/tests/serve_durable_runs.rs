@@ -474,3 +474,27 @@ fn a_durable_runs_fan_out_is_kept_across_a_restart_and_never_goes_back() {
     assert_eq!(done["result"]["body"].as_array().map(Vec::len), Some(2), "{done}");
     assert_eq!(done["result"]["body"][0], "shipping", "{done}");
 }
+
+/// Cancel a run CR-1: a durable run waiting on its provider's batch is
+/// cancelled in the queue and ends `cancelled` at once; a restart never runs
+/// it again.
+#[test]
+fn a_waiting_durable_run_is_cancelled_and_never_runs_again() {
+    let mut app = App::start();
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let run = app.start_run(&ana);
+    app.status_until(&run, &ana, |s| s["state"] == "waiting");
+    let (status, _, cancelled) = request(app.port, "POST", &format!("/runs/{run}/cancel"), "", &ana).unwrap();
+    assert_eq!(status, 200, "{cancelled}");
+    assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+    assert_eq!(cancelled["result"]["status"], 499, "{cancelled}");
+
+    app.restart();
+    app.check_now();
+    std::thread::sleep(Duration::from_millis(1500));
+    let after = app.status_until(&run, &ana, |s| s["state"] != "waiting");
+    assert_eq!(after["state"], "cancelled", "the queue never runs it again: {after}");
+    let queue = rusqlite::Connection::open(app.data().join("durable_runs").join("durable_jobs.sqlite")).unwrap();
+    let status: String = queue.query_row("select status from queue_jobs", [], |row| row.get(0)).unwrap();
+    assert_eq!(status, "canceled");
+}

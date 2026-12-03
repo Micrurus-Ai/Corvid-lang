@@ -245,7 +245,9 @@ impl<'ir> Interpreter<'ir> {
             enclosing_budgets: Vec::new(),
             stream_cost_budget: None,
             stream_cost_used: Decimal::ZERO,
-            arm_gate: None,
+            // A watched run can be cancelled (cancel a run CR-1): its code
+            // runs inside the run's gate, which every call asks.
+            arm_gate: runtime.run_progress().map(|progress| progress.run_gate()),
             table_transaction: None,
             written_keys: None,
         }

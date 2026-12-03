@@ -543,6 +543,9 @@ pub struct ContractActionProgress {
     pub prefer: String,
     pub status: String,
     pub stream: String,
+    /// Where the person who started a run cancels it (cancel a run CR-1).
+    #[serde(default)]
+    pub cancel: String,
     /// The action can reach a `with batch` prompt, so it runs as a durable
     /// job (durable action runs DR-1): a caller must ask for a run receipt
     /// on its first POST, and a plain POST is `409 respond_async_required`.
@@ -553,7 +556,13 @@ pub struct ContractActionProgress {
 impl ContractActionProgress {
     /// The one way `corvid serve` offers it.
     pub fn served() -> Self {
-        Self { prefer: "respond-async".into(), status: "/runs/{run}".into(), stream: "/runs/{run}/progress".into(), durable: false }
+        Self {
+            prefer: "respond-async".into(),
+            status: "/runs/{run}".into(),
+            stream: "/runs/{run}/progress".into(),
+            cancel: "/runs/{run}/cancel".into(),
+            durable: false,
+        }
     }
 }
 
