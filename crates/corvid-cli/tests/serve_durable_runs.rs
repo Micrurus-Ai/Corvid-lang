@@ -522,6 +522,14 @@ fn corvid_act_starts_a_durable_run_and_prints_its_result() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
+    // On Windows, the file keeps only its owner's access, as `corvid act`
+    // requires of a token file.
+    #[cfg(windows)]
+    {
+        let me = format!("{}:F", std::env::var("USERNAME").unwrap());
+        let locked = std::process::Command::new("icacls").arg(&token_file).args(["/inheritance:r", "/grant:r", &me]).output().unwrap();
+        assert!(locked.status.success(), "{}", String::from_utf8_lossy(&locked.stderr));
+    }
 
     let mut act = Command::new(env!("CARGO_BIN_EXE_corvid"))
         .arg("act")

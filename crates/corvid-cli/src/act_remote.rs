@@ -98,18 +98,15 @@ fn action_url(server: &str, path: &str) -> Result<String, String> {
 /// The grant's token from `file`, which must be readable by its owner alone.
 fn read_token(file: &Path) -> Result<corvid_crypto::Secret, String> {
     let show = file.display();
-    let meta = std::fs::metadata(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
-            return Err(format!(
-                "the token file `{show}` can be read by other users, so the grant in it is not yours alone; run `chmod 600 {show}` and call again"
-            ));
-        }
+    let open = corvid_runtime::private_file::others_can_read(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
+    if open {
+        let fix = if cfg!(windows) {
+            format!("remove every other user and group from its access list (`icacls {show} /inheritance:r /grant:r %USERNAME%:F`)")
+        } else {
+            format!("run `chmod 600 {show}`")
+        };
+        return Err(format!("the token file `{show}` can be read by other users, so the grant in it is not yours alone; {fix} and call again"));
     }
-    #[cfg(not(unix))]
-    let _ = meta;
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
     let token = text.trim();
     if token.is_empty() {
