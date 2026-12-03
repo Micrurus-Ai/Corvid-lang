@@ -117,14 +117,22 @@ fn collect_contract_from_block(
                     } else {
                         labels.push(AbiApprovalLabel {
                             label,
+                            // Each argument as the checker typed it, named
+                            // by the variable it passes when it is one: an
+                            // approver reads it as that type (approvers OA-2).
                             args: args
                                 .iter()
                                 .enumerate()
-                                .map(|(idx, _)| AbiParam {
-                                    name: format!("arg_{idx}"),
-                                    ty: crate::schema::TypeDescription::Scalar {
-                                        scalar: crate::schema::ScalarTypeName::String,
+                                .map(|(idx, arg)| AbiParam {
+                                    name: match arg {
+                                        Expr::Ident { name, .. } => name.name.clone(),
+                                        _ => format!("arg_{idx}"),
                                     },
+                                    ty: emit_type_description(
+                                        checked.types.get(&arg.span()).unwrap_or(&corvid_types::Type::Unknown),
+                                        resolved,
+                                        names,
+                                    ),
                                     ownership: None,
                                 })
                                 .collect(),
