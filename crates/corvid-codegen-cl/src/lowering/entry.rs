@@ -73,7 +73,9 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
         }
         IrExprKind::Literal(_) | IrExprKind::Local { .. } | IrExprKind::Decl { .. } => false,
         IrExprKind::Call { kind, args, .. } => {
-            let self_needs = matches!(kind, IrCallKind::Tool { .. } | IrCallKind::Prompt { .. });
+            // A model call runs in the runtime, which opens the program's
+            // models when it is built (native local models NL-2b).
+            let self_needs = matches!(kind, IrCallKind::Tool { .. } | IrCallKind::Prompt { .. } | IrCallKind::Model { .. });
             self_needs || args.iter().any(expr_uses_runtime)
         }
         IrExprKind::FieldAccess { target, .. } => expr_uses_runtime(target),
@@ -213,6 +215,13 @@ pub(super) fn emit_entry_main(
             if let Some(declaration) = &runtime.traces_declaration {
                 let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, entry_agent.span)?;
                 let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
+                builder.ins().call(register_ref, &[text]);
+            }
+            // The models the program imports, opened beside the binary when
+            // the runtime is built (native local models NL-2b).
+            if let Some(imports) = &runtime.local_models_declaration {
+                let text = super::prompt::emit_string_const(&mut builder, module, runtime, imports, entry_agent.span)?;
+                let register_ref = module.declare_func_in_func(runtime.register_local_models, builder.func);
                 builder.ins().call(register_ref, &[text]);
             }
             let rt_init_ref = module.declare_func_in_func(runtime.runtime_init, builder.func);

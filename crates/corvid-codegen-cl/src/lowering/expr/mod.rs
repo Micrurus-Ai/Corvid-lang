@@ -931,6 +931,42 @@ pub(super) fn lower_expr(
             )
         }
         IrExprKind::Call { kind, callee_name, args } => match kind {
+            // Native local models NL-2b: a model with one output, imported
+            // by the program's own file, called from an executable. The
+            // runtime runs it through the interpreter's path and returns
+            // its output tensor.
+            IrCallKind::Model { name, declared_in: None } if matches!(expr.ty, Type::Tensor { .. }) && !runtime.tools_via_registry => {
+                let outer_temporaries = runtime.return_temporaries.borrow().len();
+                let mut inputs = Vec::with_capacity(args.len());
+                for arg in args {
+                    let (value, borrowed) = lower_container_maybe_borrowed(
+                        builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    )?;
+                    if !borrowed {
+                        runtime.return_temporaries.borrow_mut().push(value);
+                    }
+                    inputs.push(value);
+                }
+                let slot = builder.create_sized_stack_slot(clir::StackSlotData::new(
+                    clir::StackSlotKind::ExplicitSlot,
+                    (8 * inputs.len().max(1)) as u32,
+                    3,
+                ));
+                for (index, value) in inputs.iter().enumerate() {
+                    builder.ins().stack_store(*value, slot, (8 * index) as i32);
+                }
+                let inputs_ptr = builder.ins().stack_addr(I64, slot, 0);
+                let count = builder.ins().iconst(I64, inputs.len() as i64);
+                let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
+                let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
+                let call_ref = module.declare_func_in_func(runtime.model_call, builder.func);
+                let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count]);
+                let output = builder.inst_results(call)[0];
+                for value in runtime.return_temporaries.borrow_mut().drain(outer_temporaries..).rev() {
+                    emit_release(builder, module, runtime, value);
+                }
+                Ok(output)
+            }
             IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
