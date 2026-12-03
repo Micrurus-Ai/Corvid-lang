@@ -1,0 +1,174 @@
+//! Local model calls from native code (native local models NL-2b).
+//!
+//! A native program embeds each model it imports: the import's alias, the
+//! module that declares it, the file's path from the source, and the
+//! SHA-256 of the file the program was compiled against. Its `main`, or a
+//! library's first call, registers them through
+//! [`corvid_register_local_models`]. When the runtime is built they are
+//! opened beside the binary, where `corvid build` places them. A file that
+//! is missing, or that is not the one compiled against, stops the program
+//! before it runs, naming the import and the path, because native code was
+//! specialised to that file's signature. A call goes through
+//! `Runtime::call_model`, the interpreter's own path, so the check of its
+//! inputs, its trace events and its replay are one implementation.
+//! (`docs/proposals/native-local-models.md`)
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use corvid_models::{ModelFile, TensorValue};
+use serde::Deserialize;
+
+/// One model a native program imports, as the compiler embeds it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NativeModelImport {
+    /// The name the program calls it by.
+    pub alias: String,
+    /// The module that imports it, empty for the program's own file.
+    #[serde(default)]
+    pub declared_in: String,
+    /// The file's path from the program's source, which is where the build
+    /// places it beside the binary.
+    pub path: String,
+    /// The SHA-256 of the file the program was compiled against.
+    pub sha256: String,
+}
+
+static REGISTERED: OnceLock<Vec<NativeModelImport>> = OnceLock::new();
+static OPENED: OnceLock<HashMap<(String, String), (Arc<ModelFile>, String)>> = OnceLock::new();
+
+/// Install the models a native program imports. The first call wins.
+///
+/// # Safety
+/// `declaration` must be a live Corvid string holding the JSON list the
+/// compiler wrote.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_register_local_models(declaration: crate::abi::CorvidString) {
+    if REGISTERED.get().is_some() {
+        return;
+    }
+    let text = unsafe { declaration.as_str() };
+    let imports: Vec<NativeModelImport> = serde_json::from_str(text)
+        .unwrap_or_else(|reason| panic!("internal compiler error: the embedded model imports do not read: {reason}"));
+    let _ = REGISTERED.set(imports);
+}
+
+/// Where a binary looks for its models: the directory that holds it.
+fn binary_directory() -> PathBuf {
+    std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).unwrap_or_default()
+}
+
+/// Open every registered model beside the binary, or say which one cannot
+/// be opened and why.
+pub fn open_models(imports: &[NativeModelImport], beside: &Path) -> Result<HashMap<(String, String), (Arc<ModelFile>, String)>, String> {
+    let mut opened = HashMap::new();
+    for import in imports {
+        let path = beside.join(&import.path);
+        let file = ModelFile::open(&path, &import.path).map_err(|error| {
+            format!("the model `{}` cannot be opened at `{}`: {error}", import.alias, path.display())
+        })?;
+        if !file.identity().sha256.eq_ignore_ascii_case(&import.sha256) {
+            return Err(format!(
+                "the model `{}` at `{}` is not the file this program was compiled against: its SHA-256 is {}, but the program needs {}; place the original file there, or build the program again",
+                import.alias,
+                path.display(),
+                file.identity().sha256,
+                import.sha256
+            ));
+        }
+        opened.insert((import.declared_in.clone(), import.alias.clone()), (Arc::new(file), import.alias.clone()));
+    }
+    Ok(opened)
+}
+
+/// Open the registered models when the runtime is built, stopping the
+/// program, naming the model and the file, when one cannot be.
+pub(super) fn open_registered_models() {
+    let Some(imports) = REGISTERED.get() else { return };
+    match open_models(imports, &binary_directory()) {
+        Ok(opened) => {
+            let _ = OPENED.set(opened);
+        }
+        Err(reason) => {
+            eprintln!("corvid: {reason}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `scorer(x)` for a model with one output: run the model `alias`,
+/// imported by `declared_in` (empty for the program's own file), on the
+/// `count` native tensors at `inputs`, and return its output as a new
+/// native tensor. A call the model refuses, or that fails, stops the
+/// program with the interpreter's message.
+///
+/// # Safety
+/// `alias` and `declared_in` must be live Corvid strings, and `inputs`
+/// must point to `count` live native tensor objects.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_model_call(
+    alias: crate::abi::CorvidString,
+    declared_in: crate::abi::CorvidString,
+    inputs: *const *const c_void,
+    count: i64,
+) -> *mut c_void {
+    let alias = unsafe { alias.as_str() }.to_string();
+    let declared_in = unsafe { declared_in.as_str() }.to_string();
+    let Some((file, name)) = OPENED.get().and_then(|opened| opened.get(&(declared_in.clone(), alias.clone()))).cloned() else {
+        eprintln!("corvid: internal compiler error: the model `{alias}` was called but never opened");
+        std::process::abort()
+    };
+    let inputs: Vec<TensorValue> = (0..count.max(0) as usize)
+        .map(|index| unsafe { super::tensor_object::tensor_of(*inputs.add(index)) }.as_ref().clone())
+        .collect();
+    let state = super::state::bridge();
+    let runtime = state.corvid_runtime();
+    // Within the deadline of any `try ... timeout` around the call.
+    let model = name.clone();
+    let called = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_model(&model, file, inputs).await });
+    match called {
+        Ok(mut outputs) if outputs.len() == 1 => super::tensor_object::new_tensor_object(Arc::new(outputs.remove(0))),
+        Ok(outputs) => super::native_scalar::runtime_trap(&format!(
+            "internal compiler error: the model `{name}` gave {} outputs to a call compiled for one",
+            outputs.len()
+        )),
+        Err(error) => super::native_scalar::runtime_trap(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn import(path: &str, sha256: &str) -> NativeModelImport {
+        NativeModelImport { alias: "scorer".into(), declared_in: String::new(), path: path.into(), sha256: sha256.into() }
+    }
+
+    /// A model missing beside the binary stops it, naming the model and the
+    /// path it looked at.
+    #[test]
+    fn a_missing_model_is_refused_with_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = open_models(&[import("models/linear.onnx", "00")], dir.path()).unwrap_err();
+        assert!(error.contains("the model `scorer` cannot be opened at"), "{error}");
+        assert!(error.contains("models/linear.onnx"), "{error}");
+    }
+
+    /// The file the program was compiled against opens; any other file is
+    /// refused by its SHA-256, even with the same name.
+    #[cfg(feature = "local-models")]
+    #[test]
+    fn only_the_file_compiled_against_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("models")).unwrap();
+        let bytes = corvid_models::testing::linear_model();
+        std::fs::write(dir.path().join("models/linear.onnx"), &bytes).unwrap();
+        let sha = corvid_models::sha256_hex(&bytes);
+        let opened = open_models(&[import("models/linear.onnx", &sha)], dir.path()).expect("the original file opens");
+        assert!(opened.contains_key(&(String::new(), "scorer".to_string())));
+        let error = open_models(&[import("models/linear.onnx", &"0".repeat(64))], dir.path()).unwrap_err();
+        assert!(error.contains("is not the file this program was compiled against"), "{error}");
+    }
+}
