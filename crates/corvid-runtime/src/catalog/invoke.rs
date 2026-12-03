@@ -43,6 +43,8 @@ pub fn pre_flight(agent_name: &str, args_json: &str) -> OwnedPreFlight {
 }
 
 pub fn call_agent(agent_name: &str, args_json: &str) -> OwnedCallOutcome {
+    // One call at a time: the native heap is single-threaded (LF-0).
+    let _call = crate::ffi_bridge::library_lock::LibraryCall::enter();
     match call_agent_impl(agent_name, args_json) {
         Ok(outcome) => outcome,
         Err(err) => OwnedCallOutcome {

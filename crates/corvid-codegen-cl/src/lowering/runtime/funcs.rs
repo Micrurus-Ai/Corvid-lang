@@ -157,6 +157,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub response_header: FuncId,
     pub runtime_shutdown: FuncId,
     pub runtime_embed_init: FuncId,
+    /// `corvid_library_enter()`, first in each exported agent's wrapper.
+    pub library_enter: FuncId,
+    /// `corvid_library_leave()`, just before the wrapper returns.
+    pub library_leave: FuncId,
     pub sleep_ms: FuncId,
     pub string_into_cstr: FuncId,
     pub begin_direct_observation: FuncId,
