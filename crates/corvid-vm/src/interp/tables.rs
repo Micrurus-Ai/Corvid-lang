@@ -688,7 +688,7 @@ impl<'ir> Interpreter<'ir> {
                     .ok_or_else(|| format!("a `{}` row has no `{}`", record.name, field.name))?;
                 match &sealing {
                     Some((key, row_key)) if corvid_runtime::tables::is_sealed_column(&field.ty) => {
-                        seal_column(key, &field_value, &sealed_context(table, &field.name, row_key))
+                        seal_column(key.current(), &field_value, &sealed_context(table, &field.name, row_key))
                             .map_err(|reason| format!("column `{}` of table `{}`: {reason}", field.name, record.name))
                     }
                     _ => self.to_column(&field_value, &field.ty),
@@ -700,14 +700,16 @@ impl<'ir> Interpreter<'ir> {
     /// The data key of a table with `Secret` columns, or `None` when it
     /// has none. The checker allows such columns only under a declared
     /// key, so a missing one here is the secret store's.
-    fn sealing_key(&self, record: &IrType, table: &IrTable) -> Result<Option<Arc<corvid_crypto::DataKey>>, String> {
+    fn sealing_key(&self, record: &IrType, table: &IrTable) -> Result<Option<Arc<corvid_crypto::Keyring>>, String> {
         if !record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty)) {
             return Ok(None);
         }
         let Some(secret) = &table.database.encryption_key_secret else {
             return Err(format!("table `{}` has `Secret` columns, but its database declares no data key", table.name));
         };
-        self.runtime.data_key(&table.database.name, secret).map(Some)
+        self.runtime
+            .data_keyring(&table.database.name, secret, table.database.encryption_previous_secret.as_deref())
+            .map(|ring| Some(Arc::new(ring)))
     }
 
     /// A stored row as a record value.
@@ -902,7 +904,7 @@ fn seal_secret(key: &corvid_crypto::DataKey, secret: &corvid_crypto::Secret, con
 }
 
 /// A sealed column opened for its row, as the `Secret` it holds.
-fn open_column(key: &corvid_crypto::DataKey, column: DbValue, ty: &Type, context: &[u8]) -> Result<Value, String> {
+fn open_column(key: &corvid_crypto::Keyring, column: DbValue, ty: &Type, context: &[u8]) -> Result<Value, String> {
     let nullable = matches!(untainted(ty), Type::Option(_));
     let sealed = match column {
         DbValue::Null if nullable => return Ok(Value::OptionNone),

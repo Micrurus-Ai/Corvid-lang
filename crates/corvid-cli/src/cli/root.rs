@@ -911,6 +911,11 @@ pub enum Command {
         #[command(subcommand)]
         command: UpgradeCommand,
     },
+    /// Data keys for encryption at rest: `corvid keys new` prints one.
+    Keys {
+        #[command(subcommand)]
+        command: crate::cli::keys::KeysCommand,
+    },
     /// Inspect and apply checked-in database migrations.
     Migrate {
         #[command(subcommand)]

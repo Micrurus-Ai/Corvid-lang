@@ -57,6 +57,7 @@ mod mcp_protocol;
 mod dev_cmd;
 mod dispatch;
 mod doctor_cmd;
+mod keys_cmd;
 mod eval_cmd;
 mod format;
 mod jobs_explain_cmd;
