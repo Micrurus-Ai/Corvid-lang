@@ -180,8 +180,12 @@ impl Runtime {
     /// connection and its running time go to the operation's timing.
     /// Check, once a run, that each embedding column of a Postgres table
     /// records the model the program reads it with (embeddings E3b): a
-    /// pgvector value has no room for its model, so the column's comment
-    /// holds it. `models` is each column, its model's name and its identity.
+    /// pgvector value has no room for its model, so the migration history's
+    /// record table holds it (`corvid_embedding_models`, embedding models
+    /// MI-2). A history written before that table existed recorded the
+    /// model in the column's comment, which is read when the table holds no
+    /// record of the column, until a planned migration copies it in.
+    /// `models` is each column, its model's name and its identity.
     /// A replay reads no database, so it checks nothing; SQLite values carry
     /// their own model.
     pub async fn check_embedding_models(&self, table: &TableRef<'_>, models: &[(String, String, String)]) -> Result<(), RuntimeError> {
@@ -192,19 +196,39 @@ impl Runtime {
         if self.checked_embedding_tables.lock().unwrap().contains(&key) {
             return Ok(());
         }
-        let columns = vec!["comment".to_string()];
+        let columns = vec!["text".to_string()];
         let kinds = [ColumnKind::Text];
-        let comment_of = TableRef { columns: &columns, kinds: &kinds, ..*table };
-        let sql = "SELECT col_description(c.oid, a.attnum)::text AS comment FROM pg_catalog.pg_class c \
+        let text_of = TableRef { columns: &columns, kinds: &kinds, ..*table };
+        let first_text = |rows: Vec<Row>| match rows.into_iter().next().and_then(|row| row.into_iter().next()) {
+            Some(DbValue::Text(text)) => Some(text),
+            _ => None,
+        };
+        // Whether the history has a record table: a statement naming one
+        // that does not exist cannot even be planned.
+        let has_record = first_text(
+            self.table_select(
+                &text_of,
+                "SELECT to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1))::text AS text",
+                &[DbValue::Text(EMBEDDING_RECORD_TABLE.to_string())],
+            )
+            .await?,
+        )
+        .is_some();
+        let record_sql = format!(
+            "SELECT \"model_identity\" AS text FROM {} WHERE \"table_name\" = $1 AND \"column_name\" = $2",
+            quote(EMBEDDING_RECORD_TABLE)
+        );
+        let comment_sql = "SELECT col_description(c.oid, a.attnum)::text AS text FROM pg_catalog.pg_class c \
                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
                    JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
                    WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2";
         for (column, model, identity) in models {
-            let rows = self.table_select(&comment_of, sql, &[DbValue::Text(table.name.to_string()), DbValue::Text(column.clone())]).await?;
-            let recorded = match rows.first().and_then(|row| row.first()) {
-                Some(DbValue::Text(comment)) => crate::embedding_column::comment_identity(comment).map(str::to_string),
-                _ => None,
-            };
+            let key = [DbValue::Text(table.name.to_string()), DbValue::Text(column.clone())];
+            let mut recorded = if has_record { first_text(self.table_select(&text_of, &record_sql, &key).await?) } else { None };
+            if recorded.is_none() {
+                recorded = first_text(self.table_select(&text_of, comment_sql, &key).await?)
+                    .and_then(|comment| crate::embedding_column::comment_identity(&comment).map(str::to_string));
+            }
             if recorded.as_deref() != Some(identity.as_str()) {
                 let what = if recorded.is_some() { "records another model" } else { "records no model" };
                 return Err(RuntimeError::Other(format!(

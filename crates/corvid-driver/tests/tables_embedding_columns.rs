@@ -88,7 +88,8 @@ async fn check_stored_column(database: &TestDatabase) {
             assert_eq!(&bytes[..4], b"CVE1");
             assert_eq!(&bytes[20..24], &0.5f32.to_le_bytes());
         }
-        // pgvector's `vector(3)`, the model in the column's comment.
+        // pgvector's `vector(3)`, the model in the history's record table
+        // and no longer in the column's comment (embedding models MI-2).
         TestDatabase::Postgres { client, .. } => {
             let row = client
                 .query_one(
@@ -101,7 +102,13 @@ async fn check_stored_column(database: &TestDatabase) {
                 .unwrap();
             let (declared, comment): (String, Option<String>) = (row.get(0), row.get(1));
             assert_eq!(declared, "vector(3)");
-            assert_eq!(comment.as_deref(), Some(format!("corvid embedding {identity}").as_str()));
+            assert_eq!(comment, None, "a new column's model is recorded in the record table, not its comment");
+            let recorded: String = client
+                .query_one("SELECT model_identity FROM corvid_embedding_models WHERE table_name = 'Passage' AND column_name = 'meaning'", &[])
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(recorded, identity);
             let text: String = client.query_one("SELECT meaning::text FROM \"Passage\" WHERE id = 'a'", &[]).await.unwrap().get(0);
             assert_eq!(text, "[0.5,-0.25,1]");
         }
@@ -184,6 +191,46 @@ async fn a_vector_another_model_made_is_refused_by_name() {
             "records another model, so its vectors are not comparable with `text_small`'s"
         };
         assert!(error.contains("column `meaning` of table `Passage`") && error.contains(refused), "on {}: {error}", database.label());
+        database.finish().await;
+    }
+}
+
+/// A PostgreSQL history written before the record table existed recorded
+/// the model in the column's comment. Until a planned migration copies it
+/// into the record table, the comment is still read, so such a database
+/// keeps working, and still refuses another model (embedding models MI-2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_history_s_column_comment_is_still_read() {
+    for database in TestDatabase::every_engine().await {
+        let TestDatabase::Postgres { client, .. } = &database else {
+            database.finish().await;
+            continue;
+        };
+        let source = program(&database.settings());
+        database.create_tables(&source).await;
+        let identity = corvid_runtime::embedding_column::model_identity("openai", "text-embedding-3-small");
+        let comment = corvid_runtime::embedding_column::model_comment(&identity);
+        client
+            .batch_execute(&format!(
+                "DROP TABLE corvid_embedding_models; COMMENT ON COLUMN \"Passage\".\"meaning\" IS '{comment}'; COMMENT ON COLUMN \"Passage\".\"draft\" IS '{comment}';"
+            ))
+            .await
+            .unwrap();
+        let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+        let server = embeddings_server(json!([0.5, -0.25, 1.0])).await;
+        run_ir_with_runtime(&ir, Some("main"), vec![], &runtime_with(&server, "text-embedding-3-small"))
+            .await
+            .expect("the comment records the model the program reads it with");
+        let error = run_ir_with_runtime(
+            &ir,
+            Some("recall"),
+            vec![corvid_vm::Value::String("a".into())],
+            &runtime_with(&server, "text-embedding-3-large"),
+        )
+        .await
+        .expect_err("another model is refused by the comment too")
+        .to_string();
+        assert!(error.contains("records another model"), "{error}");
         database.finish().await;
     }
 }
