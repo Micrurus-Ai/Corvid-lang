@@ -1,10 +1,12 @@
 //! The archive's stamp, exported as a symbol named after it, so a native
 //! build can check that the archive it links holds this runtime and this
 //! interpreter. The stamp covers every workspace crate this one builds
-//! from (`corvid-source-stamp`), so an edit to either changes it.
+//! from (`corvid-source-stamp`), so an edit to either changes it, and the
+//! model engines it is built with, so an archive without the engines a
+//! program needs is never linked in its place.
 
 fn main() {
-    let stamp = &corvid_source_stamp::closure_stamp()[..32];
+    let stamp = &corvid_source_stamp::closure_stamp_with_features()[..32];
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR"));
     std::fs::write(
         out.join("runtime_stamp.rs"),

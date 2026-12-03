@@ -1,4 +1,4 @@
-//! Locating the `corvid-runtime` staticlib a native build links, and
+//! Locating the `corvid-native-runtime` staticlib a native build links, and
 //! checking that it holds the runtime this compiler was built against.
 //!
 //! Every archive holding the runtime exports
@@ -78,7 +78,7 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
         build_runtime_staticlib(&staticlib_dir, &runtime_staticlib_path)?;
         if !runtime_staticlib_path.exists() {
             return Err(CodegenError::link(format!(
-                "corvid-runtime staticlib missing at `{}` after auto-build.",
+                "corvid-native-runtime staticlib missing at `{}` after auto-build.",
                 runtime_staticlib_path.display()
             )));
         }
@@ -90,7 +90,7 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
     }
     if !holds {
         return Err(CodegenError::link(format!(
-            "the corvid-runtime staticlib rebuilt at `{}` still holds a different runtime than this compiler was built with, so the compiler is older than this checkout's runtime sources. Rebuild the compiler too (`cargo build -p corvid-cli`).",
+            "the corvid-native-runtime staticlib rebuilt at `{}` still holds a different runtime than this compiler was built with, so the compiler is older than this checkout's runtime sources. Rebuild the compiler too (`cargo build -p corvid-cli`).",
             runtime_staticlib_path.display()
         )));
     }
@@ -165,7 +165,7 @@ fn stale_override_diagnostic(path: &Path) -> String {
 
 fn stale_archive_diagnostic(path: &Path, found_by: &str) -> String {
     format!(
-        "the corvid-runtime staticlib at `{}` (found through {found_by}) holds a different runtime than this compiler was built with, so linking it could miss or misuse a runtime export. Install the staticlib that ships with this compiler, or rebuild it from the same sources (`cargo build -p corvid-runtime`).",
+        "the corvid-native-runtime staticlib at `{}` (found through {found_by}) holds a different runtime than this compiler was built with, so linking it could miss or misuse a runtime export. Install the staticlib that ships with this compiler, or rebuild it from the same sources (`cargo build -p corvid-native-runtime`, with the model engines the compiler was built with).",
         path.display()
     )
 }
@@ -279,6 +279,13 @@ mod tests {
     }
 }
 
+/// The `corvid-native-runtime` features the archive is rebuilt with: the
+/// ones the crate this compiler links was compiled with, so the rebuilt
+/// archive carries the stamp this compiler checks for.
+pub(crate) fn archive_features() -> &'static [&'static str] {
+    corvid_native_runtime::ENGINE_FEATURES
+}
+
 fn build_runtime_staticlib(
     staticlib_dir: &Path,
     runtime_staticlib_path: &Path,
@@ -287,7 +294,7 @@ fn build_runtime_staticlib(
     let workspace_root = manifest_dir
         .ancestors()
         .nth(2)
-        .ok_or_else(|| CodegenError::link("locate workspace root for corvid-runtime build"))?;
+        .ok_or_else(|| CodegenError::link("locate workspace root for the corvid-native-runtime build"))?;
     let profile = staticlib_dir
         .file_name()
         .and_then(|name| name.to_str())
@@ -297,12 +304,19 @@ fn build_runtime_staticlib(
     if profile.eq_ignore_ascii_case("release") {
         cmd.arg("--release");
     }
+    // The archive holds the model engines this compiler holds, so a native
+    // binary runs the models the interpreter runs; the archive's stamp
+    // covers them.
+    let engines = archive_features();
+    if !engines.is_empty() {
+        cmd.arg("--features").arg(engines.join(","));
+    }
     let output = cmd.current_dir(workspace_root).output().map_err(|err| {
-        CodegenError::link(format!("spawn `cargo build -p corvid-runtime`: {err}"))
+        CodegenError::link(format!("spawn `cargo build -p corvid-native-runtime`: {err}"))
     })?;
     if !output.status.success() {
         return Err(CodegenError::link(format!(
-            "auto-build of corvid-runtime staticlib for `{}` failed: {}{}",
+            "auto-build of the corvid-native-runtime staticlib for `{}` failed: {}{}",
             runtime_staticlib_path.display(),
             String::from_utf8_lossy(&output.stderr),
             String::from_utf8_lossy(&output.stdout),
