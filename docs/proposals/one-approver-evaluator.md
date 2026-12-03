@@ -35,7 +35,34 @@ agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext)
     return ApprovalDecision(ctx.budget_remaining_usd >= 0.25, "budget check")
 ```
 
-How typed arguments read in a policy is settled in OA-2. Each approval site has its own argument types, so the choice is between one record per site, generated from the site's declaration, and a typed accessor. OA-2 is written up and agreed before it is built.
+How typed arguments read in a policy is settled in [OA-2](#oa-2-in-detail-typed-arguments-and-exact-money): one agent per site, typed by the site.
+
+## OA-2 in detail: typed arguments and exact money
+
+Written 2026-12-03, after OA-1 put approvers on the interpreter.
+
+```corvid
+# approver.cor
+agent approve_issue_refund(site: ApprovalSite, amount: Decimal, order_id: String, ctx: ApprovalContext) -> ApprovalDecision:
+    if amount > 500.00:
+        return ApprovalDecision(false, "refunds over 500 need a person")
+    return ApprovalDecision(true, "small refund")
+
+agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext) -> ApprovalDecision:
+    return ApprovalDecision(false, "no policy for " + site.label)
+```
+
+- **One agent per site, typed by the site.** A policy for the approval `approve IssueRefund(amount, order_id)` is the agent `approve_issue_refund`, the label in snake case. It takes `site`, then the site's own arguments by name and type, then `ctx`. It reads `amount > 500.00` as exact money, with no JSON text to parse. `approve_site` stays the policy for every site with no agent of its own, so an existing approver keeps working.
+- **Checked when it loads.** The library's ABI lists each approval label with its arguments and their types (`AbiApprovalLabel.args`). Loading refuses, by name, a per-site agent whose label the library does not have, or whose parameters differ from the site's in name, order or type, before any approval reaches it. A policy cannot read an argument as the wrong type.
+- **The values arrive typed.** The runtime decodes each argument from its public JSON form with the interpreter's own decoder (`corvid_vm::json_to_value`), so a `Decimal` is exact and a record is a record.
+- **Exact budget.** `ApprovalContext.budget_remaining_usd: Float` becomes `budget_left: Option<Decimal>`. It is `None` when the call has no budget, instead of the `NaN` the C side passes today. The rename makes a policy written for the `Float` field fail at load, naming the new field and its type, rather than compare money as a float. A comparison such as `left >= 0.25` already reads the literal as a `Decimal`. The C API gains the budget as exact decimal text beside the existing number, and the number stays for hosts that read it.
+
+**Alternatives considered:**
+- *One generated record per site (`args: IssueRefundArgs`).* It is typed too, but the record's name and fields come from the program, not the approver file. A reader would see a type declared nowhere in front of them, and the generator would be a second source of the site's shape.
+- *Typed accessors on `ApprovalArgs` (`args.decimal(0)`).* There is no new form, but arguments are read by position, and a wrong index or type is found only when an approval arrives.
+- *Keeping `budget_remaining_usd` and only changing its type to `Decimal`.* It would be source-compatible for literal comparisons, but the "no budget" case would still need a sentinel. An `Option` says it honestly, and the rename makes the change visible.
+
+**Across the tiers:** the backend checks a policy against the program's own approval sites. The frontend's approval queue already shows each argument by name; a typed policy agrees with it. For AI, a policy that gates an assistant's action reads that action's typed inputs, an amount as money, which is what lets an organization trust the assistant with the action.
 
 ## Alternatives considered
 
@@ -54,7 +81,7 @@ How typed arguments read in a policy is settled in OA-2. Each approval site has 
 
 - [x] OA-1a (2026-12-03). `corvid-native-runtime` becomes the one archive native builds link, renamed everywhere it is named, including the installers and the release archive. No behaviour changes.
 - [x] OA-1b (2026-12-03). `ApproverEngine` in the runtime, `corvid-vm`'s implementation, its installer called by library targets, `corvid approver simulate` on the same engine, the mini evaluator deleted, and the size cost measured. Tests: a policy using `match`, a method call and a loop decides the same in simulate and in a loaded `cdylib`; a library without the engine refuses loading by name; the existing `approval_bridge.rs` and `cdylib_catalog.rs` pass unchanged.
-- [ ] OA-2. A `Decimal` `budget_remaining_usd`, with the C API's money given as decimal text next to the existing number, and typed arguments in the form this proposal's OA-2 section settles first. Changing how a policy reads its arguments is a breaking change, so it is written up before it is built.
+- [ ] OA-2. Typed per-site approver agents checked at load against the library's approval labels, `ApprovalContext.budget_left: Option<Decimal>` in place of the `Float` field, and the C API's budget as decimal text beside the number ([above](#oa-2-in-detail-typed-arguments-and-exact-money)).
 
 ## Not in scope
 

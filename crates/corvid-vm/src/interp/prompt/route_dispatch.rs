@@ -114,6 +114,7 @@ impl<'ir> Interpreter<'ir> {
         let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
         let req = corvid_runtime::llm::LlmRequest {
             cache_point: super::cache_point_for(prompt),
+            declared_in: prompt.declared_in.clone(),
             prompt: callee_name.to_string(),
             model,
             rendered: if segments.is_empty() { rendered.clone() } else { segments.concat() },
@@ -232,6 +233,7 @@ impl<'ir> Interpreter<'ir> {
         let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
         let req = corvid_runtime::llm::LlmRequest {
             cache_point: super::cache_point_for(prompt),
+            declared_in: prompt.declared_in.clone(),
             prompt: callee_name.to_string(),
             model,
             rendered: if segments.is_empty() {

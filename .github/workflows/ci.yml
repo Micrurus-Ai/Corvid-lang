@@ -344,6 +344,11 @@ jobs:
       - name: cargo test -p corvid-runtime --test trace_record
         run: cargo test -p corvid-runtime --test trace_record
 
+      # Uploads held on disk get a private directory on Windows through its
+      # access list, not Unix modes; the rule is checked on Windows itself.
+      - name: cargo test -p corvid-runtime --lib held_upload
+        run: cargo test -p corvid-runtime --lib held_upload
+
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity
     # harness must stay green on every supported desktop OS. The
@@ -436,9 +441,17 @@ jobs:
           tools="$RUNNER_TEMP/kotlin-toolchain"
           mkdir -p "$downloads" "$tools"
           # Fetch $2 into $1 unless the cache holds it, then check it against
-          # the pinned SHA-256 $3, cached or not.
+          # the pinned SHA-256 $3, cached or not. Each source is retried with
+          # curl's own doubling backoff for up to five minutes. Maven Central
+          # answers bursts from CI with HTTP 429 for longer than that, so a
+          # Maven path is then fetched from Google's Maven Central mirror; the
+          # pinned hash makes any mirror's copy as good as the original.
           fetch_checked() {
-            [ -f "$1" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$1" "$2"
+            if [ ! -f "$1" ]; then
+              local mirror="${2/https:\/\/repo1.maven.org\/maven2/https:\/\/maven-central.storage-download.googleapis.com\/maven2}"
+              curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o "$1" "$2" \
+                || { [ "$mirror" != "$2" ] && curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o "$1" "$mirror"; }
+            fi
             echo "$3  $1" | sha256sum -c -
           }
           zip="$downloads/kotlin-compiler-$kotlin.zip"

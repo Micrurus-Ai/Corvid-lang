@@ -199,7 +199,7 @@ impl<'ir> Interpreter<'ir> {
         // them, by the name each is imported as (B51 N3).
         for import in &ir.imports {
             if let (Some(alias), Some(corvid_models::LoadedModel::Language(file))) = (&import.alias, &import.model) {
-                runtime.register_local_language_model(alias, file.clone());
+                runtime.register_local_language_model(alias, file.clone(), import.declared_in.as_deref());
             }
             // An imported embedding model answers `embed` by its name
             // (embeddings E5).

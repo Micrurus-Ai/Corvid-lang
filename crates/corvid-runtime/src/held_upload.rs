@@ -10,10 +10,13 @@
 //!
 //! - **Private.** The directory is the server's own: on Unix created
 //!   with mode `0700`, owned by the server's user, and refused when it is
-//!   not (another user's, or readable by others). Each file is `0600` and
-//!   named at random, never with the person's filename. On a platform
-//!   where the server cannot yet prove a directory private, holding a
-//!   file on disk refuses to start rather than assume.
+//!   not (another user's, or readable by others). On Windows it must be
+//!   owned by the server's user and gets a protected access list granting
+//!   that user only, which every file inside inherits
+//!   (`held_upload_windows`). Each file is `0600` on Unix and named at
+//!   random, never with the person's filename. On a platform where the
+//!   server cannot prove a directory private, holding a file on disk
+//!   refuses to start rather than assume.
 //! - **Short-lived.** A file is deleted when the last value holding it is
 //!   dropped, which for a request is when it ends, whether it succeeded,
 //!   failed or was cancelled. A file being written is deleted if writing
@@ -228,10 +231,19 @@ fn private_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+#[path = "held_upload_windows.rs"]
+mod windows_private;
+
+#[cfg(windows)]
+fn private_dir(dir: &Path) -> Result<(), String> {
+    windows_private::private_dir(dir)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn private_dir(dir: &Path) -> Result<(), String> {
     Err(format!(
-        "holding uploads on disk needs a directory the server can prove private, and on this platform it cannot check `{}` yet; remove `disk_over_mb` or serve from Linux or macOS",
+        "holding uploads on disk needs a directory the server can prove private, and on this platform it cannot check `{}` yet; remove `disk_over_mb` or serve from Linux, macOS or Windows",
         dir.display()
     ))
 }
