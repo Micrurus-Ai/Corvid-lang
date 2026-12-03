@@ -385,6 +385,7 @@ impl<'a> Lowerer<'a> {
         let mut models = Vec::new();
         let mut connectors = Vec::new();
         let mut actions = Vec::new();
+        let mut traces = None;
 
         for decl in &file.decls {
             let Decl::Import(import) = decl else { continue };
@@ -426,8 +427,21 @@ impl<'a> Lowerer<'a> {
                 // operation (IrExprKind::TableOp).
                 Decl::Table(t) => types.push(self.lower_type(&t.record)),
                 Decl::Database(_) => {}
-                // Read by `corvid serve` from the source, as `identity` is.
-                Decl::Traces(_) => {}
+                // Followed by `corvid serve` and a compiled binary (L5).
+                // An incomplete block is a checker error, so a checked
+                // program always has both its location and its keep.
+                Decl::Traces(declared) => {
+                    traces = Some(match &declared.recording {
+                        None => crate::types::IrTraces::Off,
+                        Some(recording) => match (&recording.location, &recording.keep) {
+                            (Some(location), Some((count, unit, _))) => crate::types::IrTraces::Record {
+                                location: location.clone(),
+                                keep_seconds: corvid_types::traces::keep_seconds(count, unit).unwrap_or(0),
+                            },
+                            _ => crate::types::IrTraces::Off,
+                        },
+                    });
+                }
                 Decl::Tool(t) => tools.push(self.lower_tool(t)),
                 Decl::Prompt(p) => prompts.push(self.lower_prompt(p)),
                 Decl::Agent(a) => {
@@ -600,6 +614,7 @@ impl<'a> Lowerer<'a> {
             models,
             connectors,
             actions,
+            traces,
         }
     }
 

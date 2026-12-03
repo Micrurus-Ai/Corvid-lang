@@ -1027,6 +1027,7 @@ agent main() -> Int:
             models: Vec::new(),
             connectors: vec![],
             actions: vec![],
+            traces: None,
         };
 
         assert!(matches!(

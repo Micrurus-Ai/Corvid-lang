@@ -119,6 +119,11 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// acts on.
     pub register_models: FuncId,
     pub model_declarations: Option<String>,
+    /// `corvid_register_traces(declaration)`: install the program's
+    /// `traces:` declaration before the runtime is built (lineage L5), with
+    /// the JSON to install, or `None` when the program declares none.
+    pub register_traces: FuncId,
+    pub traces_declaration: Option<String>,
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,

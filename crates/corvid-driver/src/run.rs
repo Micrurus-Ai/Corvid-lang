@@ -593,6 +593,16 @@ fn run_via_native_tier(
         }
     }
     let binary = build_or_get_cached_native(path, source, ir, tools_lib)?.path;
+    // `corvid run` is a development command, so it records the run under
+    // the project's `target/trace`, as it does on the interpreter. A
+    // compiled binary run on its own follows the program's `traces:`
+    // instead (lineage L5); an operator's own `CORVID_TRACE_PATH` wins.
+    if std::env::var_os("CORVID_TRACE_PATH").is_none() {
+        let trace_dir = trace_dir_for(path);
+        std::fs::create_dir_all(&trace_dir).map_err(|e| anyhow::anyhow!("create `{}`: {e}", trace_dir.display()))?;
+        let trace_path = trace_dir.join(format!("{}.jsonl", corvid_runtime::fresh_run_id()));
+        connector_env.push(("CORVID_TRACE_PATH", trace_path.display().to_string()));
+    }
     // Slice 33Q17a: forward CLI positional args verbatim. The
     // codegen-emitted `main` decodes argv per parameter type, so the
     // shape is the same as a normal C-style `prog arg1 arg2 ...` —

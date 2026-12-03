@@ -93,6 +93,13 @@ pub(super) fn define_extern_c_wrapper(
             let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
             builder.ins().call(register_ref, &[text]);
         }
+        // So is the `traces:` declaration, which says where its runs are
+        // recorded (L5).
+        if let Some(declaration) = &runtime.traces_declaration {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, agent.span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
         let embed_init_ref = module.declare_func_in_func(runtime.runtime_embed_init, builder.func);
         builder.ins().call(embed_init_ref, &[]);
         let begin_observation_ref =

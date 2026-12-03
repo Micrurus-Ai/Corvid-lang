@@ -209,6 +209,12 @@ pub(super) fn emit_entry_main(
                 let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
                 builder.ins().call(register_ref, &[text]);
             }
+            // The run is recorded where the program's `traces:` says (L5).
+            if let Some(declaration) = &runtime.traces_declaration {
+                let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, entry_agent.span)?;
+                let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
+                builder.ins().call(register_ref, &[text]);
+            }
             let rt_init_ref = module.declare_func_in_func(runtime.runtime_init, builder.func);
             builder.ins().call(rt_init_ref, &[]);
             if runtime.outage_plan.catches {

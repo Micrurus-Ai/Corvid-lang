@@ -301,26 +301,52 @@ pub(super) fn build_embedded_corvid_runtime() -> Runtime {
     with_model_declarations(b.build())
 }
 
+/// Where a compiled run is recorded (lineage L5). An operator's override
+/// comes first: `CORVID_TRACE_DISABLE=1` records nothing, and
+/// `CORVID_TRACE_PATH` names the one file to write, as the replay and
+/// differential tools set it. Otherwise the run follows the program's
+/// `traces:` declaration, as `corvid serve` does: `traces: none` or no
+/// declaration records nothing, and a block records under its location.
+/// A location that cannot be opened stops the program by name, as it
+/// stops the server.
 pub(super) fn build_tracer_from_env_or_default() -> Tracer {
     if std::env::var("CORVID_TRACE_DISABLE").ok().as_deref() == Some("1") {
-        Tracer::null()
-    } else if let Some(trace_path) = trace_path_from_env() {
-        Tracer::open_path(trace_path, fresh_run_id()).with_redaction(RedactionSet::from_env())
-    } else {
-        let trace_dir = trace_dir_for_current_process();
-        Tracer::open(&trace_dir, fresh_run_id()).with_redaction(RedactionSet::from_env())
+        return Tracer::null();
+    }
+    if let Some(trace_path) = trace_path_from_env() {
+        return Tracer::open_path(trace_path, fresh_run_id()).with_redaction(RedactionSet::from_env());
+    }
+    let declared = REGISTERED_TRACES.get().map(|text| {
+        serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
+            .unwrap_or_else(|reason| panic!("internal compiler error: the embedded `traces:` declaration does not read: {reason}"))
+    });
+    match crate::trace_directory::declared_tracer(declared.as_ref()) {
+        Ok(tracer) => tracer.with_redaction(RedactionSet::from_env()),
+        Err(reason) => {
+            eprintln!("corvid: {reason}");
+            std::process::exit(1);
+        }
     }
 }
 
-/// `target/trace/` under the current process's working directory. Same
-/// convention as the interpreter tier uses — a compiled binary run
-/// from `<project>/` writes traces next to the project's other
-/// build artifacts.
-pub(super) fn trace_dir_for_current_process() -> PathBuf {
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("target")
-        .join("trace")
+/// The `traces:` declaration the compiled program embeds, installed by its
+/// `main`, or a library's first call, through [`corvid_register_traces`]
+/// before the runtime is built. Unset when the program declares none.
+static REGISTERED_TRACES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Install the `traces:` declaration a native program embeds, so its runs
+/// are recorded where the program says. The first call wins.
+///
+/// # Safety
+/// `declaration` must be a live Corvid string holding the JSON the compiler
+/// wrote with `trace_directory::traces_declaration_json`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_register_traces(declaration: crate::abi::CorvidString) {
+    if REGISTERED_TRACES.get().is_some() {
+        return;
+    }
+    let text = unsafe { declaration.as_str() }.to_string();
+    let _ = REGISTERED_TRACES.set(text);
 }
 
 // ------------------------------------------------------------
