@@ -193,6 +193,27 @@ fn last_error() -> String {
 mod tests {
     use super::*;
 
+    /// The server's user as SDDL text writes it in an access list: its
+    /// `S-1-5-...` form, or an alias such as `LA` for the built-in
+    /// Administrator, which is what GitHub's Windows runners run as.
+    fn trustee_in_sddl(sid: &str) -> String {
+        use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+        let sddl: Vec<u16> = format!("D:(A;;FA;;;{sid})").encode_utf16().chain(std::iter::once(0)).collect();
+        let text = unsafe {
+            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            assert_ne!(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()), 0);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            assert_ne!(ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, std::ptr::null_mut()), 0);
+            let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let written = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+            LocalFree(text.cast());
+            LocalFree(descriptor);
+            written
+        };
+        let trustee = text.rsplit(";;;").next().unwrap().trim_end_matches(')');
+        format!(";;;{trustee})")
+    }
+
     /// The access list `path` has, as SDDL text.
     fn access_list(path: &Path) -> String {
         use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
@@ -225,7 +246,7 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let dir = base.path().join("held");
         private_dir(&dir).expect("a directory the server creates is made private");
-        let sid = TokenSid::read(TokenUser).unwrap().sid_string().unwrap();
+        let sid = trustee_in_sddl(&TokenSid::read(TokenUser).unwrap().sid_string().unwrap());
         let listed = access_list(&dir);
         assert!(listed.starts_with("D:P"), "protected, nothing inherited: {listed}");
         assert_eq!(listed.matches("(A;").count(), 1, "one entry: {listed}");
