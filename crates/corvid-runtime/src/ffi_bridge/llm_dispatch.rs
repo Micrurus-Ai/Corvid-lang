@@ -13,6 +13,7 @@ pub(super) fn call_llm_structured(
     rendered: &str,
     args: &[serde_json::Value],
     schema: Option<&serde_json::Value>,
+    batch: bool,
 ) -> Result<crate::llm::LlmResponse, crate::RuntimeError> {
     let runtime = state.corvid_runtime();
     let req = LlmRequestRef {
@@ -28,7 +29,13 @@ pub(super) fn call_llm_structured(
     };
     // Within the deadline of any `try ... timeout` around the call.
     let resp = super::outage::within_deadline(&state.tokio_handle(), async move {
-        runtime.call_llm_ref_with_trace_rendered(req, Some(rendered)).await
+        // `with batch` takes the provider's batch API, as on the
+        // interpreter (batch requests BR-5a).
+        if batch {
+            runtime.call_llm_ref_batch_with_trace_rendered(req, Some(rendered)).await
+        } else {
+            runtime.call_llm_ref_with_trace_rendered(req, Some(rendered)).await
+        }
     });
     match resp {
         Ok(r) => Ok(r),

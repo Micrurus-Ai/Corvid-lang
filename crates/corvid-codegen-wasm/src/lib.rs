@@ -38,6 +38,10 @@ const HOST_MODULE: &str = "corvid:host";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostImportKind {
     Prompt,
+    /// A `with batch` prompt (batch requests BR-5b): the host runs it
+    /// through a provider's batch API, so it is imported apart from
+    /// ordinary prompts and never answered by an ordinary prompt function.
+    BatchPrompt,
     Tool,
     Approval,
 }
@@ -46,6 +50,7 @@ impl HostImportKind {
     pub(crate) fn namespace(self) -> &'static str {
         match self {
             HostImportKind::Prompt => "prompts",
+            HostImportKind::BatchPrompt => "batchPrompts",
             HostImportKind::Tool => "tools",
             HostImportKind::Approval => "approvals",
         }
@@ -54,6 +59,7 @@ impl HostImportKind {
     pub(crate) fn label(self) -> &'static str {
         match self {
             HostImportKind::Prompt => "prompt",
+            HostImportKind::BatchPrompt => "batch prompt",
             HostImportKind::Tool => "tool",
             HostImportKind::Approval => "approval",
         }
@@ -698,18 +704,18 @@ fn add_prompt_import(plan: &mut HostImportPlan, prompt: &IrPrompt) -> Result<(),
     if plan.prompt_indices.contains_key(&prompt.id) {
         return Ok(());
     }
-    // `with batch` runs in the interpreter's durable jobs for now (batch
-    // requests BR-3); refused here, never sent as an ordinary call.
-    if prompt.batch {
-        return Err(WasmCodegenError::unsupported(format!(
-            "prompt `{}` is sent `with batch`, which runs on the interpreter tier for now",
-            prompt.name
-        )));
-    }
+    // `with batch` (batch requests BR-5b): a page cannot wait hours, so the
+    // host runs the batch, from its own namespace; a host without it fails
+    // the call by name, never answering it as an ordinary prompt.
+    let (kind, import_name) = if prompt.batch {
+        (HostImportKind::BatchPrompt, format!("batch_prompt.{}", prompt.name))
+    } else {
+        (HostImportKind::Prompt, format!("prompt.{}", prompt.name))
+    };
     let import = WasmHostImport {
-        kind: HostImportKind::Prompt,
+        kind,
         source_name: prompt.name.clone(),
-        import_name: format!("prompt.{}", prompt.name),
+        import_name,
         params: prompt
             .params
             .iter()
@@ -1490,6 +1496,35 @@ agent main() -> Int:
         assert!(artifacts.js_loader.contains("createIndexedDbStoreHost"));
         assert!(artifacts.ts_types.contains("CorvidWasmStoreHost"));
         assert!(artifacts.manifest_json.contains("\"kind\": \"prompt\""));
+    }
+
+    /// A `with batch` prompt (batch requests BR-5b) imports from the host's
+    /// `batchPrompts`, typed and named apart from ordinary prompts, so a
+    /// host without it fails the call by name rather than answering it as
+    /// an ordinary prompt at the ordinary price.
+    #[test]
+    fn emits_a_batch_prompt_as_its_own_host_import() {
+        let ir = lower_src(
+            r#"
+prompt overnight() -> Int:
+    with batch
+    """Return 42."""
+
+prompt answer() -> Int:
+    """Return 7."""
+
+agent main() -> Int:
+    return overnight() + answer()
+"#,
+        );
+        let artifacts = emit_wasm_artifacts(&ir, "batched").expect("a batch prompt compiles to wasm");
+        wasmparser::Validator::new().validate_all(&artifacts.wasm).expect("valid wasm");
+        assert!(artifacts.js_loader.contains("'batch_prompt.overnight'"), "{}", artifacts.js_loader);
+        assert!(artifacts.js_loader.contains("host.batchPrompts?.['overnight'] ?? (() => missing('batch prompt', 'overnight'))"), "{}", artifacts.js_loader);
+        assert!(!artifacts.js_loader.contains("host.prompts?.['overnight']"), "never answered by an ordinary prompt function");
+        assert!(artifacts.js_loader.contains("host.prompts?.['answer']"));
+        assert!(artifacts.ts_types.contains("batchPrompts?: {\n    'overnight': () => bigint;"), "{}", artifacts.ts_types);
+        assert!(artifacts.manifest_json.contains("\"kind\": \"batch prompt\""), "{}", artifacts.manifest_json);
     }
 
     #[test]

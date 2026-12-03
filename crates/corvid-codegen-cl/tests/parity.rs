@@ -46,6 +46,8 @@ mod entry;
 mod tool;
 #[path = "parity/prompt.rs"]
 mod prompt;
+#[path = "parity/batch_prompts.rs"]
+mod batch_prompts;
 #[path = "parity/method.rs"]
 mod method;
 #[path = "parity/weak.rs"]
