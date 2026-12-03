@@ -15,6 +15,13 @@ pub fn approve_label_for(tool_name: &str) -> String {
     pascal_case(tool_name)
 }
 
+/// The approver agent that decides the approval `label` alone:
+/// `approve IssueRefund(...)` is decided by `approve_issue_refund`
+/// (approvers OA-2). The one rule the approver loader and its checks share.
+pub fn approver_agent_for_label(label: &str) -> String {
+    format!("approve_{}", snake_case(label))
+}
+
 pub(crate) fn pascal_case(snake: &str) -> String {
     let mut out = String::new();
     let mut cap_next = true;
@@ -58,5 +65,6 @@ mod tests {
         assert_eq!(snake_case("IssueRefund"), "issue_refund");
         assert_eq!(pascal_case("send_email"), "SendEmail");
         assert_eq!(snake_case("SendEmail"), "send_email");
+        assert_eq!(approver_agent_for_label("IssueRefund"), "approve_issue_refund");
     }
 }

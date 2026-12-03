@@ -36,3 +36,4 @@ corvid-vm = { workspace = true }
 [dev-dependencies]
 serde_json = { workspace = true }
 tempfile = "3"
+corvid-decimal = { workspace = true }

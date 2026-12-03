@@ -50,10 +50,20 @@ pub(crate) fn request_host_approval(request: &OwnedApprovalRequired) -> Approval
         Ok(serde_json::Value::Array(values)) => values,
         _ => Vec::new(),
     };
-    if let Ok(Some(detail)) = crate::approver_bridge::evaluate_registered_approver(
+    // A registered approver decides. One that fails denies, saying why:
+    // the approval is never passed on as if no approver were loaded.
+    let decided = match crate::approver_bridge::evaluate_registered_approver(
         &ApprovalSiteInput::fallback(&request.site_name),
         &args,
     ) {
+        Ok(decided) => decided,
+        Err(problem) => Some(ApprovalDecisionInfo {
+            accepted: false,
+            decider: "corvid-agent".to_string(),
+            rationale: Some(problem),
+        }),
+    };
+    if let Some(detail) = decided {
         return if detail.accepted {
             ApprovalRequestOutcome::Accepted(detail)
         } else {
