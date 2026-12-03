@@ -739,9 +739,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare approve_sync: {e}"), Span::new(0, 0))
         })?;
 
-    // The prompt bridge every native prompt call uses (B1b).
+    // The prompt bridge every native prompt call uses (B1b); its last
+    // argument is 1 for a `with batch` prompt (batch requests BR-5a).
     let mut prompt_typed_sig = module.make_signature();
-    for _ in 0..13 {
+    for _ in 0..14 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
     prompt_typed_sig.returns.push(AbiParam::new(I64));

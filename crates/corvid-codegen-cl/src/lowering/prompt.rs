@@ -277,14 +277,6 @@ pub(super) fn lower_prompt_call(
         ));
     }
 
-    // `with batch` runs in the interpreter's durable jobs for now (batch
-    // requests BR-3); refused here, never sent as an ordinary call.
-    if prompt.batch {
-        return Err(CodegenError::not_supported(
-            format!("prompt `{}` is sent `with batch`, which runs on the interpreter tier for now; native batch calls are planned", prompt.name),
-            span,
-        ));
-    }
     let pinned_locals = runtime.prompt_pins.get(&span);
     let mut arg_vals: Vec<ClValue> = Vec::with_capacity(args.len());
     let outer_temporaries = runtime.return_temporaries.borrow().len();
@@ -418,6 +410,10 @@ pub(super) fn lower_prompt_call(
     let payload_slot =
         builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
     let payload = builder.ins().stack_addr(I64, payload_slot, 0);
+    // `with batch` (batch requests BR-5a): the runtime's batch path, with
+    // the interpreter's refusals outside a durable job and to a provider
+    // with no batch API; never sent as an ordinary call.
+    let batch = builder.ins().iconst(I64, i64::from(prompt.batch));
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -435,6 +431,7 @@ pub(super) fn lower_prompt_call(
             plan_len,
             table,
             payload,
+            batch,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

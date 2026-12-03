@@ -276,7 +276,7 @@ fn emit_js_loader(
         out.push_str("        ");
         out.push_str(run_id);
         match import.kind.label() {
-            "prompt" => {
+            "prompt" | "batch prompt" => {
                 out.push_str(&format!(
                     "        traceContext.emit({{ kind: 'llm_call', ts_ms: Date.now(), run_id: runId, prompt: '{}', model: null, model_version: null, rendered: null, {} }});\n",
                     import.source_name, args_event
@@ -633,6 +633,13 @@ fn emit_ts_types(
     out.push_str("export interface CorvidWasmHost {\n");
     out.push_str("  prompts?: {\n");
     for import in imports.iter().filter(|import| import.kind.namespace() == "prompts") {
+        out.push_str(&format!("    '{}': {};\n", import.source_name, host_fn_type(import)?));
+    }
+    out.push_str("  };\n");
+    // `with batch` prompts (batch requests BR-5b), run by a host that can
+    // wait for a provider's batch API, typically a server-side worker.
+    out.push_str("  batchPrompts?: {\n");
+    for import in imports.iter().filter(|import| import.kind.namespace() == "batchPrompts") {
         out.push_str(&format!("    '{}': {};\n", import.source_name, host_fn_type(import)?));
     }
     out.push_str("  };\n");

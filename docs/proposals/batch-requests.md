@@ -75,6 +75,24 @@ Run as a durable job (`corvid jobs enqueue overnight`, or a route that enqueues 
   - [x] BR-3c (2026-12-01). Anthropic Message Batches. A submission the provider certainly refused (a client error other than a timeout or a conflict) is `BatchNotSubmitted` and is submitted again on the next run, for both providers. Its list of batches cannot be searched by custom id. So a job that stopped between the intent and the batch id is refused by name ("the batch may have been submitted; check the provider's console"), never submitted again. A batch is never paid for twice, at the cost of asking a person in that rare case.
 - [x] BR-4 (2026-12-01). The receipt and status through `corvid serve`, for a page and an assistant: [durable action runs](durable-action-runs.md) DR-1 to DR-3.
 
+## BR-5: native and WebAssembly builds
+
+Added 2026-12-03 by the Mac session, which Desktop handed the roadmap item "Native and WebAssembly builds run `with batch` prompts" (launch track item 13). Today both builds refuse a program with a `with batch` prompt when it is compiled, so the whole program falls back to the interpreter, even when the batch prompt is reached only from a durable job.
+
+- **Native: the runtime's batch path, unchanged.** A native prompt call already enters the runtime through `corvid_prompt_call_typed`. It gains a `batch` argument, and a batch call takes the path the interpreter takes: `batch_adapter`, the intent journal, submit, find and check. The refusals are therefore the interpreter's own, worded the same: outside a durable job (`BatchOutsideDurableJob`, naming `corvid jobs enqueue`) and to a provider with no batch API (`BatchUnsupported`).
+- **What this gains.** A program whose durable agents send `with batch` now builds natively for everything else, instead of falling back to the interpreter as a whole. A native run that reaches a batch prompt outside a job stops with the interpreter's message.
+- **What it does not gain yet: a native durable job.** Durable jobs run on the interpreter's worker (`corvid jobs`, `corvid serve`). A native binary is never inside one, so it can never wait hours for a batch. That is a separate, larger item, "Native durable jobs", filed on the roadmap; when it lands, a native job waits for its batch through this same path with no change here.
+- **WebAssembly: the host runs the batch, by name.** A wasm prompt is a synchronous host import, and a page cannot wait hours, so the module cannot run a batch itself. A `with batch` prompt imports from its own namespace, `batchPrompts.<name>`, rather than `prompts.<name>`. The manifest gives its import the kind `"batch prompt"`, and the TypeScript declarations type it under `batchPrompts`, apart from ordinary prompts. A host that does not provide `batchPrompts.<name>` fails the call naming it. The call is never sent as an ordinary prompt at the ordinary price, because the host must opt in to running batches, typically a server-side worker.
+
+**Alternatives considered:**
+- *Native code waiting in-process, polling for hours.* No job is needed, but it holds a process and its memory for hours. A crash loses the batch's place, so it may be paid for twice: the failure the journal exists to prevent.
+- *WebAssembly batch prompts through `prompts.<name>` with a flag argument.* It is one namespace, but an existing host's prompt function would receive the call and send it as an ordinary request, silently, at the ordinary price.
+
+**Across the tiers:** the backend runs one batch implementation everywhere it runs. The frontend sees a batch prompt in the wasm manifest and types, so a page can tell that it needs a worker. An assistant still reaches a batch prompt only through a declared durable action, whose receipt (BR-4) it already reads.
+
+- [x] BR-5a (2026-12-03). Native: `batch` on the prompt export, native ability allowing batch prompts, and parity tests for the refusal outside a job and for a program whose batch prompt is not reached. Native replay of a durable job's batch answer waits on native durable jobs, filed below.
+- [x] BR-5b (2026-12-03). WebAssembly: the `batchPrompts` namespace, the manifest kind and the types. Test: the loader calls only `batchPrompts.<name>` for a batch prompt and fails by name without it, while ordinary prompts keep `prompts.<name>`.
+
 ## Not in scope
 
 - Grouping calls into one provider batch; Gemini's batch mode; streaming answers from a batch.
