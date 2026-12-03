@@ -696,6 +696,10 @@ pub enum TypeErrorKind {
     /// declared twice, or asks for recording not built yet.
     TracesPolicyInvalid { problem: String },
 
+    /// A `schedule` that does not say what happens to a missed run or a
+    /// failed one (schedule policy SP-1). `missing` names each line.
+    SchedulePolicyRequired { target: String, missing: String },
+
     /// A connector `Response` outside the program that made the call.
     ResponseOutsideCaller { place: String },
 
@@ -971,6 +975,7 @@ impl TypeErrorKind {
             Self::RunsAtOnceInvalid { .. } => "E0731",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
+            Self::SchedulePolicyRequired { .. } => "E0283",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
             Self::RolloutPercentOutOfRange { .. } => "E0233",
@@ -1534,6 +1539,9 @@ impl TypeErrorKind {
                 format!("verified route `{path}`: {problem}")
             }
             Self::TracesPolicyInvalid { problem } => problem.clone(),
+            Self::SchedulePolicyRequired { target, missing } => format!(
+                "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
+            ),
             Self::RouteMethodAnsweredByServer { server, method, path } => {
                 format!("route `{method} {path}` in server `{server}` declares a method the server answers itself")
             }
@@ -2092,6 +2100,9 @@ impl TypeErrorKind {
             )),
             Self::GetRouteBody { .. } => Some(
                 "move request data for GET into a `query Type` clause, or change the method to POST/PUT/PATCH".into(),
+            ),
+            Self::SchedulePolicyRequired { .. } => Some(
+                "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
             ),
             Self::TracesPolicyInvalid { .. } => Some(
                 "at the top level, record each request with a `traces:` block naming where and for how long (`traces:` then, indented, `location: env(\"TRACE_DIR\")` and `keep: 720 hours`), or record nothing with `traces: none`".into(),

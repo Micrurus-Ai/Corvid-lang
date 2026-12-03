@@ -356,8 +356,12 @@ public @replayable
 agent daily_brief() -> Int uses email:
     return send_brief("ok")
 
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email
-schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email:
+    missed: run once
+    retries: 3
+schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email:
+    missed: run once
+    retries: 3
 "#;
     let doc = GraphDocument::new(&graph(source, None), "brief.cor", source);
     let ids: Vec<_> = doc.schedules.iter().map(|s| s.id.as_str()).collect();
