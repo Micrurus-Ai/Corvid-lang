@@ -2,6 +2,8 @@
 //! `traces: location, keep` records each request as its own run, returns
 //! the run id in `Corvid-Run`, and roots the run's lineage at the route.
 
+mod serve_support;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -43,23 +45,15 @@ fn serve() -> ServedApp {
     let traces = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
     std::fs::write(&src, PROGRAM).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(corvid())
-        .args(["serve", src.to_str().unwrap(), "--listen", &format!("127.0.0.1:{port}")])
-        // A directory that does not exist yet, so the server must create
-        // it, privately.
-        .env("CORVID_TEST_TRACE_DIR", traces.path().join("runs"))
-        .current_dir(dir.path())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let app = ServedApp { child, port, traces, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    app
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(corvid())
+            .args(["serve", src.to_str().unwrap(), "--listen", "127.0.0.1:0"])
+            // A directory that does not exist yet, so the server must create
+            // it, privately.
+            .env("CORVID_TEST_TRACE_DIR", traces.path().join("runs"))
+            .current_dir(dir.path()),
+    );
+    ServedApp { child, port, traces, _dir: dir }
 }
 
 /// POST `body` to `/cards`; the response's status line and headers.
@@ -146,14 +140,12 @@ fn collector() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
     (port, received)
 }
 
-fn serve_exporting(collector_env: Option<&str>) -> Result<ServedApp, String> {
-    serve_exporting_with(collector_env, "", None)
-}
-
-/// [`serve_exporting`] with `auth` written after the address, as
-/// `, auth: ...`, and the secret `CORVID_TEST_COLLECTOR_KEY` set to
+/// `corvid serve` of the program that exports its runs to the collector
+/// `CORVID_TEST_OTLP_L4` names, on a port it binds itself, with the
+/// directories it uses. `auth` is written after the address, as
+/// `, auth: ...`, and the secret `CORVID_TEST_COLLECTOR_KEY` is set to
 /// `secret` when given.
-fn serve_exporting_with(collector_env: Option<&str>, auth: &str, secret: Option<&str>) -> Result<ServedApp, String> {
+fn exporting_command(collector_env: Option<&str>, auth: &str, secret: Option<&str>) -> (Command, tempfile::TempDir, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let traces = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
@@ -162,34 +154,53 @@ fn serve_exporting_with(collector_env: Option<&str>, auth: &str, secret: Option<
         &format!("    keep: 720 hours\n    export: otlp(env(\"CORVID_TEST_OTLP_L4\"){auth})\n"),
     );
     std::fs::write(&src, program).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let mut command = Command::new(corvid());
     command
-        .args(["serve", src.to_str().unwrap(), "--listen", &format!("127.0.0.1:{port}")])
+        .args(["serve", src.to_str().unwrap(), "--listen", "127.0.0.1:0"])
         .env("CORVID_TEST_TRACE_DIR", traces.path().join("runs"))
         .env_remove("CORVID_TEST_OTLP_L4")
+        .env_remove("CORVID_TEST_COLLECTOR_KEY")
         .current_dir(dir.path())
-        .stdout(Stdio::null())
         .stderr(Stdio::piped());
     if let Some(address) = collector_env {
         command.env("CORVID_TEST_OTLP_L4", address);
     }
-    command.env_remove("CORVID_TEST_COLLECTOR_KEY");
     if let Some(secret) = secret {
         command.env("CORVID_TEST_COLLECTOR_KEY", secret);
     }
-    let mut child = command.spawn().unwrap();
+    (command, dir, traces)
+}
+
+/// Serve the exporting program, sending its runs to `collector`.
+fn serve_exporting(collector: &str) -> ServedApp {
+    serve_exporting_with(collector, "", None)
+}
+
+/// [`serve_exporting`] with `auth` and `secret` as [`exporting_command`]
+/// takes them.
+fn serve_exporting_with(collector: &str, auth: &str, secret: Option<&str>) -> ServedApp {
+    let (mut command, dir, traces) = exporting_command(Some(collector), auth, secret);
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+    ServedApp { child, port, traces, _dir: dir }
+}
+
+/// Start the exporting program, which must stop before it serves; what it
+/// printed to stderr.
+fn refused_to_serve_exporting(collector_env: Option<&str>, auth: &str, secret: Option<&str>) -> String {
+    let (mut command, _dir, _traces) = exporting_command(collector_env, auth, secret);
+    let mut child = command.stdout(Stdio::null()).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        if let Ok(Some(_)) = child.try_wait() {
-            let mut stderr = String::new();
-            child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
-            return Err(stderr);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the server must not start");
         }
-        assert!(Instant::now() < deadline, "server did not start");
         std::thread::sleep(Duration::from_millis(100));
     }
-    Ok(ServedApp { child, port, traces, _dir: dir })
+    let mut stderr = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    stderr
 }
 
 /// Lineage L4: `export: otlp(env(...))` sends each finished request's run
@@ -197,7 +208,7 @@ fn serve_exporting_with(collector_env: Option<&str>, auth: &str, secret: Option<
 #[test]
 fn each_finished_run_is_sent_to_the_declared_collector() {
     let (collector_port, received) = collector();
-    let app = serve_exporting(Some(&format!("http://127.0.0.1:{collector_port}"))).expect("serves");
+    let app = serve_exporting(&format!("http://127.0.0.1:{collector_port}"));
     let response = add_card(&app, r#"{"title":"Ship it"}"#);
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let (line, body) = received.recv_timeout(Duration::from_secs(30)).expect("the collector receives the run");
@@ -209,7 +220,7 @@ fn each_finished_run_is_sent_to_the_declared_collector() {
 /// not start, and says which variable.
 #[test]
 fn an_unset_collector_variable_stops_the_server_by_name() {
-    let Err(stderr) = serve_exporting(None) else { panic!("the server must not start") };
+    let stderr = refused_to_serve_exporting(None, "", None);
     assert!(stderr.contains("CORVID_TEST_OTLP_L4"), "{stderr}");
 }
 
@@ -221,7 +232,7 @@ const COLLECTOR_AUTH: &str = r#", auth: header("x-honeycomb-team", secret("CORVI
 #[test]
 fn the_collector_credential_is_sent_in_its_header() {
     let (collector_port, received) = collector();
-    let app = serve_exporting_with(Some(&format!("http://127.0.0.1:{collector_port}")), COLLECTOR_AUTH, Some("key-1234")).expect("serves");
+    let app = serve_exporting_with(&format!("http://127.0.0.1:{collector_port}"), COLLECTOR_AUTH, Some("key-1234"));
     let response = add_card(&app, r#"{"title":"Ship it"}"#);
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let (head, _) = received.recv_timeout(Duration::from_secs(30)).expect("the collector receives the run");
@@ -233,8 +244,6 @@ fn the_collector_credential_is_sent_in_its_header() {
 /// serves, naming the secret.
 #[test]
 fn a_missing_collector_secret_stops_the_server_by_name() {
-    let Err(stderr) = serve_exporting_with(Some("http://127.0.0.1:9"), COLLECTOR_AUTH, None) else {
-        panic!("the server must not start")
-    };
+    let stderr = refused_to_serve_exporting(Some("http://127.0.0.1:9"), COLLECTOR_AUTH, None);
     assert!(stderr.contains("CORVID_TEST_COLLECTOR_KEY"), "{stderr}");
 }
