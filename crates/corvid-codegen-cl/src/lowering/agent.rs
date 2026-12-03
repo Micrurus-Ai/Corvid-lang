@@ -539,11 +539,15 @@ pub(super) fn define_agent(
         let mut loop_stack: Vec<LoopCtx> = Vec::new();
 
         // The agent's trace frame (native agent nesting NN-1): entered here,
-        // left by each return of its body.
-        let name = super::prompt::emit_string_const(&mut builder, module, runtime, &agent.name, agent.span)?;
-        let enter = module.declare_func_in_func(runtime.agent_enter, builder.func);
-        builder.ins().call(enter, &[name]);
-        let outer_body = runtime.in_agent_body.replace(true);
+        // left by each return of its body. An arm the compiler lifted into
+        // an agent is part of its block and has none.
+        let framed = !crate::outage_lift::is_lifted_arm(&agent.name);
+        if framed {
+            let name = super::prompt::emit_string_const(&mut builder, module, runtime, &agent.name, agent.span)?;
+            let enter = module.declare_func_in_func(runtime.agent_enter, builder.func);
+            builder.ins().call(enter, &[name]);
+        }
+        let outer_body = runtime.in_agent_body.replace(framed);
 
         for (i, p) in agent.params.iter().enumerate() {
             let block_arg = builder.block_params(entry)[i];

@@ -3,17 +3,15 @@
 //! A compiled agent calls [`corvid_agent_enter`] when it begins and
 //! [`corvid_agent_leave`] on every way out, so a native run nests its steps
 //! under the agents that took them, as an interpreted run does
-//! (`crate::agent_frames`). Both do nothing when the run records no trace,
-//! and inside a parallel arm, whose agents keep no frames yet (NN-2).
+//! (`crate::agent_frames`). Both do nothing when the run records no trace.
+//! A parallel arm keeps its own frames (NN-2), put in place by the arm
+//! scheduler.
 
-use super::state::{bridge_if_initialized, in_arm};
+use super::state::bridge_if_initialized;
 
-/// The tracer of the run recording now, if it records one outside an arm.
+/// The tracer of the run recording now, if it records one.
 fn recording_tracer() -> Option<crate::tracing::Tracer> {
     let bridge = bridge_if_initialized()?;
-    if in_arm() {
-        return None;
-    }
     let tracer = bridge.corvid_runtime().tracer().clone();
     tracer.is_enabled().then_some(tracer)
 }

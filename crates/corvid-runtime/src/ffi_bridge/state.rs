@@ -90,11 +90,6 @@ pub(crate) fn current_arm_runtime() -> Option<Arc<Runtime>> {
     ARM_RUNTIME.with(|arm| arm.borrow().clone())
 }
 
-/// Whether the code running now is a parallel arm.
-pub(crate) fn in_arm() -> bool {
-    ARM_RUNTIME.with(|arm| arm.borrow().is_some())
-}
-
 pub(crate) fn swap_arm_runtime(runtime: Option<Arc<Runtime>>) -> Option<Arc<Runtime>> {
     ARM_RUNTIME.with(|arm| std::mem::replace(&mut *arm.borrow_mut(), runtime))
 }
