@@ -21,8 +21,9 @@ pub(crate) fn place_models_beside(source_path: &Path, ir: &corvid_ir::IrFile, bi
     let source_dir = source_path.parent().unwrap_or_else(|| Path::new("."));
     let mut placed = Vec::new();
     for import in ir.imports.iter().filter(|import| import.declared_in.is_none()) {
-        let Some(corvid_models::LoadedModel::Tensors(file)) = &import.model else { continue };
-        let wanted = &file.identity().sha256;
+        // The model kinds native code calls: tensor models and tokenizers.
+        let Some(model @ (corvid_models::LoadedModel::Tensors(_) | corvid_models::LoadedModel::Tokenizer(_))) = &import.model else { continue };
+        let wanted = &model.identity().sha256;
         let from = source_dir.join(&import.module);
         let to = beside.join(&import.module);
         if from == to {

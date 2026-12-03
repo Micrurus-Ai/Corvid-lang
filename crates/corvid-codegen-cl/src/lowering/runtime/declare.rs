@@ -476,6 +476,22 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let model_call_id = module
         .declare_function("corvid_model_call", Linkage::Import, &model_call_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare model_call: {e}"), Span::new(0, 0)))?;
+    // corvid_tokenizer_{encode,decode,count}(alias, declared_in, input) (NL-3a)
+    let mut tokenizer_sig = module.make_signature();
+    for _ in 0..3 {
+        tokenizer_sig.params.push(AbiParam::new(I64));
+    }
+    tokenizer_sig.returns.push(AbiParam::new(I64));
+    let mut declare_tokenizer = |symbol: &str| {
+        module
+            .declare_function(symbol, Linkage::Import, &tokenizer_sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {symbol}: {e}"), Span::new(0, 0)))
+    };
+    let tokenizer_calls = [
+        declare_tokenizer("corvid_tokenizer_encode")?,
+        declare_tokenizer("corvid_tokenizer_decode")?,
+        declare_tokenizer("corvid_tokenizer_count")?,
+    ];
     // corvid_model_call_record(alias, declared_in, inputs, count, plan,
     // plan_len, typeinfos) -> record (NL-2c)
     let mut model_call_record_sig = module.make_signature();
@@ -927,6 +943,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         local_models_declaration: None,
         model_call: model_call_id,
         model_call_record: model_call_record_id,
+        tokenizer_calls,
         traces_declaration: None,
         secret_eq,
         int_to_string,

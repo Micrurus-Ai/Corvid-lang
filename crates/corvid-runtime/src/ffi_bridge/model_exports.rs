@@ -18,7 +18,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use corvid_models::{ModelFile, TensorValue};
+use corvid_models::{LoadedModel, TensorValue};
 use serde::Deserialize;
 
 /// One model a native program imports, as the compiler embeds it.
@@ -47,10 +47,11 @@ pub fn native_model_imports_json(ir: &corvid_ir::IrFile) -> Option<String> {
         .iter()
         .filter(|import| import.declared_in.is_none())
         .filter_map(|import| match (&import.model, &import.alias) {
-            (Some(corvid_models::LoadedModel::Tensors(file)), Some(alias)) => Some(serde_json::json!({
+            // A tensor model (NL-2) or a tokenizer (NL-3a).
+            (Some(model @ (LoadedModel::Tensors(_) | LoadedModel::Tokenizer(_))), Some(alias)) => Some(serde_json::json!({
                 "alias": alias,
                 "path": import.module,
-                "sha256": file.identity().sha256,
+                "sha256": model.identity().sha256,
             })),
             _ => None,
         })
@@ -59,7 +60,7 @@ pub fn native_model_imports_json(ir: &corvid_ir::IrFile) -> Option<String> {
 }
 
 static REGISTERED: OnceLock<Vec<NativeModelImport>> = OnceLock::new();
-static OPENED: OnceLock<HashMap<(String, String), (Arc<ModelFile>, String)>> = OnceLock::new();
+static OPENED: OnceLock<HashMap<(String, String), (LoadedModel, String)>> = OnceLock::new();
 
 /// Install the models a native program imports. The first call wins.
 ///
@@ -84,11 +85,12 @@ fn binary_directory() -> PathBuf {
 
 /// Open every registered model beside the binary, or say which one cannot
 /// be opened and why.
-pub fn open_models(imports: &[NativeModelImport], beside: &Path) -> Result<HashMap<(String, String), (Arc<ModelFile>, String)>, String> {
+pub fn open_models(imports: &[NativeModelImport], beside: &Path) -> Result<HashMap<(String, String), (LoadedModel, String)>, String> {
     let mut opened = HashMap::new();
     for import in imports {
         let path = beside.join(&import.path);
-        let file = ModelFile::open(&path, &import.path).map_err(|error| {
+        // By its format, through the opener the driver uses.
+        let file = LoadedModel::open(&path, &import.path).map_err(|error| {
             format!("the model `{}` cannot be opened at `{}`: {error}", import.alias, path.display())
         })?;
         if !file.identity().sha256.eq_ignore_ascii_case(&import.sha256) {
@@ -100,7 +102,7 @@ pub fn open_models(imports: &[NativeModelImport], beside: &Path) -> Result<HashM
                 import.sha256
             ));
         }
-        opened.insert((import.declared_in.clone(), import.alias.clone()), (Arc::new(file), import.alias.clone()));
+        opened.insert((import.declared_in.clone(), import.alias.clone()), (file, import.alias.clone()));
     }
     Ok(opened)
 }
@@ -120,6 +122,97 @@ pub(super) fn open_registered_models() {
     }
 }
 
+/// The opened model `alias`, imported by `declared_in`, and the name the
+/// program calls it by. One the program calls but never registered is a
+/// compiler bug.
+///
+/// # Safety
+/// Both must be live Corvid strings.
+unsafe fn opened(alias: crate::abi::CorvidString, declared_in: crate::abi::CorvidString) -> (LoadedModel, String) {
+    let alias = unsafe { alias.as_str() }.to_string();
+    let declared_in = unsafe { declared_in.as_str() }.to_string();
+    OPENED.get().and_then(|opened| opened.get(&(declared_in, alias.clone()))).cloned().unwrap_or_else(|| {
+        eprintln!("corvid: internal compiler error: the model `{alias}` was called but never opened");
+        std::process::abort()
+    })
+}
+
+/// Run `tok.encode(text)`, `tok.decode(ids)` or `tok.count(text)` on the
+/// tokenizer `alias` through `Runtime::call_tokenizer`, the interpreter's
+/// path, so its trace and replay are one implementation (NL-3a). A
+/// failure stops the program with the interpreter's message.
+unsafe fn run_tokenizer(
+    alias: crate::abi::CorvidString,
+    declared_in: crate::abi::CorvidString,
+    operation: corvid_models::TokenizerOperation,
+    input: crate::TokenizerInput,
+) -> crate::TokenizerOutput {
+    let (model, name) = unsafe { opened(alias, declared_in) };
+    let LoadedModel::Tokenizer(file) = model else {
+        eprintln!("corvid: internal compiler error: `{name}` was used as a tokenizer but is not one");
+        std::process::abort()
+    };
+    let state = super::state::bridge();
+    let runtime = state.corvid_runtime();
+    let called = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_tokenizer(&name, file, operation, input).await });
+    called.unwrap_or_else(|error| super::native_scalar::runtime_trap(&error))
+}
+
+/// `tok.encode(text)`: the ids, a new native `Int64` tensor.
+///
+/// # Safety
+/// The three must be live Corvid strings.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_tokenizer_encode(
+    alias: crate::abi::CorvidString,
+    declared_in: crate::abi::CorvidString,
+    text: crate::abi::CorvidString,
+) -> *mut c_void {
+    use crate::{TokenizerInput, TokenizerOutput};
+    let input = TokenizerInput::Text(unsafe { text.as_str() }.to_string());
+    match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Encode, input) } {
+        TokenizerOutput::Ids(ids) => super::tensor_object::new_tensor_object(Arc::new(ids)),
+        other => super::native_scalar::runtime_trap(&format!("internal compiler error: `encode` answered {other:?}")),
+    }
+}
+
+/// `tok.decode(ids)`: the text, a new Corvid string.
+///
+/// # Safety
+/// `alias` and `declared_in` must be live Corvid strings, `ids` a live
+/// native tensor.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_tokenizer_decode(
+    alias: crate::abi::CorvidString,
+    declared_in: crate::abi::CorvidString,
+    ids: *const c_void,
+) -> crate::abi::CorvidString {
+    use crate::{TokenizerInput, TokenizerOutput};
+    let input = TokenizerInput::Ids(unsafe { super::tensor_object::tensor_of(ids) }.as_ref().clone());
+    match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Decode, input) } {
+        TokenizerOutput::Text(text) => super::strings::string_from_rust(text),
+        other => super::native_scalar::runtime_trap(&format!("internal compiler error: `decode` answered {other:?}")),
+    }
+}
+
+/// `tok.count(text)`: how many tokens the text is.
+///
+/// # Safety
+/// The three must be live Corvid strings.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_tokenizer_count(
+    alias: crate::abi::CorvidString,
+    declared_in: crate::abi::CorvidString,
+    text: crate::abi::CorvidString,
+) -> i64 {
+    use crate::{TokenizerInput, TokenizerOutput};
+    let input = TokenizerInput::Text(unsafe { text.as_str() }.to_string());
+    match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Count, input) } {
+        TokenizerOutput::Count(count) => count,
+        other => super::native_scalar::runtime_trap(&format!("internal compiler error: `count` answered {other:?}")),
+    }
+}
+
 /// Run the model `alias`, imported by `declared_in`, on `count` native
 /// tensors at `inputs`, through `Runtime::call_model`; its outputs, named
 /// as the file names them. A call the model refuses, or that fails, stops
@@ -130,10 +223,9 @@ unsafe fn run_model(
     inputs: *const *const c_void,
     count: i64,
 ) -> Vec<(String, TensorValue)> {
-    let alias = unsafe { alias.as_str() }.to_string();
-    let declared_in = unsafe { declared_in.as_str() }.to_string();
-    let Some((file, name)) = OPENED.get().and_then(|opened| opened.get(&(declared_in.clone(), alias.clone()))).cloned() else {
-        eprintln!("corvid: internal compiler error: the model `{alias}` was called but never opened");
+    let (model, name) = unsafe { opened(alias, declared_in) };
+    let LoadedModel::Tensors(file) = model else {
+        eprintln!("corvid: internal compiler error: `{name}` was called as a model but is not one");
         std::process::abort()
     };
     let inputs: Vec<TensorValue> = (0..count.max(0) as usize)

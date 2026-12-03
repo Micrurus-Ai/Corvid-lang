@@ -139,6 +139,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// plan_len, typeinfos) -> record`, for a model with several outputs
     /// (NL-2c).
     pub model_call_record: FuncId,
+    /// `corvid_tokenizer_encode`, `_decode` and `_count(alias,
+    /// declared_in, input)` (native local models NL-3a), in that order.
+    pub tokenizer_calls: [FuncId; 3],
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,
