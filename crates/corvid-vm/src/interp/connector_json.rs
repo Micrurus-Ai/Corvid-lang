@@ -115,7 +115,7 @@ fn payload_forms(value: &Value, ty: &Type, types_by_id: &HashMap<DefId, &IrType>
             }
             Ok((J::Object(recorded), J::Object(sent)))
         }
-        _ => Err(format!("a `{}` is not a file or a multipart record", ty.display_name())),
+        _ => Err(format!("a `{}` is not a file or a multipart record", corvid_ir::type_name_among(types_by_id.values().copied(), ty))),
     }
 }
 

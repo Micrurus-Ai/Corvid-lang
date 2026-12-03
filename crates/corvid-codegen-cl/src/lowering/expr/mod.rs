@@ -32,7 +32,7 @@ fn allocate_slots(
     element: &Type, capacity: ClValue, span: Span,
 ) -> Result<ClValue, CodegenError> {
     let info = runtime.list_typeinfos.get(element).ok_or_else(|| {
-        CodegenError::cranelift(format!("missing list element typeinfo for {}", element.display_name()), span)
+        CodegenError::cranelift(format!("missing list element typeinfo for {}", runtime.type_name(&element)), span)
     })?;
     let data = module.declare_data_in_func(*info, builder.func);
     let addr = builder.ins().symbol_value(I64, data);

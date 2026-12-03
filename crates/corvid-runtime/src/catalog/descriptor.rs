@@ -2,7 +2,7 @@
 
 use crate::effect_filter;
 use crate::errors::RuntimeError;
-use corvid_abi::{descriptor_from_embedded_section, AbiAgent, AbiApprovalSite};
+use corvid_abi::{descriptor_from_embedded_section, AbiAgent, AbiApprovalLabel, AbiApprovalSite};
 use std::collections::HashMap;
 use std::ffi::{c_char, CString};
 use std::sync::OnceLock;
@@ -114,6 +114,27 @@ pub(crate) fn list_agent_handles_owned() -> Result<Vec<CorvidAgentHandle>, Runti
 
 pub(crate) fn catalog_approval_sites() -> Result<Vec<AbiApprovalSite>, RuntimeError> {
     Ok(catalog()?.approval_sites.clone())
+}
+
+/// The source file the library was built from, as its descriptor names it.
+pub(crate) fn catalog_source_path() -> Option<String> {
+    let descriptor: serde_json::Value = serde_json::from_str(&catalog().ok()?.descriptor_json).ok()?;
+    descriptor.get("source_path")?.as_str().map(str::to_string)
+}
+
+/// Each approval the library's agents ask for, with its arguments' names
+/// and types, once per distinct label and argument list: what an
+/// approver's per-site agents are checked against (approvers OA-2).
+pub(crate) fn catalog_approval_labels() -> Result<Vec<AbiApprovalLabel>, RuntimeError> {
+    let mut labels: Vec<AbiApprovalLabel> = Vec::new();
+    for entry in &catalog()?.agents {
+        for label in &entry.abi.approval_contract.labels {
+            if !labels.iter().any(|known| known.label == label.label && known.args == label.args) {
+                labels.push(label.clone());
+            }
+        }
+    }
+    Ok(labels)
 }
 
 pub fn agent_signature_json(

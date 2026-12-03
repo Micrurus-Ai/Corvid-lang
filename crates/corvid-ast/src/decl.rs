@@ -1814,6 +1814,10 @@ pub struct TraceExport {
 pub struct DatabaseEncryption {
     /// The name the data key is read by from the secret store.
     pub secret: String,
+    /// `previous: secret("NAME")` (encryption at rest K4): the key being
+    /// rotated away from, which still opens rows sealed under it.
+    #[serde(default)]
+    pub previous: Option<String>,
     pub span: Span,
 }
 

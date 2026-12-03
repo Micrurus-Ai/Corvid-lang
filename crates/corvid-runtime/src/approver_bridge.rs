@@ -24,6 +24,7 @@ pub use state::{
     clear_registered_approver, evaluate_registered_approver, register_approver_from_source,
 };
 
+/// The agent that decides every approval with no agent of its own.
 const APPROVER_AGENT_NAME: &str = "approve_site";
 const APPROVER_PRELUDE: &str = r#"
 type ApprovalSite:
@@ -37,7 +38,7 @@ type ApprovalArgs:
 
 type ApprovalContext:
     trace_run_id: String
-    budget_remaining_usd: Float
+    budget_left: Option<Decimal>
 
 type ApprovalDecision:
     accepted: Bool
@@ -95,7 +96,9 @@ pub struct ApprovalSiteInput {
     pub agent_context: String,
     pub declared_at_file: String,
     pub declared_at_line: i64,
-    pub budget_remaining_usd: f64,
+    /// What the call may still spend, exact; `None` when it has no budget
+    /// (approvers OA-2).
+    pub budget_left: Option<corvid_decimal::Decimal>,
     pub trace_run_id: String,
 }
 
@@ -106,7 +109,7 @@ impl ApprovalSiteInput {
             agent_context: String::new(),
             declared_at_file: String::new(),
             declared_at_line: 0,
-            budget_remaining_usd: f64::NAN,
+            budget_left: None,
             trace_run_id: String::new(),
         }
     }

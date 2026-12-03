@@ -157,7 +157,11 @@ pub fn emit_abi(
         })
         .collect();
 
-    let approval_sites = collect_all_approval_sites(file, resolved, registry);
+    let mut approval_sites = collect_all_approval_sites(file, resolved, registry);
+    for site in &mut approval_sites {
+        let span = &site.declared_at.source_span;
+        site.declared_at.source_line = source_line(opts.source_text, Span::new(span.start, span.end));
+    }
 
     CorvidAbi {
         corvid_abi_version: crate::schema::CORVID_ABI_VERSION,
