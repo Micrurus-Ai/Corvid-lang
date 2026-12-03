@@ -82,3 +82,24 @@ fn live_and_record_keep_a_new_answer_so_the_next_run_needs_no_key() {
     assert!(offline.status.success(), "{out}");
     assert!(out.contains("Summary: Bread is on the list."), "answered from the new recording, with no key: {out}");
 }
+
+/// First run offline F3b: the starter's AI step runs as native code too,
+/// answering from the same recorded answers, with no key, and a changed
+/// question is refused there as it is on the interpreter.
+#[test]
+fn a_new_projects_ai_step_runs_natively_from_its_recorded_answers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = new_project(tmp.path());
+    let run = corvid(&project, &["run", "--target", "native"], &[]);
+    let out = text(&run);
+    assert!(run.status.success(), "{out}");
+    assert!(out.contains("Summary: The report is due Friday"), "the recorded answer, decoded natively: {out}");
+
+    let main = project.join("src/main.cor");
+    let source = std::fs::read_to_string(&main).unwrap().replace("Buy milk.", "Buy bread.");
+    std::fs::write(&main, source).unwrap();
+    let changed = corvid(&project, &["run", "--target", "native"], &[]);
+    let out = text(&changed);
+    assert!(!changed.status.success(), "a changed question is never guessed natively either: {out}");
+    assert!(out.contains("`summarize`") && out.contains("--live --record"), "{out}");
+}
