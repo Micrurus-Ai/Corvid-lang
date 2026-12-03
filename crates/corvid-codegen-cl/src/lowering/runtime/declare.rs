@@ -812,6 +812,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for _ in 0..14 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
+    // Then its resolved sampling: temperature, top_p (NaN for the
+    // adapter's default) and max_tokens (negative for the default).
+    prompt_typed_sig.params.push(AbiParam::new(F64));
+    prompt_typed_sig.params.push(AbiParam::new(F64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -1055,6 +1060,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         result_typeinfos: HashMap::new(),
         option_typeinfos: HashMap::new(),
         ir_types: HashMap::new(),
+        ir_models: Vec::new(),
         runtime_call_ops: std::collections::HashSet::new(),
         ir_tools: HashMap::new(),
         tool_wrapper_ids: std::cell::RefCell::new(HashMap::new()),

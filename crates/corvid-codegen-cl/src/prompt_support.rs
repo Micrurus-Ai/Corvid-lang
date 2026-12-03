@@ -16,8 +16,6 @@ use corvid_ir::{IrPrompt, IrRoutePattern};
 pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
     let clause = if !prompt.messages.is_empty() || prompt.history_param.is_some() {
         "a conversation (`messages` or a history parameter)"
-    } else if prompt.temperature.is_some() || prompt.top_p.is_some() || prompt.max_tokens.is_some() {
-        "a sampling setting (`temperature`, `top_p` or `max_tokens`)"
     } else if prompt.min_confidence.is_some() {
         "`min_confidence`"
     } else if prompt.provider_cache || prompt.cacheable {

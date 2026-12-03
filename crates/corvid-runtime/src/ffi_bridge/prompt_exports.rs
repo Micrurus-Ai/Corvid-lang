@@ -65,7 +65,17 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     typeinfos: *const *const std::ffi::c_void,
     payload: *mut i64,
     batch: i64,
+    // The prompt's resolved sampling (`IrPrompt::sampling`): NaN, or a
+    // negative token count, is the adapter's default.
+    temperature: f64,
+    top_p: f64,
+    max_tokens: i64,
 ) -> i64 {
+    let sampling = crate::llm::SamplingParams {
+        temperature: (!temperature.is_nan()).then_some(temperature),
+        top_p: (!top_p.is_nan()).then_some(top_p),
+        max_tokens: u64::try_from(max_tokens).ok(),
+    };
     let bridge_start = Instant::now();
     let prompt_wait_before = bench_prompt_wait_ns();
     let mock_dispatch_before = bench_mock_dispatch_ns();
@@ -92,7 +102,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let mut attempt_rendered = rendered.clone();
     let mut last_failure = String::new();
     for _attempt in 0..=repair_attempts.max(0) {
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0) {
+        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, sampling) {
             Ok(response) => {
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never

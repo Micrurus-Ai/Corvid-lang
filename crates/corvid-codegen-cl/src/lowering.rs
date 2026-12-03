@@ -98,6 +98,7 @@ pub fn lower_file(
     for ty in &ir.types {
         runtime.ir_types.insert(ty.id, ty.clone());
     }
+    runtime.ir_models = ir.models.clone();
 
     // Same pattern for tool declarations so the Cranelift
     // `IrCallKind::Tool` lowering can look up param + return types and

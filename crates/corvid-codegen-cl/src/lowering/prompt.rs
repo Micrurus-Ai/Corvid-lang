@@ -424,6 +424,13 @@ pub(super) fn lower_prompt_call(
     // the interpreter's refusals outside a durable job and to a provider
     // with no batch API; never sent as an ordinary call.
     let batch = builder.ins().iconst(I64, i64::from(prompt.batch));
+    // Sampling resolved as the interpreter resolves it: the prompt's own
+    // settings, then the routed model's declared ones.
+    let routed = crate::prompt_support::native_prompt_model(&prompt);
+    let sampling = prompt.sampling(routed.and_then(|name| runtime.ir_models.iter().find(|model| model.name == name)));
+    let temperature = builder.ins().f64const(sampling.temperature.unwrap_or(f64::NAN));
+    let top_p = builder.ins().f64const(sampling.top_p.unwrap_or(f64::NAN));
+    let max_tokens = builder.ins().iconst(I64, sampling.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -442,6 +449,9 @@ pub(super) fn lower_prompt_call(
             table,
             payload,
             batch,
+            temperature,
+            top_p,
+            max_tokens,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
