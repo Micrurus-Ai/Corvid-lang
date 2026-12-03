@@ -260,11 +260,11 @@ impl<'ir> Interpreter<'ir> {
         self
     }
 
-    fn check_grounded_argument(param: &IrParam, value: &Value) -> Result<(), InterpError> {
+    fn check_grounded_argument(ir: &IrFile, param: &IrParam, value: &Value) -> Result<(), InterpError> {
         if matches!(param.ty, Type::Grounded(_)) && !matches!(value, Value::Grounded(_)) {
             return Err(InterpError::new(
                 InterpErrorKind::TypeMismatch {
-                    expected: param.ty.display_name(),
+                    expected: ir.type_name(&param.ty),
                     got: value.type_name(),
                 },
                 param.span,
@@ -313,7 +313,7 @@ impl<'ir> Interpreter<'ir> {
         }
         Self::check_refined_arguments(&agent.name, &agent.params, &args, agent.span)?;
         for (p, v) in agent.params.iter().zip(args) {
-            Self::check_grounded_argument(p, &v)?;
+            Self::check_grounded_argument(self.ir, p, &v)?;
             self.env.bind(p.local_id, v.clone());
             self.local_names.insert(p.local_id, p.name.clone());
             self.stream_locals.remove(&p.local_id);
@@ -980,7 +980,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let value = self
                     .runtime
-                    .ask_human(&prompt, target_ty.display_name())
+                    .ask_human(&prompt, self.ir.type_name(target_ty))
                     .await
                     .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), expr.span))?;
                 let value = json_to_value(value, target_ty, &self.types_by_id).map_err(|err| {
