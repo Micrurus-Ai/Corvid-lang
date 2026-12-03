@@ -1478,7 +1478,7 @@ impl Runtime {
         req: LlmRequestRef<'_>,
         trace_rendered: Option<&str>,
     ) -> Result<LlmResponse, RuntimeError> {
-        self.call_llm_ref_streamed(req, trace_rendered, false, false, true).await
+        self.call_llm_ref_streamed(req, trace_rendered, false, false, true, None).await
     }
 
     /// Borrowed LLM-call path for native bridges that already hold prompt and
