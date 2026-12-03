@@ -1845,7 +1845,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                                 kept.push(local);
                                 continue;
                             }
-                            Err(None) => format!("{reason}, and only a function bound to a lambda at the prompt is carried when it does"),
+                            Err(None) => format!("{reason}, and only a function written at the prompt, alone or in a list, record or option of lambdas built there, is carried when it does"),
                             Err(Some(why)) => why,
                         },
                     }
@@ -2537,17 +2537,75 @@ p.x\n",
         assert!(text.contains("E0101") && text.contains("<carried `pay`>"), "{text}");
     }
 
-    /// A function reached any other way than a lambda at the prompt, that
-    /// calls a declaration, is still not kept, and says why.
+    /// A list, an option or a record of lambdas built at the prompt, whose
+    /// functions call a declaration, is carried as its source too: each
+    /// later turn builds it again, so that turn's checks see every call.
     #[test]
-    fn a_function_that_calls_a_declaration_and_is_not_a_lambda_binding_is_not_kept() {
+    fn functions_in_a_list_an_option_or_a_record_built_at_the_prompt_are_carried() {
+        let greet = "agent greet(name: String) -> String:
+    return \"hello \" + name
+";
+        let (repl, text) = turns(&[greet, "both = [fn (name: String) -> greet(name), fn (name: String) -> greet(name) + \"!\"]", "fn call_at(fs: List<(String) -> String>, i: Int, name: String) -> String:
+    f = fs[i]
+    return f(name)
+", "call_at(both, 1, \"ada\")"]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        assert!(repl.locals.iter().any(|l| l.name == "both" && l.source.is_some()), "kept as its source");
+
+        let (_, text) = turns(&[greet, "maybe = Some(fn (name: String) -> greet(name))", "match maybe:
+    Some(f) -> f(\"bo\")
+    None -> \"none\""]);
+        assert!(text.contains("\"hello bo\""), "{text}");
+
+        let (_, text) = turns(&[
+            greet,
+            "type Handlers:
+    welcome: (String) -> String
+    count: Int
+",
+            "handlers = Handlers(fn (name: String) -> greet(name), 2)",
+            "fn welcome_with(h: Handlers, name: String) -> String:
+    w = h.welcome
+    return w(name)
+",
+            "welcome_with(handlers, \"cy\")",
+        ]);
+        assert!(text.contains("\"hello cy\""), "{text}");
+    }
+
+    /// The values the functions in a carried list read when they were made
+    /// are kept, as for a single carried function.
+    #[test]
+    fn functions_in_a_carried_list_keep_the_values_they_captured() {
+        let (_, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "mark = \"!\"",
+            "both = [fn (name: String) -> greet(name) + mark]",
+            "mark = \"?\"",
+            "fn call_first(fs: List<(String) -> String>, name: String) -> String:
+    f = fs[0]
+    return f(name)
+",
+            "call_first(both, \"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+    }
+
+    /// A list made by a call, not written at the prompt, holding a function
+    /// that calls a declaration, is still not kept, and says why.
+    #[test]
+    fn a_list_of_functions_made_by_a_call_is_not_kept() {
         let (repl, text) = turns(&[
             "agent greet(name: String) -> String:
     return \"hello \" + name
 ",
-            "both = [fn (name: String) -> greet(name)]",
+            "wrap = fn (f: (String) -> String) -> [f]",
+            "both = wrap(fn (name: String) -> greet(name))",
         ]);
-        assert!(text.contains("`both` is not kept for later turns: it calls `greet`, and only a function bound to a lambda at the prompt is carried when it does"), "{text}");
+        assert!(text.contains("`both` is not kept for later turns: it calls `greet`, and only a function written at the prompt, alone or in a list, record or option of lambdas built there, is carried when it does"), "{text}");
         assert!(repl.locals.iter().all(|l| l.name != "both"));
     }
 

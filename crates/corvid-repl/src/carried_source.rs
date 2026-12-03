@@ -5,7 +5,6 @@
 
 use corvid_ir::{IrBlock, IrStmt};
 use corvid_types::{Checked, Type};
-use corvid_vm::Value;
 
 use crate::{carried_function, session_source, StoredLocal};
 
@@ -68,9 +67,10 @@ pub(crate) fn snapshot_name(used: &str) -> String {
 }
 
 /// `local` as a function carried by its source: the lambda the person
-/// bound it to in this turn, with the values its body reads. `Err(None)`
-/// when it was not bound to a lambda at the prompt; `Err(Some(reason))`
-/// when it was, but cannot be carried yet.
+/// bound it to in this turn, or the list, record or option of lambdas they
+/// built at the prompt, with the values its functions read. `Err(None)`
+/// when it was not built that way at the prompt; `Err(Some(reason))` when
+/// it was, but cannot be carried yet.
 pub(crate) fn carried_lambda(
     typed: &IrBlock,
     local: &StoredLocal,
@@ -80,13 +80,17 @@ pub(crate) fn carried_lambda(
     write_type: &dyn Fn(&Type) -> Option<String>,
     declared_again: &std::collections::HashMap<corvid_resolve::LocalId, StoredLocal>,
 ) -> Result<CarriedLambda, Option<String>> {
-    let Value::Closure(closure) = &local.value else { return Err(None) };
+    if !carried_function::holds_function(&local.value) {
+        return Err(None);
+    }
+    // A lambda, or a list, record or option built of lambdas and literals
+    // at the prompt: building it again makes the same value.
     let lambda_expr = typed
         .stmts
         .iter()
         .rev()
         .find_map(|stmt| match stmt {
-            IrStmt::Let { name, value, .. } if *name == local.name && matches!(value.kind, corvid_ir::IrExprKind::Lambda { .. }) => Some(value),
+            IrStmt::Let { name, value, .. } if *name == local.name && carried_function::builds_only(value) => Some(value),
             _ => None,
         })
         .ok_or(None)?;
@@ -106,7 +110,7 @@ pub(crate) fn carried_lambda(
     let mut captures = Vec::new();
     let mut uses = Vec::new();
     let mut renames = Vec::new();
-    for (local_id, value) in carried_function::captured(closure) {
+    for (local_id, value) in carried_function::captured_in(&local.value) {
         let Some((name, ty)) = names.get(&local_id).cloned() else {
             return Err(Some("it captures a value the REPL cannot name".into()));
         };
