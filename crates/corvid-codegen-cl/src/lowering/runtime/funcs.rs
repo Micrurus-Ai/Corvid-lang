@@ -135,6 +135,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub local_models_declaration: Option<String>,
     /// `corvid_model_call(alias, declared_in, inputs, count) -> tensor`.
     pub model_call: FuncId,
+    /// `corvid_model_call_record(alias, declared_in, inputs, count, plan,
+    /// plan_len, typeinfos) -> record`, for a model with several outputs
+    /// (NL-2c).
+    pub model_call_record: FuncId,
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,
