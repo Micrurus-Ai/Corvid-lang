@@ -1,6 +1,9 @@
 //! Interactive Corvid REPL.
 
 mod carried_function;
+mod carried_source;
+mod display;
+mod history;
 mod file_watch;
 mod replay;
 mod session_source;
@@ -12,7 +15,6 @@ mod turn_diagnostics;
 use std::collections::HashSet;
 use std::io::IsTerminal;
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
 
 use corvid_ast::Decl;
 use corvid_driver::{CompiledProgram, Diagnostic};
@@ -25,6 +27,11 @@ use corvid_vm::{
     render_value, run_agent_stepping, Env, ExecutionTrace, InterpError, InterpErrorKind,
     RecordingHook, ReplayForkHook, StepAction, StepEvent, StepHook, StepMode, Value,
 };
+use carried_source::{carried_lambda, declaration_order, shown_local_name, CarriedLambda};
+use display::{append_confidence_gate_reason, display_type_rich, format_confidence_gate, format_dimension_value, format_typeref};
+use history::{ensure_parent_dir, history_path};
+#[cfg(test)]
+use history::history_path_from_vars;
 use replay::ReplaySession;
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
@@ -32,7 +39,6 @@ use rustyline::DefaultEditor;
 const PROMPT: &str = ">>> ";
 const CONT_PROMPT: &str = "... ";
 const REPL_AGENT_NAME: &str = session_source::TURN_AGENT_NAME;
-const HISTORY_FILE: &str = "history";
 
 #[derive(Clone)]
 struct StoredLocal {
@@ -45,64 +51,6 @@ struct StoredLocal {
     /// of as a parameter, so each later turn declares it again and checks
     /// its calls (`docs/proposals/repl-functions-that-call-declarations.md`).
     source: Option<Box<CarriedLambda>>,
-}
-
-/// A function carried as its source: the lambda as the person typed it,
-/// and the values its body read when it was made, each carried as a
-/// hidden parameter so the function sees exactly those values.
-#[derive(Clone)]
-struct CarriedLambda {
-    lambda: String,
-    /// The lambda as the person typed it, shown in an error, and where
-    /// each rename in `lambda` is: its start, the hidden name's length and
-    /// the typed name's, so an error's column maps back to `written`.
-    written: String,
-    renames: Vec<(usize, usize, usize)>,
-    captures: Vec<StoredLocal>,
-    /// The functions carried as their source that this one calls, each a
-    /// snapshot taken when this one was made, under a hidden name its
-    /// `lambda` was rewritten to use. Each is declared again just before
-    /// this one, so a later turn checks its calls too, and binding the
-    /// original name to another function later does not change this one.
-    uses: Vec<StoredLocal>,
-}
-
-/// Each local in the order a turn agent declares it: a function carried
-/// as its source comes after every function it uses, which come first in
-/// their own order.
-/// Each comes with the function that uses it, when it is a snapshot.
-fn declaration_order(locals: &[StoredLocal]) -> Vec<(&StoredLocal, Option<&str>)> {
-    fn push<'a>(local: &'a StoredLocal, user: Option<&'a str>, order: &mut Vec<(&'a StoredLocal, Option<&'a str>)>) {
-        if let Some(function) = &local.source {
-            for used in &function.uses {
-                push(used, Some(shown_local_name(&local.name)), order);
-            }
-        }
-        order.push((local, user));
-    }
-    let mut order = Vec::new();
-    for local in locals {
-        push(local, None, &mut order);
-    }
-    order
-}
-
-/// The name a person gave a local: a used function's snapshot shows the
-/// name it was bound to.
-fn shown_local_name(name: &str) -> &str {
-    name.strip_prefix("__repl_uses")
-        .and_then(|rest| rest.split_once('_'))
-        .filter(|(number, _)| number.chars().all(|c| c.is_ascii_digit()))
-        .map_or(name, |(_, used)| used)
-}
-
-/// A name for a used function's snapshot that no other local has: hidden,
-/// so it is never the person's, and numbered, so two snapshots of
-/// functions once bound to the same name never meet in one turn.
-fn snapshot_name(used: &str) -> String {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("__repl_uses{number}_{used}")
 }
 
 pub struct Repl {
@@ -1897,7 +1845,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                                 kept.push(local);
                                 continue;
                             }
-                            Err(None) => format!("{reason}, and only a function bound to a lambda at the prompt is carried when it does"),
+                            Err(None) => format!("{reason}, and only a function written at the prompt, alone or in a list, record or option of lambdas built there, is carried when it does"),
                             Err(Some(why)) => why,
                         },
                     }
@@ -2078,173 +2026,6 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     }
 }
 
-fn display_type_rich(ty: &Type, symbols: &corvid_resolve::SymbolTable) -> String {
-    match ty {
-        Type::Struct(def_id) => {
-            let entry = symbols.get(*def_id);
-            entry.name.clone()
-        }
-        other => other.display_name(),
-    }
-}
-
-fn format_confidence_gate(gate: &corvid_vm::ConfidenceGateStep) -> String {
-    let status = if gate.triggered { "triggered" } else { "clear" };
-    format!(
-        " gate={:.3}/{:.3}:{status}",
-        gate.actual.clamp(0.0, 1.0),
-        gate.threshold.clamp(0.0, 1.0)
-    )
-}
-
-fn append_confidence_gate_reason(line: &mut String, gate: &corvid_vm::ConfidenceGateStep) {
-    if gate.triggered {
-        line.push_str(&format!(
-            "; confidence gate triggered because {:.3} < {:.3}",
-            gate.actual.clamp(0.0, 1.0),
-            gate.threshold.clamp(0.0, 1.0)
-        ));
-    } else {
-        line.push_str(&format!(
-            "; confidence gate stayed clear because {:.3} >= {:.3}",
-            gate.actual.clamp(0.0, 1.0),
-            gate.threshold.clamp(0.0, 1.0)
-        ));
-    }
-}
-
-fn format_dimension_value(value: &corvid_ast::DimensionValue) -> String {
-    match value {
-        corvid_ast::DimensionValue::Bool(value) => value.to_string(),
-        corvid_ast::DimensionValue::Name(value) => value.clone(),
-        corvid_ast::DimensionValue::Cost(value) => format!("${value:.4}"),
-        corvid_ast::DimensionValue::Number(value) => format!("{value}"),
-        corvid_ast::DimensionValue::Streaming { backpressure } => {
-            format!("streaming({})", backpressure.label())
-        }
-        corvid_ast::DimensionValue::ConfidenceGated {
-            threshold,
-            above,
-            below,
-        } => {
-            format!("autonomous_if_confident({threshold:.3}, above={above}, below={below})")
-        }
-    }
-}
-
-fn format_typeref(ty: &corvid_ast::TypeRef) -> String {
-    ty.source_text()
-}
-
-/// `local` as a function carried by its source: the lambda the person
-/// bound it to in this turn, with the values its body reads. `Err(None)`
-/// when it was not bound to a lambda at the prompt; `Err(Some(reason))`
-/// when it was, but cannot be carried yet.
-fn carried_lambda(
-    typed: &IrBlock,
-    local: &StoredLocal,
-    agent: &corvid_ir::IrAgent,
-    checked: &Checked,
-    layout: &session_source::Layout,
-    write_type: &dyn Fn(&Type) -> Option<String>,
-    declared_again: &std::collections::HashMap<corvid_resolve::LocalId, StoredLocal>,
-) -> Result<CarriedLambda, Option<String>> {
-    let Value::Closure(closure) = &local.value else { return Err(None) };
-    let lambda_expr = typed
-        .stmts
-        .iter()
-        .rev()
-        .find_map(|stmt| match stmt {
-            IrStmt::Let { name, value, .. } if *name == local.name && matches!(value.kind, corvid_ir::IrExprKind::Lambda { .. }) => Some(value),
-            _ => None,
-        })
-        .ok_or(None)?;
-    let lambda = layout.text.get(lambda_expr.span.start..lambda_expr.span.end).ok_or(None)?;
-    if lambda.contains('\n') {
-        return Err(Some("a function carried as its source must be written on one line".into()));
-    }
-    let mut names = std::collections::HashMap::new();
-    for param in &agent.params {
-        names.insert(param.local_id, (param.name.clone(), param.ty.clone()));
-    }
-    for stmt in &agent.body.stmts {
-        if let IrStmt::Let { local_id, name, ty, .. } = stmt {
-            names.insert(*local_id, (name.clone(), ty.clone()));
-        }
-    }
-    let mut captures = Vec::new();
-    let mut uses = Vec::new();
-    let mut renames = Vec::new();
-    for (local_id, value) in carried_function::captured(closure) {
-        let Some((name, ty)) = names.get(&local_id).cloned() else {
-            return Err(Some("it captures a value the REPL cannot name".into()));
-        };
-        // A function carried as its source that this one calls: an earlier
-        // turn's, declared again at the top of this turn. (A turn is one
-        // statement, so no function this turn made can be captured.)
-        if let Some(mut used) = declared_again.get(&local_id).cloned() {
-            let hidden = snapshot_name(&name);
-            renames.push((local_id, name.clone(), hidden.clone()));
-            used.name = hidden;
-            uses.push(used);
-            continue;
-        }
-        let ty = checked.local_types.get(&local_id).cloned().unwrap_or(ty);
-        if session_source::is_hidden(&name) {
-            return Err(Some(format!("it captures `{name}`, a name the REPL keeps for itself")));
-        }
-        if let Some(reason) = carried_function::why_not_carried(&value) {
-            return Err(Some(format!("it captures `{name}`: {reason}")));
-        }
-        let Some(ty_source) = write_type(&ty) else {
-            return Err(Some(format!("it captures `{name}`, a `{}` that cannot be written as a parameter yet", ty.display_name())));
-        };
-        captures.push(StoredLocal { name, ty, ty_source, value, source: None });
-    }
-    let written = lambda.to_string();
-    let (lambda, renames) = rename_uses(lambda, lambda_expr, &renames)?;
-    Ok(CarriedLambda { lambda, written, renames, captures, uses })
-}
-
-/// `lambda`'s text with each read or call of a used function renamed to
-/// its snapshot's hidden name, found by the local it reads, so a string or
-/// another name that merely spells the same word is left alone.
-fn rename_uses(
-    lambda: &str,
-    lambda_expr: &corvid_ir::IrExpr,
-    renames: &[(corvid_resolve::LocalId, String, String)],
-) -> Result<(String, Vec<(usize, usize, usize)>), Option<String>> {
-    let mut places = Vec::new();
-    corvid_ir::for_each_subexpr(lambda_expr, &mut |expr| {
-        let read = match &expr.kind {
-            corvid_ir::IrExprKind::Local { local_id, .. } => Some(*local_id),
-            corvid_ir::IrExprKind::Call { kind: corvid_ir::IrCallKind::ClosureLocal { local_id, .. }, .. } => Some(*local_id),
-            _ => None,
-        };
-        if let Some((_, name, hidden)) = read.and_then(|read| renames.iter().find(|(local_id, _, _)| *local_id == read)) {
-            places.push((expr.span.start - lambda_expr.span.start, name.clone(), hidden.clone()));
-        }
-    });
-    places.sort_by(|a, b| b.0.cmp(&a.0));
-    places.dedup_by_key(|place| place.0);
-    // Renamed from the end, so each earlier start still holds.
-    let mut text = lambda.to_string();
-    for (start, name, hidden) in &places {
-        if text.get(*start..start + name.len()) != Some(name.as_str()) {
-            return Err(Some(format!("it calls `{name}` in a way the REPL cannot carry yet")));
-        }
-        text.replace_range(*start..start + name.len(), hidden);
-    }
-    // Where each rename sits in the renamed text, first to last.
-    let mut shift = 0;
-    let mut renames = Vec::new();
-    for (start, name, hidden) in places.iter().rev() {
-        renames.push((start + shift, hidden.len(), name.len()));
-        shift += hidden.len() - name.len();
-    }
-    Ok((text, renames))
-}
-
 fn collect_turn_locals(
     block: &IrBlock,
     checked: &Checked,
@@ -2368,46 +2149,6 @@ fn is_single_line_turn(source: &str) -> bool {
         Some(head) => !head.trim_end().ends_with(':'),
         None => false,
     }
-}
-
-fn history_path() -> io::Result<PathBuf> {
-    let path = if cfg!(windows) {
-        let appdata = std::env::var_os("APPDATA")
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA is not set"))?;
-        history_path_from_vars(Some(PathBuf::from(appdata)), None, None)
-    } else if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
-        history_path_from_vars(None, Some(PathBuf::from(data_home)), None)
-    } else {
-        let home = std::env::var_os("HOME")
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
-        history_path_from_vars(None, None, Some(PathBuf::from(home)))
-    };
-    Ok(path)
-}
-
-fn history_path_from_vars(
-    appdata: Option<PathBuf>,
-    xdg_data_home: Option<PathBuf>,
-    home: Option<PathBuf>,
-) -> PathBuf {
-    if let Some(appdata) = appdata {
-        return appdata.join("corvid").join(HISTORY_FILE);
-    }
-    if let Some(data_home) = xdg_data_home {
-        return data_home.join("corvid").join(HISTORY_FILE);
-    }
-    home.expect("home must be present")
-        .join(".local")
-        .join("share")
-        .join("corvid")
-        .join(HISTORY_FILE)
-}
-
-fn ensure_parent_dir(path: &Path) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -2796,17 +2537,75 @@ p.x\n",
         assert!(text.contains("E0101") && text.contains("<carried `pay`>"), "{text}");
     }
 
-    /// A function reached any other way than a lambda at the prompt, that
-    /// calls a declaration, is still not kept, and says why.
+    /// A list, an option or a record of lambdas built at the prompt, whose
+    /// functions call a declaration, is carried as its source too: each
+    /// later turn builds it again, so that turn's checks see every call.
     #[test]
-    fn a_function_that_calls_a_declaration_and_is_not_a_lambda_binding_is_not_kept() {
+    fn functions_in_a_list_an_option_or_a_record_built_at_the_prompt_are_carried() {
+        let greet = "agent greet(name: String) -> String:
+    return \"hello \" + name
+";
+        let (repl, text) = turns(&[greet, "both = [fn (name: String) -> greet(name), fn (name: String) -> greet(name) + \"!\"]", "fn call_at(fs: List<(String) -> String>, i: Int, name: String) -> String:
+    f = fs[i]
+    return f(name)
+", "call_at(both, 1, \"ada\")"]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        assert!(repl.locals.iter().any(|l| l.name == "both" && l.source.is_some()), "kept as its source");
+
+        let (_, text) = turns(&[greet, "maybe = Some(fn (name: String) -> greet(name))", "match maybe:
+    Some(f) -> f(\"bo\")
+    None -> \"none\""]);
+        assert!(text.contains("\"hello bo\""), "{text}");
+
+        let (_, text) = turns(&[
+            greet,
+            "type Handlers:
+    welcome: (String) -> String
+    count: Int
+",
+            "handlers = Handlers(fn (name: String) -> greet(name), 2)",
+            "fn welcome_with(h: Handlers, name: String) -> String:
+    w = h.welcome
+    return w(name)
+",
+            "welcome_with(handlers, \"cy\")",
+        ]);
+        assert!(text.contains("\"hello cy\""), "{text}");
+    }
+
+    /// The values the functions in a carried list read when they were made
+    /// are kept, as for a single carried function.
+    #[test]
+    fn functions_in_a_carried_list_keep_the_values_they_captured() {
+        let (_, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "mark = \"!\"",
+            "both = [fn (name: String) -> greet(name) + mark]",
+            "mark = \"?\"",
+            "fn call_first(fs: List<(String) -> String>, name: String) -> String:
+    f = fs[0]
+    return f(name)
+",
+            "call_first(both, \"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+    }
+
+    /// A list made by a call, not written at the prompt, holding a function
+    /// that calls a declaration, is still not kept, and says why.
+    #[test]
+    fn a_list_of_functions_made_by_a_call_is_not_kept() {
         let (repl, text) = turns(&[
             "agent greet(name: String) -> String:
     return \"hello \" + name
 ",
-            "both = [fn (name: String) -> greet(name)]",
+            "wrap = fn (f: (String) -> String) -> [f]",
+            "both = wrap(fn (name: String) -> greet(name))",
         ]);
-        assert!(text.contains("`both` is not kept for later turns: it calls `greet`, and only a function bound to a lambda at the prompt is carried when it does"), "{text}");
+        assert!(text.contains("`both` is not kept for later turns: it calls `greet`, and only a function written at the prompt, alone or in a list, record or option of lambdas built there, is carried when it does"), "{text}");
         assert!(repl.locals.iter().all(|l| l.name != "both"));
     }
 

@@ -84,6 +84,61 @@ pub(crate) fn captured(closure: &ClosureValue) -> Vec<(LocalId, Value)> {
     closure.env_cloned().into_iter().filter(|(local_id, _)| read.contains(local_id)).collect()
 }
 
+/// Whether `value` holds a function at all: a closure, or one inside a
+/// list, record, option or result.
+pub(crate) fn holds_function(value: &Value) -> bool {
+    let mut found = false;
+    each_closure(value, 0, &mut |_| found = true);
+    found
+}
+
+/// Every value read by a closure anywhere in `value`, each local once:
+/// what the source `value` was built from must be given when it is built
+/// again in a later turn.
+pub(crate) fn captured_in(value: &Value) -> Vec<(LocalId, Value)> {
+    let mut all: Vec<(LocalId, Value)> = Vec::new();
+    each_closure(value, 0, &mut |closure| {
+        for (local_id, captured) in captured(closure) {
+            if !all.iter().any(|(known, _)| *known == local_id) {
+                all.push((local_id, captured));
+            }
+        }
+    });
+    all
+}
+
+/// Each closure in `value`, through lists, records, options and results.
+fn each_closure(value: &Value, depth: usize, visit: &mut dyn FnMut(&ClosureValue)) {
+    if depth > DEEPEST_CAPTURE {
+        return;
+    }
+    match value {
+        Value::Closure(closure) => visit(closure),
+        Value::List(list) => list.iter_cloned().iter().for_each(|item| each_closure(item, depth + 1, visit)),
+        Value::Struct(record) => {
+            let fields: Vec<Value> = record.with_fields(|fields| fields.values().cloned().collect());
+            fields.iter().for_each(|field| each_closure(field, depth + 1, visit));
+        }
+        Value::ResultOk(inner) | Value::ResultErr(inner) | Value::OptionSome(inner) => each_closure(&inner.get(), depth + 1, visit),
+        _ => {}
+    }
+}
+
+/// Whether `expr` only builds a value out of lambdas and literals, as a
+/// list, a record or an option, so building it again in a later turn does
+/// nothing but make the same value, and that turn's checks see every call
+/// inside its lambdas.
+pub(crate) fn builds_only(expr: &IrExpr) -> bool {
+    match &expr.kind {
+        IrExprKind::Lambda { .. } | IrExprKind::Literal(_) | IrExprKind::OptionNone => true,
+        IrExprKind::List { items } => items.iter().all(builds_only),
+        IrExprKind::OptionSome { inner } => builds_only(inner),
+        IrExprKind::StructLiteral { fields, spread: None, .. } => fields.iter().all(|(_, field)| builds_only(field)),
+        IrExprKind::Call { kind: IrCallKind::StructConstructor { .. }, args, .. } => args.iter().all(builds_only),
+        _ => false,
+    }
+}
+
 /// The first thing in a closure's body that a later turn could not check.
 fn body_blocker(body: &IrExpr) -> Option<String> {
     let mut blocker = None;
