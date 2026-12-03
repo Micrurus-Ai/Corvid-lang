@@ -23,3 +23,7 @@ corvid-source-stamp = { workspace = true }
 [dependencies]
 corvid-runtime = { workspace = true }
 corvid-vm = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = "3"

@@ -3,6 +3,8 @@ use super::*;
 pub(super) fn compile_approver_source(
     source_path: &Path,
 ) -> Result<RegisteredApprover, ApproverLoadError> {
+    // Refused before anything is read when nothing could run it.
+    super::engine::approver_engine()?;
     let source = std::fs::read_to_string(source_path).map_err(|err| ApproverLoadError {
         status: CorvidApproverLoadStatus::IoError,
         message: format!("read approver source `{}`: {err}", source_path.display()),
@@ -87,7 +89,7 @@ pub(super) fn compile_approver_source(
     Ok(RegisteredApprover {
         source_path: source_path.to_path_buf(),
         abi: overlay_abi,
-        program: MiniApproverProgram::from_file(&file)?,
+        ir,
         display_budget_usd: f64::NAN,
         signature_json: signature_json.clone(),
         name_c: CString::new("__corvid_approver").expect("valid approver overlay name"),

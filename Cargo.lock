@@ -1385,6 +1385,8 @@ dependencies = [
  "corvid-runtime",
  "corvid-source-stamp",
  "corvid-vm",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

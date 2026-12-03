@@ -23,3 +23,23 @@ pub use corvid_vm;
 pub mod runtime_stamp {
     include!(concat!(env!("OUT_DIR"), "/runtime_stamp.rs"));
 }
+
+/// Load an approver from source, `corvid_register_approver_from_source` in
+/// the C header. It installs the interpreter first, so the approver runs on
+/// the evaluator every Corvid program runs on. The symbol lives here rather
+/// than in the runtime so that only a library, which exports it, links the
+/// interpreter; an executable never references it.
+///
+/// # Safety
+/// `source_path` is a NUL-terminated string, and `out_error_message` is
+/// null or points to writable storage for one pointer.
+#[no_mangle]
+#[allow(unsafe_code)]
+pub unsafe extern "C" fn corvid_register_approver_from_source(
+    source_path: *const std::ffi::c_char,
+    max_budget_usd_per_call: f64,
+    out_error_message: *mut *mut std::ffi::c_char,
+) -> corvid_runtime::approver_bridge::CorvidApproverLoadStatus {
+    corvid_vm::approver_engine::install();
+    corvid_runtime::catalog_c_api::register_approver_from_source_c(source_path, max_budget_usd_per_call, out_error_message)
+}
