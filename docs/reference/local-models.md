@@ -88,6 +88,7 @@ Each call is traced as `model_call` (the model's name, format and SHA-256, and i
 A native build (`corvid build`, or `corvid run` choosing the native tier) calls a tensor model through the runtime's own model path, so its inputs are checked, its call is traced, and replay serves it exactly as on the interpreter.
 
 - **The binary carries its models beside it.** `corvid build` places each model the program imports at its path from the source, beside the binary: `target/bin/main` finds `models/scorer.onnx` at `target/bin/models/scorer.onnx`. The file is hard-linked when it can be, so large weights are not copied. The binary and its `models/` folder are what you deploy, and the binary runs from any working directory.
+- **Tokenizers too.** `tok.encode(text)`, `tok.decode(ids)` and `tok.count(text)` run natively, placed beside the binary and checked at startup as a model is.
 - **Several outputs are its `Outputs` record.** `detector.Outputs` is a native record with a field per output, so fields, function arguments, `==` and `to_json()` behave as on the interpreter.
 - **It refuses to start with the wrong file.** At startup the binary opens each model and checks its SHA-256 against the file it was compiled against. A missing file, or any other file, stops it before it runs, naming the model and the path.
 
@@ -345,6 +346,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 ## Not yet, refused by name
 
 - A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
-- Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, tokenizers, `embed`, `rerank`, speech and local GGUF prompts (NL-3, NL-4), and model calls from a native library. WebAssembly waits on where a browser app runs its models (B37). [Native local models](../proposals/native-local-models.md).
+- Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Native builds also encode, decode and count with a tokenizer the program's own file imports. Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, `embed`, `rerank`, speech and local GGUF prompts (NL-3b, NL-4), and model calls from a native library. WebAssembly waits on where a browser app runs its models (B37). [Native local models](../proposals/native-local-models.md).
 
 [Proposal](../proposals/native-model-inference.md).

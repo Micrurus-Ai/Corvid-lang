@@ -986,6 +986,28 @@ pub(super) fn lower_expr(
                 }
                 Ok(output)
             }
+            // NL-3a: `tok.encode(text)`, `tok.decode(ids)` and
+            // `tok.count(text)` on a tokenizer the program's own file
+            // imports, through the runtime's tokenizer path.
+            IrCallKind::Tokenizer { name, operation, declared_in: None } if !runtime.tools_via_registry => {
+                let (input, borrowed) = lower_container_maybe_borrowed(
+                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                )?;
+                let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
+                let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
+                let index = match operation {
+                    corvid_models::TokenizerOperation::Encode => 0,
+                    corvid_models::TokenizerOperation::Decode => 1,
+                    corvid_models::TokenizerOperation::Count => 2,
+                };
+                let call_ref = module.declare_func_in_func(runtime.tokenizer_calls[index], builder.func);
+                let call = builder.ins().call(call_ref, &[alias, declared_in, input]);
+                let output = builder.inst_results(call)[0];
+                if !borrowed {
+                    emit_release(builder, module, runtime, input);
+                }
+                Ok(output)
+            }
             IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
