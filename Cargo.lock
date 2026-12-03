@@ -1383,6 +1383,7 @@ dependencies = [
 name = "corvid-native-runtime"
 version = "0.0.1"
 dependencies = [
+ "corvid-decimal",
  "corvid-runtime",
  "corvid-source-stamp",
  "corvid-vm",
