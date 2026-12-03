@@ -183,7 +183,13 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
             }
             _ => {
                 let _ = child.kill();
-                panic!("corvid serve stopped before it listened");
+                let _ = child.wait();
+                // A test that pipes serve's stderr hears why it stopped.
+                let mut stderr = String::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+                }
+                panic!("corvid serve stopped before it listened: {}", stderr.trim_end());
             }
         }
     };

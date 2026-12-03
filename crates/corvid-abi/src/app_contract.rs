@@ -71,6 +71,13 @@ pub struct ApplicationContract {
     /// MP-4b). A served contract carries the deployment's effective prices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<crate::contract_cost::ContractModel>,
+    /// Each `schedule`, in source order (schedules in the contract SC-1):
+    /// when it runs and what an outage does to it, for an operations page
+    /// and an assistant. Never its arguments, which can name a tenant or a
+    /// person. Empty when the program declares none; a contract without it
+    /// still reads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ContractSchedule>,
     /// What the connector operations send and read. Never serialized:
     /// see [`ConnectorWire`] for why it stays out of every published copy.
     #[serde(skip)]
@@ -88,6 +95,63 @@ impl ApplicationContract {
             .map(|action| action.callable.name.clone())
             .collect()
     }
+}
+
+/// A `schedule` in the contract (schedules in the contract SC-1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContractSchedule {
+    /// The id `corvid graph` names it by (`corvid_ast::schedule_ids`).
+    pub id: String,
+    pub cron: String,
+    /// The IANA time zone the cron is read in.
+    pub zone: String,
+    /// The agent it runs.
+    pub runs: String,
+    /// The action it runs, when the agent is a declared action, so a page
+    /// can link to what an assistant may also call.
+    pub action: Option<String>,
+    /// What happens to the runs missed while the scheduler was down, as the
+    /// source writes it (`corvid_ast::MissedRuns::describe`).
+    pub missed: Option<String>,
+    /// How many times a failed run is retried before it is dead-lettered.
+    pub retries: Option<u32>,
+    /// The effects its declaration uses, such as `billing`.
+    pub effects: Vec<String>,
+}
+
+/// The program's schedules as the contract lists them.
+fn contract_schedules(file: &File) -> Vec<ContractSchedule> {
+    let schedules: Vec<&corvid_ast::ScheduleDecl> = file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Schedule(schedule) => Some(schedule),
+            _ => None,
+        })
+        .collect();
+    let actions: std::collections::HashSet<&str> = file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            // An action is an agent declared with `action`.
+            Decl::Agent(agent) if agent.action.is_some() => Some(agent.name.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    schedules
+        .iter()
+        .zip(corvid_ast::schedule_ids(schedules.iter().copied()))
+        .map(|(schedule, id)| ContractSchedule {
+            id,
+            cron: schedule.cron.clone(),
+            zone: schedule.zone.clone(),
+            runs: schedule.target.name.clone(),
+            action: actions.contains(schedule.target.name.as_str()).then(|| schedule.target.name.clone()),
+            missed: schedule.missed.map(corvid_ast::MissedRuns::describe),
+            retries: schedule.retries,
+            effects: schedule.effect_row.effects.iter().map(|effect| effect.name.name.clone()).collect(),
+        })
+        .collect()
 }
 
 /// A declared `connector` in the contract (slice 52g-3d). Credentials
@@ -929,6 +993,7 @@ pub fn emit_application_contract(
         identities,
         connectors,
         models,
+        schedules: contract_schedules(file),
         connector_wire,
     }
 }
@@ -1871,6 +1936,37 @@ mod tests {
 
     /// A tensor is named as source writes it, never as the parser's
     /// debug form, which the contract wrote before 2026-11-29.
+    /// Schedules in the contract SC-1: each schedule, in source order, with
+    /// the graph's id, the action it runs when it runs one, its policy in
+    /// the source's words and its effects; never its arguments.
+    #[test]
+    fn the_contract_lists_each_schedule_with_its_policy() {
+        let contract = contract_for("effect billing:\n    cost: $0.01\n\naction close_books() -> Int requires anyone:\n    return 1\n\nagent rollup() -> Int:\n    return 2\n\nschedule \"0 2 * * *\" zone \"America/New_York\" -> close_books() uses billing:\n    missed: run each, up to 7\n    retries: 2\n\nschedule \"0 3 * * *\" zone \"UTC\" -> rollup():\n    missed: skip\n    retries: 0\n\nschedule \"0 4 * * *\" zone \"UTC\" -> rollup():\n    missed: run once\n    retries: 3\n");
+        let listed: Vec<_> = contract
+            .schedules
+            .iter()
+            .map(|s| (s.id.as_str(), s.action.as_deref(), s.missed.as_deref(), s.retries, s.effects.clone()))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("schedule:close_books", Some("close_books"), Some("run each, up to 7"), Some(2), vec!["billing".to_string()]),
+                ("schedule:rollup", None, Some("skip"), Some(0), Vec::new()),
+                ("schedule:rollup#2", None, Some("run once"), Some(3), Vec::new()),
+            ]
+        );
+        let json = serde_json::to_value(&contract).unwrap();
+        assert_eq!(json["schedules"][0]["zone"], "America/New_York");
+        assert_eq!(json["schedules"][1]["action"], serde_json::Value::Null, "a null action, not a missing one");
+        let older: ApplicationContract = serde_json::from_value({
+            let mut older = json.clone();
+            older.as_object_mut().unwrap().remove("schedules");
+            older
+        })
+        .expect("a contract without schedules still reads");
+        assert!(older.schedules.is_empty());
+    }
+
     #[test]
     fn a_tensor_is_named_as_source_writes_it() {
         let contract = contract_for(

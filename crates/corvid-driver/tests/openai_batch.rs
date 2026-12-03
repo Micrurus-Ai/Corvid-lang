@@ -155,6 +155,7 @@ async fn a_request_the_batch_could_not_answer_fails_with_the_providers_reason() 
     let adapter = corvid_runtime::OpenAiAdapter::new("sk-test").with_base_url(server.uri());
     let req = corvid_runtime::llm::LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "classify".into(),
         model: "gpt-4o-mini".into(),
         rendered: "Classify".into(),

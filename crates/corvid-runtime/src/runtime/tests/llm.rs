@@ -9,6 +9,7 @@ async fn call_llm_uses_default_model_when_request_blank() {
     let resp = r
         .call_llm(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -59,6 +60,7 @@ async fn call_llm_fails_over_to_its_declared_fallback_and_traces_provider_events
     let resp = r
         .call_llm(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -129,6 +131,7 @@ async fn call_llm_records_normalized_usage_by_provider() {
     let resp = r
         .call_llm(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -202,6 +205,7 @@ async fn a_streamed_call_records_its_usage_when_the_stream_ends() {
     let mut stream = r
         .call_llm_stream(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "draft".into(),
             model: String::new(),
             rendered: "write".into(),
@@ -266,6 +270,7 @@ async fn observation_summary_aggregates_usage_and_provider_health() {
 
     r.call_llm(LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "summarize".into(),
         model: "gpt".into(),
         rendered: "Summarize.".into(),
@@ -360,6 +365,7 @@ async fn a_streamed_answer_in_a_durable_job_is_journaled_and_served_in_its_chunk
     let attempt_with = |breaks: bool| attempt_traced(breaks, None);
     let request = || LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "draft".into(),
         model: String::new(),
         rendered: "write to Ana".into(),

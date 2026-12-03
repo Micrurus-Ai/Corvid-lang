@@ -377,6 +377,7 @@ mod tests {
         // Slice 46b: OpenAI takes roles verbatim.
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "ask".into(),
             model: "gpt-4o-mini".into(),
             rendered: "[system] Be terse.
@@ -411,6 +412,7 @@ mod tests {
     fn body_includes_response_format_when_schema_present() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "decide".into(),
             model: "gpt-4o-mini".into(),
             rendered: "decide pls".into(),
@@ -436,6 +438,7 @@ mod tests {
     fn body_omits_response_format_when_no_schema() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "gpt-4o-mini".into(),
             rendered: "say hi".into(),

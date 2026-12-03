@@ -80,6 +80,7 @@ impl<'ir> Interpreter<'ir> {
                 selected_model.clone(),
                 LlmRequest {
                     cache_point: super::cache_point_for(prompt),
+                    declared_in: prompt.declared_in.clone(),
                     prompt: callee_name.to_string(),
                     model: selected_model.clone(),
                     rendered: rendered.clone(),
@@ -192,6 +193,7 @@ impl<'ir> Interpreter<'ir> {
                     .call_llm_cacheable(
                         LlmRequest {
                             cache_point: super::cache_point_for(prompt),
+                            declared_in: prompt.declared_in.clone(),
                             prompt: callee_name.to_string(),
                             model: selected_model.clone(),
                             rendered: rendered.clone(),
