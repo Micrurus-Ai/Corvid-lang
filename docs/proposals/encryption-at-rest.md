@@ -72,7 +72,7 @@ K2 alone would let a program declare `Secret` columns the runtime stores unencry
 - [x] K2. `encryption: key(secret(...))` parsed and checked; a `Secret` column allowed only under it; an encrypted column refused in `where` and `order_by`. Built 2026-11-27 with K3, following the plan above. The refusals also cover grouping, `unique` and `live`. One rule, `ColumnKind::not_comparable`, now gives every comparison refusal its reason.
 - [x] K3. Writes encrypt and reads decrypt on both engines, the trace holds ciphertext, and replay without the key is a typed refusal. Built 2026-11-27. Tests: `crates/corvid-driver/tests/tables_sealed_columns.rs`, on SQLite and Postgres, and `corvid-runtime`'s `data_keys` unit test.
 - [ ] K4. `previous:` keys, `corvid migrate rekey`, and `corvid keys new`.
-- [ ] K5. Durable sign-in tokens (user credentials C3) stored under the identity database's key.
+- [ ] K5. Durable sign-in tokens (user credentials C3a) stored under the identity block's key. Proposed 2026-12-03 in [user credentials C3](user-credentials.md#c3-keeping-tokens-across-restarts-and-refreshing-them-proposed-2026-12-03).
 - [ ] K6. Native code, with native tables.
 
 ## Non-scope
