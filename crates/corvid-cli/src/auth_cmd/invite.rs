@@ -99,9 +99,8 @@ pub fn run_invite(data_dir: &Path, program: &Path, email: &str, role: &str, tena
     let path = crate::serve_auth::context::auth_store_in(data_dir);
     let store = SessionAuthRuntime::open(&path).with_context(|| format!("open the auth store `{}`", path.display()))?;
     let id = {
-        use rand_core::{OsRng, RngCore};
         let mut bytes = [0u8; 12];
-        OsRng.fill_bytes(&mut bytes);
+        corvid_crypto::fill_random(&mut bytes).map_err(anyhow::Error::msg)?;
         format!("invite_{}", corvid_hex::encode(&bytes))
     };
     let expires_ms = match lifetime {
