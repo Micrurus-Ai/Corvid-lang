@@ -166,6 +166,10 @@ pub enum TracesDeclaration {
         keep_seconds: u64,
         #[serde(default)]
         export: Option<String>,
+        /// The collector's credential, by secret name only (collector
+        /// credentials CC-1); `None` sends none.
+        #[serde(default)]
+        export_auth: Option<crate::connectors::ConnectorAuthSpec>,
     },
 }
 
@@ -174,9 +178,12 @@ pub enum TracesDeclaration {
 pub fn traces_declaration_json(ir: &corvid_ir::IrFile) -> Option<String> {
     let declared = match ir.traces.as_ref()? {
         corvid_ir::IrTraces::Off => TracesDeclaration::Off,
-        corvid_ir::IrTraces::Record { location, keep_seconds, export } => {
-            TracesDeclaration::Record { location: location.clone(), keep_seconds: *keep_seconds, export: export.clone() }
-        }
+        corvid_ir::IrTraces::Record { location, keep_seconds, export, export_auth } => TracesDeclaration::Record {
+            location: location.clone(),
+            keep_seconds: *keep_seconds,
+            export: export.clone(),
+            export_auth: export_auth.as_ref().map(crate::connectors::auth_from_ir),
+        },
     };
     Some(serde_json::to_string(&declared).expect("a traces declaration serializes"))
 }
@@ -209,6 +216,7 @@ mod declaration_tests {
             location: corvid_ast::DatabaseLocation::Path(traces.display().to_string()),
             keep_seconds: 3600,
             export: None,
+            export_auth: None,
         };
         let text = serde_json::to_string(&declared).unwrap();
         let read: TracesDeclaration = serde_json::from_str(&text).unwrap();
@@ -223,6 +231,7 @@ mod declaration_tests {
             location: corvid_ast::DatabaseLocation::Env("CORVID_TEST_UNSET_TRACE_DIR_L5".into()),
             keep_seconds: 3600,
             export: None,
+            export_auth: None,
         };
         let Err(error) = declared_tracer(Some(&declared)) else { panic!("an unset location must be refused") };
         assert!(error.contains("CORVID_TEST_UNSET_TRACE_DIR_L5"), "{error}");

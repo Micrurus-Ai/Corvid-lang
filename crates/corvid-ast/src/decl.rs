@@ -1781,6 +1781,12 @@ pub struct TraceExport {
     /// The variable holding the collector's base URL, as
     /// `OTEL_EXPORTER_OTLP_ENDPOINT` does by convention.
     pub endpoint_env: String,
+    /// `auth: header("x-honeycomb-team", secret("KEY"))` and the other
+    /// connector forms (collector credentials CC-1): the credential sent
+    /// with each export, its value read from the secret store at startup.
+    /// `None` sends none, for a collector on the program's own network.
+    #[serde(default)]
+    pub auth: Option<ConnectorAuth>,
     pub span: Span,
 }
 

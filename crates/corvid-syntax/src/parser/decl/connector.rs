@@ -284,7 +284,7 @@ impl<'a> Parser<'a> {
 
     /// `auth: bearer(secret("X"))` | `header("Name", secret("X"))` |
     /// `basic(secret("U"), secret("P"))`.
-    fn parse_connector_auth(&mut self) -> Result<ConnectorAuth, ParseError> {
+    pub(super) fn parse_connector_auth(&mut self) -> Result<ConnectorAuth, ParseError> {
         let (kind, kind_span) = self.expect_ident()?;
         self.expect(TokKind::LParen, "`(` after auth scheme")?;
         let auth = match kind.as_str() {

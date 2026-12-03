@@ -84,6 +84,13 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            // The collector's credential, checked as a connector's is
+            // (collector credentials CC-1).
+            if let Some(auth) = recording.export.as_ref().and_then(|export| export.auth.as_ref()) {
+                for problem in super::decl::connector_auth_problems(auth) {
+                    invalid(problem.to_string(), recording.export.as_ref().map_or(recording.span, |export| export.span));
+                }
+            }
         }
     }
 }

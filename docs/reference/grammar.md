@@ -167,11 +167,14 @@ table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # redacted lineage to the OTLP/HTTP collector whose base address the
 # variable holds; leaving it out exports nothing. The address always comes
 # from the environment.
+# Collector credentials CC-1: `, auth:` takes a connector's credential
+# forms (`connector_auth`), each value a named secret read from the secret
+# store at startup; leaving it out sends no credential.
 traces_decl       ::= 'traces' ':' 'none' NEWLINE
                     | 'traces' ':' INDENT traces_item+ DEDENT
 traces_item       ::= 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'keep' ':' INT IDENT NEWLINE
-                    | 'export' ':' 'otlp' '(' 'env' '(' STRING ')' ')' NEWLINE
+                    | 'export' ':' 'otlp' '(' 'env' '(' STRING ')' [',' 'auth' ':' connector_auth] ')' NEWLINE
 database_decl     ::= 'database' IDENT ':' INDENT database_setting+ DEDENT
 database_setting  ::= 'engine' ':' IDENT NEWLINE
                     | 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
