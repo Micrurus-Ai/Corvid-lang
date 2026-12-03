@@ -80,6 +80,8 @@ struct HostImportPlan {
     tool_indices: HashMap<DefId, u32>,
     prompt_indices: HashMap<DefId, u32>,
     approval_indices: HashMap<String, u32>,
+    /// The program's declarations, to name a record in a refusal.
+    types: Vec<corvid_ir::IrType>,
 }
 
 pub fn emit_wasm_artifacts(
@@ -131,7 +133,7 @@ fn emit_module(ir: &IrFile, module_name: &str, locate: Option<&Locate<'_>>)
     let scalar_agents = ir
         .agents
         .iter()
-        .map(validate_agent)
+        .map(|agent| validate_agent(ir, agent))
         .collect::<Result<Vec<_>, _>>()?;
     let host_plan = collect_host_imports(ir, &scalar_agents)?;
 
@@ -268,7 +270,7 @@ fn emit_module(ir: &IrFile, module_name: &str, locate: Option<&Locate<'_>>)
     )
 }
 
-fn validate_agent(agent: &IrAgent) -> Result<&IrAgent, WasmCodegenError> {
+fn validate_agent<'a>(ir: &IrFile, agent: &'a IrAgent) -> Result<&'a IrAgent, WasmCodegenError> {
     if agent.extern_abi.is_some() {
         // Slice 33Q17d: point readers at the doc page that owns the
         // cdylib-only contract. Pre-33Q17d the message named the
@@ -291,7 +293,7 @@ fn validate_agent(agent: &IrAgent) -> Result<&IrAgent, WasmCodegenError> {
                 "wasm target supports Int, Float, Bool, Nothing, and String agent parameters; agent `{}` parameter `{}` has `{}`",
                 agent.name,
                 param.name,
-                param.ty.display_name()
+                ir.type_name(&param.ty)
             ))
         })?;
     }
@@ -299,7 +301,7 @@ fn validate_agent(agent: &IrAgent) -> Result<&IrAgent, WasmCodegenError> {
         WasmCodegenError::unsupported(format!(
             "wasm target supports Int, Float, Bool, Nothing, and String agent returns; agent `{}` returns `{}`",
             agent.name,
-            agent.return_ty.display_name()
+            ir.type_name(&agent.return_ty)
         ))
     })?;
     Ok(agent)
@@ -324,6 +326,7 @@ fn collect_host_imports(
         tool_indices: HashMap::new(),
         prompt_indices: HashMap::new(),
         approval_indices: HashMap::new(),
+        types: ir.types.clone(),
     };
     for agent in agents {
         collect_block_imports(&agent.body, &tools, &prompts, &mut plan, &agent.name)?;
@@ -506,7 +509,7 @@ fn collect_block_imports(
                     wasm_val_type(&arg.ty).map_err(|_| {
                         WasmCodegenError::unsupported(format!(
                             "wasm approval `{label}` in agent `{agent_name}` has unsupported argument type `{}`",
-                            arg.ty.display_name()
+                            corvid_ir::type_name_among(&plan.types, &arg.ty)
                         ))
                     })?;
                 }
@@ -690,9 +693,9 @@ fn add_tool_import(plan: &mut HostImportPlan, tool: &IrTool) -> Result<(), WasmC
         params: tool
             .params
             .iter()
-            .map(|param| validate_import_param(&tool.name, &param.name, &param.ty))
+            .map(|param| validate_import_param(&plan.types, &tool.name, &param.name, &param.ty))
             .collect::<Result<Vec<_>, _>>()?,
-        return_ty: validate_import_return(&tool.name, &tool.return_ty)?,
+        return_ty: validate_import_return(&plan.types, &tool.name, &tool.return_ty)?,
     };
     let index = plan.imports.len() as u32;
     plan.tool_indices.insert(tool.id, index);
@@ -719,9 +722,9 @@ fn add_prompt_import(plan: &mut HostImportPlan, prompt: &IrPrompt) -> Result<(),
         params: prompt
             .params
             .iter()
-            .map(|param| validate_import_param(&prompt.name, &param.name, &param.ty))
+            .map(|param| validate_import_param(&plan.types, &prompt.name, &param.name, &param.ty))
             .collect::<Result<Vec<_>, _>>()?,
-        return_ty: validate_import_return(&prompt.name, &prompt.return_ty)?,
+        return_ty: validate_import_return(&plan.types, &prompt.name, &prompt.return_ty)?,
     };
     let index = plan.imports.len() as u32;
     plan.prompt_indices.insert(prompt.id, index);
@@ -744,7 +747,7 @@ fn add_approval_import(
         params: args
             .iter()
             .enumerate()
-            .map(|(idx, arg)| validate_import_param(label, &format!("arg{}", idx + 1), &arg.ty))
+            .map(|(idx, arg)| validate_import_param(&plan.types, label, &format!("arg{}", idx + 1), &arg.ty))
             .collect::<Result<Vec<_>, _>>()?,
         return_ty: Type::Bool,
     };
@@ -755,6 +758,7 @@ fn add_approval_import(
 }
 
 fn validate_import_param(
+    types: &[corvid_ir::IrType],
     owner: &str,
     name: &str,
     ty: &Type,
@@ -762,17 +766,17 @@ fn validate_import_param(
     wasm_val_type(ty).map_err(|_| {
         WasmCodegenError::unsupported(format!(
             "wasm host import `{owner}` parameter `{name}` has unsupported type `{}`",
-            ty.display_name()
+            corvid_ir::type_name_among(types, ty)
         ))
     })?;
     Ok((name.to_string(), ty.clone()))
 }
 
-fn validate_import_return(owner: &str, ty: &Type) -> Result<Type, WasmCodegenError> {
+fn validate_import_return(types: &[corvid_ir::IrType], owner: &str, ty: &Type) -> Result<Type, WasmCodegenError> {
     wasm_result_types(ty).map_err(|_| {
         WasmCodegenError::unsupported(format!(
             "wasm host import `{owner}` returns unsupported type `{}`",
-            ty.display_name()
+            corvid_ir::type_name_among(types, ty)
         ))
     })?;
     Ok(ty.clone())
@@ -1451,6 +1455,38 @@ mod tests {
         let checked = typecheck(&file, &resolved);
         assert!(checked.errors.is_empty(), "typecheck: {:?}", checked.errors);
         lower(&file, &resolved, &checked)
+    }
+
+    /// A refusal names a record as the program declares it, never as
+    /// `struct`: in an agent's parameter, its return, and a tool's.
+    #[test]
+    fn a_refusal_names_a_record_by_its_declared_name() {
+        let ir = lower_src(
+            r#"
+type Note:
+    text: String
+
+agent keep(n: Note) -> Int:
+    return 1
+"#,
+        );
+        let err = emit_wasm_artifacts(&ir, "notes").expect_err("a record parameter").to_string();
+        assert!(err.contains("has `Note`"), "{err}");
+
+        let ir = lower_src(
+            r#"
+type Note:
+    text: String
+
+tool fetch_note(id: Int) -> Note
+
+agent read(id: Int) -> Int:
+    note = fetch_note(id)
+    return 1
+"#,
+        );
+        let err = emit_wasm_artifacts(&ir, "notes").expect_err("a record from a tool").to_string();
+        assert!(err.contains("`Note`") && !err.contains("struct"), "{err}");
     }
 
     #[test]

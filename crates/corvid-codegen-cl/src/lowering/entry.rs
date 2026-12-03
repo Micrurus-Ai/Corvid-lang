@@ -314,7 +314,7 @@ pub(super) fn emit_entry_main(
                         format!(
                             "entry parameter `{}` of type `{}` reached lowering despite the boundary check",
                             p.name,
-                            p.ty.display_name()
+                            runtime.type_name(&p.ty)
                         ),
                         p.span,
                     ));
@@ -505,7 +505,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         // interpreter's form; neither tier reads one from the command line.
         Type::Tensor { .. } if role == "return" => Ok(()),
         Type::Tensor { .. } => Err(CodegenError::not_supported(
-            format!("entry agent {role} of type `{}` - a tensor cannot be read from the command line; build one inside the program with `Tensor.float32(values, shape)` or the other constructors", ty.display_name()),
+            format!("entry agent {role} of type `{}` - a tensor cannot be read from the command line; build one inside the program with `Tensor.float32(values, shape)` or the other constructors", corvid_ir::type_name_among(types, &ty)),
             span,
         )),
         Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
@@ -516,7 +516,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
                 Err(CodegenError::not_supported(
                     format!(
                         "entry agent return of type `{}` - a type in it has no native JSON form, so native code cannot print it",
-                        ty.display_name()
+                        corvid_ir::type_name_among(types, &ty)
                     ),
                     span,
                 ))
@@ -537,7 +537,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::ImportedStruct(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - `ImportedStruct` requires the cross-file native layout work tracked separately as the lang-cor-imports-basic driver-integration slice; declare a file-local struct alias and convert internally for now",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
@@ -546,7 +546,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             Err(CodegenError::not_supported(
                 format!(
                     "entry agent {role} of type `{}` - the native command line takes `Int`, `Float`, `Bool` and `String` arguments and prints scalars, records, variants, lists, options, results and maps; a `Weak`, `Stream`, `Partial`, `ResumeToken` or `RouteParams` has no form there, nor does a `List`, `Option` or `Result` argument",
-                    ty.display_name()
+                    corvid_ir::type_name_among(types, &ty)
                 ),
                 span,
             ))
@@ -571,7 +571,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::JsonValue | Type::JsonBuilder | Type::JsonError => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - the executing JSON surface is interpreter-only in 33R5b; an entry agent that returns a JSON handle has no native command-line representation. Convert to a printable shape (e.g. via `json_object_finish` returning String) for native execution, or use the interpreter tier (`corvid run --tier interp`).",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
@@ -590,7 +590,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::Failure | Type::FailureKind => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a caught failure has no native form yet (failure values FV-2); return its `message` instead, or use the interpreter tier (`corvid run --tier interp`).",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
@@ -621,7 +621,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             Err(CodegenError::not_supported(
                 format!(
                     "entry agent {role} of type `{}` - `corvid run` passes `Int`, `Float`, `Bool` and `String` arguments; take a `String` and {read}",
-                    ty.display_name()
+                    corvid_ir::type_name_among(types, &ty)
                 ),
                 span,
             ))
@@ -629,33 +629,33 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::Ranked(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a search result comes from a table search, which runs on the interpreter until tables compile natively (B09 P6)",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Conflict(_, _) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a table write's conflict runs on the interpreter until tables compile natively (B09 P6)",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Response(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a connector response never crosses the command-line boundary; return its `body()` or `status()`",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Upload(_) | Type::Page(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - uploads and pagination are HTTP-boundary types served by `corvid serve`, not the native command-line boundary; the application contract describes the surface. Use the interpreter/serve tier.",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Function { .. } | Type::Unknown => Err(CodegenError::cranelift(
-            format!("entry agent {role} has un-printable type `{}`", ty.display_name()),
+            format!("entry agent {role} has un-printable type `{}`", corvid_ir::type_name_among(types, &ty)),
             span,
         )),
     }

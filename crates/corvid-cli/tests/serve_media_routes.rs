@@ -4,11 +4,13 @@
 //! the wrong thing. A page can point an `<img>` or `<audio>` element at the
 //! route directly.
 
+mod serve_support;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn corvid_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_corvid"))
@@ -33,17 +35,6 @@ fn get(port: u16, path: &str) -> Option<(String, Vec<u8>)> {
     Some((String::from_utf8_lossy(&raw[..split]).to_string(), raw[split + 4..].to_vec()))
 }
 
-fn wait_until_ready(port: u16) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < deadline {
-        if get(port, "/healthz").is_some_and(|(head, _)| head.starts_with("HTTP/1.1 200")) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    false
-}
-
 /// A PNG file's signature, as the program writes it in base64.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -66,14 +57,10 @@ fn a_media_route_answers_raw_bytes_with_its_media_type_and_never_the_wrong_kind(
     let check = Command::new(corvid_bin()).current_dir(dir.path()).args(["check", "main.cor"]).output().unwrap();
     assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
 
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(corvid_bin())
-        .current_dir(dir.path())
-        .args(["serve", "main.cor", "--listen", &format!("127.0.0.1:{port}")])
-        .spawn()
-        .unwrap();
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(corvid_bin()).current_dir(dir.path()).args(["serve", "main.cor", "--listen", "127.0.0.1:0"]),
+    );
     let _served = Served(child);
-    assert!(wait_until_ready(port), "the server became ready");
 
     let (head, body) = get(port, "/picture").expect("answers");
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");

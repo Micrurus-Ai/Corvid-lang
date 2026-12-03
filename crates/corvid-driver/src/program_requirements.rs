@@ -205,7 +205,9 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
 
     let databases = declared_databases(source, source_path)?;
     for database in &databases {
-        if let Some(secret) = &database.encryption_key_secret {
+        // The current key and, while rotating, the previous one (K4): both
+        // are read at start, so a missing one stops the server by name.
+        for secret in database.encryption_key_secret.iter().chain(&database.encryption_previous_secret) {
             variables.push(RequiredVariable {
                 name: secret.clone(),
                 reader: VariableReader::DatabaseEncryption { database: database.name.clone() },

@@ -241,6 +241,11 @@ pub struct AbiApprovalSite {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AbiDeclaredAt {
     pub source_span: AbiSourceSpan,
+    /// The 1-based line the span starts on, so a host or an approver can
+    /// name where an approval is asked; 0 in a descriptor written before
+    /// it was recorded.
+    #[serde(default)]
+    pub source_line: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -86,6 +86,26 @@ rather than sent late. A read-only rollup could take `retries: 3` and
 once` and `retries: 3`, the behavior schedules had before the lines
 existed, to a program written earlier.
 
+The application contract lists each schedule under `schedules`, so an
+operations page or an assistant can show when a job runs and what an outage
+does to it, without the source:
+
+```json
+{"id": "schedule:daily_brief", "cron": "0 8 * * *", "zone": "America/New_York",
+ "runs": "daily_brief", "action": null, "missed": "skip", "retries": 0,
+ "effects": ["email_effect", "summary_effect"]}
+```
+
+- **`id`:** the name `corvid graph` gives the schedule, with `#2` for a
+  second schedule of one agent.
+- **`action`:** set when the scheduled agent is a declared action, so a page
+  can link to what an assistant may also call.
+- **Arguments:** never listed, because they can name a tenant or a person.
+
+The TypeScript client exports the list as `schedules`, typed `Schedule`. It
+is named `CorvidSchedule` when the program declares a `Schedule` type of its
+own.
+
 The cron expression supports the standard 5-field shape. The `zone`
 clause is required for any schedule that should respect a specific
 timezone (DST-aware via `chrono-tz`). The effect row at the schedule

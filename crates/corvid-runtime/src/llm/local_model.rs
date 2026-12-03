@@ -14,11 +14,14 @@ use std::sync::Arc;
 pub struct LocalLanguageModel {
     name: String,
     file: Arc<GgufFile>,
+    /// The module that imports it, `None` for the program's own file; it
+    /// answers only that module's prompts.
+    imported_by: Option<std::path::PathBuf>,
 }
 
 impl LocalLanguageModel {
-    pub fn new(name: impl Into<String>, file: Arc<GgufFile>) -> Self {
-        LocalLanguageModel { name: name.into(), file }
+    pub fn new(name: impl Into<String>, file: Arc<GgufFile>, imported_by: Option<std::path::PathBuf>) -> Self {
+        LocalLanguageModel { name: name.into(), file, imported_by }
     }
 }
 
@@ -29,6 +32,10 @@ impl LlmAdapter for LocalLanguageModel {
 
     fn handles(&self, model: &str) -> bool {
         model == self.name
+    }
+
+    fn imported_by(&self) -> Option<Option<&std::path::Path>> {
+        Some(self.imported_by.as_deref())
     }
 
     fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {

@@ -442,6 +442,25 @@ pub enum MissedRuns {
     RunEach { up_to: u32 },
 }
 
+/// Each schedule's id, in source order: `schedule:<agent>`, with `#2` for
+/// a second schedule of one agent. The one rule `corvid graph` and the
+/// application contract both name schedules by, so a page links a contract
+/// schedule to the same one in the graph.
+pub fn schedule_ids<'a>(schedules: impl IntoIterator<Item = &'a ScheduleDecl>) -> Vec<String> {
+    let mut per_agent: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    schedules
+        .into_iter()
+        .map(|schedule| {
+            let count = per_agent.entry(schedule.target.name.as_str()).or_insert(0);
+            *count += 1;
+            match *count {
+                1 => format!("schedule:{}", schedule.target.name),
+                n => format!("schedule:{}#{n}", schedule.target.name),
+            }
+        })
+        .collect()
+}
+
 impl MissedRuns {
     /// The policy as the source writes it after `missed:`, the one wording
     /// every reader shows (`corvid graph`, its document, the console).
@@ -1795,6 +1814,10 @@ pub struct TraceExport {
 pub struct DatabaseEncryption {
     /// The name the data key is read by from the secret store.
     pub secret: String,
+    /// `previous: secret("NAME")` (encryption at rest K4): the key being
+    /// rotated away from, which still opens rows sealed under it.
+    #[serde(default)]
+    pub previous: Option<String>,
     pub span: Span,
 }
 

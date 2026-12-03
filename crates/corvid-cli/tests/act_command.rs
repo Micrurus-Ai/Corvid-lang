@@ -123,5 +123,5 @@ fn an_action_that_requires_a_signed_in_caller_is_refused_by_name() {
     let (code, out, err) = act(GUARDED, &["archive", "--card", "3"]);
     assert_eq!(code, 1);
     assert!(out.is_empty(), "the body does not run: {out}");
-    assert!(err.contains("requires a signed-in caller") && err.contains("B11"), "{err}");
+    assert!(err.contains("requires a signed-in caller") && err.contains("corvid act --server <url> --token-file <file>"), "{err}");
 }

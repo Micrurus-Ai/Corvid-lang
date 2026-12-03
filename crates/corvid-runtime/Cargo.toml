@@ -95,7 +95,7 @@ slotmap = "1"
 corosensei = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
 
 [features]
 default = []

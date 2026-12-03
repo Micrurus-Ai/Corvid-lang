@@ -1,4 +1,4 @@
-//! Encryption at rest K2 and K3: a `Secret` column in a database that
+//! Encryption at rest K2, K3 and K4: a `Secret` column in a database that
 //! declares `encryption: key(secret("NAME"))` is stored sealed to its
 //! table, column and row, on SQLite and, when `CORVID_TEST_POSTGRES_URL`
 //! is set, on Postgres. The database and the trace hold only ciphertext;
@@ -181,9 +181,47 @@ fn a_secret_column_needs_a_key_and_is_never_compared_ordered_or_sent_live() {
     assert!(errors(&live).iter().any(|e| e.contains("never receives a secret")), "{:#?}", errors(&live));
 }
 
+/// K4: while rotating, rows sealed under the previous key still read,
+/// every new write seals under the current key, and a row under a key the
+/// program does not hold is refused by that key's id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_previous_key_reads_old_rows_while_writes_use_the_current_key() {
+    const OLD: &str = "CORVID_TEST_KEY_ROTATE_OLD";
+    const NEW: &str = "CORVID_TEST_KEY_ROTATE_NEW";
+    std::env::set_var(OLD, corvid_crypto::DataKey::generate_base64().unwrap());
+    std::env::set_var(NEW, corvid_crypto::DataKey::generate_base64().unwrap());
+    let key_id = |name: &str| corvid_crypto::DataKey::from_base64(&std::env::var(name).unwrap()).unwrap().id().to_string();
+    for database in TestDatabase::every_engine().await {
+        let before = program_with(&database.settings(), OLD);
+        database.create_tables(&before).await;
+        let runtime = Runtime::builder().build();
+        run(&compile_to_ir(&before).unwrap(), "store", vec![Value::Int(1), secret(PLAINTEXT)], &runtime).await.unwrap();
+
+        let rotating = before.replace(&format!("key(secret(\"{OLD}\"))"), &format!("key(secret(\"{NEW}\"), previous: secret(\"{OLD}\"))"));
+        let ir = compile_to_ir(&rotating).unwrap_or_else(|e| panic!("{e:#?}"));
+        let runtime = Runtime::builder().build();
+        assert!(matches!(run(&ir, "holds", vec![Value::Int(1), secret(PLAINTEXT)], &runtime).await, Ok(Value::Bool(true))), "{}: an old row reads", database.label());
+        run(&ir, "store", vec![Value::Int(2), secret("sk_live_bo")], &runtime).await.unwrap();
+        let new_row = stored_column(&database, 2).await;
+        assert_eq!(corvid_crypto::DataKey::sealed_key_id(&new_row).unwrap(), key_id(NEW), "{}: a new write seals under the current key", database.label());
+        assert_eq!(corvid_crypto::DataKey::sealed_key_id(&stored_column(&database, 1).await).unwrap(), key_id(OLD), "{}: a read does not rewrite", database.label());
+
+        let after = program_with(&database.settings(), NEW);
+        let refused = run(&compile_to_ir(&after).unwrap(), "holds", vec![Value::Int(1), secret(PLAINTEXT)], &Runtime::builder().build()).await.unwrap_err();
+        assert!(refused.contains(&key_id(OLD)) && refused.contains("previous:"), "{}: {refused}", database.label());
+        database.finish().await;
+    }
+}
+
 #[test]
-fn a_previous_key_waits_for_rotation() {
-    let source = program("    engine: sqlite\n    location: \"billing.sqlite\"")
-        .replace(&format!("key(secret(\"{KEY_SECRET}\"))"), &format!("key(secret(\"{KEY_SECRET}\"), previous: secret(\"OLD\"))"));
-    assert!(errors(&source).iter().any(|e| e.contains("K4")), "{:#?}", errors(&source));
+fn a_rotation_names_one_previous_key() {
+    let base = program("    engine: sqlite\n    location: \"billing.sqlite\"");
+    let current = format!("key(secret(\"{KEY_SECRET}\"))");
+    let with = |key: &str| base.replace(&current, key);
+    let rotating = with(&format!("key(secret(\"{KEY_SECRET}\"), previous: secret(\"OLD\"))"));
+    assert!(errors(&rotating).is_empty(), "{:#?}", errors(&rotating));
+    let two = with(&format!("key(secret(\"{KEY_SECRET}\"), previous: secret(\"OLD\"), previous: secret(\"OLDER\"))"));
+    assert!(errors(&two).iter().any(|e| e.contains("one `previous:` key") && e.contains("finish one rotation")), "{:#?}", errors(&two));
+    let unnamed = with(&format!("key(secret(\"{KEY_SECRET}\"), secret(\"OLD\"))"));
+    assert!(errors(&unnamed).iter().any(|e| e.contains("previous: secret")), "{:#?}", errors(&unnamed));
 }

@@ -50,13 +50,12 @@ fn project(dir: &Path) {
 fn serve(env: &[(&str, &str)]) -> Served {
     let dir = tempfile::tempdir().unwrap();
     project(dir.path());
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let banner = dir.path().join("banner.txt");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_corvid"));
     cmd.arg("serve")
         .arg(dir.path().join("src").join("main.cor"))
         .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
+        .arg("127.0.0.1:0")
         .current_dir(dir.path())
         .stdout(Stdio::from(std::fs::File::create(&banner).unwrap()))
         .stderr(Stdio::null());
@@ -66,12 +65,23 @@ fn serve(env: &[(&str, &str)]) -> Served {
     for (name, value) in env {
         cmd.env(name, value);
     }
-    let served = Served { child: cmd.spawn().unwrap(), port, banner, _dir: dir };
+    let mut served = Served { child: cmd.spawn().unwrap(), port: 0, banner, _dir: dir };
+    // The banner is kept whole for the tests to read, so the port serve
+    // bound itself is read from the file rather than from a pipe.
     let deadline = Instant::now() + Duration::from_secs(60);
-    while get(served.port, "/healthz").is_none() {
-        assert!(Instant::now() < deadline, "server did not start: {}", std::fs::read_to_string(&served.banner).unwrap_or_default());
+    served.port = loop {
+        let banner = std::fs::read_to_string(&served.banner).unwrap_or_default();
+        let port = banner
+            .lines()
+            .find_map(|line| line.strip_prefix("corvid serve: listening on http://"))
+            .and_then(|address| address.rsplit(':').next()?.trim().parse().ok());
+        if let Some(port) = port {
+            break port;
+        }
+        assert!(served.child.try_wait().unwrap().is_none(), "serve stopped before it listened: {banner}");
+        assert!(Instant::now() < deadline, "server did not start: {banner}");
         std::thread::sleep(Duration::from_millis(100));
-    }
+    };
     served
 }
 

@@ -50,10 +50,17 @@ pub(crate) fn request_host_approval(request: &OwnedApprovalRequired) -> Approval
         Ok(serde_json::Value::Array(values)) => values,
         _ => Vec::new(),
     };
-    if let Ok(Some(detail)) = crate::approver_bridge::evaluate_registered_approver(
-        &ApprovalSiteInput::fallback(&request.site_name),
-        &args,
-    ) {
+    // A registered approver decides. One that fails denies, saying why:
+    // the approval is never passed on as if no approver were loaded.
+    let decided = match crate::approver_bridge::evaluate_registered_approver(&library_site(&request.site_name), &args) {
+        Ok(decided) => decided,
+        Err(problem) => Some(ApprovalDecisionInfo {
+            accepted: false,
+            decider: "corvid-agent".to_string(),
+            rationale: Some(problem),
+        }),
+    };
+    if let Some(detail) = decided {
         return if detail.accepted {
             ApprovalRequestOutcome::Accepted(detail)
         } else {
@@ -87,12 +94,43 @@ pub(crate) fn request_host_approval(request: &OwnedApprovalRequired) -> Approval
     }
 }
 
+/// The approval `label` as an approver sees it in a library: the agent that
+/// asks it, its file and line from the library's own approval sites, and
+/// what the call may still spend (approvers OA-2). When agents in different
+/// places ask the same label, which one is asking is not known here, so the
+/// site names none of them rather than guess.
+fn library_site(label: &str) -> ApprovalSiteInput {
+    let mut site = ApprovalSiteInput::fallback(label);
+    site.budget_left = crate::observation_handles::budget_left();
+    let sites = crate::catalog::catalog_approval_sites().unwrap_or_default();
+    let mut asking = sites.iter().filter(|candidate| candidate.label == label);
+    if let (Some(only), None) = (asking.next(), asking.next()) {
+        site.agent_context = only.agent_context.clone();
+        site.declared_at_line = i64::from(only.declared_at.source_line);
+        site.declared_at_file = crate::catalog::catalog_source_path().unwrap_or_default();
+    }
+    site
+}
+
 pub(crate) fn mark_preapproved_request(
     label: String,
     args: Vec<serde_json::Value>,
     detail: ApprovalDecisionInfo,
 ) {
     PREAPPROVED_REQUESTS.with(|queue| queue.borrow_mut().push_back((label, args, detail)));
+}
+
+/// Forget the pre-approval a call recorded before its agent ran, if the
+/// agent never reached that approval with those arguments. Pre-approvals
+/// are matched from the front of the queue only, so one left behind would
+/// stop every later one from matching, and the host would be asked again.
+pub(crate) fn forget_preapproved_request(label: &str, args: &[serde_json::Value]) {
+    PREAPPROVED_REQUESTS.with(|queue| {
+        let mut queue = queue.borrow_mut();
+        if let Some(index) = queue.iter().position(|(l, a, _)| l == label && a == args) {
+            queue.remove(index);
+        }
+    });
 }
 
 pub(crate) fn decide_registered_approval(req: &ApprovalRequest) -> ApprovalDecision {

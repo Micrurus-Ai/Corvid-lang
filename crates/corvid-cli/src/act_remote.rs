@@ -1,0 +1,133 @@
+//! `corvid act --server <url> --token-file <file>` (assistant authority
+//! B11-5): call an action on a running server with a grant the person made,
+//! so an operator acts as themselves with no more authority than the grant
+//! gives them. The server checks the grant, the action's `requires` and the
+//! input again, exactly as for an assistant's call through the grant.
+//!
+//! The grant's token is a credential, so it is never sent over plain HTTP
+//! to another machine, and a token file other users could read is refused.
+
+use std::path::Path;
+
+use anyhow::Result;
+
+/// Where to call the action, and the grant to call it with.
+pub(crate) struct Remote<'a> {
+    pub(crate) server: &'a str,
+    pub(crate) token_file: &'a Path,
+}
+
+/// POST `body` to the action's `path` on the server, print the answer, and
+/// say whether it succeeded.
+pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value) -> Result<u8> {
+    let url = match action_url(remote.server, path) {
+        Ok(url) => url,
+        Err(reason) => {
+            eprintln!("error: {reason}");
+            return Ok(1);
+        }
+    };
+    let token = match read_token(remote.token_file) {
+        Ok(token) => token,
+        Err(reason) => {
+            eprintln!("error: {reason}");
+            return Ok(1);
+        }
+    };
+    let client = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
+    let answer = match client.post(&url).bearer_auth(token.expose_text().unwrap_or_default()).json(body).send() {
+        Ok(answer) => answer,
+        Err(error) => {
+            eprintln!("error: cannot reach `{url}`: {error}");
+            return Ok(1);
+        }
+    };
+    let status = answer.status();
+    let text = answer.text().unwrap_or_default();
+    let json: Option<serde_json::Value> = serde_json::from_str(&text).ok();
+    if status.is_success() {
+        match &json {
+            Some(value) => println!("{}", serde_json::to_string_pretty(value)?),
+            None => println!("{text}"),
+        }
+        return Ok(0);
+    }
+    let error = json.as_ref().and_then(|v| v["error"].as_str()).unwrap_or("refused");
+    let detail = json.as_ref().and_then(|v| v["detail"].as_str().or(v["message"].as_str())).unwrap_or("");
+    eprintln!(
+        "error: the server answered {} `{error}`{}",
+        status.as_u16(),
+        if detail.is_empty() { String::new() } else { format!(": {detail}") }
+    );
+    Ok(1)
+}
+
+/// The action's address on `server`. A token is sent over `https`, or over
+/// `http` only to this machine, where nothing on the network can read it.
+fn action_url(server: &str, path: &str) -> Result<String, String> {
+    let parsed = reqwest::Url::parse(server).map_err(|e| format!("`--server {server}` is not a URL: {e}"))?;
+    let local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"));
+    match parsed.scheme() {
+        "https" => {}
+        "http" if local => {}
+        "http" => {
+            return Err(format!(
+                "`--server {server}` is plain HTTP to another machine, which would send the grant's token readable on the network; use `https://`"
+            ))
+        }
+        other => return Err(format!("`--server {server}` uses `{other}`; give an `https://` address")),
+    }
+    Ok(format!("{}{path}", server.trim_end_matches('/')))
+}
+
+/// The grant's token from `file`, which must be readable by its owner alone.
+fn read_token(file: &Path) -> Result<corvid_crypto::Secret, String> {
+    let show = file.display();
+    let meta = std::fs::metadata(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(format!(
+                "the token file `{show}` can be read by other users, so the grant in it is not yours alone; run `chmod 600 {show}` and call again"
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
+    let token = text.trim();
+    if token.is_empty() {
+        return Err(format!("the token file `{show}` is empty; it holds the `token` a grant was made with"));
+    }
+    Ok(corvid_crypto::Secret::new(token))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_goes_over_https_or_to_this_machine_only() {
+        assert_eq!(action_url("https://app.example/", "/actions/move_card").unwrap(), "https://app.example/actions/move_card");
+        assert_eq!(action_url("http://127.0.0.1:8080", "/actions/move_card").unwrap(), "http://127.0.0.1:8080/actions/move_card");
+        assert!(action_url("http://localhost:8080", "/actions/x").is_ok());
+        let refused = action_url("http://app.example", "/actions/x").unwrap_err();
+        assert!(refused.contains("plain HTTP") && refused.contains("https://"), "{refused}");
+        assert!(action_url("ftp://app.example", "/actions/x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_token_file_others_can_read_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("grant.txt");
+        std::fs::write(&file, "corvid_grant_abc\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let refused = read_token(&file).unwrap_err();
+        assert!(refused.contains("chmod 600") && !refused.contains("corvid_grant_abc"), "{refused}");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(read_token(&file).unwrap().expose_text(), Some("corvid_grant_abc"));
+    }
+}
