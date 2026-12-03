@@ -69,7 +69,7 @@ impl ApproverEngine for InterpreterApprover {
             let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
             for (param, value) in declared.iter().zip(values) {
                 let decoded = json_to_value(value.clone(), &param.ty, &types_by_id).map_err(|err| {
-                    format!("`{agent}` reads `{}` as `{}`, but the approval passed {value}: {err}", param.name, param.ty.display_name())
+                    format!("`{agent}` reads `{}` as `{}`, but the approval passed {value}: {err}", param.name, ir.type_name(&param.ty))
                 })?;
                 args.push(decoded);
             }
