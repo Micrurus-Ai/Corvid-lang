@@ -1312,7 +1312,8 @@ definition, so there is no separate agent API:
 - **Grants.** `delegation: up_to 8 hours` caps how long a grant lasts.
   Each grant is checked at every call against what the person may do at
   that moment, so it never exceeds their authority, and revoking it
-  stops it at once.
+  stops it at once, ending any request it made that still waits for the
+  person.
 
 ```corvid
 action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):

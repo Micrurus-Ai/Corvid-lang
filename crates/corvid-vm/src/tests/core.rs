@@ -33,6 +33,15 @@ async fn grounded_agent_parameter_rejects_plain_host_text() {
         if expected == "Grounded<String>" && got == "String"));
 }
 
+/// The mismatch names a record as the program declares it,
+/// `Grounded<Note>`, never `Grounded<struct>`.
+#[tokio::test]
+async fn a_grounded_record_parameter_names_the_record() {
+    let ir = ir_of("type Note:\n    text: String\n\nagent read(note: Grounded<Note>) -> String:\n    return note.unwrap_discarding_sources().text\n");
+    let err = run_agent(&ir, "read", vec![Value::String("plain".into())], &empty_runtime()).await.unwrap_err();
+    assert!(matches!(&err.kind, InterpErrorKind::TypeMismatch { expected, .. } if expected == "Grounded<Note>"), "{err:?}");
+}
+
 #[tokio::test]
 async fn returns_integer_literal() {
     let ir = ir_of("agent answer() -> Int:\n    return 42\n");

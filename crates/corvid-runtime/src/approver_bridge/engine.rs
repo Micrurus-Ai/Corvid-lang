@@ -19,11 +19,20 @@ pub struct ApproverVerdict {
     pub rationale: String,
 }
 
-/// Runs an approver's `approve_site` agent.
+/// Runs an approver's policy agents.
 pub trait ApproverEngine: Send + Sync {
-    /// Decide with `approve_site` in `ir`, for the approval at `site`
-    /// whose arguments are `values`, each as JSON text.
-    fn decide(&self, ir: &corvid_ir::IrFile, site: &ApprovalSiteInput, values: &[String]) -> Result<ApproverVerdict, String>;
+    /// Decide with the policy `agent` in `ir`, for the approval at `site`
+    /// whose arguments are `args`, each in its public JSON form.
+    /// `approve_site` reads them as `ApprovalArgs`, each as its JSON text;
+    /// an `approve_<label>` agent reads each as the type it declares, and
+    /// one that does not decode, or a count that differs, is an error.
+    fn decide(
+        &self,
+        ir: &corvid_ir::IrFile,
+        agent: &str,
+        site: &ApprovalSiteInput,
+        args: &[serde_json::Value],
+    ) -> Result<ApproverVerdict, String>;
 }
 
 static ENGINE: OnceLock<&'static dyn ApproverEngine> = OnceLock::new();

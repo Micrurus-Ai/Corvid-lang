@@ -202,10 +202,11 @@ fn a_waiting_request_survives_a_restart_and_can_still_be_confirmed() {
     assert_eq!(entry["requested_by"]["label"], "Desk assistant");
 }
 
-/// B11-4: a request made under a grant the person revoked before deciding
-/// is not confirmed: `410`, nothing runs, and the history says revoked.
+/// B11-4: revoking a grant ends every request made under it at once: the
+/// history says revoked before anyone decides, nothing runs, and the
+/// confirm link answers as for any decided request.
 #[test]
-fn a_request_under_a_revoked_grant_is_refused_and_recorded() {
+fn revoking_a_grant_ends_the_requests_made_under_it() {
     let (dir, data) = project();
     let ana = seed_actor(&data, "ana");
     let served = start(dir.path());
@@ -214,14 +215,12 @@ fn a_request_under_a_revoked_grant_is_refused_and_recorded() {
     let (status, _) = call(&served, "DELETE", &format!("/__delegations/{grant_id}"), json!(null), &ana);
     assert_eq!(status, 204);
 
-    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
-    assert_eq!((status, answer["error"].as_str()), (410, Some("grant_revoked")), "{answer}");
     let (_, history) = call(&served, "GET", "/__activity", json!(null), &ana);
     let entry = &history["activity"][0];
-    assert_eq!(entry["confirmation"]["status"], "revoked", "{entry}");
+    assert_eq!(entry["confirmation"]["status"], "revoked", "ended when the grant was revoked: {entry}");
     assert_eq!(entry["execution"]["status"], "refused", "nothing ran: {entry}");
-    let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
-    assert_eq!(status, 404, "a decided request is gone");
+    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 404, "a decided request is gone: {answer}");
 }
 
 fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {

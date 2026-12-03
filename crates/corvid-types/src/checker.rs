@@ -1286,7 +1286,7 @@ mod stmt;
 mod stream;
 mod types;
 
-pub use case::approve_label_for;
+pub use case::{approve_label_for, approver_agent_for_label};
 pub(crate) use case::{pascal_case, snake_case};
 
 fn is_weakable_type(ty: &Type) -> bool {

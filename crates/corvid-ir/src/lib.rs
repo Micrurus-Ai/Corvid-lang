@@ -13,6 +13,8 @@ mod expr_visit;
 mod secret_types;
 pub use secret_types::{holds, holds_secret};
 mod type_visit;
+mod type_names;
+pub use type_names::type_name_among;
 pub mod types;
 
 pub use lower::{ir_database, lower, lower_connector_auth, lower_with_modules};

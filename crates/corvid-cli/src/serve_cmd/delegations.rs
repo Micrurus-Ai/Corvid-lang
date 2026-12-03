@@ -163,6 +163,10 @@ fn revoke(state: &ServeState, id: &str, headers: &axum::http::HeaderMap) -> Resp
     match ctx.auth.revoke_delegation(id, &enforced.actor.id, epoch_ms()) {
         Ok(true) => {
             state.runtime.emit_host_event("delegation", json!({ "status": "revoked", "delegation": id, "actor": enforced.actor.id }));
+            // Nothing the assistant asked for under it stays pending.
+            if let Err(error) = super::assistant_endpoint::drop_confirmations_under(state, id) {
+                return refused(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", &error);
+            }
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => refused(StatusCode::NOT_FOUND, "unknown_delegation", ""),

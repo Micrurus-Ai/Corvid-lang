@@ -41,7 +41,7 @@ A signed-in person grants an assistant authority from the page (`POST /__delegat
 | `actions` | The offered actions the grant covers, each with `confirm` or `allow` (no more than the action declares). |
 | `expires_in` | How long it lasts, at most the declared cap. |
 
-The answer carries a bearer token, shown once. It is stored only as a hash in the auth store beside sessions, bound to the person's actor and tenant. The person lists their grants (`GET /__delegations`) and revokes one (`DELETE /__delegations/<id>`).
+The answer carries a bearer token, shown once. It is stored only as a hash in the auth store beside sessions, bound to the person's actor and tenant. The person lists their grants (`GET /__delegations`) and revokes one (`DELETE /__delegations/<id>`). Revoking ends every request the assistant made under it that still waits for the person, recorded as revoked in their history.
 
 ### What a call with a grant may do
 
@@ -91,7 +91,7 @@ The roadmap's earlier B11 line said omitting the exposure should be a compile er
 - [x] B11-2a. The grant store (`SessionAuthRuntime::create_delegation`, `resolve_delegation`, `list_delegations`, `revoke_delegation`), grammar-independent, so built during the review window. Built 2026-11-26.
 - [x] B11-2b. `POST/GET/DELETE /__delegations`, expiry bounded by the declared cap, traced. Built 2026-11-27.
 - [x] B11-3. Bearer authority on `/mcp` and `/actions/<name>`: the three-way intersection read fresh, `allow` without confirmation through a grant or session, grant id and label in the trace. Built 2026-11-27.
-- [ ] B11-4. Revocation: pending confirmations under a revoked or expired grant are dropped and answer `410`; tests revoke mid-flow.
+- [x] B11-4. Revocation: pending confirmations under a revoked or expired grant are dropped and answer `410`; tests revoke mid-flow. Done 2026-12-03. Revoking a grant ends every request still waiting under it at once (`ActivityStore::end_confirmations_under`): each is recorded as revoked in the person's history and the trace, and its confirm link answers `404` as any decided request does. A request under a grant that expired is refused with `410 grant_revoked` when someone tries to decide it; a request waits at most 15 minutes in any case. Tests: `revoking_a_grant_ends_the_requests_made_under_it` and `ending_a_grants_requests_leaves_the_others_waiting`.
 - [ ] B11-5. `corvid act --server --token-file`, and workers carrying the grant (B10-4b).
 
 ## Non-scope
