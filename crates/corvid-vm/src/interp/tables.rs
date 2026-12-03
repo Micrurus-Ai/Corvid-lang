@@ -337,7 +337,7 @@ impl<'ir> Interpreter<'ir> {
         let zero = || match untainted(&column_ty) {
             Type::Decimal => Ok(Value::Decimal(corvid_decimal::Decimal::parse("0").map_err(|e| fail(e.to_string()))?)),
             Type::Duration => Ok(Value::Duration(corvid_time::Duration::from_nanoseconds(0).map_err(|e| fail(e.to_string()))?)),
-            other => Err(fail(format!("`{name}` cannot add a `{}` column", other.display_name()))),
+            other => Err(fail(format!("`{name}` cannot add a `{}` column", self.ir.type_name(other)))),
         };
         let integer_total = matches!(untainted(&column_ty), Type::Int);
         match aggregate.op {
@@ -816,14 +816,14 @@ impl<'ir> Interpreter<'ir> {
             // Embeddings E2b — the vector, with its model's identity.
             (ColumnKind::Embedding { .. }, Value::Tensor(tensor)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the column holds {}", ty.display_name()));
+                    return Err(format!("an embedding where the column holds {}", self.ir.type_name(ty)));
                 };
                 let corvid_models::TensorData::Float32(values) = &tensor.data else {
                     return Err(format!("a `{}` embedding holds numbers that are not 32-bit floats", of.model));
                 };
                 DbValue::Bytes(corvid_runtime::embedding_column::encode(&self.embedding_identity(&of.model)?, values)?)
             }
-            (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), ty.display_name())),
+            (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), self.ir.type_name(ty))),
         })
     }
 
@@ -836,7 +836,7 @@ impl<'ir> Interpreter<'ir> {
         }
         if kind == ColumnKind::Json {
             let DbValue::Text(json) = column else {
-                return Err(format!("the database holds {column:?} where JSON text for {} belongs", ty.display_name()));
+                return Err(format!("the database holds {column:?} where JSON text for {} belongs", self.ir.type_name(ty)));
             };
             return decode_public_json_text(&json, ty, &self.types_by_id, UnknownFields::Ignore).map_err(|e| e.message());
         }
@@ -854,7 +854,7 @@ impl<'ir> Interpreter<'ir> {
             // checked when the table was first used (embeddings E3b).
             (ColumnKind::Embedding { dimension }, DbValue::Text(text)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
                 let values = corvid_runtime::embedding_column::parse_vector_text(&text, &of.model, dimension)?;
                 let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
@@ -862,14 +862,14 @@ impl<'ir> Interpreter<'ir> {
             }
             (ColumnKind::Embedding { dimension }, DbValue::Bytes(bytes)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
                 let values = corvid_runtime::embedding_column::decode(&bytes, &of.model, &self.embedding_identity(&of.model)?, dimension)?;
                 let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
                 Value::Tensor(Arc::new(tensor))
             }
             (_, column) => {
-                return Err(format!("the database holds {column:?} where the declaration says {}", ty.display_name()))
+                return Err(format!("the database holds {column:?} where the declaration says {}", self.ir.type_name(ty)))
             }
         };
         Ok(if nullable { Value::OptionSome(BoxedValue::new(scalar)) } else { scalar })
