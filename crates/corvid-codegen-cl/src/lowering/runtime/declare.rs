@@ -464,6 +464,18 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let register_traces_id = module
         .declare_function("corvid_register_traces", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_traces: {e}"), Span::new(0, 0)))?;
+    let register_local_models_id = module
+        .declare_function("corvid_register_local_models", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_local_models: {e}"), Span::new(0, 0)))?;
+    // corvid_model_call(alias, declared_in, inputs, count) -> tensor (NL-2b)
+    let mut model_call_sig = module.make_signature();
+    for _ in 0..4 {
+        model_call_sig.params.push(AbiParam::new(I64));
+    }
+    model_call_sig.returns.push(AbiParam::new(I64));
+    let model_call_id = module
+        .declare_function("corvid_model_call", Linkage::Import, &model_call_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare model_call: {e}"), Span::new(0, 0)))?;
 
     // `int.to_string()`, `float.to_string()`, `bool.to_string()`, in the
     // interpreter's text.
@@ -901,6 +913,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         register_models: register_models_id,
         model_declarations: None,
         register_traces: register_traces_id,
+        register_local_models: register_local_models_id,
+        local_models_declaration: None,
+        model_call: model_call_id,
         traces_declaration: None,
         secret_eq,
         int_to_string,

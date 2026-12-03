@@ -128,6 +128,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// the JSON to install, or `None` when the program declares none.
     pub register_traces: FuncId,
     pub traces_declaration: Option<String>,
+    /// `corvid_register_local_models(imports)`: install the models the
+    /// program imports before the runtime is built (native local models
+    /// NL-2b), with the JSON to install, or `None` when it imports none.
+    pub register_local_models: FuncId,
+    pub local_models_declaration: Option<String>,
+    /// `corvid_model_call(alias, declared_in, inputs, count) -> tensor`.
+    pub model_call: FuncId,
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,

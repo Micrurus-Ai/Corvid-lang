@@ -44,6 +44,9 @@ pub(super) fn build_tokio_runtime() -> tokio::runtime::Runtime {
 }
 
 pub(super) fn build_corvid_runtime() -> Runtime {
+    // The models the program imports, opened beside the binary before it
+    // runs (a library calls no model yet); a missing or changed file stops it here (NL-2b).
+    super::model_exports::open_registered_models();
     let mut b: RuntimeBuilder = Runtime::builder()
         .tracer(build_tracer_from_env_or_default())
         .trace_schema_writer(WRITER_NATIVE);
@@ -234,9 +237,6 @@ fn install_connectors(mut b: crate::runtime::RuntimeBuilder) -> crate::runtime::
 }
 
 pub(super) fn build_embedded_corvid_runtime() -> Runtime {
-    // The models the program imports, opened beside the binary before it
-    // runs; a missing or changed file stops it here (NL-2b).
-    super::model_exports::open_registered_models();
     let mut b = Runtime::builder()
         .tracer(build_tracer_from_env_or_default())
         .trace_schema_writer(WRITER_NATIVE)

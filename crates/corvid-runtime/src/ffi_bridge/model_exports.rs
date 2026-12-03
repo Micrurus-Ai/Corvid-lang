@@ -36,6 +36,28 @@ pub struct NativeModelImport {
     pub sha256: String,
 }
 
+/// The model imports a native program embeds, as JSON, from the models the
+/// driver opened when it checked the program; `None` when it imports none.
+/// Only a tensor model imported by the program's own file is embedded:
+/// native code calls nothing else yet, and `native_ability` refuses the
+/// rest by name.
+pub fn native_model_imports_json(ir: &corvid_ir::IrFile) -> Option<String> {
+    let imports: Vec<serde_json::Value> = ir
+        .imports
+        .iter()
+        .filter(|import| import.declared_in.is_none())
+        .filter_map(|import| match (&import.model, &import.alias) {
+            (Some(corvid_models::LoadedModel::Tensors(file)), Some(alias)) => Some(serde_json::json!({
+                "alias": alias,
+                "path": import.module,
+                "sha256": file.identity().sha256,
+            })),
+            _ => None,
+        })
+        .collect();
+    (!imports.is_empty()).then(|| serde_json::Value::Array(imports).to_string())
+}
+
 static REGISTERED: OnceLock<Vec<NativeModelImport>> = OnceLock::new();
 static OPENED: OnceLock<HashMap<(String, String), (Arc<ModelFile>, String)>> = OnceLock::new();
 

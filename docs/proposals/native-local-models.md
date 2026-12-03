@@ -58,7 +58,7 @@ Added 2026-12-03 while starting NL-2. A native binary runs a model with the engi
 
 - [x] NL-1 (2026-12-03). Native tensors: the heap object and typeinfo, the constructor and method exports, crossing entry boundaries as JSON, `native_ability` allowing a program with tensors but no model call, and the size check. Tests: tensor round trips and refusals match the interpreter (parity), and a binary that uses no tensor gains no `tract` symbols.
 - [x] NL-2a (2026-12-03). The archive holds the compiler's model engines, stamped with them ([above](#building-with-model-engines)).
-- [ ] NL-2b. Native model calls for a model with one output: models placed beside the binary, registered and opened at startup with the SHA-256 refusal, `corvid_model_call`, and trace and replay parity with the interpreter.
+- [x] NL-2b (2026-12-03). Native model calls for a model with one output: models placed beside the binary, registered and opened at startup with the SHA-256 refusal, `corvid_model_call`, and trace and replay parity with the interpreter.
 - [ ] NL-2c. `model.Outputs` records natively, for a model with several outputs. Tests: a native run, its trace, replay without the weights, a wrong file refused at startup by name, and a missing file refused with its resolved path.
 - [ ] NL-3. Tokenizers, `embed`, `rerank`, and hosted `speak`, `draw` and `transcribe` natively.
 - [ ] NL-4. Prompts routed to a local GGUF model natively, with the local adapter registered at startup. A test compares answers and traces with the interpreter.
