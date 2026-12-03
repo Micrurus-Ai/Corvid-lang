@@ -57,8 +57,29 @@ A native binary does not change: every failure still stops it with today's messa
 - [ ] LF-0. One call at a time: a process-wide re-entrant lock around every library entry point, the catalog's C API and each exported agent's wrapper. Test: two host threads calling the same library in a loop under the leak detector finish with every count exact, where today they can corrupt the heap. This comes first: it is a memory-safety hole, not only a failure path.
 - [ ] LF-1. The catalog invoker clears the pending slot before each call and maps a held failure to the C status. `approve` counted as a call that can fail; `corvid_approve_sync` holds `ApprovalDenied` in a library. Tests: in a built library, an approver that denies at the site returns `CORVID_CALL_APPROVAL_REQUIRED` naming the site, and the next call on the same library succeeds.
 - [ ] LF-2. Every `exit`/`abort` in `ffi_bridge` that a program can cause (tool and prompt failures that are not outages, budget stops, runtime-owned arithmetic, replay divergence) holds in a library. Internal errors that a program cannot cause (a corrupt canonical value) still abort, since continuing would be unsound. Test per kind: the host survives and reads the status.
-- [ ] LF-3. Overflow, refinement and unmatched-value traps hold in a library, through the TE-3 expansion. Test: an overflowing agent returns `CORVID_CALL_RUNTIME_ERROR` naming the expression, under the leak detector, and a benchmark shows the cost of the added tests on an arithmetic-heavy agent.
+- [ ] LF-3. Overflow, refinement and unmatched-value traps, and the runtime's `runtime_trap` stops, hold in a library: each trappable operation is hoisted and tested like a call that can fail ([below](#lf-3-in-detail-a-trap-inside-a-library)). Test: an overflowing agent returns `CORVID_CALL_RUNTIME_ERROR` naming the expression, under the leak detector, and a benchmark shows the cost of the added tests on an arithmetic-heavy agent.
 - [ ] LF-4. Positions TE-3 cannot unwind from yet (a lambda body, a `match` arm, a guard, `parallel` arms) widen with TE-3's own widening on the roadmap. Until then a failure there still stops the host, and the library reference says so by name.
+
+## LF-3 in detail: a trap inside a library
+
+Written 2026-12-03, after LF-1 returned held failures as statuses. A failure at a runtime call is easy to unwind from, because the call is already a statement boundary the TE-3 expansion tests after. A trap is not: it fires in the middle of an expression, such as `total = price * quantity + shipping`, and the value it would have produced is about to be used.
+
+**The rule: a trappable operation is a call that can fail.** In a library build, the outage plan counts every operation that can trap as something that can fail, exactly as it counts a tool call:
+- `Int` `+`, `-`, `*` and unary `-`, which can overflow;
+- `/` and `%`, which can divide by zero or overflow;
+- a `where` refinement check;
+- a `match` with no arm for the value;
+- a runtime-owned operation that stops on bad input today (`runtime_trap`: decimal and time arithmetic, scalar parsing).
+
+The expansion hoists each one out of its expression into a `let` of its own, followed by the slot test, as it already hoists a failing call. The trap block, instead of trapping, calls `corvid_fail(kind, message)` with the operation's source text (``integer overflow in `price * quantity` ``) and jumps to the code after the operation. The test after it then unwinds by the ordinary early return, so no value computed from the failed operation is ever used, and every owned value is released by the drops the ownership pass places. A binary is unchanged: its plan does not count these operations, and they trap as today.
+
+**What it costs.** Each checked operation already has a compare-and-branch to its trap block. A library adds one store on the failing path, which never runs on the success path, and one slot test per hoisted operation, which does. LF-3 ships with a benchmark of an arithmetic-heavy agent in a library and in a binary, and the cost goes in the reference. If the tests are measurable, the plan can test once per straight-line run of operations instead of after each, because a held failure only needs to be seen before the first use of a failed value, a branch, a call or a return.
+
+**Positions the expansion cannot unwind from yet:** a lambda body, a `match` arm, a guard, a `parallel` arm (TE-3's own list). A trappable operation there keeps trapping in a library until LF-4 widens those positions with TE-3's widening. The library reference names them.
+
+**Alternatives considered:**
+- *Poison and continue.* The trap block holds the failure and produces 0, and the slot is tested only before each effectful call, at loop back-edges and at returns. It needs fewer tests, but a poisoned value can still steer a branch, select a different call or index a list before any test sees it, so the code after an overflow runs on a value nobody wrote. Refused: a failure must stop the computation it happened in.
+- *A signal handler for the trap instruction.* Refused for the reasons the proposal gives above (skipped drops, undefined behaviour across Rust frames, a handler installed in someone else's process).
 
 ## Not in scope
 
