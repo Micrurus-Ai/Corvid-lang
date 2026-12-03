@@ -126,3 +126,42 @@ fn an_embedding_model_is_typed_and_checked() {
     let over = format!("{HEADER}@budget($0.0005)\nagent f() -> Embedding<minilm>:\n    return minilm.embed(\"river\")\n");
     assert!(errors(&over, &path).iter().any(|e| e.contains("budget") && e.contains("minilm")), "@budget charges the import's effects: {:#?}", errors(&over, &path));
 }
+
+/// A local model folder a module imports is typed by the folder's identity
+/// where the module's signature is read too: the same folder imported in
+/// the main file under another name makes vectors of the same type, and
+/// another folder's are refused, naming both.
+#[test]
+fn a_folder_imported_in_a_module_keeps_its_identity_in_the_file_that_imports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    TinySentenceEncoder::default().write(&dir.path().join("models/minilm"));
+    TinySentenceEncoder { max_seq_length: 8, ..TinySentenceEncoder::default() }.write(&dir.path().join("models/other"));
+    std::fs::write(
+        dir.path().join("storage.cor"),
+        "import model \"models/minilm\" as minilm effects: local_inference\n\n\
+         effect local_inference:\n    cost: $0.001\n\n\
+         public agent meaning_of(text: String) -> Embedding<minilm>:\n    return minilm.embed(text)\n",
+    )
+    .unwrap();
+    let path = dir.path().join("main.cor");
+    let main_with = |folder: &str| {
+        format!(
+            "import \"./storage\" use meaning_of\n\
+             import model \"models/{folder}\" as encoder effects: local_inference\n\n\
+             effect local_inference:\n    cost: $0.001\n\n\
+             agent keep(text: String) -> Embedding<encoder>:\n    return meaning_of(text)\n"
+        )
+    };
+
+    let same = main_with("minilm");
+    std::fs::write(&path, &same).unwrap();
+    assert_eq!(errors(&same, &path), Vec::<String>::new(), "the same folder under another name is the same model");
+
+    let other = main_with("other");
+    std::fs::write(&path, &other).unwrap();
+    let found = errors(&other, &path);
+    assert!(
+        found.iter().any(|e| e.contains("Embedding<encoder>") && e.contains("Embedding<minilm>")),
+        "another folder's vectors are refused, naming both: {found:#?}"
+    );
+}
