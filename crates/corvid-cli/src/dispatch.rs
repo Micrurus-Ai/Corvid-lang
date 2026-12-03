@@ -622,6 +622,9 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 program.as_deref(),
             ),
         },
+        Some(Command::Keys { command }) => match command {
+            crate::cli::keys::KeysCommand::New => crate::keys_cmd::cmd_keys_new(),
+        },
         Some(Command::Schedule { command }) => match command {
             crate::cli::schedule::ScheduleCommand::Run {
                 source,

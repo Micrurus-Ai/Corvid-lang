@@ -202,7 +202,7 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
     };
     begin_catalog_run(agent_name, &validated.args)?;
     if entry.abi.approval_contract.required {
-        let approval = build_approval_required(entry, args_json)?;
+        let (approval, approval_args) = build_approval_required(entry, args_json, &validated.args)?;
         match crate::catalog_c_api::request_host_approval(&approval) {
             crate::catalog_c_api::ApprovalRequestOutcome::MissingOrRejected => {
                 emit_embedded_rejected_approval(&approval, &validated.args);
@@ -215,11 +215,7 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
                 });
             }
             crate::catalog_c_api::ApprovalRequestOutcome::Accepted(detail) => {
-                crate::catalog_c_api::mark_preapproved_request(
-                    approval.site_name.clone(),
-                    validated.args.clone(),
-                    detail,
-                );
+                crate::catalog_c_api::mark_preapproved_request(approval.site_name.clone(), approval_args, detail);
             }
         }
     }
@@ -341,10 +337,18 @@ pub(super) fn build_invoker(abi: &AbiAgent) -> Result<CatalogInvoker, RuntimeErr
     }
 }
 
+/// The approval the host is asked for before the agent runs, and the
+/// arguments it is asked with. Each of the approval's own arguments is the
+/// agent's argument of the same name, as `approve EchoString(value)` passes
+/// the agent's `value`, so the host and a per-site approver policy see the
+/// approval's arguments, and the answer is the one the approval itself
+/// finds when the agent reaches it (approvers OA-2). An approval whose
+/// arguments are computed inside the agent is asked with the agent's.
 fn build_approval_required(
     entry: &AgentCatalogEntry,
     args_json: &str,
-) -> Result<OwnedApprovalRequired, RuntimeError> {
+    agent_args: &[serde_json::Value],
+) -> Result<(OwnedApprovalRequired, Vec<serde_json::Value>), RuntimeError> {
     let site = entry
         .abi
         .approval_contract
@@ -364,15 +368,28 @@ fn build_approval_required(
         "labels": entry.abi.approval_contract.labels,
     }))
     .map_err(|err| RuntimeError::Marshal(format!("serialize approval predicate: {err}")))?;
-    Ok(OwnedApprovalRequired {
+    let named = site
+        .args
+        .iter()
+        .map(|arg| entry.abi.params.iter().position(|param| param.name == arg.name).and_then(|index| agent_args.get(index).cloned()))
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| !site.args.is_empty());
+    let (args, args_json) = match named {
+        Some(args) => {
+            let text = serde_json::Value::Array(args.clone()).to_string();
+            (args, text)
+        }
+        None => (agent_args.to_vec(), args_json.to_string()),
+    };
+    Ok((OwnedApprovalRequired {
         site_name: site.label,
         predicate_json,
-        args_json: args_json.to_string(),
+        args_json,
         rationale_prompt: format!(
             "Agent `{}` requires approval before executing dangerous effects.",
             entry.abi.name
         ),
-    })
+    }, args))
 }
 
 fn emit_embedded_rejected_approval(approval: &OwnedApprovalRequired, args: &[serde_json::Value]) {

@@ -1,0 +1,67 @@
+# A library never takes its host down
+
+**Status:** proposed 2026-12-03. No grammar change: nothing in Corvid source changes. This changes what a compiled library does when something fails inside it.
+**Owner:** backend (Claude Code, Mac session).
+**Builds on:** [`try ... else` in native code](native-recoverable-failures.md) (TE-3), whose pending slot and early-return unwinding this extends.
+
+## The problem
+
+A Corvid library (`corvid build --target cdylib` or `staticlib`) is loaded into a host process: a Python service, a C++ trading engine, a Swift app. Today, when something fails inside an agent the host calls, the library ends the whole host process:
+
+- **A denied approval traps.** `corvid_approve_sync` returns `false` and the compiled code executes a trap (`TrapCode::unwrap_user(1)`): the host dies with `SIGILL`. Found building OA-2: an approver that says "no" at an `approve` inside the agent kills the program that asked. Only the check a library makes *before* the agent runs answers gracefully, with `CORVID_CALL_APPROVAL_REQUIRED`.
+- **Checked arithmetic, refinements and unmatched values trap** (`INTEGER_OVERFLOW`, `unwrap_user(2)`, `unwrap_user(3)`): eleven trap sites in native lowering.
+- **Runtime entry points exit or abort.** A tool or prompt failure that is not an outage, a budget stop, a replay divergence and an arithmetic error in a runtime-owned operation call `exit(1)` (seven places in `ffi_bridge`), so a library's failing tool ends its host.
+
+A native *binary* is right to stop: that is a program reporting its own failure. A library is a guest. A guest that kills its host for a "no", an overflow or a failing tool cannot be trusted where failure is expensive, which is exactly where a library is most useful: flight software calling a planning agent, a payments engine calling a refund policy. It also contradicts the C ABI the library advertises, whose `CorvidCallStatus` already has `ApprovalRequired`, `BudgetExceeded` and `RuntimeError`.
+
+## The design
+
+The host sees no new API. Every failure inside a library call comes back as the status the C ABI already declares:
+
+```c
+CorvidCallStatus status = corvid_call_agent("issue_refund", args, len, &result, &result_len, &observation, &approval);
+switch (status) {
+    case CORVID_CALL_OK:                 /* result holds the JSON answer */
+    case CORVID_CALL_APPROVAL_REQUIRED:  /* approval names the site that was refused */
+    case CORVID_CALL_BUDGET_EXCEEDED:    /* the agent's @budget ran out */
+    case CORVID_CALL_RUNTIME_ERROR:      /* result holds {"error": "integer overflow in `total * 100`"} */
+}
+/* in every case the host is still running, and the next call works */
+```
+
+How it works, reusing TE-3:
+
+1. **Every failure is held in a library.** In a library build, a runtime entry point that fails holds the failure in the pending slot instead of exiting, whatever its kind, and returns zero bits, as TE-3 already does for an outage. The held failure keeps its kind: `ApprovalDenied { label, args }`, `BudgetExceeded`, or `Error { message }`. A binary keeps today's behaviour: it stops with the same message and status.
+2. **`approve` is a call that can fail.** `corvid_approve_sync` holds `ApprovalDenied` instead of returning `false` to a trap. The outage plan counts an `approve` statement as a call that can fail, so the compiler emits the slot test after it and unwinds.
+3. **Traps become held failures.** In a library, each trap block (overflow, refinement, unmatched value) calls `corvid_fail(kind, message)` and leaves by the same early return. The TE-3 expansion already hoists a call that can fail out of an expression into a statement it can unwind from; an arithmetic operation that can overflow is hoisted the same way, so every owned value is released by the drops the ownership pass places, and reference counts stay exact.
+4. **The C entry point maps it.** After the compiled symbol returns, the catalog invoker takes the slot: `ApprovalDenied` becomes `CORVID_CALL_APPROVAL_REQUIRED` with the refused approval filled in, `BudgetExceeded` becomes `CORVID_CALL_BUDGET_EXCEEDED`, and anything else becomes `CORVID_CALL_RUNTIME_ERROR` with the message as `{"error": ...}`. The run's trace records the failure as the interpreter records it, so replay takes the same path.
+5. **One call at a time.** The native heap is single-threaded: reference counts are plain integers (`runtime/alloc.c`: "Non-atomic refcount: Corvid is single-threaded today") and the collector's tracking lists are global. Yet nothing stops a host from calling `corvid_call_agent`, or an exported agent symbol, from two threads at once, which corrupts the heap; and the pending slot is one process-wide value, so one call's failure would surface in another. Every library entry point (the catalog's C API and each exported `pub extern "c"` agent) therefore takes one process-wide lock for the call. It is re-entrant, because a host callback the library calls (a tool registered from C) may call back into the library on the same thread. A host calling from many threads is served one call at a time, correctly, instead of racing. Found writing this proposal.
+
+A native binary does not change: every failure still stops it with today's message and status.
+
+## Alternatives considered
+
+- **Catch the trap with a signal handler and `siglongjmp` to the C entry point.** No change to code generation, but it skips every drop between the trap and the entry point (the values leak, and the collector can never free them), jumps over Rust frames (undefined behaviour), and installs a process-wide `SIGILL`/`SIGTRAP` handler inside someone else's process. Refused.
+- **Unwind with Rust panics through native frames (`extern "C-unwind"`, emitted unwind tables).** It needs no slot tests, but Cranelift frames have no landing pads for Corvid's drops, so owned values leak on every failure, and a panic crossing the C ABI into a host built without unwinding aborts anyway. Refused.
+- **Run each library call on a child process.** Total isolation, but a process per call costs milliseconds, loses the library's warm state (models opened, connections pooled) and makes the C ABI's zero-copy results impossible. Refused.
+- **Refuse to build a library whose agents can fail.** Honest, but nearly every agent can overflow or reach an approval, so it would refuse almost every library. Refused as a design; it is also not needed as a narrowing, since TE-3 already built the mechanism.
+
+## Across the tiers
+
+- **Backend:** a Corvid policy or agent embedded in a server written in another language is safe to embed. A refused refund, a spent budget or an overflow is a status the server handles, never a crash that takes down every request it was serving.
+- **Frontend:** a browser or app shell that hosts a compiled library (the WebAssembly target follows the same rule in its own slice) shows the failure as a message, with the refused approval's label and arguments ready for an approval screen, because the status carries them.
+- **AI:** an assistant acting through a library-hosted action gets "approval required for `IssueRefund`" as a typed answer it can relay to the person, rather than a dead tool. This is the shared-actions promise: the same action definition answers a person and an agent, in every host, without the host being able to crash.
+
+## Slices
+
+- [ ] LF-0. One call at a time: a process-wide re-entrant lock around every library entry point, the catalog's C API and each exported agent's wrapper. Test: two host threads calling the same library in a loop under the leak detector finish with every count exact, where today they can corrupt the heap. This comes first: it is a memory-safety hole, not only a failure path.
+- [ ] LF-1. The catalog invoker clears the pending slot before each call and maps a held failure to the C status. `approve` counted as a call that can fail; `corvid_approve_sync` holds `ApprovalDenied` in a library. Tests: in a built library, an approver that denies at the site returns `CORVID_CALL_APPROVAL_REQUIRED` naming the site, and the next call on the same library succeeds.
+- [ ] LF-2. Every `exit`/`abort` in `ffi_bridge` that a program can cause (tool and prompt failures that are not outages, budget stops, runtime-owned arithmetic, replay divergence) holds in a library. Internal errors that a program cannot cause (a corrupt canonical value) still abort, since continuing would be unsound. Test per kind: the host survives and reads the status.
+- [ ] LF-3. Overflow, refinement and unmatched-value traps hold in a library, through the TE-3 expansion. Test: an overflowing agent returns `CORVID_CALL_RUNTIME_ERROR` naming the expression, under the leak detector, and a benchmark shows the cost of the added tests on an arithmetic-heavy agent.
+- [ ] LF-4. Positions TE-3 cannot unwind from yet (a lambda body, a `match` arm, a guard, `parallel` arms) widen with TE-3's own widening on the roadmap. Until then a failure there still stops the host, and the library reference says so by name.
+
+## Not in scope
+
+- WebAssembly, whose host boundary is JavaScript: the same rule in its own slice, since a WebAssembly trap already becomes a catchable JavaScript exception.
+- Changing what a native binary does on failure.
+- A Corvid-level way to catch a denied approval (`try approve ...`); approvals stay uncatchable by `try`, as on the interpreter.

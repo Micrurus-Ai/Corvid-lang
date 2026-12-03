@@ -123,7 +123,7 @@ pub(super) fn lower_json_decode(
 ) -> Result<ClValue, CodegenError> {
     let Type::Result(target, _) = &expr.ty else {
         return Err(CodegenError::cranelift(
-            format!("`from_json` is typed `{}`, not a Result", expr.ty.display_name()),
+            format!("`from_json` is typed `{}`, not a Result", runtime.type_name(&expr.ty)),
             expr.span,
         ));
     };
@@ -132,7 +132,7 @@ pub(super) fn lower_json_decode(
         return Err(CodegenError::not_supported(
             format!(
                 "decoding JSON into `{}` - a type in it has no native form; use the interpreter tier (`corvid run --tier interp`)",
-                target.display_name()
+                runtime.type_name(&target)
             ),
             expr.span,
         ));
@@ -172,7 +172,7 @@ pub(super) fn lower_json_decode_or_trap(
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
     if !native_public_json_type(target, &types) {
         return Err(CodegenError::not_supported(
-            format!("decoding JSON into `{}` - a type in it has no native form", target.display_name()),
+            format!("decoding JSON into `{}` - a type in it has no native form", runtime.type_name(&target)),
             span,
         ));
     }
@@ -214,7 +214,7 @@ pub(super) fn lower_json_encode(
         return Err(CodegenError::not_supported(
             format!(
                 "encoding `{}` as JSON - a type in it has no native form; use the interpreter tier (`corvid run --tier interp`)",
-                receiver_ty.display_name()
+                runtime.type_name(&receiver_ty)
             ),
             span,
         ));
@@ -335,7 +335,7 @@ pub(super) fn json_plan(
             CodegenError::cranelift(
                 format!(
                     "internal compiler error: no typeinfo was emitted for {shape:?}, which decoding `{}` allocates",
-                    target.display_name()
+                    runtime.type_name(&target)
                 ),
                 span,
             )

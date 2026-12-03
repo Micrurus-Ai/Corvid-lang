@@ -836,3 +836,106 @@ agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext)
         std::mem::forget(lib);
     }
 }
+
+/// Approvers OA-2 in a library: a per-site agent is checked, when it
+/// loads, against the approval it decides, `approve EchoString(value)`,
+/// whose argument is `value: String`. One that matches decides that
+/// approval; one with a different argument, or for an approval the library
+/// never asks for, is refused by name.
+#[test]
+fn a_per_site_approver_is_checked_against_the_librarys_approvals() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_catalog_library();
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        register_echo_string_callback(&lib);
+        let register_source: libloading::Symbol<
+            unsafe extern "C" fn(*const c_char, f64, *mut *mut c_char) -> CorvidApproverLoadStatus,
+        > = lib.get(b"corvid_register_approver_from_source").expect("resolve register");
+        let clear_source: libloading::Symbol<unsafe extern "C" fn()> =
+            lib.get(b"corvid_clear_approver").expect("resolve clear");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let free_result: libloading::Symbol<unsafe extern "C" fn(*mut c_char)> =
+            lib.get(b"corvid_free_result").expect("resolve corvid_free_result");
+        let register = |source: &str| -> (CorvidApproverLoadStatus, String) {
+            let path = write_approver_source(&built._temp, source);
+            let path_c = CString::new(path.to_string_lossy().to_string()).unwrap();
+            let mut error = std::ptr::null_mut();
+            let status = register_source(path_c.as_ptr(), 1.0, &mut error);
+            let message = if error.is_null() { String::new() } else { CStr::from_ptr(error).to_string_lossy().into_owned() };
+            (status, message)
+        };
+
+        let (status, message) = register(
+            r#"
+agent approve_echo_string(site: ApprovalSite, value: Int, ctx: ApprovalContext) -> ApprovalDecision:
+    return ApprovalDecision(true, "any")
+"#,
+        );
+        assert_eq!(status, CorvidApproverLoadStatus::BadSignature, "{message}");
+        assert!(message.contains("`value: String`") && message.contains("approve EchoString"), "{message}");
+
+        let (status, message) = register(
+            r#"
+agent approve_send_email(site: ApprovalSite, to: String, ctx: ApprovalContext) -> ApprovalDecision:
+    return ApprovalDecision(true, "any")
+
+agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext) -> ApprovalDecision:
+    return ApprovalDecision(false, "no")
+"#,
+        );
+        assert_eq!(status, CorvidApproverLoadStatus::BadSignature, "{message}");
+        assert!(message.contains("approve_send_email") && message.contains("EchoString"), "{message}");
+
+        let (status, message) = register(
+            r#"
+agent approve_echo_string(site: ApprovalSite, value: String, ctx: ApprovalContext) -> ApprovalDecision:
+    return ApprovalDecision(value == "vip", "checked " + value)
+"#,
+        );
+        assert_eq!(status, CorvidApproverLoadStatus::Ok, "{message}");
+        let agent = CString::new("maybe_dangerous").unwrap();
+        let call = |args: &str| {
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            let text = if result.is_null() {
+                None
+            } else {
+                let text = CStr::from_ptr(result).to_str().unwrap().to_owned();
+                free_result(result);
+                Some(text)
+            };
+            (status, text)
+        };
+        assert_eq!(call(r#"[true,"vip"]"#), (CorvidCallStatus::Ok, Some("\"vip\"".to_string())));
+        assert_eq!(call(r#"[true,"guest"]"#), (CorvidCallStatus::ApprovalRequired, None), "the per-site agent denies a guest");
+        clear_source();
+        std::mem::forget(lib);
+    }
+}
