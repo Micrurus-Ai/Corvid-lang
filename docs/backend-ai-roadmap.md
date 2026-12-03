@@ -708,6 +708,8 @@ Order amendment: Real-time connections starts before Shared action declarations 
 
 Typed JSON encode and decode to Decimal money, durations and time zones are the foundation. Interoperability (Python interoperability on every target, Python ecosystem acceptance, Server-side npm interoperability) and built-in capability (Text and encoding to Decimal money, durations and time zones, Typed persistence onward) advance together, so a developer always has a typed path to a capability before Corvid gains a built-in version of it.
 
+- [ ] **Serve tests choose a port, free it, then start the server on it, so a test run in parallel can take the same port and receive another test's requests.** That is what made `a_durable_run_that_fails_to_run_is_retried_as_its_retry_says` fail on #180: its requests reached another test's server, whose action has no `divisor`. Done 2026-12-03 for the durable-run tests: `corvid serve --listen 127.0.0.1:0` binds a port the operating system chooses and prints it, and `serve_support::serve_on_its_own_port` starts serve that way and reads the port back. Stronger, still to do: every serve test does the same. 15 test files still choose their port first (`grep -l 'TcpListener::bind(("127.0.0.1", 0))' crates/corvid-cli/tests`). Found 2026-12-03.
+
 ### Coordination with frontend development
 
 Backend and AI semantics are owned here. Changes to shared types, actions or parser rules are proposed to frontend development first and built after one working day without objection, and revised on both sides if an objection comes later (AGENTS.md, "Decide by these laws, then build", amended 2026-11-26). The shared points in this queue are:

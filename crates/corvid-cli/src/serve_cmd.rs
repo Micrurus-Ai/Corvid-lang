@@ -845,7 +845,10 @@ pub(crate) fn cmd_serve(
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("bind {addr}"))?;
-        println!("corvid serve: listening on http://{addr}");
+        // The address bound, so `--listen 127.0.0.1:0` reports the port the
+        // operating system chose.
+        let bound = listener.local_addr().unwrap_or(addr);
+        println!("corvid serve: listening on http://{bound}");
         // The program is compiled once, at start; a reload does not pick up
         // an edit (first-hour audit, macOS stumble 13). Reloading on a source
         // change comes with `corvid dev` (52n).
