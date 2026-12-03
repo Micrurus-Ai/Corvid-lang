@@ -310,9 +310,9 @@ try {
             $artifacts = Join-Path $buildDir "$target/release"
             $toolsDir = New-Item -ItemType Directory -Path (Join-Path $stage 'bin')
             $libDir = New-Item -ItemType Directory -Path (Join-Path $stage 'lib')
-            cargo build --locked --release --target $target --target-dir $buildDir -p corvid-runtime
+            cargo build --locked --release --target $target --target-dir $buildDir -p corvid-native-runtime
             if ($LASTEXITCODE -ne 0) { throw "Corvid runtime build failed" }
-            Copy-Item -LiteralPath (Join-Path $artifacts 'corvid_runtime.lib') -Destination $libDir.FullName
+            Copy-Item -LiteralPath (Join-Path $artifacts 'corvid_native_runtime.lib') -Destination $libDir.FullName
             cargo build --locked --release --target $target --target-dir $buildDir -p corvid-cli -p corvid-lsp
             if ($LASTEXITCODE -ne 0) { throw "Corvid source build failed" }
             foreach ($exe in 'corvid.exe', 'corvid-lsp.exe') {

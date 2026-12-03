@@ -76,7 +76,7 @@ jobs:
           restore-keys: ${{ runner.os }}-workspace-deps-
 
       - name: Build the runtime archive for native integration tests
-        run: cargo build --locked -p corvid-runtime -p corvid-python
+        run: cargo build --locked -p corvid-native-runtime -p corvid-python
 
       - name: cargo check --workspace
         run: cargo check --locked --workspace --all-targets
@@ -533,20 +533,20 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      # ORDER MATTERS — build corvid-runtime BEFORE corvid-cli.
+      # ORDER MATTERS — build corvid-native-runtime BEFORE corvid-cli.
       #
       # `corvid verify --corpus tests/corpus` (below) compiles each
       # corpus fixture to a native binary, which means the native
-      # codegen path needs `libcorvid_runtime.a` on disk to link
-      # against. `crates/corvid-runtime/Cargo.toml` declares
+      # codegen path needs `libcorvid_native_runtime.a` on disk to link
+      # against. `crates/corvid-native-runtime/Cargo.toml` declares
       # `crate-type = ["lib", "staticlib"]`, but cargo only emits
       # ALL crate-type outputs when the crate is the build TARGET
       # of the cargo invocation, not when it's pulled in as a
       # dependency. If `cargo build -p corvid-cli --release` runs
-      # first, corvid-runtime gets compiled as an rlib dep of the
+      # first, corvid-native-runtime gets compiled as an rlib dep of the
       # cli — only the rlib and the cli's binary are emitted, the
       # staticlib output is not produced. A later
-      # `cargo build -p corvid-runtime --release` then short-
+      # `cargo build -p corvid-native-runtime --release` then short-
       # circuits on cargo's incremental-rebuild fingerprint
       # ("crate is up-to-date, sources unchanged") and never
       # re-runs the link step, so the staticlib STILL doesn't land
@@ -555,7 +555,7 @@ jobs:
       # per-crate-type-output, so once the rlib is "fresh" the
       # staticlib emission stays skipped.
       #
-      # The reliable fix is to make corvid-runtime the build TARGET
+      # The reliable fix is to make corvid-native-runtime the build TARGET
       # first, so cargo emits both rlib AND staticlib in the same
       # link step. The subsequent CLI build then reuses the cached
       # rlib for the dependency edge and only compiles the cli
@@ -577,17 +577,17 @@ jobs:
       # `./target/release/corvid`) or via the explicit
       # `CORVID_RUNTIME_STATICLIB_OVERRIDE` /
       # `CORVID_STATICLIB_DIR` env vars.
-      - name: Build corvid-runtime staticlib (must precede CLI build)
-        run: cargo build -p corvid-runtime --release
+      - name: Build corvid-native-runtime staticlib (must precede CLI build)
+        run: cargo build -p corvid-native-runtime --release
 
       - name: Build CLI
         run: cargo build -p corvid-cli --release
 
       # Sanity check — fail loudly here rather than in the verify
       # step's opaque linker error if the staticlib didn't land.
-      - name: Assert corvid-runtime staticlib is on disk
+      - name: Assert corvid-native-runtime staticlib is on disk
         run: |
-          ls -la target/release/libcorvid_runtime.a
+          ls -la target/release/libcorvid_native_runtime.a
 
       # Invention #6 + #7: every built-in dimension and every custom
       # dimension declared in the project's corvid.toml must satisfy

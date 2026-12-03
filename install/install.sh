@@ -344,8 +344,8 @@ if [ "$installed" -eq 0 ]; then
         build_dir="${CARGO_TARGET_DIR:-$tmp/build}"
         artifacts="$build_dir/$target/release"
         mkdir -p "$stage/bin" "$stage/lib"
-        cargo build --locked --release --target "$target" --target-dir "$build_dir" -p corvid-runtime
-        cp "$artifacts/libcorvid_runtime.a" "$stage/lib/"
+        cargo build --locked --release --target "$target" --target-dir "$build_dir" -p corvid-native-runtime
+        cp "$artifacts/libcorvid_native_runtime.a" "$stage/lib/"
         cargo build --locked --release --target "$target" --target-dir "$build_dir" -p corvid-cli -p corvid-lsp
         cp "$artifacts/corvid" "$artifacts/corvid-lsp" "$stage/bin/"
     )

@@ -13,6 +13,12 @@
 
 use corvid_macros::tool;
 
+// The archive this one replaces at link time (through
+// `CORVID_RUNTIME_STATICLIB_OVERRIDE`) carries the runtime, the
+// interpreter and the stamp a native link checks; linking the crate here
+// keeps all three in this archive.
+pub use corvid_native_runtime;
+
 fn env_i64(key: &str) -> i64 {
     std::env::var(key)
         .ok()

@@ -21,6 +21,9 @@ corvid-time     = { workspace = true }
 # runtime agree: the connector specs it embeds and the list of tools the
 # runtime implements (native dispatch).
 corvid-runtime  = { workspace = true }
+# The archive every native build links, built whenever this crate is,
+# and the stamp a link checks it against.
+corvid-native-runtime = { workspace = true }
 corvid-prompt-format = { workspace = true }
 
 cranelift-codegen  = "0.116"
