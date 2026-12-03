@@ -1,0 +1,57 @@
+# Local models in native code
+
+Written 2026-12-03 by the Mac session, for the roadmap item "Native and WebAssembly calls of a local model, and native tensors" (item 10, Native model inference). Desktop handed the item over the same day. No grammar changes: a program that runs on the interpreter today compiles natively unchanged.
+
+## The problem
+
+A program that imports a model runs only on the interpreter. `native_ability` refuses the native tier for any `import model` (`crates/corvid-driver/src/native_ability.rs:348`, `NotNativeReason::ModelImport`), and code generation refuses `Tensor`, `Segment`, `model.Outputs` and `Embedding` values and all eight model call kinds (`NATIVE_TENSOR_REQUIREMENTS`, `crates/corvid-codegen-cl/src/map_support.rs:4`). That includes the hosted ones: `embed`, `speak`, `draw` and hosted `transcribe`. A prompt routed to a local GGUF language model is refused too.
+
+The cost is that the programs where native code matters most are interpreter-only: an edge service classifying with ONNX, a desktop tool answering from a local model, a batch job embedding documents. Native code is where a model call's latency budget is tightest and its deployment simplest, with one binary and no Python.
+
+## The design
+
+The interpreter's model path stays the one implementation. Native code reaches it through runtime exports, as it already reaches prompts, tools and approvals, so tracing, replay, hash identity, budgets and effects are the same code on both tiers.
+
+1. **A tensor is a runtime-owned heap object.** It follows the secret object exactly: a refcounted `corvid_typeinfo_Tensor` object (`runtime/alloc.c`) whose payload points to an `Arc<corvid_models::TensorValue>`. The final release, or a collector sweep, drops it through a `weak_fn`. Compiled code only retains, releases and passes it. The constructors (`Tensor.float32(values, shape)` and the other four), `shape()` and `to_list()` are runtime exports, so element types, shape checks and errors are the interpreter's, verbatim. At an entry boundary a tensor crosses as its public JSON form (`TensorValue::to_json` / `from_json`), as every other value does.
+2. **A native binary opens its models at startup and refuses to start without them.** The driver already opens every model at check time and knows its format, backend and SHA-256. Code generation embeds that as JSON (alias, declaring module, path as written, format, backend, SHA-256), and the generated `main` registers it through `corvid_register_local_models` before the runtime is built, as `corvid_register_models` and `corvid_register_traces` already work. The runtime opens each file then and refuses to start, naming the alias and the file, if one is missing or **its SHA-256 differs from the one the program was compiled against**. That check applies even without a `hash:` pin, because native code has already been specialised to that file's signature; a different file is a different program.
+   - **Where the file is found** is never guessed. On the interpreter a model path is relative to the file that imports it, but a native binary does not know where its source was. So the path is resolved against the directory that holds the binary, keeping the source's layout: a program built from `app/main.cor` that imports `models/scorer.onnx` finds `models/scorer.onnx` beside the binary, from any working directory. `corvid build` prints each model path the binary will look for, the reference states the rule, and the startup refusal names the resolved path. Resolving against the working directory was rejected because a binary's meaning would then change with where it is started.
+3. **A model call is one export.** `corvid_model_call(alias, module, inputs, count)` runs `Runtime::call_model`, which emits the same `model_call` and `model_result` events and is served the same way by replay and differential replay. A model with one output returns a tensor. A model with several returns `model.Outputs` as a native record whose fields are tensors, built through the record layout every native struct uses.
+4. **The other call kinds use the same pattern:**
+   - tokenizers: `encode` returns a tensor, `decode` takes a tensor and returns `String`, `count` returns `Int`;
+   - `embed` returns an `Embedding`, which is a tensor with its model's identity;
+   - `rerank` returns `List<Ranked<T>>`, decoded through the typed-JSON plan native code already uses;
+   - hosted `speak`, `draw` and `transcribe` call the same runtime functions the interpreter calls.
+5. **A prompt routed to a local language model.** The runtime registers the opened GGUF model as its local adapter (`register_local_language_model`) in `build_embedded_corvid_runtime`. Prompts route exactly as they do on the interpreter, and the compile-time context and schema checks in `pipeline/local_prompts.rs` already run before code generation.
+6. **The archive links models only when a program uses one.** `corvid-native-runtime` is built with the runtime's `local-models` feature. As with the interpreter in OA-1, a binary that calls no model never references those exports, so the linker leaves `tract`, `candle` and the tokenizers out, and executables that use no model do not grow. NL-1 measures this, using the same `nm` check as OA-1.
+
+## What stays refused, and why
+
+- **A local `transcribe`.** It returns `Stream<Segment>`, and native code has no streams yet (`lowering/agent.rs:426`, "Stream lowering is not yet implemented"). It stays refused by name until native streams land. The roadmap gets a `- [ ]` item placed after native streams, saying so.
+- **WebAssembly.** Running a model in a browser or at the edge is the placement decision B37 that the native-model-inference proposal deferred: in the page through ONNX Runtime Web, on a server the page calls, or not at all. That choice belongs to the owner, as model bundling does. The wasm target keeps refusing model calls with the B37 message. When B37 is decided, the host-import shape this proposal uses natively (one `models.<alias>` import taking and returning tensors as public JSON) is the starting point.
+
+## Alternatives considered
+
+- **Tensors as slot-map handles (the grounded-value pattern).** They are cheap to pass, but a handle is a `u64` with no refcount, so a tensor kept in a list or a record would need manual release, and a forgotten handle leaks for the life of the process. The secret object is refcounted and collected like every other heap value.
+- **Tensors as native-laid-out arrays, with element data in compiled memory.** Element access would be faster, but every model call would copy into and out of `tract` or `candle`, and shape checking, element conversion and JSON would all need a second implementation in code generation. That is the duplication the "single source of truth" rule forbids. Element-level native arithmetic is the separate roadmap item "Tensors with checked shapes" (B34), and this design does not block it.
+- **Re-opening the model on every call.** It needs no registry, but it reloads weights per call, which is seconds for a GGUF model.
+- **Checking the file's hash only when the source pins it.** That matches the interpreter, but a native binary is specialised to the file's signature at compile time, so a silently swapped file could fail deep inside a call instead of at startup.
+
+## Across the tiers
+
+- **Backend:** an inference service or batch job ships as one native binary that refuses to start with the wrong weights, with no Python and no interpreter.
+- **Frontend:** nothing changes for pages. A tensor or `model.Outputs` crosses a route in the public JSON form the SDKs already read (Swift, Kotlin, Python and TypeScript since 2026-12-03).
+- **AI:** an assistant reaches a model only through a declared action, as before. In a native build its call carries the same trace, budget and replay as on the interpreter, so an assistant's use of a local model is auditable identically on both tiers.
+
+## Slices
+
+- [ ] NL-1. Native tensors: the heap object and typeinfo, the constructor and method exports, crossing entry boundaries as JSON, `native_ability` allowing a program with tensors but no model call, and the size check. Tests: tensor round trips and refusals match the interpreter (parity), and a binary that uses no tensor gains no `tract` symbols.
+- [ ] NL-2. Native model calls: models registered and opened at startup with the SHA-256 refusal, `corvid_model_call`, `model.Outputs` records, and trace and replay parity with the interpreter. Tests: a native run, its trace, replay without the weights, a wrong file refused at startup by name, and a missing file refused with its resolved path.
+- [ ] NL-3. Tokenizers, `embed`, `rerank`, and hosted `speak`, `draw` and `transcribe` natively.
+- [ ] NL-4. Prompts routed to a local GGUF model natively, with the local adapter registered at startup. A test compares answers and traces with the interpreter.
+- Filed on the roadmap rather than sliced here: a local `transcribe` once native streams exist, and WebAssembly once B37 is decided.
+
+## Not in scope
+
+- Element-wise tensor arithmetic in compiled code (B34).
+- Choosing, bundling or downloading a model (owner's decision; B21 F4).
+- The browser and edge placement of models (B37).
