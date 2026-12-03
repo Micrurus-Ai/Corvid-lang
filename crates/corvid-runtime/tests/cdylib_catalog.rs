@@ -1107,3 +1107,62 @@ agent echo(value: String) -> String:
         std::mem::forget(lib);
     }
 }
+
+/// Library failures LF-0: a host may call a library from many threads at
+/// once. The native heap is single-threaded, so the library serves one
+/// call at a time; two threads calling an agent that allocates both get
+/// every answer right, and the host keeps running.
+#[test]
+fn two_host_threads_calling_at_once_are_served_one_call_at_a_time() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_catalog_library();
+    unsafe {
+        let lib: &'static Library = Box::leak(Box::new(Library::new(&built.path).expect("load library")));
+        type CallAgent = unsafe extern "C" fn(
+            *const c_char,
+            *const c_char,
+            usize,
+            *mut *mut c_char,
+            *mut usize,
+            *mut u64,
+            *mut CorvidApprovalRequired,
+        ) -> CorvidCallStatus;
+        let call_agent: CallAgent = *lib.get::<CallAgent>(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let free_result: unsafe extern "C" fn(*mut c_char) =
+            *lib.get::<unsafe extern "C" fn(*mut c_char)>(b"corvid_free_result").expect("resolve corvid_free_result");
+        let threads: Vec<_> = (0..2)
+            .map(|worker| {
+                std::thread::spawn(move || {
+                    let agent = CString::new("call_helper").unwrap();
+                    for round in 0..300 {
+                        let args = CString::new(format!("[\"w{worker}-{round}\"]")).unwrap();
+                        let mut result = std::ptr::null_mut();
+                        let mut result_len = 0usize;
+                        let mut approval = CorvidApprovalRequired {
+                            site_name: std::ptr::null(),
+                            predicate_json: std::ptr::null(),
+                            args_json: std::ptr::null(),
+                            rationale_prompt: std::ptr::null(),
+                        };
+                        let status = call_agent(
+                            agent.as_ptr(),
+                            args.as_ptr(),
+                            args.as_bytes().len(),
+                            &mut result,
+                            &mut result_len,
+                            std::ptr::null_mut(),
+                            &mut approval,
+                        );
+                        assert_eq!(status, CorvidCallStatus::Ok);
+                        let text = CStr::from_ptr(result).to_str().unwrap().to_owned();
+                        free_result(result);
+                        assert_eq!(text, "\"wrapped\"");
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("a host thread finished");
+        }
+    }
+}

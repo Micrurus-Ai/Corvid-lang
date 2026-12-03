@@ -109,6 +109,9 @@ pub(in crate::lowering) const TRACE_RUN_COMPLETED_JSON_SYMBOL: &str = "corvid_tr
 pub(in crate::lowering) const RUNTIME_INIT_SYMBOL: &str = "corvid_runtime_init";
 pub(in crate::lowering) const RUNTIME_SHUTDOWN_SYMBOL: &str = "corvid_runtime_shutdown";
 pub(in crate::lowering) const RUNTIME_EMBED_INIT_SYMBOL: &str = "corvid_runtime_embed_init_default";
+/// One call at a time into a library (library failures LF-0).
+pub(in crate::lowering) const LIBRARY_ENTER_SYMBOL: &str = "corvid_library_enter";
+pub(in crate::lowering) const LIBRARY_LEAVE_SYMBOL: &str = "corvid_library_leave";
 pub(in crate::lowering) const SLEEP_MS_SYMBOL: &str = "corvid_sleep_ms";
 pub(in crate::lowering) const STRING_INTO_CSTR_SYMBOL: &str = "corvid_string_into_cstr";
 pub(in crate::lowering) const BEGIN_DIRECT_OBSERVATION_SYMBOL: &str =

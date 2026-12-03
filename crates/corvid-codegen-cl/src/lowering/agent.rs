@@ -86,6 +86,11 @@ pub(super) fn define_extern_c_wrapper(
         builder.switch_to_block(entry);
         builder.seal_block(entry);
 
+        // One call at a time: a host may call from many threads, and the
+        // native heap is single-threaded (library failures LF-0).
+        let enter_ref = module.declare_func_in_func(runtime.library_enter, builder.func);
+        builder.ins().call(enter_ref, &[]);
+
         // A library's runtime starts at its first call, so each exported
         // agent installs the model declarations first; only the first counts.
         if let Some(declarations) = &runtime.model_declarations {
@@ -182,6 +187,7 @@ pub(super) fn define_extern_c_wrapper(
                         agent.span,
                     ));
                 }
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[]);
             }
             Type::String => {
@@ -199,6 +205,7 @@ pub(super) fn define_extern_c_wrapper(
                     module.declare_func_in_func(runtime.string_into_cstr, builder.func);
                 let converted = builder.ins().call(into_cstr_ref, &[result]);
                 let converted_value = builder.inst_results(converted)[0];
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[converted_value]);
             }
             Type::Grounded(inner) if matches!(&**inner, Type::String) => {
@@ -221,6 +228,7 @@ pub(super) fn define_extern_c_wrapper(
                     module.declare_func_in_func(runtime.string_into_cstr, builder.func);
                 let converted = builder.ins().call(into_cstr_ref, &[result]);
                 let converted_value = builder.inst_results(converted)[0];
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[converted_value]);
             }
             Type::Grounded(_) => {
@@ -239,6 +247,7 @@ pub(super) fn define_extern_c_wrapper(
                 let capture_call = builder.ins().call(capture_ref, &[]);
                 let handle = builder.inst_results(capture_call)[0];
                 emit_grounded_handle_store(&mut builder, grounded_handle_ptr, handle);
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[result]);
             }
             // A record result leaves as an owned `const char*` holding its
@@ -264,6 +273,7 @@ pub(super) fn define_extern_c_wrapper(
                 let cstr = builder.inst_results(into_cstr_call)[0];
 
                 emit_release(&mut builder, module, runtime, result);
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[cstr]);
             }
             _ => {
@@ -277,6 +287,7 @@ pub(super) fn define_extern_c_wrapper(
                         agent.span,
                     )
                 })?;
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[result]);
             }
         }
@@ -293,6 +304,13 @@ pub(super) fn define_extern_c_wrapper(
         &format!("extern-c wrapper `{}`", agent.name),
     )?;
     Ok(())
+}
+
+/// Let the next call into the library in, just before an exported
+/// agent's wrapper returns, after its result is converted.
+fn emit_library_leave(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    let leave_ref = module.declare_func_in_func(runtime.library_leave, builder.func);
+    builder.ins().call(leave_ref, &[]);
 }
 
 pub(super) fn reject_unsupported_types(agent: &IrAgent) -> Result<(), CodegenError> {
