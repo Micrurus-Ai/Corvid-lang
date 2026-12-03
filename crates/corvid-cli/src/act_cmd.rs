@@ -33,7 +33,24 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             return Ok(1);
         }
     };
-    let actions = catalog(&ir)?;
+    // Sent to a server, an action the contract marks durable is started as
+    // a run and followed to its end (durable action runs DR-1).
+    let actions = match remote {
+        Some(_) => {
+            let generated_at = String::new();
+            match corvid_driver::compile_to_application_contract_with_config(&source, &file.display().to_string(), &generated_at, config.as_ref()) {
+                Ok(contract) => {
+                    let durable = contract.durable_action_names();
+                    crate::action_calls::catalog_marking_durable(&ir, &|name| durable.iter().any(|d| d == name))?
+                }
+                Err(diags) => {
+                    eprint!("{}", render_all_pretty(&diags, file, &source));
+                    return Ok(1);
+                }
+            }
+        }
+        None => catalog(&ir)?,
+    };
     let Some(endpoint) = actions.iter().find(|a| a.name == action) else {
         let declared: Vec<&str> = actions.iter().map(|a| a.name.as_str()).collect();
         eprintln!(
@@ -98,7 +115,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                 return Ok(1);
             }
         };
-        return crate::act_remote::call(&remote, &endpoint.path, &body);
+        return crate::act_remote::call(&remote, &endpoint.path, &body, endpoint.durable);
     }
 
     let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode)? else {

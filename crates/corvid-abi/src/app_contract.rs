@@ -77,6 +77,19 @@ pub struct ApplicationContract {
     pub connector_wire: ConnectorWire,
 }
 
+impl ApplicationContract {
+    /// The actions that run only as durable runs (durable action runs
+    /// DR-1): `corvid serve` keeps their runs durably, and `corvid act
+    /// --server` starts them as runs. One rule both read.
+    pub fn durable_action_names(&self) -> Vec<String> {
+        self.actions
+            .iter()
+            .filter(|action| action.progress.as_ref().is_some_and(|progress| progress.durable))
+            .map(|action| action.callable.name.clone())
+            .collect()
+    }
+}
+
 /// A declared `connector` in the contract (slice 52g-3d). Credentials
 /// are deliberately absent — only the secret REFERENCE names would ever
 /// be knowable, and even those are omitted; the contract advertises the

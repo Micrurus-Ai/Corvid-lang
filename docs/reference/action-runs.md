@@ -27,6 +27,8 @@ Location: /runs/r3Fk...
 
 An action that runs without a sign-in has no one to bind a run to, so `Prefer: respond-async` on it answers `400 respond_async_needs_sign_in`. Never retry the POST automatically. Reopening a page reads the same run.
 
+From the command line, `corvid act --server <url> --token-file <file> <action> ...` starts a durable action as a run with a grant and follows it to its end ([CLI reference](cli.md#calling-an-action-from-the-command-line)).
+
 ## Reading a run
 
 `GET /runs/<run>` answers the run's current state:

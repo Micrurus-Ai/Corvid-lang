@@ -459,12 +459,7 @@ pub(crate) fn cmd_serve(
     // to keep it and a declared retention for its result, and the action
     // needs a signed-in person to run as. Any of them missing refuses to
     // start, by name, never a fallback to memory that loses a paid batch.
-    let durable_actions: Vec<String> = contract
-        .actions
-        .iter()
-        .filter(|action| action.progress.as_ref().is_some_and(|progress| progress.durable))
-        .map(|action| action.callable.name.clone())
-        .collect();
+    let durable_actions: Vec<String> = contract.durable_action_names();
     let durable_settings = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
         Ok(settings) => settings,
         Err(problem) => {

@@ -354,9 +354,10 @@ pub(super) fn caller_is_starter(
 }
 
 /// The final state of a run from its action's outcome: a declared error
-/// result or a failure is `failed`, anything else `succeeded`. Serve has no
-/// way to cancel a whole run yet, so it never ends `cancelled`; a branch
-/// cancelled by a sibling's failure is counted in its group.
+/// result or a failure is `failed`, anything else `succeeded`. A run its
+/// person cancelled ends `cancelled` through the cancel route instead
+/// (CR-1); a branch cancelled by a sibling's failure is counted in its
+/// group.
 pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
     match outcome {
         Ok(Value::ResultErr(_)) | Err(_) => RunState::Failed,
