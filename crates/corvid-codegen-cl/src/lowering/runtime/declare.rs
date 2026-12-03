@@ -175,6 +175,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         currency_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
     }
     // B04 `Bytes`: the same one-word shape.
+    // Native local models NL-1 `Tensor`: the same one-word shape.
+    let mut tensor_operations = HashMap::new();
+    for operation in crate::tensor_methods::TensorOperation::all() {
+        tensor_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
+    }
     let mut bytes_operations = HashMap::new();
     for operation in crate::bytes_methods::BytesOperation::all() {
         bytes_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
@@ -304,6 +309,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let secret_typeinfo = module
         .declare_data("corvid_typeinfo_Secret", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Secret typeinfo: {e}"), Span::new(0, 0)))?;
+    // Native local models NL-1 — the runtime's `Tensor` object.
+    let tensor_typeinfo = module
+        .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare Tensor typeinfo: {e}"), Span::new(0, 0)))?;
     let map_typeinfo = module
         .declare_data("corvid_typeinfo_OrderedMap", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Map typeinfo: {e}"), Span::new(0, 0)))?;
@@ -854,6 +863,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         time_operations,
         currency_operations,
         bytes_operations,
+        tensor_operations,
         json_decode_typed: json_decode_typed_id,
         runtime_call: runtime_call_id,
         json_encode_typed: json_encode_typed_id,
@@ -869,6 +879,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         weak_clear_self: weak_clear_self_id,
         string_typeinfo: string_typeinfo_id,
         secret_typeinfo,
+        tensor_typeinfo,
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,

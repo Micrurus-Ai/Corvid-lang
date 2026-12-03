@@ -63,6 +63,8 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
     let types = rules.types;
     match ty {
         Type::Secret => rules.secrets,
+        // Native local models NL-1 — a tensor travels in its one JSON form.
+        Type::Tensor { .. } => true,
         // Native dispatch N4 — before the rewrite into its record, a
         // `Response<Body>` decodes wherever its body does.
         Type::Response(body) => decodable(body, rules, seen),

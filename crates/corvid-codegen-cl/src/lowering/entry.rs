@@ -492,7 +492,14 @@ fn prints_as_json(ty: &Type) -> bool {
 
 fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
     match ty {
-        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
+        // Native local models NL-1 — a returned tensor prints the
+        // interpreter's form; neither tier reads one from the command line.
+        Type::Tensor { .. } if role == "return" => Ok(()),
+        Type::Tensor { .. } => Err(CodegenError::not_supported(
+            format!("entry agent {role} of type `{}` - a tensor cannot be read from the command line; build one inside the program with `Tensor.float32(values, shape)` or the other constructors", ty.display_name()),
+            span,
+        )),
+        Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
             if native_public_json_type(ty, types) {
                 Ok(())
@@ -680,6 +687,21 @@ fn emit_entry_result_print(
         Type::Bytes => {
             let display = runtime.bytes_operations.get(&crate::bytes_methods::BytesOperation::Display).copied().ok_or_else(|| {
                 CodegenError::cranelift("the `Bytes` display operation was not declared", span)
+            })?;
+            let display = module.declare_func_in_func(display, builder.func);
+            let call = builder.ins().call(display, &[result_val]);
+            let text = builder.inst_results(call)[0];
+            builder.declare_value_needs_stack_map(text);
+            let r = module.declare_func_in_func(runtime.print_string, builder.func);
+            builder.ins().call(r, &[text]);
+            emit_release(builder, module, runtime, text);
+            emit_release(builder, module, runtime, result_val);
+        }
+        // Native local models NL-1 — `Tensor<Float32, [1, 2]> [1.5, 2]`,
+        // the interpreter's printed form, from the same `Display`.
+        Type::Tensor { .. } => {
+            let display = runtime.tensor_operations.get(&crate::tensor_methods::TensorOperation::Display).copied().ok_or_else(|| {
+                CodegenError::cranelift("the `Tensor` display operation was not declared", span)
             })?;
             let display = module.declare_func_in_func(display, builder.func);
             let call = builder.ins().call(display, &[result_val]);

@@ -345,6 +345,51 @@ pub(super) fn lower_expr(
             }
             Ok(found)
         }
+        // Native local models NL-1 — `Tensor.float32(values, shape)` and
+        // the other constructors, `shape()` and `to_list()`: the runtime
+        // builds and reads the tensor by the interpreter's rules, and stops
+        // the program with the interpreter's message when they are broken.
+        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::tensor_methods::is_native_tensor_method(*kind) => {
+            use crate::tensor_methods::TensorOperation;
+            let operation = |operation: TensorOperation| {
+                runtime.tensor_operations.get(&operation).copied().ok_or_else(|| {
+                    CodegenError::cranelift(format!("the tensor operation {operation:?} was not declared"), expr.span)
+                })
+            };
+            let (subject, subject_borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            )?;
+            let result = if let Some(element) = kind.tensor_constructor_element() {
+                let (shape, shape_borrowed) = lower_container_maybe_borrowed(
+                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                )?;
+                let code = builder.ins().iconst(I64, crate::tensor_methods::element_code(element));
+                let func = module.declare_func_in_func(operation(TensorOperation::New)?, builder.func);
+                let call = builder.ins().call(func, &[code, subject, shape]);
+                let result = builder.inst_results(call)[0];
+                if !shape_borrowed {
+                    emit_release(builder, module, runtime, shape);
+                }
+                result
+            } else {
+                let Type::List(item) = &expr.ty else {
+                    return Err(CodegenError::cranelift(format!("`{kind:?}` must return a list"), expr.span));
+                };
+                let capacity = builder.ins().iconst(I64, 0);
+                let list = allocate_slots(builder, module, runtime, item, capacity, expr.span)?;
+                let op = match kind {
+                    corvid_types::BuiltinMethodKind::TensorShape => TensorOperation::Shape,
+                    _ => TensorOperation::ToList,
+                };
+                let func = module.declare_func_in_func(operation(op)?, builder.func);
+                let call = builder.ins().call(func, &[subject, list]);
+                builder.inst_results(call)[0]
+            };
+            if !subject_borrowed {
+                emit_release(builder, module, runtime, subject);
+            }
+            Ok(result)
+        }
         IrExprKind::BuiltinMethod { kind, receiver, args } if crate::is_native_bytes_method(*kind) => {
             // An HMAC keyed by a `Secret` calls the entry point that opens
             // the runtime's secret object (N3b).

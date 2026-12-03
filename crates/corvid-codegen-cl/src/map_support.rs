@@ -1,7 +1,8 @@
 //! Map shapes shared by native eligibility, ownership analysis and lowering.
-/// Native code does not hold tensors yet (B51): a program with one runs on
-/// the interpreter, refused here by name, never degraded.
-pub const NATIVE_TENSOR_REQUIREMENTS: &str = "tensors (`Tensor<...>`), transcript `Segment`s and local model calls run on the interpreter; native tensors are planned (Native model inference)";
+/// Native code holds tensors (NL-1) but does not call models yet: a program
+/// with a model call, a transcript or an embedding runs on the interpreter,
+/// refused here by name, never degraded.
+pub const NATIVE_TENSOR_REQUIREMENTS: &str = "local model calls, transcript `Segment`s, a model's outputs record and embeddings run on the interpreter; native model calls are planned (native local models NL-2, NL-3)";
 
 pub const NATIVE_MAP_REQUIREMENTS: &str = "native maps require String, Decimal, time, currency, locale or Bytes keys and Int, String, text-held scalar, local record, List or Option values of supported types";
 

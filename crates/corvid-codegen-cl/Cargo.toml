@@ -25,6 +25,8 @@ corvid-runtime  = { workspace = true }
 # and the stamp a link checks it against.
 corvid-native-runtime = { workspace = true }
 corvid-prompt-format = { workspace = true }
+# A tensor constructor names its element type (native local models NL-1).
+corvid-models = { workspace = true }
 
 cranelift-codegen  = "0.116"
 cranelift-frontend = "0.116"

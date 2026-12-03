@@ -534,6 +534,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 || corvid_codegen_cl::is_native_time_method(*kind)
                 || corvid_codegen_cl::is_native_currency_method(*kind)
                 || corvid_codegen_cl::is_native_bytes_method(*kind)
+                || corvid_codegen_cl::tensor_methods::is_native_tensor_method(*kind)
                 || matches!(kind, corvid_types::BuiltinMethodKind::StringParseInt | corvid_types::BuiltinMethodKind::ResultIsOk | corvid_types::BuiltinMethodKind::ResultIsErr) => {
             scan_expr(receiver, current_return_ty, context)?;
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))

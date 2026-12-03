@@ -90,6 +90,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Secret` (native dispatch N3).
     pub secret_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
+    pub tensor_typeinfo: cranelift_module::DataId,
+    /// The runtime entry points native tensors use (NL-1).
+    pub tensor_operations: HashMap<crate::tensor_methods::TensorOperation, FuncId>,
     pub weak_box_typeinfo: cranelift_module::DataId,
     // Entry helpers used by the codegen-emitted `main`.
     pub entry_init: FuncId,
