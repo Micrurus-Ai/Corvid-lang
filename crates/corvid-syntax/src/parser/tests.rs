@@ -297,6 +297,30 @@ use corvid_ast::{Backoff, BackpressurePolicy, BinaryOp, Expr, Literal, ToolDecl,
         }
     }
 
+    /// Collector credentials CC-1: `auth:` inside `otlp(...)` takes each
+    /// connector form, by the connector rule; any other word is refused.
+    #[test]
+    fn an_export_takes_a_connector_credential() {
+        let export_of = |clause: &str| {
+            let src = format!("traces:\n    location: \"t\"\n    keep: 2 hours\n    export: otlp(env(\"E\"){clause})\n");
+            let tokens = crate::lex(&src).expect("lex");
+            let (file, errors) = crate::parse_file(&tokens);
+            (file, errors)
+        };
+        let auth_of = |clause: &str| {
+            let (file, errors) = export_of(clause);
+            assert!(errors.is_empty(), "{clause}: {errors:?}");
+            let corvid_ast::Decl::Traces(traces) = &file.decls[0] else { panic!("a traces declaration") };
+            traces.recording.as_ref().unwrap().export.as_ref().unwrap().auth.clone()
+        };
+        assert_eq!(auth_of(""), None);
+        assert!(matches!(auth_of(r#", auth: bearer(secret("T"))"#), Some(corvid_ast::ConnectorAuth::Bearer(_))));
+        assert!(matches!(auth_of(r#", auth: header("x-key", secret("K"))"#), Some(corvid_ast::ConnectorAuth::Header { ref name, .. }) if name == "x-key"));
+        assert!(matches!(auth_of(r#", auth: basic(secret("U"), secret("P"))"#), Some(corvid_ast::ConnectorAuth::Basic { .. })));
+        let (_, errors) = export_of(r#", headers: bearer(secret("T"))"#);
+        assert!(errors.iter().any(|e| format!("{e:?}").contains("`auth:`")), "{errors:?}");
+    }
+
     #[test]
     fn parses_a_fallback_that_names_the_failure() {
         match parse("try fetch_order(id) else failure -> describe(failure)") {

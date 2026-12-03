@@ -32,16 +32,34 @@ impl RunExporter {
     /// holds, as `OTEL_EXPORTER_OTLP_ENDPOINT` does: traces go to
     /// `<base>/v1/traces` and metrics to `<base>/v1/metrics`. Fails, naming
     /// the variable, when it is unset or empty.
-    pub fn from_endpoint_env(endpoint_env: &str, service_name: &str) -> Result<Self, String> {
+    ///
+    /// `auth` is the collector's credential (collector credentials CC-2):
+    /// its secret is read from the secret store now, so a program never
+    /// starts and then quietly drops its runs, and its header goes on both
+    /// the traces and the metrics posts. A missing secret fails, naming
+    /// it; the value is never printed, traced or put in an error.
+    pub fn from_endpoint_env(
+        endpoint_env: &str,
+        auth: Option<&crate::connectors::ConnectorAuthSpec>,
+        service_name: &str,
+    ) -> Result<Self, String> {
         let base = std::env::var(endpoint_env).ok().filter(|value| !value.trim().is_empty()).ok_or_else(|| {
             format!("`traces:` exports to the collector `{endpoint_env}` names, but `{endpoint_env}` is not set")
         })?;
         let base = base.trim().trim_end_matches('/');
-        let config = OtelExporterConfig {
+        let mut config = OtelExporterConfig {
             traces_endpoint: format!("{base}/v1/traces"),
             metrics_endpoint: format!("{base}/v1/metrics"),
             ..OtelExporterConfig::local(service_name)
         };
+        if let Some(auth) = auth {
+            let secrets = crate::secrets::SecretRuntime::new();
+            let resolve = |name: &str| secrets.read_env(name).ok().and_then(|read| read.value);
+            let (header, value) = crate::connectors::credential_header(auth, &resolve).map_err(|missing| {
+                format!("`traces:` sends the collector the secret `{missing}`, but `{missing}` is not set")
+            })?;
+            config.headers.insert(header, value);
+        }
         // The address can carry credentials, so it is never printed.
         let exporter = OtelHttpExporter::new(config)
             .map_err(|e| format!("cannot set up the client for the collector `{endpoint_env}` names: {e}"))?;
@@ -99,7 +117,7 @@ mod tests {
 
     #[test]
     fn an_unset_collector_variable_is_refused_by_name() {
-        let Err(error) = RunExporter::from_endpoint_env("CORVID_TEST_UNSET_OTLP_L4", "app") else {
+        let Err(error) = RunExporter::from_endpoint_env("CORVID_TEST_UNSET_OTLP_L4", None, "app") else {
             panic!("an unset variable must be refused")
         };
         assert!(error.contains("CORVID_TEST_UNSET_OTLP_L4"), "{error}");

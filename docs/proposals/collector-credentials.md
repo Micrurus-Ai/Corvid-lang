@@ -1,6 +1,6 @@
 # Credentials for the trace collector
 
-Status: proposed 2026-12-02. Shared grammar: frontend development parses `traces:` too, so it is built one working day after this is posted unless they object.
+Status: built 2026-12-03 (CC-1, CC-2); proposed 2026-12-02 and agreed by frontend development 2026-12-03. Shared grammar: frontend development parses `traces:` too, so it is built one working day after this is posted unless they object.
 
 ## The problem
 
@@ -50,8 +50,8 @@ traces_item ::= ...
 
 ## Slices
 
-- [ ] CC-1. Parser, checker and IR: `auth:` inside `otlp(...)`, through the connector rule. A secret name is checked as a connector's is. `TracesDeclaration` carries the auth and the grammar reference is updated.
-- [ ] CC-2. Runtime: `RunExporter` resolves the auth from the secret store at startup, refusing to start on a missing secret, and attaches the header to both signals. Tests: serve and a compiled binary each send the header to a local collector, and a missing secret stops each by name.
+- [x] CC-1 (2026-12-03). Parser, checker and IR: `auth:` inside `otlp(...)`, through the connector rule. A secret name is checked as a connector's is. `TracesDeclaration` carries the auth and the grammar reference is updated.
+- [x] CC-2 (2026-12-03). Runtime: `RunExporter` resolves the auth from the secret store at startup, refusing to start on a missing secret, and attaches the header to both signals. Tests: serve and a compiled binary each send the header to a local collector, and a missing secret stops each by name.
 
 ## Non-scope
 

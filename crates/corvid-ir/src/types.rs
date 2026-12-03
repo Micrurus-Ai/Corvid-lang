@@ -63,7 +63,9 @@ pub enum IrTraces {
     /// trace older than `keep_seconds` is deleted.
     /// `export` names the variable holding the collector each finished
     /// run is sent to (lineage L4), when the block declares one.
-    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64, export: Option<String> },
+    /// `export_auth` is the collector's credential, by secret name only
+    /// (collector credentials CC-1).
+    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64, export: Option<String>, export_auth: Option<IrConnectorAuth> },
 }
 
 /// An `action` (B10): the agent `name`, callable from outside the program

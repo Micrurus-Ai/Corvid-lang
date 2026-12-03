@@ -124,11 +124,15 @@ fn collector() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
             let mut request_line = String::new();
             std::io::BufRead::read_line(&mut reader, &mut request_line).unwrap_or(0);
             let mut length = 0usize;
+            // The request line, then each header lower-cased, one a line.
+            let mut head = request_line.trim().to_string();
             loop {
                 let mut header = String::new();
                 if std::io::BufRead::read_line(&mut reader, &mut header).unwrap_or(0) == 0 || header == "\r\n" {
                     break;
                 }
+                head.push('\n');
+                head.push_str(header.trim().to_ascii_lowercase().as_str());
                 if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap_or(0);
                 }
@@ -136,17 +140,27 @@ fn collector() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
             let mut body = vec![0u8; length];
             let _ = reader.read_exact(&mut body);
             let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
-            let _ = seen.send((request_line.trim().to_string(), String::from_utf8_lossy(&body).into_owned()));
+            let _ = seen.send((head, String::from_utf8_lossy(&body).into_owned()));
         }
     });
     (port, received)
 }
 
 fn serve_exporting(collector_env: Option<&str>) -> Result<ServedApp, String> {
+    serve_exporting_with(collector_env, "", None)
+}
+
+/// [`serve_exporting`] with `auth` written after the address, as
+/// `, auth: ...`, and the secret `CORVID_TEST_COLLECTOR_KEY` set to
+/// `secret` when given.
+fn serve_exporting_with(collector_env: Option<&str>, auth: &str, secret: Option<&str>) -> Result<ServedApp, String> {
     let dir = tempfile::tempdir().unwrap();
     let traces = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
-    let program = PROGRAM.replace("    keep: 720 hours\n", "    keep: 720 hours\n    export: otlp(env(\"CORVID_TEST_OTLP_L4\"))\n");
+    let program = PROGRAM.replace(
+        "    keep: 720 hours\n",
+        &format!("    keep: 720 hours\n    export: otlp(env(\"CORVID_TEST_OTLP_L4\"){auth})\n"),
+    );
     std::fs::write(&src, program).unwrap();
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let mut command = Command::new(corvid());
@@ -159,6 +173,10 @@ fn serve_exporting(collector_env: Option<&str>) -> Result<ServedApp, String> {
         .stderr(Stdio::piped());
     if let Some(address) = collector_env {
         command.env("CORVID_TEST_OTLP_L4", address);
+    }
+    command.env_remove("CORVID_TEST_COLLECTOR_KEY");
+    if let Some(secret) = secret {
+        command.env("CORVID_TEST_COLLECTOR_KEY", secret);
     }
     let mut child = command.spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -193,4 +211,30 @@ fn each_finished_run_is_sent_to_the_declared_collector() {
 fn an_unset_collector_variable_stops_the_server_by_name() {
     let Err(stderr) = serve_exporting(None) else { panic!("the server must not start") };
     assert!(stderr.contains("CORVID_TEST_OTLP_L4"), "{stderr}");
+}
+
+const COLLECTOR_AUTH: &str = r#", auth: header("x-honeycomb-team", secret("CORVID_TEST_COLLECTOR_KEY"))"#;
+
+/// Collector credentials CC-2: `auth:` sends the secret's value in the
+/// named header with each export, and the value never reaches the
+/// server's own output.
+#[test]
+fn the_collector_credential_is_sent_in_its_header() {
+    let (collector_port, received) = collector();
+    let app = serve_exporting_with(Some(&format!("http://127.0.0.1:{collector_port}")), COLLECTOR_AUTH, Some("key-1234")).expect("serves");
+    let response = add_card(&app, r#"{"title":"Ship it"}"#);
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let (head, _) = received.recv_timeout(Duration::from_secs(30)).expect("the collector receives the run");
+    assert!(head.starts_with("POST /v1/traces"), "{head}");
+    assert!(head.lines().any(|line| line == "x-honeycomb-team: key-1234"), "{head}");
+}
+
+/// A credential whose secret is not set stops the server before it
+/// serves, naming the secret.
+#[test]
+fn a_missing_collector_secret_stops_the_server_by_name() {
+    let Err(stderr) = serve_exporting_with(Some("http://127.0.0.1:9"), COLLECTOR_AUTH, None) else {
+        panic!("the server must not start")
+    };
+    assert!(stderr.contains("CORVID_TEST_COLLECTOR_KEY"), "{stderr}");
 }
