@@ -1,6 +1,6 @@
 # Native runs nest their steps under the agents that took them
 
-**Status:** NN-1 built 2026-12-02 (see "As built"). No grammar change.
+**Status:** built 2026-12-02 (NN-1 and NN-2; see "As built"). No grammar change.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** "L1b-native. Agent nesting in compiled native code" under lineage from real runs in [backend-ai-roadmap](../backend-ai-roadmap.md); parent [lineage from runs](lineage-from-runs.md).
 
@@ -34,7 +34,7 @@ Native code keeps the same frames, with the same lazy rule, so both tiers write 
 ## Slices
 
 - [x] NN-1. Built 2026-12-02. Enter and leave in compiled agents; the native frame stack; pending starts from it; parity tests that a native run writes the same `AgentStarted`/`AgentFinished` events as the interpreted one, including a pure helper that does not appear and an agent that ends in an outage (`ok: false`).
-- [ ] NN-2. Parallel arms keep their own frames, and futures driven for an arm nest under it; parity tests with arms that call agents.
+- [x] NN-2. Built 2026-12-02. Parallel arms keep their own frames, and futures driven for an arm nest under it; parity tests with arms that call agents.
 
 ## Not in scope
 
@@ -47,3 +47,8 @@ Native code keeps the same frames, with the same lazy rule, so both tiers write 
 - The native frame stack is a thread-local in `agent_frames`; the tracer's pending starts read it when there is no task-local frame.
 - **The run's entry agent is the root.** The first agent entered on an empty stack stands for the run itself, as the interpreter's entry agent does: its frame counts as written, so steps nest under it but it writes no start or finish. Found by the parity test, whose first run had an extra `main` frame.
 - Inside a parallel arm, enter and leave do nothing yet (NN-2), so arms cannot corrupt the stack.
+
+## As built (NN-2, 2026-12-02)
+
+- Each arm's frame stack (`agent_frames::NativeFrames`) starts as the frames of the code that started the group and sits beside its budget observations in the arm scheduler's `ArmStacks`, put in place while the arm runs and while its call is polled, so a tool call driven by the scheduler nests under the arm's agent.
+- **A lifted arm has no frame.** Native code lifts an arm whose outage must be caught into an agent of its own (`outage_lift`); it is part of its block, not an agent the program declares, and the interpreter has no such agent. `outage_lift::is_lifted_arm` names it beside the code that names it. Found by the parity test, whose first run had a frame per lifted arm.

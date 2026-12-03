@@ -24,8 +24,8 @@
 //! compiled agent enters and leaves through `corvid_agent_enter` and
 //! `corvid_agent_leave`, and the tracer reads that stack when there is no
 //! task-local frame. A call's future runs on the native thread through
-//! `wait`, so its events see the stack directly. Agents inside a parallel
-//! arm keep no frames yet (NN-2).
+//! `wait`, so its events see the stack directly. Each parallel arm keeps
+//! its own stack ([`NativeFrames`], NN-2).
 
 use crate::tracing::{now_ms, Tracer};
 use corvid_trace_schema::TraceEvent;
@@ -50,6 +50,26 @@ thread_local! {
     /// The frames of the compiled agents running on this native thread,
     /// innermost last.
     static NATIVE: std::cell::RefCell<Vec<Arc<Frame>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One parallel arm's compiled-agent frames (native agent nesting NN-2).
+/// Arms take turns on one native thread, so each keeps its own stack,
+/// starting from the frames of the code that started the group, and the
+/// arm scheduler puts it in place while the arm runs and while its call is
+/// polled.
+pub(crate) struct NativeFrames(Vec<Arc<Frame>>);
+
+impl NativeFrames {
+    /// A new arm's frames: those of the code starting the group.
+    pub(crate) fn within_running() -> Self {
+        Self(NATIVE.with(|stack| stack.borrow().clone()))
+    }
+}
+
+/// Puts `frames` in place of the running code's own, and keeps those in
+/// `frames`; calling it again puts them back.
+pub(crate) fn exchange_native_frames(frames: &mut NativeFrames) {
+    NATIVE.with(|stack| std::mem::swap(&mut *stack.borrow_mut(), &mut frames.0));
 }
 
 /// A compiled agent `agent` begins: push its frame, which writes nothing

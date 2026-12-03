@@ -122,3 +122,60 @@ agent main() -> String:
     assert!(expected.contains(&"end failing false".to_string()), "{expected:?}");
     assert_eq!(agents(&native_trace), expected);
 }
+
+/// Each `parallel:` arm of a compiled run nests its steps under its own
+/// agents, as the interpreted run's arms do (native agent nesting NN-2).
+#[test]
+fn parallel_arms_nest_their_steps_under_their_own_agents_on_both_tiers() {
+    let src = "\
+tool greet_string(name: String) -> String
+
+agent hello(name: String) -> String:
+    return greet_string(name)
+
+agent wrapped(name: String) -> String:
+    return hello(name) + \"!\"
+
+agent main() -> String:
+    parallel:
+        a = hello(\"ada\")
+        b = wrapped(\"bo\")
+    return a + b
+";
+    let ir = ir_of(src);
+    let agents = |path: &Path| -> Vec<String> {
+        corvid_trace_schema::read_events_from_path(path)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                corvid_trace_schema::TraceEvent::AgentStarted { agent, .. } => Some(format!("start {agent}")),
+                corvid_trace_schema::TraceEvent::AgentFinished { agent, ok, .. } => Some(format!("end {agent} {ok}")),
+                corvid_trace_schema::TraceEvent::ToolCall { tool, .. } => Some(format!("tool {tool}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let interpreted_trace = dir.path().join("interpreted.jsonl");
+    let runtime = corvid_runtime::Runtime::builder()
+        .tool("greet_string", |args| async move { Ok(serde_json::json!(format!("hi {}", args[0].as_str().unwrap_or_default()))) })
+        .tracer(corvid_runtime::tracing::Tracer::open_path(&interpreted_trace, "run-interpreted"))
+        .build();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(&ir, "main", vec![], &runtime).await })
+        .expect("interpreter run");
+
+    let native_trace = dir.path().join("native.jsonl");
+    let binary = build_native_to_disk(&ir, "corvid_arm_nesting_test", &dir.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let output = crate::native_command(binary).env("CORVID_TRACE_PATH", &native_trace).output().expect("run");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let expected = agents(&interpreted_trace);
+    assert!(expected.contains(&"start wrapped".to_string()) && expected.contains(&"start hello".to_string()), "{expected:?}");
+    assert_eq!(agents(&native_trace), expected);
+}

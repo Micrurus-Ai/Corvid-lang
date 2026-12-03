@@ -185,19 +185,27 @@ impl ArmContext {
     }
 }
 
-/// An arm's observation stacks, shared between the arm and the call it waits
-/// on. A model call records its usage while its future is polled, which
-/// happens in the scheduler's wait rather than on the arm, so the arm's
-/// stacks must be in place for each poll of its call as well as while the
-/// arm runs.
-type SharedObservations = Rc<RefCell<ArmObservations>>;
+/// An arm's observation stacks and agent frames, shared between the arm and
+/// the call it waits on. A model call records its usage, and a traced call
+/// writes events that nest under the arm's agents, while its future is
+/// polled, which happens in the scheduler's wait rather than on the arm, so
+/// the arm's stacks must be in place for each poll of its call as well as
+/// while the arm runs.
+struct ArmStacks {
+    observations: ArmObservations,
+    frames: crate::agent_frames::NativeFrames,
+}
+
+type SharedObservations = Rc<RefCell<ArmStacks>>;
 
 /// Runs `f` with `observations` in place of the running code's own.
 fn with_observations<T>(observations: &SharedObservations, f: impl FnOnce() -> T) -> T {
     let mut held = observations.borrow_mut();
-    exchange_arm_observations(&mut held);
+    exchange_arm_observations(&mut held.observations);
+    crate::agent_frames::exchange_native_frames(&mut held.frames);
     let out = f();
-    exchange_arm_observations(&mut held);
+    crate::agent_frames::exchange_native_frames(&mut held.frames);
+    exchange_arm_observations(&mut held.observations);
     out
 }
 
@@ -241,7 +249,10 @@ impl<R: 'static> Arm<R> {
             run()
         });
         let context = ArmContext { slots: ArmSlots::inherited(), runtime, gate };
-        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmObservations::within_running())) }
+        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmStacks {
+            observations: ArmObservations::within_running(),
+            frames: crate::agent_frames::NativeFrames::within_running(),
+        })) }
     }
 
     /// Runs the arm until it waits or ends, with its own yielder and context
@@ -302,7 +313,7 @@ pub fn run_arms<R: 'static>(
                 let context = done.context.as_mut().expect("an ended arm holds its context");
                 let cancelled = context.slots.cancelled();
                 let failure = context.slots.take_outage();
-                let spend = done.observations.borrow().spend();
+                let spend = done.observations.borrow().observations.spend();
                 let result = ArmEnded { value, failure, spend, cancelled };
                 if !settle(index, &result) {
                     *may_start = false;

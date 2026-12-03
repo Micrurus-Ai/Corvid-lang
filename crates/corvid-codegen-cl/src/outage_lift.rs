@@ -232,7 +232,7 @@ impl Lifter<'_> {
         }
         let id = DefId(self.next_id);
         self.used.insert(self.next_id);
-        let name = format!("__corvid_{}_arm_{}", owner.name, id.0);
+        let name = lifted_arm_name(&owner.name, id.0);
         let span = body.span;
         let params: Vec<IrParam> = free
             .iter()
@@ -303,4 +303,17 @@ fn pattern_binds(pattern: &IrPattern, out: &mut HashSet<LocalId>) {
     let mut ids = Vec::new();
     pattern.bound_locals(&mut ids);
     out.extend(ids);
+}
+
+/// The name of the agent an arm of `owner` is lifted into.
+fn lifted_arm_name(owner: &str, id: u32) -> String {
+    format!("__corvid_{owner}_arm_{id}")
+}
+
+/// Whether `agent` is an arm the compiler lifted into an agent of its own,
+/// rather than one the program declares. A lifted arm is part of its
+/// `parallel:` block, so a run's trace records no frame for it, as the
+/// interpreter, which lifts nothing, records none (native agent nesting).
+pub(crate) fn is_lifted_arm(agent: &str) -> bool {
+    agent.starts_with("__corvid_") && agent.rsplit_once("_arm_").is_some_and(|(_, id)| id.parse::<u32>().is_ok())
 }
