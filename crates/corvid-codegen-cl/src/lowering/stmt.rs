@@ -454,21 +454,27 @@ fn lower_stmt(
                 }
             }
 
-            let denied = builder.ins().icmp_imm(IntCC::Equal, results[0], 0);
-            let deny_block = builder.create_block();
-            let continue_block = builder.create_block();
-            builder
-                .ins()
-                .brif(denied, deny_block, &[], continue_block, &[]);
+            // In a library the runtime holds a refusal, and the test the
+            // expansion put after this statement unwinds to the host, which
+            // reads it as the call's status (library failures LF-1). A
+            // binary stops here, as it always has.
+            if !runtime.outage_plan.library {
+                let denied = builder.ins().icmp_imm(IntCC::Equal, results[0], 0);
+                let deny_block = builder.create_block();
+                let continue_block = builder.create_block();
+                builder
+                    .ins()
+                    .brif(denied, deny_block, &[], continue_block, &[]);
 
-            builder.switch_to_block(deny_block);
-            builder.seal_block(deny_block);
-            builder
-                .ins()
-                .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+                builder.switch_to_block(deny_block);
+                builder.seal_block(deny_block);
+                builder
+                    .ins()
+                    .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
 
-            builder.switch_to_block(continue_block);
-            builder.seal_block(continue_block);
+                builder.switch_to_block(continue_block);
+                builder.seal_block(continue_block);
+            }
             Ok(BlockOutcome::Normal)
         }
         IrStmt::Pass { .. } => Ok(BlockOutcome::Normal),

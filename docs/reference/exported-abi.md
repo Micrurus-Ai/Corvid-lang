@@ -29,7 +29,9 @@ library.
 
 A host may call a library from any number of threads. The library serves one call at a time: each exported agent and `corvid_call_agent` waits until no other thread is inside, then runs. The native heap is single-threaded, so calls never overlap inside it. A tool or callback the library calls may call back into the library on the same thread; that call goes straight in. Calls from other threads are not parallel today; they queue.
 
-Not yet: a failure inside a library call (a denied approval at an `approve`, checked-arithmetic overflow, a tool failure that is not an outage) still ends the host process. Returning it as the call's status is planned in [a library never takes its host down](../proposals/library-failures-return.md).
+A failure inside a call made through `corvid_call_agent` comes back as the call's status, and the host keeps running: an `approve` the approver or host refuses inside the agent returns `CORVID_CALL_APPROVAL_REQUIRED` with the approval's label and the arguments it was asked with, a spent `@budget` returns `CORVID_CALL_BUDGET_EXCEEDED`, and a tool, prompt or other runtime failure returns `CORVID_CALL_RUNTIME_ERROR` with `{"error": "<message>"}`.
+
+Not yet: checked-arithmetic overflow, a failed refinement and an unmatched value still end the host process, and so does any failure when the host calls an exported agent's symbol directly rather than through `corvid_call_agent`. Both are planned in [a library never takes its host down](../proposals/library-failures-return.md).
 
 ## Accepted boundary types (v1.0)
 

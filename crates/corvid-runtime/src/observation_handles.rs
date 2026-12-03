@@ -147,7 +147,10 @@ pub fn record_llm_usage(usage: TokenUsage, cost: Decimal) {
 fn stop_if_passed(passed: Option<(f64, f64)>) {
     if let Some((budget, used)) = passed {
         if BUDGET_STOPS.load(std::sync::atomic::Ordering::Relaxed) {
-            crate::ffi_bridge::outage::fail(format!("corvid: {}", crate::budget::budget_exceeded_message(budget, used)), None);
+            crate::ffi_bridge::outage::fail_stop(
+                format!("corvid: {}", crate::budget::budget_exceeded_message(budget, used)),
+                crate::ffi_bridge::outage::LibraryStop::BudgetExceeded,
+            );
         }
     }
 }

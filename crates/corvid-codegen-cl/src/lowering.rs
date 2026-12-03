@@ -290,7 +290,13 @@ pub fn lower_file(
 
     // Which calls can raise an outage, for the expansion below and the
     // call lowerings (recoverable failures TE-3).
-    runtime.outage_plan = crate::outage_plan::OutagePlan::for_file(ir);
+    // A library's host reads a failure as the call's status, so an
+    // `approve` can fail there (library failures LF-1).
+    runtime.outage_plan = if tools_via_registry {
+        crate::outage_plan::OutagePlan::for_library(ir)
+    } else {
+        crate::outage_plan::OutagePlan::for_file(ir)
+    };
     // Each `parallel:` block's arms, worst cases and reversibility.
     runtime.parallel_plans = parallel::group_plans(ir);
 

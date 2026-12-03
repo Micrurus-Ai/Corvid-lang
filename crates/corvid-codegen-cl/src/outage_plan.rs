@@ -36,12 +36,26 @@ pub struct OutagePlan {
     /// program runs arms at once, whose failure is raised at the join and
     /// whose cancellation unwinds an arm (native parallel arms NP-3c).
     pub catches: bool,
+    /// Whether this is a library build, whose host reads a failure as the
+    /// call's status (library failures LF-1): an `approve` the approver
+    /// refuses is then a failure that unwinds, not a trap.
+    pub library: bool,
 }
 
 impl OutagePlan {
     pub fn for_file(ir: &IrFile) -> OutagePlan {
+        Self::build(ir, false)
+    }
+
+    /// The plan for a library build, in which an `approve` can fail.
+    pub fn for_library(ir: &IrFile) -> OutagePlan {
+        Self::build(ir, true)
+    }
+
+    fn build(ir: &IrFile, library: bool) -> OutagePlan {
         let mut plan = OutagePlan {
             names: ir.agents.iter().map(|agent| (agent.id, agent.name.clone())).collect(),
+            library,
             ..OutagePlan::default()
         };
         // Both sets only grow, so this reaches a fixed point.
@@ -109,6 +123,9 @@ impl OutagePlan {
 
 
     fn block_can_fail(&self, block: &IrBlock) -> bool {
+        if self.library && block_approves(block) {
+            return true;
+        }
         block.stmts.iter().any(|stmt| {
             let mut found = false;
             corvid_ir::for_each_stmt_expr(stmt, &mut |e| {
@@ -256,5 +273,17 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
         }
         Literal(_) | Local { .. } | Decl { .. } | OptionNone => Vec::new(),
         _ => return None,
+    })
+}
+
+/// Whether `block` holds an `approve` statement, at any depth.
+fn block_approves(block: &IrBlock) -> bool {
+    block.stmts.iter().any(|stmt| match stmt {
+        IrStmt::Approve { .. } => true,
+        IrStmt::If { then_block, else_block, .. } => {
+            block_approves(then_block) || else_block.as_ref().is_some_and(block_approves)
+        }
+        IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => block_approves(body),
+        _ => false,
     })
 }
