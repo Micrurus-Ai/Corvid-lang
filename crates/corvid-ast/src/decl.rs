@@ -442,6 +442,18 @@ pub enum MissedRuns {
     RunEach { up_to: u32 },
 }
 
+impl MissedRuns {
+    /// The policy as the source writes it after `missed:`, the one wording
+    /// every reader shows (`corvid graph`, its document, the console).
+    pub fn describe(self) -> String {
+        match self {
+            Self::Skip => "skip".into(),
+            Self::RunOnce => "run once".into(),
+            Self::RunEach { up_to } => format!("run each, up to {up_to}"),
+        }
+    }
+}
+
 /// A backend server surface:
 ///
 /// ```text

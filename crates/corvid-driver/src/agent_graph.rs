@@ -85,7 +85,22 @@ pub struct ScheduleRoot {
     pub cron: String,
     pub zone: String,
     pub runs: String,
+    /// What happens to a missed run (schedule policy SP-1), as written.
+    pub missed: Option<String>,
+    /// How many times a failed run is retried.
+    pub retries: Option<u32>,
     pub span: Span,
+}
+
+impl ScheduleRoot {
+    /// `missed: run once, retries: 3`, the wording `corvid graph` shows.
+    pub fn policy(&self) -> String {
+        format!(
+            "missed: {}, retries: {}",
+            self.missed.as_deref().unwrap_or("undeclared"),
+            self.retries.map_or_else(|| "undeclared".to_string(), |n| n.to_string())
+        )
+    }
 }
 
 /// How outside callers reach an action.
@@ -307,6 +322,8 @@ pub fn agent_graph(
                 cron: schedule.cron.clone(),
                 zone: schedule.zone.clone(),
                 runs: schedule.target.name.clone(),
+                missed: schedule.missed.map(corvid_ast::MissedRuns::describe),
+                retries: schedule.retries,
                 span: schedule.span,
             }
         })

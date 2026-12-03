@@ -23,7 +23,7 @@ pub(super) fn render(graph: &AgentGraph, place: &Place<'_>) -> String {
         starts.insert(entry.tree.name.as_str(), start);
     }
     for schedule in &graph.schedules {
-        let title = format!("schedule {} {}", schedule.cron, schedule.zone);
+        let title = format!("schedule {} {}<br/>{}", schedule.cron, schedule.zone, schedule.policy());
         let id = chart.node(&title, "no caller", place.at(schedule.span), Shape::Stadium);
         if let Some(start) = starts.get(schedule.runs.as_str()) {
             chart.lines.push(format!("  {id} --> {start}"));
