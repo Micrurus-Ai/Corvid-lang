@@ -1278,7 +1278,7 @@ impl Runtime {
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
             // re-chunk at the recorded boundaries.
-            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true, false).await?;
+            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true, false, None).await?;
             let text = match resp.value {
                 serde_json::Value::String(s) => s,
                 other => other.to_string(),
@@ -1482,7 +1482,7 @@ impl Runtime {
         trace_rendered_override: Option<&str>,
         cacheable: bool,
     ) -> Result<LlmResponse, RuntimeError> {
-        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false, false).await
+        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false, false, None).await
     }
 
     /// Call an LLM through the provider's batch API (`with batch`, batch
@@ -1494,7 +1494,16 @@ impl Runtime {
         if req.model.is_empty() {
             req.model = self.default_model().to_owned();
         }
-        self.call_llm_ref_streamed(req.as_ref(), None, false, false, true).await
+        self.call_llm_ref_streamed(req.as_ref(), None, false, false, true, None).await
+    }
+
+    /// One model turn of a function-calling prompt sent `with batch`
+    /// (batch requests BR-6): its own batch, under `label`, the turn's place
+    /// in the prompt's conversation, so each turn has its own custom id and
+    /// the job waits between turns. The prompt's conversation journal keeps
+    /// the turns themselves.
+    pub async fn call_llm_batch_turn(&self, req: LlmRequestRef<'_>, label: &str) -> Result<LlmResponse, RuntimeError> {
+        self.call_llm_ref_streamed(req, None, false, false, true, Some(label)).await
     }
 
     /// `call_llm_ref_impl`, told whether the call is a streamed prompt's,
@@ -1506,6 +1515,7 @@ impl Runtime {
         cacheable: bool,
         streamed: bool,
         batch: bool,
+        turn_label: Option<&str>,
     ) -> Result<LlmResponse, RuntimeError> {
         let req = if req.model.is_empty() {
             req.with_model(self.default_model())
@@ -1637,11 +1647,16 @@ impl Runtime {
         } else if let Some(adapter) = &batch_adapter {
             // A batch call has no fallback: another model would be an
             // ordinary call at the ordinary price.
-            let super::job_journal::Journaled::Record(label) = &journaled else {
-                return Err(RuntimeError::Other(format!(
-                    "the prompt `{}` is sent `with batch` from inside a function-calling prompt's function, whose calls that prompt journals itself; call it from the agent instead",
-                    req.prompt
-                )));
+            let label = match (&journaled, turn_label) {
+                (super::job_journal::Journaled::Record(label), _) => label.as_str(),
+                // A function-calling prompt's turn, journaled by the prompt.
+                (_, Some(label)) => label,
+                _ => {
+                    return Err(RuntimeError::Other(format!(
+                        "the prompt `{}` is sent `with batch` from inside a function-calling prompt's function, whose calls that prompt journals itself; call it from the agent instead",
+                        req.prompt
+                    )))
+                }
             };
             actual_adapter = Some(adapter.serving_adapter_name().to_string());
             self.batch_answer(&req, label, adapter.as_ref()).await?

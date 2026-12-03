@@ -124,12 +124,7 @@ impl LlmAdapter for OpenAiAdapter {
                     message: format!("response body is not JSON: {e} (body: {body_text})"),
                 }
             })?;
-            if req.tool_turn.is_some() {
-                if let Some(message) = super::openai::tool_call_message(&parsed)? {
-                    return Ok(LlmResponse::new(message, super::openai::extract_usage(&parsed)));
-                }
-            }
-            answer_from_completion(req, &parsed)
+            completion_answer(req, &parsed)
         })
     }
 
@@ -138,8 +133,20 @@ impl LlmAdapter for OpenAiAdapter {
     }
 }
 
-/// A chat completion's answer to `req`, read back through the strict-mode
-/// schema: one reading for an ordinary call and a batch's answer alike.
+/// A chat completion's answer to `req`: the function calls of a function-
+/// calling turn, or else its text read back through the strict-mode schema.
+/// One reading for an ordinary call and a batch's answer alike.
+pub(super) fn completion_answer(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
+    if req.tool_turn.is_some() {
+        if let Some(message) = tool_call_message(parsed)? {
+            return Ok(LlmResponse::new(message, extract_usage(parsed)));
+        }
+    }
+    answer_from_completion(req, parsed)
+}
+
+/// A chat completion's text answer to `req`, read back through the
+/// strict-mode schema.
 pub(super) fn answer_from_completion(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
     let mut response = extract_response(parsed, req.output_schema.is_some())?;
     if let Some(schema) = &req.output_schema {
