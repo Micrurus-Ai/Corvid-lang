@@ -2,7 +2,7 @@
 /// Native code holds tensors (NL-1) but does not call models yet: a program
 /// with a model call, a transcript or an embedding runs on the interpreter,
 /// refused here by name, never degraded.
-pub const NATIVE_TENSOR_REQUIREMENTS: &str = "local model calls, transcript `Segment`s, a model's outputs record and embeddings run on the interpreter; native model calls are planned (native local models NL-2, NL-3)";
+pub const NATIVE_TENSOR_REQUIREMENTS: &str = "this local model call, transcript `Segment`s and embeddings run on the interpreter; native calls of tokenizers, speech, embedding, reranking and language models are planned (native local models NL-3, NL-4)";
 
 pub const NATIVE_MAP_REQUIREMENTS: &str = "native maps require String, Decimal, time, currency, locale or Bytes keys and Int, String, text-held scalar, local record, List or Option values of supported types";
 

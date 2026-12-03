@@ -634,9 +634,12 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // Native local models NL-1 — a tensor is the runtime's opaque
         // object; only the runtime's exports read it.
         Type::Tensor { .. } => true,
-        // A transcript, a model's outputs record and an embedding come
-        // from model calls, which run on the interpreter until NL-2/NL-3.
-        Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => false,
+        // NL-2c: `compile_to_object` rewrites a model's `Outputs` into its
+        // record (see `model_outputs_record`), so lowering never meets it.
+        Type::ModelOutputs(_) => question == NativeTypeQuestion::Program,
+        // A transcript and an embedding come from model calls that run on
+        // the interpreter until NL-3.
+        Type::Segment | Type::Embedding(_) => false,
         // `compile_to_object` rewrites both before lowering (see
         // `failure_record`), so lowering never meets them.
         Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,

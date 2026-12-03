@@ -935,7 +935,14 @@ pub(super) fn lower_expr(
             // by the program's own file, called from an executable. The
             // runtime runs it through the interpreter's path and returns
             // its output tensor.
-            IrCallKind::Model { name, declared_in: None } if matches!(expr.ty, Type::Tensor { .. }) && !runtime.tools_via_registry => {
+            // NL-2c: a model with several outputs answers with its
+            // `Outputs` record, built by the runtime from the record's
+            // decode plan.
+            IrCallKind::Model { name, declared_in: None }
+                if (matches!(expr.ty, Type::Tensor { .. })
+                    || matches!(expr.ty, Type::Struct(id) if crate::model_outputs_record::is_model_outputs_record(id)))
+                    && !runtime.tools_via_registry =>
+            {
                 let outer_temporaries = runtime.return_temporaries.borrow().len();
                 let mut inputs = Vec::with_capacity(args.len());
                 for arg in args {
@@ -959,9 +966,21 @@ pub(super) fn lower_expr(
                 let count = builder.ins().iconst(I64, inputs.len() as i64);
                 let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
                 let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
-                let call_ref = module.declare_func_in_func(runtime.model_call, builder.func);
-                let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count]);
-                let output = builder.inst_results(call)[0];
+                let output = if matches!(expr.ty, Type::Tensor { .. }) {
+                    let call_ref = module.declare_func_in_func(runtime.model_call, builder.func);
+                    let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count]);
+                    builder.inst_results(call)[0]
+                } else {
+                    let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &expr.ty, expr.span)?;
+                    let plan = module.declare_data_in_func(plan, builder.func);
+                    let plan = builder.ins().symbol_value(I64, plan);
+                    let plan_len = builder.ins().iconst(I64, plan_len);
+                    let table = module.declare_data_in_func(table, builder.func);
+                    let table = builder.ins().symbol_value(I64, table);
+                    let call_ref = module.declare_func_in_func(runtime.model_call_record, builder.func);
+                    let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count, plan, plan_len, table]);
+                    builder.inst_results(call)[0]
+                };
                 for value in runtime.return_temporaries.borrow_mut().drain(outer_temporaries..).rev() {
                     emit_release(builder, module, runtime, value);
                 }

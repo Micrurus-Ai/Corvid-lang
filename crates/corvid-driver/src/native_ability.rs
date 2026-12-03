@@ -574,7 +574,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             args,
         } => {
             match kind {
-                IrCallKind::Model { declared_in: None, .. } if matches!(expr.ty, Type::Tensor { .. }) => {}
+                IrCallKind::Model { declared_in: None, .. } if matches!(expr.ty, Type::Tensor { .. } | Type::ModelOutputs(_)) => {}
                 IrCallKind::Model { name, .. }
                 | IrCallKind::Tokenizer { name, .. }
                 | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. }
@@ -1049,17 +1049,15 @@ agent main() -> Int:
 }
 
 /// Why native code cannot call the model `import` yet, or `None` when it
-/// can (native local models NL-2b): a tensor model with one output,
-/// imported by the program's own file, run on the built-in engine.
+/// can (native local models NL-2b, NL-2c): a tensor model imported by the
+/// program's own file, run on the built-in engine.
 fn model_import_not_native(import: &corvid_ir::IrImport) -> Option<String> {
     if import.declared_in.is_some() {
         return Some("an imported module declares; native code calls only the models the program's own file imports for now (native local models, planned)".into());
     }
     match &import.model {
         Some(corvid_models::LoadedModel::Tensors(file)) => {
-            if file.signature().outputs.len() != 1 {
-                Some("has several outputs; its `Outputs` record is built natively in native local models NL-2c, planned".into())
-            } else if file.backend_label().is_some() {
+            if file.backend_label().is_some() {
                 Some("runs on the backend `corvid.toml` chooses for it; native code runs the built-in engine only for now (native local models, planned)".into())
             } else {
                 None

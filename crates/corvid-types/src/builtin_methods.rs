@@ -974,9 +974,28 @@ pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 10] = [
 /// assigns, which counts up from zero.
 pub const RESPONSE_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 5 - 65_536)..(u32::MAX - 5);
 
+/// The ids native code gives the record it holds a `model.Outputs` as, one
+/// per model (native local models NL-2c): the interpreter holds every
+/// model's under [`MODEL_OUTPUTS_TYPE_ID`], but native records have fixed
+/// fields. The band sits just below the reserved ids beneath the
+/// `Response` band.
+pub const MODEL_OUTPUTS_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 5 - 65_536 - 5 - 4_096)..(u32::MAX - 5 - 65_536 - 5);
+
 #[cfg(test)]
 mod reserved_type_id_tests {
     use super::{RESERVED_TYPE_IDS, RESPONSE_RECORD_IDS};
+
+    /// The model outputs band overlaps no reserved id and no other band.
+    #[test]
+    fn the_model_outputs_band_holds_no_reserved_id() {
+        let band = super::MODEL_OUTPUTS_RECORD_IDS;
+        for (name, id) in RESERVED_TYPE_IDS {
+            assert!(!band.contains(&id.0), "`{name}`'s id {id:?} is inside the model outputs band");
+        }
+        assert!(band.end <= RESPONSE_RECORD_IDS.start || band.start >= RESPONSE_RECORD_IDS.end, "the bands overlap");
+        assert!(!band.contains(&super::UNRESOLVED_DEF_ID.0));
+        assert!(band.start > 1 << 24, "the band must sit far above resolver-assigned ids");
+    }
 
     #[test]
     fn the_response_record_band_holds_no_reserved_id() {
