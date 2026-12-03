@@ -88,6 +88,7 @@ pub(super) fn compile_approver_source(
         })?;
     Ok(RegisteredApprover {
         source_path: source_path.to_path_buf(),
+        policy: abi,
         abi: overlay_abi,
         ir,
         display_budget_usd: f64::NAN,

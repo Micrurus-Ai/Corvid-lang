@@ -3,6 +3,9 @@ use super::*;
 #[derive(Debug, Clone)]
 pub(super) struct RegisteredApprover {
     pub(super) source_path: PathBuf,
+    /// The approver's agent as written, which its safety is checked on.
+    pub(super) policy: AbiAgent,
+    /// The overlay a host lists, `__corvid_approver`.
     pub(super) abi: AbiAgent,
     /// The approver lowered, run by the installed engine.
     pub(super) ir: corvid_ir::IrFile,
@@ -35,7 +38,7 @@ pub fn register_approver_from_source(
     max_budget_usd_per_call: f64,
 ) -> Result<(), ApproverLoadError> {
     let mut compiled = compile_approver_source(source_path)?;
-    validate_approver_safety(&compiled.abi, max_budget_usd_per_call)?;
+    validate_approver_safety(&compiled.policy, max_budget_usd_per_call)?;
     compiled.display_budget_usd = compiled
         .abi
         .budget

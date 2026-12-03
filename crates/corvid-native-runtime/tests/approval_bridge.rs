@@ -172,3 +172,24 @@ agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext)
     let err = simulate_approver_source(&path, "IssueRefund", "[]", 1.0).expect_err("overflow is an error");
     assert!(err.message.contains("overflow"), "{}", err.message);
 }
+
+/// An approver that itself asks for an approval is refused when it loads.
+/// The check once read the overlay a host lists, whose `dangerous` mark is
+/// cleared, so it never fired.
+#[test]
+fn an_approver_that_asks_for_approval_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write_source(
+        dir.path(),
+        "asks.cor",
+        r#"
+agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext) -> ApprovalDecision:
+    approve Escalate(site.label)
+    return ApprovalDecision(true, "escalated")
+"#,
+    );
+    let err = register_approver_from_source(&path, 1.0).expect_err("an approver that asks for approval");
+    assert_eq!(err.status, CorvidApproverLoadStatus::Unsafe, "{}", err.message);
+    let err = simulate_approver_source(&path, "IssueRefund", "[]", 1.0).expect_err("simulated too");
+    assert_eq!(err.status, CorvidApproverLoadStatus::Unsafe, "{}", err.message);
+}
