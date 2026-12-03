@@ -254,6 +254,28 @@ const corvid_typeinfo corvid_typeinfo_Secret = {
     .name = "Secret",
 };
 
+/* A native `Tensor` (native local models NL-1): an 8-byte payload
+ * holding a pointer to the runtime's boxed `Arc<TensorValue>`, the value
+ * the interpreter holds. Compiled code only retains, releases and passes
+ * it; the runtime's exports open it. Dropped from `weak_fn`, on final
+ * release and collector sweep alike, as a secret is. */
+extern void corvid_tensor_drop_payload(void* payload);
+
+static void corvid_clear_tensor(void* payload) {
+    corvid_weak_clear_self(payload);
+    corvid_tensor_drop_payload(payload);
+}
+
+const corvid_typeinfo corvid_typeinfo_Tensor = {
+    .size = 8,
+    .flags = 0,
+    .destroy_fn = NULL,
+    .trace_fn = corvid_trace_String_fn,
+    .weak_fn = corvid_clear_tensor,
+    .elem_typeinfo = NULL,
+    .name = "Tensor",
+};
+
 /* This callback runs on both final release and collector sweep, before
  * the allocator can hand the descriptor address to another value. */
 static void (*forget_grounded_pointer)(void*);

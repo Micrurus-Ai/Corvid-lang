@@ -358,6 +358,10 @@ impl ValueBuilder for NativeValues<'_> {
     fn bool(&mut self, value: bool) -> Slot {
         Slot::scalar(i64::from(value))
     }
+    /// A native tensor object holding the decoded tensor (NL-1).
+    fn tensor(&mut self, tensor: corvid_models::TensorValue) -> Option<Slot> {
+        Some(Slot::reference(super::tensor_object::new_tensor_object(std::sync::Arc::new(tensor))))
+    }
     fn nothing(&mut self) -> Slot {
         Slot::scalar(0)
     }
@@ -548,6 +552,11 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     /// A Bool occupies the low byte of its slot.
     fn bool(&mut self, value: &Slot) -> Result<bool, String> {
         Ok(value.bits & 0xff != 0)
+    }
+    /// The tensor a native tensor object holds (NL-1).
+    fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
+        // SAFETY: a native Tensor slot holds a live tensor object.
+        Ok(unsafe { super::tensor_object::tensor_of(value.bits as *const c_void) }.as_ref().clone())
     }
     fn string(&mut self, value: &Slot) -> Result<String, String> {
         // SAFETY: a native String slot holds a live descriptor pointer;

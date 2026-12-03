@@ -46,7 +46,8 @@ pub trait ValueReader {
         Err(no_json_form(&Type::Secret))
     }
     /// A `Tensor`, written in its one JSON form (`TensorValue::to_json`).
-    /// Only the interpreter holds tensors, so every other reader refuses.
+    /// The interpreter and native code hold tensors; any other reader
+    /// refuses.
     fn tensor(&mut self, value: &Self::Value) -> Result<corvid_models::TensorValue, String> {
         let _ = value;
         Err("a `Tensor` is held only by the interpreter".to_string())

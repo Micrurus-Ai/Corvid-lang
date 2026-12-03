@@ -50,7 +50,7 @@ pub trait ValueBuilder {
         None
     }
     /// A `Tensor`, already checked against its type, or `None` to refuse
-    /// it: only the interpreter holds tensors.
+    /// it: only the interpreter and native code hold tensors.
     fn tensor(&mut self, tensor: corvid_models::TensorValue) -> Option<Self::Value> {
         let _ = tensor;
         None
