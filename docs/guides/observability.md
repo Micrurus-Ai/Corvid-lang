@@ -56,6 +56,15 @@
 > binary sends its run when it ends. An unset variable stops the program,
 > naming it. Without `export:` nothing is sent, whatever the environment
 > holds.
+>
+> - `corvid serve` sends runs from a queue of 256, one at a time; when the
+>   collector falls that far behind, newer runs are dropped and the count is
+>   reported. Runs still queued are sent when the server stops.
+> - A durable action that pauses (waiting for an approval or a job) is sent
+>   when it finishes, not when it pauses.
+> - Not yet: a collector that needs an authorization header, as most hosted
+>   collectors do. Only the address can be configured today; headers are on
+>   the roadmap.
 
 The observability surface is the OTel-conformant lineage model, the
 `corvid observe` CLI, and the `corvid eval`, `corvid eval-drift` and

@@ -922,6 +922,11 @@ pub(crate) fn cmd_serve(
         let drain = async {
             let result = server.await;
             state_for_banner.live_shutdown.closed().await;
+            // Runs answered before the stop are still sent to the declared
+            // collector (lineage L4).
+            if let Some(traces) = &state_for_banner.request_traces {
+                traces.drain_exports().await;
+            }
             result
         };
         match tokio::time::timeout(std::time::Duration::from_secs(30), drain).await {
