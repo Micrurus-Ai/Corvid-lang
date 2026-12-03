@@ -3,6 +3,7 @@
 mod carried_function;
 mod carried_source;
 mod display;
+mod history;
 mod file_watch;
 mod replay;
 mod session_source;
@@ -14,7 +15,6 @@ mod turn_diagnostics;
 use std::collections::HashSet;
 use std::io::IsTerminal;
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
 
 use corvid_ast::Decl;
 use corvid_driver::{CompiledProgram, Diagnostic};
@@ -29,6 +29,9 @@ use corvid_vm::{
 };
 use carried_source::{carried_lambda, declaration_order, shown_local_name, CarriedLambda};
 use display::{append_confidence_gate_reason, display_type_rich, format_confidence_gate, format_dimension_value, format_typeref};
+use history::{ensure_parent_dir, history_path};
+#[cfg(test)]
+use history::history_path_from_vars;
 use replay::ReplaySession;
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
@@ -36,7 +39,6 @@ use rustyline::DefaultEditor;
 const PROMPT: &str = ">>> ";
 const CONT_PROMPT: &str = "... ";
 const REPL_AGENT_NAME: &str = session_source::TURN_AGENT_NAME;
-const HISTORY_FILE: &str = "history";
 
 #[derive(Clone)]
 struct StoredLocal {
@@ -2147,46 +2149,6 @@ fn is_single_line_turn(source: &str) -> bool {
         Some(head) => !head.trim_end().ends_with(':'),
         None => false,
     }
-}
-
-fn history_path() -> io::Result<PathBuf> {
-    let path = if cfg!(windows) {
-        let appdata = std::env::var_os("APPDATA")
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA is not set"))?;
-        history_path_from_vars(Some(PathBuf::from(appdata)), None, None)
-    } else if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
-        history_path_from_vars(None, Some(PathBuf::from(data_home)), None)
-    } else {
-        let home = std::env::var_os("HOME")
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
-        history_path_from_vars(None, None, Some(PathBuf::from(home)))
-    };
-    Ok(path)
-}
-
-fn history_path_from_vars(
-    appdata: Option<PathBuf>,
-    xdg_data_home: Option<PathBuf>,
-    home: Option<PathBuf>,
-) -> PathBuf {
-    if let Some(appdata) = appdata {
-        return appdata.join("corvid").join(HISTORY_FILE);
-    }
-    if let Some(data_home) = xdg_data_home {
-        return data_home.join("corvid").join(HISTORY_FILE);
-    }
-    home.expect("home must be present")
-        .join(".local")
-        .join("share")
-        .join("corvid")
-        .join(HISTORY_FILE)
-}
-
-fn ensure_parent_dir(path: &Path) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
