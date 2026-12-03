@@ -165,6 +165,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub library_enter: FuncId,
     /// `corvid_library_leave()`, just before the wrapper returns.
     pub library_leave: FuncId,
+    /// `corvid_library_failed() -> i64`, after the agent returns in a library.
+    pub library_failed: FuncId,
     pub sleep_ms: FuncId,
     pub string_into_cstr: FuncId,
     pub begin_direct_observation: FuncId,

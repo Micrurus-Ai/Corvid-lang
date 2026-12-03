@@ -158,9 +158,9 @@ pub(super) fn define_extern_c_wrapper(
 
         let inner_ref = module.declare_func_in_func(inner_func_id, builder.func);
         let call = builder.ins().call(inner_ref, &call_args);
-        // An outage nothing in the program caught stops the host's call,
-        // as native code always stopped at the failing call.
-        if runtime.outage_plan.catches {
+        if runtime.outage_plan.catches && !runtime.outage_plan.library {
+            // An outage nothing in the program caught stops the program,
+            // as native code always stopped at the failing call.
             let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
             builder.ins().call(stop, &[]);
         }
@@ -174,6 +174,35 @@ pub(super) fn define_extern_c_wrapper(
         builder
             .ins()
             .call(finish_observation_ref, &[observation_handle_ptr]);
+
+        if runtime.outage_plan.library {
+            // A failure the agent unwound with is the host's call status
+            // (library failures LF-1): its result is zero bits, so return
+            // zero without converting it; the catalog maps the failure.
+            let failed_ref = module.declare_func_in_func(runtime.library_failed, builder.func);
+            let failed_call = builder.ins().call(failed_ref, &[]);
+            let failed = builder.inst_results(failed_call)[0];
+            let failed_block = builder.create_block();
+            let finished_block = builder.create_block();
+            builder.ins().brif(failed, failed_block, &[], finished_block, &[]);
+            builder.switch_to_block(failed_block);
+            builder.seal_block(failed_block);
+            emit_library_leave(&mut builder, module, runtime);
+            match &agent.return_ty {
+                Type::Nothing => {
+                    builder.ins().return_(&[]);
+                }
+                ty => {
+                    let zero = match extern_c_abi_type(ty, agent.span)? {
+                        F64 => builder.ins().f64const(0.0),
+                        other => builder.ins().iconst(other, 0),
+                    };
+                    builder.ins().return_(&[zero]);
+                }
+            }
+            builder.switch_to_block(finished_block);
+            builder.seal_block(finished_block);
+        }
 
         match &agent.return_ty {
             Type::Nothing => {

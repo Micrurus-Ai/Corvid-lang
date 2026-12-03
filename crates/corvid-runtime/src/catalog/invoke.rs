@@ -226,6 +226,8 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
         }
     }
 
+    // A failure is this call's own (library failures LF-1).
+    let _ = crate::ffi_bridge::outage::take_library_failure();
     let invocation = match &entry.invoker {
         CatalogInvoker::Introspection(kind) => {
             let scope = crate::observation_handles::begin_observation(finite_option(
@@ -239,6 +241,11 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
     };
     if let Some((label, args)) = &preapproved {
         crate::catalog_c_api::forget_preapproved_request(label, args);
+    }
+    // A failure inside the agent was held rather than ending the host, and
+    // its result is zero bits: the call's status says what happened.
+    if let Some(failure) = crate::ffi_bridge::outage::take_library_failure() {
+        return Ok(library_failure_outcome(&validated.args, failure));
     }
     let (result, observation_handle) = match invocation {
         Ok(values) => values,
@@ -262,6 +269,40 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
         approval: None,
         observation_handle,
     })
+}
+
+/// The status a host reads for a failure that ended its call: a refused
+/// `approve` as `ApprovalRequired`, naming the approval and the arguments
+/// it was asked with; a spent `@budget` as `BudgetExceeded`; anything else
+/// as `RuntimeError`, with the message the program would have stopped with.
+fn library_failure_outcome(
+    agent_args: &[serde_json::Value],
+    failure: crate::ffi_bridge::outage::LibraryFailure,
+) -> OwnedCallOutcome {
+    use crate::ffi_bridge::outage::LibraryStop;
+    let message = failure.message.strip_prefix("corvid: ").unwrap_or(&failure.message).to_string();
+    let error_json = Some(serde_json::json!({ "error": message }).to_string());
+    let (status, approval) = match failure.stop {
+        LibraryStop::ApprovalDenied { label, args } => {
+            let approval = OwnedApprovalRequired {
+                predicate_json: serde_json::json!({ "kind": "approval_request", "label": label }).to_string(),
+                args_json: serde_json::Value::Array(args).to_string(),
+                rationale_prompt: format!("Approval required for `{label}`."),
+                site_name: label,
+            };
+            emit_embedded_rejected_approval(&approval, agent_args);
+            (CorvidCallStatus::ApprovalRequired, Some(approval))
+        }
+        LibraryStop::BudgetExceeded => (CorvidCallStatus::BudgetExceeded, None),
+        LibraryStop::Error => (CorvidCallStatus::RuntimeError, None),
+    };
+    let _ = finish_catalog_run(false, None, Some(&message));
+    OwnedCallOutcome {
+        status,
+        result_json: if approval.is_some() { None } else { error_json },
+        approval,
+        observation_handle: crate::observation_handles::NULL_OBSERVATION_HANDLE,
+    }
 }
 
 struct ValidatedArgs {
