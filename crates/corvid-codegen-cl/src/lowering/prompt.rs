@@ -266,6 +266,14 @@ pub(super) fn lower_prompt_call(
             )
         })?;
 
+    // A clause native code does not honour is refused by name, never
+    // ignored (see `prompt_support`).
+    if let Some(clause) = crate::prompt_support::native_prompt_refusal(&prompt) {
+        return Err(CodegenError::not_supported(
+            format!("prompt `{}` declares {clause}, which runs on the interpreter tier for now", prompt.name),
+            span,
+        ));
+    }
     if prompt.params.len() != args.len() {
         return Err(CodegenError::cranelift(
             format!(
@@ -357,7 +365,9 @@ pub(super) fn lower_prompt_call(
     };
 
     let prompt_name_val = emit_string_const(builder, module, runtime, &prompt.name, span)?;
-    let model_val = emit_string_const(builder, module, runtime, "", span)?;
+    // The model an unconditional `route: _ -> model` names, else the
+    // runtime's default; every other clause was refused above.
+    let model_val = emit_string_const(builder, module, runtime, crate::prompt_support::native_prompt_model(&prompt).unwrap_or(""), span)?;
     let trace_payload = super::runtime::json_trace_payload(builder, module, runtime, &arg_json, span)?;
 
     let bridge_return_ty = match return_ty {
