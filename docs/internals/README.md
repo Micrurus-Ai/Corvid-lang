@@ -23,6 +23,9 @@ auditing the language's formal claims.
 - [Parallel backend sessions](parallel-backend-sessions.md) — how the
   Windows and macOS backend sessions split the roadmap, claim tasks
   and push.
+- [Frontend session handoff](frontend-session-handoff.md) — who owns the
+  frontend from 2026-12-03, what blocks the launch there, and what the
+  backend changed or proposed that the frontend has not answered yet.
 
 ## See also
 
