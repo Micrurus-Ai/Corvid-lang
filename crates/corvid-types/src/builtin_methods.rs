@@ -949,7 +949,10 @@ pub const CONFLICT_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::M
 /// of them first. It names no record, so a lookup through it fails
 /// loudly ("missing from the IR") instead of finding a compiler-known
 /// record such as `JsonError`, whose id `u32::MAX` it used to share.
-pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 1000);
+/// It sits just below the lowest band of native record ids, so no
+/// record any band hands out can share it; `reserved_type_id_tests`
+/// checks every id and band against every other.
+pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(MODEL_OUTPUTS_RECORD_IDS.start - 1);
 
 /// Every type id reserved for a compiler-known record, by name. A new
 /// compiler-known record takes the next free id below these and joins
@@ -981,44 +984,53 @@ pub const RESPONSE_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 5 - 65_536)..(
 /// `Response` band.
 pub const MODEL_OUTPUTS_RECORD_IDS: std::ops::Range<u32> = (u32::MAX - 5 - 65_536 - 5 - 4_096)..(u32::MAX - 5 - 65_536 - 5);
 
+/// Every band of ids native code hands out, by what it holds. A new band
+/// joins this list, and the test beside it fails if it overlaps another
+/// band, a reserved id or lowering's fallback id.
+pub const RECORD_ID_BANDS: [(&str, std::ops::Range<u32>); 2] =
+    [("Response", RESPONSE_RECORD_IDS), ("model.Outputs", MODEL_OUTPUTS_RECORD_IDS)];
+
 #[cfg(test)]
 mod reserved_type_id_tests {
-    use super::{RESERVED_TYPE_IDS, RESPONSE_RECORD_IDS};
+    use super::{RECORD_ID_BANDS, RESERVED_TYPE_IDS, UNRESOLVED_DEF_ID};
 
-    /// The model outputs band overlaps no reserved id and no other band.
-    #[test]
-    fn the_model_outputs_band_holds_no_reserved_id() {
-        let band = super::MODEL_OUTPUTS_RECORD_IDS;
-        for (name, id) in RESERVED_TYPE_IDS {
-            assert!(!band.contains(&id.0), "`{name}`'s id {id:?} is inside the model outputs band");
-        }
-        assert!(band.end <= RESPONSE_RECORD_IDS.start || band.start >= RESPONSE_RECORD_IDS.end, "the bands overlap");
-        assert!(!band.contains(&super::UNRESOLVED_DEF_ID.0));
-        assert!(band.start > 1 << 24, "the band must sit far above resolver-assigned ids");
+    /// Every single id with a fixed meaning: each compiler-known record's,
+    /// and lowering's fallback for a reference it could not resolve.
+    fn single_ids() -> Vec<(&'static str, u32)> {
+        let mut ids: Vec<(&str, u32)> = RESERVED_TYPE_IDS.iter().map(|(name, id)| (*name, id.0)).collect();
+        ids.push(("lowering's unresolved id", UNRESOLVED_DEF_ID.0));
+        ids
     }
 
+    /// No two meanings share an id: every single id is distinct, no single
+    /// id falls inside a band, and no two bands overlap.
     #[test]
-    fn the_response_record_band_holds_no_reserved_id() {
-        for (name, id) in RESERVED_TYPE_IDS {
-            assert!(!RESPONSE_RECORD_IDS.contains(&id.0), "`{name}`'s id {id:?} is inside the Response record band");
-        }
-        assert!(RESPONSE_RECORD_IDS.start > 1 << 24, "the band must sit far above resolver-assigned ids");
-    }
-
-    /// Lowering's fallback id is none of the reserved ones.
-    #[test]
-    fn the_unresolved_id_names_no_reserved_record() {
-        for (name, id) in RESERVED_TYPE_IDS {
-            assert_ne!(id, super::UNRESOLVED_DEF_ID, "the unresolved id must not be `{name}`'s");
-        }
-    }
-
-    #[test]
-    fn every_reserved_type_id_is_distinct() {
-        for (i, (name, id)) in RESERVED_TYPE_IDS.iter().enumerate() {
-            for (other, other_id) in &RESERVED_TYPE_IDS[i + 1..] {
-                assert_ne!(id, other_id, "`{name}` and `{other}` share the reserved type id {id:?}");
+    fn every_reserved_id_and_band_is_disjoint() {
+        let ids = single_ids();
+        for (i, (name, id)) in ids.iter().enumerate() {
+            for (other, other_id) in &ids[i + 1..] {
+                assert_ne!(id, other_id, "`{name}` and `{other}` share the id {id}");
             }
+            for (band, range) in &RECORD_ID_BANDS {
+                assert!(!range.contains(id), "`{name}`'s id {id} is inside the {band} band");
+            }
+        }
+        for (i, (band, range)) in RECORD_ID_BANDS.iter().enumerate() {
+            for (other, other_range) in &RECORD_ID_BANDS[i + 1..] {
+                assert!(range.end <= other_range.start || range.start >= other_range.end, "the {band} and {other} bands overlap");
+            }
+        }
+    }
+
+    /// Every band and fixed id sits far above the ids the resolver assigns,
+    /// which count up from zero.
+    #[test]
+    fn every_reserved_id_sits_far_above_resolver_ids() {
+        for (band, range) in &RECORD_ID_BANDS {
+            assert!(range.start > 1 << 24, "the {band} band must sit far above resolver-assigned ids");
+        }
+        for (name, id) in single_ids() {
+            assert!(id > 1 << 24, "`{name}`'s id must sit far above resolver-assigned ids");
         }
     }
 }
