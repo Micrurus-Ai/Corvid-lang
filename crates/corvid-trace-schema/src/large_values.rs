@@ -43,7 +43,7 @@ fn reserved(map: &Map<String, Value>) -> bool {
 pub fn keep_large_values_beside(value: Value, dir: &Path) -> std::io::Result<Value> {
     Ok(match value {
         Value::String(text) if text.len() > LARGE_VALUE_BYTES => {
-            let hash = hex(&Sha256::digest(text.as_bytes()));
+            let hash = corvid_hex::encode(&Sha256::digest(text.as_bytes()));
             let path = dir.join(&hash);
             if !path.exists() {
                 std::fs::create_dir_all(dir)?;
@@ -102,7 +102,7 @@ pub fn read_large_values_from(value: Value, dir: &Path) -> Result<Value, String>
             let path = dir.join(hash);
             let bytes = std::fs::read(&path)
                 .map_err(|e| format!("the trace's value sha256:{hash} is missing from `{}`: {e}", dir.display()))?;
-            if hex(&Sha256::digest(&bytes)) != hash || map.get(LENGTH).and_then(Value::as_u64) != Some(bytes.len() as u64) {
+            if corvid_hex::encode(&Sha256::digest(&bytes)) != hash || map.get(LENGTH).and_then(Value::as_u64) != Some(bytes.len() as u64) {
                 return Err(format!("the trace's value sha256:{hash} in `{}` was changed after it was recorded", dir.display()));
             }
             Value::String(String::from_utf8(bytes).map_err(|_| format!("the trace's value sha256:{hash} is not text"))?)
@@ -116,10 +116,6 @@ pub fn read_large_values_from(value: Value, dir: &Path) -> Result<Value, String>
         }
         other => other,
     })
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]

@@ -1623,6 +1623,7 @@ dependencies = [
 name = "corvid-trace-schema"
 version = "0.0.1"
 dependencies = [
+ "corvid-hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
