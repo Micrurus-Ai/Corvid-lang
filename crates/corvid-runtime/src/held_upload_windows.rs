@@ -13,6 +13,12 @@
 //!
 //! As on Unix, an administrator can still read anything. The guarantee is
 //! that no other ordinary user can.
+//!
+//! The Windows security API is C, so this module calls it through
+//! `unsafe` blocks, each with its safety reason beside it; the crate
+//! otherwise denies `unsafe`, and this module opts in as the FFI modules
+//! do.
+#![allow(unsafe_code)]
 
 use std::ffi::c_void;
 use std::path::Path;
