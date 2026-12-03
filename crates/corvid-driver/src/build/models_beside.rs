@@ -23,7 +23,7 @@ pub(crate) fn place_models_beside(source_path: &Path, ir: &corvid_ir::IrFile, bi
     for import in ir.imports.iter().filter(|import| import.declared_in.is_none()) {
         // The model kinds native code calls: tensor models, tokenizers and
         // local embedding models.
-        let Some(model @ (corvid_models::LoadedModel::Tensors(_) | corvid_models::LoadedModel::Tokenizer(_) | corvid_models::LoadedModel::Embedder(_))) = &import.model else { continue };
+        let Some(model @ (corvid_models::LoadedModel::Tensors(_) | corvid_models::LoadedModel::Tokenizer(_) | corvid_models::LoadedModel::Embedder(_) | corvid_models::LoadedModel::Language(_))) = &import.model else { continue };
         let wanted = &model.identity().sha256;
         let from = source_dir.join(&import.module);
         let to = beside.join(&import.module);

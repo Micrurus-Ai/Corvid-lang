@@ -50,7 +50,9 @@ pub fn native_model_imports_json(ir: &corvid_ir::IrFile) -> Option<String> {
             // A tensor model (NL-2) or a tokenizer (NL-3a).
             // A tensor model (NL-2), a tokenizer (NL-3a) or a local
             // embedding model (NL-3b).
-            (Some(model @ (LoadedModel::Tensors(_) | LoadedModel::Tokenizer(_) | LoadedModel::Embedder(_))), Some(alias)) => Some(serde_json::json!({
+            // A tensor model (NL-2), a tokenizer (NL-3a), a local embedding
+            // model (NL-3b) or a GGUF language model prompts route to (NL-4).
+            (Some(model @ (LoadedModel::Tensors(_) | LoadedModel::Tokenizer(_) | LoadedModel::Embedder(_) | LoadedModel::Language(_))), Some(alias)) => Some(serde_json::json!({
                 "alias": alias,
                 "path": import.module,
                 "sha256": model.identity().sha256,
@@ -128,8 +130,14 @@ pub(super) fn open_registered_models() {
 /// calls reach, as the interpreter registers it (NL-3b).
 pub(super) fn register_opened_embedders(runtime: &crate::Runtime) {
     for (model, name) in OPENED.get().into_iter().flat_map(|opened| opened.values()) {
-        if let LoadedModel::Embedder(encoder) = model {
-            runtime.register_local_embedding_model(name, encoder.clone());
+        match model {
+            LoadedModel::Embedder(encoder) => runtime.register_local_embedding_model(name, encoder.clone()),
+            // A GGUF model answers the prompts routed to it by the name it
+            // is imported as, as on the interpreter (NL-4). Native code
+            // runs only models the program's own file imports, whose
+            // prompts are declared in that file too (`declared_in: None`).
+            LoadedModel::Language(file) => runtime.register_local_language_model(name, file.clone(), None),
+            _ => {}
         }
     }
 }

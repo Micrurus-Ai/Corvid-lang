@@ -1100,7 +1100,12 @@ fn model_import_not_native(import: &corvid_ir::IrImport) -> Option<String> {
             }
         }
         Some(corvid_models::LoadedModel::Tokenizer(_) | corvid_models::LoadedModel::Embedder(_)) => None,
-        Some(_) => Some("is a speech, reranking or language model; native calls of those are planned (native local models NL-3b, NL-4)".into()),
+        // NL-4: a GGUF model prompts route to, on its default engine.
+        Some(corvid_models::LoadedModel::Language(file)) if file.backend_label().is_some() => {
+            Some("runs on the engine `corvid.toml` chooses for it; native code runs GGUF models on candle only for now (native local models, planned)".into())
+        }
+        Some(corvid_models::LoadedModel::Language(_)) => None,
+        Some(_) => Some("is a speech or reranking model; native calls of those are planned (`transcribe` waits on native streams; `rerank` on native search results, NL-3d)".into()),
         None => Some("was not opened when the program was checked".into()),
     }
 }
