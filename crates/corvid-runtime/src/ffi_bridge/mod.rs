@@ -57,6 +57,7 @@ pub mod parallel_run;
 mod waiting;
 pub use waiting::{before_tool_call, wait};
 mod secret_object;
+pub mod tensor_object;
 mod response_exports;
 mod approval_exports;
 mod bytes;
