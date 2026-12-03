@@ -89,6 +89,7 @@ impl SessionSource {
                 label,
                 written: entry.text.clone(),
                 lines: None,
+                renames: Vec::new(),
             });
             text.push_str(&entry.text);
         }
@@ -101,9 +102,16 @@ impl SessionSource {
                 label: INPUT_LABEL.to_string(),
                 written: agent.input.clone(),
                 lines: Some(agent.lines.clone()),
+                renames: Vec::new(),
             });
-            for (label, written, line) in &agent.carried {
-                pieces.push(Piece { start: text.len(), label: label.clone(), written: written.clone(), lines: Some(vec![line.clone()]) });
+            for (label, written, line, renames) in &agent.carried {
+                pieces.push(Piece {
+                    start: text.len(),
+                    label: label.clone(),
+                    written: written.clone(),
+                    lines: Some(vec![line.clone()]),
+                    renames: renames.clone(),
+                });
             }
             text.push_str(&agent.text);
         }
@@ -147,6 +155,9 @@ struct Piece {
     /// For the turn agent, which of its lines came from the input; a
     /// declaration is in the file exactly as written.
     lines: Option<Vec<LineMap>>,
+    /// For a carried function's line: each name the REPL renamed in it, as
+    /// its start, the length written and the length typed.
+    renames: Vec<(usize, usize, usize)>,
 }
 
 /// One line of the turn agent that came from the person's input.
@@ -196,11 +207,26 @@ impl Piece {
                 let line = lines
                     .iter()
                     .find(|line| line.agent_start <= local && local <= line.agent_start + line.prefix + line.len)?;
-                let column = local.saturating_sub(line.agent_start + line.prefix);
+                let column = typed_column(local.saturating_sub(line.agent_start + line.prefix), &piece.renames);
                 Some((piece.label.as_str(), piece.written.as_str(), line.input_start + column))
             }
         }
     }
+}
+
+/// A column of a carried line as written, in the text the person typed:
+/// each rename before it is undone, and a column inside one falls on the
+/// typed name.
+fn typed_column(column: usize, renames: &[(usize, usize, usize)]) -> usize {
+    let mut shift = 0;
+    for &(start, written, typed) in renames {
+        if column >= start + written {
+            shift += written - typed;
+        } else if column > start {
+            return start + (column - start).min(typed) - shift;
+        }
+    }
+    column - shift
 }
 
 /// Where the session compiles from: a file name in the working directory.
@@ -256,7 +282,7 @@ pub(crate) struct TurnAgent {
     lines: Vec<LineMap>,
     /// The lines that re-declare a function carried as its source, each
     /// shown, on an error, as that function's own text.
-    carried: Vec<(String, String, LineMap)>,
+    carried: Vec<(String, String, LineMap, Vec<(usize, usize, usize)>)>,
     /// How many of the agent's statements re-declare carried functions,
     /// ahead of the person's input.
     pub(crate) preamble_statements: usize,
@@ -268,6 +294,11 @@ pub(crate) struct TurnAgent {
 /// its name and written type, passed in as hidden parameters.
 pub(crate) struct CarriedSource<'a> {
     pub(crate) name: &'a str,
+    /// What an error in it is shown under, and the text shown: the lambda
+    /// as typed, which `renames` maps the declared `lambda` back to.
+    pub(crate) label: String,
+    pub(crate) written: &'a str,
+    pub(crate) renames: &'a [(usize, usize, usize)],
     pub(crate) lambda: &'a str,
     pub(crate) captures: Vec<(&'a str, &'a str)>,
 }
@@ -354,12 +385,12 @@ pub(crate) fn turn_agent(params: &[(String, String)], carried: &[CarriedSource<'
 
 /// Write `prefix` and `function`'s lambda as one line of the turn agent,
 /// and where an error in it is shown.
-fn carried_line(text: &mut String, prefix: &str, function: &CarriedSource<'_>) -> (String, String, LineMap) {
+fn carried_line(text: &mut String, prefix: &str, function: &CarriedSource<'_>) -> (String, String, LineMap, Vec<(usize, usize, usize)>) {
     let line = LineMap { agent_start: text.len(), prefix: prefix.len(), input_start: 0, len: function.lambda.len() };
     text.push_str(prefix);
     text.push_str(function.lambda);
     text.push('\n');
-    (format!("<carried `{}`>", function.name), function.lambda.to_string(), line)
+    (function.label.clone(), function.written.to_string(), line, function.renames.to_vec())
 }
 
 /// How the session's imports name an imported struct: by the name a
@@ -403,6 +434,19 @@ pub(crate) fn imported_type_ref(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A column in a carried line whose used function was renamed maps to
+    /// the text the person typed: `fn (n: String) -> welcome(welcome(n))`
+    /// was declared as `fn (n: String) -> __repl_uses1_welcome(__repl_uses1_welcome(n))`.
+    #[test]
+    fn a_carried_column_maps_back_through_each_rename() {
+        let renames = [(18, 20, 7), (39, 20, 7)];
+        assert_eq!(typed_column(3, &renames), 3, "before any rename");
+        assert_eq!(typed_column(18, &renames), 18, "the first rename's start");
+        assert_eq!(typed_column(30, &renames), 25, "inside the first rename falls on its typed name");
+        assert_eq!(typed_column(39, &renames), 26, "the second rename's start");
+        assert_eq!(typed_column(60, &renames), 34, "after both");
+    }
 
     #[test]
     fn a_redefinition_replaces_the_text_where_it_stood() {
