@@ -61,6 +61,13 @@ pub struct GraphSchedule {
     pub zone: String,
     /// The entry it runs.
     pub runs: String,
+    /// What happens to a missed run, as the source writes it (`skip`,
+    /// `run once`, `run each, up to 7`; schedule policy SP-1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<String>,
+    /// How many times a failed run is retried before it is dead-lettered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
     pub location: Location,
 }
 
@@ -286,6 +293,8 @@ impl GraphDocument {
                 cron: s.cron.clone(),
                 zone: s.zone.clone(),
                 runs: s.runs.clone(),
+                missed: s.missed.clone(),
+                retries: s.retries,
                 location: build.location(s.span),
             })
             .collect();

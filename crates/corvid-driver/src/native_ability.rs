@@ -39,6 +39,8 @@ pub enum NotNativeReason {
         module: String,
     },
     /// A local model file (B51), which runs on the interpreter for now.
+    /// A model import native code cannot call yet (NL-2b), and why.
+    ModelNotNative { file: String, reason: String },
     ModelImport {
         file: String,
     },
@@ -133,8 +135,9 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::ModelImport { file } => write!(
                 f,
-                "program imports the model `{file}` - local models run on the interpreter; native model calls are planned (B51)"
+                "program uses the model `{file}` - tokenizers, speech, embedding, reranking and language models run on the interpreter; native calls of them are planned (native local models NL-3, NL-4)"
             ),
+            Self::ModelNotNative { file, reason } => write!(f, "program imports the model `{file}`, which {reason}"),
             Self::EntryBoundary { reason } => write!(f, "{reason}"),
             Self::HostNotSupported { reason } => write!(f, "{reason}"),
             Self::ConnectorMockMode => write!(
@@ -338,8 +341,14 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
                     module: import.module.clone(),
                 });
             }
+            // Native local models NL-2b: a tensor model with one output,
+            // imported by the program's own file and run on the built-in
+            // engine, is called natively; every other model import is
+            // refused by name and runs on the interpreter.
             IrImportSource::Model => {
-                return Err(NotNativeReason::ModelImport { file: import.module.clone() });
+                if let Some(reason) = model_import_not_native(import) {
+                    return Err(NotNativeReason::ModelNotNative { file: import.module.clone(), reason });
+                }
             }
             IrImportSource::Corvid
             | IrImportSource::RemoteCorvid
@@ -558,6 +567,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             args,
         } => {
             match kind {
+                IrCallKind::Model { declared_in: None, .. } if matches!(expr.ty, Type::Tensor { .. }) => {}
                 IrCallKind::Model { name, .. }
                 | IrCallKind::Tokenizer { name, .. }
                 | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. }
@@ -1028,5 +1038,27 @@ agent main() -> Int:
             native_ability(&ir),
             Err(NotNativeReason::StreamLoweringNotImplemented)
         ));
+    }
+}
+
+/// Why native code cannot call the model `import` yet, or `None` when it
+/// can (native local models NL-2b): a tensor model with one output,
+/// imported by the program's own file, run on the built-in engine.
+fn model_import_not_native(import: &corvid_ir::IrImport) -> Option<String> {
+    if import.declared_in.is_some() {
+        return Some("an imported module declares; native code calls only the models the program's own file imports for now (native local models, planned)".into());
+    }
+    match &import.model {
+        Some(corvid_models::LoadedModel::Tensors(file)) => {
+            if file.signature().outputs.len() != 1 {
+                Some("has several outputs; its `Outputs` record is built natively in native local models NL-2c, planned".into())
+            } else if file.backend_label().is_some() {
+                Some("runs on the backend `corvid.toml` chooses for it; native code runs the built-in engine only for now (native local models, planned)".into())
+            } else {
+                None
+            }
+        }
+        Some(_) => Some("is a tokenizer, speech, embedding, reranking or language model; native calls of those are planned (native local models NL-3, NL-4)".into()),
+        None => Some("was not opened when the program was checked".into()),
     }
 }

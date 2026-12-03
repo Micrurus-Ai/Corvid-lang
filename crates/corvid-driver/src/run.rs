@@ -587,6 +587,9 @@ fn run_via_native_tier(
         }
     }
     let binary = build_or_get_cached_native(path, source, ir, tools_lib)?.path;
+    // Before every run, cached or not: the cache directory is shared, so
+    // the binary's models are placed beside it again (NL-2b).
+    crate::build::place_models_beside(path, ir, &binary)?;
     // The project's recorded answers, when it chose them (first run offline
     // F3b): the binary answers from them as the interpreter does.
     if load_recorded_answers(path).map_err(anyhow::Error::msg)?.is_some() {

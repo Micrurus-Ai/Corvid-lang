@@ -58,6 +58,7 @@ mod waiting;
 pub use waiting::{before_tool_call, wait};
 mod secret_object;
 pub mod tensor_object;
+pub mod model_exports;
 mod response_exports;
 mod approval_exports;
 mod bytes;

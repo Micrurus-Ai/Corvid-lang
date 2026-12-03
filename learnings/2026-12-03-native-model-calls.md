@@ -1,0 +1,3 @@
+# 2026-12-03: native builds call local models
+
+A native build can now call an ONNX model with one output that the program's own file imports. `corvid build` places the model file beside the binary (for example `target/bin/models/scorer.onnx`); deploy the binary together with that `models/` folder. The binary checks at startup that each model is the exact file it was compiled against and refuses to start otherwise, naming the file. Models with several outputs, models imported by another module, tokenizers, embedding, reranking, speech and local language models still run on the interpreter for now.

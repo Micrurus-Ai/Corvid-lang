@@ -270,3 +270,45 @@ async fn a_caller_who_does_not_opt_in_gets_the_result_as_before() {
     let (status, _, body) = blocking(served.port, move |port| request(port, "POST", "/actions/summarize", "{}", &ana)).await.unwrap();
     assert_eq!((status, body), (200, json!("ok ok")));
 }
+
+/// Cancel a run CR-1: the person who started a fan-out cancels it while an
+/// item is held. The held item finishes, as nothing in flight is
+/// interrupted; the items not yet started never start; the run ends
+/// `cancelled` with its counts kept. Cancelling again changes nothing, and
+/// another person cannot cancel it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_starter_cancels_a_run_and_only_the_item_in_flight_finishes() {
+    let (provider, served, ana, bo) = serve().await;
+    let receipt = start(&served, "summarize_each", json!({"items": ["held", "two", "three"]}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    let path = receipt["progress"].as_str().unwrap().to_string();
+    let (watch_path, headers) = (path.clone(), ana.clone());
+    let mut feed = blocking(served.port, move |port| {
+        let (_, mut feed) = Progress::open(port, &watch_path, &headers);
+        feed.until(|snapshot| snapshot["groups"][0]["running"] == 1);
+        feed
+    })
+    .await;
+
+    let cancel_path = format!("/runs/{run}/cancel");
+    let (others, path_bo) = (bo.clone(), cancel_path.clone());
+    let (status, _, _) = blocking(served.port, move |port| request(port, "POST", &path_bo, "", &others)).await.unwrap();
+    assert_eq!(status, 404, "another person cannot cancel the run, nor learn it exists");
+    let (headers, path_ana) = (ana.clone(), cancel_path.clone());
+    let (status, _, cancelling) = blocking(served.port, move |port| request(port, "POST", &path_ana, "", &headers)).await.unwrap();
+    assert_eq!(status, 202, "{cancelling}");
+    assert_eq!(cancelling["state"], "running", "the held item is still in flight: {cancelling}");
+
+    provider.release.notify_one();
+    let last = blocking(served.port, move |_| feed.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "cancelled", "{last}");
+    assert_eq!(counts(&last), (3, 0, 1, 0, 2, true), "the held item completed and the rest were cancelled: {last}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1, "the cancelled items never called the model");
+
+    let headers = ana.clone();
+    let (status, _, again) = blocking(served.port, move |port| request(port, "POST", &cancel_path, "", &headers)).await.unwrap();
+    assert_eq!(status, 200, "cancelling an ended run answers its final status: {again}");
+    assert_eq!(again["state"], "cancelled");
+    assert_eq!(again["result"]["status"], 499, "{again}");
+    assert_eq!(again["result"]["body"]["error"], "cancelled", "{again}");
+}

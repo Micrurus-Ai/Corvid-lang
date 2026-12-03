@@ -128,6 +128,7 @@ pub fn lower_file(
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
+    runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
     for agent in &ir.agents {
         if let Some(budget) = agent.cost_budget {
             runtime.agent_budgets.insert(agent.id, budget);
