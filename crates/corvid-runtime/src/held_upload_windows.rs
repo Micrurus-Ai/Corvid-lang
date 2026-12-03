@@ -4,8 +4,11 @@
 //! The Unix rule, `0700` and owned by the server's user, said through
 //! Windows security descriptors:
 //!
-//! - **The owner** must be the server's own user, the user of the
-//!   process token. A directory another user owns is refused.
+//! - **The owner** must be the server: its process token's user, or the
+//!   token's default owner, which Windows makes the owner of everything the
+//!   process creates. A server running elevated creates directories owned
+//!   by the Administrators group, which can read anything anyway. A
+//!   directory any other user owns is refused.
 //! - **The access list** is made protected, so nothing is inherited from
 //!   the parent, with one entry: full control for the server's user,
 //!   inherited by every file and directory created inside. A file held
@@ -28,8 +31,9 @@ use windows_sys::Win32::Security::Authorization::{
     SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
+    EqualSid, GetSecurityDescriptorDacl, GetTokenInformation, TokenOwner, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_INFORMATION_CLASS, TOKEN_OWNER,
+    TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -44,9 +48,10 @@ pub(super) fn private_dir(dir: &Path) -> Result<(), String> {
     if !meta.is_dir() {
         return Err(format!("`{show}` is not a directory, so uploads cannot be held in it privately"));
     }
-    let user = ProcessUser::current().map_err(|e| format!("cannot read the server's own user: {e}"))?;
+    let user = TokenSid::read(TokenUser).map_err(|e| format!("cannot read the server's own user: {e}"))?;
+    let default_owner = TokenSid::read(TokenOwner).map_err(|e| format!("cannot read the server's own user: {e}"))?;
     let path = wide(dir);
-    if !owned_by(&path, &user).map_err(|e| format!("cannot read who owns `{show}`: {e}"))? {
+    if !owned_by(&path, &[&user, &default_owner]).map_err(|e| format!("cannot read who owns `{show}`: {e}"))? {
         return Err(format!(
             "`{show}` belongs to another user, so uploads held there would not be private; give the server its own directory"
         ));
@@ -58,14 +63,17 @@ pub(super) fn private_dir(dir: &Path) -> Result<(), String> {
     restrict_to(&path, &format!("D:P(A;OICI;FA;;;{sid})")).map_err(|e| format!("cannot make `{show}` private: {e}"))
 }
 
-/// The user the server runs as: its process token's user.
-struct ProcessUser {
-    /// The `TOKEN_USER` buffer, which holds the SID it points into.
+/// A SID the server's process token holds: its user (`TokenUser`) or the
+/// default owner of what it creates (`TokenOwner`).
+struct TokenSid {
+    /// The `TOKEN_USER` or `TOKEN_OWNER` buffer, which holds the SID it
+    /// points into.
     buffer: Vec<u8>,
+    class: TOKEN_INFORMATION_CLASS,
 }
 
-impl ProcessUser {
-    fn current() -> Result<Self, String> {
+impl TokenSid {
+    fn read(class: TOKEN_INFORMATION_CLASS) -> Result<Self, String> {
         // SAFETY: the token handle is checked and closed; the buffer is
         // sized by the first call and filled by the second.
         unsafe {
@@ -74,20 +82,26 @@ impl ProcessUser {
                 return Err(last_error());
             }
             let mut needed = 0u32;
-            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+            GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut needed);
             let mut buffer = vec![0u8; needed as usize];
-            let read = GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), needed, &mut needed);
+            let read = GetTokenInformation(token, class, buffer.as_mut_ptr().cast(), needed, &mut needed);
             CloseHandle(token);
             if read == 0 {
                 return Err(last_error());
             }
-            Ok(Self { buffer })
+            Ok(Self { buffer, class })
         }
     }
 
     fn sid(&self) -> *mut c_void {
-        // SAFETY: the buffer holds the `TOKEN_USER` the token gave.
-        unsafe { (*(self.buffer.as_ptr() as *const TOKEN_USER)).User.Sid }
+        // SAFETY: the buffer holds the structure the token gave for `class`.
+        unsafe {
+            if self.class == TokenOwner {
+                (*(self.buffer.as_ptr() as *const TOKEN_OWNER)).Owner
+            } else {
+                (*(self.buffer.as_ptr() as *const TOKEN_USER)).User.Sid
+            }
+        }
     }
 
     /// The SID as text, `S-1-5-21-...`.
@@ -106,8 +120,8 @@ impl ProcessUser {
     }
 }
 
-/// Whether `path`'s owner is `user`.
-fn owned_by(path: &[u16], user: &ProcessUser) -> Result<bool, String> {
+/// Whether `path`'s owner is one of `owners`.
+fn owned_by(path: &[u16], owners: &[&TokenSid]) -> Result<bool, String> {
     // SAFETY: the security descriptor is freed with `LocalFree`; the owner
     // points into it and is compared before the free.
     unsafe {
@@ -126,7 +140,7 @@ fn owned_by(path: &[u16], user: &ProcessUser) -> Result<bool, String> {
         if status != ERROR_SUCCESS {
             return Err(std::io::Error::from_raw_os_error(status as i32).to_string());
         }
-        let same = EqualSid(owner, user.sid()) != 0;
+        let same = owners.iter().any(|candidate| EqualSid(owner, candidate.sid()) != 0);
         LocalFree(descriptor);
         Ok(same)
     }
@@ -211,7 +225,7 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let dir = base.path().join("held");
         private_dir(&dir).expect("a directory the server creates is made private");
-        let sid = ProcessUser::current().unwrap().sid_string().unwrap();
+        let sid = TokenSid::read(TokenUser).unwrap().sid_string().unwrap();
         let listed = access_list(&dir);
         assert!(listed.starts_with("D:P"), "protected, nothing inherited: {listed}");
         assert_eq!(listed.matches("(A;").count(), 1, "one entry: {listed}");
