@@ -498,3 +498,70 @@ fn a_waiting_durable_run_is_cancelled_and_never_runs_again() {
     let status: String = queue.query_row("select status from queue_jobs", [], |row| row.get(0)).unwrap();
     assert_eq!(status, "canceled");
 }
+
+/// `corvid act --server` (assistant authority B11-5a) on a durable action:
+/// the command starts it as a run with the person's grant, follows it while
+/// it waits on the provider's batch, and prints its result when it ends.
+#[test]
+fn corvid_act_starts_a_durable_run_and_prints_its_result() {
+    let source = program(KEPT)
+        .replace("        sorter: \"tickets.sort\"\n", "        sorter: \"tickets.sort\"\n    delegation: up_to 8 hours\n")
+        .replace(
+            "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n",
+            "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n    assistants: allow \"Sort a support ticket.\"\n",
+        );
+    let app = App::start_source(&source);
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let grant = json!({"label": "Terminal", "actions": [{"action": "sort_ticket", "mode": "allow"}], "expires_in_secs": 3600}).to_string();
+    let (status, _, made) = request(app.port, "POST", "/__delegations", &grant, &ana).unwrap();
+    assert_eq!(status, 201, "{made}");
+    let token_file = app.dir.path().join("grant.txt");
+    std::fs::write(&token_file, made["token"].as_str().unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    // On Windows, the file keeps only its owner's access, as `corvid act`
+    // requires of a token file.
+    #[cfg(windows)]
+    {
+        let me = format!("{}:F", std::env::var("USERNAME").unwrap());
+        let locked = std::process::Command::new("icacls").arg(&token_file).args(["/inheritance:r", "/grant:r", &me]).output().unwrap();
+        assert!(locked.status.success(), "{}", String::from_utf8_lossy(&locked.stderr));
+    }
+
+    let mut act = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .arg("act")
+        .arg("--file")
+        .arg(app.dir.path().join("main.cor"))
+        .arg("--server")
+        .arg(format!("http://127.0.0.1:{}", app.port))
+        .arg("--token-file")
+        .arg(&token_file)
+        .args(["sort_ticket", "--text", "my order never came"])
+        .current_dir(app.dir.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The stand-in provider's batch finishes only as its checks come due;
+    // bring each forward until the command has the result.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while act.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "corvid act never finished");
+        app.check_now();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let out = act.wait_with_output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(stdout.trim(), "\"shipping\"", "the run's typed result, as a synchronous call prints it");
+    assert!(stderr.contains("started") && stderr.contains("/runs/"), "says which run and where to read it: {stderr}");
+    // Each state it read is shown once; how many it sees depends on how
+    // fast the stand-in's batch finishes, so only the order is fixed: at
+    // least one state before the end, then `succeeded`.
+    let states: Vec<&str> = stderr.lines().skip(1).collect();
+    assert!(states.len() >= 2 && states.last() == Some(&"succeeded"), "shows the run's states as it reads them: {stderr}");
+    assert!(states[..states.len() - 1].iter().all(|s| ["queued", "running", "waiting"].iter().any(|w| s.starts_with(w))), "{stderr}");
+}

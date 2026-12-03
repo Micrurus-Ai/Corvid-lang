@@ -27,11 +27,11 @@ use std::ffi::c_void;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SetNamedSecurityInfoW,
-    SDDL_REVISION_1, SE_FILE_OBJECT,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, GetNamedSecurityInfoW,
+    SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetSecurityDescriptorDacl, GetTokenInformation, TokenOwner, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+    EqualSid, GetAce, GetSecurityDescriptorDacl, GetTokenInformation, ACCESS_ALLOWED_ACE, ACE_HEADER, TokenOwner, TokenUser, ACL, DACL_SECURITY_INFORMATION,
     OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_INFORMATION_CLASS, TOKEN_OWNER,
     TOKEN_QUERY, TOKEN_USER,
 };
@@ -61,6 +61,97 @@ pub(super) fn private_dir(dir: &Path) -> Result<(), String> {
     // control (`FA`) for the server's user, inherited by files (`OI`) and
     // directories (`CI`) created inside.
     restrict_to(&path, &format!("D:P(A;OICI;FA;;;{sid})")).map_err(|e| format!("cannot make `{show}` private: {e}"))
+}
+
+/// Whether someone other than `path`'s owner, this process's own user,
+/// `SYSTEM` or the Administrators group may read `path`: the Windows form
+/// of a Unix file with group or other permission. Administrators can read
+/// anything anyway, as on Unix root can.
+pub(crate) fn others_can_read(path: &Path) -> Result<bool, String> {
+    const ALLOWED: u8 = 0; // ACCESS_ALLOWED_ACE_TYPE
+    const INHERIT_ONLY: u8 = 0x08; // applies to children, not to the file
+    const READS: u32 = 0x0000_0001 | 0x8000_0000 | 0x1000_0000; // FILE_READ_DATA, GENERIC_READ, GENERIC_ALL
+    let user = TokenSid::read(TokenUser)?;
+    let default_owner = TokenSid::read(TokenOwner)?;
+    let system = WellKnownSid::parse("S-1-5-18")?;
+    let administrators = WellKnownSid::parse("S-1-5-32-544")?;
+    let wide_path = wide(path);
+    // SAFETY: the descriptor is freed with `LocalFree`; the owner, the
+    // access list and each entry point into it and are read before the free.
+    unsafe {
+        let mut owner: *mut c_void = std::ptr::null_mut();
+        let mut acl: *mut ACL = std::ptr::null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let status = GetNamedSecurityInfoW(
+            wide_path.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut acl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        );
+        if status != ERROR_SUCCESS {
+            return Err(std::io::Error::from_raw_os_error(status as i32).to_string());
+        }
+        // No access list at all lets everyone in.
+        let mut open = acl.is_null();
+        if !open {
+            for index in 0..u32::from((*acl).AceCount) {
+                let mut entry: *mut c_void = std::ptr::null_mut();
+                if GetAce(acl, index, &mut entry) == 0 {
+                    continue;
+                }
+                let header = &*(entry as *const ACE_HEADER);
+                if header.AceType != ALLOWED || header.AceFlags & INHERIT_ONLY != 0 {
+                    continue;
+                }
+                let allowed = &*(entry as *const ACCESS_ALLOWED_ACE);
+                if allowed.Mask & READS == 0 {
+                    continue;
+                }
+                let sid = &allowed.SidStart as *const u32 as *mut c_void;
+                let trusted = EqualSid(sid, owner) != 0
+                    || EqualSid(sid, user.sid()) != 0
+                    || EqualSid(sid, default_owner.sid()) != 0
+                    || EqualSid(sid, system.sid()) != 0
+                    || EqualSid(sid, administrators.sid()) != 0;
+                if !trusted {
+                    open = true;
+                    break;
+                }
+            }
+        }
+        LocalFree(descriptor);
+        Ok(open)
+    }
+}
+
+/// A well-known SID, such as `SYSTEM`'s `S-1-5-18`, freed when dropped.
+struct WellKnownSid(*mut c_void);
+
+impl WellKnownSid {
+    fn parse(text: &str) -> Result<Self, String> {
+        let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sid: *mut c_void = std::ptr::null_mut();
+        // SAFETY: the SID is allocated by the call and freed in `drop`.
+        if unsafe { ConvertStringSidToSidW(text.as_ptr(), &mut sid) } == 0 {
+            return Err(last_error());
+        }
+        Ok(Self(sid))
+    }
+
+    fn sid(&self) -> *mut c_void {
+        self.0
+    }
+}
+
+impl Drop for WellKnownSid {
+    fn drop(&mut self) {
+        // SAFETY: allocated by `ConvertStringSidToSidW`, freed once.
+        unsafe { LocalFree(self.0) };
+    }
 }
 
 /// A SID the server's process token holds: its user (`TokenUser`) or the
@@ -259,6 +350,26 @@ mod tests {
         assert!(inherited.contains(&sid), "{inherited}");
 
         private_dir(&dir).expect("making it private again is harmless");
+    }
+
+    /// A file only its owner and the system can read is private; one that
+    /// grants everyone read access is not.
+    #[test]
+    fn a_file_others_can_read_is_told_apart() {
+        let base = tempfile::tempdir().unwrap();
+        let file = base.path().join("grant.txt");
+        std::fs::write(&file, b"corvid_grant").unwrap();
+        // What a fresh file inherits depends on the machine (a shared
+        // `%TEMP%` can grant other local users), so each case below sets
+        // the access list it checks.
+        let sid = TokenSid::read(TokenUser).unwrap().sid_string().unwrap();
+        let path = wide(&file);
+        restrict_to(&path, &format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)")).unwrap();
+        assert!(!others_can_read(&file).unwrap(), "{}", access_list(&file));
+        restrict_to(&path, &format!("D:P(A;;FA;;;{sid})(A;;FR;;;WD)")).unwrap();
+        assert!(others_can_read(&file).unwrap(), "everyone may read it: {}", access_list(&file));
+        restrict_to(&path, &format!("D:P(A;;FA;;;{sid})(A;;0x100000;;;WD)")).unwrap();
+        assert!(!others_can_read(&file).unwrap(), "synchronize alone reads nothing: {}", access_list(&file));
     }
 
     #[test]

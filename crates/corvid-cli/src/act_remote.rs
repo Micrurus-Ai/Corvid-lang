@@ -18,8 +18,9 @@ pub(crate) struct Remote<'a> {
 }
 
 /// POST `body` to the action's `path` on the server, print the answer, and
-/// say whether it succeeded.
-pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value) -> Result<u8> {
+/// say whether it succeeded. A `durable` action is started as a run and
+/// followed until it ends.
+pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value, durable: bool) -> Result<u8> {
     let url = match action_url(remote.server, path) {
         Ok(url) => url,
         Err(reason) => {
@@ -35,7 +36,12 @@ pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value) ->
         }
     };
     let client = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
-    let answer = match client.post(&url).bearer_auth(token.expose_text().unwrap_or_default()).json(body).send() {
+    let bearer = token.expose_text().unwrap_or_default();
+    let mut post = client.post(&url).bearer_auth(bearer).json(body);
+    if durable {
+        post = post.header("Prefer", "respond-async");
+    }
+    let answer = match post.send() {
         Ok(answer) => answer,
         Err(error) => {
             eprintln!("error: cannot reach `{url}`: {error}");
@@ -45,6 +51,14 @@ pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value) ->
     let status = answer.status();
     let text = answer.text().unwrap_or_default();
     let json: Option<serde_json::Value> = serde_json::from_str(&text).ok();
+    if durable && status == reqwest::StatusCode::ACCEPTED {
+        let Some(run) = json.as_ref().and_then(|v| v["run"].as_str()) else {
+            eprintln!("error: the server accepted the run but named none: {text}");
+            return Ok(1);
+        };
+        let base = remote.server.trim_end_matches('/');
+        return crate::act_run::follow(&client, base, bearer, run);
+    }
     if status.is_success() {
         match &json {
             Some(value) => println!("{}", serde_json::to_string_pretty(value)?),
@@ -52,14 +66,15 @@ pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value) ->
         }
         return Ok(0);
     }
-    let error = json.as_ref().and_then(|v| v["error"].as_str()).unwrap_or("refused");
-    let detail = json.as_ref().and_then(|v| v["detail"].as_str().or(v["message"].as_str())).unwrap_or("");
-    eprintln!(
-        "error: the server answered {} `{error}`{}",
-        status.as_u16(),
-        if detail.is_empty() { String::new() } else { format!(": {detail}") }
-    );
+    eprintln!("error: the server answered {}", refusal(status.as_u16(), json.as_ref()));
     Ok(1)
+}
+
+/// `403 \`confirmation_required\`: ...`, from an answer's status and body.
+pub(crate) fn refusal(status: u16, body: Option<&serde_json::Value>) -> String {
+    let error = body.and_then(|v| v["error"].as_str()).unwrap_or("refused");
+    let detail = body.and_then(|v| v["detail"].as_str().or(v["message"].as_str())).unwrap_or("");
+    format!("{status} `{error}`{}", if detail.is_empty() { String::new() } else { format!(": {detail}") })
 }
 
 /// The action's address on `server`. A token is sent over `https`, or over
@@ -83,18 +98,15 @@ fn action_url(server: &str, path: &str) -> Result<String, String> {
 /// The grant's token from `file`, which must be readable by its owner alone.
 fn read_token(file: &Path) -> Result<corvid_crypto::Secret, String> {
     let show = file.display();
-    let meta = std::fs::metadata(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
-            return Err(format!(
-                "the token file `{show}` can be read by other users, so the grant in it is not yours alone; run `chmod 600 {show}` and call again"
-            ));
-        }
+    let open = corvid_runtime::private_file::others_can_read(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
+    if open {
+        let fix = if cfg!(windows) {
+            format!("remove every other user and group from its access list (`icacls {show} /inheritance:r /grant:r %USERNAME%:F`)")
+        } else {
+            format!("run `chmod 600 {show}`")
+        };
+        return Err(format!("the token file `{show}` can be read by other users, so the grant in it is not yours alone; {fix} and call again"));
     }
-    #[cfg(not(unix))]
-    let _ = meta;
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read the token file `{show}`: {e}"))?;
     let token = text.trim();
     if token.is_empty() {

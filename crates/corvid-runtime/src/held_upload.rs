@@ -233,7 +233,7 @@ fn private_dir(dir: &Path) -> Result<(), String> {
 
 #[cfg(windows)]
 #[path = "held_upload_windows.rs"]
-mod windows_private;
+pub(crate) mod windows_private;
 
 #[cfg(windows)]
 fn private_dir(dir: &Path) -> Result<(), String> {

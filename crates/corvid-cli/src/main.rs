@@ -84,6 +84,7 @@ mod run_cmd;
 mod serve_approval;
 mod act_cmd;
 mod act_remote;
+mod act_run;
 mod action_calls;
 mod jobs_actions;
 mod request_text;

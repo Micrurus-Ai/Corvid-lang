@@ -87,6 +87,7 @@ pub mod agent_frames;
 pub mod caller_tokens;
 pub mod data_keys;
 pub mod held_upload;
+pub mod private_file;
 pub mod llm;
 pub mod model_declarations;
 pub mod models;

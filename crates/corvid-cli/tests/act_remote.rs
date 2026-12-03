@@ -67,6 +67,14 @@ fn grant_file(dir: &Path, port: u16, person: &[(String, String)]) -> std::path::
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
+    // On Windows, the file keeps only its owner's access, as `corvid act`
+    // requires of a token file.
+    #[cfg(windows)]
+    {
+        let me = format!("{}:F", std::env::var("USERNAME").unwrap());
+        let locked = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", &me]).output().unwrap();
+        assert!(locked.status.success(), "{}", String::from_utf8_lossy(&locked.stderr));
+    }
     file
 }
 
