@@ -110,3 +110,87 @@ fn the_traces_directory_is_private() {
     let mode = std::fs::metadata(app.traces.path().join("runs")).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
 }
+
+/// A local OTLP/HTTP collector: answers every POST with 200 and sends the
+/// request line and body of each to `seen`.
+fn collector() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (seen, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            std::io::BufRead::read_line(&mut reader, &mut request_line).unwrap_or(0);
+            let mut length = 0usize;
+            loop {
+                let mut header = String::new();
+                if std::io::BufRead::read_line(&mut reader, &mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                    break;
+                }
+                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            let _ = seen.send((request_line.trim().to_string(), String::from_utf8_lossy(&body).into_owned()));
+        }
+    });
+    (port, received)
+}
+
+fn serve_exporting(collector_env: Option<&str>) -> Result<ServedApp, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let traces = tempfile::tempdir().unwrap();
+    let src = dir.path().join("main.cor");
+    let program = PROGRAM.replace("    keep: 720 hours\n", "    keep: 720 hours\n    export: otlp(env(\"CORVID_TEST_OTLP_L4\"))\n");
+    std::fs::write(&src, program).unwrap();
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let mut command = Command::new(corvid());
+    command
+        .args(["serve", src.to_str().unwrap(), "--listen", &format!("127.0.0.1:{port}")])
+        .env("CORVID_TEST_TRACE_DIR", traces.path().join("runs"))
+        .env_remove("CORVID_TEST_OTLP_L4")
+        .current_dir(dir.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if let Some(address) = collector_env {
+        command.env("CORVID_TEST_OTLP_L4", address);
+    }
+    let mut child = command.spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        if let Ok(Some(_)) = child.try_wait() {
+            let mut stderr = String::new();
+            child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+            return Err(stderr);
+        }
+        assert!(Instant::now() < deadline, "server did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(ServedApp { child, port, traces, _dir: dir })
+}
+
+/// Lineage L4: `export: otlp(env(...))` sends each finished request's run
+/// to the collector the variable names, rooted at its route.
+#[test]
+fn each_finished_run_is_sent_to_the_declared_collector() {
+    let (collector_port, received) = collector();
+    let app = serve_exporting(Some(&format!("http://127.0.0.1:{collector_port}"))).expect("serves");
+    let response = add_card(&app, r#"{"title":"Ship it"}"#);
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let (line, body) = received.recv_timeout(Duration::from_secs(30)).expect("the collector receives the run");
+    assert!(line.starts_with("POST /v1/traces"), "{line}");
+    assert!(body.contains("/cards"), "the exported run names its route: {body}");
+}
+
+/// A program that exports to a collector whose variable is not set does
+/// not start, and says which variable.
+#[test]
+fn an_unset_collector_variable_stops_the_server_by_name() {
+    let Err(stderr) = serve_exporting(None) else { panic!("the server must not start") };
+    assert!(stderr.contains("CORVID_TEST_OTLP_L4"), "{stderr}");
+}

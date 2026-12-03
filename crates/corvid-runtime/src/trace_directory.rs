@@ -113,8 +113,14 @@ mod tests {
 pub enum TracesDeclaration {
     /// `traces: none`.
     Off,
-    /// A `traces:` block.
-    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64 },
+    /// A `traces:` block, with the variable naming its collector when it
+    /// declares `export:` (lineage L4).
+    Record {
+        location: corvid_ast::DatabaseLocation,
+        keep_seconds: u64,
+        #[serde(default)]
+        export: Option<String>,
+    },
 }
 
 /// The JSON a compiled program embeds for its `traces:` declaration, or
@@ -122,8 +128,8 @@ pub enum TracesDeclaration {
 pub fn traces_declaration_json(ir: &corvid_ir::IrFile) -> Option<String> {
     let declared = match ir.traces.as_ref()? {
         corvid_ir::IrTraces::Off => TracesDeclaration::Off,
-        corvid_ir::IrTraces::Record { location, keep_seconds } => {
-            TracesDeclaration::Record { location: location.clone(), keep_seconds: *keep_seconds }
+        corvid_ir::IrTraces::Record { location, keep_seconds, export } => {
+            TracesDeclaration::Record { location: location.clone(), keep_seconds: *keep_seconds, export: export.clone() }
         }
     };
     Some(serde_json::to_string(&declared).expect("a traces declaration serializes"))
@@ -135,7 +141,7 @@ pub fn traces_declaration_json(ir: &corvid_ir::IrFile) -> Option<String> {
 pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, String> {
     match declared {
         None | Some(TracesDeclaration::Off) => Ok(Tracer::null()),
-        Some(TracesDeclaration::Record { location, keep_seconds }) => {
+        Some(TracesDeclaration::Record { location, keep_seconds, .. }) => {
             let directory = TraceDirectory::open(location, Duration::from_secs(*keep_seconds))?;
             directory.sweep();
             Ok(directory.open_run())
@@ -156,6 +162,7 @@ mod declaration_tests {
         let declared = TracesDeclaration::Record {
             location: corvid_ast::DatabaseLocation::Path(traces.display().to_string()),
             keep_seconds: 3600,
+            export: None,
         };
         let text = serde_json::to_string(&declared).unwrap();
         let read: TracesDeclaration = serde_json::from_str(&text).unwrap();
@@ -169,6 +176,7 @@ mod declaration_tests {
         let declared = TracesDeclaration::Record {
             location: corvid_ast::DatabaseLocation::Env("CORVID_TEST_UNSET_TRACE_DIR_L5".into()),
             keep_seconds: 3600,
+            export: None,
         };
         let Err(error) = declared_tracer(Some(&declared)) else { panic!("an unset location must be refused") };
         assert!(error.contains("CORVID_TEST_UNSET_TRACE_DIR_L5"), "{error}");

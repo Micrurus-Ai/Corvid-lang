@@ -34,11 +34,30 @@
 > Not built yet:
 > - In compiled native code, an agent inside a `parallel:` arm is not
 >   nested yet: the arm's steps sit under the agent around the block.
-> - A running program exports nothing to OpenTelemetry. The
->   `CORVID_OTEL_*` variables and a `corvid run --trace-out` flag do not
->   exist.
+> - `corvid run` exports nothing to OpenTelemetry; a served program and a
+>   compiled binary export when their `traces:` block says so (below).
+>   The `CORVID_OTEL_*` variables and a `corvid run --trace-out` flag do
+>   not exist.
 >
 > The plan for each is [lineage from real runs](../proposals/lineage-from-runs.md).
+>
+> A `traces:` block can also send each finished run to an OpenTelemetry
+> collector:
+>
+> ```text
+> traces:
+>     location: env("TRACE_DIR")
+>     keep: 720 hours
+>     export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"))
+> ```
+>
+> The variable holds the collector's base address; spans go to
+> `<address>/v1/traces` and metrics to `<address>/v1/metrics`, as OTLP/HTTP
+> JSON, after the production redaction policy. `corvid serve` sends each
+> request's run once it is answered, in the background, and a compiled
+> binary sends its run when it ends. An unset variable stops the program,
+> naming it. Without `export:` nothing is sent, whatever the environment
+> holds.
 
 The observability surface is the OTel-conformant lineage model, the
 `corvid observe` CLI, and the `corvid eval`, `corvid eval-drift` and

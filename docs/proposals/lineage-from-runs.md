@@ -115,7 +115,7 @@ traces:
 - [x] L3a, built 2026-11-28: `traces: none` required with a `server` block and declared once (E0723); the block form refused by name until L3b; every served program, example, doc and frontend script declares it. Refusing a second `traces:` in an imported module is filed on the roadmap.
 - [x] L3b, built 2026-11-28: each request is its own run under `location:`, named in `Corvid-Run` and rooted at its route; traces past `keep:` (1 to 8784 hours) are deleted at start and hourly; the directory is private on Unix.
 - [x] L3. The `traces:` block (`location:`, `keep:`, `none`) parsed and checked, and required with a `server` block. `corvid serve` records one run per request, with the route as root, and deletes traces older than `keep:`. Served examples declare it. Needs the frontend review.
-- [ ] L4. `export: otlp(env(...))`, exporting each finished run's redacted lineage. Needs the frontend review.
+- [x] L4. `export: otlp(env(...))`, exporting each finished run's redacted lineage. Frontend development agreed the form (review item 9). Built 2026-12-02 (see "As built (L4)").
 - [x] L5. Compiled binaries follow the `traces:` block, not the working directory. Built 2026-12-02 (see "As built (L5)").
 
 ## Non-scope
@@ -134,3 +134,10 @@ traces:
 - **No declaration records nothing.** A binary that never declared `traces:` used to write into `target/trace` under whatever directory it was started in. Recording what people send is a privacy choice, so it now happens only where the program says.
 - **An unreadable location stops the program by name,** as it stops `corvid serve`.
 - **One directory implementation.** `corvid_runtime::trace_directory::TraceDirectory` (resolving the location, a private directory, the sweep) moved out of `corvid serve`'s request traces, and both use it.
+
+## As built (L4, 2026-12-02)
+
+- `export: otlp(env("NAME"))` is the one export form; a written address is refused by the parser, so each deployment names its own collector.
+- `corvid_runtime::run_export::RunExporter` is the one path: it reads a finished run's trace, projects it with `lineage_from_trace`, redacts it with the production policy and posts it as OTLP/HTTP JSON to `<base>/v1/traces` and `<base>/v1/metrics`.
+- `corvid serve` exports each request's run after answering it, in a background task, so the response never waits; a failure is reported and the request is unaffected. A compiled binary exports its run at shutdown (its `traces:` declaration carries the variable, L5).
+- An unset or empty variable stops the program, naming it, at start, as an unreadable location does.

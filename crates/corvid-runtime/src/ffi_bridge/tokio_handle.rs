@@ -320,6 +320,19 @@ pub(super) fn build_tracer_from_env_or_default() -> Tracer {
         serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
             .unwrap_or_else(|reason| panic!("internal compiler error: the embedded `traces:` declaration does not read: {reason}"))
     });
+    // A block that exports names its collector; one that is not set stops
+    // the program now, as it stops `corvid serve` (lineage L4).
+    if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), .. }) = &declared {
+        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, "corvid-native") {
+            Ok(exporter) => {
+                let _ = RUN_EXPORTER.set(exporter);
+            }
+            Err(reason) => {
+                eprintln!("corvid: {reason}");
+                std::process::exit(1);
+            }
+        }
+    }
     match crate::trace_directory::declared_tracer(declared.as_ref()) {
         Ok(tracer) => tracer.with_redaction(RedactionSet::from_env()),
         Err(reason) => {
@@ -327,6 +340,15 @@ pub(super) fn build_tracer_from_env_or_default() -> Tracer {
             std::process::exit(1);
         }
     }
+}
+
+/// The collector a compiled run is sent to when it ends, when its program's
+/// `traces:` block declares `export:` (lineage L4).
+static RUN_EXPORTER: std::sync::OnceLock<crate::run_export::RunExporter> = std::sync::OnceLock::new();
+
+/// The collector a compiled run is sent to when it ends, if any.
+pub(super) fn run_exporter() -> Option<&'static crate::run_export::RunExporter> {
+    RUN_EXPORTER.get()
 }
 
 /// The `traces:` declaration the compiled program embeds, installed by its

@@ -250,6 +250,16 @@ pub extern "C" fn corvid_runtime_shutdown() {
     // A tool call a `try ... timeout` gave up on may still be running on
     // the runtime; let it finish before the runtime goes away.
     crate::tools::wait_for_host_tools();
+    // The run is finished: send it to the declared collector (lineage L4).
+    if let Some(exporter) = super::tokio_handle::run_exporter() {
+        let tracer = bridge.corvid.tracer().clone();
+        if tracer.is_enabled() {
+            let trace = tracer.path().to_path_buf();
+            if let Err(error) = bridge.tokio.block_on(exporter.export_run(&trace)) {
+                eprintln!("corvid: could not export the run `{}`: {error}", trace.display());
+            }
+        }
+    }
     if let Some(path) = std::env::var_os("CORVID_REPLAY_DIFFERENTIAL_REPORT_PATH") {
         if let Err(err) = bridge
             .corvid

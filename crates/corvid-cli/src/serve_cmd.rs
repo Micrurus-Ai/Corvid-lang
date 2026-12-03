@@ -1808,10 +1808,13 @@ fn request_runtime(
 /// The response to a request, with its run id in `Corvid-Run` when the
 /// program records its requests.
 fn with_run_header(state: &ServeState, runtime: &Runtime, mut response: Response) -> Response {
-    if state.request_traces.is_some() {
+    if let Some(traces) = &state.request_traces {
         if let Ok(value) = axum::http::HeaderValue::from_str(runtime.tracer().run_id()) {
             response.headers_mut().insert(request_traces::RUN_HEADER, value);
         }
+        // The request's run is finished: send it to the declared
+        // collector, if any (lineage L4).
+        traces.export_finished(runtime.tracer().path().to_path_buf());
     }
     response
 }

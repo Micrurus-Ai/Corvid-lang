@@ -1732,6 +1732,22 @@ pub struct TraceRecording {
     /// `keep:`, how long a trace file is kept: the number and unit as
     /// written, with the span of the duration.
     pub keep: Option<(String, String, Span)>,
+    /// `export: otlp(env("NAME"))` (lineage L4): each finished run's
+    /// redacted lineage is sent to the OTLP/HTTP collector whose address
+    /// the variable holds. `None` exports nothing.
+    #[serde(default)]
+    pub export: Option<TraceExport>,
+    pub span: Span,
+}
+
+/// Where a `traces:` block sends each finished run's lineage: an
+/// OTLP/HTTP collector at the address an environment variable holds, so a
+/// deployment points it at its own collector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceExport {
+    /// The variable holding the collector's base URL, as
+    /// `OTEL_EXPORTER_OTLP_ENDPOINT` does by convention.
+    pub endpoint_env: String,
     pub span: Span,
 }
 
