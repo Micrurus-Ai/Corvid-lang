@@ -114,6 +114,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0260` | `TypeErrorKind::BatchPromptUnusable` | `with batch` on a prompt a batch API cannot answer: one that streams, calls functions, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is routed to a local model (batch requests BR-3). |
 | `E0261` | `TypeErrorKind::RoutingCandidateUnpriced` | A prompt routes by `requires:` and could choose a declared model a billed provider serves with no price: routing picks the cheapest, and an unknown price would rank as free (declared model routing DM-1). |
 | `E0262` | `TypeErrorKind::PromptPlaceholderTypo` | A brace in a prompt's template that is a near miss of one of its parameters, such as `{nmae}` beside `name` (prompt placeholder typos PT-1). Every other brace is text, so the model would be sent the typo. |
+| `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one (schedule policy SP-1). `missing` names each line. |
 
 ## E03xx: Names and imports
 
@@ -231,7 +232,6 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0720` | `TypeErrorKind::DuplicateServerRoute` | A backend server declared the same method/path pair more than once. |
 | `E0721` | `TypeErrorKind::GetRouteBody` | A GET route declared a request body. |
 | `E0722` | `TypeErrorKind::RouteMethodAnsweredByServer` | A route declared with `HEAD` or `OPTIONS`, which the server answers itself (B05: the methods exist for connector operations). |
-| `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` without `missed:` or `retries:` (schedule policy SP-1): what happens to a missed run and a failed one is declared, never defaulted. |
 | `E0723` | `TypeErrorKind::TracesPolicyInvalid` | A served program's `traces:` declaration (lineage L3) is missing, declared twice, or asks for recording not built yet. |
 | `E0725` | `TypeErrorKind::RouteQueryFieldType` | A route's `query` record with a field the server cannot read from a query string; `field` is empty when the query type is not a record at all. |
 | `E0729` | `TypeErrorKind::InvalidStreamView` | A browser renderer cannot consume the declared route in this view. |
