@@ -20,7 +20,7 @@ pub(crate) use model_json::{from_model_json, to_model_json, to_model_text};
 /// The program's declared types, by id, as the prompt renderers need them.
 pub(crate) type TypesById<'a> = std::collections::HashMap<corvid_resolve::DefId, &'a corvid_ir::IrType>;
 
-pub(super) const DEFAULT_COMPLETION_TOKEN_ESTIMATE: u64 = 256;
+pub(super) use corvid_runtime::DEFAULT_COMPLETION_TOKEN_ESTIMATE;
 
 struct PromptCallResult {
     value: Value,
