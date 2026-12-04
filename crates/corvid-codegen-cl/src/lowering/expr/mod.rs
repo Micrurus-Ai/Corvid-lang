@@ -96,6 +96,8 @@ pub(super) fn record_field<'a>(runtime: &'a RuntimeFuncs, ty: &Type, name: &str,
     let id = match ty {
         Type::Struct(id) => *id,
         Type::ImportedStruct(imported) => imported.def_id,
+        // A grounded record is the record itself at run time (GR-1).
+        Type::Grounded(inner) => return record_field(runtime, inner, name, span),
         _ => return Err(CodegenError::cranelift("field access requires a record", span)),
     };
     let field = runtime.ir_types.get(&id).and_then(|record| {
@@ -206,7 +208,14 @@ pub(super) fn lower_expr(
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_numeric_conversion(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-            overflow::convert_number(builder, module, *kind, input, expr.span)
+            // A conversion the expansion hoisted in a library holds a Float
+            // outside Int range instead of trapping (LF-3c).
+            if runtime.outage_plan.library && expr.ty == Type::Int {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
+            let result = overflow::convert_number(builder, module, runtime, *kind, input, expr.span);
+            runtime.arith_held.set(false);
+            result
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
             if crate::native_integer_list_transform(*kind, &receiver.ty, args) => {
@@ -1360,6 +1369,21 @@ pub(super) fn lower_expr(
             // release below when struct_ptr was a fresh temp.
             if is_refcounted_type(&field_meta.ty) {
                 emit_retain(builder, module, runtime, field_val);
+            }
+            // A field of a grounded record carries the record's sources
+            // (GR-1): the record's attestation is attached to the field
+            // before the record pointer is released.
+            if matches!(target.ty, Type::Grounded(_)) {
+                let (word, kind) = if field_meta.ty == Type::String {
+                    (field_val, 2)
+                } else if is_refcounted_type(&field_meta.ty) {
+                    (field_val, 1)
+                } else {
+                    (builder.ins().iconst(cranelift_codegen::ir::types::I64, 0), 0)
+                };
+                let kind = builder.ins().iconst(cranelift_codegen::ir::types::I64, kind);
+                let attest = module.declare_func_in_func(runtime.grounded_field_of, builder.func);
+                builder.ins().call(attest, &[word, struct_ptr, kind]);
             }
             // Release the temp +1 on the struct pointer only if we
             // created one. `struct_borrowed = false` means the target

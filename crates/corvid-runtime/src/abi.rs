@@ -287,6 +287,12 @@ impl CorvidString {
         Self { descriptor: std::ptr::null(), _marker: PhantomData }
     }
 
+    /// The string whose descriptor is at `word`, as native code passes a
+    /// `String` through an integer slot.
+    pub(crate) fn from_descriptor_word(word: usize) -> Self {
+        Self { descriptor: word as *const CorvidStringDescriptor, _marker: PhantomData }
+    }
+
     /// Read the bytes backing this string as a slice. Valid for as
     /// long as the caller holds a reference that prevents the refcount
     /// from dropping to zero.

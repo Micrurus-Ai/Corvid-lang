@@ -9037,3 +9037,241 @@ fn a_schedule_without_its_policy_is_refused_by_name() {
     assert!(message.contains("retries: N") && !message.contains("missed:"), "only the missing line: {message}");
     assert_eq!(refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly():\n    missed: run each, up to 7\n    retries: 0\n")), None);
 }
+
+// ------------------------------------------------------------------
+// Grounded reads GR-1: a field of a grounded record is grounded by the
+// record's sources. Ordinary code reads it as a plain value (the usual
+// coercion); `@grounded_pure` keeps it grounded or refuses the coercion.
+// ------------------------------------------------------------------
+
+const GROUNDED_RECORD: &str = "\
+effect retrieval:
+    data: grounded
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+";
+
+#[test]
+fn a_field_of_a_grounded_record_is_grounded() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent title(id: String) -> Grounded<String>:
+    return fetch(id).title
+
+@grounded_pure
+agent pages(id: String) -> Grounded<Int>:
+    doc = fetch(id)
+    return doc.pages
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_grounded_field_reads_as_plain_in_ordinary_code() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+agent title(id: String) -> String:
+    doc = fetch(id)
+    if doc.pages > 300:
+        return doc.title + \" (long)\"
+    return doc.title
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_dropping_a_grounded_fields_sources() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String) -> String:
+    return fetch(id).title
+"
+    );
+    let c = check(&src);
+    assert!(has_grounded_pure_laundering(&c), "the field's sources may not be dropped silently: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_a_match_that_drops_a_grounded_arms_sources() {
+    // One arm is grounded and the other plain, so the `match` is plain:
+    // the grounded arm's sources are dropped there. A strict agent is
+    // refused it, in either arm order.
+    for arms in ["        true -> fetch(id).title\n        false -> \"none\"\n", "        false -> \"none\"\n        true -> fetch(id).title\n"] {
+        let src = format!(
+            "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String, known: Bool) -> String:
+    return match known:
+{arms}"
+        );
+        let c = check(&src);
+        assert!(has_grounded_pure_laundering(&c), "arms {arms:?}: {:?}", c.errors);
+    }
+    // Every arm grounded: the `match` stays grounded, and nothing is dropped.
+    let kept = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent keep(id: String, other: String, first: Bool) -> Grounded<String>:
+    return match first:
+        true -> fetch(id).title
+        false -> fetch(other).title
+"
+    );
+    let c = check(&kept);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+// ------------------------------------------------------------------
+// Grounded methods GM-1: a builtin method on a grounded value is the
+// method on the value inside, and its result is grounded by the receiver's
+// sources and by any grounded argument's, as an operator's is.
+// ------------------------------------------------------------------
+
+#[test]
+fn a_builtin_method_on_a_grounded_value_keeps_its_sources() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent shout(id: String) -> Grounded<String>:
+    return fetch(id).title.to_upper()
+
+@grounded_pure
+agent size(id: String) -> Grounded<Int>:
+    return fetch(id).title.length()
+
+@grounded_pure
+agent swapped(id: String, text: String) -> Grounded<String>:
+    return text.replace(\"title\", fetch(id).title)
+
+agent long_title(id: String) -> String:
+    doc = fetch(id)
+    if doc.title.contains(\"guide\"):
+        return doc.title.trim()
+    return \"\"
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_dropping_a_method_results_sources() {
+    for body in ["fetch(id).title.to_upper()", "text.replace(\"title\", fetch(id).title)"] {
+        let src = format!(
+            "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String, text: String) -> String:
+    return {body}
+"
+        );
+        let c = check(&src);
+        assert!(has_grounded_pure_laundering(&c), "{body}: {:?}", c.errors);
+    }
+}
+
+#[test]
+fn every_builtin_method_grounds_or_is_refused_on_a_grounded_receiver() {
+    // Walk the table over a receiver of each kind: on `Grounded<T>` a
+    // method of `T` is found exactly when its result can carry sources, so
+    // a new method cannot be left out of the rule by accident.
+    let receivers = [
+        Type::String,
+        Type::Int,
+        Type::Float,
+        Type::Bool,
+        Type::Decimal,
+        Type::List(Box::new(Type::Int)),
+        Type::List(Box::new(Type::String)),
+        Type::Option(Box::new(Type::Int)),
+        Type::Result(Box::new(Type::Int), Box::new(Type::String)),
+        Type::Map(Box::new(Type::String), Box::new(Type::Int)),
+    ];
+    let mut lifted = 0;
+    for receiver in receivers {
+        let grounded = Type::Grounded(Box::new(receiver.clone()));
+        for name in crate::builtin_methods::BUILTIN_METHOD_NAMES {
+            let Some(sig) = crate::builtin_methods::builtin_method(&receiver, name) else { continue };
+            let on_grounded = crate::builtin_methods::builtin_method_on(&grounded, name);
+            if crate::builtin_methods::builtin_method(&grounded, name).is_some() {
+                assert!(matches!(on_grounded, Some((_, false))), "`{name}` is `Grounded`'s own method");
+                continue;
+            }
+            let carries = crate::builtin_methods::grounded_result_can_carry_sources(&sig.ret);
+            assert_eq!(on_grounded.is_some(), carries, "`{name}` on a grounded receiver");
+            if let Some((found, through)) = on_grounded {
+                assert!(through && found.kind == sig.kind, "`{name}` is the inner value's method");
+                lifted += 1;
+            }
+        }
+    }
+    assert!(lifted > 50, "the walk reached the table: {lifted}");
+}
+
+// ------------------------------------------------------------------
+// Grounded methods GM-3: a `match` takes a grounded value apart by what
+// is inside it, and each name a pattern binds is grounded by the same
+// sources, as a field read is.
+// ------------------------------------------------------------------
+
+#[test]
+fn a_match_takes_a_grounded_value_apart_and_binds_grounded_parts() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent number_in_title(id: String) -> Grounded<Int>:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> n
+        Err(reason) -> fetch(id).pages
+
+@grounded_pure
+agent title_by_pattern(id: String) -> Grounded<String>:
+    return match fetch(id):
+        Doc {{ title, .. }} -> title
+
+agent is_guide(id: String) -> Int:
+    return match fetch(id).title.contains(\"guide\"):
+        true -> 1
+        false -> 0
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_dropping_a_bound_parts_sources() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String) -> Int:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> n
+        Err(reason) -> 0
+"
+    );
+    let c = check(&src);
+    assert!(has_grounded_pure_laundering(&c), "the bound number is grounded: {:?}", c.errors);
+}
+
+#[test]
+fn a_match_on_a_grounded_value_must_still_cover_every_case() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+agent partial(id: String) -> Int:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> 1
+"
+    );
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "a missing `Err` arm is still an error");
+}

@@ -137,6 +137,12 @@ pub struct IdentityDecl {
     /// person's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<DelegationPolicy>,
+    /// `encryption: key(secret("NAME"))`, with `previous:` while rotating
+    /// (user credentials C3a): the key a kept provider token is sealed
+    /// under in the server's store. Required when any provider declares
+    /// `keep_token:`, the same form a `database` block uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<DatabaseEncryption>,
     pub span: Span,
 }
 
@@ -262,6 +268,11 @@ pub struct IdentityProvider {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeepToken {
     pub scopes: Vec<String>,
+    /// `, refreshed` (user credentials C3b): sign-in asks for offline
+    /// access and keeps the refresh token too, so an expired token is
+    /// renewed when it is read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refreshed: bool,
     pub span: Span,
 }
 
@@ -2276,6 +2287,11 @@ pub struct ActionSpec {
     /// The `assistants:` line: whether an authorized assistant is offered
     /// the action. Absent, it is not offered to any assistant.
     pub assistants: Option<AssistantExposure>,
+    /// `runs at once: N` among the action's first lines (durable run
+    /// concurrency DC-2): at most N of a durable action's runs are busy at
+    /// once, within the server's own count. Absent, it shares the server's.
+    #[serde(default)]
+    pub runs_at_once: Option<RunsAtOnce>,
     pub span: Span,
 }
 

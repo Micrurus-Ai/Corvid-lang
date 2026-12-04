@@ -568,21 +568,49 @@ impl<'a> Parser<'a> {
         };
         self.expect(TokKind::Colon, "`:` after the action's signature")?;
         self.expect_newline()?;
-        // `assistants:` is recognized only as an action's first line, so
-        // the word stays an ordinary name everywhere else.
-        let (assistants, body) = if matches!(self.peek(), TokKind::Indent)
-            && matches!(self.peek_ahead(1), TokKind::Ident(word) if word == "assistants")
-            && matches!(self.peek_ahead(2), TokKind::Colon)
-        {
+        // `assistants:` and `runs at once:` are recognized only among an
+        // action's first lines, in either order and each once, so the words
+        // stay ordinary names everywhere else.
+        let header_line = |parser: &Self, offset: usize| match parser.peek_ahead(offset) {
+            TokKind::Ident(word) if word == "assistants" => matches!(parser.peek_ahead(offset + 1), TokKind::Colon),
+            TokKind::Ident(word) if word == "runs" => {
+                matches!(parser.peek_ahead(offset + 1), TokKind::Ident(at) if at == "at")
+                    && matches!(parser.peek_ahead(offset + 2), TokKind::Ident(once) if once == "once")
+            }
+            _ => false,
+        };
+        let (assistants, runs_at_once, body) = if matches!(self.peek(), TokKind::Indent) && header_line(self, 1) {
             let block_start = self.peek_span();
             self.bump(); // Indent
-            let exposure = self.parse_assistant_exposure()?;
-            (Some(exposure), self.parse_block_after_indent(block_start)?)
+            let mut assistants = None;
+            let mut runs_at_once: Option<corvid_ast::RunsAtOnce> = None;
+            while header_line(self, 0) {
+                let line_span = self.peek_span();
+                let twice = |what: &str| ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: format!("a second `{what}` line"),
+                        expected: format!("one `{what}` line for the action"),
+                    },
+                    span: line_span,
+                };
+                if matches!(self.peek(), TokKind::Ident(word) if word == "assistants") {
+                    if assistants.is_some() {
+                        return Err(twice("assistants:"));
+                    }
+                    assistants = Some(self.parse_assistant_exposure()?);
+                } else {
+                    if runs_at_once.is_some() {
+                        return Err(twice("runs at once:"));
+                    }
+                    runs_at_once = Some(self.parse_runs_at_once()?);
+                }
+            }
+            (assistants, runs_at_once, self.parse_block_after_indent(block_start)?)
         } else {
-            (None, self.parse_indented_block()?)
+            (None, None, self.parse_indented_block()?)
         };
         let end = body.span;
-        let spec = ActionSpec { policy, approval: None, assistants, span: start.merge(name_span) };
+        let spec = ActionSpec { policy, approval: None, assistants, runs_at_once, span: start.merge(name_span) };
         Ok(AgentDecl {
             name: Ident::new(name, name_span),
             retired: None,

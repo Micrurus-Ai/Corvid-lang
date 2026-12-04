@@ -180,7 +180,7 @@ impl<'a> Checker<'a> {
         if let Some(declared) = &server.runs_at_once {
             if !(1..=super::fan_out::FAN_OUT_MAX_LIMIT).contains(&declared.count) {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::RunsAtOnceInvalid { server: server.name.name.clone(), count: declared.count },
+                    TypeErrorKind::RunsAtOnceInvalid { owner: format!("server `{}`", server.name.name), count: declared.count },
                     declared.span,
                 ));
             }
@@ -409,6 +409,16 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_identity(&mut self, decl: &IdentityDecl) {
         self.check_delegation(decl);
+        // Kept tokens are stored sealed (user credentials C3a), so keeping
+        // any needs the key they are sealed under; no silent memory-only.
+        if decl.encryption.is_none() {
+            if let Some(provider) = decl.providers.iter().find(|p| p.keep_token.is_some()) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::KeptTokensNeedKey { identity: decl.name.name.clone(), provider: provider.kind.wire_name() },
+                    provider.span,
+                ));
+            }
+        }
         let name = decl.name.name.clone();
         let invalid = |message: String, span: Span| {
             TypeError::new(

@@ -40,6 +40,20 @@ pub struct TokenResponse {
     pub id_token: Option<String>,
     /// Seconds until the access token expires, when the provider says.
     pub expires_in: Option<u64>,
+    /// The refresh token, when the provider returns one (user credentials
+    /// C3b keeps it for a provider declared `refreshed`).
+    pub refresh_token: Option<String>,
+}
+
+/// Why a refresh did not give a new token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefreshFailure {
+    /// The provider refused the refresh token (revoked or expired): it will
+    /// never work again, so both kept tokens are deleted.
+    Refused(String),
+    /// The provider could not be reached or failed; the tokens are kept
+    /// and the next read tries again.
+    Unavailable(String),
 }
 
 /// The network operations a login flow performs against a provider.
@@ -59,6 +73,10 @@ pub trait ProviderGateway {
         userinfo_url: &str,
         access_token: &str,
     ) -> Result<serde_json::Value, String>;
+
+    /// Renew an access token with a refresh token at the provider's token
+    /// endpoint (user credentials C3b).
+    fn refresh(&self, config: &OAuthProviderConfig, refresh_token: &str) -> Result<TokenResponse, RefreshFailure>;
 }
 
 /// A server-verified external identity — the outcome of resolution.
@@ -78,6 +96,9 @@ pub struct VerifiedExternalIdentity {
     pub access_token: Option<corvid_crypto::Secret>,
     /// Seconds until `access_token` expires, when the provider says.
     pub access_expires_in: Option<u64>,
+    /// The refresh token the provider returned, kept only for a provider
+    /// declared `refreshed` (user credentials C3b).
+    pub refresh_token: Option<corvid_crypto::Secret>,
 }
 
 /// Everything the resolver needs for one callback.
@@ -127,6 +148,7 @@ pub fn resolve_identity(
         identity.access_token = Some(corvid_crypto::Secret::from_text(tokens.access_token.clone()));
         identity.access_expires_in = tokens.expires_in;
     }
+    identity.refresh_token = tokens.refresh_token.clone().filter(|t| !t.trim().is_empty()).map(corvid_crypto::Secret::from_text);
     Ok(identity)
 }
 
@@ -186,6 +208,7 @@ fn resolve_oidc(
         tenant_claim,
         access_token: None,
         access_expires_in: None,
+        refresh_token: None,
     })
 }
 
@@ -214,6 +237,7 @@ fn resolve_userinfo(
         tenant_claim: None,
         access_token: None,
         access_expires_in: None,
+        refresh_token: None,
     })
 }
 
@@ -262,6 +286,7 @@ mod tests {
                     access_token: "at".to_string(),
                     id_token: Some(id_token),
                     expires_in: None,
+                    refresh_token: None,
                 },
                 userinfo: serde_json::Value::Null,
                 last_code: RefCell::new(None),
@@ -273,6 +298,7 @@ mod tests {
                     access_token: "at".to_string(),
                     id_token: None,
                     expires_in: None,
+                    refresh_token: None,
                 },
                 userinfo,
                 last_code: RefCell::new(None),
@@ -295,6 +321,10 @@ mod tests {
             _access_token: &str,
         ) -> Result<serde_json::Value, String> {
             Ok(self.userinfo.clone())
+        }
+
+        fn refresh(&self, _c: &OAuthProviderConfig, _r: &str) -> Result<TokenResponse, crate::serve_auth::identity::RefreshFailure> {
+            Err(crate::serve_auth::identity::RefreshFailure::Unavailable("unused".to_string()))
         }
     }
 

@@ -37,6 +37,7 @@ impl<'a> Parser<'a> {
         let mut provisioning = None;
         let mut roles = Vec::new();
         let mut delegation = None;
+        let mut encryption = None;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
@@ -92,6 +93,18 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
+            // The same `encryption: key(secret(...))` a database declares
+            // (user credentials C3a): the key kept tokens are sealed under.
+            if self.peek_ident_is("encryption") {
+                match self.parse_database_encryption() {
+                    Ok(item) => encryption = Some(item),
+                    Err(e) => {
+                        self.errors.push(e);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
+            }
             if self.peek_ident_is("roles") {
                 match self.parse_roles_block() {
                     Ok(r) => roles = r,
@@ -106,7 +119,7 @@ impl<'a> Parser<'a> {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: crate::parser::describe_token(self.peek()),
                     expected:
-                        "`provider ...`, `session:`, `linking:`, `provisioning:`, `roles:`, or `delegation:` inside an identity block"
+                        "`provider ...`, `session:`, `linking:`, `provisioning:`, `roles:`, `delegation:` or `encryption:` inside an identity block"
                             .into(),
                 },
                 span: self.peek_span(),
@@ -125,6 +138,7 @@ impl<'a> Parser<'a> {
             provisioning,
             roles,
             delegation,
+            encryption,
             span: start.merge(end),
         })
     }
@@ -581,6 +595,23 @@ impl<'a> Parser<'a> {
             break;
         }
         self.expect(TokKind::RParen, "`)` after the scopes")?;
+        // `, refreshed` (user credentials C3b): keep the refresh token too.
+        let refreshed = if matches!(self.peek(), TokKind::Comma) {
+            self.bump();
+            if !self.peek_ident_is("refreshed") {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: crate::parser::describe_token(self.peek()),
+                        expected: "`refreshed` after the scopes, to renew the kept token when it expires".into(),
+                    },
+                    span: self.peek_span(),
+                });
+            }
+            self.bump();
+            true
+        } else {
+            false
+        };
         let span = start.merge(self.prev_span());
         self.expect_newline()?;
         self.skip_newlines();
@@ -588,7 +619,7 @@ impl<'a> Parser<'a> {
             return Err(expected(self.peek(), self.peek_span()));
         }
         self.bump(); // Dedent
-        Ok(corvid_ast::KeepToken { scopes, span })
+        Ok(corvid_ast::KeepToken { scopes, refreshed, span })
     }
 
     /// `session:` sub-block with lifetime / same_site / cookie flags /
