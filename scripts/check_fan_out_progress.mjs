@@ -1,6 +1,6 @@
 // Protocol fixtures for the form handler. Live admission is checked separately.
 import assert from "node:assert/strict";
-import { showRunProgress } from "../crates/corvid-cli/src/serve_cmd/action-progress.js";
+import { resumeRun, showRunProgress } from "../crates/corvid-cli/src/serve_cmd/action-progress.js";
 
 globalThis.location = new URL("https://app.example/");
 globalThis.window = new EventTarget();
@@ -76,4 +76,13 @@ for (const [code, message] of [[401, "Sign in to read this run."], [403, "Permis
 }
 await assert.rejects(showRunProgress(response, {...receipt, progress: "//elsewhere.example/"}, status, output));
 assert.equal(reads, 7);
+const capability = {status: "/runs/{run}", stream: "/runs/{run}/progress"};
+const previousSource = source;
+reply = Response.json({run: "r1", action: "other"});
+await assert.rejects(resumeRun("r1", "summarize", capability, status, output), /Unexpected action run/);
+reply = new Response(null, {status: 404});
+await resumeRun("r1", "summarize", capability, status, output);
+assert.equal(status.textContent, "Run unavailable or expired.");
+assert.equal(output.text, "");
+assert.equal(source, previousSource);
 console.log("Passed snapshot replacement, count, reconnect-state and terminal receipt fixtures.");

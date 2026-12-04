@@ -84,13 +84,15 @@ async function showLiveReceipt(form, reply) {
 async function submit(form, button, destination, region, status, output, agentInvoked) {
     if (pending.has(form) || pending.has(region)) return "Submission already in progress.";
     pending.add(form);
+    const tracksProgress = region.hasAttribute("data-corvid-form-progress");
+    if (tracksProgress) pending.add(region);
     const disable = button && !agentInvoked && !button.disabled;
     try {
         const body = new URLSearchParams(new FormData(form, button ?? undefined));
         if (disable) button.disabled = true;
         status.textContent = "Submitting action...";
         const action = form.dataset.corvidAction;
-        const prefer = !agentInvoked && region.hasAttribute("data-corvid-form-progress") && progressCapabilities.get(action)?.prefer;
+        const prefer = !agentInvoked && tracksProgress && progressCapabilities.get(action)?.prefer;
         const call = !prefer && liveFormActions.has(action) && !agentInvoked && form.hasAttribute("data-corvid-receipt-field")
             ? callOnLivePage(location.origin, action, { form: body.toString() }) : undefined;
         const response = await (call ?? fetch(destination, {
@@ -144,6 +146,7 @@ async function submit(form, button, destination, region, status, output, agentIn
         return status.textContent;
     } finally {
         pending.delete(form);
+        if (tracksProgress) pending.delete(region);
         if (disable) button.disabled = false;
     }
 }

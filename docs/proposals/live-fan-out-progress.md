@@ -57,6 +57,6 @@ FP-1 to FP-4 are on `main`; FP-5 (native fan-out) remains.
 - **Stream:** `GET /runs/<run>/progress` sends `event: progress` with a decimal `id:` and the snapshot as `data:`. The current snapshot comes first. The last one carries `succeeded`, `failed` or `cancelled`, and the stream then closes.
 - **Authorization:** each read checks the action's own `requires` afresh, through the session or an assistant grant that covers the action, and must come from the person and tenant who started the run. Anyone else gets `404`. A stream rechecks before each event and every second while idle. When access is lost it ends without a final snapshot, and the reads then answer `401` (a revoked role ends its session) or `403`.
 - **Retention:** a transient run lives in memory, so a restart loses it. A finished run stays readable for 15 minutes.
-- **Cancellation:** The authorized [cancel endpoint](cancel-a-run.md) can end a run with a 499 result. A sibling cancelled by a branch failure still counts toward the failed run?s group totals.
+- **Cancellation:** The authorized [cancel endpoint](cancel-a-run.md) can end a run with a 499 result. A sibling cancelled by a branch failure still counts toward the failed run's group totals.
 - **Not yet:**
   - `corvid serve` runs actions on the interpreter. Native code reports through the same group lifecycle, proven by a runtime test, but serve does not yet run native code.

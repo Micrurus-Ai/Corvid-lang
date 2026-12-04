@@ -111,6 +111,8 @@ def verify(cli, channel):
             summarize.click()
         expect(status).to_contain_text("1 of 2 finished, 1 succeeded, 0 errored, 0 cancelled, 1 running")
         expect(summarize).to_be_disabled()
+        page.get_by_role("button", name="Fail first item").click()
+        assert len(posts) == 1, "A second submission replaced the active progress region"
         receipt = admission.value.json()
         assert admission.value.status == 202 and receipt["kind"] == "action_run"
         assert admission.value.request.headers["prefer"] == capability["prefer"]
