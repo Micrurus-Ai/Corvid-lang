@@ -40,6 +40,14 @@ tool lookup_suffix(name: String) -> Grounded<String> uses retrieval
 pub extern "c"
 agent grounded_lookup(name: String) -> Grounded<String>:
     return grounded_echo(name) + lookup_suffix("!")
+
+pub extern "c"
+agent grounded_shout(name: String) -> Grounded<String>:
+    return "was NAME".replace("NAME", grounded_echo(name).trim().to_upper())
+
+pub extern "c"
+agent grounded_swap(name: String) -> Grounded<String>:
+    return grounded_echo(name).replace("me", lookup_suffix("you"))
 "#;
 
 struct FrontendBundle {
@@ -425,6 +433,31 @@ fn cdylib_grounded_string_return_exposes_attestation_handle() {
 
         grounded_release(handle);
         free(output_ptr);
+
+        // Grounded methods GM-2: a builtin method's result carries the
+        // sources of its grounded receiver and arguments, as a host reads
+        // them: one source through a chain and a grounded argument, and
+        // two sources in operand order, receiver first.
+        let mut grounded = |agent: &[u8], input: &str| -> (String, Vec<String>) {
+            let call: libloading::Symbol<unsafe extern "C" fn(*const c_char, *mut u64, *mut u64) -> *const c_char> =
+                lib.get(agent).expect("resolve the agent");
+            let input = CString::new(input).unwrap();
+            let (mut handle, mut observation) = (0u64, 0u64);
+            let output_ptr = call(input.as_ptr(), &mut handle as *mut u64, &mut observation as *mut u64);
+            assert_ne!(handle, 0, "a grounded result has a handle");
+            let output = CStr::from_ptr(output_ptr).to_str().unwrap().to_owned();
+            let mut source_ptrs = [std::ptr::null(); 4];
+            let count = grounded_sources(handle, source_ptrs.as_mut_ptr(), source_ptrs.len());
+            let sources = source_ptrs[..count as usize].iter().map(|s| CStr::from_ptr(*s).to_str().unwrap().to_owned()).collect();
+            grounded_release(handle);
+            free(output_ptr);
+            (output, sources)
+        };
+        assert_eq!(grounded(b"grounded_shout", " lookup-me "), ("was LOOKUP-ME".to_string(), vec!["grounded_echo".to_string()]));
+        assert_eq!(
+            grounded(b"grounded_swap", "lookup-me"),
+            ("lookup-you".to_string(), vec!["grounded_echo".to_string(), "lookup_suffix".to_string()])
+        );
     }
 }
 
