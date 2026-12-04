@@ -608,7 +608,7 @@ fn collect_expr_imports(
                     })?;
                     add_tool_import(plan, tool)
                 }
-                IrCallKind::Prompt { def_id } => {
+                IrCallKind::Prompt { def_id, .. } => {
                     let prompt = prompts.get(def_id).ok_or_else(|| {
                         WasmCodegenError::unsupported(format!(
                             "wasm target could not resolve prompt import `{callee_name}`"
@@ -1250,7 +1250,7 @@ fn emit_expr(
                 })?;
                 function.instruction(&Instruction::Call(index));
             }
-            IrCallKind::Prompt { def_id } => {
+            IrCallKind::Prompt { def_id, .. } => {
                 for arg in args {
                     emit_expr(arg, function, locals, agent_indices, host_plan, string_pool, sites)?;
                 }

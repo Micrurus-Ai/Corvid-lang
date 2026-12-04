@@ -452,7 +452,7 @@ mod tests {
     fn prompt_call_is_barrier() {
         let expr = IrExpr {
             kind: IrExprKind::Call {
-                kind: IrCallKind::Prompt { def_id: DefId(0) },
+                kind: IrCallKind::Prompt { def_id: DefId(0), route_arm: None },
                 callee_name: "p".into(),
                 args: vec![local_expr(0, Type::String)],
             },

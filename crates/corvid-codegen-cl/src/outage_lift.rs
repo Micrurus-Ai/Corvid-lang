@@ -77,10 +77,10 @@ pub fn lift_parallel_arms(ir: &IrFile) -> Option<IrFile> {
 /// never one of them. Some ids sit at the top of the range as markers
 /// (a built-in type's), so lifted ids are taken downward from there,
 /// skipping each one in use, rather than counted up past the largest.
-fn used_ids(ir: &IrFile) -> HashSet<u32> {
+pub(crate) fn used_ids(ir: &IrFile) -> HashSet<u32> {
     let mut used = HashSet::new();
     corvid_ir::for_each_expr(ir, &mut |_, e| {
-        if let IrExprKind::Call { kind: IrCallKind::Agent { def_id } | IrCallKind::Tool { def_id, .. } | IrCallKind::Prompt { def_id }, .. } = &e.kind {
+        if let IrExprKind::Call { kind: IrCallKind::Agent { def_id } | IrCallKind::Tool { def_id, .. } | IrCallKind::Prompt { def_id, .. }, .. } = &e.kind {
             used.insert(def_id.0);
         }
     });

@@ -2557,6 +2557,7 @@ impl<'a> Lowerer<'a> {
                             }
                         }
                         DeclKind::Prompt => IrCallKind::Prompt {
+                            route_arm: None,
                             def_id: lowered_def_id,
                         },
                         // A `fn` call (45r) lowers as an agent
@@ -2658,7 +2659,7 @@ impl<'a> Lowerer<'a> {
                 // declared effect once `define_tool` lowers it.
                 effect: Effect::Safe,
             },
-            corvid_resolve::resolver::MethodKind::Prompt => IrCallKind::Prompt { def_id },
+            corvid_resolve::resolver::MethodKind::Prompt => IrCallKind::Prompt { def_id, route_arm: None },
             corvid_resolve::resolver::MethodKind::Agent => IrCallKind::Agent { def_id },
         };
         // Receiver becomes the first argument.
@@ -2973,7 +2974,7 @@ impl<'a> Lowerer<'a> {
                 def_id,
                 effect: Effect::Safe,
             },
-            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id },
+            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id, route_arm: None },
             ImportedCallKind::Agent => IrCallKind::Agent { def_id },
         };
         Some(IrExprKind::Call {
@@ -3020,7 +3021,7 @@ impl<'a> Lowerer<'a> {
                 def_id,
                 effect: Effect::Safe,
             },
-            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id },
+            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id, route_arm: None },
             ImportedCallKind::Agent => IrCallKind::Agent { def_id },
         };
         Some(IrExprKind::Call {

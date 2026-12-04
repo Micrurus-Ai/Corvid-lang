@@ -333,6 +333,8 @@ fn runtime_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'
 pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
+    let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
+    let ir = routes_lifted.as_ref().unwrap_or(ir);
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
@@ -634,12 +636,23 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 }
                 // A prompt clause native code does not honour sends the
                 // program to the interpreter, by name, never degraded.
-                IrCallKind::Prompt { def_id } if context.prompts.iter().find(|prompt| prompt.id == *def_id).and_then(corvid_codegen_cl::prompt_support::native_prompt_refusal).is_some() => {
+                IrCallKind::Prompt { def_id, .. } if context.prompts.iter().find(|prompt| prompt.id == *def_id).and_then(corvid_codegen_cl::prompt_support::native_prompt_refusal).is_some() => {
                     let prompt = context.prompts.iter().find(|prompt| prompt.id == *def_id).expect("checked above");
                     return Err(NotNativeReason::PromptClauseNotNative {
                         prompt: prompt.name.clone(),
                         clause: corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt).expect("checked above").to_string(),
                     });
+                }
+                // A route guard that can fail (it calls a tool or a prompt)
+                // is called before the expansion's own hoisting could test
+                // it, so it waits for GR-2 (native prompt routes).
+                IrCallKind::Prompt { def_id, .. }
+                    if context.outages.routes.get(def_id).is_some_and(|arms| {
+                        arms.iter().flatten().any(|(guard, _)| context.outages.fallible.contains(guard))
+                    }) =>
+                {
+                    let prompt = context.prompts.iter().find(|prompt| prompt.id == *def_id).map(|p| p.name.clone()).unwrap_or_default();
+                    return Err(NotNativeReason::PromptClauseNotNative { prompt, clause: "a `route:` guard that can fail (it calls a tool or a prompt)".to_string() });
                 }
                 IrCallKind::Prompt { .. } => {
                     // Prompt calls compile and run natively: arguments and
@@ -849,7 +862,7 @@ agent main() -> Int:
             Err(NotNativeReason::PromptClauseNotNative { clause: found, .. }) => assert!(found.contains(clause), "{found}"),
             other => panic!("{body}: expected a refusal naming {clause}, got {other:?}"),
         };
-        refused("    route:\n        question.length() > 40 -> careful\n        _ -> fast\n", "guards");
+        assert!(ability("    route:\n        question.length() > 40 -> careful\n        _ -> fast\n").is_ok(), "a guarded route runs natively");
         assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
         refused("    with provider_cache\n", "cache");
     }

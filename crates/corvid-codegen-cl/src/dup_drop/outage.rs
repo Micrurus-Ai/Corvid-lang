@@ -370,3 +370,50 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
     output.push(test(cx, span));
     *expr = local(value, "__corvid_try_value", ty, span);
 }
+
+/// Before a call to a prompt whose route has guards (native prompt routes
+/// GR-1): bind its arguments to locals, call each arm's lifted guard with
+/// them in order, and assign the arm that held (a `_` arm ends the chain;
+/// -1 when none held) to a local the call carries as `route_arm`. The
+/// ownership pass runs after this, so it treats the guard calls like any.
+pub(super) fn choose_route_arm(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
+    let IrExprKind::Call { kind: corvid_ir::IrCallKind::Prompt { def_id, route_arm }, args, .. } = &mut expr.kind else { return };
+    if route_arm.is_some() {
+        return;
+    }
+    let Some(arms) = cx.outages.routes.get(def_id) else { return };
+    let span = expr.span;
+    for arg in args.iter_mut() {
+        if matches!(arg.kind, IrExprKind::Local { .. }) {
+            continue;
+        }
+        let id = fresh(next);
+        let ty = arg.ty.clone();
+        let value = std::mem::replace(arg, local(id, "__corvid_route_argument", ty.clone(), span));
+        output.push(let_(id, "__corvid_route_argument", ty, value, span));
+    }
+    let arm_id = fresh(next);
+    let arm_name = "__corvid_route_arm";
+    output.push(let_(arm_id, arm_name, Type::Int, literal(IrLiteral::Int(-1), Type::Int, span), span));
+    let mut chain: Option<Vec<IrStmt>> = None;
+    for (index, arm) in arms.iter().enumerate().rev() {
+        let chosen = assign(arm_id, arm_name, Type::Int, literal(IrLiteral::Int(index as i64), Type::Int, span), span);
+        chain = Some(match arm {
+            None => vec![chosen],
+            Some((guard_id, guard_name)) => {
+                let call = IrExpr {
+                    kind: IrExprKind::Call {
+                        kind: corvid_ir::IrCallKind::Agent { def_id: *guard_id },
+                        callee_name: guard_name.clone(),
+                        args: args.clone(),
+                    },
+                    ty: Type::Bool,
+                    span,
+                };
+                vec![if_(call, vec![chosen], chain.take(), span)]
+            }
+        });
+    }
+    output.extend(chain.unwrap_or_default());
+    *route_arm = Some(arm_id);
+}
