@@ -580,6 +580,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function(LIBRARY_LEAVE_SYMBOL, Linkage::Import, &library_lock_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare library_leave: {e}"), Span::new(0, 0)))?;
 
+    let mut library_failed_sig = module.make_signature();
+    library_failed_sig.returns.push(AbiParam::new(I64));
+    let library_failed_id = module
+        .declare_function(LIBRARY_FAILED_SYMBOL, Linkage::Import, &library_failed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_failed: {e}"), Span::new(0, 0)))?;
+
     let mut string_into_cstr_sig = module.make_signature();
     string_into_cstr_sig.params.push(AbiParam::new(I64));
     string_into_cstr_sig.returns.push(AbiParam::new(I64));
@@ -980,6 +986,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         runtime_embed_init: embed_init_id,
         library_enter: library_enter_id,
         library_leave: library_leave_id,
+        library_failed: library_failed_id,
         sleep_ms: sleep_ms_id,
         string_into_cstr: string_into_cstr_id,
         begin_direct_observation: begin_direct_observation_id,

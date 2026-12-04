@@ -26,6 +26,10 @@ struct Held {
     /// What a `try ... else failure -> ...` fallback reads of it; `None`
     /// for a cancellation, which no `try` takes.
     caught: Option<Caught>,
+    /// A failure that is not an outage, held because the call came from a
+    /// library's host, which reads it as the call's status (library
+    /// failures LF-1). No `try` takes it.
+    stop: Option<LibraryStop>,
 }
 
 impl Held {
@@ -33,8 +37,27 @@ impl Held {
     /// like an outage, but no `try` takes it, since a cancellation is not
     /// an outage on the interpreter either.
     fn cancelled(&self) -> bool {
-        self.caught.is_none()
+        self.caught.is_none() && self.stop.is_none()
     }
+}
+
+/// What stopped a library call, for the status its host reads.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LibraryStop {
+    /// An `approve` the approver or host refused, with its arguments.
+    ApprovalDenied { label: String, args: Vec<serde_json::Value> },
+    /// The agent's `@budget` ran out.
+    BudgetExceeded,
+    /// Any other failure.
+    Error,
+}
+
+/// A failure that ended a library call, taken from the slot by the catalog
+/// invoker that maps it to the call's status.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LibraryFailure {
+    pub message: String,
+    pub stop: LibraryStop,
 }
 
 /// An outage as a fallback reads it (failure values FV-2): its kind, the
@@ -81,6 +104,47 @@ pub(crate) fn fail(message: String, caught: Option<Caught>) {
     fail_held(message, caught, None);
 }
 
+/// A failure that is not an outage, of kind `stop`: held inside a call a
+/// library's host made through the catalog, which returns it as the call's
+/// status (library failures LF-1); anywhere else it stops the program
+/// with `message`, as it always has.
+pub(crate) fn fail_stop(message: String, stop: LibraryStop) {
+    if super::library_lock::in_catalog_call() {
+        let mut slot = pending();
+        if slot.is_none() {
+            *slot = Some(Held { message, deadline: None, caught: None, stop: Some(stop) });
+        }
+        return;
+    }
+    eprintln!("{message}");
+    std::process::exit(1);
+}
+
+/// The failure that ended a library call, if one did, cleared from the
+/// slot. An outage nothing caught is an error.
+pub(crate) fn take_library_failure() -> Option<LibraryFailure> {
+    pending().take().map(|held| LibraryFailure { message: held.message, stop: held.stop.unwrap_or(LibraryStop::Error) })
+}
+
+/// Called by an exported agent's wrapper in a library after the agent
+/// returns: 1 when a failure is held for the catalog call that made it,
+/// whose invoker returns it to the host; 0 when nothing failed. A host
+/// that called the exported symbol directly has no status to read it
+/// from, so the failure stops the program there, as it always has.
+#[no_mangle]
+pub extern "C" fn corvid_library_failed() -> i64 {
+    let mut slot = pending();
+    if slot.is_none() {
+        return 0;
+    }
+    if super::library_lock::in_catalog_call() {
+        return 1;
+    }
+    let held = slot.take().expect("checked above");
+    eprintln!("{}", held.message);
+    std::process::exit(1);
+}
+
 /// [`fail`] for an error the runtime classifies, from the call `call`: its
 /// kind is the one outage rule's, and a timeout remembers the deadline
 /// that fired, so only the `try` that set it, or one inside it, catches
@@ -94,12 +158,17 @@ pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &st
 }
 
 fn fail_held(message: String, caught: Option<Caught>, deadline: Option<usize>) {
-    if let Some(caught) = caught.filter(|_| CATCHING.load(Ordering::Relaxed)) {
+    // A library's host reads an outage nothing in the program catches as
+    // the call's status, like any other failure (LF-1).
+    if caught.is_some() && (CATCHING.load(Ordering::Relaxed) || super::library_lock::in_catalog_call()) {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline, caught: Some(caught) });
+            *slot = Some(Held { message, deadline, caught, stop: None });
         }
         return;
+    }
+    if caught.is_none() {
+        return fail_stop(message, LibraryStop::Error);
     }
     eprintln!("{message}");
     std::process::exit(1);
@@ -157,7 +226,10 @@ impl HeldOutage {
 /// otherwise the program stops with its message, as at any failing call.
 pub(crate) fn raise_outage(outage: HeldOutage) {
     let held = outage.0;
-    fail_held(held.message, held.caught, held.deadline);
+    match held.stop {
+        Some(stop) => fail_stop(held.message, stop),
+        None => fail_held(held.message, held.caught, held.deadline),
+    }
 }
 
 /// Stops the parallel arm running now: holds a cancellation in its slot, so
@@ -168,7 +240,7 @@ pub(crate) fn raise_outage(outage: HeldOutage) {
 pub(crate) fn hold_cancellation(message: String) {
     let mut slot = pending();
     if slot.is_none() {
-        *slot = Some(Held { message, deadline: None, caught: None });
+        *slot = Some(Held { message, deadline: None, caught: None, stop: None });
     }
 }
 
@@ -201,7 +273,7 @@ pub extern "C" fn corvid_outage_pending_for(depth: i64) -> i64 {
     i64::from(
         pending()
             .as_ref()
-            .is_some_and(|held| !held.cancelled() && held.deadline.is_none_or(|owner| owner as i64 >= depth)),
+            .is_some_and(|held| held.caught.is_some() && held.deadline.is_none_or(|owner| owner as i64 >= depth)),
     )
 }
 

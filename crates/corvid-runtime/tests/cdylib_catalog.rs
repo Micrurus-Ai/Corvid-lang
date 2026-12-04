@@ -1166,3 +1166,89 @@ fn two_host_threads_calling_at_once_are_served_one_call_at_a_time() {
         }
     }
 }
+
+/// Library failures LF-1: an `approve` the approver refuses inside the
+/// agent, where the check before the agent runs could not build the
+/// approval's arguments, returns `CORVID_CALL_APPROVAL_REQUIRED` naming
+/// the approval and what it was asked with. The host keeps running, and
+/// its next call succeeds. Before, the refusal ended the host process.
+#[test]
+fn a_refusal_inside_the_agent_returns_approval_required_to_the_host() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+tool echo_string(value: String) -> String dangerous
+
+pub extern "c"
+agent shout(value: String) -> String:
+    approve EchoString(value + "!")
+    return echo_string(value + "!")
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        register_echo_string_callback(&lib);
+        let register_source: libloading::Symbol<
+            unsafe extern "C" fn(*const c_char, f64, *mut *mut c_char) -> CorvidApproverLoadStatus,
+        > = lib.get(b"corvid_register_approver_from_source").expect("resolve register");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        // The check before the agent runs is asked with the agent's own
+        // argument (the approval's is computed inside), and allows it; the
+        // approval itself is refused unless it is for `vip!`.
+        let path = write_approver_source(
+            &built._temp,
+            r#"
+agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext) -> ApprovalDecision:
+    if args.values[0].ends_with("!\""):
+        return ApprovalDecision(args.values[0] == "\"vip!\"", "only vip")
+    return ApprovalDecision(true, "before the agent runs")
+"#,
+        );
+        let path_c = CString::new(path.to_string_lossy().to_string()).unwrap();
+        let mut error = std::ptr::null_mut();
+        assert_eq!(register_source(path_c.as_ptr(), 1.0, &mut error), CorvidApproverLoadStatus::Ok);
+
+        let agent = CString::new("shout").unwrap();
+        let call = |value: &str| {
+            let args = CString::new(format!("[\"{value}\"]")).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            let site = (!approval.site_name.is_null()).then(|| load_string(approval.site_name));
+            let asked = (!approval.args_json.is_null()).then(|| load_string(approval.args_json));
+            (status, site, asked)
+        };
+        assert_eq!(
+            call("guest"),
+            (CorvidCallStatus::ApprovalRequired, Some("EchoString".to_string()), Some("[\"guest!\"]".to_string())),
+            "the refusal inside the agent comes back as a status"
+        );
+        let (status, _, _) = call("vip");
+        assert_eq!(status, CorvidCallStatus::Ok, "the host is still running, and the next call succeeds");
+        std::mem::forget(lib);
+    }
+}

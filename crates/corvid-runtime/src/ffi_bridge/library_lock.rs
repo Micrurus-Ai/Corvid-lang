@@ -54,18 +54,32 @@ pub(crate) fn leave() {
     }
 }
 
+thread_local! {
+    /// How many catalog calls this thread is inside. A failure inside one
+    /// is held and returned to the host as the call's status (LF-1).
+    static CATALOG_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether this thread is inside a call made through the catalog's C API,
+/// which returns a failure to the host as a status instead of stopping.
+pub(crate) fn in_catalog_call() -> bool {
+    CATALOG_CALLS.with(|calls| calls.get() > 0)
+}
+
 /// Holds the library for a call made through the catalog's C API.
 pub(crate) struct LibraryCall(());
 
 impl LibraryCall {
     pub(crate) fn enter() -> Self {
         enter();
+        CATALOG_CALLS.with(|calls| calls.set(calls.get() + 1));
         Self(())
     }
 }
 
 impl Drop for LibraryCall {
     fn drop(&mut self) {
+        CATALOG_CALLS.with(|calls| calls.set(calls.get() - 1));
         leave();
     }
 }

@@ -63,8 +63,8 @@ Added 2026-12-03 while starting NL-2. A native binary runs a model with the engi
 - [x] NL-3a (2026-12-03). Tokenizers natively: `encode`, `decode` and `count` through the runtime's tokenizer path, the tokenizer opened beside the binary by the one opener the driver uses (`LoadedModel::open`).
 - [x] NL-3b (2026-12-03). `embed` natively, on a hosted model the program declares or a local folder its own file imports: an `Embedding` is the runtime's tensor object, the local model is registered at startup, and a model folder is placed beside the binary file by file.
 - [x] NL-3c (2026-12-03). Hosted `speak` and `draw` natively, through `Runtime::speak` and `Runtime::draw`, answering native `Bytes`. Hosted `transcribe` returns a `Stream<Segment>` and waits on native streams with the local one.
-- [ ] NL-3d. `rerank` natively: a `Ranked` record per item type, and the item text function applied in compiled code before the runtime scores the texts.
-- [ ] NL-4. Prompts routed to a local GGUF model natively, with the local adapter registered at startup. A test compares answers and traces with the interpreter.
+- [ ] NL-3d. `rerank` natively: a `Ranked` record per item type, and the item text function applied in compiled code before the runtime scores the texts. Waits on native search results: `Ranked` comes from a table search, and tables run on the interpreter until they compile natively (B09 P6).
+- [x] NL-4 (2026-12-03). Prompts routed to a local GGUF model natively, with the local adapter registered at startup. A test compares answers and traces with the interpreter.
 - Filed on the roadmap rather than sliced here: a local `transcribe` once native streams exist, and WebAssembly once B37 is decided.
 
 ## Not in scope

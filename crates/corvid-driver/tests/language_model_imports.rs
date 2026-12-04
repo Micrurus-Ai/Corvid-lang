@@ -468,3 +468,24 @@ async fn max_tokens_bounds_a_string_prompts_answer() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Native local models NL-4: a native build answers a prompt routed to the
+/// GGUF model the program imports, placed beside the binary and registered
+/// at startup, with the interpreter's own answer.
+#[tokio::test]
+async fn a_native_build_answers_a_routed_prompt_with_the_local_model() {
+    let main = format!("{HEADER}{SUMMARIZE}agent main() -> String:\n    return summarize(\"hello\")\n");
+    let (_dir, path) = project(&main, &TinyGguf { context_length: 40, ..TinyGguf::default() });
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let binary = built.output_path.expect("a binary");
+    assert!(binary.parent().unwrap().join("models").join("tiny.gguf").exists(), "the model is placed beside the binary");
+    let output = std::process::Command::new(&binary).output().expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    let corvid_vm::Value::String(expected) = &interpreted else { panic!("text") };
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end_matches(['\r', '\n']), expected.as_ref());
+}
