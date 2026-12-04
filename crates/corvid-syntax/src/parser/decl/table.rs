@@ -253,7 +253,7 @@ impl<'a> Parser<'a> {
 
     /// `encryption: key(secret("NAME"))` (encryption at rest K2), with
     /// `previous: secret("OLD")` while rotating (K4): one previous key.
-    fn parse_database_encryption(&mut self) -> Result<corvid_ast::DatabaseEncryption, ParseError> {
+    pub(super) fn parse_database_encryption(&mut self) -> Result<corvid_ast::DatabaseEncryption, ParseError> {
         let start = self.peek_span();
         self.bump(); // encryption
         self.expect(TokKind::Colon, "`:` after `encryption`")?;
