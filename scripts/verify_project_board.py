@@ -100,8 +100,8 @@ def trial(cli, browser, root, renamed):
         assert status == 200 and result["tag"] == "err" and "Deleted" in json.dumps(result), result
         assert request(url + path, editor, dict(missing, card=1, position=501))[0] == 400
 
-        def propose(revision):
-            args = {"card": 1, "to": {"variant": "Done", "fields": []}, "position": 4, "revision": revision}
+        def propose(revision, to="Done", position=4):
+            args = {"card": 1, "to": {"variant": to, "fields": []}, "position": position, "revision": revision}
             call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}}
             status, reply = request(url + "/mcp", editor, call)
             pending = reply["result"]["structuredContent"]
@@ -132,7 +132,7 @@ def trial(cli, browser, root, renamed):
             remote.goto(url)
             card = page.get_by_role("region", name=title, exact=True)
             remote_card = remote.get_by_role("region", name=title, exact=True)
-            outcome = page.get_by_role("status")
+            outcome = page.locator("#move-outcome")
             expect(remote_card.get_by_role("button")).to_have_count(0)
 
             # Keep a real rendered revision while another tab saves a move.
@@ -155,7 +155,7 @@ def trial(cli, browser, root, renamed):
             with stale.expect_response(lambda r: r.url == url + path) as conflict:
                 stale_button.press("Enter")
             assert conflict.value.ok and conflict.value.json()["tag"] == "err"
-            expect(stale.get_by_role("status")).to_contain_text("Move refused")
+            expect(stale.locator("#move-outcome")).to_contain_text("Move refused")
             assert row()[3] == original_revision + 1
             stale.close()
 
@@ -185,6 +185,75 @@ def trial(cli, browser, root, renamed):
             expect(remote_card).to_contain_text("Done, position 4")
             expect(card).to_contain_text("Done, position 4")
 
+            # Visible agent activity (AA-3): the person's own history on the board.
+            label = name.replace("_", " ").capitalize()
+            activity = page.get_by_role("region", name="Activity", exact=True)
+            said = activity.get_by_role("status")
+            entries = activity.get_by_role("article")
+            waiting = entries.filter(has_text="Waiting for you")
+            expect(entries.first).to_contain_text("An assistant: " + label)
+            expect(entries.first).to_contain_text("You confirmed it")
+            expect(entries.filter(has_text="Failed: Changed").first).to_be_visible()
+            expect(remote.get_by_role("region", name="Activity", exact=True).get_by_role("article")).to_have_count(0)
+
+            # Declining runs nothing, and the request is spent.
+            declined = propose(row()[3], "Planned", 0)
+            expect(waiting).to_have_count(1)
+            waiting.get_by_role("button", name="Decline").click()
+            expect(said).to_have_text(label + " declined.")
+            expect(entries.first).to_contain_text("You declined it")
+            expect(entries.first).to_contain_text("Not run: the request was declined")
+            expect(waiting).to_have_count(0)
+            assert row() == saved
+            assert request(url + declined, editor, {})[0] == 404
+
+            # Confirming runs the action, and the board follows.
+            propose(row()[3], "InProgress", 2)
+            expect(waiting).to_have_count(1)
+            waiting.get_by_role("button", name="Confirm").click()
+            expect(said).to_have_text(label + " confirmed and done.")
+            expect(card).to_contain_text("In progress, position 2")
+            expect(remote_card).to_contain_text("In progress, position 2")
+            confirmed = row()
+            assert confirmed == (title, "InProgress", 2, saved[3] + 1), confirmed
+
+            # A newer edit before the undo is kept, never overwritten.
+            newer_move = {"card": 1, "to": {"variant": "Planned", "fields": []}, "position": 0, "revision": confirmed[3]}
+            status, moved = request(url + path, editor, newer_move)
+            assert status == 200 and moved["tag"] == "ok", moved
+            newer = row()
+            expect(entries.first).to_contain_text("You: " + label)
+            change = entries.filter(has_text="to In progress, position 2").filter(has_text="You confirmed it")
+            expect(change).to_have_count(1)
+            change.get_by_role("button", name="Undo").click()
+            expect(said).to_have_text("Undo refused: the change was edited since. The newer edit was kept.")
+            expect(change).to_contain_text("Undo refused: a newer edit was kept")
+            expect(change.get_by_role("button", name="Undo")).to_have_count(0)
+            assert row() == newer
+
+            # Undoing the newest change restores the card.
+            expect(entries.first).to_contain_text("to Planned, position 0")
+            entries.first.get_by_role("button", name="Undo").click()
+            expect(said).to_have_text(label + " undone.")
+            expect(card).to_contain_text("In progress, position 2")
+            restored = row()
+            assert restored[:3] == (title, "InProgress", 2) and restored[3] > newer[3], restored
+
+            # A reload shows the same history the server keeps.
+            page.reload()
+            expect(entries.first).to_contain_text("Undone")
+            expect(change).to_contain_text("Undo refused: a newer edit was kept")
+            expect(entries.filter(has_text="You declined it")).to_have_count(1)
+            status, history = request(url + "/__activity", editor)
+            assert status == 200, history
+            listed = history["activity"]
+            assert listed[0]["requested_by"] == {"kind": "person"} and listed[0]["undo"]["status"] == "undone", listed[0]
+            assert listed[1]["confirmation"]["status"] == "confirmed" and listed[1]["undo"]["status"] == "conflict", listed[1]
+            assert listed[2]["confirmation"]["status"] == "declined" and listed[2]["execution"]["status"] == "refused", listed[2]
+            saved = restored
+            lost = propose(saved[3], "Done", 0)
+            expect(waiting).to_have_count(1)
+
             # Revoke edit while keeping view permission and the displayed form.
             page.route(url + "/", lambda route: route.abort())
             set_role(auth, "editor-1", "viewer", True)
@@ -194,6 +263,14 @@ def trial(cli, browser, root, renamed):
             assert denied.value.status == 403
             expect(outcome).to_contain_text("Permission denied")
             assert row() == saved
+
+            # A confirmation after the permission is gone runs nothing and is spent.
+            waiting.get_by_role("button", name="Confirm").click()
+            expect(said).to_have_text("Permission denied.")
+            expect(entries.first).to_contain_text("Not run: the person may no longer call it")
+            expect(waiting).to_have_count(0)
+            assert row() == saved
+            assert request(url + lost, editor, {})[0] == 404
             set_role(auth, "editor-1", "viewer", False)
             set_role(auth, "editor-1", "editor", True)
         revoked = propose(saved[3])

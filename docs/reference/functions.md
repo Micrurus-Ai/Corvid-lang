@@ -543,6 +543,7 @@ Import the module that declares the call. A tool's `uses` clause lists its decla
 - `fn data_group(name: String, value: String, content: List<View>) -> Result<View, String>`
 - `fn navigation(label: String, content: List<View>) -> View`
 - `fn aside(label: String, content: List<View>) -> View`
+- `fn activity_history(title: String) -> View`
 - `fn section(heading_id: String, title: String, content: List<View>) -> View`
 - `fn image(src: String, alt: String) -> View`
 - `fn svg_graphic(label: String, view_box: String, content: List<View>) -> View`
