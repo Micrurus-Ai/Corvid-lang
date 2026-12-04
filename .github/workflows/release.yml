@@ -183,17 +183,21 @@ jobs:
         with:
           key: ${{ matrix.target }}-${{ needs.prepare.outputs.channel }}
 
-      # Build corvid-runtime FIRST so cargo emits the `staticlib`
+      # Build corvid-native-runtime FIRST so cargo emits the `staticlib`
       # crate-type output that the cdylib link + native-tier
       # build paths both require. Cargo only emits all crate-type
       # outputs when the crate is the build TARGET, not when it's
       # pulled in as a dep — the same constraint that bit
       # `effect-system-gates` at `fcf4ce4` and `app-deploy-smoke`
-      # at `0fc9d89`. Without this step, `libcorvid_runtime.a`
+      # at `0fc9d89`. Without this step, `libcorvid_native_runtime.a`
       # never lands and the install script can't ship it.
-      - name: Build corvid-runtime (must precede CLI build so staticlib lands)
+      - name: Build corvid-native-runtime (must precede CLI build so staticlib lands)
         if: runner.os != 'Linux'
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-runtime
+        # Built with the model engines the CLI below is built with, so a
+        # native binary runs the models the interpreter runs; the archive's
+        # stamp covers them, and the compiler refuses an archive whose
+        # engines differ from its own.
+        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-native-runtime --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime,corvid-native-runtime/metal' || 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime' }}
 
       # `CORVID_BUILD_SHA` + `CORVID_BUILD_DATE` are env-var
       # overrides honored by `crates/corvid-cli/build.rs` (slice
@@ -232,7 +236,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
           $cli = Join-Path $build 'corvid.exe'
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
           $project = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'static-tool-check')
           Set-Location $project.FullName
           @'
@@ -263,7 +267,7 @@ jobs:
         shell: pwsh
         run: |
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
           $cli = Join-Path $build 'corvid.exe'
           python benches/analysis/application.py $cli --output baseline.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

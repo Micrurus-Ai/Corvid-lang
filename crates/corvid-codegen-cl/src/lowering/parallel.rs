@@ -43,7 +43,7 @@ fn collect_plans(ir: &IrFile, block: &corvid_ir::IrBlock, plans: &mut HashMap<De
                     .iter()
                     .zip(&profiles)
                     .map(|(arm, profile)| {
-                        serde_json::json!({ "name": arm.name, "cost": profile.cost, "reversible": profile.reversible })
+                        serde_json::json!({ "name": arm.name, "cost": profile.cost.to_float(), "reversible": profile.reversible })
                     })
                     .collect();
                 plans.insert(key, serde_json::json!({ "form": "block", "arms": arms }).to_string());

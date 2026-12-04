@@ -35,7 +35,9 @@ pub struct LineageIncidentGroup {
     pub denied: u64,
     pub pending_review: u64,
     pub schema_violations: u64,
-    pub cost_usd: f64,
+    /// Exact (exact money XM-3).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub cost_usd: corvid_decimal::Decimal,
     pub span_ids: Vec<String>,
 }
 
@@ -46,7 +48,7 @@ struct IncidentAccumulator {
     denied: u64,
     pending_review: u64,
     schema_violations: u64,
-    cost_usd: f64,
+    cost_usd: corvid_decimal::Decimal,
     span_ids: Vec<String>,
 }
 
@@ -72,8 +74,8 @@ pub fn group_lineage_incidents(events: &[LineageEvent]) -> Vec<LineageIncidentGr
             if event.schema != LINEAGE_SCHEMA {
                 group.schema_violations += 1;
             }
-            if event.cost_usd.is_finite() && event.cost_usd > 0.0 {
-                group.cost_usd += event.cost_usd;
+            if !event.cost_usd.is_zero() {
+                group.cost_usd = crate::lineage::total_spend([group.cost_usd, event.cost_usd]);
             }
             if !group.span_ids.contains(&event.span_id) {
                 group.span_ids.push(event.span_id.clone());
@@ -117,7 +119,7 @@ fn incident_keys(event: &LineageEvent) -> Vec<(LineageIncidentGroupKind, String)
             keys.push((LineageIncidentGroupKind::Effect, effect_id.clone()));
         }
     }
-    if event.cost_usd.is_finite() && event.cost_usd > 0.0 {
+    if !event.cost_usd.is_zero() {
         keys.push((
             LineageIncidentGroupKind::Budget,
             event
@@ -179,7 +181,7 @@ mod tests {
         event.effect_ids = vec!["send_email".to_string()];
         event.approval_id = "approval-1".to_string();
         event.prompt_hash = "prompt-sha".to_string();
-        event.cost_usd = 0.25;
+        event.cost_usd = corvid_decimal::Decimal::parse("0.25").unwrap();
 
         let groups = group_lineage_incidents(&[event]);
         let keys = groups

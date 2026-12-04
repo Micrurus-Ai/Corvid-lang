@@ -8,6 +8,7 @@ description = "AST types for the Corvid language."
 [dependencies]
 corvid-decimal = { workspace = true }
 corvid-hex = { workspace = true }
+corvid-trace-schema = { workspace = true }
 serde = { workspace = true }
 sha2 = "0.10"
 

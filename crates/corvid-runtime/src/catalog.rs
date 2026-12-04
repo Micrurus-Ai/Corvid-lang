@@ -11,7 +11,7 @@ pub use descriptor::{
     verify_hash,
 };
 use descriptor::{catalog, AgentCatalogEntry};
-pub(crate) use descriptor::{catalog_approval_sites, list_agent_handles_owned};
+pub(crate) use descriptor::{catalog_approval_labels, catalog_approval_sites, catalog_source_path, list_agent_handles_owned};
 mod types;
 pub use types::{
     CorvidAgentHandle, CorvidApprovalDecision, CorvidApprovalRequired, CorvidApproverFn,

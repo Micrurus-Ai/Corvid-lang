@@ -156,8 +156,8 @@ fn a_plain_post_to_a_durable_action_is_refused_by_name() {
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
     let ana = seed_actor(&data, "ana", "sorter");
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let _served = Served(serve_command(dir.path(), Some(&data), port).stdout(std::process::Stdio::null()).spawn().unwrap());
+    let (child, port) = serve_support::serve_on_its_own_port(&mut serve_command(dir.path(), Some(&data), 0));
+    let _served = Served(child);
     let deadline = Instant::now() + Duration::from_secs(60);
     while request(port, "GET", "/healthz", "", &[]).is_none() {
         assert!(Instant::now() < deadline, "server did not start");
@@ -201,22 +201,22 @@ impl App {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("main.cor"), source).unwrap();
         std::fs::create_dir_all(dir.path().join("state")).unwrap();
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        let mut app = Self { dir, port, served: None, latency };
+        let mut app = Self { dir, port: 0, served: None, latency };
         app.restart();
         app
     }
 
-    /// Stop the server, if it runs, and start it again on the same data.
+    /// Stop the server, if it runs, and start it again on the same data,
+    /// on a port it binds itself.
     fn restart(&mut self) {
         self.served = None;
-        let child = serve_command(self.dir.path(), Some(&self.data()), self.port)
-            .env("CORVID_TEST_MOCK_LLM", "1")
-            .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
-            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", self.latency.to_string())
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let (child, port) = serve_support::serve_on_its_own_port(
+            serve_command(self.dir.path(), Some(&self.data()), 0)
+                .env("CORVID_TEST_MOCK_LLM", "1")
+                .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "classify": "shipping" }).to_string())
+                .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", self.latency.to_string()),
+        );
+        self.port = port;
         self.served = Some(Served(child));
         let deadline = Instant::now() + Duration::from_secs(60);
         while request(self.port, "GET", "/healthz", "", &[]).is_none() {
@@ -420,4 +420,148 @@ fn runs_at_once_runs_that_many_beside_each_other_and_queues_the_next() {
     // Once a busy run reaches its batch and waits, it frees its slot, and
     // the third runs.
     app.status_until(&runs[2], &ana, |s| s["state"] == "running" || s["state"] == "waiting");
+}
+
+/// Live fan-out progress FP-4: a durable run that fans out reports its
+/// group, the same `groups` an in-memory run reports, and keeps it: a page
+/// that reads after a restart sees the counts the run reached, never fewer,
+/// and the run ends with every branch counted.
+#[test]
+fn a_durable_runs_fan_out_is_kept_across_a_restart_and_never_goes_back() {
+    let source = program(KEPT).replace(
+        "traces: none",
+        "action sort_all(texts: List<String>) -> List<String> requires permission(\"tickets.sort\"):\n    return parallel for text in texts, at most 2:\n        classify(text)\n\ntraces: none",
+    );
+    let mut app = App::start_source(&source);
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let body = json!({ "texts": ["late", "broken"] }).to_string();
+    let (status, _, receipt) = request(app.port, "POST", "/actions/sort_all", &body, &with(&ana, ("Prefer", "respond-async"))).unwrap();
+    assert_eq!(status, 202, "{receipt}");
+    let run = receipt["run"].as_str().unwrap().to_string();
+
+    let waiting = app.status_until(&run, &ana, |s| s["state"] == "waiting" && s["groups"].as_array().is_some_and(|g| !g.is_empty()));
+    let group = &waiting["groups"][0];
+    assert_eq!((group["id"].clone(), group["total"].clone()), (json!("g1"), json!(2)), "the fan-out's group: {waiting}");
+    assert_eq!(group["label"], "parallel for text", "{waiting}");
+
+    app.restart();
+    let reopened = app.status_until(&run, &ana, |s| s["state"] == "waiting");
+    assert_eq!(reopened["groups"][0]["total"], 2, "the group read after a restart: {reopened}");
+    let ended_before = |s: &serde_json::Value| {
+        let g = &s["groups"][0];
+        g["completed"].as_u64().unwrap_or(0) + g["errored"].as_u64().unwrap_or(0) + g["cancelled"].as_u64().unwrap_or(0)
+    };
+    assert!(ended_before(&reopened) >= ended_before(&waiting), "never fewer ended after a restart: {waiting} then {reopened}");
+
+    // A waiting run's unwound branches are not failures.
+    assert_eq!((reopened["groups"][0]["errored"].clone(), reopened["groups"][0]["closed"].clone()), (json!(0), json!(false)), "{reopened}");
+
+    // Each check of the provider's batches moves the run on, until it ends.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let done = loop {
+        app.check_now();
+        let (_, _, now) = request(app.port, "GET", &format!("/runs/{run}"), "", &ana).unwrap();
+        if now["state"] == "succeeded" || now["state"] == "failed" {
+            break now;
+        }
+        assert!(Instant::now() < deadline, "the run never ended: {now}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let group = &done["groups"][0];
+    assert_eq!((group["completed"].clone(), group["closed"].clone()), (json!(2), json!(true)), "every branch counted at the end: {done}");
+    // One answer per item, in input order. The test's stand-in model holds a
+    // single reply for `classify`, so only the first is "shipping".
+    assert_eq!(done["result"]["body"].as_array().map(Vec::len), Some(2), "{done}");
+    assert_eq!(done["result"]["body"][0], "shipping", "{done}");
+}
+
+/// Cancel a run CR-1: a durable run waiting on its provider's batch is
+/// cancelled in the queue and ends `cancelled` at once; a restart never runs
+/// it again.
+#[test]
+fn a_waiting_durable_run_is_cancelled_and_never_runs_again() {
+    let mut app = App::start();
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let run = app.start_run(&ana);
+    app.status_until(&run, &ana, |s| s["state"] == "waiting");
+    let (status, _, cancelled) = request(app.port, "POST", &format!("/runs/{run}/cancel"), "", &ana).unwrap();
+    assert_eq!(status, 200, "{cancelled}");
+    assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+    assert_eq!(cancelled["result"]["status"], 499, "{cancelled}");
+
+    app.restart();
+    app.check_now();
+    std::thread::sleep(Duration::from_millis(1500));
+    let after = app.status_until(&run, &ana, |s| s["state"] != "waiting");
+    assert_eq!(after["state"], "cancelled", "the queue never runs it again: {after}");
+    let queue = rusqlite::Connection::open(app.data().join("durable_runs").join("durable_jobs.sqlite")).unwrap();
+    let status: String = queue.query_row("select status from queue_jobs", [], |row| row.get(0)).unwrap();
+    assert_eq!(status, "canceled");
+}
+
+/// `corvid act --server` (assistant authority B11-5a) on a durable action:
+/// the command starts it as a run with the person's grant, follows it while
+/// it waits on the provider's batch, and prints its result when it ends.
+#[test]
+fn corvid_act_starts_a_durable_run_and_prints_its_result() {
+    let source = program(KEPT)
+        .replace("        sorter: \"tickets.sort\"\n", "        sorter: \"tickets.sort\"\n    delegation: up_to 8 hours\n")
+        .replace(
+            "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n",
+            "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n    assistants: allow \"Sort a support ticket.\"\n",
+        );
+    let app = App::start_source(&source);
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let grant = json!({"label": "Terminal", "actions": [{"action": "sort_ticket", "mode": "allow"}], "expires_in_secs": 3600}).to_string();
+    let (status, _, made) = request(app.port, "POST", "/__delegations", &grant, &ana).unwrap();
+    assert_eq!(status, 201, "{made}");
+    let token_file = app.dir.path().join("grant.txt");
+    std::fs::write(&token_file, made["token"].as_str().unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    // On Windows, the file keeps only its owner's access, as `corvid act`
+    // requires of a token file.
+    #[cfg(windows)]
+    {
+        let me = format!("{}:F", std::env::var("USERNAME").unwrap());
+        let locked = std::process::Command::new("icacls").arg(&token_file).args(["/inheritance:r", "/grant:r", &me]).output().unwrap();
+        assert!(locked.status.success(), "{}", String::from_utf8_lossy(&locked.stderr));
+    }
+
+    let mut act = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .arg("act")
+        .arg("--file")
+        .arg(app.dir.path().join("main.cor"))
+        .arg("--server")
+        .arg(format!("http://127.0.0.1:{}", app.port))
+        .arg("--token-file")
+        .arg(&token_file)
+        .args(["sort_ticket", "--text", "my order never came"])
+        .current_dir(app.dir.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The stand-in provider's batch finishes only as its checks come due;
+    // bring each forward until the command has the result.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while act.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "corvid act never finished");
+        app.check_now();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let out = act.wait_with_output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(stdout.trim(), "\"shipping\"", "the run's typed result, as a synchronous call prints it");
+    assert!(stderr.contains("started") && stderr.contains("/runs/"), "says which run and where to read it: {stderr}");
+    // Each state it read is shown once; how many it sees depends on how
+    // fast the stand-in's batch finishes, so only the order is fixed: at
+    // least one state before the end, then `succeeded`.
+    let states: Vec<&str> = stderr.lines().skip(1).collect();
+    assert!(states.len() >= 2 && states.last() == Some(&"succeeded"), "shows the run's states as it reads them: {stderr}");
+    assert!(states[..states.len() - 1].iter().all(|s| ["queued", "running", "waiting"].iter().any(|w| s.starts_with(w))), "{stderr}");
 }

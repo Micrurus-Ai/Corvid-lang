@@ -1,0 +1,80 @@
+# Action runs
+
+A served action that takes a while, such as one that fans out over many items or waits hours for a provider's batch, can be started as a **run**. A run can be followed while it works, read again later, and cancelled. A page and an assistant use the same protocol, with the same permissions.
+
+The contract advertises it on every action that requires a sign-in:
+
+```json
+"progress": {
+  "prefer": "respond-async",
+  "status": "/runs/{run}",
+  "stream": "/runs/{run}/progress",
+  "cancel": "/runs/{run}/cancel"
+}
+```
+
+An action that can reach a `with batch` prompt is also marked `"durable": true`. It is only ever started as a run: a plain POST to it answers `409 respond_async_required`.
+
+## Starting a run
+
+Send the ordinary action POST with `Prefer: respond-async`. Every check runs as for any call: input validation, CSRF, permissions, confirmations and approvals. The server then answers:
+
+```text
+202 Accepted
+Location: /runs/r3Fk...
+{"kind": "action_run", "run": "r3Fk...", "progress": "/runs/r3Fk.../progress"}
+```
+
+An action that runs without a sign-in has no one to bind a run to, so `Prefer: respond-async` on it answers `400 respond_async_needs_sign_in`. Never retry the POST automatically. Reopening a page reads the same run.
+
+From the command line, `corvid act --server <url> --token-file <file> <action> ...` starts a durable action as a run with a grant and follows it to its end ([CLI reference](cli.md#calling-an-action-from-the-command-line)).
+
+## Reading a run
+
+`GET /runs/<run>` answers the run's current state:
+
+```json
+{
+  "run": "r3Fk...",
+  "action": "summarize_each",
+  "state": "running",
+  "groups": [{"id": "g1", "parent": null, "label": "parallel for doc", "total": 40,
+              "running": 6, "completed": 9, "errored": 1, "cancelled": 2, "closed": false}]
+}
+```
+
+- **`state`:** `running`, or for a durable run `queued` or `waiting` (with `waiting: {reason, finished, total, next_check_ms}` while its provider's batch runs). It ends as `succeeded`, `failed` or `cancelled`.
+- **`groups`:** one entry per fan-out. Pending items are `total` minus `running` and the three ended counts. A nested fan-out names its `parent` group and branch.
+- **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered.
+
+`GET /runs/<run>/progress` sends the same snapshots as Server-Sent Events (`event: progress`). The current one comes first, then one each time it changes. The last one carries the run's end state, and the stream then closes. Event ids increase within a run, including across a server restart for a durable run, so a client that reconnects keeps the newest.
+
+## Cancelling a run
+
+`POST /runs/<run>/cancel` stops a run. A session's request carries its CSRF token, as every session POST does.
+
+- **A run still going** answers `202` with its current status.
+  - No branch starts its next call, and the run's own code stops at its next model or tool call.
+  - Nothing in flight is interrupted.
+  - A branch that has passed a non-reversible step, such as a tool not marked reversible, runs to its end.
+- **A durable run that is queued or waiting** is cancelled in the queue, ends at once, and answers `200`. No worker takes it again, even after a restart.
+- **A run that already ended** answers `200` with its final status, unchanged. If completion won the race, it stays `succeeded`. Cancelling twice is harmless.
+
+A cancelled run ends with `"state": "cancelled"`, and its result is:
+
+```json
+{"status": 499, "body": {"error": "cancelled", "detail": "the person who started this run cancelled it"}}
+```
+
+Its branch counts are kept: cancelled branches count in `cancelled`. Nothing a cancelled run did is undone. Its steps are in its activity record, where an undoable action offers undo as always.
+
+## Who may read or cancel a run
+
+Only the person, in the tenant, who started the run, through a session or an assistant grant that still covers the action. The action's own `requires` is checked again on every request. Anyone else gets `404`, so a run's existence is never revealed.
+
+A stream rechecks access before every event and every second while idle. When access is lost it ends without a final snapshot, and the reads then answer `401` or `403`.
+
+## How long a run stays readable
+
+- **An in-memory run** stays readable for 15 minutes after it ends, and a server restart loses it.
+- **A durable run** is kept for the server's declared `runs kept:`, from the time it ended, and survives restarts, its fan-out counts included.

@@ -87,6 +87,7 @@ pub mod agent_frames;
 pub mod caller_tokens;
 pub mod data_keys;
 pub mod held_upload;
+pub mod private_file;
 pub mod llm;
 pub mod model_declarations;
 pub mod models;
@@ -138,6 +139,8 @@ pub mod string;
 pub mod store;
 pub mod test_from_traces;
 pub mod tools;
+pub mod run_export;
+pub mod trace_directory;
 pub mod tracing;
 pub mod usage;
 
@@ -180,18 +183,6 @@ pub use corvid_crypto;
 /// The not-covered axes (host toolchain version, libc version)
 /// match the cache's existing documented escape hatch (`cargo
 /// clean` or `rm -rf target/cache/native/`).
-/// The stamp of the sources this runtime was built from (see
-/// `corvid-source-stamp`). An archive holding this runtime exports
-/// `RUNTIME_STAMP_SYMBOL`; a native build checks the archive it links
-/// for it, so it never links a runtime other than the one its code was
-/// generated for.
-// Exporting the stamp needs `no_mangle`, which counts as unsafe code: the
-// name is unique to these sources, so no other library defines it.
-#[allow(unsafe_code)]
-pub mod runtime_stamp {
-    include!(concat!(env!("OUT_DIR"), "/runtime_stamp.rs"));
-}
-
 pub mod c_runtime {
     /// Source and header contents in build-input order, without host paths.
     pub const SOURCE_FILE_BYTES: &[&[u8]] =
@@ -331,7 +322,7 @@ pub use review_queue::{
     ReviewQueueError, ReviewQueuePolicy, ReviewQueueRecord, ReviewQueueRuntime, ReviewReason,
     ReviewStatus,
 };
-pub use runtime::{audio_media_type, image_media_type, AudioInput, ImageModel, OpenAiPainter, OpenAiSpeaker, OpenAiTranscriber, Painter, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Speaker, SpeechModel, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
+pub use runtime::{estimate_tokens, DEFAULT_COMPLETION_TOKEN_ESTIMATE, audio_media_type, image_media_type, AudioInput, ImageModel, OpenAiPainter, OpenAiSpeaker, OpenAiTranscriber, Painter, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Speaker, SpeechModel, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
 pub use secret_arguments::{wipe_json, RevealedToolArguments, CORVID_SECRET_SCRUBBED_KEY, DECODED_KEY_TO_TOOL, REDACTED_SECRET};
 pub use secrets::{SecretAuditMetadata, SecretRead, SecretRuntime};
 #[cfg(feature = "python")]

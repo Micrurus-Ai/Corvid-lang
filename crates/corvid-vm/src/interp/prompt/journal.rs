@@ -104,6 +104,12 @@ impl ConversationJournal {
         Ok(())
     }
 
+    /// Where the conversation's turns are journaled in the job, the base of
+    /// each `with batch` turn's own label (batch requests BR-6).
+    pub(super) fn label(&self) -> &str {
+        &self.label
+    }
+
     pub(super) fn final_answer_only(&self) -> bool {
         self.calls == Some(0) || self.steps == Some(1)
     }

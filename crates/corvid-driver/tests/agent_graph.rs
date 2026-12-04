@@ -356,8 +356,12 @@ public @replayable
 agent daily_brief() -> Int uses email:
     return send_brief("ok")
 
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email
-schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email:
+    missed: run once
+    retries: 3
+schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email:
+    missed: run each, up to 7
+    retries: 0
 "#;
     let doc = GraphDocument::new(&graph(source, None), "brief.cor", source);
     let ids: Vec<_> = doc.schedules.iter().map(|s| s.id.as_str()).collect();
@@ -365,6 +369,12 @@ schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email
     let first = &doc.schedules[0];
     assert_eq!((first.cron.as_str(), first.zone.as_str(), first.runs.as_str()), ("0 8 * * *", "America/New_York", "daily_brief"));
     assert_eq!(first.location.line, line_of(source, "schedule \"0 8"));
+    // Each schedule's declared policy (schedule policy SP-2), in the words
+    // the source uses, for an operator or an assistant reading the graph.
+    let policies: Vec<_> = doc.schedules.iter().map(|s| (s.missed.as_deref(), s.retries)).collect();
+    assert_eq!(policies, vec![(Some("run once"), Some(3)), (Some("run each, up to 7"), Some(0))]);
+    let json = serde_json::to_value(&doc).unwrap();
+    assert_eq!(json["schedules"][1]["missed"], "run each, up to 7");
     assert_eq!(doc.entries.len(), 1, "the agent it runs is drawn once, as an entry");
     assert_eq!(doc.entries[0].name, "daily_brief");
 }

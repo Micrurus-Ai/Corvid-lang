@@ -26,7 +26,16 @@ pub(super) fn emit_function_return(
             }
         }
     }
+    leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[value]);
+}
+
+/// An agent's return leaves its trace frame (native agent nesting NN-1).
+fn leave_agent_frame(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    if runtime.in_agent_body.get() {
+        let leave = module.declare_func_in_func(runtime.agent_leave, builder.func);
+        builder.ins().call(leave, &[]);
+    }
 }
 
 pub(super) fn emit_function_return_void(
@@ -46,6 +55,7 @@ pub(super) fn emit_function_return_void(
             }
         }
     }
+    leave_agent_frame(builder, module, runtime);
     builder.ins().return_(&[]);
 }
 
@@ -444,21 +454,27 @@ fn lower_stmt(
                 }
             }
 
-            let denied = builder.ins().icmp_imm(IntCC::Equal, results[0], 0);
-            let deny_block = builder.create_block();
-            let continue_block = builder.create_block();
-            builder
-                .ins()
-                .brif(denied, deny_block, &[], continue_block, &[]);
+            // In a library the runtime holds a refusal, and the test the
+            // expansion put after this statement unwinds to the host, which
+            // reads it as the call's status (library failures LF-1). A
+            // binary stops here, as it always has.
+            if !runtime.outage_plan.library {
+                let denied = builder.ins().icmp_imm(IntCC::Equal, results[0], 0);
+                let deny_block = builder.create_block();
+                let continue_block = builder.create_block();
+                builder
+                    .ins()
+                    .brif(denied, deny_block, &[], continue_block, &[]);
 
-            builder.switch_to_block(deny_block);
-            builder.seal_block(deny_block);
-            builder
-                .ins()
-                .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+                builder.switch_to_block(deny_block);
+                builder.seal_block(deny_block);
+                builder
+                    .ins()
+                    .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
 
-            builder.switch_to_block(continue_block);
-            builder.seal_block(continue_block);
+                builder.switch_to_block(continue_block);
+                builder.seal_block(continue_block);
+            }
             Ok(BlockOutcome::Normal)
         }
         IrStmt::Pass { .. } => Ok(BlockOutcome::Normal),
@@ -1024,7 +1040,7 @@ fn expr_mentions_local(expr: &IrExpr, target: LocalId) -> bool {
                     .any(|arm| expr_mentions_local(&arm.body, target))
                 || expr_mentions_local(else_body, target)
         }
-        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth) => false,
+        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => false,
     }
 }
 

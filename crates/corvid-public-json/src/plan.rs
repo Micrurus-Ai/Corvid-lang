@@ -201,6 +201,17 @@ fn write_type(ty: &Type) -> Result<J, String> {
         // Only the native runtime call's plans name it; see
         // `ValueBuilder::secret`.
         Type::Secret => json!("Secret"),
+        // Native local models NL-1 — the element and the shape as
+        // written, so a decoded tensor is checked against its type as the
+        // interpreter checks it: a fixed size is a number, a named one
+        // its name.
+        Type::Tensor { element, shape } => json!({ "Tensor": {
+            "element": element.name(),
+            "shape": shape.iter().map(|dim| match dim {
+                corvid_models::Dim::Fixed(size) => json!(size),
+                corvid_models::Dim::Named(name) => json!(name),
+            }).collect::<Vec<_>>(),
+        } }),
         Type::Option(inner) => json!({ "Option": write_type(inner)? }),
         Type::List(inner) => json!({ "List": write_type(inner)? }),
         Type::Tainted(inner) => json!({ "Tainted": write_type(inner)? }),
@@ -255,6 +266,17 @@ fn read_type(json: &J) -> Result<Type, String> {
             let (ok, err) = pair(body)?;
             Type::Result(Box::new(ok), Box::new(err))
         }
+        "Tensor" => Type::Tensor {
+            element: corvid_models::ElementType::named(text(body, "element")?).ok_or("decode plan names an unknown tensor element")?,
+            shape: array(body, "shape")?
+                .iter()
+                .map(|dim| match dim {
+                    J::Number(size) => size.as_u64().map(corvid_models::Dim::Fixed).ok_or_else(|| "decode plan tensor size is not a size".to_string()),
+                    J::String(name) => Ok(corvid_models::Dim::Named(name.clone())),
+                    _ => Err("decode plan tensor dimension is malformed".to_string()),
+                })
+                .collect::<Result<_, _>>()?,
+        },
         "Struct" => Type::Struct(DefId(body.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("bad struct id")?)),
         "Imported" => Type::ImportedStruct(ImportedStructType {
             module_path: text(body, "module")?.to_string(),

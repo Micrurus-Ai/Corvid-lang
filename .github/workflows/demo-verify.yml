@@ -256,9 +256,14 @@ jobs:
           cargo run -q -p corvid-cli -- replay examples/local_model_chat/traces/local_model_chat_mock_chat.jsonl
           cargo run -q -p corvid-cli -- replay examples/local_model_chat/seed/traces/local_model_chat_mock_chat.jsonl
 
-      - name: model_provider_routing build
+      # Its prompt routes with guards, which native code refuses by name
+      # until it lowers them (backend-ai-roadmap: "Native prompts honour only
+      # part of a prompt's clauses"); a native build once compiled while
+      # dropping the route. So the demo is checked here and runs on the
+      # interpreter below, which routes it.
+      - name: model_provider_routing check
         working-directory: examples/model_provider_routing
-        run: cargo run -q -p corvid-cli -- build
+        run: cargo run -q -p corvid-cli -- check
 
       - name: model_provider_routing run
         working-directory: examples/model_provider_routing

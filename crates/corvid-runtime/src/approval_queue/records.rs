@@ -7,7 +7,8 @@ pub struct ApprovalContractRecord {
     pub target_id: String,
     pub tenant_id: String,
     pub required_role: String,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b).
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub data_class: String,
     pub irreversible: bool,
     pub expires_ms: u64,
@@ -42,7 +43,8 @@ pub struct ApprovalQueueRecord {
     pub risk_level: String,
     pub data_class: String,
     pub irreversible: bool,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b).
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub expires_ms: u64,
     pub trace_id: String,
     pub replay_key: String,

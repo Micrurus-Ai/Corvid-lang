@@ -219,7 +219,9 @@ print("ok")
 }
 
 /// The Swift SDK reads and writes tensors, `Int64` data as exact text,
-/// refuses a tensor of another element, and declares a model's outputs
+/// refuses a tensor of another element, a shape that does not meet the
+/// declared sizes, a wrong count or `Int64` data out of range, as Python
+/// and Kotlin do, and declares a model's outputs
 /// record as `pair.Outputs`.
 #[test]
 fn swift_models_round_trip_tensors_and_an_outputs_record() {
@@ -247,7 +249,21 @@ guard reading.values.shape == [1, 2], reading.values.data == [1.5, -2.0] else {{
 guard reading.ids.data == ["9007199254740993"], reading.mask[0].data == [true, false] else {{ fatalError("ids: \(reading.ids)") }}
 let encoded = try JSONEncoder().encode(reading)
 guard try same(encoded, json(#"{READING}"#)) else {{ fatalError("round trip: \(String(data: encoded, encoding: .utf8)!)") }}
-if (try? JSONDecoder().decode(Reading.self, from: json(#"{WRONG_ELEMENT}"#))) != nil {{ fatalError("a Float64 tensor must not read as Float32") }}
+func refused(_ text: String, _ expected: String) {{
+    do {{
+        _ = try JSONDecoder().decode(Reading.self, from: json(text))
+        fatalError("expected a refusal naming `\(expected)`, but it read")
+    }} catch {{
+        guard String(describing: error).contains(expected) else {{ fatalError("expected a refusal naming `\(expected)`, got \(error)") }}
+    }}
+}}
+let original = #"{READING}"#
+refused(#"{WRONG_ELEMENT}"#, "expected `Float32`")
+refused(original.replacingOccurrences(of: "[1, 2], \"data\": [1.5, -2.0]", with: "[1, 3], \"data\": [1.5, -2.0, 3.0]"), "expected a shape [batch, 2]")
+refused(original.replacingOccurrences(of: "\"shape\": [1, 2]", with: "\"shape\": [2]"), "expected a shape [batch, 2]")
+refused(original.replacingOccurrences(of: "[1.5, -2.0]", with: "[1.5]"), "expected 2 elements")
+refused(original.replacingOccurrences(of: "[\"9007199254740993\"]", with: "[\"9223372036854775808\"]"), "an Int64 as decimal text")
+refused(original.replacingOccurrences(of: "[\"9007199254740993\"]", with: "[\"+7\"]"), "an Int64 as decimal text")
 let outputs: pair.Outputs = try JSONDecoder().decode(pair.Outputs.self, from: json(#"{OUTPUTS}"#))
 guard outputs.doubled.data == [2.0, 4.0] else {{ fatalError("outputs: \(outputs)") }}
 print("ok")

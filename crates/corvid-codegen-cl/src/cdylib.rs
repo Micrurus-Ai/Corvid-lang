@@ -239,6 +239,17 @@ fn link_shared_library(
         }
     } else {
         cmd.arg("-shared").arg(object_path);
+        // Each symbol the library exports is required up front, as
+        // `/EXPORT` does on MSVC, so the linker takes it from the runtime
+        // archive even when nothing in the library calls it.
+        // `corvid_register_approver_from_source` lives in
+        // `corvid-native-runtime` beside the interpreter it installs, and
+        // only this reference brings the two into a library; an
+        // executable never makes it, so it never links the interpreter.
+        let prefix = if cfg!(target_os = "macos") { "_" } else { "" };
+        for symbol in &exported_symbols {
+            cmd.arg(format!("-Wl,-u,{prefix}{symbol}"));
+        }
         if link_standalone_runtime {
             cmd.arg(&runtime_staticlib_path);
         }

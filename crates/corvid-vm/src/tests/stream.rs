@@ -458,7 +458,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
     let loop_local = LocalId(0);
     let prompt_call = IrExpr {
         kind: IrExprKind::Call {
-            kind: IrCallKind::Prompt { def_id: prompt_id },
+            kind: IrCallKind::Prompt { def_id: prompt_id, route_arm: None },
             callee_name: "generate".into(),
             args: vec![],
         },
@@ -490,7 +490,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
             messages: Vec::new(),
             history_param: None,
             effect_names: vec!["expensive".into()],
-            effect_cost: 0.75,
+            effect_cost: corvid_decimal::Decimal::parse("0.75").unwrap(),
             effect_confidence: 1.0,
             produces_grounded: false,
             cites_strictly_param: None,
@@ -526,7 +526,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
                 span: sp,
             }],
             return_ty: Type::Stream(Box::new(Type::String)),
-            cost_budget: Some(0.50),
+            cost_budget: Some(corvid_decimal::Decimal::parse("0.50").unwrap()),
             wrapping_arithmetic: false,
             is_replayable: false,
             pure_fn: false,
@@ -560,6 +560,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
         models: Vec::new(),
         connectors: vec![],
         actions: vec![],
+        traces: None,
     };
     let rt = Runtime::builder()
         .approver(Arc::new(ProgrammaticApprover::always_yes()))
@@ -727,7 +728,7 @@ fn history_segments_splice_and_truncate() {
         ],
         history_param: Some(0),
         effect_names: vec![],
-        effect_cost: 0.0,
+        effect_cost: corvid_decimal::Decimal::ZERO,
         effect_confidence: 1.0,
         produces_grounded: false,
         cites_strictly_param: None,

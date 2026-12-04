@@ -159,9 +159,11 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             }
             Ok(code)
         }
-        Some(Command::Act { action, file, json, mode, fields }) => {
+        Some(Command::Act { action, file, json, mode, server, token_file, fields }) => {
             let file = resolve_project_source(file)?;
-            crate::act_cmd::cmd_act(&file, &action, json.as_deref(), mode.as_deref(), &fields)
+            let remote = server.zip(token_file);
+            let remote = remote.as_ref().map(|(server, token)| crate::act_remote::Remote { server: server.as_str(), token_file: token.as_path() });
+            crate::act_cmd::cmd_act(&file, &action, json.as_deref(), mode.as_deref(), remote, &fields)
         }
         Some(Command::Serve {
             access_log,
@@ -604,6 +606,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             MigrateCommand::Plan { source, dir, dry_run, scratch } => {
                 cmd_migrate_plan(&source, &dir, dry_run, scratch.as_deref())
             }
+            MigrateCommand::Rekey { program, dry_run, batch } => crate::migrate_rekey_cmd::cmd_migrate_rekey(&program, dry_run, batch),
             MigrateCommand::Status { dir, state, database, dry_run, program } => migrate_target::run(
                 MigrateRequest { action: "status", dir: &dir, down_dir: None, state: &state, dry_run },
                 &database,
@@ -619,6 +622,9 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 &database,
                 program.as_deref(),
             ),
+        },
+        Some(Command::Keys { command }) => match command {
+            crate::cli::keys::KeysCommand::New => crate::keys_cmd::cmd_keys_new(),
         },
         Some(Command::Schedule { command }) => match command {
             crate::cli::schedule::ScheduleCommand::Run {

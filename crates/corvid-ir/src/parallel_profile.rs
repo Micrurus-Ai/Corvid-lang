@@ -10,10 +10,12 @@
 //! non-reversible tool is past a boundary that must not be cancelled.
 //!
 //! The same walk decides whether an action can be undone
-//! ([`agent_undo_profile`]), in a strict mode: undo restores only the table
-//! rows a change wrote, so anything the walk cannot see is irreversible, and
-//! it looks inside every body an action can run, a fan-out's, a lambda's and
-//! an `atomic:` block's included.
+//! ([`agent_undo_profile`]). Both uses need certainty about reversibility,
+//! so the walk looks inside every body a call can run, a fan-out's, a
+//! lambda's and an `atomic:` block's included, and counts anything it
+//! cannot see as irreversible: an arm whose reversibility is unknown is
+//! never cancelled past a step it cannot see, and an action is undone only
+//! when every step is known to be reversible.
 //!
 //! The per-tool `effect_cost` / `effect_reversible` are pre-computed in
 //! the IR (from the effect registry at lower time), so this walk needs
@@ -27,14 +29,15 @@ use std::collections::HashSet;
 /// and whether every one of them is reversible.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArmEffectProfile {
-    pub cost: f64,
+    /// Exact (exact money XM-1).
+    pub cost: corvid_decimal::Decimal,
     pub reversible: bool,
 }
 
 impl ArmEffectProfile {
     pub fn zero() -> Self {
         Self {
-            cost: 0.0,
+            cost: corvid_decimal::Decimal::ZERO,
             reversible: true,
         }
     }
@@ -44,13 +47,15 @@ impl ArmEffectProfile {
     /// reversible only if every arm is).
     pub fn combine(self, other: Self) -> Self {
         Self {
-            cost: self.cost + other.cost,
+            // A worst case past what `Decimal` holds is held at the
+            // largest amount, as the cost analysis holds it.
+            cost: corvid_types::effects::amount::add(self.cost, other.cost),
             reversible: self.reversible && other.reversible,
         }
     }
 
     fn irreversible() -> Self {
-        Self { cost: 0.0, reversible: false }
+        Self { cost: corvid_decimal::Decimal::ZERO, reversible: false }
     }
 }
 
@@ -61,7 +66,7 @@ impl ArmEffectProfile {
 /// external side effect beyond its cost); agent calls recurse into the
 /// callee body. A `visited` set of agent names bounds recursion.
 pub fn arm_effect_profile(ir: &IrFile, call: &IrExpr) -> ArmEffectProfile {
-    Walk::new(ir, false).expr(call)
+    Walk::new(ir).expr(call)
 }
 
 /// The combined profile of every arm in a `parallel` block, plus each
@@ -82,28 +87,26 @@ pub fn block_effect_profile(ir: &IrFile, calls: &[&IrExpr]) -> (ArmEffectProfile
 /// when no agent has the name.
 pub fn agent_undo_profile(ir: &IrFile, name: &str) -> Option<ArmEffectProfile> {
     let agent = ir.agents.iter().find(|agent| agent.name == name)?;
-    let mut walk = Walk::new(ir, true);
+    let mut walk = Walk::new(ir);
     walk.visited.insert(name.to_string());
     Some(walk.block(&agent.body))
 }
 
-/// One walk: the program, the agents already entered, and whether it is the
-/// strict walk undo takes.
+/// One walk: the program and the agents already entered.
 struct Walk<'ir> {
     ir: &'ir IrFile,
     visited: HashSet<String>,
-    strict: bool,
 }
 
 impl<'ir> Walk<'ir> {
-    fn new(ir: &'ir IrFile, strict: bool) -> Self {
-        Self { ir, visited: HashSet::new(), strict }
+    fn new(ir: &'ir IrFile) -> Self {
+        Self { ir, visited: HashSet::new() }
     }
 
-    /// What the walk cannot see: reversible for scheduling, which only needs
-    /// the tools it knows; irreversible for undo, which must be sure.
+    /// What the walk cannot see: irreversible, since neither cancelling an
+    /// arm past it nor undoing it can be shown safe.
     fn unseen(&self) -> ArmEffectProfile {
-        if self.strict { ArmEffectProfile::irreversible() } else { ArmEffectProfile::zero() }
+        ArmEffectProfile::irreversible()
     }
 
     fn expr(&mut self, expr: &IrExpr) -> ArmEffectProfile {
@@ -213,20 +216,18 @@ impl<'ir> Walk<'ir> {
             }
             // Table operations change rows undo can restore; their
             // arguments are walked for what they call.
-            IrExprKind::TableOp { args, .. } if self.strict => {
+            IrExprKind::TableOp { args, .. } => {
                 for a in args {
                     acc = acc.combine(self.expr(a));
                 }
             }
-            // A fan-out's body and a lambda's run when the action runs. The
-            // scheduling walk does not look inside them yet (filed on the
-            // backend roadmap); undo must.
-            IrExprKind::ParallelFor { iterable, limit, body, .. } if self.strict => {
+            // A fan-out's body and a lambda's run when the call runs.
+            IrExprKind::ParallelFor { iterable, limit, body, .. } => {
                 acc = acc.combine(self.expr(iterable));
                 acc = acc.combine(self.expr(limit));
                 acc = acc.combine(self.expr(body));
             }
-            IrExprKind::Lambda { body, .. } if self.strict => acc = acc.combine(self.expr(body)),
+            IrExprKind::Lambda { body, .. } => acc = acc.combine(self.expr(body)),
             // Values, locals and declarations change nothing. Every other
             // form is one the walk does not follow.
             IrExprKind::Literal { .. } | IrExprKind::Local { .. } | IrExprKind::Decl { .. } | IrExprKind::OptionNone => {}
@@ -269,11 +270,10 @@ impl<'ir> Walk<'ir> {
                 }
                 acc
             }
-            IrStmt::Atomic { body, .. } if self.strict => self.block(body),
+            IrStmt::Atomic { body, .. } => self.block(body),
             IrStmt::Break { .. } | IrStmt::Continue { .. } | IrStmt::Pass { .. } | IrStmt::Dup { .. } | IrStmt::Drop { .. } | IrStmt::Approve { .. } => {
                 ArmEffectProfile::zero()
             }
-            _ => self.unseen(),
         }
     }
 }

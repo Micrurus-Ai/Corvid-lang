@@ -6,11 +6,14 @@
 //! recorded as the job's outcome; and the call is traced as
 //! `surface: "worker"`.
 //!
-//! A worker runs as no one. An action that requires a signed-in caller is
-//! refused by name until B11 carries the enqueuing person's authority with
-//! the job, never run without its `requires`. A task that names an
-//! action's body directly is refused by the plain executor, so a payload
-//! can never supply a forged `Caller`.
+//! A worker runs as no one, so an action that requires a signed-in caller
+//! is refused by name, never run without its `requires`. Work done as a
+//! person runs on the server instead, where their authority is checked
+//! fresh at each step: `corvid act --server <url> --token-file <file>`
+//! with a grant they made, started as a run, durable when the action is
+//! (assistant authority B11-5b). The local queue keeps no person's
+//! credentials. A task that names an action's body directly is refused by
+//! the plain executor, so a payload can never supply a forged `Caller`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,7 +32,7 @@ use crate::action_calls::{catalog, decode_json_input, ActionEndpoint};
 pub(crate) fn refusal(endpoint: &ActionEndpoint) -> Option<String> {
     endpoint.policy.requires_auth().then(|| {
         format!(
-            "action `{}` requires a signed-in caller, and a worker runs as no one: carrying the enqueuing person's authority with the job is B11's on-behalf-of authority. Call it through `corvid serve` with a session for now.",
+            "action `{0}` requires a signed-in caller, and a local worker runs as no one. Run it as yourself on the server, with a grant you made: `corvid act --server <url> --token-file <file> {0} ...`; it runs in the background there as a run, durably when the action is durable.",
             endpoint.name
         )
     })
@@ -194,7 +197,7 @@ action claim(card: Int, by: Caller) -> Int requires permission(\"cards.edit\"):
         let bad = check_enqueue(&ir, "add_label", &json!({"card": 7})).unwrap_err().to_string();
         assert!(bad.contains("not `add_label`'s input"), "{bad}");
         let signed_in = check_enqueue(&ir, "claim", &json!({"card": 7})).unwrap_err().to_string();
-        assert!(signed_in.contains("requires a signed-in caller"), "{signed_in}");
+        assert!(signed_in.contains("requires a signed-in caller") && signed_in.contains("corvid act --server <url> --token-file <file> claim"), "{signed_in}");
         assert!(check_enqueue(&ir, "daily_brief", &json!({})).unwrap().is_none());
     }
 }

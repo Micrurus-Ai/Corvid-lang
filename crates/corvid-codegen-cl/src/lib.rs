@@ -18,6 +18,8 @@
 #![forbid(unsafe_code)]
 
 pub mod bytes_methods;
+pub mod tensor_methods;
+pub mod prompt_support;
 pub use bytes_methods::is_native_bytes_method;
 pub mod cdylib;
 pub mod dataflow;
@@ -28,6 +30,7 @@ pub use decimal_methods::is_native_decimal_method;
 pub mod dup_drop;
 pub mod outage_lift;
 pub mod outage_plan;
+pub mod route_lift;
 pub mod errors;
 pub mod latency_rc;
 pub mod host_compiler;
@@ -44,16 +47,16 @@ pub use time_methods::is_native_time_method;
 
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_local_compound, native_record_assignment};
-/// Why native code refuses a `TextChunk` (embeddings E4b): `chunks`
-/// runs on the interpreter for now, and `corvid run` picks it.
-pub const NATIVE_TEXT_CHUNK_REQUIREMENTS: &str = "`TextChunk` - `text.chunks(size)` runs on the interpreter until native code gains it (embeddings E4b); `corvid run` picks the interpreter for it.";
 
 pub use lowering::{native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
+mod failure_record;
 mod json_error_record;
 mod response_record;
 mod route_parameter_record;
 mod regex_match_record;
+mod model_outputs_record;
+mod text_chunk_record;
 mod scalar_compound;
 pub use scalar_compound::native_scalar_compound;
 mod map_support;
@@ -120,6 +123,12 @@ pub fn compile_to_object(
     // so a body holding one already names its record (native dispatch N4).
     response_record::represent_responses_as_records(&mut ir);
     regex_match_record::represent_regex_match_as_record(&mut ir);
+    // A model's `Outputs` becomes a record per model (native local models
+    // NL-2c).
+    model_outputs_record::represent_model_outputs_as_records(&mut ir);
+    text_chunk_record::represent_text_chunk_as_record(&mut ir);
+    // A caught `Failure` and its `FailureKind` (failure values FV-2).
+    failure_record::represent_failure_as_record(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
     // `total = total + price`, which ownership and lowering already handle.

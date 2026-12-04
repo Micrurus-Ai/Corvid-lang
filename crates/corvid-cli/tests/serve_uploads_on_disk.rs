@@ -9,11 +9,13 @@
 //! privacy check is Unix's.
 #![cfg(target_os = "linux")]
 
+mod serve_support;
+
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 /// Three routes with the same upload policy: one reads only the size,
@@ -48,24 +50,16 @@ fn serve() -> ServedApp {
     let data = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
     std::fs::write(&src, program()).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_corvid")))
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", data.path())
-        .current_dir(dir.path())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let app = ServedApp { child, port, data, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    app
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(PathBuf::from(env!("CARGO_BIN_EXE_corvid")))
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_SERVE_DATA_DIR", data.path())
+            .current_dir(dir.path()),
+    );
+    ServedApp { child, port, data, _dir: dir }
 }
 
 const BOUNDARY: &str = "corvid-upload-boundary";

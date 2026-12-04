@@ -691,10 +691,11 @@ fn render_expr(expr: &Expr) -> String {
             backoff,
             timeout_ms,
             fallback,
+            failure,
             ..
         } => {
             // Render every clause the parser reads, in its order:
-            // `try X [timeout <ms>] [on error retry ...] [else Y]`.
+            // `try X [timeout <ms>] [on error retry ...] [else [name ->] Y]`.
             let mut text = format!("try {}", render_expr(body));
             if let Some(ms) = timeout_ms {
                 text.push_str(&format!(" timeout {ms}"));
@@ -707,7 +708,11 @@ fn render_expr(expr: &Expr) -> String {
                 ));
             }
             if let Some(fallback) = fallback {
-                text.push_str(&format!(" else {}", render_expr(fallback)));
+                text.push_str(" else ");
+                if let Some(failure) = failure {
+                    text.push_str(&format!("{} -> ", failure.name));
+                }
+                text.push_str(&render_expr(fallback));
             }
             text
         }
@@ -789,7 +794,8 @@ fn render_eval_assert(assertion: &EvalAssert) -> String {
             format!(
                 "assert cost {} ${}",
                 render_binary_op(*op),
-                render_float(*bound)
+                // Exact, as written (exact money XM-3b).
+                bound
             )
         }
         EvalAssert::Ordering { before, after, .. } => {

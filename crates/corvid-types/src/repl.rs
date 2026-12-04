@@ -69,6 +69,8 @@ fn type_ref(
         Type::JsonValue => named_type("JsonValue", span),
         Type::JsonBuilder => named_type("JsonBuilder", span),
         Type::JsonError => named_type("JsonError", span),
+        Type::Failure => named_type("Failure", span),
+        Type::FailureKind => named_type("FailureKind", span),
         Type::RegexMatch => named_type("RegexMatch", span),
         Type::Segment => named_type("Segment", span),
         Type::TextChunk => named_type("TextChunk", span),

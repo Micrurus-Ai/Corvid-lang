@@ -193,6 +193,7 @@ Each entry has a runnable tour, a specification and tests. The [full catalog](do
 | AI-Native Ergonomics | [Transcripts That Cannot Give Orders](./docs/reference/invention-catalog.md#transcripts-that-cannot-give-orders) | `corvid tour --topic speech-to-text` |
 | AI-Native Ergonomics | [Fan Out Within a Written Limit](./docs/reference/invention-catalog.md#fan-out-within-a-written-limit) | `corvid tour --topic dynamic-fan-out` |
 | AI-Native Ergonomics | [Overnight AI Work, Paid For Once](./docs/reference/invention-catalog.md#overnight-ai-work-paid-for-once) | `corvid tour --topic batch-requests` |
+| AI-Native Ergonomics | [Every Kind of Model, One Declaration](./docs/reference/invention-catalog.md#every-kind-of-model-one-declaration) | `corvid tour --topic every-kind-of-model` |
 | AI-Native Ergonomics | [Replay And Receipts](./docs/reference/invention-catalog.md#replay-and-receipts) | `corvid tour --topic replay-receipts` |
 | AI-Native Ergonomics | [Effect-Audited Skills](./docs/reference/invention-catalog.md#effect-audited-skills) | — |
 | AI-Native Ergonomics | [Typed MCP In One Command](./docs/reference/invention-catalog.md#typed-mcp-in-one-command) | — |

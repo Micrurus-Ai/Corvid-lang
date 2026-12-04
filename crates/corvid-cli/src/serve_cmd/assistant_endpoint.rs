@@ -327,8 +327,9 @@ async fn decide(
         super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "expired");
         return (StatusCode::GONE, Json(json!({ "error": "confirmation_expired" }))).into_response();
     }
-    // B11-4: a request made under a grant the person has since revoked, or
-    // that expired, is not theirs to confirm any more.
+    // B11-4: a request made under a grant that has since expired is not
+    // theirs to confirm any more. (Revoking a grant ends its requests at
+    // once, `drop_confirmations_under`.)
     if let Some(delegation) = &pending.delegation {
         let live = state
             .auth_context
@@ -390,6 +391,18 @@ fn stored_inputs(state: &ServeState, endpoint: &ActionEndpoint, inputs: &[Value]
     }
     let fields = endpoint.params.iter().zip(inputs).map(|((name, ty), value)| (name.clone(), encode(value, ty))).collect();
     Json_::Object(fields)
+}
+
+/// B11-4: the person revoked `delegation`, so every request their
+/// assistant made under it and that still waits is ended now, recorded as
+/// revoked in their history and the trace. Its confirm link then answers
+/// as any decided request does.
+pub(super) fn drop_confirmations_under(state: &ServeState, delegation: &str) -> Result<(), String> {
+    for pending in state.activity.end_confirmations_under(delegation).map_err(|e| e.to_string())? {
+        trace_confirmation(state, &pending.id, &pending.action, &pending.actor_id, "revoked");
+        super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "revoked");
+    }
+    Ok(())
 }
 
 fn trace_confirmation(state: &ServeState, id: &str, action: &str, actor: &str, status: &str) {

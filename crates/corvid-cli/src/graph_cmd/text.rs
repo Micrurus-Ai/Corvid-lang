@@ -17,10 +17,11 @@ pub(super) fn render(graph: &AgentGraph, place: &Place<'_>) -> String {
     }
     for schedule in &graph.schedules {
         out.push_str(&format!(
-            "\nschedule {} {} -> {} ({})\n",
+            "\nschedule {} {} -> {} ({}) ({})\n",
             schedule.cron,
             schedule.zone,
             schedule.runs,
+            schedule.policy(),
             place.at(schedule.span)
         ));
     }

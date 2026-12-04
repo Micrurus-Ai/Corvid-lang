@@ -347,7 +347,7 @@ pub fn failure_result(variant: &str, takes_reason: bool, reason: &str) -> serde_
     })
 }
 
-fn auth_from_ir(auth: &corvid_ir::IrConnectorAuth) -> ConnectorAuthSpec {
+pub fn auth_from_ir(auth: &corvid_ir::IrConnectorAuth) -> ConnectorAuthSpec {
     match auth {
         corvid_ir::IrConnectorAuth::Bearer { secret } => ConnectorAuthSpec::Bearer {
             secret: secret.clone(),
@@ -735,6 +735,19 @@ fn encode_form(value: &serde_json::Value) -> String {
 /// value. Deterministic (no allocation surprises) so replay stays stable.
 fn urlencode(s: &str) -> String {
     corvid_text::encode_url_component(s)
+}
+
+/// The header a credential sends, for a sender that is not a connector
+/// operation (the `traces:` collector, collector credentials CC-2): the
+/// same three forms, built by [`build_auth_header`], so a credential is
+/// written into a header one way everywhere. `Err` names the first secret
+/// `resolve_secret` could not find; the value is never in it.
+pub fn credential_header(auth: &ConnectorAuthSpec, resolve_secret: &dyn Fn(&str) -> Option<String>) -> Result<(String, String), String> {
+    build_auth_header(auth, "", &BTreeMap::new(), resolve_secret).map_err(|error| match error {
+        ConnectorRequestError::MissingSecret { secret, .. } => secret,
+        // A credential argument belongs to a connector operation only.
+        other => panic!("internal compiler error: a collector credential cannot be built: {other:?}"),
+    })
 }
 
 fn build_auth_header(

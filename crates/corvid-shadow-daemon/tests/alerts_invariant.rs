@@ -31,7 +31,7 @@ fn deterministic_violation_alerts() {
 #[test]
 fn budget_invariant_violation_alerts() {
     let mut result = outcome("refund_bot");
-    result.shadow_dimensions.cost = 11.0;
+    result.shadow_dimensions.cost = corvid_decimal::Decimal::from_int(11);
     let alerts = invariant::evaluate(&result);
     assert!(alerts.iter().any(|alert| alert.summary.contains("declared budget")));
 }

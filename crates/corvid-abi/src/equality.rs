@@ -34,6 +34,9 @@ pub enum EqualityLayout {
     /// Native dispatch N3 — a `Secret` object, compared in constant time
     /// by the runtime, which alone can read it.
     Secret,
+    /// Native local models NL-1 — a `Tensor` object, compared by element
+    /// type, shape and elements by the runtime, which alone can read it.
+    Tensor,
 }
 
 impl EqualityLayout {

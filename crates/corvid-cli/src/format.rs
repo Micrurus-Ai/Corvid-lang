@@ -39,7 +39,7 @@ pub(crate) fn approval_summary_value(s: &approvals_cmd::ApprovalSummary) -> serd
         "target_id": s.target_id,
         "required_role": s.required_role,
         "risk_level": s.risk_level,
-        "max_cost_usd": s.max_cost_usd,
+        "max_cost_usd": corvid_runtime::lineage::amount_json(s.max_cost_usd),
         "expires_at_ms": s.expires_at_ms,
         "created_at_ms": s.created_at_ms,
         "trace_id": s.trace_id,

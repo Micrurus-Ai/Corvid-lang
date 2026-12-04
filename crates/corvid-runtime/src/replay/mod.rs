@@ -62,19 +62,53 @@ pub const CORVID_TOOL_ERROR_KEY: &str = "__corvid_tool_error__";
 /// retries and catches exactly what the recorded run did.
 pub const CORVID_OUTAGE_KEY: &str = "__corvid_outage__";
 
-/// How a failed call is recorded: its message and whether it was an
-/// outage. Every place that records a failure goes through this.
+/// Reserved key beside [`CORVID_OUTAGE_KEY`] naming an outage's kind
+/// (`FailureKind::name`), so a replayed fallback reads the same
+/// `failure.kind` the recorded run did.
+pub const CORVID_FAILURE_KIND_KEY: &str = "__corvid_failure_kind__";
+
+/// Reserved key naming the call a recorded failure names itself
+/// (`RuntimeError::failed_call`), so a replayed `failure.call` matches.
+pub const CORVID_FAILED_CALL_KEY: &str = "__corvid_failed_call__";
+
+/// How a failed call is recorded: its message, whether it was an outage
+/// and of what kind, and the call it names. Every place that records a
+/// failure goes through this.
 pub fn recorded_failure(error: &RuntimeError) -> serde_json::Value {
-    serde_json::json!({ CORVID_TOOL_ERROR_KEY: error.to_string(), CORVID_OUTAGE_KEY: error.is_outage() })
+    let mut recorded = serde_json::json!({ CORVID_TOOL_ERROR_KEY: error.to_string(), CORVID_OUTAGE_KEY: error.is_outage() });
+    if let Some(kind) = error.outage_kind() {
+        recorded[CORVID_FAILURE_KIND_KEY] = serde_json::Value::String(kind.name().to_string());
+    }
+    if let Some(call) = error.failed_call() {
+        recorded[CORVID_FAILED_CALL_KEY] = serde_json::Value::String(call);
+    }
+    recorded
 }
 
 /// The failure a replay serves for a recorded one. A trace written
-/// before failures recorded their kind says nothing, and is not an
-/// outage, as such a failure replayed before.
+/// before failures recorded whether they were outages says nothing, and
+/// is not an outage, as such a failure replayed before. One written
+/// before outages recorded their kind is replayed as a `Tool` outage,
+/// with a warning, since a fallback may read its kind.
 pub fn replayed_failure(recorded: &serde_json::Value) -> Option<RuntimeError> {
     let message = recorded.get(CORVID_TOOL_ERROR_KEY)?.as_str()?.to_string();
     let outage = recorded.get(CORVID_OUTAGE_KEY).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    Some(RuntimeError::Recorded { message, outage })
+    let named = recorded.get(CORVID_FAILURE_KIND_KEY).and_then(serde_json::Value::as_str).and_then(corvid_ast::FailureKind::from_name);
+    let kind = match (outage, named) {
+        (false, _) => None,
+        (true, Some(kind)) => Some(kind),
+        (true, None) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                eprintln!(
+                    "warning: this trace was recorded before failures kept their kind; a caught failure replays as a `Tool` failure"
+                )
+            });
+            Some(corvid_ast::FailureKind::Tool)
+        }
+    };
+    let call = recorded.get(CORVID_FAILED_CALL_KEY).and_then(serde_json::Value::as_str).map(str::to_string);
+    Some(RuntimeError::Recorded { message, kind, call })
 }
 
 #[derive(Debug, Clone)]

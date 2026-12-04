@@ -64,8 +64,47 @@ surfaces shipped since Phase 21.
 ```corvid skip
 # Snippet (visibly opted out of the docs-as-code drift gate
 # because it relies on names declared in the previous block).
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief("user_123") uses email_effect, summary_effect
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief("user_123") uses email_effect, summary_effect:
+    missed: skip
+    retries: 0
 ```
+
+A schedule says what happens to the runs it missed and to a run that
+fails, because both have more than one right answer:
+
+- `missed:` is `skip` (the missed runs never happen), `run once` (one run
+  stands for all that were missed) or `run each, up to N` (each missed run
+  fires, the most recent N of them, so a long outage never floods the
+  queue; older ones are skipped and reported).
+- `retries:` is how many times a failed run is retried with the queue's
+  backoff before it is dead-lettered, `0` included.
+
+Both are required: a schedule without them is `E0283`. The brief above
+sends an email, so it is not retried and a missed morning is skipped
+rather than sent late. A read-only rollup could take `retries: 3` and
+`missed: run each, up to 7`. `corvid upgrade apply` adds `missed: run
+once` and `retries: 3`, the behavior schedules had before the lines
+existed, to a program written earlier.
+
+The application contract lists each schedule under `schedules`, so an
+operations page or an assistant can show when a job runs and what an outage
+does to it, without the source:
+
+```json
+{"id": "schedule:daily_brief", "cron": "0 8 * * *", "zone": "America/New_York",
+ "runs": "daily_brief", "action": null, "missed": "skip", "retries": 0,
+ "effects": ["email_effect", "summary_effect"]}
+```
+
+- **`id`:** the name `corvid graph` gives the schedule, with `#2` for a
+  second schedule of one agent.
+- **`action`:** set when the scheduled agent is a declared action, so a page
+  can link to what an assistant may also call.
+- **Arguments:** never listed, because they can name a tenant or a person.
+
+The TypeScript client exports the list as `schedules`, typed `Schedule`. It
+is named `CorvidSchedule` when the program declares a `Schedule` type of its
+own.
 
 The cron expression supports the standard 5-field shape. The `zone`
 clause is required for any schedule that should respect a specific
@@ -96,7 +135,9 @@ agent daily_brief(user_id: String) -> String uses email_effect, summary_effect:
     gmail_send(user_id, summary)
     return summary
 
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief("user_123") uses email_effect, summary_effect
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief("user_123") uses email_effect, summary_effect:
+    missed: skip
+    retries: 0
 ```
 
 ## Running the runner
@@ -116,8 +157,7 @@ corvid jobs run --source app.cor --workers=4
 declaration becomes an upserted schedule manifest (stable id, so
 re-running after an edit updates cron/args in place while the fire
 cursor carries over), a tick loop enqueues due fires idempotently
-(missed-fire policies apply — the default fires once on recovery
-after downtime), and the worker pool executes the target agent
+(each schedule's declared `missed:` policy applies after downtime), and the worker pool executes the target agent
 through the interpreter. Scheduled agents inherit the full durable
 story: tracing (per-job JSONL traces for `@replayable` agents),
 retries with backoff, dead-letters, and replay. Schedule arguments

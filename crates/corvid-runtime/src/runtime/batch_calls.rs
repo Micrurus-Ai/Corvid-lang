@@ -48,13 +48,22 @@ impl Runtime {
         if self.durable_job().is_none() {
             return Err(RuntimeError::BatchOutsideDurableJob { prompt: req.prompt.to_string() });
         }
-        let adapter = self.llms.adapter_for_model(req.model)?;
+        let adapter = self.llms.adapter_for_model(req)?;
         if adapter.batch().is_none() {
             return Err(RuntimeError::BatchUnsupported {
                 prompt: req.prompt.to_string(),
                 model: req.model.to_string(),
                 provider: adapter.serving_adapter_name().to_string(),
             });
+        }
+        // A function-calling prompt's turn needs a provider that answers
+        // with function calls (batch requests BR-6).
+        if req.tool_turn.is_some() && !adapter.supports_tool_turns() {
+            return Err(RuntimeError::Other(format!(
+                "the prompt `{}` calls functions `with batch`, and `{}` cannot answer with function calls yet; send it to a model whose provider can (OpenAI), or call it without `with batch`",
+                req.prompt,
+                adapter.serving_adapter_name()
+            )));
         }
         Ok(adapter)
     }

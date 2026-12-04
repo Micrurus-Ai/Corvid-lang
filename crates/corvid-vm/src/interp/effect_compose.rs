@@ -35,14 +35,7 @@ pub(super) fn default_stream_backpressure() -> BackpressurePolicy {
     BackpressurePolicy::Bounded(16)
 }
 
-pub(crate) fn estimate_tokens(text: &str) -> u64 {
-    let chars = text.chars().count() as u64;
-    if chars == 0 {
-        0
-    } else {
-        (chars / 4).max(1)
-    }
-}
+pub(crate) use corvid_runtime::estimate_tokens;
 
 pub(super) fn prompt_backpressure(prompt: &IrPrompt) -> BackpressurePolicy {
     prompt

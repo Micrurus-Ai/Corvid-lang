@@ -24,6 +24,8 @@ mod signing;
 mod tool_contract;
 mod type_description;
 
+/// The exact amount the ABI's money fields hold (exact money XM-3b).
+pub use corvid_decimal::Decimal;
 pub use adversarial_refresh::{
     adversarial_refresh_from_descriptor, render_adversarial_refresh, AdversarialCoverageCounts,
     AdversarialRefreshReport, AdversarialSuggestion, RefreshSource, SurfaceKind, ThreatCategory,

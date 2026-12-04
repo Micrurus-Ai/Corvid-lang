@@ -92,28 +92,21 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
     let ana = serve_support::seed_actor(&data, "ana", "editor");
     let bo = serve_support::seed_actor(&data, "bo", "editor");
     std::fs::write(&src, APP).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", &data)
-        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .env("CORVID_MODEL", model)
-        .env_remove("CORVID_TEST_MOCK_LLM")
-        .current_dir(dir.path())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_SERVE_DATA_DIR", &data)
+            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_MODEL", model)
+            .env_remove("CORVID_TEST_MOCK_LLM")
+            .current_dir(dir.path()),
+    );
     let served = Served { child, port, data, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while blocking(served.port, move |port| request(port, "GET", "/healthz", "", &[])).await.is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
     (provider, served, ana, bo)
 }
 
@@ -269,4 +262,46 @@ async fn a_caller_who_does_not_opt_in_gets_the_result_as_before() {
     provider.release.notify_one();
     let (status, _, body) = blocking(served.port, move |port| request(port, "POST", "/actions/summarize", "{}", &ana)).await.unwrap();
     assert_eq!((status, body), (200, json!("ok ok")));
+}
+
+/// Cancel a run CR-1: the person who started a fan-out cancels it while an
+/// item is held. The held item finishes, as nothing in flight is
+/// interrupted; the items not yet started never start; the run ends
+/// `cancelled` with its counts kept. Cancelling again changes nothing, and
+/// another person cannot cancel it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_starter_cancels_a_run_and_only_the_item_in_flight_finishes() {
+    let (provider, served, ana, bo) = serve().await;
+    let receipt = start(&served, "summarize_each", json!({"items": ["held", "two", "three"]}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    let path = receipt["progress"].as_str().unwrap().to_string();
+    let (watch_path, headers) = (path.clone(), ana.clone());
+    let mut feed = blocking(served.port, move |port| {
+        let (_, mut feed) = Progress::open(port, &watch_path, &headers);
+        feed.until(|snapshot| snapshot["groups"][0]["running"] == 1);
+        feed
+    })
+    .await;
+
+    let cancel_path = format!("/runs/{run}/cancel");
+    let (others, path_bo) = (bo.clone(), cancel_path.clone());
+    let (status, _, _) = blocking(served.port, move |port| request(port, "POST", &path_bo, "", &others)).await.unwrap();
+    assert_eq!(status, 404, "another person cannot cancel the run, nor learn it exists");
+    let (headers, path_ana) = (ana.clone(), cancel_path.clone());
+    let (status, _, cancelling) = blocking(served.port, move |port| request(port, "POST", &path_ana, "", &headers)).await.unwrap();
+    assert_eq!(status, 202, "{cancelling}");
+    assert_eq!(cancelling["state"], "running", "the held item is still in flight: {cancelling}");
+
+    provider.release.notify_one();
+    let last = blocking(served.port, move |_| feed.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "cancelled", "{last}");
+    assert_eq!(counts(&last), (3, 0, 1, 0, 2, true), "the held item completed and the rest were cancelled: {last}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1, "the cancelled items never called the model");
+
+    let headers = ana.clone();
+    let (status, _, again) = blocking(served.port, move |port| request(port, "POST", &cancel_path, "", &headers)).await.unwrap();
+    assert_eq!(status, 200, "cancelling an ended run answers its final status: {again}");
+    assert_eq!(again["state"], "cancelled");
+    assert_eq!(again["result"]["status"], 499, "{again}");
+    assert_eq!(again["result"]["body"]["error"], "cancelled", "{again}");
 }

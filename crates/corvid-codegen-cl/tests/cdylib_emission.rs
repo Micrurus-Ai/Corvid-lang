@@ -809,3 +809,57 @@ agent first_line(order: Order @borrowed) -> Option<Line>:
     }
 }
 
+
+const SPIN_SRC: &str = r#"
+pub extern "c"
+agent spin(n: Int) -> Int:
+    total = 0
+    i = 0
+    while i < n:
+        total = (total + i * 7) % 1000003
+        i = i + 1
+    return total
+"#;
+
+/// The cost of library failures LF-3: in a library, each integer operation
+/// is followed by a test of the pending slot, so a failure returns to the
+/// host instead of trapping. This runs the same arithmetic loop as a
+/// binary (which traps, with no tests) and through a library's exported
+/// symbol, and prints nanoseconds per iteration. Run it with
+/// `cargo test -p corvid-codegen-cl --release --test cdylib_emission library_arithmetic_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn library_arithmetic_cost() {
+    const N: i64 = 50_000_000;
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = |n: i64, stem: &str| {
+        let src = format!("{SPIN_SRC}\nagent main() -> Int:\n    return spin({n})\n");
+        let bundle = frontend_of(&src);
+        corvid_codegen_cl::build_native_to_disk(&bundle.ir, stem, &tmp.path().join(stem), &[test_tools_lib_path().as_path()])
+            .expect("build binary")
+    };
+    let timed = |path: &Path| {
+        let start = std::time::Instant::now();
+        let output = Command::new(path).output().expect("run binary");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        (start.elapsed(), String::from_utf8_lossy(&output.stdout).trim().to_string())
+    };
+    let (startup, _) = timed(&binary(1, "spin_once"));
+    let (binary_total, binary_answer) = timed(&binary(N, "spin_many"));
+    let binary_ns = (binary_total.saturating_sub(startup)).as_nanos() as f64 / N as f64;
+
+    let library = load_library_leaked(&build_cdylib(SPIN_SRC, "spin_lib"));
+    let spin: libloading::Symbol<unsafe extern "C" fn(i64, *mut u64) -> i64> =
+        unsafe { library.get(b"spin").expect("resolve spin") };
+    let mut observation = 0u64;
+    unsafe { spin(1, &mut observation) };
+    let start = std::time::Instant::now();
+    let library_answer = unsafe { spin(N, &mut observation) };
+    let library_ns = start.elapsed().as_nanos() as f64 / N as f64;
+
+    assert_eq!(library_answer.to_string(), binary_answer, "both compute the same total");
+    println!(
+        "LF-3 cost: binary {binary_ns:.2} ns/iteration, library {library_ns:.2} ns/iteration ({:+.0}%)",
+        (library_ns / binary_ns - 1.0) * 100.0
+    );
+}

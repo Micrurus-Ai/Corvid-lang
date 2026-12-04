@@ -25,7 +25,9 @@
 //! recorded `ToolResult` has every occurrence of each secret's text
 //! replaced by [`REDACTED_SECRET`] and carries the
 //! [`CORVID_SECRET_SCRUBBED_KEY`] marker. The program receives the
-//! tool's result unchanged. Replay substitutes the recorded, scrubbed
+//! tool's result unchanged, and its error scrubbed the same way: an
+//! error is printed, logged and read by a fallback as `failure.message`,
+//! none of which may show the secret. Replay substitutes the recorded, scrubbed
 //! form, and warns, naming the tool, that it differs from what the live
 //! run returned (see `replay::scrubbed_results`).
 
@@ -114,6 +116,23 @@ impl RevealedToolArguments {
             scrubbed
         } else {
             serde_json::json!({ CORVID_SECRET_SCRUBBED_KEY: scrubbed })
+        }
+    }
+
+    /// The failure the program receives for a tool that echoed a secret
+    /// it was given in its error: the tool's own text with each secret's
+    /// text replaced. A failure reaches the program's messages, logs and
+    /// a fallback's `failure.message`, none of which may show the secret.
+    /// Only a tool's own text can hold an argument; other failures are
+    /// the runtime's and are returned unchanged.
+    pub(crate) fn scrubbed_error(&self, error: crate::errors::RuntimeError) -> crate::errors::RuntimeError {
+        use crate::errors::RuntimeError;
+        match error {
+            RuntimeError::ToolFailed { tool, message } => RuntimeError::ToolFailed { tool, message: self.scrub_text(&message) },
+            RuntimeError::PythonFailed { module, function, traceback } => {
+                RuntimeError::PythonFailed { module, function, traceback: self.scrub_text(&traceback) }
+            }
+            other => other,
         }
     }
 
@@ -233,12 +252,32 @@ mod tests {
                 "__corvid_tool_error__": "tool `t` failed: bad key <redacted>",
                 "__corvid_secret_scrubbed__": true,
                 "__corvid_outage__": true,
+                "__corvid_failure_kind__": "Tool",
+                "__corvid_failed_call__": "t",
             })
         );
         assert_eq!(
             arguments.recorded_error(&failed("timed out")),
-            json!({"__corvid_tool_error__": "tool `t` failed: timed out", "__corvid_outage__": true})
+            json!({
+                "__corvid_tool_error__": "tool `t` failed: timed out",
+                "__corvid_outage__": true,
+                "__corvid_failure_kind__": "Tool",
+                "__corvid_failed_call__": "t",
+            })
         );
+    }
+
+    /// The program never receives a secret a failing tool echoed: not in
+    /// an uncaught error's message, not in a fallback's `failure.message`.
+    #[test]
+    fn the_failure_the_program_receives_holds_no_secret() {
+        let arguments = arguments();
+        let failed = crate::errors::RuntimeError::ToolFailed { tool: "t".into(), message: "bad key whsec_abc123, pw-9".into() };
+        let received = arguments.scrubbed_error(failed);
+        assert_eq!(received.to_string(), "tool `t` failed: bad key <redacted>, <redacted>");
+        assert!(received.is_outage(), "scrubbing keeps the failure what it was");
+        let other = crate::errors::RuntimeError::UnknownTool("t".into());
+        assert_eq!(arguments.scrubbed_error(other).to_string(), "no handler registered for tool `t`");
     }
 
     #[test]

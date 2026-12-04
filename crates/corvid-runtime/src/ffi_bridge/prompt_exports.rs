@@ -59,11 +59,28 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     args_ptr: i64,
     schema_json: CorvidString,
     repair_attempts: i64,
+    declared_cost: CorvidString,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const std::ffi::c_void,
     payload: *mut i64,
+    batch: i64,
+    // The prompt's resolved sampling (`IrPrompt::sampling`): NaN, or a
+    // negative token count, is the adapter's default.
+    temperature: f64,
+    top_p: f64,
+    max_tokens: i64,
+    // The route arm that chose `model`, or -1 when the prompt has no
+    // route, and the prompt's own `max_tokens` (-1 when unset), which the
+    // selection's cost estimate uses as the interpreter's does.
+    route_arm: i64,
+    prompt_max_tokens: i64,
 ) -> i64 {
+    let sampling = crate::llm::SamplingParams {
+        temperature: (!temperature.is_nan()).then_some(temperature),
+        top_p: (!top_p.is_nan()).then_some(top_p),
+        max_tokens: u64::try_from(max_tokens).ok(),
+    };
     let bridge_start = Instant::now();
     let prompt_wait_before = bench_prompt_wait_ns();
     let mock_dispatch_before = bench_mock_dispatch_ns();
@@ -81,15 +98,56 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         crate::ffi_bridge::typed_json::native_value_from_model_reply(reply, plan, plan_len, typeinfos)
             .map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))
     };
+    // The prompt's declared cost (`uses <effect>` with `cost:`), charged
+    // for a call its model's price charges nothing, as the interpreter
+    // charges it (exact money XM-2).
+    let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
+        .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
+    // A guarded route where no arm held fails as on the interpreter.
+    if route_arm == -2 {
+        record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+        let error = crate::RuntimeError::NoMatchingRoute { prompt: prompt_name.clone() };
+        return fail(format!("corvid: prompt `{prompt_name}`: {error}"), None, payload);
+    }
+    // A routed prompt records which arm chose its model, through the
+    // selection the interpreter makes too.
+    if let Ok(arm) = usize::try_from(route_arm) {
+        let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        if let Err(e) = state.corvid_runtime().select_named_model_recorded(
+            &prompt_name,
+            &model,
+            None,
+            crate::estimate_tokens(&rendered),
+            completion,
+            Some(arm),
+            None,
+        ) {
+            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+            return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+        }
+    }
     let mut attempt_rendered = rendered.clone();
     let mut last_failure = String::new();
     for _attempt in 0..=repair_attempts.max(0) {
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref()) {
-            Ok(reply) => reply,
+        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, sampling) {
+            Ok(response) => {
+                if let Some(declared) = declared {
+                    // A price that cannot be read fails the call: never
+                    // read as unpriced and charged the declared cost. A
+                    // broken configuration is a deployment bug, not a
+                    // provider outage, so no `try` takes it, as on the
+                    // interpreter.
+                    if let Err(e) = charge_declared_when_unpriced(state, &model, response.usage, declared) {
+                        record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                        return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+                    }
+                }
+                response.value
+            }
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e);
+                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
                 unsafe { payload.write(0) };
                 return 0;
             }
@@ -109,15 +167,37 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
     // A reply that never fits its type is an unusable reply: an outage
     // on both tiers.
-    fail(format!("corvid: unusable reply: {last_failure}"), true, payload)
+    let unusable = format!("unusable reply: {last_failure}");
+    let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
+    fail(format!("corvid: {unusable}"), Some(caught), payload)
+}
+
+/// Charges a call `declared` when its model's price charges nothing for
+/// it, every budget open seeing it: the interpreter's rule
+/// (`prompt_call_cost`), so a budget stops both tiers at the same call.
+/// A price that cannot be read (a catalog error, or a cost past an exact
+/// amount) is an error, never taken as unpriced: an embedded library
+/// cannot refuse to start, so the call fails with it instead.
+fn charge_declared_when_unpriced(
+    state: &super::state::BridgeState,
+    model: &str,
+    usage: crate::llm::TokenUsage,
+    declared: corvid_decimal::Decimal,
+) -> Result<(), crate::RuntimeError> {
+    let runtime = state.corvid_runtime();
+    let model = if model.is_empty() { runtime.default_model().to_string() } else { model.to_string() };
+    if runtime.model_call_cost(&model, usage)?.is_zero() {
+        crate::observation_handles::record_llm_usage(crate::llm::TokenUsage::default(), declared);
+    }
+    Ok(())
 }
 
 /// A failed prompt call: stop the program with `message`, as the
 /// interpreter stops with its error, or hold an outage the program can
 /// catch and leave zero bits (recoverable failures TE-3c). A panic
 /// cannot unwind out of this `extern "C"` bridge.
-fn fail(message: String, outage: bool, payload: *mut i64) -> i64 {
-    super::outage::fail(message, outage);
+fn fail(message: String, caught: Option<super::outage::Caught>, payload: *mut i64) -> i64 {
+    super::outage::fail(message, caught);
     unsafe { payload.write(0) };
     0
 }

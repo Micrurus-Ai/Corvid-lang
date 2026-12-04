@@ -31,7 +31,7 @@ pub fn json_error_record() -> IrType {
 /// Replace `JsonError` anywhere inside `ty`; report whether it occurred.
 fn rewrite(ty: &mut Type) -> bool {
     match ty {
-        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) | Type::TextChunk => false,
+        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => false,
         Type::JsonError => {
             *ty = Type::Struct(JSON_ERROR_TYPE_ID);
             true
@@ -76,6 +76,9 @@ fn rewrite(ty: &mut Type) -> bool {
         | Type::JsonValue
         | Type::JsonBuilder
         | Type::RegexMatch
+        | Type::TextChunk
+        | Type::Failure
+        | Type::FailureKind
         | Type::Decimal
         | Type::Duration
         | Type::Instant

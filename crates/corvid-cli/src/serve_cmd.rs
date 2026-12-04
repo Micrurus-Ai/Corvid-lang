@@ -459,12 +459,7 @@ pub(crate) fn cmd_serve(
     // to keep it and a declared retention for its result, and the action
     // needs a signed-in person to run as. Any of them missing refuses to
     // start, by name, never a fallback to memory that loses a paid batch.
-    let durable_actions: Vec<String> = contract
-        .actions
-        .iter()
-        .filter(|action| action.progress.as_ref().is_some_and(|progress| progress.durable))
-        .map(|action| action.callable.name.clone())
-        .collect();
+    let durable_actions: Vec<String> = contract.durable_action_names();
     let durable_settings = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
         Ok(settings) => settings,
         Err(problem) => {
@@ -659,6 +654,7 @@ pub(crate) fn cmd_serve(
         .route("/__activity/:id/undo", on(MethodFilter::POST, activity_log::undo))
         .route(action_runs::STATUS_ROUTE, on(MethodFilter::GET, action_runs::status))
         .route(action_runs::PROGRESS_ROUTE, on(MethodFilter::GET, action_runs::progress))
+        .route(action_runs::CANCEL_ROUTE, on(MethodFilter::POST, action_runs::cancel))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))
         .route(live::PATH, on(MethodFilter::GET, live::upgrade))
         .route("/.well-known/corvid/stream.js", on(MethodFilter::GET, || async {
@@ -845,7 +841,10 @@ pub(crate) fn cmd_serve(
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("bind {addr}"))?;
-        println!("corvid serve: listening on http://{addr}");
+        // The address bound, so `--listen 127.0.0.1:0` reports the port the
+        // operating system chose.
+        let bound = listener.local_addr().unwrap_or(addr);
+        println!("corvid serve: listening on http://{bound}");
         // The program is compiled once, at start; a reload does not pick up
         // an edit (first-hour audit, macOS stumble 13). Reloading on a source
         // change comes with `corvid dev` (52n).
@@ -922,6 +921,11 @@ pub(crate) fn cmd_serve(
         let drain = async {
             let result = server.await;
             state_for_banner.live_shutdown.closed().await;
+            // Runs answered before the stop are still sent to the declared
+            // collector (lineage L4).
+            if let Some(traces) = &state_for_banner.request_traces {
+                traces.drain_exports().await;
+            }
             result
         };
         match tokio::time::timeout(std::time::Duration::from_secs(30), drain).await {
@@ -1808,10 +1812,13 @@ fn request_runtime(
 /// The response to a request, with its run id in `Corvid-Run` when the
 /// program records its requests.
 fn with_run_header(state: &ServeState, runtime: &Runtime, mut response: Response) -> Response {
-    if state.request_traces.is_some() {
+    if let Some(traces) = &state.request_traces {
         if let Ok(value) = axum::http::HeaderValue::from_str(runtime.tracer().run_id()) {
             response.headers_mut().insert(request_traces::RUN_HEADER, value);
         }
+        // The request's run is finished: send it to the declared
+        // collector, if any (lineage L4).
+        traces.export_finished(runtime.tracer().path().to_path_buf());
     }
     response
 }

@@ -45,6 +45,42 @@ mod with_local_models {
         assert_eq!(out.to_string(), "[14.0, 26.0]");
     }
 
+    /// Native local models NL-2b: a model with one output runs natively and
+    /// answers as on the interpreter. `corvid build` places it beside the
+    /// binary, and a binary whose model was replaced or removed refuses to
+    /// start, naming the model and the file.
+    #[test]
+    fn a_model_runs_natively_and_its_binary_refuses_another_file() {
+        let main = format!(
+            "{HEADER}agent main() -> List<Float>:\n    x = Tensor.float32([1.0, 1.0], [1, 2])\n    y = scorer(x)\n    return y.to_list()\n"
+        );
+        let (_dir, path) = project(&main, Some(&linear_model()));
+        let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+        assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+        let binary = built.output_path.expect("a binary");
+        let placed = binary.parent().unwrap().join("models").join("linear.onnx");
+        assert!(placed.exists(), "the model is placed beside the binary");
+        let run = |binary: &Path| std::process::Command::new(binary).output().expect("runs");
+
+        let output = run(&binary);
+        assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[14.0,26.0]");
+
+        // A different file at the same path: removed first, so the source's
+        // file, which the placed one may be a hard link to, is untouched.
+        std::fs::remove_file(&placed).unwrap();
+        std::fs::write(&placed, b"not the model").unwrap();
+        let output = run(&binary);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("the model `scorer`") && stderr.contains("linear.onnx"), "{stderr}");
+
+        std::fs::remove_file(&placed).unwrap();
+        let output = run(&binary);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be opened at"), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
     /// An imported module imports its own model, relative to its file,
     /// and its calls are typed against it, run, traced under the alias and
     /// replayed, as the program's own are.

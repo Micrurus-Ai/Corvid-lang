@@ -58,7 +58,35 @@ fn emit_types(contract: &ApplicationContract) -> String {
         out.push('\n');
     }
     out.push_str(&emit_protocol_types(contract));
+    out.push_str(&emit_schedules(contract));
     out
+}
+
+/// The program's schedules (schedules in the contract SC-1), typed, for an
+/// operations page: when each runs and what an outage does to it. Named
+/// `Schedule`, or `CorvidSchedule` when the program declares a `Schedule`.
+fn emit_schedules(contract: &ApplicationContract) -> String {
+    if contract.schedules.is_empty() {
+        return String::new();
+    }
+    let name = if contract.types.iter().any(|ty| ty.name == "Schedule") { "CorvidSchedule" } else { "Schedule" };
+    let data = serde_json::to_string_pretty(&contract.schedules).unwrap_or_else(|_| "[]".into());
+    format!(
+        "/** A schedule: when it runs, in its zone, and what an outage does to it. */
+export interface {name} {{
+  id: string;
+  cron: string;
+  zone: string;
+  runs: string;
+  action: string | null;
+  missed: string | null;
+  retries: number | null;
+  effects: string[];
+}}
+
+export const schedules: readonly {name}[] = {data};
+"
+    )
 }
 
 /// Any tensor, for code that handles every element type: discriminated on
@@ -663,6 +691,33 @@ mod tests {
                 cost_imports: None,
             },
         )
+    }
+
+    /// Schedules in the contract SC-1: the client exports a typed
+    /// `Schedule` and the schedules, or `CorvidSchedule` when the program
+    /// has a `Schedule` of its own.
+    #[test]
+    fn the_client_exports_the_schedules_typed() {
+        let src = "agent rollup() -> Int:
+    return 2
+
+schedule \"0 3 * * *\" zone \"UTC\" -> rollup():
+    missed: skip
+    retries: 0
+";
+        let types = |src: &str| emit_ts_client(&contract_for(src)).unwrap().into_iter().find(|f| f.filename == "types.ts").unwrap().contents;
+        let plain = types(src);
+        assert!(plain.contains("export interface Schedule {"), "{plain}");
+        assert!(plain.contains("export const schedules: readonly Schedule[] = ["), "{plain}");
+        assert!(plain.contains("\"missed\": \"skip\""), "{plain}");
+        let owned = types(&format!("public type Schedule:
+    name: String
+
+{src}"));
+        assert!(owned.contains("export interface CorvidSchedule {") && owned.contains("readonly CorvidSchedule[]"), "{owned}");
+        assert!(!types("agent rollup() -> Int:
+    return 2
+").contains("schedules"), "no schedules, nothing emitted");
     }
 
     #[test]

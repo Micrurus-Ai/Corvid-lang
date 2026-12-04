@@ -610,9 +610,15 @@ server finance_operations_agent_api:
     route GET "/jobs/daily-subscription-renewal-check/mock" -> json FinanceJobRun uses finance_read:
         return daily_subscription_renewal_check_job("tenant-1", "2026-05-28")
 
-schedule "0 2 * * *" zone "America/New_York" -> nightly_balance_sync_job("tenant-1", "mock_bank") uses finance_read
-schedule "0 6 * * 1" zone "America/New_York" -> weekly_anomaly_scan_job("tenant-1", "business_week") uses finance_read, finance_ai
-schedule "0 7 * * *" zone "America/New_York" -> daily_subscription_renewal_check_job("tenant-1", "business_day") uses finance_read
+schedule "0 2 * * *" zone "America/New_York" -> nightly_balance_sync_job("tenant-1", "mock_bank") uses finance_read:
+    missed: run once
+    retries: 3
+schedule "0 6 * * 1" zone "America/New_York" -> weekly_anomaly_scan_job("tenant-1", "business_week") uses finance_read, finance_ai:
+    missed: run once
+    retries: 3
+schedule "0 7 * * *" zone "America/New_York" -> daily_subscription_renewal_check_job("tenant-1", "business_day") uses finance_read:
+    missed: run once
+    retries: 3
 
 # Directly-embeddable C-ABI entrypoint (see PKA). The full struct-typed
 # surface (auth / jobs / approvals / dispute) rides the catalog ABI.

@@ -59,6 +59,7 @@ has no defaults:
 | `location:` | For SQLite, a path, `"library.sqlite"`, or `env("NAME")`, the environment variable that holds the path; a path is opened relative to the directory the program runs in. For Postgres, `env("NAME")` holding the connection string. |
 | `tls:` | Postgres only: `required` or `disabled`. |
 | `connections:` | Postgres only: how many connections the program may open, from 1 to 1000. |
+| `encryption:` | Optional: `key(secret("NAME"))`, the data key that seals the database's `Secret` columns. See [Sealed columns](#sealed-columns). |
 
 Leaving out a setting is a compile error that names it and its allowed
 values.
@@ -465,6 +466,12 @@ agent closest_in(topic: String, question: String) -> List<Ranked<Passage>>:
   search's, and on PostgreSQL the column records its model, so a search
   over vectors another model made is refused by name rather than ranked
   as if comparable, even in rows it does not return.
+- `corvid migrate plan` records the model each embedding column is made
+  for, in a `corvid_embedding_models` table its migrations write. A model
+  changed under the same declared name, even at the same length, is
+  refused when planning, before any migration is written or any row is
+  read: add a new column, embed the text into it, then retire the old
+  one. A `renamed from` keeps the record.
 - A page receives each result as `{"item": ..., "score": ...}`. The
   row's embedding fields are left out, as the application contract
   describes the row: a vector never leaves the server.
@@ -727,6 +734,65 @@ and is why a lookup compares a hash, never the secret itself. A raw
 `std.db` query still reports a binary cell as `<blob:redacted>`, so the
 bytes reach an agent only through a table's declared type. A recorded
 run keeps them in the trace as base64url text.
+
+### Sealed columns
+
+A column that holds something to use again, such as a customer's API key
+for another service, is declared `Secret` or `Option<Secret>`. It is
+allowed only in a database that names a data key:
+
+```corvid
+database billing:
+    engine: postgres
+    location: env("BILLING_DATABASE_URL")
+    tls: required
+    connections: 10
+    encryption: key(secret("BILLING_DATA_KEY"))
+
+table Customer:
+    key id: Int
+    name: String
+    stripe_key: Secret
+```
+
+The key is 32 random bytes in base64; `corvid keys new` prints one.
+Each value is sealed with authenticated encryption bound to its table,
+column and row, so the database and a recorded trace hold only
+ciphertext, and a value copied to another row does not open. A sealed
+column cannot be compared, ordered, grouped, made `unique` or sent by a
+`live` route: the database holds ciphertext, so it could not answer
+honestly. `corvid serve` reads every declared key at start and stops,
+naming the secret, if one is missing or not 32 bytes. A replay needs the
+key too.
+
+**Rotating the key.** Name the new key as the current one and the old
+one as `previous:`:
+
+```corvid
+    encryption: key(secret("BILLING_DATA_KEY_2027"), previous: secret("BILLING_DATA_KEY"))
+```
+
+Rows sealed under either key read; every write seals under the current
+key. Each sealed value names its key by id, so a read picks the right
+key without trying both, and a value under a key the program does not
+hold is refused with that key's id, never read as missing. One
+`previous:` key at a time: a third key is a compile error.
+
+A read never rewrites a row. To move the rows still under the old key,
+deploy the rotated program everywhere it runs, then:
+
+```sh
+corvid migrate rekey app.cor --dry-run   # how many rows are still under the previous key
+corvid migrate rekey app.cor             # seal them again under the current key
+```
+
+The database finds those rows itself, by the key id each sealed value
+starts with, and the command saves them again in batches of 500
+(`--batch`). Each save checks the row's revision, so a row another writer
+saved meanwhile is left alone: that write already sealed it under the
+current key. A rekey that stops part way leaves every row readable, and
+running it again carries on. When it reports every row of the database
+under its current key, remove `previous:`.
 
 ## Migrations
 

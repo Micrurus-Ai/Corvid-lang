@@ -612,7 +612,7 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 });
             }
         }
-        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth) => {}
+        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => {}
         IrExprKind::FieldAccess { target, .. } => {
             // Target is borrowed by the field access — it's inspected,
             // a read of one field, the surrounding context owns the
@@ -670,6 +670,7 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 | corvid_ir::IrCallKind::Prompt { .. }
                 | corvid_ir::IrCallKind::Fixture { .. }
                 | corvid_ir::IrCallKind::ClosureLocal { .. }
+                | corvid_ir::IrCallKind::ClosureValue { .. }
                 | corvid_ir::IrCallKind::Model { .. }
                 | corvid_ir::IrCallKind::Tokenizer { .. }
                 | corvid_ir::IrCallKind::Transcribe { .. } | corvid_ir::IrCallKind::Rerank { .. }

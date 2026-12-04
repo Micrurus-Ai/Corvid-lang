@@ -7,7 +7,8 @@ description = "Mock `#[tool]` implementations for the parity harness. Test-only 
 
 [lib]
 # Staticlib so the parity harness can link it into Corvid-compiled
-# binaries. The staticlib already bundles `corvid-runtime` as a
+# binaries. The staticlib already bundles `corvid-native-runtime` (the
+# runtime, the interpreter and the archive stamp a link checks) as a
 # transitive Rust dep (and the C runtime objects), so the parity
 # harness routes the linker through `corvid_test_tools.lib` as the
 # sole runtime-bearing Rust staticlib via the
@@ -15,7 +16,7 @@ description = "Mock `#[tool]` implementations for the parity harness. Test-only 
 # `corvid-codegen-cl::link::link_binary` honors. That replacement
 # avoids the duplicate-`std` LNK2005 that linking
 # `corvid_test_tools.lib` alongside the standalone
-# `corvid_runtime.lib` triggers on MSVC.
+# `corvid_native_runtime.lib` triggers on MSVC.
 crate-type = ["staticlib"]
 # Disable `cargo test`'s test-harness binary for this crate. The
 # staticlib refs `corvid_string_from_bytes` which is only resolvable
@@ -28,5 +29,6 @@ doctest = false
 
 [dependencies]
 corvid-runtime = { workspace = true }
+corvid-native-runtime = { workspace = true }
 corvid-macros  = { workspace = true }
 tokio          = { workspace = true }

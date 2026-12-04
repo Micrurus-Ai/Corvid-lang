@@ -212,6 +212,19 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             source: source.clone(),
             value: *value,
         },
+        // A native run nests its steps under the agents that took them
+        // (native agent nesting NN-1).
+        TraceEvent::AgentStarted { agent, .. } => TraceEvent::AgentStarted {
+            ts_ms: 0,
+            run_id: "normalized-run".into(),
+            agent: agent.clone(),
+        },
+        TraceEvent::AgentFinished { agent, ok, .. } => TraceEvent::AgentFinished {
+            ts_ms: 0,
+            run_id: "normalized-run".into(),
+            agent: agent.clone(),
+            ok: *ok,
+        },
         other => panic!("unexpected event in replay_native fixture: {other:?}"),
     }
 }

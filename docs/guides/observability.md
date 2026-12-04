@@ -16,22 +16,69 @@
 > sits under its tool. A lineage file (`*.lineage.jsonl`) is still read as
 > written.
 >
+> A value longer than 64 KiB, such as a generated image, a recording or a
+> long document, is kept once beside its trace, in
+> `<run_id>.values/<sha256>`, and the trace line holds a reference to it.
+> Every reader, replay included, gets the value back after its hash is
+> checked, so a changed or missing value is an error naming the hash.
+> Copying a run means copying both its `.jsonl` file and its `.values`
+> directory: a trace whose `.values` directory is missing is refused,
+> naming the directory. The `traces:` block's `keep:` sweep deletes a
+> run's `.values` directory together with its trace.
+>
 > A served program declares whether its requests are recorded. With
 > `traces: none` nothing is recorded. With a `traces:` block naming a
 > `location:` and how long to `keep:` each trace, every request becomes a
 > run of its own under that directory. Its id comes back in the
 > `Corvid-Run` response header, and its lineage is rooted at the route
 > (`POST /cards`). Traces older than `keep:` are deleted at start and
-> hourly.
+> hourly. A program declares `traces:` once, in the file that serves: a
+> module it imports that declares `traces:` too is refused (`E0723`),
+> since only the program's own declaration is read. A compiled binary
+> follows the same declaration: a `traces:` block records each run under
+> its location, and `traces: none` or no declaration records nothing.
+> `corvid run` keeps recording under the project's `target/trace`.
+> `CORVID_TRACE_DISABLE=1` turns recording off, and `CORVID_TRACE_PATH`
+> names the file one run writes.
 >
 > Not built yet:
-> - In compiled native code, calls from one agent to another are not nested:
->   a native run's steps sit directly under the run.
-> - A running program exports nothing to OpenTelemetry. The
->   `CORVID_OTEL_*` variables and a `corvid run --trace-out` flag do not
->   exist.
+> - `corvid run` exports nothing to OpenTelemetry; a served program and a
+>   compiled binary export when their `traces:` block says so (below).
+>   The `CORVID_OTEL_*` variables and a `corvid run --trace-out` flag do
+>   not exist.
 >
 > The plan for each is [lineage from real runs](../proposals/lineage-from-runs.md).
+>
+> A `traces:` block can also send each finished run to an OpenTelemetry
+> collector:
+>
+> ```text
+> traces:
+>     location: env("TRACE_DIR")
+>     keep: 720 hours
+>     export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"))
+> ```
+>
+> The variable holds the collector's base address; spans go to
+> `<address>/v1/traces` and metrics to `<address>/v1/metrics`, as OTLP/HTTP
+> JSON, after the production redaction policy. `corvid serve` sends each
+> request's run once it is answered, in the background, and a compiled
+> binary sends its run when it ends. An unset variable stops the program,
+> naming it. Without `export:` nothing is sent, whatever the environment
+> holds.
+>
+> - `corvid serve` sends runs from a queue of 256, one at a time; when the
+>   collector falls that far behind, newer runs are dropped and the count is
+>   reported. Runs still queued are sent when the server stops.
+> - A durable action that pauses (waiting for an approval or a job) is sent
+>   when it finishes, not when it pauses.
+> - A collector that needs a credential, as most hosted ones do, gets it
+>   with `auth:`, written as a connector's is:
+>   `export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"), auth: header("x-honeycomb-team", secret("HONEYCOMB_API_KEY")))`,
+>   or `bearer(secret("TOKEN"))`, or `basic(secret("USER"), secret("PASS"))`.
+>   The secret is read when the program starts, and a missing one stops it,
+>   naming the secret. The header goes with both traces and metrics, and its
+>   value is never printed or traced. Without `auth:`, nothing is sent.
 
 The observability surface is the OTel-conformant lineage model, the
 `corvid observe` CLI, and the `corvid eval`, `corvid eval-drift` and
@@ -52,8 +99,11 @@ Per the Phase 40 audit (`docs/phases/phase-40-audit-2026-05-17.md`):
   `crates/corvid-runtime/src/otel_sdk_export.rs` ships span
   emission through the standard `opentelemetry` +
   `opentelemetry-otlp` SDK. Span attributes carry
-  `corvid.guarantee_id` / `corvid.cost_usd` /
-  `corvid.approval_id` / `corvid.replay_key`. The in-process
+  `corvid.guarantee_id` / `corvid.cost_usd` (every digit, as text) /
+  `corvid.approval_id` / `corvid.replay_key`, with the rest of the
+  one attribute list both exporters send
+  (`otel_schema::span_attributes`): the same keys and types whether
+  a span went through the SDK or the JSON export. The in-process
   OTLP receiver test exercises the wire path; the docker-compose
   Jaeger harness is documented at
   `docs/operations/observability-conformance.md`.

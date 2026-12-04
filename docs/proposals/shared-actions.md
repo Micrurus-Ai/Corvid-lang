@@ -163,6 +163,6 @@ What frontend development owns here: the page script's CSRF fill, the fetch subm
 ## Non-scope
 
 - `allow` exposure and on-behalf-of authority: B11.
-- Idempotency keys for retried calls: a follow-up slice once B10-2 has the endpoint. The reading list keeps its proposal key until then.
+- Idempotency keys for retried calls: a follow-up slice once B10-2 has the endpoint. The reading list keeps its proposal key until then. Proposed 2026-12-03: [retried action calls](retried-action-calls.md).
 - Durable, resumable actions (checkpoints, pause, leases): B13.
 - Actions that run in the browser: `browser callback` already covers them.

@@ -8,6 +8,15 @@ pub fn chunk_overlap(max_chars: usize) -> usize {
     max_chars / 5
 }
 
+/// `text.chunks(size)` on every tier: `text` cut by [`chunk_text`], or,
+/// for a size below 1, the one refusal both tiers report.
+pub fn text_chunks(text: &str, size: i64) -> Result<Vec<RagChunk>, String> {
+    let size = usize::try_from(size).ok().filter(|size| *size >= 1).ok_or_else(|| {
+        format!("`chunks` needs a chunk size of at least 1 character, got {size}")
+    })?;
+    chunk_text(text, size).map_err(|error| error.to_string())
+}
+
 /// `text` cut into chunks of at most `max_chars` characters, with
 /// [`chunk_overlap`], as `rag_ingest` cuts a document. Each chunk keeps
 /// its character offsets in `text`.

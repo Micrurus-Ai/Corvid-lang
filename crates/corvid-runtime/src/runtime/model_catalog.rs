@@ -208,6 +208,50 @@ impl Runtime {
         Ok(selection)
     }
 
+    /// Select the named model for a call of `prompt`, as a route arm or a
+    /// stage picks it: describe it, hold it to the prompt's required output
+    /// format, and record a `ModelSelected` event with the arm or stage.
+    /// The interpreter and native code both select through this, so a
+    /// routed prompt records the same event on either tier.
+    #[allow(clippy::too_many_arguments)]
+    pub fn select_named_model_recorded(
+        &self,
+        prompt: &str,
+        model_name: &str,
+        required_output_format: Option<&str>,
+        prompt_tokens: u64,
+        completion_tokens: u64,
+        arm_index: Option<usize>,
+        stage_index: Option<usize>,
+    ) -> Result<String, RuntimeError> {
+        let selection = self.describe_named_model(model_name, prompt_tokens, completion_tokens)?;
+        if let Some(required) = required_output_format {
+            if selection.output_format_picked.as_deref() != Some(required) {
+                return Err(RuntimeError::ModelOutputFormatMismatch {
+                    prompt: prompt.to_string(),
+                    model: selection.model.clone(),
+                    required_output_format: required.to_string(),
+                    model_output_format: selection.output_format_picked.clone(),
+                });
+            }
+        }
+        self.tracer().emit(crate::TraceEvent::ModelSelected {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            model: selection.model.clone(),
+            model_version: selection.version,
+            capability_required: selection.capability_required,
+            capability_picked: selection.capability_picked,
+            output_format_required: required_output_format.map(ToString::to_string),
+            output_format_picked: selection.output_format_picked,
+            cost_estimate: selection.cost_estimate,
+            arm_index,
+            stage_index,
+        });
+        Ok(selection.model)
+    }
+
     pub fn model_version(&self, model_name: &str) -> Option<String> {
         if model_name.is_empty() {
             return None;
@@ -279,9 +323,12 @@ fn routing_candidate(declaration: &ModelDeclaration) -> Option<crate::models::Re
     if let Some(price) = declaration.price {
         model.cost_per_token_in = price.per_token_in();
         model.cost_per_token_out = price.per_token_out();
-        model.cost_per_cache_read_token = price.cache_read_per_million.map(|rate| rate / corvid_ast::TOKENS_PER_PRICE);
-        model.cost_per_cache_write_token = price.cache_write_per_million.map(|rate| rate / corvid_ast::TOKENS_PER_PRICE);
-        model.cost_per_batch_token = price.batch_per_million.map(|(input, output)| (input / corvid_ast::TOKENS_PER_PRICE, output / corvid_ast::TOKENS_PER_PRICE));
+        // Per-token numbers rank candidates; a call is charged from the
+        // declaration's exact prices (`model_prices`).
+        let per_token = |rate: corvid_decimal::Decimal| rate.to_float() / corvid_ast::TOKENS_PER_PRICE;
+        model.cost_per_cache_read_token = price.cache_read_per_million.map(per_token);
+        model.cost_per_cache_write_token = price.cache_write_per_million.map(per_token);
+        model.cost_per_batch_token = price.batch_per_million.map(|(input, output)| (per_token(input), per_token(output)));
         // A declared price, not a deployment's: it prices the candidate's
         // ranking, while `model_price_is_configured` reads the catalog only.
         model.priced = true;

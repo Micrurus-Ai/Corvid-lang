@@ -266,7 +266,7 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     //     healthcheck path expects.
     //
     // Caveat (filed as `35V2-P33-release-archive-staticlib`): the
-    // current release tarball does NOT include `libcorvid_runtime.a`.
+    // current release tarball does NOT include `libcorvid_native_runtime.a`.
     // A container that needs to RUN `corvid build --target=cdylib`
     // at runtime would hit the missing-staticlib path. The CMD here
     // is `corvid serve` (interpreter dispatch — does NOT need the

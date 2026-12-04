@@ -9,15 +9,17 @@
 //! redeemed by anyone else.
 
 use base64::Engine;
-use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 
 /// A URL-safe, unpadded base64 encoding of 32 fresh random bytes — 43
 /// characters, the shape RFC 7636 recommends for a PKCE verifier and a
 /// good size for opaque state / nonce / session-id / token values too.
+///
+/// Drawn through `corvid_crypto::fill_random`, the one source every random
+/// value Corvid uses for security comes from.
 pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    corvid_crypto::fill_random(&mut bytes).expect("the operating system supplies entropy");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 

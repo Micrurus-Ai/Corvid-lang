@@ -76,7 +76,7 @@ jobs:
           restore-keys: ${{ runner.os }}-workspace-deps-
 
       - name: Build the runtime archive for native integration tests
-        run: cargo build --locked -p corvid-runtime -p corvid-python
+        run: cargo build --locked -p corvid-native-runtime -p corvid-python
 
       - name: cargo check --workspace
         run: cargo check --locked --workspace --all-targets
@@ -344,6 +344,11 @@ jobs:
       - name: cargo test -p corvid-runtime --test trace_record
         run: cargo test -p corvid-runtime --test trace_record
 
+      # Uploads held on disk get a private directory on Windows through its
+      # access list, not Unix modes; the rule is checked on Windows itself.
+      - name: cargo test -p corvid-runtime --lib held_upload
+        run: cargo test -p corvid-runtime --lib held_upload
+
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity
     # harness must stay green on every supported desktop OS. The
@@ -397,8 +402,12 @@ jobs:
 
       # The Kotlin SDK compiles and round-trips the public JSON mapping. The
       # compiler and the kotlinx-serialization runtime jars are pinned by
-      # version, and each is checked against the checksum its publisher
-      # posts, so the job compiles with exactly what was verified.
+      # version and by SHA-256 written here, so the job compiles with exactly
+      # what was verified, whatever a mirror or the cache serves. The
+      # downloads are cached by version, so a run does not fetch them from
+      # Maven Central and GitHub again, and retried, since Maven Central
+      # answers bursts of requests with HTTP 429. Changing a version means
+      # changing its hash below.
       # Kotlin 2.1.0 cannot read the version string of the runner's default
       # JDK (25) and crashes at startup, so the Kotlin step runs on the JDK it
       # was verified with.
@@ -409,32 +418,57 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Pin the Kotlin toolchain
+        if: runner.os == 'Linux'
+        run: |
+          echo "KOTLIN_VERSION=2.1.0" >> "$GITHUB_ENV"
+          echo "KOTLINX_SERIALIZATION_VERSION=1.7.3" >> "$GITHUB_ENV"
+
+      - name: Cache the Kotlin toolchain downloads
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kotlin-downloads
+          key: kotlin-downloads-${{ env.KOTLIN_VERSION }}-serialization-${{ env.KOTLINX_SERIALIZATION_VERSION }}
+
       - name: Kotlin SDK compiles and round-trips
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          kotlin=2.1.0
-          serialization=1.7.3
+          kotlin="$KOTLIN_VERSION"
+          serialization="$KOTLINX_SERIALIZATION_VERSION"
+          downloads="$RUNNER_TEMP/kotlin-downloads"
           tools="$RUNNER_TEMP/kotlin-toolchain"
-          mkdir -p "$tools"
-          zip="$tools/kotlin-compiler-$kotlin.zip"
-          release="https://github.com/JetBrains/kotlin/releases/download/v$kotlin/kotlin-compiler-$kotlin.zip"
-          curl -fsSL -o "$zip" "$release"
-          echo "$(curl -fsSL "$release.sha256" | cut -d' ' -f1)  $zip" | sha256sum -c -
-          unzip -q "$zip" -d "$tools"
-          classpath=""
-          for artifact in kotlinx-serialization-core-jvm kotlinx-serialization-json-jvm; do
-            url="https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/$artifact/$serialization/$artifact-$serialization.jar"
-            jar="$tools/$artifact.jar"
-            curl --retry 4 --retry-max-time 120 -fsSL -o "$jar" "$url"
-            classpath="${classpath:+$classpath:}$jar"
-          done
-          (cd "$tools" && sha256sum -c - <<'CHECKSUMS'
-          f0adde45864144475385cf4aa7e0b7feb27f61fcf9472665ed98cc971b06b1eb  kotlinx-serialization-core-jvm.jar
-          b1e9138499ed8d20375edda3f2b1c95f3103a258eff6af9edc5ea07100f2b29c  kotlinx-serialization-json-jvm.jar
-          CHECKSUMS
-          )
-          CORVID_JAVA="$JAVA_HOME/bin/java" CORVID_KOTLINC="$tools/kotlinc/bin/kotlinc" CORVID_KOTLIN_CLASSPATH="$classpath" \
+          mkdir -p "$downloads" "$tools"
+          # Fetch $2 into $1 unless the cache holds it, then check it against
+          # the pinned SHA-256 $3, cached or not. Each source is retried with
+          # curl's own doubling backoff for up to five minutes. Maven Central
+          # answers bursts from CI with HTTP 429 for longer than that, so a
+          # Maven path is then fetched from Google's Maven Central mirror; the
+          # pinned hash makes any mirror's copy as good as the original.
+          fetch_checked() {
+            if [ ! -f "$1" ]; then
+              local mirror="${2/https:\/\/repo.maven.apache.org\/maven2/https:\/\/maven-central.storage-download.googleapis.com\/maven2}"
+              curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o "$1" "$2" \
+                || { [ "$mirror" != "$2" ] && curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o "$1" "$mirror"; }
+            fi
+            echo "$3  $1" | sha256sum -c -
+          }
+          zip="$downloads/kotlin-compiler-$kotlin.zip"
+          fetch_checked "$zip" \
+            "https://github.com/JetBrains/kotlin/releases/download/v$kotlin/kotlin-compiler-$kotlin.zip" \
+            b6698d5728ad8f9edcdd01617d638073191d8a03139cc538a391b4e3759ad297
+          unzip -q -o "$zip" -d "$tools"
+          maven="https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx"
+          core="$downloads/kotlinx-serialization-core-jvm-$serialization.jar"
+          json="$downloads/kotlinx-serialization-json-jvm-$serialization.jar"
+          fetch_checked "$core" \
+            "$maven/kotlinx-serialization-core-jvm/$serialization/kotlinx-serialization-core-jvm-$serialization.jar" \
+            f0adde45864144475385cf4aa7e0b7feb27f61fcf9472665ed98cc971b06b1eb
+          fetch_checked "$json" \
+            "$maven/kotlinx-serialization-json-jvm/$serialization/kotlinx-serialization-json-jvm-$serialization.jar" \
+            b1e9138499ed8d20375edda3f2b1c95f3103a258eff6af9edc5ea07100f2b29c
+          CORVID_JAVA="$JAVA_HOME/bin/java" CORVID_KOTLINC="$tools/kotlinc/bin/kotlinc" CORVID_KOTLIN_CLASSPATH="$core:$json" \
             cargo test -p corvid-abi --test compiled_sdk_round_trip kotlin
 
   phase35-launch-gates:
@@ -512,20 +546,20 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      # ORDER MATTERS — build corvid-runtime BEFORE corvid-cli.
+      # ORDER MATTERS — build corvid-native-runtime BEFORE corvid-cli.
       #
       # `corvid verify --corpus tests/corpus` (below) compiles each
       # corpus fixture to a native binary, which means the native
-      # codegen path needs `libcorvid_runtime.a` on disk to link
-      # against. `crates/corvid-runtime/Cargo.toml` declares
+      # codegen path needs `libcorvid_native_runtime.a` on disk to link
+      # against. `crates/corvid-native-runtime/Cargo.toml` declares
       # `crate-type = ["lib", "staticlib"]`, but cargo only emits
       # ALL crate-type outputs when the crate is the build TARGET
       # of the cargo invocation, not when it's pulled in as a
       # dependency. If `cargo build -p corvid-cli --release` runs
-      # first, corvid-runtime gets compiled as an rlib dep of the
+      # first, corvid-native-runtime gets compiled as an rlib dep of the
       # cli — only the rlib and the cli's binary are emitted, the
       # staticlib output is not produced. A later
-      # `cargo build -p corvid-runtime --release` then short-
+      # `cargo build -p corvid-native-runtime --release` then short-
       # circuits on cargo's incremental-rebuild fingerprint
       # ("crate is up-to-date, sources unchanged") and never
       # re-runs the link step, so the staticlib STILL doesn't land
@@ -534,7 +568,7 @@ jobs:
       # per-crate-type-output, so once the rlib is "fresh" the
       # staticlib emission stays skipped.
       #
-      # The reliable fix is to make corvid-runtime the build TARGET
+      # The reliable fix is to make corvid-native-runtime the build TARGET
       # first, so cargo emits both rlib AND staticlib in the same
       # link step. The subsequent CLI build then reuses the cached
       # rlib for the dependency edge and only compiles the cli
@@ -556,17 +590,17 @@ jobs:
       # `./target/release/corvid`) or via the explicit
       # `CORVID_RUNTIME_STATICLIB_OVERRIDE` /
       # `CORVID_STATICLIB_DIR` env vars.
-      - name: Build corvid-runtime staticlib (must precede CLI build)
-        run: cargo build -p corvid-runtime --release
+      - name: Build corvid-native-runtime staticlib (must precede CLI build)
+        run: cargo build -p corvid-native-runtime --release
 
       - name: Build CLI
         run: cargo build -p corvid-cli --release
 
       # Sanity check — fail loudly here rather than in the verify
       # step's opaque linker error if the staticlib didn't land.
-      - name: Assert corvid-runtime staticlib is on disk
+      - name: Assert corvid-native-runtime staticlib is on disk
         run: |
-          ls -la target/release/libcorvid_runtime.a
+          ls -la target/release/libcorvid_native_runtime.a
 
       # Invention #6 + #7: every built-in dimension and every custom
       # dimension declared in the project's corvid.toml must satisfy

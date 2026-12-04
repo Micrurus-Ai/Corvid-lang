@@ -6,9 +6,10 @@
 //! action takes one record, otherwise one per parameter; a `List`
 //! repeats its flag, an `Option` may be left out), or `--json` gives the
 //! input as JSON. The result prints as public JSON, the same form an HTTP
-//! caller receives. The command line has no signed-in person yet, so an
-//! action that requires one is refused by name rather than run as no
-//! one.
+//! caller receives. Run here, the command line has no signed-in person,
+//! so an action that requires one is refused by name rather than run as
+//! no one; `--server` with `--token-file` calls it on a running server
+//! with a grant the person made (assistant authority B11-5).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,7 +22,7 @@ use corvid_types::Type;
 
 use crate::action_calls::{catalog, decode_json_input, decode_text_input, TextInputRefusal};
 
-pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Option<&str>, flags: &[String]) -> Result<u8> {
+pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Option<&str>, remote: Option<crate::act_remote::Remote<'_>>, flags: &[String]) -> Result<u8> {
     let connector_mode = crate::run_cmd::parse_connector_mode(mode)?;
     let source = std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
     let config = load_corvid_config_for(file);
@@ -32,7 +33,24 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             return Ok(1);
         }
     };
-    let actions = catalog(&ir)?;
+    // Sent to a server, an action the contract marks durable is started as
+    // a run and followed to its end (durable action runs DR-1).
+    let actions = match remote {
+        Some(_) => {
+            let generated_at = String::new();
+            match corvid_driver::compile_to_application_contract_with_config(&source, &file.display().to_string(), &generated_at, config.as_ref()) {
+                Ok(contract) => {
+                    let durable = contract.durable_action_names();
+                    crate::action_calls::catalog_marking_durable(&ir, &|name| durable.iter().any(|d| d == name))?
+                }
+                Err(diags) => {
+                    eprint!("{}", render_all_pretty(&diags, file, &source));
+                    return Ok(1);
+                }
+            }
+        }
+        None => catalog(&ir)?,
+    };
     let Some(endpoint) = actions.iter().find(|a| a.name == action) else {
         let declared: Vec<&str> = actions.iter().map(|a| a.name.as_str()).collect();
         eprintln!(
@@ -42,9 +60,9 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
         );
         return Ok(1);
     };
-    if endpoint.policy.requires_auth() {
+    if endpoint.policy.requires_auth() && remote.is_none() {
         eprintln!(
-            "error: action `{action}` requires a signed-in caller, and `corvid act` runs as no one: there is no sign-in from the command line yet (on-behalf-of authority, B11). Call it through `corvid serve` with a session."
+            "error: action `{action}` requires a signed-in caller, and `corvid act` run here acts as no one. Call it on the running server with a grant you made: `corvid act --server <url> --token-file <file> {action} ...`."
         );
         return Ok(1);
     }
@@ -86,6 +104,19 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             }
         }
     };
+
+    // Checked here by the same rules the server applies, then sent there,
+    // which checks it again and runs it as the grant allows.
+    if let Some(remote) = remote {
+        let body = match crate::action_calls::encode_json_input(endpoint, &inputs, &types_by_id) {
+            Ok(body) => body,
+            Err(reason) => {
+                eprintln!("error: {reason}");
+                return Ok(1);
+            }
+        };
+        return crate::act_remote::call(&remote, &endpoint.path, &body, endpoint.durable);
+    }
 
     let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode)? else {
         return Ok(1);
