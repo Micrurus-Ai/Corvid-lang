@@ -763,6 +763,31 @@ impl<'ir> Interpreter<'ir> {
                         Err(v) => return Ok(ExprFlow::Propagate(v)),
                     }
                 }
+                // Grounded methods GM-1: a call the checker typed as
+                // grounded runs on the plain values, and its result is
+                // grounded by the receiver's and the arguments' sources.
+                let mut grounded_by: Option<(crate::ProvenanceChain, f64)> = None;
+                let (recv, arg_vals) = if matches!(expr.ty, Type::Grounded(_)) {
+                    let mut plain = |value: Value| match value {
+                        grounded @ Value::Grounded(_) => {
+                            let (inner, chain, confidence) = expr::unwrap_for_op(grounded);
+                            match &mut grounded_by {
+                                Some((sources, least)) => {
+                                    sources.merge(&chain);
+                                    *least = least.min(confidence);
+                                }
+                                None => grounded_by = Some((chain, confidence)),
+                            }
+                            inner
+                        }
+                        other => other,
+                    };
+                    let recv = plain(recv);
+                    (recv, arg_vals.into_iter().map(&mut plain).collect::<Vec<_>>())
+                } else {
+                    (recv, arg_vals)
+                };
+                let called: Result<ExprFlow, InterpError> = async {
                 // The lambda-taking methods (slice 45j) re-enter
                 // the evaluator to apply the closure, so they
                 // dispatch here in the async path instead of the
@@ -847,6 +872,19 @@ impl<'ir> Interpreter<'ir> {
                 Ok(ExprFlow::Value(eval_builtin_method(
                     *kind, recv, arg_vals, expr.span, &self.types_by_id,
                 )?))
+                }
+                .await;
+                match (called?, grounded_by) {
+                    (ExprFlow::Value(Value::Grounded(mut already)), Some((sources, least))) => {
+                        already.provenance.merge(&sources);
+                        already.confidence = already.confidence.min(least);
+                        Ok(ExprFlow::Value(Value::Grounded(already)))
+                    }
+                    (ExprFlow::Value(value), Some((sources, least))) => Ok(ExprFlow::Value(Value::Grounded(
+                        crate::value::GroundedValue::with_confidence(value, sources, least),
+                    ))),
+                    (flow, _) => Ok(flow),
+                }
             },
             IrExprKind::Literal(lit) => Ok(ExprFlow::Value(eval_literal(lit))),
 
@@ -3185,6 +3223,41 @@ pub(crate) fn pattern_matches(
     value: &Value,
     bindings: &mut Vec<(corvid_resolve::LocalId, String, Value)>,
 ) -> bool {
+    pattern_matches_in(pattern, value, bindings, None)
+}
+
+/// A part bound out of a grounded value, grounded by the same sources.
+fn bound_part(value: &Value, sources: Option<&(crate::ProvenanceChain, f64)>) -> Value {
+    let Some((chain, confidence)) = sources else { return value.clone() };
+    match value.clone() {
+        Value::Grounded(mut already) => {
+            already.provenance.merge(chain);
+            already.confidence = already.confidence.min(*confidence);
+            Value::Grounded(already)
+        }
+        plain => Value::Grounded(crate::value::GroundedValue::with_confidence(plain, chain.clone(), *confidence)),
+    }
+}
+
+/// [`pattern_matches`], where `sources` are those of the grounded value
+/// this one is a part of. A pattern that takes a grounded value apart
+/// looks through the wrapper, and each name it binds is grounded by the
+/// value's sources (grounded methods GM-3), as a field read is.
+fn pattern_matches_in(
+    pattern: &IrPattern,
+    value: &Value,
+    bindings: &mut Vec<(corvid_resolve::LocalId, String, Value)>,
+    sources: Option<&(crate::ProvenanceChain, f64)>,
+) -> bool {
+    if let (Value::Grounded(grounded), false) = (value, matches!(pattern, IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::At { .. })) {
+        let mut chain = grounded.provenance.clone();
+        let mut confidence = grounded.confidence;
+        if let Some((outer, least)) = sources {
+            chain.merge(outer);
+            confidence = confidence.min(*least);
+        }
+        return pattern_matches_in(pattern, &grounded.inner.get(), bindings, Some(&(chain, confidence)));
+    }
     match pattern {
         IrPattern::Wildcard => true,
         IrPattern::Literal(lit) => {
@@ -3192,7 +3265,7 @@ pub(crate) fn pattern_matches(
             lit_v == *value
         }
         IrPattern::Bind { local_id, name } => {
-            bindings.push((*local_id, name.clone(), value.clone()));
+            bindings.push((*local_id, name.clone(), bound_part(value, sources)));
             true
         }
         IrPattern::At {
@@ -3201,8 +3274,8 @@ pub(crate) fn pattern_matches(
             inner,
         } => {
             let checkpoint = bindings.len();
-            bindings.push((*local_id, name.clone(), value.clone()));
-            if pattern_matches(inner, value, bindings) {
+            bindings.push((*local_id, name.clone(), bound_part(value, sources)));
+            if pattern_matches_in(inner, value, bindings, sources) {
                 true
             } else {
                 bindings.truncate(checkpoint);
@@ -3225,7 +3298,7 @@ pub(crate) fn pattern_matches(
             }
             let checkpoint = bindings.len();
             for (p, v) in args.iter().zip(fields.iter()) {
-                if !pattern_matches(p, v, bindings) {
+                if !pattern_matches_in(p, v, bindings, sources) {
                     bindings.truncate(checkpoint);
                     return false;
                 }
@@ -3233,16 +3306,16 @@ pub(crate) fn pattern_matches(
             true
         }
         IrPattern::Some_(inner) => match value {
-            Value::OptionSome(v) => pattern_matches(inner, &v.get(), bindings),
+            Value::OptionSome(v) => pattern_matches_in(inner, &v.get(), bindings, sources),
             _ => false,
         },
         IrPattern::None_ => matches!(value, Value::OptionNone),
         IrPattern::Ok_(inner) => match value {
-            Value::ResultOk(v) => pattern_matches(inner, &v.get(), bindings),
+            Value::ResultOk(v) => pattern_matches_in(inner, &v.get(), bindings, sources),
             _ => false,
         },
         IrPattern::Err_(inner) => match value {
-            Value::ResultErr(v) => pattern_matches(inner, &v.get(), bindings),
+            Value::ResultErr(v) => pattern_matches_in(inner, &v.get(), bindings, sources),
             _ => false,
         },
         IrPattern::Record { fields } => {
@@ -3253,7 +3326,7 @@ pub(crate) fn pattern_matches(
                     bindings.truncate(checkpoint);
                     return false;
                 };
-                if !pattern_matches(sub, &fv, bindings) {
+                if !pattern_matches_in(sub, &fv, bindings, sources) {
                     bindings.truncate(checkpoint);
                     return false;
                 }

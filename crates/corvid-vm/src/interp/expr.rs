@@ -68,7 +68,7 @@ pub(super) fn eval_binop(
 /// `Grounded<Grounded<T>>` — which the type system prevents but which
 /// this stays robust against — has its chains merged and confidences
 /// `Min`-composed rather than producing a malformed value.
-fn unwrap_for_op(v: Value) -> (Value, ProvenanceChain, f64) {
+pub(super) fn unwrap_for_op(v: Value) -> (Value, ProvenanceChain, f64) {
     match v {
         Value::Grounded(g) => {
             let (inner, mut chain, conf) = unwrap_for_op(g.inner.get());
