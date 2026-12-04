@@ -103,6 +103,22 @@ agent ask(question: String) -> Grounded<String>:
   answering with a `Grounded` value that has no sources. To answer anyway,
   check `docs.length()` first and answer through an ungrounded prompt.
 
+## Fields of a grounded record
+
+A field read from a grounded record is grounded by the record's sources.
+If `doc` is a `Grounded<Doc>`, then `doc.title` is a `Grounded<String>`
+carrying `doc`'s sources, so a prompt can cite the title strictly and the
+sources reach the answer:
+
+```corvid
+for result in Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(3):
+    texts.append(result.item.text)      # each text keeps its row as source
+```
+
+In ordinary code a grounded field reads as a plain value, as any
+`Grounded<T>` does, so `log(doc.title)` simply works. An agent marked
+`@grounded_pure` must keep it grounded or drop the sources explicitly.
+
 ## What the compiler always refuses
 
 Passing an ungrounded value into a grounded slot:
