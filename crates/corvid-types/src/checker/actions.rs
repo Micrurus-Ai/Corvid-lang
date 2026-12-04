@@ -11,6 +11,17 @@ impl<'a> Checker<'a> {
     /// An action's caller policy names authorities the identity block
     /// declares. `requires anyone` names none, and needs no identity.
     pub(super) fn check_action_policy(&mut self, agent: &AgentDecl, spec: &ActionSpec) {
+        // `runs at once: N` on the action (DC-2): the server's range. That
+        // it is a durable action, within the server's own count, is
+        // checked where both are known, when `corvid serve` starts.
+        if let Some(declared) = &spec.runs_at_once {
+            if !(1..=super::fan_out::FAN_OUT_MAX_LIMIT).contains(&declared.count) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RunsAtOnceInvalid { owner: format!("action `{}`", agent.name.name), count: declared.count },
+                    declared.span,
+                ));
+            }
+        }
         // An assistant acts for a signed-in person, who confirms its calls,
         // so offering one needs a way to sign in.
         if let Some(line) = &spec.assistants {

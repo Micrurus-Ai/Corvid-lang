@@ -152,6 +152,9 @@ fn undo_restores_the_card_and_keeps_a_newer_edit_as_a_conflict() {
     let entry = latest(&served, &ana);
     assert_eq!(entry["execution"]["status"], "succeeded", "{entry}");
     assert_eq!(entry["undo"], json!({"available": true}), "a table-only change is reversible: {entry}");
+    // Inputs are recorded in the action's public JSON form, so a page can
+    // tell the choice from text.
+    assert_eq!(entry["inputs"]["move"]["to"]["variant"], "Done", "{entry}");
     let id = entry["id"].as_str().unwrap().to_string();
     let (status, undone) = call(&served, "POST", &format!("/__activity/{id}/undo"), json!({}), &ana);
     assert_eq!(status, 200, "{undone}");

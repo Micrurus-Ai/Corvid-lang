@@ -103,6 +103,39 @@ agent ask(question: String) -> Grounded<String>:
   answering with a `Grounded` value that has no sources. To answer anyway,
   check `docs.length()` first and answer through an ungrounded prompt.
 
+## Fields of a grounded record
+
+A field read from a grounded record is grounded by the record's sources.
+If `doc` is a `Grounded<Doc>`, then `doc.title` is a `Grounded<String>`
+carrying `doc`'s sources, so a prompt can cite the title strictly and the
+sources reach the answer:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+effect llm_call:
+    cost: $0.02
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+
+prompt describe(title: Grounded<String>) -> Grounded<String> uses llm_call:
+    cites title strictly
+    "Describe the document titled {title}"
+
+agent about(id: String) -> Grounded<String>:
+    doc = fetch(id)
+    return describe(doc.title)
+```
+
+In ordinary code a grounded field reads as a plain value, as any
+`Grounded<T>` does, so `log(doc.title)` simply works. An agent marked
+`@grounded_pure` must keep it grounded or drop the sources explicitly.
+
 ## What the compiler always refuses
 
 Passing an ungrounded value into a grounded slot:

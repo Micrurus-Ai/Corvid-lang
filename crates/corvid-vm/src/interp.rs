@@ -1033,33 +1033,7 @@ impl<'ir> Interpreter<'ir> {
                     Ok(v) => v,
                     Err(v) => return Ok(ExprFlow::Propagate(v)),
                 };
-                match t {
-                    Value::Struct(s) => s.get_field(field).map(ExprFlow::Value).ok_or_else(|| {
-                        InterpError::new(
-                            InterpErrorKind::UnknownField {
-                                struct_name: s.type_name().to_string(),
-                                field: field.clone(),
-                            },
-                            expr.span,
-                        )
-                    }),
-                    Value::Partial(p) => p.get_field(field).map(ExprFlow::Value).ok_or_else(|| {
-                        InterpError::new(
-                            InterpErrorKind::UnknownField {
-                                struct_name: p.type_name().to_string(),
-                                field: field.clone(),
-                            },
-                            expr.span,
-                        )
-                    }),
-                    other => Err(InterpError::new(
-                        InterpErrorKind::TypeMismatch {
-                            expected: "struct".into(),
-                            got: other.type_name(),
-                        },
-                        expr.span,
-                    )),
-                }
+                read_field(t, field, expr.span).map(ExprFlow::Value)
             },
 
             IrExprKind::UnwrapGrounded { value } => {
@@ -3308,5 +3282,28 @@ pub(crate) fn hold_refinement(
             span,
         )),
         None => Ok(()),
+    }
+}
+
+/// `value.field`. A field of a grounded record is grounded by the record's
+/// sources and confidence (grounded reads GR-1), so provenance flows into
+/// the parts of a value and nothing is laundered.
+fn read_field(value: Value, field: &str, span: corvid_ast::Span) -> Result<Value, InterpError> {
+    let unknown = |struct_name: String| InterpError::new(InterpErrorKind::UnknownField { struct_name, field: field.to_string() }, span);
+    match value {
+        Value::Struct(s) => s.get_field(field).ok_or_else(|| unknown(s.type_name().to_string())),
+        Value::Partial(p) => p.get_field(field).ok_or_else(|| unknown(p.type_name().to_string())),
+        Value::Grounded(grounded) => {
+            let part = read_field(grounded.inner.get(), field, span)?;
+            Ok(match part {
+                Value::Grounded(mut inner) => {
+                    inner.provenance.merge(&grounded.provenance);
+                    inner.confidence = inner.confidence.min(grounded.confidence);
+                    Value::Grounded(inner)
+                }
+                part => Value::Grounded(crate::value::GroundedValue::with_confidence(part, grounded.provenance, grounded.confidence)),
+            })
+        }
+        other => Err(InterpError::new(InterpErrorKind::TypeMismatch { expected: "struct".into(), got: other.type_name() }, span)),
     }
 }
