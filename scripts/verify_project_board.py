@@ -127,6 +127,10 @@ def trial(cli, browser, root, renamed):
 
         with session(editor) as context, session(viewer) as observer:
             page = context.new_page()
+            events = []
+            page.on("console", lambda message: events.append(f"console {message.type}: {message.text}"))
+            page.on("pageerror", lambda error: events.append(f"page error: {error}"))
+            page.on("framenavigated", lambda frame: events.append(f"navigated: {frame.url}") if frame == page.main_frame else None)
             page.goto(url)
             remote = observer.new_page()
             remote.goto(url)
@@ -228,6 +232,8 @@ def trial(cli, browser, root, renamed):
                 expect(change).to_have_count(1)
             except AssertionError:
                 print("Activity panel:", activity.inner_text())
+                print("Panel markup:", page.evaluate("document.querySelector('[data-corvid-activity]')?.outerHTML")[:2000])
+                print("Page events:", "\n".join(events[-30:]))
                 print("Server history:", json.dumps(request(url + "/__activity?limit=5", editor)[1])[:3000])
                 raise
             change.get_by_role("button", name="Undo").click()
