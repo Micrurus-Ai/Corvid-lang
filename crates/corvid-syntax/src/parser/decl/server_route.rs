@@ -29,6 +29,7 @@ impl<'a> Parser<'a> {
         let mut routes = Vec::new();
         let mut runs_kept: Option<corvid_ast::RunRetention> = None;
         let mut runs_at_once: Option<corvid_ast::RunsAtOnce> = None;
+        let mut retries_answered: Option<corvid_ast::RunRetention> = None;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
@@ -68,6 +69,30 @@ impl<'a> Parser<'a> {
                         span: declared.span,
                     }),
                     Ok(declared) => runs_at_once = Some(declared),
+                    Err(error) => {
+                        self.errors.push(error);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
+            }
+            // `retries answered for: 24 hours` (retried action calls RA-1).
+            // `retries` and `answered` are contextual.
+            if self.peek_ident_is("retries")
+                && matches!(self.peek_ahead(1), TokKind::Ident(word) if word == "answered")
+                && matches!(self.peek_ahead(2), TokKind::KwFor)
+            {
+                self.bump(); // retries
+                self.bump(); // answered
+                match self.parse_server_duration("retries answered for", "`retries answered for: 24 hours`") {
+                    Ok(kept) if retries_answered.is_some() => self.errors.push(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `retries answered for:`".into(),
+                            expected: "at most one `retries answered for:` in a server".into(),
+                        },
+                        span: kept.span,
+                    }),
+                    Ok(kept) => retries_answered = Some(kept),
                     Err(error) => {
                         self.errors.push(error);
                         self.sync_to_statement_boundary();
@@ -157,6 +182,7 @@ impl<'a> Parser<'a> {
             routes,
             runs_kept,
             runs_at_once,
+            retries_answered,
             span: start.merge(end),
         })
     }
@@ -164,14 +190,24 @@ impl<'a> Parser<'a> {
     /// `runs kept: 168 hours`: a duration literal, as `delegation: up_to`
     /// takes one. The checker reads its length by the language's one rule.
     fn parse_runs_kept(&mut self) -> Result<corvid_ast::RunRetention, ParseError> {
-        let start = self.peek_span();
         self.bump(); // runs
         self.bump(); // kept
-        self.expect(TokKind::Colon, "`:` after `runs kept`")?;
+        self.parse_server_duration("runs kept", "`runs kept: 168 hours`")
+    }
+
+    /// The `: <duration>` that ends a server setting such as `runs kept` or
+    /// `retries answered for`, whose last word the caller has consumed but
+    /// for `for`, which this reads.
+    fn parse_server_duration(&mut self, setting: &str, example: &str) -> Result<corvid_ast::RunRetention, ParseError> {
+        let start = self.peek_span();
+        if matches!(self.peek(), TokKind::KwFor) {
+            self.bump(); // for
+        }
+        self.expect(TokKind::Colon, &format!("`:` after `{setting}`"))?;
         let expected = |got: &TokKind, span| ParseError {
             kind: ParseErrorKind::UnexpectedToken {
                 got: describe_token(got),
-                expected: "a duration, as in `runs kept: 168 hours`".into(),
+                expected: format!("a duration, as in {example}"),
             },
             span,
         };

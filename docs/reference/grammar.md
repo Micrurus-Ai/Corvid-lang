@@ -408,7 +408,7 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered)+ DEDENT
 
 # Durable action runs DR-1: how long a finished durable run's result stays
 # readable, at most once per server. A program with an action that can reach
@@ -423,6 +423,12 @@ runs_kept         ::= 'runs' 'kept' ':' INT duration_unit
 # `runs kept:` for a program with a durable action; there is no default.
 # `at` and `once` are contextual, as `runs` and `kept` are.
 runs_at_once      ::= 'runs' 'at' 'once' ':' INT
+
+# Retried action calls RA-1: how long a call's answer is kept for a retry
+# with the same `Idempotency-Key`, from 1 minute to 720 hours (E0733), at
+# most once per server. Without it, a key on an action call is refused.
+# `retries` and `answered` are contextual.
+retries_answered  ::= 'retries' 'answered' 'for' ':' INT duration_unit
 
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?

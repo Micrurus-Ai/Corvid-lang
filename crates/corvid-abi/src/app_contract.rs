@@ -78,6 +78,12 @@ pub struct ApplicationContract {
     /// still reads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<ContractSchedule>,
+    /// Whether a retried action call answers once (RA-1): the header a
+    /// caller names an attempt with and how long the server keeps an
+    /// answer, so a client sends a key only when the server honors it.
+    /// Absent when no server declares `retries answered for:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries: Option<ContractRetries>,
     /// What the connector operations send and read. Never serialized:
     /// see [`ConnectorWire`] for why it stays out of every published copy.
     #[serde(skip)]
@@ -95,6 +101,27 @@ impl ApplicationContract {
             .map(|action| action.callable.name.clone())
             .collect()
     }
+}
+
+/// How retried action calls answer once (RA-1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContractRetries {
+    /// The request header naming the attempt: `Idempotency-Key`.
+    pub header: String,
+    /// How long an answer is kept for a retry, in seconds.
+    pub kept_seconds: u64,
+}
+
+/// The `retries answered for:` a server declares, as the contract lists it.
+fn contract_retries(file: &File) -> Option<ContractRetries> {
+    file.decls.iter().find_map(|decl| match decl {
+        Decl::Server(server) => server
+            .retries_answered
+            .as_ref()
+            .and_then(|kept| corvid_types::run_retention::retries_answered_millis(kept).ok())
+            .map(|ms| ContractRetries { header: "Idempotency-Key".to_string(), kept_seconds: ms / 1000 }),
+        _ => None,
+    })
 }
 
 /// A `schedule` in the contract (schedules in the contract SC-1).
@@ -994,6 +1021,7 @@ pub fn emit_application_contract(
         connectors,
         models,
         schedules: contract_schedules(file),
+        retries: contract_retries(file),
         connector_wire,
     }
 }

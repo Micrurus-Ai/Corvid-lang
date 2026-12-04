@@ -686,6 +686,8 @@ pub enum TypeErrorKind {
     /// A server's `runs at once:` (durable run concurrency DC-1) is not a
     /// whole number from 1 to 256.
     RunsAtOnceInvalid { server: String, count: i64 },
+    /// `retries answered for:` outside 1 minute to 720 hours (RA-1).
+    RetriesAnsweredInvalid { server: String, message: String },
 
     /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
     /// that cannot be served: an unknown scheme, a missing or misplaced
@@ -974,6 +976,7 @@ impl TypeErrorKind {
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
             Self::RunRetentionInvalid { .. } => "E0730",
             Self::RunsAtOnceInvalid { .. } => "E0731",
+            Self::RetriesAnsweredInvalid { .. } => "E0733",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::SchedulePolicyRequired { .. } => "E0283",
@@ -1170,6 +1173,7 @@ impl TypeErrorKind {
             Self::RunRetentionInvalid { server, message } => {
                 format!("server `{server}`'s `runs kept:` is not a retention: {message}")
             }
+            Self::RetriesAnsweredInvalid { server, message } => format!("server `{server}`'s `retries answered for:` {message}"),
             Self::RunsAtOnceInvalid { server, count } => {
                 format!("server `{server}`'s `runs at once: {count}` is not from 1 to 256")
             }
@@ -1799,6 +1803,9 @@ impl TypeErrorKind {
             ),
             Self::RunRetentionInvalid { .. } => Some(
                 "write how long a finished durable run stays readable as a fixed duration, such as `runs kept: 168 hours`".into(),
+            ),
+            Self::RetriesAnsweredInvalid { .. } => Some(
+                "write how long a call's answer is kept for a retry, from `1 minute` to `720 hours`, such as `retries answered for: 24 hours`; a kept answer is a copy of a person's data, so it is never kept by default".into(),
             ),
             Self::RunsAtOnceInvalid { .. } => Some(
                 "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),

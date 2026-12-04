@@ -177,6 +177,14 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
+        if let Some(kept) = &server.retries_answered {
+            if let Err(message) = crate::run_retention::retries_answered_millis(kept) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RetriesAnsweredInvalid { server: server.name.name.clone(), message },
+                    kept.span,
+                ));
+            }
+        }
         if let Some(declared) = &server.runs_at_once {
             if !(1..=super::fan_out::FAN_OUT_MAX_LIMIT).contains(&declared.count) {
                 self.errors.push(TypeError::new(

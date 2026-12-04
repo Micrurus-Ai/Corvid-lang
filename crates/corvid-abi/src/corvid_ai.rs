@@ -188,6 +188,7 @@ mod tests {
             connectors: vec![],
             models: Vec::new(),
             schedules: Vec::new(),
+            retries: None,
             actions: vec![],
             connector_wire: Default::default(),
         }
