@@ -875,7 +875,7 @@ fn walk_ir_expr_for_prompt(
             }
         }
         IrExprKind::Call { kind, args, .. } => {
-            if let IrCallKind::Prompt { def_id } = kind {
+            if let IrCallKind::Prompt { def_id, .. } = kind {
                 if let Some(prompt) = prompt_map.get(def_id) {
                     *found = emit_prompt_dispatch(prompt);
                     if found.is_some() {

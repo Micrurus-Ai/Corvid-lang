@@ -1708,6 +1708,10 @@ pub enum IrCallKind {
     /// Prompt call. Codegen routes through the LLM runtime.
     Prompt {
         def_id: DefId,
+        /// The local holding the route arm that chose this call's model
+        /// (-1 when no arm held), set only by native code's rewrite of a
+        /// prompt whose route has guards (native prompt routes GR-1).
+        route_arm: Option<LocalId>,
     },
     /// Agent call — recursion or composition.
     Agent {

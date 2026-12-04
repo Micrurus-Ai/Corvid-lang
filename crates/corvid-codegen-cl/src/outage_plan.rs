@@ -40,6 +40,10 @@ pub struct OutagePlan {
     /// call's status (library failures LF-1): an `approve` the approver
     /// refuses is then a failure that unwinds, not a trap.
     pub library: bool,
+    /// Each prompt whose route has guards, with its arms in order: the
+    /// agent its guard was lifted into (`route_lift`), or `None` for `_`
+    /// (native prompt routes GR-1).
+    pub routes: HashMap<DefId, Vec<Option<(DefId, String)>>>,
 }
 
 impl OutagePlan {
@@ -56,6 +60,7 @@ impl OutagePlan {
         let mut plan = OutagePlan {
             names: ir.agents.iter().map(|agent| (agent.id, agent.name.clone())).collect(),
             library,
+            routes: route_arms(ir),
             ..OutagePlan::default()
         };
         // Both sets only grow, so this reaches a fixed point.
@@ -307,4 +312,30 @@ fn block_approves(block: &IrBlock) -> bool {
         IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => block_approves(body),
         _ => false,
     })
+}
+
+/// Each prompt whose route has a guard, with each arm's lifted guard agent
+/// (by `route_lift::route_agent_name`) or `None` for the wildcard. A guard
+/// whose agent was not lifted leaves the prompt out, and lowering then
+/// refuses its route.
+fn route_arms(ir: &IrFile) -> HashMap<DefId, Vec<Option<(DefId, String)>>> {
+    ir.prompts
+        .iter()
+        .filter(|prompt| prompt.route.iter().any(|arm| matches!(arm.pattern, corvid_ir::IrRoutePattern::Guard(_))))
+        .filter_map(|prompt| {
+            let arms = prompt
+                .route
+                .iter()
+                .enumerate()
+                .map(|(arm, route)| match route.pattern {
+                    corvid_ir::IrRoutePattern::Wildcard => Some(None),
+                    corvid_ir::IrRoutePattern::Guard(_) => {
+                        let name = crate::route_lift::route_agent_name(&prompt.name, arm);
+                        ir.agents.iter().find(|agent| agent.name == name).map(|agent| Some((agent.id, name)))
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some((prompt.id, arms))
+        })
+        .collect()
 }

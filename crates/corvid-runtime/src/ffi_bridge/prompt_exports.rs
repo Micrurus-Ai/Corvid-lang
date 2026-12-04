@@ -104,6 +104,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
         .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
+    // A guarded route where no arm held fails as on the interpreter.
+    if route_arm == -2 {
+        record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+        let error = crate::RuntimeError::NoMatchingRoute { prompt: prompt_name.clone() };
+        return fail(format!("corvid: prompt `{prompt_name}`: {error}"), None, payload);
+    }
     // A routed prompt records which arm chose its model, through the
     // selection the interpreter makes too.
     if let Ok(arm) = usize::try_from(route_arm) {

@@ -2321,7 +2321,7 @@ impl<'ir> Interpreter<'ir> {
                     &self.types_by_id,
                 )))
             }
-            IrCallKind::Prompt { def_id } => {
+            IrCallKind::Prompt { def_id, .. } => {
                 self.dispatch_prompt_expr(*def_id, callee_name, &arg_values, span)
                     .await
             }

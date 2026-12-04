@@ -68,6 +68,10 @@ pub fn lower_file(
     // A `parallel:` arm becomes one call of an agent with the locals it
     // reads, so native code runs every arm through one entry signature
     // (native parallel arms NP-3c).
+    // Each guard of a prompt's route becomes an agent the expansion calls
+    // before the prompt (native prompt routes GR-1).
+    let routes_lifted = crate::route_lift::lift_prompt_routes(ir);
+    let ir = routes_lifted.as_ref().unwrap_or(ir);
     let parallel_lifted = crate::outage_lift::lift_parallel_arms(ir);
     let ir = parallel_lifted.as_ref().unwrap_or(ir);
     let lifted = crate::outage_lift::lift_failing_arms(ir);

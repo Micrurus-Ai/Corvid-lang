@@ -341,7 +341,7 @@ mod tests {
     fn prompt_call(args: Vec<IrExpr>, span: Span) -> IrExpr {
         IrExpr {
             kind: IrExprKind::Call {
-                kind: IrCallKind::Prompt { def_id: DefId(7) },
+                kind: IrCallKind::Prompt { def_id: DefId(7), route_arm: None },
                 callee_name: "classify".into(),
                 args,
             },

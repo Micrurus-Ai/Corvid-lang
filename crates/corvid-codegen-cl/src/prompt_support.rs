@@ -28,8 +28,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
         "`calibrated`"
     } else if prompt.capability_required.is_some() || prompt.output_format_required.is_some() {
         "a required capability or output format"
-    } else if !prompt.route.is_empty() && native_prompt_model(prompt).is_none() {
-        "a `route:` with guards"
     } else if !prompt.progressive.is_empty() {
         "`progressive` stages"
     } else if prompt.rollout.is_some() {
