@@ -234,9 +234,15 @@ fn expr_is_grounded(
 ) -> bool {
     match expr {
         corvid_ast::Expr::Call { callee, args, .. } => {
-            // A `nearest` search of a `grounded` table (embeddings E4c-1).
+            // A read of a `grounded` table (embeddings E4c-1, grounded reads
+            // GR-2): a query that returns rows, or a `get`.
             if crate::table_ops::table_query_call(callee, args, file, &resolved.symbols, &resolved.bindings)
                 .is_some_and(|query| query.yields_grounded())
+            {
+                return true;
+            }
+            if crate::table_ops::table_call_target(callee, file, &resolved.symbols, &resolved.bindings)
+                .is_some_and(|(table, op)| op.yields_grounded(table))
             {
                 return true;
             }
@@ -342,7 +348,53 @@ fn expr_is_grounded(
         // A list holding a grounded item is grounded (provenance through
         // collections P1).
         corvid_ast::Expr::List { items, .. } => items.iter().any(|item| expr_is_grounded(item, file, resolved, registry, grounded)),
+        // A `match` is a proven source when every arm is. A name an arm's
+        // pattern binds out of a grounded scrutinee, such as the row in
+        // `Some(row)` of a grounded table's `get`, is grounded with it.
+        corvid_ast::Expr::Match { scrutinee, arms, .. } => {
+            let from_grounded = expr_is_grounded(scrutinee, file, resolved, registry, grounded);
+            !arms.is_empty()
+                && arms.iter().all(|arm| {
+                    if !from_grounded {
+                        return expr_is_grounded(&arm.body, file, resolved, registry, grounded);
+                    }
+                    let mut with_bound = grounded.clone();
+                    bind_pattern_locals(&arm.pattern, resolved, &mut with_bound);
+                    expr_is_grounded(&arm.body, file, resolved, registry, &with_bound)
+                })
+        }
         _ => false,
+    }
+}
+
+/// Add every local `pattern` binds to `grounded`.
+fn bind_pattern_locals(pattern: &corvid_ast::Pattern, resolved: &corvid_resolve::Resolved, grounded: &mut HashSet<LocalId>) {
+    use corvid_ast::Pattern;
+    let bind = |span: &corvid_ast::Span, grounded: &mut HashSet<LocalId>| {
+        if let Some(Binding::Local(id)) = resolved.bindings.get(span) {
+            grounded.insert(*id);
+        }
+    };
+    match pattern {
+        Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
+        Pattern::Name { name, .. } => bind(&name.span, grounded),
+        Pattern::At { name, inner, .. } => {
+            bind(&name.span, grounded);
+            bind_pattern_locals(inner, resolved, grounded);
+        }
+        Pattern::Variant { args, .. } => {
+            for arg in args {
+                bind_pattern_locals(arg, resolved, grounded);
+            }
+        }
+        Pattern::Record { fields, .. } => {
+            for field in fields {
+                match &field.pattern {
+                    Some(inner) => bind_pattern_locals(inner, resolved, grounded),
+                    None => bind(&field.name.span, grounded),
+                }
+            }
+        }
     }
 }
 

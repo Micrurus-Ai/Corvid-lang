@@ -346,7 +346,7 @@ An embedding only means something beside embeddings from the same model, so its 
 - **Each result says how close it is.** A search returns `Ranked<Row>`, the row as `item` and its `score`. It has one `{item, score}` shape in every client, and the row's vector is never sent to a page. Only a search makes a score: there is no constructor, and a prompt cannot claim one.
 - **On PostgreSQL** the column is pgvector's `vector(N)` with its model recorded on the column, and `searched approximately` builds an HNSW index. It is written in source because it can return different rows at the margin.
 - **Or no provider at all.** `import model "models/all-MiniLM-L6-v2" as minilm` makes `Embedding<minilm>` from a sentence-transformers folder, in-process and offline, its length read from the folder and its identity the folder's files; with the local reranker a program embeds, searches and reranks with nothing leaving the machine.
-- **A table of retrieved knowledge says so.** `table Chunk grounded:` makes each `nearest` result `Grounded<Ranked<Chunk>>`, with its row as the source, so a prompt can be required to cite the results (`cites found strictly`) and its answer carries the rows it came from.
+- **A table of retrieved knowledge says so.** `table Chunk grounded:` makes every row read from it grounded, with the row as its source: a `nearest` result is `Grounded<Ranked<Chunk>>`, and a `where`, `all` or `get` read is `Grounded<Chunk>`. A field of a grounded row keeps the row's sources. So a prompt can be required to cite what was found by meaning or by keyword (`cites found strictly`), and its answer carries the rows it came from.
 - **`text.chunks(size)`** splits a document into overlapping pieces to embed.
 
 ```corvid
