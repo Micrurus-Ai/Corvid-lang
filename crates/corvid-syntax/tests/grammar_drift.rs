@@ -496,7 +496,7 @@ extend Customer:
     encryption: key(secret("IDENTITY_DATA_KEY"), previous: secret("IDENTITY_DATA_KEY_2025"))
     provider github
     provider google:
-        keep_token: scopes("openid", "https://www.googleapis.com/auth/calendar.readonly")
+        keep_token: scopes("openid", "https://www.googleapis.com/auth/calendar.readonly"), refreshed
     provider oidc "https://example.org/.well-known/openid-configuration" as workplace
     session:
         lifetime: 8h

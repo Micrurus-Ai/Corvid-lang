@@ -595,6 +595,23 @@ impl<'a> Parser<'a> {
             break;
         }
         self.expect(TokKind::RParen, "`)` after the scopes")?;
+        // `, refreshed` (user credentials C3b): keep the refresh token too.
+        let refreshed = if matches!(self.peek(), TokKind::Comma) {
+            self.bump();
+            if !self.peek_ident_is("refreshed") {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: crate::parser::describe_token(self.peek()),
+                        expected: "`refreshed` after the scopes, to renew the kept token when it expires".into(),
+                    },
+                    span: self.peek_span(),
+                });
+            }
+            self.bump();
+            true
+        } else {
+            false
+        };
         let span = start.merge(self.prev_span());
         self.expect_newline()?;
         self.skip_newlines();
@@ -602,7 +619,7 @@ impl<'a> Parser<'a> {
             return Err(expected(self.peek(), self.peek_span()));
         }
         self.bump(); // Dedent
-        Ok(corvid_ast::KeepToken { scopes, span })
+        Ok(corvid_ast::KeepToken { scopes, refreshed, span })
     }
 
     /// `session:` sub-block with lifetime / same_site / cookie flags /

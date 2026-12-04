@@ -54,6 +54,20 @@ fn a_kept_provider_publishes_its_scopes_and_a_plain_one_does_not() {
     assert_eq!(json[0]["name"], "google");
     assert!(json[0].get("kept_token_scopes").is_none(), "a plain provider keeps nothing: {json}");
     assert_eq!(json[1]["kept_token_scopes"], serde_json::json!(["repo", "read:org"]), "{json}");
+    assert!(json[1].get("kept_token_refreshed").is_none(), "kept, not renewed: {json}");
+}
+
+/// User credentials C3b: `, refreshed` compiles, and the contract says the
+/// kept token is renewed.
+#[test]
+fn a_refreshed_token_is_published_as_renewed() {
+    let refreshed = PROGRAM.replace("keep_token: scopes(\"repo\", \"read:org\")", "keep_token: scopes(\"repo\", \"read:org\"), refreshed");
+    assert!(errors(&refreshed).is_empty(), "{:#?}", errors(&refreshed));
+    let contract = compile_to_application_contract_with_config(&refreshed, "app.cor", "test", None).unwrap();
+    let json = serde_json::to_value(&contract.identities[0].providers).unwrap();
+    assert_eq!(json[1]["kept_token_refreshed"], true, "{json}");
+    let misspelled = PROGRAM.replace("scopes(\"repo\", \"read:org\")", "scopes(\"repo\", \"read:org\"), refresh");
+    assert!(errors(&misspelled).iter().any(|e| e.contains("refreshed")), "{:#?}", errors(&misspelled));
 }
 
 #[test]
@@ -70,7 +84,7 @@ async fn the_token_is_the_persons_own_and_absent_until_kept() {
     let runtime = Runtime::builder().build();
     let run = |id: &str| run_ir_with_runtime(&ir, Some("has_github"), vec![caller(id)], &runtime);
     assert!(matches!(run("ada").await.expect("runs"), Value::Bool(false)), "nothing kept yet");
-    runtime.caller_tokens().keep("ada", "github", corvid_crypto::Secret::from_text("gho_ada".to_string()), None).unwrap();
+    runtime.caller_tokens().keep("ada", "github", corvid_crypto::Secret::from_text("gho_ada".to_string()), None, None).unwrap();
     assert!(matches!(run("ada").await.expect("runs"), Value::Bool(true)));
     assert!(matches!(run("bo").await.expect("runs"), Value::Bool(false)), "another person's token is never read");
 }

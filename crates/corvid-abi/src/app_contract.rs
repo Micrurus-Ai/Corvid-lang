@@ -365,6 +365,11 @@ pub struct ContractProvider {
     /// is ever part of the contract.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_token_scopes: Vec<String>,
+    /// Whether the kept token is renewed when it expires (user credentials
+    /// C3b, `keep_token: scopes(...), refreshed`), so a settings page can
+    /// say the person stays connected. Sign-in then asks for offline access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept_token_refreshed: bool,
 }
 
 /// The login-session posture surfaced to clients.
@@ -1237,18 +1242,21 @@ fn contract_identity(decl: &corvid_ast::IdentityDecl) -> ContractIdentity {
         .iter()
         .map(|p| {
             let kept_token_scopes = p.keep_token.as_ref().map(|keep| keep.scopes.clone()).unwrap_or_default();
+            let kept_token_refreshed = p.keep_token.as_ref().is_some_and(|keep| keep.refreshed);
             match &p.kind {
                 ProviderKind::Oidc { discovery_url, alias } => ContractProvider {
                     kind: "oidc".into(),
                     name: alias.name.clone(),
                     discovery_url: Some(discovery_url.clone()),
                     kept_token_scopes,
+                    kept_token_refreshed,
                 },
                 other => ContractProvider {
                     kind: other.wire_name(),
                     name: other.wire_name(),
                     discovery_url: None,
                     kept_token_scopes,
+                    kept_token_refreshed,
                 },
             }
         })

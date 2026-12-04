@@ -113,9 +113,19 @@ Notes on the shape:
   (E0732). `corvid serve` with a data directory keeps each token sealed
   to its provider and person in `kept_tokens.sqlite`, so it survives a
   restart and another instance sharing the directory reads it; signing
-  out of a person's last session deletes their tokens. **Narrowed for
-  now:** refreshing an expired token is planned (C3b), and native code
-  refuses `by.token` by name (C4).
+  out of a person's last session deletes their tokens. Add `, refreshed`
+  (`keep_token: scopes("repo"), refreshed`) to keep the person connected:
+  sign-in then asks for offline access (Google's `access_type=offline`,
+  the `offline_access` scope for Microsoft and generic OIDC providers;
+  GitHub, Slack, Discord and Apple return a refresh token under the app's
+  own settings) and keeps the refresh token, sealed the same way. When
+  `by.token(...)` finds the token expired, it is renewed once at the
+  provider, for every request waiting on it, and the new pair is kept. A
+  provider that refuses the refresh deletes both tokens, so the read is
+  `None` and the program offers sign-in again; a provider that cannot be
+  reached keeps them for the next read. A replay never contacts the
+  provider. The contract marks the provider `kept_token_refreshed`.
+  **Narrowed for now:** native code refuses `by.token` by name (C4).
 - A provider's webhook is a verified route:
   `route POST "/webhooks/stripe" body PaymentEvent verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json Nothing:`.
   `corvid serve` checks the signature over the exact bytes that arrived
