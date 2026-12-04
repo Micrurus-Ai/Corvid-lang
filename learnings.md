@@ -1,6 +1,6 @@
 # Corvid — learnings
 
-Wrap the action button and its status and result elements in a region with `data-corvid-form-region data-corvid-form-progress` to follow a signed-in action. Each group reports its own running, completed, errored and cancelled branches. A reconnect reads the same run. Queued and waiting batch actions keep the form subscribed. Durable runs retain their group counts across server restarts. After success or failure, the form shows the action's HTTP status and JSON body. [Runnable form](scripts/fan_out_progress.cor) and [Action form reference](docs/reference/cli.md)
+Wrap the action button and its status and result elements in a region with `data-corvid-form-region data-corvid-form-progress` to follow a signed-in action. Each group reports its own running, completed, errored and cancelled branches. A reconnect reads the same run. Queued and waiting batch actions keep the form subscribed. Durable runs retain their group counts across server restarts. Add a stable region `id` and `data-corvid-form-resume` to make its page URL reopen the same authorized run. After success, failure or cancellation, the form shows the action's HTTP status and JSON body. [Runnable form](scripts/fan_out_progress.cor) and [Action form reference](docs/reference/cli.md)
 
 `@budget` is exact at compile time too. Three $0.10 calls fit `@budget($0.30)`, and a budget error shows each amount with all its digits, such as `$0.300`, so a tiny cost never reads as `$0.000`.
 

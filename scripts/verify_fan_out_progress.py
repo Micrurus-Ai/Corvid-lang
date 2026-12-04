@@ -170,7 +170,56 @@ def verify(cli, channel):
         assert message == "Run unavailable or expired." and len(posts) == 4
         missing_paths = {path for path, code, _ in proxy.requests if code == 404}
         assert {receipt["progress"], admission.value.headers["location"]} <= missing_paths
-        print("Verified live counts, GET reconnect, both terminal results, synchronous form, session loss and missing run.")
+        print("Verified live counts, GET reconnect, success and failure results, synchronous form, session loss and missing run.")
+
+        with temporary_project() as durable_root:
+            verify_durable_resume(cli, durable_root, env, secret, browser)
+
+
+def verify_durable_resume(cli, root, env, secret, browser):
+    (root / "src").mkdir()
+    shutil.copyfile(Path(__file__).with_name("fan_out_durable_progress.cor"), root / "src/batch.cor")
+    env = dict(env, CORVID_SERVE_DATA_DIR=str(root / "state"), CORVID_TEST_MOCK_LLM="1", CORVID_TEST_MOCK_LLM_REPLIES='{"classify":"shipping"}')
+    env.pop("CORVID_MODEL", None)
+    context = browser.new_context()
+    posts = []
+    context.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+    with serve(cli, root, env, source="src/batch.cor") as url:
+        auth = root / "state/auth.sqlite"
+        headers = seed_session(auth, "bea", "public", secret)
+        set_role(auth, "bea", "editor", True)
+        context.add_cookies([{"url": url, "name": k, "value": v.value, "httpOnly": k == "corvid_session"}
+                             for k, v in SimpleCookie(headers["Cookie"]).items()])
+        page = context.new_page()
+        page.goto(url)
+        with page.expect_response("**/actions/classify_all") as admission:
+            page.get_by_role("button", name="Classify").click()
+        run = admission.value.json()["run"]
+        status = page.get_by_role("status")
+        expect(status).to_contain_text("Action waiting.", timeout=15000)
+        expect(status).to_contain_text("of 2 finished")
+        saved_url = page.url
+        assert run in urlsplit(saved_url).fragment
+        page.close()
+
+    with serve(cli, root, env, port=urlsplit(url).port, source="src/batch.cor"):
+        page = context.new_page()
+        page.goto(saved_url)
+        status = page.get_by_role("status")
+        expect(status).to_contain_text("of 2 finished", timeout=15000)
+        assert posts == [url + "/actions/classify_all"]
+        with urlopen(url + "/.well-known/corvid") as response:
+            action = next(a for a in json.load(response)["actions"] if a["name"] == "classify_all")
+        cancel = action["progress"]["cancel"].format(run=run)
+        reply = context.request.post(url + cancel, headers=headers)
+        assert reply.status in (200, 202), reply.text()
+        expect(status).to_contain_text("Action cancelled (HTTP 499).", timeout=15000)
+        result = page.locator("[data-corvid-form-result]").text_content()
+        assert json.loads(result)["error"] == "cancelled"
+        expect(page.get_by_role("button", name="Classify")).to_be_enabled()
+    context.close()
+    print("Reopened a durable fan-out after closing Edge's page and restarting serve. "
+          "Recovered group counts with one action POST and rendered the authorized cancellation result.")
 
 
 if __name__ == "__main__":

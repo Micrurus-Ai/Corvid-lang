@@ -1,4 +1,4 @@
-const terminalStates = new Set(["succeeded", "failed"]);
+const terminalStates = new Set(["succeeded", "failed", "cancelled"]);
 const activeStates = new Set(["queued", "running", "waiting"]);
 
 // Both read URLs come from this invocation's authorized POST receipt.
@@ -36,11 +36,49 @@ function describeGroups(groups) {
     });
 }
 
+function refusedRead(status) {
+    return {401: "Sign in to read this run.", 403: "Permission denied. Check your access.",
+        404: "Run unavailable or expired."}[status];
+}
+
+export function rememberRun(region, action, run) {
+    if (!region.id || !region.hasAttribute("data-corvid-form-resume")) return;
+    const url = new URL(location.href);
+    url.hash = new URLSearchParams({"corvid-run": run, action, region: region.id});
+    history.replaceState(history.state, "", url);
+}
+
+export async function resumeRun(run, action, capability, status, output) {
+    const result = runUrl(capability.status.replace("{run}", run), location.href);
+    const progress = runUrl(capability.stream.replace("{run}", run), location.href);
+    output?.replaceChildren();
+    status.textContent = "Reading action progress.";
+    const reply = await readStatus(result);
+    const refusal = refusedRead(reply.status);
+    if (refusal) {
+        status.textContent = refusal;
+        return;
+    }
+    if (!reply.ok) throw new Error("Status unavailable");
+    const snapshot = await reply.json();
+    if (snapshot.run !== run || snapshot.action !== action) throw new Error("Unexpected action run");
+    return followRun(run, progress, result, status, output);
+}
+
+function readStatus(url) {
+    return fetch(url, {mode: "same-origin", redirect: "error", cache: "no-store",
+        headers: {Accept: "application/json"}});
+}
+
 // Internal browser form handler. EventSource retries only the authorized read.
 export async function showRunProgress(response, receipt, status, output) {
     if (typeof receipt.run !== "string" || !receipt.run) throw new Error("Missing run ID");
     const progress = runUrl(receipt.progress, response.url);
     const result = runUrl(response.headers.get("Location"), response.url);
+    return followRun(receipt.run, progress, result, status, output);
+}
+
+async function followRun(run, progress, result, status, output) {
     const source = new EventSource(progress);
     let cursor = -1n;
     let lastSnapshot = "";
@@ -68,7 +106,7 @@ export async function showRunProgress(response, receipt, status, output) {
                 const id = BigInt(event.lastEventId);
                 if (id <= cursor) return;
                 const snapshot = JSON.parse(event.data);
-                if (snapshot.run !== receipt.run || !Array.isArray(snapshot.groups) ||
+                if (snapshot.run !== run || !Array.isArray(snapshot.groups) ||
                     (!activeStates.has(snapshot.state) && !terminalStates.has(snapshot.state))) throw new Error();
                 const groups = describeGroups(snapshot.groups);
                 cursor = id;
@@ -83,16 +121,15 @@ export async function showRunProgress(response, receipt, status, output) {
     });
     if (state) {
         try {
-            const reply = await fetch(result, {mode: "same-origin", redirect: "error", cache: "no-store",
-                headers: {Accept: "application/json"}});
-            if ([401, 403, 404].includes(reply.status)) {
-                status.textContent = reply.status === 401 ? "Sign in to read this run." :
-                    reply.status === 403 ? "Permission denied. Check your access." : "Run unavailable or expired.";
+            const reply = await readStatus(result);
+            const refusal = refusedRead(reply.status);
+            if (refusal) {
+                status.textContent = refusal;
                 return status.textContent;
             }
             if (!reply.ok) throw new Error();
             const value = await reply.json();
-            if (value.run !== receipt.run || !terminalStates.has(value.state) ||
+            if (value.run !== run || !terminalStates.has(value.state) ||
                 (state !== "closed" && value.state !== state) || !Number.isInteger(value.result?.status) ||
                 value.result.status < 100 || value.result.status > 599 || !Object.hasOwn(value.result, "body")) {
                 throw new Error();

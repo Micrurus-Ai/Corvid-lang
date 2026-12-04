@@ -494,10 +494,10 @@ pub(crate) fn cmd_serve(
         let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
             .map(|action| &action.callable.name).collect();
         let progress: Vec<_> = contract.actions.iter().filter_map(|action| {
-            action.progress.as_ref().map(|capability| (&action.callable.name, &capability.prefer))
+            action.progress.as_ref().map(|capability| (&action.callable.name, capability))
         }).collect();
         let forms = Bytes::from(format!(
-            "const liveFormActions = new Set({});\nconst progressPreferences = new Map({});\n{}",
+            "const liveFormActions = new Set({});\nconst progressCapabilities = new Map({});\n{}",
             serde_json::to_string(&ordinary)?,
             serde_json::to_string(&progress)?,
             include_str!("serve_cmd/action-forms.js")

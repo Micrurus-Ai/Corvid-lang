@@ -40,6 +40,7 @@ for (const [state, code, body] of [
     ["failed", 500, {detail: "Model unavailable"}],
     ["failed", 200, {err: "Review required"}],
     ["succeeded", 200, [1, 2]],
+    ["cancelled", 499, {error: "cancelled"}],
 ]) {
     reply = Response.json({run: "r1", state, groups: [], result: {status: code, body}});
     const done = showRunProgress(response, receipt, status, output);
@@ -64,9 +65,6 @@ for (const [state, code, body] of [
 const invalid = showRunProgress(response, receipt, status, output);
 snapshot("1", "running", [{...group, total: 1}]);
 assert.equal(await invalid, "Invalid action progress.");
-const cancelled = showRunProgress(response, receipt, status, output);
-snapshot("1", "cancelled", []);
-assert.equal(await cancelled, "Invalid action progress.");
 for (const [code, message] of [[401, "Sign in to read this run."], [403, "Permission denied. Check your access."],
     [404, "Run unavailable or expired."]]) {
     reply = new Response(null, {status: code});
@@ -77,5 +75,5 @@ for (const [code, message] of [[401, "Sign in to read this run."], [403, "Permis
     assert.equal(output.text, "");
 }
 await assert.rejects(showRunProgress(response, {...receipt, progress: "//elsewhere.example/"}, status, output));
-assert.equal(reads, 6);
+assert.equal(reads, 7);
 console.log("Passed snapshot replacement, count, reconnect-state and terminal receipt fixtures.");

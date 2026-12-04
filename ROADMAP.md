@@ -2,7 +2,7 @@
 
 Frontend stream views reuse the existing route stream events and public JSON item encoding. The [frontend work order](docs/frontend-roadmap.md#active-frontend-work-order) tracks browser verification and wider renderer support.
 
-- [ ] Restore an authorized run handle when a progress form reopens and show durable fan-out counts when the backend persists them. Durable batch runs currently report an empty group list.
+- [x] Restore an authorized run handle when a named progress region opts into reopening. Read persisted durable fan-out counts through the same stream and show the result after success, failure or cancellation.
 
 The [live fan-out form](docs/proposals/live-fan-out-progress.md#opt-in-from-a-browser-form) uses the action contract's progress preference so authors can choose which forms display intermediate counts. The frontend work order links the hosted Edge receipt for live counts, reconnect and terminal outcomes.
 

@@ -27,7 +27,7 @@ data: {"run":"r1","state":"running","groups":[{"id":"g1","parent":null,"label":"
 
 Show **12 of 40 finished**, with nine successful, one errored and two cancelled. Pending equals total minus running and all terminal counts. A zero-item group closes at zero. Give each group instance its own ID; for nested groups use a parent reference such as `{"group":"g1","index":3}`. Never sum nested groups into the parent's item count.
 
-Capture the snapshot and register the subscription atomically. Send the current snapshot immediately on first connection and reconnect, including when the cursor is behind retained history. A client replaces its state and ignores duplicate or older IDs. Slow clients can skip intermediate snapshots. On action termination send a final snapshot with run state `succeeded` or `failed`, then close. Serve reports cancellation in branch counts. The client stops reconnecting and reads the status URL. Closing one group does not end the run; disconnecting alone does not mean cancellation.
+Capture the snapshot and register the subscription atomically. Send the current snapshot immediately on first connection and reconnect, including when the cursor is behind retained history. A client replaces its state and ignores duplicate or older IDs. Slow clients can skip intermediate snapshots. On action termination send a final snapshot with run state `succeeded`, `failed` or `cancelled`, then close. Serve reports cancellation in branch counts. The client stops reconnecting and reads the status URL. Closing one group does not end the run; disconnecting alone does not mean cancellation.
 
 ## Producer and acceptance
 
@@ -43,6 +43,8 @@ The enhanced action form can recognize an admitted run by its JSON receipt. Use 
 
 A page opts its enhanced form region into progress with `data-corvid-form-progress`. The form sends the contract's preference on its ordinary action POST when that capability exists. An explicit region keeps existing receipt fields, page refreshes and live-page actions on their established submission paths unless the author asks for progress. The server supplies the counts and result for both the form and an independently authorized assistant. A terminal status read displays the action's own HTTP status and JSON body. When EventSource closes on an HTTP error, a status GET distinguishes lost access from a missing run without resubmitting the action.
 
+A region with a stable HTML `id` can also declare `data-corvid-form-resume`. On admission the form puts its region, action name and opaque run ID in the page URL fragment. Opening that URL again reads the contract's status and stream endpoints. The authorized status must name the same action before its result is shown. This keeps handles out of server request URLs for the page and allows several tabs to follow different invocations. Browser storage keyed only by page or action would let one tab overwrite another tab's run. The ordinary progress opt-in keeps the page URL intact.
+
 ## Backend, as built (2026-12-03)
 
 FP-1 to FP-4 are on `main`; FP-5 (native fan-out) remains.
@@ -52,9 +54,9 @@ FP-1 to FP-4 are on `main`; FP-5 (native fan-out) remains.
 - **Contract:** every action that requires a sign-in carries `"progress": {"prefer": "respond-async", "status": "/runs/{run}", "stream": "/runs/{run}/progress"}`. An action that runs without a sign-in has no one to bind a run to, so `Prefer: respond-async` on one answers `400` `respond_async_needs_sign_in`.
 - **Receipt:** `POST /actions/<name>` with `Prefer: respond-async` runs every check as before, then answers `202` with `{"kind":"action_run","run":"r…","progress":"/runs/r…/progress"}`, `Location: /runs/r…` and `Cache-Control: private, no-store`. A run ID is a random URL-safe token after `r`.
 - **Status:** `GET /runs/<run>` answers `{"run","state","groups":[…],"action"}`, and once the run has ended also `"result": {"status": <the reply's HTTP status>, "body": <the reply's JSON>}`.
-- **Stream:** `GET /runs/<run>/progress` sends `event: progress` with a decimal `id:` and the snapshot as `data:`. The current snapshot comes first. The last one carries `succeeded` or `failed`, and the stream then closes.
+- **Stream:** `GET /runs/<run>/progress` sends `event: progress` with a decimal `id:` and the snapshot as `data:`. The current snapshot comes first. The last one carries `succeeded`, `failed` or `cancelled`, and the stream then closes.
 - **Authorization:** each read checks the action's own `requires` afresh, through the session or an assistant grant that covers the action, and must come from the person and tenant who started the run. Anyone else gets `404`. A stream rechecks before each event and every second while idle. When access is lost it ends without a final snapshot, and the reads then answer `401` (a revoked role ends its session) or `403`.
 - **Retention:** a transient run lives in memory, so a restart loses it. A finished run stays readable for 15 minutes.
+- **Cancellation:** The authorized [cancel endpoint](cancel-a-run.md) can end a run with a 499 result. A sibling cancelled by a branch failure still counts toward the failed run?s group totals.
 - **Not yet:**
-  - A whole run cannot be cancelled, so it ends `succeeded` or `failed`. A branch a sibling's failure cancelled is counted in `cancelled`.
   - `corvid serve` runs actions on the interpreter. Native code reports through the same group lifecycle, proven by a runtime test, but serve does not yet run native code.
