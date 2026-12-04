@@ -199,11 +199,13 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
                 super::outage::hoist_checked_call(expr, cx, next, output);
             }
         }
-        WrappingBinOp { left, right, .. }
-        | Index {
-            target: left,
-            index: right,
-        } => expand_operands(
+        Index { target, index } => {
+            expand_operands([target.as_mut(), index.as_mut()].into_iter(), cx, next, output);
+            if cx.outages.traps(expr) {
+                super::outage::hoist_checked_call(expr, cx, next, output);
+            }
+        }
+        WrappingBinOp { left, right, .. } => expand_operands(
             [left.as_mut(), right.as_mut()].into_iter(),
             cx,
             next,

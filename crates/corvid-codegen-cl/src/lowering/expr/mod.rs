@@ -48,6 +48,7 @@ pub(super) fn checked_list_slot(
     list: ClValue,
     index: ClValue,
 ) -> ClValue {
+    let held = runtime.arith_held.replace(false);
     let length = builder.ins().load(I64, MemFlags::trusted(), list, 0);
     // Negative signed indices also exceed the length as unsigned integers.
     let valid = builder.ins().icmp(IntCC::UnsignedLessThan, index, length);
@@ -56,6 +57,29 @@ pub(super) fn checked_list_slot(
     builder.ins().brif(valid, next, &[], trap, &[]);
     builder.switch_to_block(trap);
     builder.seal_block(trap);
+    if held {
+        // A read the expansion hoisted in a library (library failures
+        // LF-3b): hold the failure and read a zeroed stand-in slot, which
+        // the slot test after this statement unwinds past before use.
+        let failed = module.declare_func_in_func(runtime.library_index_failed, builder.func);
+        builder.ins().call(failed, &[index, length]);
+        let stand_in = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
+        let zero = builder.ins().iconst(I64, 0);
+        builder.ins().stack_store(zero, stand_in, 0);
+        let address = builder.ins().stack_addr(I64, stand_in, 0);
+        let join = builder.create_block();
+        builder.append_block_param(join, I64);
+        builder.ins().jump(join, &[address.into()]);
+        builder.switch_to_block(next);
+        builder.seal_block(next);
+        let offset = builder.ins().imul_imm(index, 8);
+        let buffer = builder.ins().load(I64, MemFlags::trusted(), list, 8);
+        let slot = builder.ins().iadd(buffer, offset);
+        builder.ins().jump(join, &[slot.into()]);
+        builder.switch_to_block(join);
+        builder.seal_block(join);
+        return builder.block_params(join)[0];
+    }
     let report = module.declare_func_in_func(runtime.list_bounds_error, builder.func);
     builder.ins().call(report, &[index, length]);
     builder.ins().trap(clir::TrapCode::unwrap_user(1));
@@ -1373,7 +1397,13 @@ pub(super) fn lower_expr(
                 runtime,
             )?;
 
+            // A read the expansion hoisted in a library holds a bad index
+            // instead of trapping (library failures LF-3b).
+            if runtime.outage_plan.library && matches!(target.ty, Type::List(_)) {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
             let elem_addr = checked_list_slot(builder, module, runtime, list_ptr, idx_val);
+            runtime.arith_held.set(false);
             let elem_val = builder.ins().load(
                 elem_cl_ty,
                 cranelift_codegen::ir::MemFlags::trusted(),
