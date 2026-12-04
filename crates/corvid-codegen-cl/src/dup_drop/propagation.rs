@@ -224,12 +224,14 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             keys.iter_mut().zip(values).flat_map(|(key, value)| [key, value]),
             cx, next, output,
         ),
-        BuiltinMethod { receiver, args, .. } => expand_operands(
-            std::iter::once(receiver.as_mut()).chain(args),
-            cx,
-            next,
-            output,
-        ),
+        BuiltinMethod { receiver, args, .. } => {
+            expand_operands(std::iter::once(receiver.as_mut()).chain(args), cx, next, output);
+            // A Float to Int conversion is hoisted and tested in a library
+            // build (library failures LF-3c).
+            if cx.outages.traps(expr) {
+                super::outage::hoist_checked_call(expr, cx, next, output);
+            }
+        }
         TryRetry { .. } => super::outage::expand_try(expr, cx, next, output),
         _ => {}
     }
