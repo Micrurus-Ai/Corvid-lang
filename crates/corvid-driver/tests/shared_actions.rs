@@ -379,3 +379,23 @@ fn action_stays_an_ordinary_name_elsewhere() {
     let found = errors("agent run(action: String) -> String:\n    return action\n");
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// DC-2: `runs at once:` and `assistants:` are an action's first lines, in
+/// either order and each once; the count reaches the IR.
+#[test]
+fn an_actions_first_lines_take_runs_at_once_beside_assistants_in_either_order() {
+    let identity = "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        staff: \"archive.run\"\n\n";
+    for header in [
+        "    runs at once: 1\n    assistants: confirm \"Summarize every document.\"\n",
+        "    assistants: confirm \"Summarize every document.\"\n    runs at once: 1\n",
+        "    runs at once: 1\n",
+    ] {
+        let source = format!("{identity}action summarize_archive(folder: String) -> String requires permission(\"archive.run\"):\n{header}    return folder\n");
+        let ir = compile_to_ir(&source).unwrap_or_else(|e| panic!("{header}: {e:#?}"));
+        assert_eq!(ir.actions[0].runs_at_once, Some(1), "{header}");
+    }
+    let twice = format!("{identity}action summarize_archive(folder: String) -> String requires permission(\"archive.run\"):\n    runs at once: 1\n    runs at once: 2\n    return folder\n");
+    assert!(errors(&twice).iter().any(|e| e.contains("a second `runs at once:` line")), "{:#?}", errors(&twice));
+    let in_body = format!("{identity}action summarize_archive(folder: String) -> String requires permission(\"archive.run\"):\n    runs = 1\n    return folder\n");
+    assert!(errors(&in_body).is_empty(), "`runs` stays an ordinary name in a body: {:#?}", errors(&in_body));
+}

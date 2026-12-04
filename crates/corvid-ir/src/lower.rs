@@ -455,6 +455,7 @@ impl<'a> Lowerer<'a> {
                             policy: crate::types::IrRoutePolicy::from_ast(&spec.policy),
                             approval: spec.approval.clone(),
                             assistants: spec.assistants.clone(),
+                            runs_at_once: spec.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
                             span: spec.span,
                         });
                     }

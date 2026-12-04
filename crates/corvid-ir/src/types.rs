@@ -80,6 +80,9 @@ pub struct IrAction {
     pub approval: Option<corvid_ast::ApprovalSpec>,
     /// The `assistants:` line, when an assistant is offered the action.
     pub assistants: Option<corvid_ast::AssistantExposure>,
+    /// `runs at once: N` on the action (DC-2): at most N of its durable runs
+    /// busy at once, within the server's count.
+    pub runs_at_once: Option<u32>,
     pub span: Span,
 }
 

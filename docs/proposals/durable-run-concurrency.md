@@ -94,7 +94,7 @@ action customer_report(customer: CustomerId) -> Report requires role("staff"):
 
 ### Slices
 
-- [ ] DC-2. The grammar, the checks (range, at most the server's count, durable actions only), the lease that skips an action at its count, and a test where a heavy action at its count leaves a light action's run free to start.
+- [x] DC-2. The grammar, the checks (range, at most the server's count, durable actions only), the lease that skips an action at its count, and a test where a heavy action at its count leaves a light action's run free to start. Built 2026-12-04, after a working day without objection. The range is `E0731` (now naming its owner, a server or an action). Whether the action is durable and within the server's count is known where the contract is, so `corvid serve` refuses to start, naming the action, rather than the checker. The queue already held a per-task lease limit (`set_task_concurrency_limit`) and leased in order, skipping a task at its limit, so each durable action's run limit is written there at start: its own count, or the server's when it declares none, so a removed line lifts the limit an earlier start set. Tests: `an_actions_first_lines_take_runs_at_once_beside_assistants_in_either_order`, `an_actions_own_count_is_refused_where_it_could_limit_nothing` and `an_action_at_its_own_count_waits_while_another_action_runs`.
 
 ## Not in scope
 
