@@ -98,6 +98,11 @@ fn a_confirmed_request_that_failed_is_kept_apart_and_survives_a_restart() {
     assert_eq!(pending["requested_by"]["kind"], "assistant", "{waiting}");
     assert_eq!(pending["confirmation"]["status"], "pending");
     assert_eq!(pending["execution"]["status"], "pending");
+    // The page decides it from the history: the entry names the request the
+    // assistant was told waits, and when it expires.
+    let waiting_id = pending["confirmation"]["id"].as_str().expect("a waiting request is named");
+    assert_eq!(confirm, format!("/__confirmations/{waiting_id}/confirm"));
+    assert!(pending["confirmation"]["expires_ms"].as_u64().is_some(), "{pending}");
 
     let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
     assert_eq!(status, 200);
@@ -110,6 +115,7 @@ fn a_confirmed_request_that_failed_is_kept_apart_and_survives_a_restart() {
     assert_eq!(assistant["inputs"], json!({"card": 7, "to": "Done"}));
     assert_eq!(assistant["confirmation"]["status"], "confirmed");
     assert_eq!(assistant["confirmation"]["by"], "ana");
+    assert_eq!(assistant["confirmation"].get("id"), None, "a decided request is no longer named: {assistant}");
     assert_eq!(assistant["approval"], Value::Null, "no reviewer was needed");
     assert_eq!(assistant["execution"]["status"], "failed", "confirmed, and still failed: {assistant}");
     assert_eq!(assistant["execution"]["error"], json!({"card": 7, "revision": 4}), "the declared error, as the reply carries it: {assistant}");
@@ -158,6 +164,34 @@ fn another_persons_history_is_hidden_and_revoked_access_is_enforced() {
     assert_eq!(status, 401, "revoking the role ended the session");
     let (status, _) = call(&served, "GET", "/__activity", json!(null), &[]);
     assert_eq!(status, 401, "the history needs a sign-in");
+}
+
+/// The person confirms after losing the action's permission while their
+/// session stays open: the request is spent, so the history says they
+/// confirmed it and it did not run, and names no request still waiting.
+#[test]
+fn a_confirmation_refused_for_lost_permission_is_spent_in_the_history() {
+    let (dir, data) = project();
+    let ana = seed_actor(&data, "ana");
+    let served = start(dir.path());
+    let tool_call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "move_card", "arguments": {"card": 3, "to": "Done"}}});
+    let (_, proposed) = call(&served, "POST", "/mcp", tool_call, &ana);
+    let confirm = proposed["result"]["structuredContent"]["confirm"].as_str().unwrap().to_string();
+
+    // Take the role away in the store, as an administrator's tool would,
+    // without ending the session.
+    let auth = rusqlite::Connection::open(data.join("auth.sqlite")).unwrap();
+    auth.execute("delete from auth_actor_roles where actor_id = 'ana' and role = 'editor'", []).unwrap();
+    let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 403, "the action's own permission is checked afresh");
+
+    let (_, history) = call(&served, "GET", "/__activity", json!(null), &ana);
+    let entry = &history["activity"][0];
+    assert_eq!(entry["confirmation"]["status"], "confirmed", "{entry}");
+    assert_eq!(entry["confirmation"].get("id"), None, "no request waits any more: {entry}");
+    assert_eq!(entry["execution"]["status"], "refused", "{entry}");
+    let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 404, "the request was spent");
 }
 
 /// A grant for `move_card` at `confirm`, made by the person; its ID and
