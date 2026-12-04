@@ -9216,3 +9216,62 @@ fn every_builtin_method_grounds_or_is_refused_on_a_grounded_receiver() {
     }
     assert!(lifted > 50, "the walk reached the table: {lifted}");
 }
+
+// ------------------------------------------------------------------
+// Grounded methods GM-3: a `match` takes a grounded value apart by what
+// is inside it, and each name a pattern binds is grounded by the same
+// sources, as a field read is.
+// ------------------------------------------------------------------
+
+#[test]
+fn a_match_takes_a_grounded_value_apart_and_binds_grounded_parts() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent number_in_title(id: String) -> Grounded<Int>:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> n
+        Err(reason) -> fetch(id).pages
+
+@grounded_pure
+agent title_by_pattern(id: String) -> Grounded<String>:
+    return match fetch(id):
+        Doc {{ title, .. }} -> title
+
+agent is_guide(id: String) -> Int:
+    return match fetch(id).title.contains(\"guide\"):
+        true -> 1
+        false -> 0
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_dropping_a_bound_parts_sources() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String) -> Int:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> n
+        Err(reason) -> 0
+"
+    );
+    let c = check(&src);
+    assert!(has_grounded_pure_laundering(&c), "the bound number is grounded: {:?}", c.errors);
+}
+
+#[test]
+fn a_match_on_a_grounded_value_must_still_cover_every_case() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+agent partial(id: String) -> Int:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> 1
+"
+    );
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "a missing `Err` arm is still an error");
+}

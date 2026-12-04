@@ -273,6 +273,23 @@ agent shouted(word: String) -> List<Grounded<String>>:
             out.append(row.text.to_upper().replace("ROAD", "PATH"))
     return out
 
+agent labels(word: String) -> List<Grounded<String>>:
+    out: List<Grounded<String>> = []
+    for row in Chunk.all():
+        label = match row.text.contains(word):
+            true -> row.source
+            false -> row.id
+        out.append(label)
+    return out
+
+agent texts_by_pattern() -> List<Grounded<String>>:
+    out: List<Grounded<String>> = []
+    for row in Chunk.all():
+        text = match row:
+            Chunk { text, .. } -> text
+        out.append(text)
+    return out
+
 agent lengths() -> List<Grounded<Int>>:
     out: List<Grounded<Int>> = []
     for row in Chunk.all():
@@ -308,6 +325,39 @@ async fn a_keyword_lookup_of_a_grounded_table_carries_its_rows_as_sources() {
         assert!(
             lengths.iter_cloned().iter().all(|n| matches!(n, Value::Grounded(g) if matches!(g.inner.get(), Value::Int(_)))),
             "on {on}: each length is a grounded number"
+        );
+
+        // Grounded methods GM-3: a literal pattern decides on a grounded
+        // `Bool`, and a name a record pattern binds out of a grounded row
+        // is grounded by that row.
+        let strings = |value: Value| -> Vec<(String, bool, bool)> {
+            let Value::List(items) = value else { panic!("on {on}: a list") };
+            items
+                .iter_cloned()
+                .into_iter()
+                .map(|item| match item {
+                    Value::Grounded(g) => match g.inner.get() {
+                        Value::String(s) => (s.to_string(), g.provenance.has_source("Chunk[\"east\"]"), g.provenance.has_source("Chunk[\"north\"]")),
+                        other => panic!("on {on}: a string, got {other:?}"),
+                    },
+                    other => panic!("on {on}: grounded, got {other:?}"),
+                })
+                .collect()
+        };
+        let labels = run_ir_with_runtime(&ir, Some("labels"), vec![text("road")], &runtime_answering(&server, "unused")).await.expect("matches");
+        let mut labels = strings(labels);
+        labels.sort();
+        assert_eq!(labels, vec![("gazetteer".to_string(), true, false), ("north".to_string(), false, true)], "on {on}");
+        let by_pattern = run_ir_with_runtime(&ir, Some("texts_by_pattern"), vec![], &runtime_answering(&server, "unused")).await.expect("matches");
+        let mut by_pattern = strings(by_pattern);
+        by_pattern.sort();
+        assert_eq!(
+            by_pattern,
+            vec![
+                ("the river runs north to the sea".to_string(), false, true),
+                ("the road climbs east into the hills".to_string(), true, false),
+            ],
+            "on {on}: each bound text names its own row"
         );
 
         // A keyword lookup is cited strictly, and the answer names its row.

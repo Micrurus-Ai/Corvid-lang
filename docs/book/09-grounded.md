@@ -170,6 +170,35 @@ agent heading(id: String) -> Grounded<String>:
 program that makes one runs on the interpreter; native support is next
 (grounded methods GM-2).
 
+## Matching a grounded value
+
+A `match` takes a grounded value apart by what is inside it, and each
+name a pattern binds is grounded by the same sources:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+
+agent number_in_title(id: String) -> Grounded<Int>:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> n
+        Err(reason) -> fetch(id).pages
+```
+
+- `Ok(n)` binds `n` as a `Grounded<Int>`; a record pattern such as
+  `Doc { title, .. }` binds `title` as a `Grounded<String>`.
+- A name, `_` or `x @ ...` binds the whole grounded value as it is.
+- Every case must still be covered.
+- A `match` with one grounded arm and one plain arm is plain, which
+  drops the grounded arm's sources. Ordinary code may do that; an agent
+  marked `@grounded_pure` is refused it.
+
 ## What the compiler always refuses
 
 Passing an ungrounded value into a grounded slot:
