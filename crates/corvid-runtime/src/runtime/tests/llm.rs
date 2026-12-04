@@ -9,6 +9,7 @@ async fn call_llm_uses_default_model_when_request_blank() {
     let resp = r
         .call_llm(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -23,7 +24,7 @@ async fn call_llm_uses_default_model_when_request_blank() {
 }
 
 #[tokio::test]
-async fn call_llm_fails_over_to_compatible_model_and_traces_provider_events() {
+async fn call_llm_fails_over_to_its_declared_fallback_and_traces_provider_events() {
     let dir = tempfile::tempdir().unwrap();
     let trace_path = dir.path().join("failover.jsonl");
     let r = Runtime::builder()
@@ -35,6 +36,7 @@ async fn call_llm_fails_over_to_compatible_model_and_traces_provider_events() {
         .default_model("primary")
         .model(
             RegisteredModel::new("primary")
+                .fall_back_to(["fallback"])
                 .provider("openai")
                 .capability("standard")
                 .output_format("strict_json")
@@ -58,6 +60,7 @@ async fn call_llm_fails_over_to_compatible_model_and_traces_provider_events() {
     let resp = r
         .call_llm(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -128,6 +131,7 @@ async fn call_llm_records_normalized_usage_by_provider() {
     let resp = r
         .call_llm(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "greet".into(),
             model: String::new(),
             rendered: "say hi".into(),
@@ -174,7 +178,7 @@ async fn call_llm_records_normalized_usage_by_provider() {
         .expect("the model call is a prompt span");
     assert_eq!(prompt.name, "greet");
     assert_eq!((prompt.tokens_in, prompt.tokens_out), (10, 4));
-    assert_eq!(prompt.cost_usd, records[0].cost_usd.to_float(), "lineage cost matches the ledger");
+    assert_eq!(prompt.cost_usd, records[0].cost_usd, "lineage cost matches the ledger, exactly");
     assert_eq!(prompt.model_id, "gpt");
 }
 
@@ -201,6 +205,7 @@ async fn a_streamed_call_records_its_usage_when_the_stream_ends() {
     let mut stream = r
         .call_llm_stream(LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "draft".into(),
             model: String::new(),
             rendered: "write".into(),
@@ -234,7 +239,7 @@ async fn a_streamed_call_records_its_usage_when_the_stream_ends() {
     let lineage = crate::lineage_from_trace(&events);
     let prompt = lineage.iter().find(|s| s.kind == crate::LineageKind::Prompt).expect("prompt span");
     assert_eq!((prompt.tokens_in, prompt.tokens_out), (12, 30));
-    assert!((prompt.cost_usd - 0.72).abs() < 1e-12);
+    assert_eq!(prompt.cost_usd, corvid_decimal::Decimal::parse("0.72").unwrap());
 }
 
 #[tokio::test]
@@ -265,6 +270,7 @@ async fn observation_summary_aggregates_usage_and_provider_health() {
 
     r.call_llm(LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "summarize".into(),
         model: "gpt".into(),
         rendered: "Summarize.".into(),
@@ -298,4 +304,121 @@ async fn observation_summary_aggregates_usage_and_provider_health() {
     assert_eq!(event["total_tokens"], json!(12));
     assert_eq!(event["provider_count"], json!(1));
     assert_eq!(event["degraded_provider_count"], json!(0));
+}
+
+/// A provider that streams its answer in two chunks and counts how many
+/// times it is asked.
+struct TwoChunkStream {
+    asked: Arc<std::sync::atomic::AtomicUsize>,
+    /// The second chunk is a failure instead of the rest of the answer.
+    breaks: bool,
+}
+
+impl crate::llm::LlmAdapter for TwoChunkStream {
+    fn name(&self) -> &str {
+        "two-chunk"
+    }
+    fn handles(&self, model: &str) -> bool {
+        model == "gpt"
+    }
+    fn call<'a>(&'a self, _req: &'a crate::llm::LlmRequestRef<'a>) -> futures::future::BoxFuture<'a, Result<crate::llm::LlmResponse, RuntimeError>> {
+        Box::pin(async { Err(RuntimeError::Other("this provider only streams".into())) })
+    }
+    fn stream<'a>(&'a self, _req: &'a crate::llm::LlmRequestRef<'a>) -> futures::future::BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let usage = crate::llm::TokenUsage { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8, cache_read_tokens: 0, cache_write_tokens: 0 };
+        let chunks = vec![
+            Ok(crate::llm::LlmStreamChunk { delta: "Dear ".into(), done: false, usage: None, confidence: None }),
+            if self.breaks {
+                Err(RuntimeError::Other("the connection dropped".into()))
+            } else {
+                Ok(crate::llm::LlmStreamChunk { delta: "Ana".into(), done: true, usage: Some(usage), confidence: None })
+            },
+        ];
+        Box::pin(async move { Ok(Box::pin(futures::stream::iter(chunks)) as crate::llm::LlmChunkStream) })
+    }
+}
+
+/// Batch requests BR-1, widened to streams: in a durable job a streamed
+/// answer is journaled when its stream ends, and a job that runs again is
+/// served the same chunks without asking the provider again. A stream
+/// that fails part-way records nothing.
+#[tokio::test]
+async fn a_streamed_answer_in_a_durable_job_is_journaled_and_served_in_its_chunks() {
+    use futures::StreamExt;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = Arc::new(crate::queue::DurableQueueRuntime::open_in_memory().unwrap());
+    let job = queue.enqueue("draft", json!([]), 0, 0.0, None, None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let traced = dir.path().join("served.jsonl");
+    let attempt_traced = |breaks: bool, trace: Option<&std::path::Path>| {
+        let builder = Runtime::builder()
+            .llm(Arc::new(TwoChunkStream { asked: asked.clone(), breaks }))
+            .default_model("gpt")
+            .model(RegisteredModel::new("gpt").provider("openai").cost_per_token_in(0.01).cost_per_token_out(0.02));
+        let builder = match trace {
+            Some(path) => builder.tracer(Tracer::open_path(path, "served-run")),
+            None => builder,
+        };
+        builder.build().with_durable_job(queue.clone(), job.id.clone())
+    };
+    let attempt_with = |breaks: bool| attempt_traced(breaks, None);
+    let request = || LlmRequest {
+        cache_point: None,
+        declared_in: None,
+        prompt: "draft".into(),
+        model: String::new(),
+        rendered: "write to Ana".into(),
+        args: vec![],
+        output_schema: None,
+        sampling: Default::default(),
+        messages: Vec::new(),
+    };
+    async fn chunks(runtime: &Runtime, req: LlmRequest) -> Vec<(String, bool)> {
+        let mut stream = runtime.call_llm_stream(req).await.expect("the stream starts");
+        let mut seen = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.expect("a chunk");
+            seen.push((chunk.delta, chunk.done));
+        }
+        seen
+    }
+
+    let attempt = || attempt_with(false);
+
+    // A stream that fails part-way records nothing: the next attempt asks again.
+    let broken = attempt_with(true);
+    let mut stream = broken.call_llm_stream(request()).await.expect("the stream starts");
+    assert!(stream.next().await.unwrap().is_ok());
+    assert!(stream.next().await.unwrap().is_err());
+    drop(stream);
+    asked.store(0, std::sync::atomic::Ordering::SeqCst);
+
+    let first = attempt();
+    let live = chunks(&first, request()).await;
+    assert_eq!(live, vec![("Dear ".to_string(), false), ("Ana".to_string(), true)]);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // The job runs again: the answer is served, in the chunks it arrived in.
+    let second = attempt_traced(false, Some(&traced));
+    assert_eq!(chunks(&second, request()).await, live, "the same chunks");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "the provider is not asked again");
+    // A served call reached no provider and cost nothing this run: it is
+    // not in the usage ledger, and its trace event costs $0, marked
+    // journaled, with what it first cost beside it.
+    assert!(second.llm_usage_records().is_empty(), "a served call is not provider usage");
+    let events = corvid_trace_schema::read_events_from_path(&traced).unwrap();
+    let served = events
+        .iter()
+        .find_map(|event| match event {
+            TraceEvent::HostEvent { name, payload, .. } if name == "llm.usage" => Some(payload.clone()),
+            _ => None,
+        })
+        .expect("the served call's usage event");
+    assert_eq!((served["journaled"].clone(), served["cost_usd"].clone()), (json!(true), json!(0.0)), "{served}");
+    assert!((served["journal_cost_usd"].as_f64().unwrap() - 0.11).abs() < 1e-12, "5 x $0.01 + 3 x $0.02 first paid: {served}");
+
+    // A second, identical call in the same run is its own occurrence.
+    chunks(&second, request()).await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

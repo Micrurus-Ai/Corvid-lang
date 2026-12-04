@@ -6,7 +6,7 @@
 //! recorded answers and evaluations treat it as any other model.
 
 use crate::errors::RuntimeError;
-use crate::llm::{LlmAdapter, LlmRequestRef, LlmResponse};
+use crate::llm::{LlmAdapter, LlmChunkStream, LlmRequestRef, LlmResponse, LlmStreamChunk};
 use corvid_models::GgufFile;
 use futures::future::BoxFuture;
 use std::sync::Arc;
@@ -14,11 +14,14 @@ use std::sync::Arc;
 pub struct LocalLanguageModel {
     name: String,
     file: Arc<GgufFile>,
+    /// The module that imports it, `None` for the program's own file; it
+    /// answers only that module's prompts.
+    imported_by: Option<std::path::PathBuf>,
 }
 
 impl LocalLanguageModel {
-    pub fn new(name: impl Into<String>, file: Arc<GgufFile>) -> Self {
-        LocalLanguageModel { name: name.into(), file }
+    pub fn new(name: impl Into<String>, file: Arc<GgufFile>, imported_by: Option<std::path::PathBuf>) -> Self {
+        LocalLanguageModel { name: name.into(), file, imported_by }
     }
 }
 
@@ -31,22 +34,18 @@ impl LlmAdapter for LocalLanguageModel {
         model == self.name
     }
 
+    fn imported_by(&self) -> Option<Option<&std::path::Path>> {
+        Some(self.imported_by.as_deref())
+    }
+
     fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
             let failed = |message: String| RuntimeError::LocalModelFailed { model: self.name.clone(), message };
-            if req.messages.iter().any(|message| !message.images.is_empty()) {
-                return Err(failed("a local language model reads text only, and the conversation holds an image".to_string()));
-            }
-            let file = self.file.clone();
-            let mut conversation: Vec<(String, String)> =
-                req.messages.iter().map(|message| (message.role.clone(), message.content.clone())).collect();
-            let schema = req.output_schema.cloned();
-            conversation.push(("user".to_string(), asked(req.rendered, schema.as_ref())));
-            let settings = settings(req);
+            let (file, conversation, settings, schema) = self.request(req)?;
             let generated = tokio::task::spawn_blocking(move || {
                 let messages: Vec<(&str, &str)> =
                     conversation.iter().map(|(role, content)| (role.as_str(), content.as_str())).collect();
-                generate(&file, &messages, settings, schema.as_ref())
+                generate(&file, &messages, settings, schema.as_ref(), &mut |_| {})
             })
             .await
             .map_err(|error| failed(format!("the model's run was interrupted: {error}")))?
@@ -54,7 +53,60 @@ impl LlmAdapter for LocalLanguageModel {
             Ok(generated)
         })
     }
+
+    /// The answer's text as it is generated, typed or not (typed prompt
+    /// streams TS-2b): a typed prompt's text is the value being written
+    /// under its constraint, so a stream of items can yield each as it
+    /// closes. The last chunk carries the usage.
+    fn stream<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmChunkStream, RuntimeError>> {
+        Box::pin(async move {
+            let (file, conversation, settings, schema) = self.request(req)?;
+            let name = self.name.clone();
+            let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<Result<LlmStreamChunk, RuntimeError>>();
+            tokio::task::spawn_blocking(move || {
+                let messages: Vec<(&str, &str)> =
+                    conversation.iter().map(|(role, content)| (role.as_str(), content.as_str())).collect();
+                let piece = |delta: &str| LlmStreamChunk { delta: delta.to_string(), done: false, usage: None, confidence: None };
+                let finished = generate(&file, &messages, settings, schema.as_ref(), &mut |delta| {
+                    let _ = sender.send(Ok(piece(delta)));
+                });
+                let last = match finished {
+                    Ok(generated) => Ok(LlmStreamChunk { delta: String::new(), done: true, usage: Some(generated.usage), confidence: None }),
+                    Err(message) => Err(RuntimeError::LocalModelFailed { model: name, message }),
+                };
+                let _ = sender.send(last);
+            });
+            let chunks = futures::stream::unfold(receiver, |mut receiver| async move {
+                receiver.recv().await.map(|chunk| (chunk, receiver))
+            });
+            Ok(Box::pin(chunks) as LlmChunkStream)
+        })
+    }
 }
+
+/// What one answer needs, owned, to run off the async thread.
+type Request = (Arc<GgufFile>, Vec<(String, String)>, Settings, Option<serde_json::Value>);
+
+impl LocalLanguageModel {
+    fn request(&self, req: &LlmRequestRef<'_>) -> Result<Request, RuntimeError> {
+        if req.messages.iter().any(|message| !message.images.is_empty()) {
+            return Err(RuntimeError::LocalModelFailed {
+                model: self.name.clone(),
+                message: "a local language model reads text only, and the conversation holds an image".to_string(),
+            });
+        }
+        let mut conversation: Vec<(String, String)> =
+            req.messages.iter().map(|message| (message.role.clone(), message.content.clone())).collect();
+        let schema = req.output_schema.cloned();
+        conversation.push(("user".to_string(), asked(req.rendered, schema.as_ref())));
+        Ok((self.file.clone(), conversation, settings(req), schema))
+    }
+}
+
+#[cfg(feature = "local-models")]
+type Settings = corvid_models::GenerationSettings;
+#[cfg(not(feature = "local-models"))]
+type Settings = ();
 
 #[cfg(feature = "local-models")]
 fn settings(req: &LlmRequestRef<'_>) -> corvid_models::GenerationSettings {
@@ -87,15 +139,11 @@ fn generate(
     messages: &[(&str, &str)],
     settings: corvid_models::GenerationSettings,
     schema: Option<&serde_json::Value>,
+    on_text: &mut dyn FnMut(&str),
 ) -> Result<LlmResponse, String> {
     let text = file.conversation_text(messages).map_err(|error| error.to_string())?;
-    let generated = match schema {
-        Some(schema) => {
-            let constraint = corvid_models::OutputConstraint::new(schema)?;
-            file.generate_value(&text, settings, &constraint).map_err(|error| error.to_string())?
-        }
-        None => file.generate(&text, settings).map_err(|error| error.to_string())?,
-    };
+    let constraint = schema.map(corvid_models::OutputConstraint::new).transpose()?;
+    let generated = file.generate_streaming(&text, settings, constraint.as_ref(), on_text).map_err(|error| error.to_string())?;
     let answer = match schema {
         Some(_) => serde_json::from_str(&generated.text)
             .map_err(|error| format!("the constrained answer is not JSON, which the constraint should make impossible: {error}"))?,
@@ -133,6 +181,7 @@ fn generate(
     _messages: &[(&str, &str)],
     _settings: (),
     _schema: Option<&serde_json::Value>,
+    _on_text: &mut dyn FnMut(&str),
 ) -> Result<LlmResponse, String> {
     Err("this corvid was built without local models; install a release, or build with `--features local-models`".to_string())
 }

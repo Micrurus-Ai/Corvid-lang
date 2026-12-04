@@ -1,0 +1,39 @@
+[package]
+name = "corvid-native-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The one archive every native Corvid build links: the runtime and the interpreter that decides approvers loaded from source."
+
+[lib]
+# `staticlib` is the archive native code generation links into every
+# compiled Corvid binary and library. It holds `corvid-runtime` and
+# `corvid-vm`; the runtime cannot hold the interpreter itself, because
+# the interpreter depends on it. Code that never calls into the
+# interpreter (every executable) has it removed by the linker. `lib`
+# lets the code generator depend on this crate, so Cargo builds the
+# archive and the generator reads its stamp.
+crate-type = ["lib", "staticlib"]
+
+[features]
+# The model engines the archive holds, matching the compiler's own
+# (`corvid-cli`'s features of the same names): a native binary that calls
+# a local model runs it with these. Each is part of the archive's stamp.
+local-models = ["corvid-runtime/local-models"]
+onnxruntime = ["local-models", "corvid-runtime/onnxruntime"]
+metal = ["local-models", "corvid-runtime/metal"]
+llama-cpp = ["local-models", "corvid-runtime/llama-cpp"]
+
+[build-dependencies]
+# The archive's stamp, over the runtime, the interpreter and every
+# workspace crate they build from.
+corvid-source-stamp = { workspace = true }
+
+[dependencies]
+corvid-runtime = { workspace = true }
+corvid-vm = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = "3"
+corvid-decimal = { workspace = true }

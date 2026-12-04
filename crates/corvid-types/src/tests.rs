@@ -14,6 +14,7 @@ mod json_forms;
 mod json_error_type;
 mod typed_path_parameters;
 mod try_else;
+mod failure_values;
 mod text_methods;
 mod bytes;
 mod hmac;
@@ -573,7 +574,9 @@ tool issue_refund(id: String) -> Receipt dangerous
 agent refund_job() -> Receipt:
     return issue_refund("ord_1")
 
-schedule "0 8 * * *" zone "UTC" -> refund_job()
+schedule "0 8 * * *" zone "UTC" -> refund_job():
+    missed: run once
+    retries: 3
 "#;
     let c = check(src);
     assert!(
@@ -9014,4 +9017,116 @@ fn integer_literals_beyond_int_are_decimals_or_refused() {
     let refused = errors("agent main() -> Int:\n    return 99999999999999999999\n");
     assert_eq!(refused, vec!["`99999999999999999999` is beyond `Int`'s range, -9223372036854775808 to 9223372036854775807"]);
     assert!(!errors("agent main() -> Float:\n    return 99999999999999999999\n").is_empty(), "no exact Float, so refused");
+}
+
+/// A schedule without `missed:` or `retries:` is `E0283`, naming each line
+/// it lacks and its values (schedule policy SP-1).
+#[test]
+fn a_schedule_without_its_policy_is_refused_by_name() {
+    let base = "agent nightly() -> Int:\n    return 1\n\n";
+    let refusal = |src: String| {
+        check(&src)
+            .errors
+            .into_iter()
+            .find(|e| matches!(e.kind, TypeErrorKind::SchedulePolicyRequired { .. }))
+            .map(|e| e.kind.message())
+    };
+    let message = refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly()\n")).expect("E0283");
+    assert!(message.contains("missed: skip | run once | run each, up to N") && message.contains("retries: N"), "{message}");
+    let message = refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly():\n    missed: skip\n")).expect("E0283");
+    assert!(message.contains("retries: N") && !message.contains("missed:"), "only the missing line: {message}");
+    assert_eq!(refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly():\n    missed: run each, up to 7\n    retries: 0\n")), None);
+}
+
+// ------------------------------------------------------------------
+// Grounded reads GR-1: a field of a grounded record is grounded by the
+// record's sources. Ordinary code reads it as a plain value (the usual
+// coercion); `@grounded_pure` keeps it grounded or refuses the coercion.
+// ------------------------------------------------------------------
+
+const GROUNDED_RECORD: &str = "\
+effect retrieval:
+    data: grounded
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+";
+
+#[test]
+fn a_field_of_a_grounded_record_is_grounded() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent title(id: String) -> Grounded<String>:
+    return fetch(id).title
+
+@grounded_pure
+agent pages(id: String) -> Grounded<Int>:
+    doc = fetch(id)
+    return doc.pages
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_grounded_field_reads_as_plain_in_ordinary_code() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+agent title(id: String) -> String:
+    doc = fetch(id)
+    if doc.pages > 300:
+        return doc.title + \" (long)\"
+    return doc.title
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_dropping_a_grounded_fields_sources() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String) -> String:
+    return fetch(id).title
+"
+    );
+    let c = check(&src);
+    assert!(has_grounded_pure_laundering(&c), "the field's sources may not be dropped silently: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_a_match_that_drops_a_grounded_arms_sources() {
+    // One arm is grounded and the other plain, so the `match` is plain:
+    // the grounded arm's sources are dropped there. A strict agent is
+    // refused it, in either arm order.
+    for arms in ["        true -> fetch(id).title\n        false -> \"none\"\n", "        false -> \"none\"\n        true -> fetch(id).title\n"] {
+        let src = format!(
+            "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String, known: Bool) -> String:
+    return match known:
+{arms}"
+        );
+        let c = check(&src);
+        assert!(has_grounded_pure_laundering(&c), "arms {arms:?}: {:?}", c.errors);
+    }
+    // Every arm grounded: the `match` stays grounded, and nothing is dropped.
+    let kept = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent keep(id: String, other: String, first: Bool) -> Grounded<String>:
+    return match first:
+        true -> fetch(id).title
+        false -> fetch(other).title
+"
+    );
+    let c = check(&kept);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
 }

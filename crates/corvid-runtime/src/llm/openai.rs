@@ -8,8 +8,8 @@
 //!
 //! Auth: `Authorization: Bearer <key>`.
 //!
-//! SSE streaming shipped in slice 46d. Out of scope (deferred):
-//! function calling, vision, batch,
+//! SSE streaming shipped in slice 46d; the Batch API is in
+//! `openai_batch.rs` (batch requests BR-3b). Out of scope (deferred):
 //! reasoning-effort knobs for o-series.
 
 use crate::errors::RuntimeError;
@@ -21,9 +21,9 @@ use std::time::Duration;
 pub const OPENAI_DEFAULT_BASE: &str = "https://api.openai.com";
 
 pub struct OpenAiAdapter {
-    api_key: String,
-    base_url: String,
-    client: reqwest::Client,
+    pub(super) api_key: String,
+    pub(super) base_url: String,
+    pub(super) client: reqwest::Client,
 }
 
 impl OpenAiAdapter {
@@ -124,19 +124,36 @@ impl LlmAdapter for OpenAiAdapter {
                     message: format!("response body is not JSON: {e} (body: {body_text})"),
                 }
             })?;
-            if req.tool_turn.is_some() {
-                if let Some(message) = super::openai::tool_call_message(&parsed)? {
-                    return Ok(LlmResponse::new(message, super::openai::extract_usage(&parsed)));
-                }
-            }
-            let mut response = extract_response(&parsed, req.output_schema.is_some())?;
-            if let Some(schema) = &req.output_schema {
-                response.value = super::openai_strict::answer_from_openai(schema, response.value)
-                    .map_err(|message| RuntimeError::AdapterFailed { adapter: "openai".into(), message })?;
-            }
-            Ok(response)
+            completion_answer(req, &parsed)
         })
     }
+
+    fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
+        Some(self)
+    }
+}
+
+/// A chat completion's answer to `req`: the function calls of a function-
+/// calling turn, or else its text read back through the strict-mode schema.
+/// One reading for an ordinary call and a batch's answer alike.
+pub(super) fn completion_answer(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
+    if req.tool_turn.is_some() {
+        if let Some(message) = tool_call_message(parsed)? {
+            return Ok(LlmResponse::new(message, extract_usage(parsed)));
+        }
+    }
+    answer_from_completion(req, parsed)
+}
+
+/// A chat completion's text answer to `req`, read back through the
+/// strict-mode schema.
+pub(super) fn answer_from_completion(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
+    let mut response = extract_response(parsed, req.output_schema.is_some())?;
+    if let Some(schema) = &req.output_schema {
+        response.value = super::openai_strict::answer_from_openai(schema, response.value)
+            .map_err(|message| RuntimeError::AdapterFailed { adapter: "openai".into(), message })?;
+    }
+    Ok(response)
 }
 
 pub(super) async fn stream_chat(
@@ -147,7 +164,14 @@ pub(super) async fn stream_chat(
     name: &'static str,
 ) -> Result<crate::llm::LlmChunkStream, RuntimeError> {
     use crate::llm::LlmStreamChunk;
-    use futures::StreamExt;
+    // A typed stream's items are streamed as the model writes them, each
+    // turned back from strict mode's form as a whole answer is (typed
+    // prompt streams TS-3). Any other structured answer is read whole.
+    if let Some(item) = req.output_schema.and_then(super::item_relay::item_schema) {
+        let item = item.clone();
+        let raw = Box::pin(stream_chat_text(req, request, model, name).await?);
+        return Ok(super::item_relay::relay_items(raw, Box::new(move |value| super::openai_strict::answer_from_openai(&item, value)), name));
+    }
     if req.output_schema.is_some() {
         let response = adapter.call(req).await?;
         return Ok(Box::pin(futures::stream::once(async move {
@@ -157,6 +181,18 @@ pub(super) async fn stream_chat(
             })
         })));
     }
+    Ok(Box::pin(stream_chat_text(req, request, model, name).await?))
+}
+
+/// The completion's text as it streams, with its usage on the last chunk.
+async fn stream_chat_text(
+    req: &LlmRequestRef<'_>,
+    request: reqwest::RequestBuilder,
+    model: &str,
+    name: &'static str,
+) -> Result<impl futures::Stream<Item = Result<crate::llm::LlmStreamChunk, RuntimeError>> + Send + 'static, RuntimeError> {
+    use crate::llm::LlmStreamChunk;
+    use futures::StreamExt;
     let mut body = build_request_body(req);
     body["model"] = json!(model);
     body["stream"] = json!(true);
@@ -166,7 +202,7 @@ pub(super) async fn stream_chat(
     if !response.status().is_success() {
         return Err(fail(format!("HTTP {}: {}", response.status(), response.text().await.unwrap_or_default())));
     }
-    Ok(Box::pin(async_stream::try_stream! {
+    Ok(async_stream::try_stream! {
         let lines = super::sse::response_lines(response, name);
         futures::pin_mut!(lines);
         let mut usage = None;
@@ -186,7 +222,7 @@ pub(super) async fn stream_chat(
                 }
             }
         }
-    }))
+    })
 }
 
 pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
@@ -341,6 +377,7 @@ mod tests {
         // Slice 46b: OpenAI takes roles verbatim.
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "ask".into(),
             model: "gpt-4o-mini".into(),
             rendered: "[system] Be terse.
@@ -375,6 +412,7 @@ mod tests {
     fn body_includes_response_format_when_schema_present() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "decide".into(),
             model: "gpt-4o-mini".into(),
             rendered: "decide pls".into(),
@@ -400,6 +438,7 @@ mod tests {
     fn body_omits_response_format_when_no_schema() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "gpt-4o-mini".into(),
             rendered: "say hi".into(),

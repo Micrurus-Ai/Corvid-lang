@@ -45,7 +45,7 @@ pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
-pub use llm_dispatch::{is_native_runtime_tool, is_stdlib_secret_value_tool};
+pub use llm_dispatch::{estimate_tokens, is_native_runtime_tool, is_stdlib_secret_value_tool, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
 
 mod builder;
 mod connector_dispatch;
@@ -59,6 +59,7 @@ mod protocol_dispatch;
 mod uuid;
 mod jobs;
 mod job_journal;
+mod batch_calls;
 mod llm_dispatch;
 mod embedding_calls;
 mod model_calls;
@@ -126,6 +127,9 @@ pub struct Runtime {
     /// failover read, so declaring a price changes what a call costs and
     /// never which model a call reaches.
     declared_prices: Arc<std::sync::RwLock<std::collections::HashMap<String, crate::model_declarations::DeclaredPrice>>>,
+    /// The program's declared language models as routing candidates
+    /// (declared model routing DM-1), beneath the `corvid.toml` catalog.
+    declared_routing: Arc<std::sync::RwLock<ModelCatalog>>,
     rollout_state: Arc<AtomicU64>,
     calibration: CalibrationStore,
     prompt_cache: PromptCache,
@@ -366,6 +370,12 @@ impl Runtime {
     /// by default.
     pub fn egress_configured(&self) -> bool {
         self.http_policy.is_configured()
+    }
+
+    /// Whether `name` is a connector operation, so a failure names it as
+    /// one, as the interpreter does.
+    pub(crate) fn is_connector_call(&self, name: &str) -> bool {
+        self.connector_calls.contains_key(name)
     }
 
     /// The `on failure` variant of connector operation `name`, and whether
@@ -703,11 +713,14 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: Some(crate::model_declarations::DeclaredPrice {
-                input_per_million: input,
-                output_per_million: output,
+                input_per_million: corvid_decimal::Decimal::from_float(input).unwrap(),
+                output_per_million: corvid_decimal::Decimal::from_float(output).unwrap(),
                 cache_read_per_million: None,
                 cache_write_per_million: None,
+                batch_per_million: None,
             }),
         }
     }
@@ -749,6 +762,8 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: None,
         };
         runtime.register_model_declaration(&declared);
@@ -764,6 +779,8 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: None,
         };
         runtime.register_model_declaration(&local);
@@ -813,6 +830,44 @@ output_cost_per_million = 75
             .select_cheapest_model_for_capability("expert", 10, 10)
             .unwrap();
         assert_eq!(selected.model, "opus");
+    }
+
+    /// Config location CL-1: a runtime reads only the configuration its
+    /// runner names. A file beside it is read; a file that is not there
+    /// leaves the declared prices; a root walks up from where it is named;
+    /// and a broken file is an error every priced call reports, never an
+    /// empty catalog.
+    #[test]
+    fn a_runtime_reads_only_the_configuration_its_runner_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let priced = "[llm.models.haiku]
+capability = \"basic\"
+input_cost_per_million = 0.25
+output_cost_per_million = 1.25
+";
+        std::fs::write(dir.path().join("corvid.toml"), priced).unwrap();
+
+        let beside = Runtime::builder().model_catalog_file(dir.path().join("corvid.toml")).build();
+        assert!(beside.model_prices("haiku").is_some(), "the named file is read");
+
+        let absent = Runtime::builder().model_catalog_file(dir.path().join("nowhere.toml")).build();
+        assert!(absent.model_prices("haiku").is_none() && absent.model_catalog_error().is_none(), "no file, no catalog, no error");
+
+        let nested = dir.path().join("src");
+        std::fs::create_dir(&nested).unwrap();
+        let walked = Runtime::builder().model_catalog_root(&nested).build();
+        assert!(walked.model_prices("haiku").is_some(), "a named root finds its project's file");
+
+        let unnamed = Runtime::builder().build();
+        assert!(unnamed.model_catalog().is_empty(), "nothing is discovered without a name");
+
+        let broken_dir = tempfile::tempdir().unwrap();
+        std::fs::write(broken_dir.path().join("corvid.toml"), "[llm.models.haiku
+").unwrap();
+        let broken = Runtime::builder().model_catalog_file(broken_dir.path().join("corvid.toml")).build();
+        assert!(broken.model_catalog_error().is_some());
+        let usage = crate::llm::TokenUsage { prompt_tokens: 10, completion_tokens: 10, ..Default::default() };
+        assert!(broken.model_call_cost("haiku", usage).is_err(), "a broken file is never priced as absent");
     }
 
     #[test]

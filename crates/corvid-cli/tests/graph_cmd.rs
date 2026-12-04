@@ -66,3 +66,23 @@ fn an_unknown_agent_is_refused() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("`nobody` is not an agent"));
 }
+
+/// Each schedule shows what happens to a missed run and a failed one
+/// (schedule policy SP-2), in the text and the Mermaid forms alike.
+#[test]
+fn a_schedule_shows_its_missed_run_and_retry_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("nightly.cor");
+    std::fs::write(
+        &file,
+        "agent rollup() -> Int:\n    return 1\n\nschedule \"0 2 * * *\" zone \"UTC\" -> rollup():\n    missed: run each, up to 7\n    retries: 2\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        stdout(&Command::new(env!("CARGO_BIN_EXE_corvid")).arg("graph").arg(&file).args(args).output().unwrap())
+    };
+    let text = run(&[]);
+    assert!(text.contains("schedule 0 2 * * * UTC -> rollup (missed: run each, up to 7, retries: 2)"), "{text}");
+    let mermaid = run(&["--format", "mermaid"]);
+    assert!(mermaid.contains("missed: run each, up to 7, retries: 2"), "{mermaid}");
+}

@@ -15,6 +15,7 @@
 //! change.
 
 use crate::replay_divergence::ReplayDivergence;
+use corvid_trace_schema::FailureKind;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -87,6 +88,24 @@ pub enum RuntimeError {
     /// is not retried as one. The worker releases it to run again at
     /// `until_ms`, when its journal serves every call it already made.
     JobWaiting { until_ms: u64, reason: String },
+
+    /// A `with batch` prompt was called outside a durable job (batch
+    /// requests BR-3): a batch answers within hours, and only a durable job
+    /// can wait for it without holding a worker.
+    BatchOutsideDurableJob { prompt: String },
+
+    /// A `with batch` prompt's model is served by a provider with no batch
+    /// API. Refused, never sent as an ordinary call at the ordinary price.
+    BatchUnsupported { prompt: String, model: String, provider: String },
+
+    /// The provider's batch finished without an answer to this call.
+    BatchFailed { prompt: String, batch_id: String, reason: String },
+
+    /// The provider certainly refused a batch submission (a client error such
+    /// as a rate limit or a bad request), so nothing was submitted and the
+    /// next run may submit again. A failure that leaves it unknown whether
+    /// the batch exists is any other error.
+    BatchNotSubmitted { provider: String, reason: String },
 
     /// Approval flow failed for a non-deny reason (timeout, IO).
     ApprovalFailed(String),
@@ -197,10 +216,11 @@ pub enum RuntimeError {
     /// fallback cannot change it.
     LocalModelFailed { model: String, message: String },
 
-    /// A failure served from a replay trace. The trace keeps the text
-    /// and whether it was an outage, so the same rule decides it in the
-    /// replay as in the recorded run.
-    Recorded { message: String, outage: bool },
+    /// A failure served from a replay trace. The trace keeps the text,
+    /// the outage kind (none when it was not an outage) and the call that
+    /// failed, so the same rule decides it in the replay as in the
+    /// recorded run, and a fallback reads the same `Failure`.
+    Recorded { message: String, kind: Option<FailureKind>, call: Option<String> },
 
     /// Catch-all. Prefer adding a dedicated variant.
     Other(String),
@@ -214,13 +234,31 @@ impl RuntimeError {
     /// decision (a denied or queued approval, a replay divergence) are
     /// never outages, so neither can be retried or papered over.
     pub fn is_outage(&self) -> bool {
+        self.outage_kind().is_some()
+    }
+
+    /// The call this failure names itself: the tool, the Python function
+    /// or the database. A model adapter's failure names the provider, not
+    /// the prompt, so it names no call; the interpreter names the prompt.
+    pub fn failed_call(&self) -> Option<String> {
         match self {
-            Self::ToolFailed { .. }
-            | Self::TimedOut { .. }
-            | Self::AdapterFailed { .. }
-            | Self::PythonFailed { .. }
-            | Self::DatabaseFailed { .. } => true,
-            Self::Recorded { outage, .. } => *outage,
+            Self::ToolFailed { tool, .. } => Some(tool.clone()),
+            Self::PythonFailed { module, function, .. } => Some(format!("{module}.{function}")),
+            Self::DatabaseFailed { database, .. } => Some(database.clone()),
+            Self::Recorded { call, .. } => call.clone(),
+            _ => None,
+        }
+    }
+
+    /// What kind of outage this is, or `None` when it is not one. The one
+    /// outage rule: [`Self::is_outage`] is this having a kind.
+    pub fn outage_kind(&self) -> Option<FailureKind> {
+        match self {
+            Self::ToolFailed { .. } | Self::PythonFailed { .. } => Some(FailureKind::Tool),
+            Self::TimedOut { .. } => Some(FailureKind::Timeout),
+            Self::AdapterFailed { .. } => Some(FailureKind::Model),
+            Self::DatabaseFailed { .. } => Some(FailureKind::Database),
+            Self::Recorded { kind, .. } => *kind,
             Self::UnknownTool(_)
             | Self::UnknownPrompt(_)
             | Self::NoAdapter(_)
@@ -231,6 +269,10 @@ impl RuntimeError {
             | Self::ApprovalDenied { .. }
             | Self::ApprovalQueued { .. }
             | Self::JobWaiting { .. }
+            | Self::BatchOutsideDurableJob { .. }
+            | Self::BatchUnsupported { .. }
+            | Self::BatchFailed { .. }
+            | Self::BatchNotSubmitted { .. }
             | Self::ApprovalFailed(_)
             | Self::Marshal(_)
             | Self::StoreConflict { .. }
@@ -247,7 +289,7 @@ impl RuntimeError {
             | Self::QuarantineViolation { .. }
             | Self::SurfaceNotImplemented { .. }
             | Self::LocalModelFailed { .. }
-            | Self::Other(_) => false,
+            | Self::Other(_) => None,
         }
     }
 }
@@ -311,6 +353,18 @@ impl fmt::Display for RuntimeError {
                 write!(f, "approval queued for review (id `{approval_id}`)")
             }
             Self::JobWaiting { reason, .. } => write!(f, "the job is waiting: {reason}"),
+            Self::BatchOutsideDurableJob { prompt } => write!(
+                f,
+                "the prompt `{prompt}` is sent `with batch`, which answers within hours, so it runs only in a durable job: enqueue the agent with `corvid jobs enqueue`, or remove `with batch`"
+            ),
+            Self::BatchUnsupported { prompt, model, provider } => write!(
+                f,
+                "the prompt `{prompt}` is sent `with batch`, but `{model}` is served by `{provider}`, which has no batch API here: route it to a provider with one (OpenAI, Anthropic), or remove `with batch`"
+            ),
+            Self::BatchNotSubmitted { provider, reason } => write!(f, "`{provider}` refused the batch, so nothing was submitted: {reason}"),
+            Self::BatchFailed { prompt, batch_id, reason } => {
+                write!(f, "the provider's batch `{batch_id}` for the prompt `{prompt}` finished without an answer: {reason}")
+            }
             Self::ApprovalFailed(msg) => write!(f, "approval flow failed: {msg}"),
             Self::Marshal(msg) => write!(f, "value marshalling failed: {msg}"),
             Self::StoreConflict {

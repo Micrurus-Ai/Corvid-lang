@@ -24,6 +24,23 @@ pub enum LoadedModel {
 }
 
 impl LoadedModel {
+    /// Open the model file at `path`, named `named` in the program, by its
+    /// format, on its default engine: the one opener the driver and a
+    /// native program both use. A backend `corvid.toml` chooses is applied
+    /// by the driver on top of this.
+    pub fn open(path: &std::path::Path, named: &str) -> Result<Self, crate::ModelError> {
+        use crate::ModelFormat;
+        Ok(match ModelFormat::of(path) {
+            Some(ModelFormat::Tokenizer) => LoadedModel::Tokenizer(Arc::new(TokenizerFile::open(path, named)?)),
+            Some(ModelFormat::Gguf) => LoadedModel::Language(Arc::new(GgufFile::open(path, named)?)),
+            Some(ModelFormat::Whisper) => LoadedModel::Speech(Arc::new(WhisperModel::open(path, named)?)),
+            Some(ModelFormat::SentenceEncoder) => LoadedModel::Embedder(Arc::new(SentenceEncoder::open(path, named)?)),
+            Some(ModelFormat::Reranker) => LoadedModel::Reranker(Arc::new(RerankerModel::open(path, named)?)),
+            _ => LoadedModel::Tensors(Arc::new(ModelFile::open(path, named)?)),
+        })
+    }
+
+
     /// The file's path, format and SHA-256.
     pub fn identity(&self) -> &ModelIdentity {
         match self {

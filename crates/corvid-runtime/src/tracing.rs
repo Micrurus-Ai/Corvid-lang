@@ -117,6 +117,12 @@ impl Tracer {
         &self.inner.run_id
     }
 
+    /// `text` with every secret this trace redacts replaced, as a trace
+    /// would record it. A fallback's `failure.message` reads this form.
+    pub fn redact_text(&self, text: &str) -> String {
+        self.inner.redaction.redact_within(text)
+    }
+
     pub fn path(&self) -> &Path {
         self.inner.writer.path()
     }

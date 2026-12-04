@@ -48,6 +48,24 @@ pub struct IrFile {
     /// `IrAgent` in `agents` of the same name, so Corvid code calls it
     /// as any agent.
     pub actions: Vec<IrAction>,
+    /// The program's `traces:` declaration (lineage L3, L5): whether its
+    /// runs are recorded, where and for how long. `None` when the program
+    /// declares none. `corvid serve` and a compiled binary both follow it.
+    pub traces: Option<IrTraces>,
+}
+
+/// A `traces:` declaration as a run follows it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IrTraces {
+    /// `traces: none`: nothing is recorded.
+    Off,
+    /// A `traces:` block: each run is recorded under `location`, and a
+    /// trace older than `keep_seconds` is deleted.
+    /// `export` names the variable holding the collector each finished
+    /// run is sent to (lineage L4), when the block declares one.
+    /// `export_auth` is the collector's credential, by secret name only
+    /// (collector credentials CC-1).
+    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64, export: Option<String>, export_auth: Option<IrConnectorAuth> },
 }
 
 /// An `action` (B10): the agent `name`, callable from outside the program
@@ -62,6 +80,9 @@ pub struct IrAction {
     pub approval: Option<corvid_ast::ApprovalSpec>,
     /// The `assistants:` line, when an assistant is offered the action.
     pub assistants: Option<corvid_ast::AssistantExposure>,
+    /// `runs at once: N` on the action (DC-2): at most N of its durable runs
+    /// busy at once, within the server's count.
+    pub runs_at_once: Option<u32>,
     pub span: Span,
 }
 
@@ -109,6 +130,17 @@ pub enum IrConnectorAuth {
     Bearer { secret: String },
     Header { name: String, secret: String },
     Basic { username_secret: String, password_secret: String },
+}
+
+impl IrConnectorAuth {
+    /// The names of the secrets this auth reads, in order, as the source's
+    /// `ConnectorAuth::secret_names` gives them.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match self {
+            Self::Bearer { secret } | Self::Header { secret, .. } => vec![secret],
+            Self::Basic { username_secret, password_secret } => vec![username_secret, password_secret],
+        }
+    }
 }
 
 /// A connector's token-bucket rate limit.
@@ -204,6 +236,10 @@ pub struct IrServer {
     pub id: DefId,
     pub name: String,
     pub routes: Vec<IrRoute>,
+    /// `runs kept:` in milliseconds (durable action runs DR-1).
+    pub runs_kept_ms: Option<u64>,
+    /// `runs at once:` (durable run concurrency DC-1), checked to 1..=256.
+    pub runs_at_once: Option<u32>,
     pub span: Span,
 }
 
@@ -419,8 +455,9 @@ pub struct IrTool {
     /// effect row), pre-computed at lower time from the effect registry
     /// (slice 52d-1). Used by effect-aware `parallel` scheduling to
     /// compute a block's combined cost without consulting the registry
-    /// at runtime. Mirrors `produces_grounded`.
-    pub effect_cost: f64,
+    /// at runtime. Mirrors `produces_grounded`. Exact, as written
+    /// (exact money XM-1).
+    pub effect_cost: corvid_decimal::Decimal,
     /// True unless the tool's composed effect row is `reversible:
     /// false` (slice 52d-1). Composed via `LeastReversible` — one
     /// irreversible effect makes the tool irreversible. The
@@ -484,19 +521,37 @@ pub struct IrModel {
     /// The model's price, from `input_cost_per_million` and
     /// `output_cost_per_million` (model prices MP-1). The checker holds the
     /// two to both or neither.
+    /// What the model declares for capability routing (declared model
+    /// routing DM-1): its capability, output format, privacy tier,
+    /// jurisdiction and latency tier, as written.
+    pub routing: IrModelRouting,
     pub price: Option<IrModelPrice>,
     pub span: Span,
 }
 
-/// What a million tokens cost on a model, in dollars, as providers publish it.
+/// A model's routing fields, as its declaration writes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IrModelRouting {
+    pub capability: Option<String>,
+    pub output_format: Option<String>,
+    pub privacy_tier: Option<String>,
+    pub jurisdiction: Option<String>,
+    pub latency_tier: Option<String>,
+}
+
+/// What a million tokens cost on a model, in dollars, as providers publish
+/// it: exact amounts, as the source writes them (exact money XM-1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IrModelPrice {
-    pub input_per_million: f64,
-    pub output_per_million: f64,
+    pub input_per_million: corvid_decimal::Decimal,
+    pub output_per_million: corvid_decimal::Decimal,
     /// A million prompt tokens read from the provider's cache (AI breadth B6c).
-    pub cache_read_per_million: Option<f64>,
+    pub cache_read_per_million: Option<corvid_decimal::Decimal>,
     /// A million prompt tokens written to the provider's cache.
-    pub cache_write_per_million: Option<f64>,
+    pub cache_write_per_million: Option<corvid_decimal::Decimal>,
+    /// A million prompt and completion tokens through the provider's batch
+    /// API (batch requests BR-3), declared together or not at all.
+    pub batch_per_million: Option<(corvid_decimal::Decimal, corvid_decimal::Decimal)>,
 }
 
 #[derive(Debug, Clone)]
@@ -518,7 +573,8 @@ pub struct IrPrompt {
     /// declaration's system blocks and before the current turn.
     pub history_param: Option<usize>,
     pub effect_names: Vec<String>,
-    pub effect_cost: f64,
+    /// The prompt's composed worst-case cost, exact (exact money XM-1).
+    pub effect_cost: corvid_decimal::Decimal,
     pub effect_confidence: f64,
     /// Provenance Propagation (slice 7b): true when any of this
     /// prompt's declared effects carries `data: grounded`. The
@@ -542,6 +598,9 @@ pub struct IrPrompt {
     /// `with provider_cache` (AI breadth B6b): the provider may cache the
     /// prompt's fixed text.
     pub provider_cache: bool,
+    /// `with batch` (batch requests BR-3): sent to the provider's batch
+    /// API from a durable job, which waits for the answer.
+    pub batch: bool,
     /// Judged output guard (slice 50l): (criteria, min score).
     pub judged_guard: Option<(String, f64)>,
     pub backpressure: Option<BackpressurePolicy>,
@@ -687,7 +746,8 @@ pub struct IrAgent {
     pub extern_abi: Option<IrExternAbi>,
     pub params: Vec<IrParam>,
     pub return_ty: Type,
-    pub cost_budget: Option<f64>,
+    /// `@budget($...)`, exact as written (exact money XM-1).
+    pub cost_budget: Option<corvid_decimal::Decimal>,
     pub wrapping_arithmetic: bool,
     /// True when the source carries `@replayable` or `@deterministic`
     /// (`@deterministic` implies `@replayable`). Lowered from
@@ -798,7 +858,8 @@ pub enum IrEvalAssert {
     },
     Cost {
         op: BinaryOp,
-        bound: f64,
+        /// Exact (exact money XM-3b).
+        bound: corvid_decimal::Decimal,
         span: Span,
     },
     Similar {
@@ -1120,6 +1181,9 @@ pub enum IrOutage {
     /// depth at its start may catch: any outage but a timeout of a
     /// deadline set outside that `try`.
     PendingFor(Box<IrExpr>),
+    /// The `Failure` record of the outage a `try ... else failure -> ...`
+    /// is taking, read before the slot is cleared (failure values FV-2).
+    Failure,
 }
 
 #[derive(Debug, Clone)]
@@ -1311,6 +1375,9 @@ pub enum IrExprKind {
         /// `else <fallback>`, evaluated only when the last attempt failed
         /// with an outage (`InterpError::is_outage`).
         fallback: Option<Box<IrExpr>>,
+        /// `else failure -> ...`: the local the fallback reads the caught
+        /// outage from, a `Failure` record.
+        failure: Option<LocalId>,
     },
     /// `trusted(expr)` (slice 50i) — compile-time taint unwrap;
     /// runtime identity.
@@ -1526,6 +1593,9 @@ pub struct IrDatabase {
     /// key(secret("NAME"))` (encryption at rest K2). Its `Secret` columns
     /// are sealed with it.
     pub encryption_key_secret: Option<String>,
+    /// The secret naming the key being rotated away from, from
+    /// `previous: secret("NAME")` (K4). It still opens rows sealed under it.
+    pub encryption_previous_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1641,6 +1711,10 @@ pub enum IrCallKind {
     /// Prompt call. Codegen routes through the LLM runtime.
     Prompt {
         def_id: DefId,
+        /// The local holding the route arm that chose this call's model
+        /// (-1 when no arm held), set only by native code's rewrite of a
+        /// prompt whose route has guards (native prompt routes GR-1).
+        route_arm: Option<LocalId>,
     },
     /// Agent call — recursion or composition.
     Agent {
@@ -1667,6 +1741,13 @@ pub enum IrCallKind {
     /// the environment and applies the closure.
     ClosureLocal {
         local_id: LocalId,
+        signature: Type,
+    },
+    /// Call of a function value that is not a name: `fs[0](x)`,
+    /// `handlers.welcome(x)`, `make()(x)`. The callee expression is the
+    /// call's first argument, so every walk over a call's arguments sees
+    /// it; the interpreter evaluates it and applies the closure to the rest.
+    ClosureValue {
         signature: Type,
     },
     /// A call to an imported model file (B51), by the name the program

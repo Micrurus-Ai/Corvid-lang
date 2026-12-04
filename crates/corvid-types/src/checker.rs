@@ -245,7 +245,10 @@ fn typecheck_with_everything(
             .iter()
             .any(|d| matches!(d, Decl::Agent(a) if !a.constraints.is_empty()))
     {
-        let summaries = crate::effects::analyze_effects(file, resolved, &registry);
+        // Through the program's imports, so a tool called in another module
+        // counts toward this agent's constraints.
+        let imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
+        let summaries = crate::effects::analyze_effects_with_imports(file, resolved, &registry, imports.as_ref());
         for summary in &summaries {
             for violation in &summary.violations {
                 if matches!(
@@ -281,6 +284,17 @@ fn typecheck_with_everything(
                 ));
             }
         }
+    }
+
+    // Capability routing ranks candidates by price, so a declared candidate
+    // with no price is refused rather than ranked as free (declared model
+    // routing DM-1).
+    for (prompt, model) in model_prices::unpriced_routing_candidates(file) {
+        let required = prompt.capability_required.as_ref().expect("a routing prompt names its capability");
+        c.errors.push(TypeError::new(
+            TypeErrorKind::RoutingCandidateUnpriced { prompt: prompt.name.name.clone(), model: model.name.name.clone(), capability: required.name.clone() },
+            required.span,
+        ));
     }
 
     // A call into another `.cor` module is costed in that module.
@@ -738,7 +752,7 @@ impl<'a> Checker<'a> {
         for param in params {
             let Some(refinement) = &param.refinement else { continue };
             let type_name = match &param.ty {
-                corvid_ast::TypeRef::Named { name, .. } => name.name.as_str(),
+                corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => name.name.as_str(),
                 _ => "",
             };
             if let Some(message) = refinement_problem(refinement, type_name, "parameter") {
@@ -761,7 +775,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let field_type_name = match &field.ty {
-                corvid_ast::TypeRef::Named { name, .. } => name.name.as_str(),
+                corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => name.name.as_str(),
                 _ => "",
             };
             let message = refinement_problem(refinement, field_type_name, "field");
@@ -1177,6 +1191,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.check_traces(file);
+        self.check_schedule_policies(file);
     }
 
     fn has_known_approval_label(&self, label: &str) -> bool {
@@ -1234,6 +1249,7 @@ mod case;
 mod decl;
 mod decl_eval;
 mod traces;
+mod schedule_policy;
 mod decl_extern_c;
 mod decimal;
 mod bytes;
@@ -1270,7 +1286,7 @@ mod stmt;
 mod stream;
 mod types;
 
-pub use case::approve_label_for;
+pub use case::{approve_label_for, approver_agent_for_label};
 pub(crate) use case::{pascal_case, snake_case};
 
 fn is_weakable_type(ty: &Type) -> bool {
@@ -1288,8 +1304,8 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
             "refinement `{}` requires an Int {what}, but the {what} is `{type_name}`",
             refinement.describe()
         )),
-        corvid_ast::Refinement::LenBetween { .. } if type_name != "String" => Some(format!(
-            "refinement `{}` requires a String {what}, but the {what} is `{type_name}`",
+        corvid_ast::Refinement::LenBetween { .. } if type_name != "String" && type_name != "List" => Some(format!(
+            "refinement `{}` requires a String or List {what}, but the {what} is `{type_name}`",
             refinement.describe()
         )),
         corvid_ast::Refinement::Between { min, max } if min > max => {

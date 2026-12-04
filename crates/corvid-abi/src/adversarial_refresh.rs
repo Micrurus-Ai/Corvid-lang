@@ -700,6 +700,7 @@ mod tests {
             label: label.to_string(),
             declared_at: crate::schema::AbiDeclaredAt {
                 source_span: AbiSourceSpan { start: 0, end: 0 },
+                source_line: 0,
             },
             agent_context: "test".to_string(),
             predicate: None,

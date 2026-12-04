@@ -78,15 +78,19 @@ Each annotation produces a compile-time or runtime guarantee:
 - `@retry(max_attempts: 3, backoff: exponential 250)` — the
   agent-side default retry policy for durable jobs executing this
   agent (`backoff` takes `linear` or `exponential` with a
-  milliseconds base; enqueue-time flags take precedence).
+  milliseconds base; an enqueue-time `--max-retries` takes precedence).
 - `@idempotency(key: order_id)` — names the agent PARAMETER whose
   value derives the durable job's idempotency key. The checker
   verifies the name matches a declared String or Int parameter.
 
-Both compile into the agent's IR metadata; the durable job queue's
-enqueue surface (`corvid jobs enqueue`) reads its values from flags
-today — annotation-derived defaults at enqueue time are the queue's
-follow-up (tracked in ROADMAP).
+Both compile into the agent's IR metadata. A durable action run in
+`corvid serve` follows `@retry`: a run that does not finish (a provider
+down, a runtime error) is tried again after its backoff, up to
+`max_attempts` in all, its journal sparing every call an earlier attempt
+made. A declared error result is the action's answer and is not retried.
+`corvid jobs enqueue` takes its retries from `--max-retries`, else from
+the agent's `@retry` when `--source` names the program, else none: a job
+never repeats work no one chose to repeat.
 
 ### Retiring a declaration
 
@@ -204,8 +208,15 @@ start, each call it already made is answered from its journal: no paid
 model call and no tool with a side effect is repeated. A call is matched
 by what it is and how many identical calls came before it, so the same
 tool called twice with the same arguments gets its own two results back.
-A secret read or a random token is never journaled, and a streamed
-prompt is not journaled yet.
+A call answered from the journal reached no provider, so it costs nothing
+in the run's spending: its usage event reads $0, marked `journaled`, and
+spending totals over every run of a job count each call once. It still
+counts toward the agent's `@budget` at what it first cost, so the whole
+job stays within its budget however many times it runs.
+A streamed prompt is journaled whole when its stream ends, and a job that
+runs again receives the same chunks; a stream that fails part-way records
+nothing, so the next run asks again. A secret read or a random token is
+never journaled.
 
 ## Examples in the wild
 

@@ -30,6 +30,7 @@ mod stmt;
 #[path = "interp/stream_ops.rs"]
 mod stream_ops;
 mod tables;
+mod rekey;
 mod undo;
 #[path = "interp/test_runner.rs"]
 mod test_runner;
@@ -59,6 +60,7 @@ pub use run_validate::{
     run_agent_with_env,
 };
 pub use tables::WrittenKeys;
+pub use rekey::{rekey_table, RekeyOutcome};
 pub use undo::{undo_changes, UndoOutcome};
 pub use test_runner::{
     run_all_tests, run_all_tests_with_options, run_test, SnapshotOptions, TestAssertionExecution,
@@ -134,15 +136,6 @@ fn add_spend(spent: Decimal, cost: Decimal, span: Span) -> Result<Decimal, Inter
     })
 }
 
-/// A dollar amount the IR still carries as a number (a `@budget`, a
-/// declared effect cost), read exactly: the shortest decimal that reads
-/// back as it, so `$0.10` is exactly 0.10.
-fn exact_amount(amount: f64, span: Span) -> Result<Decimal, InterpError> {
-    Decimal::from_float(amount).map_err(|error| {
-        InterpError::new(InterpErrorKind::Other(format!("the amount `{amount}` is not an exact dollar amount: {error}")), span)
-    })
-}
-
 struct Interpreter<'ir> {
     ir: &'ir IrFile,
     env: Env,
@@ -158,6 +151,11 @@ struct Interpreter<'ir> {
     /// tool registry. The value is the owning connector plus the
     /// operation's declarative HTTP/mock metadata.
     connector_ops_by_id: HashMap<DefId, (&'ir IrConnector, &'ir IrOperation)>,
+    /// The call to the world outside most recently started, shared with
+    /// the agents this one calls and the arms of its `parallel` blocks.
+    /// When a `try ... timeout` expires, the call it was waiting on is
+    /// this one, which its fallback reads as `failure.call`.
+    waiting_on: Arc<std::sync::Mutex<Option<String>>>,
     mock_tools: HashMap<DefId, &'ir IrMock>,
     /// Circuit-breaker state (slice 50k): per-tool CONSECUTIVE
     /// failure counts, shared across sub-interpreters within a run.
@@ -201,7 +199,7 @@ impl<'ir> Interpreter<'ir> {
         // them, by the name each is imported as (B51 N3).
         for import in &ir.imports {
             if let (Some(alias), Some(corvid_models::LoadedModel::Language(file))) = (&import.alias, &import.model) {
-                runtime.register_local_language_model(alias, file.clone());
+                runtime.register_local_language_model(alias, file.clone(), import.declared_in.as_deref());
             }
             // An imported embedding model answers `embed` by its name
             // (embeddings E5).
@@ -238,6 +236,7 @@ impl<'ir> Interpreter<'ir> {
             connector_ops_by_id,
             mock_tools: HashMap::new(),
             breaker_state: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            waiting_on: Arc::new(std::sync::Mutex::new(None)),
             runtime,
             local_names: HashMap::new(),
             stepper: None,
@@ -248,7 +247,9 @@ impl<'ir> Interpreter<'ir> {
             enclosing_budgets: Vec::new(),
             stream_cost_budget: None,
             stream_cost_used: Decimal::ZERO,
-            arm_gate: None,
+            // A watched run can be cancelled (cancel a run CR-1): its code
+            // runs inside the run's gate, which every call asks.
+            arm_gate: runtime.run_progress().map(|progress| progress.run_gate()),
             table_transaction: None,
             written_keys: None,
         }
@@ -261,11 +262,11 @@ impl<'ir> Interpreter<'ir> {
         self
     }
 
-    fn check_grounded_argument(param: &IrParam, value: &Value) -> Result<(), InterpError> {
+    fn check_grounded_argument(ir: &IrFile, param: &IrParam, value: &Value) -> Result<(), InterpError> {
         if matches!(param.ty, Type::Grounded(_)) && !matches!(value, Value::Grounded(_)) {
             return Err(InterpError::new(
                 InterpErrorKind::TypeMismatch {
-                    expected: param.ty.display_name(),
+                    expected: ir.type_name(&param.ty),
                     got: value.type_name(),
                 },
                 param.span,
@@ -314,7 +315,7 @@ impl<'ir> Interpreter<'ir> {
         }
         Self::check_refined_arguments(&agent.name, &agent.params, &args, agent.span)?;
         for (p, v) in agent.params.iter().zip(args) {
-            Self::check_grounded_argument(p, &v)?;
+            Self::check_grounded_argument(self.ir, p, &v)?;
             self.env.bind(p.local_id, v.clone());
             self.local_names.insert(p.local_id, p.name.clone());
             self.stream_locals.remove(&p.local_id);
@@ -642,7 +643,7 @@ impl<'ir> Interpreter<'ir> {
                         Err(problem) => match &on_failure {
                             Some(variant) => connector_json::failure_value(variant, &problem, &event_ty, &types_by_id)
                                 .map_err(|e| InterpError::new(InterpErrorKind::Marshal(format!("connector `{name}`: {e}")), span)),
-                            None => Err(InterpError::new(InterpErrorKind::UnusableReply(format!("connector `{name}`: {problem}")), span)),
+                            None => Err(InterpError::new(InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("connector", &name, &problem)), span)),
                         },
                     },
                     Err(e) => Err(InterpError::new(InterpErrorKind::Runtime(e), span)),
@@ -687,7 +688,7 @@ impl<'ir> Interpreter<'ir> {
                 Some(variant) => connector_json::failure_value(variant, &problem, result_decode_ty, &self.types_by_id)
                     .map_err(|e| InterpError::new(InterpErrorKind::Marshal(format!("connector `{callee_name}`: {e}")), span)),
                 None => Err(InterpError::new(
-                    InterpErrorKind::UnusableReply(format!("connector `{callee_name}`: {problem}")),
+                    InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("connector", callee_name, &problem)),
                     span,
                 )),
             },
@@ -981,7 +982,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let value = self
                     .runtime
-                    .ask_human(&prompt, target_ty.display_name())
+                    .ask_human(&prompt, self.ir.type_name(target_ty))
                     .await
                     .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), expr.span))?;
                 let value = json_to_value(value, target_ty, &self.types_by_id).map_err(|err| {
@@ -1032,33 +1033,7 @@ impl<'ir> Interpreter<'ir> {
                     Ok(v) => v,
                     Err(v) => return Ok(ExprFlow::Propagate(v)),
                 };
-                match t {
-                    Value::Struct(s) => s.get_field(field).map(ExprFlow::Value).ok_or_else(|| {
-                        InterpError::new(
-                            InterpErrorKind::UnknownField {
-                                struct_name: s.type_name().to_string(),
-                                field: field.clone(),
-                            },
-                            expr.span,
-                        )
-                    }),
-                    Value::Partial(p) => p.get_field(field).map(ExprFlow::Value).ok_or_else(|| {
-                        InterpError::new(
-                            InterpErrorKind::UnknownField {
-                                struct_name: p.type_name().to_string(),
-                                field: field.clone(),
-                            },
-                            expr.span,
-                        )
-                    }),
-                    other => Err(InterpError::new(
-                        InterpErrorKind::TypeMismatch {
-                            expected: "struct".into(),
-                            got: other.type_name(),
-                        },
-                        expr.span,
-                    )),
-                }
+                read_field(t, field, expr.span).map(ExprFlow::Value)
             },
 
             IrExprKind::UnwrapGrounded { value } => {
@@ -1288,10 +1263,10 @@ impl<'ir> Interpreter<'ir> {
                     let count = i64::try_from(items.len()).unwrap_or(i64::MAX);
                     // Exact, so a fan-out that fits to the cent is let through
                     // without a tolerance, and one a cent over is not.
-                    let worst = exact_amount(per_item, expr.span)?.checked_mul(&Decimal::from_int(count));
+                    let worst = per_item.checked_mul(&Decimal::from_int(count));
                     if worst.map_or(true, |worst| worst > remaining) {
                         return Err(InterpError::new(
-                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item, remaining: remaining.to_float() },
+                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item: per_item.to_float(), remaining: remaining.to_float() },
                             expr.span,
                         ));
                     }
@@ -1580,6 +1555,7 @@ impl<'ir> Interpreter<'ir> {
                 backoff: _,
                 timeout_ms,
                 fallback,
+                failure,
             } => {
                 let total = (*attempts).max(1);
                 let timeout_ms = *timeout_ms;
@@ -1589,6 +1565,7 @@ impl<'ir> Interpreter<'ir> {
                 let mut last_stream_start_chunk: Option<StreamChunk> = None;
                 let mut saw_option_retry = false;
                 for _ in 0..total {
+                    *self.waiting_on.lock().expect("waiting-on marker poisoned") = None;
                     // Per-attempt wall-clock bound (slice 50k):
                     // expiry counts as a retryable error, so
                     // `timeout` + `retry` compose naturally.
@@ -1601,11 +1578,16 @@ impl<'ir> Interpreter<'ir> {
                         Ok((value, first))
                     };
                     let attempt = match timeout_ms {
-                        Some(ms) => tokio::time::timeout(
-                            std::time::Duration::from_millis(ms), start_attempt,
-                        ).await.unwrap_or_else(|_| Err(InterpError::new(
-                            InterpErrorKind::Timeout { milliseconds: ms }, body.span,
-                        ))),
+                        Some(ms) => match tokio::time::timeout(std::time::Duration::from_millis(ms), start_attempt).await {
+                            Ok(attempt) => attempt,
+                            // The call the attempt was waiting on is the
+                            // one that took too long.
+                            Err(_) => {
+                                let mut expired = InterpError::new(InterpErrorKind::Timeout { milliseconds: ms }, body.span);
+                                expired.call = self.waiting_on.lock().expect("waiting-on marker poisoned").clone();
+                                Err(expired)
+                            }
+                        },
                         None => start_attempt.await,
                     };
                     match attempt {
@@ -1663,7 +1645,13 @@ impl<'ir> Interpreter<'ir> {
                     // serves the recorded outage, so it takes the same
                     // fallback.
                     match fallback {
-                        Some(fallback) => self.eval_expr(fallback).await,
+                        Some(fallback) => {
+                            if let Some(local) = failure {
+                                let caught = self.failure_value(&err);
+                                self.env.bind(*local, caught);
+                            }
+                            self.eval_expr(fallback).await
+                        }
                         None => Err(err),
                     }
                 } else {
@@ -1916,6 +1904,32 @@ impl<'ir> Interpreter<'ir> {
             }
         }
 
+        // A call to the world outside: while it runs, it is the call an
+        // expiring `try ... timeout` was waiting on, and an outage it
+        // returns names it as `failure.call`.
+        let outside = calls_outside(kind);
+        if outside {
+            *self.waiting_on.lock().expect("waiting-on marker poisoned") = Some(callee_name.to_string());
+        }
+        let mut result = self.dispatch_evaluated_call(kind, callee_name, arg_values, result_ty, span).await;
+        if let Err(error) = &mut result {
+            if outside && error.call.is_none() && error.is_outage() {
+                error.call = Some(callee_name.to_string());
+            }
+        }
+        result
+    }
+
+    /// Dispatch a call whose arguments [`Self::eval_call`] evaluated.
+    #[async_recursion]
+    async fn dispatch_evaluated_call(
+        &mut self,
+        kind: &IrCallKind,
+        callee_name: &str,
+        arg_values: Vec<Value>,
+        result_ty: &Type,
+        span: Span,
+    ) -> Result<ExprFlow, InterpError> {
         match kind {
             IrCallKind::Tool { def_id, .. } => {
                 let tool = self.tools_by_id.get(def_id).copied().ok_or_else(|| {
@@ -2231,7 +2245,7 @@ impl<'ir> Interpreter<'ir> {
                     let result = outcome?;
                     tool_json::tool_result(result, result_decode_ty, &self.types_by_id).map_err(|e| {
                         InterpError::new(
-                            InterpErrorKind::UnusableReply(format!("tool `{callee_name}`: {e}")),
+                            InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("tool", callee_name, &e.to_string())),
                             span,
                         )
                     })?
@@ -2281,7 +2295,7 @@ impl<'ir> Interpreter<'ir> {
                     &self.types_by_id,
                 )))
             }
-            IrCallKind::Prompt { def_id } => {
+            IrCallKind::Prompt { def_id, .. } => {
                 self.dispatch_prompt_expr(*def_id, callee_name, &arg_values, span)
                     .await
             }
@@ -2381,6 +2395,7 @@ impl<'ir> Interpreter<'ir> {
                 let mut sub = Interpreter::new(self.ir, self.runtime);
                 sub.mock_tools = self.mock_tools.clone();
                 sub.breaker_state = Arc::clone(&self.breaker_state);
+                sub.waiting_on = Arc::clone(&self.waiting_on);
                 // Propagate the `parallel` arm's reversibility + cancel
                 // flags into sub-agent calls (slice 52d-2), so an arm
                 // that reaches an irreversible tool THROUGH an agent call
@@ -2445,6 +2460,7 @@ impl<'ir> Interpreter<'ir> {
                 })?;
                 let mut sub = Interpreter::new(self.ir, self.runtime);
                 sub.mock_tools = self.mock_tools.clone();
+                sub.waiting_on = Arc::clone(&self.waiting_on);
                 sub.bind_ir_params(callee_name, &fixture.params, arg_values, span)?;
                 sub.eval_block(&fixture.body)
                     .await
@@ -2568,6 +2584,20 @@ impl<'ir> Interpreter<'ir> {
                 let result = self.apply_closure(&closure, arg_values, span).await?;
                 Ok(ExprFlow::Value(result))
             }
+            // A function value that is not a name: its value is the first
+            // argument, already evaluated with the others.
+            IrCallKind::ClosureValue { .. } => {
+                let mut arg_values = arg_values;
+                let callee = if arg_values.is_empty() { Value::Nothing } else { arg_values.remove(0) };
+                let Value::Closure(closure) = callee else {
+                    return Err(InterpError::new(
+                        InterpErrorKind::DispatchFailed(format!("a call's callee is a `{}`, not a function", callee.type_name())),
+                        span,
+                    ));
+                };
+                let result = self.apply_closure(&closure, arg_values, span).await?;
+                Ok(ExprFlow::Value(result))
+            }
             IrCallKind::Unknown => {
                 let _ = result_ty;
                 Err(InterpError::new(
@@ -2578,6 +2608,48 @@ impl<'ir> Interpreter<'ir> {
                 ))
             }
         }
+    }
+}
+
+impl Interpreter<'_> {
+    /// The `Failure` a fallback reads for the outage `error`: its kind,
+    /// the call it came out of (empty when the attempt expired before any
+    /// call started), and its message as a trace records it, every secret
+    /// it holds replaced, so a fallback that shows it to a person or a
+    /// model shows no secret.
+    fn failure_value(&self, error: &InterpError) -> Value {
+        let kind = error
+            .kind
+            .outage_kind()
+            .expect("only an outage reaches a fallback, and every outage has a kind");
+        let message = self.runtime.tracer().redact_text(&error.kind.to_string());
+        Value::failure(kind, error.failed_call().unwrap_or_default(), message)
+    }
+}
+
+/// Whether a call reaches the world outside the program: a tool, a
+/// connector operation, a prompt or a model. Only such a call can be the
+/// one a timeout waited on, or the call a `Failure` names. Every kind is
+/// listed, so a new one is decided here.
+fn calls_outside(kind: &IrCallKind) -> bool {
+    match kind {
+        IrCallKind::Tool { .. }
+        | IrCallKind::Prompt { .. }
+        | IrCallKind::Model { .. }
+        | IrCallKind::Tokenizer { .. }
+        | IrCallKind::Transcribe { .. }
+        | IrCallKind::Embed { .. }
+        | IrCallKind::TranscribeHosted { .. }
+        | IrCallKind::Speak { .. }
+        | IrCallKind::Draw { .. }
+        | IrCallKind::Rerank { .. } => true,
+        IrCallKind::Agent { .. }
+        | IrCallKind::Fixture { .. }
+        | IrCallKind::EnumConstructor { .. }
+        | IrCallKind::StructConstructor { .. }
+        | IrCallKind::ClosureLocal { .. }
+        | IrCallKind::ClosureValue { .. }
+        | IrCallKind::Unknown => false,
     }
 }
 
@@ -2679,7 +2751,7 @@ async fn dispatch_stdlib_db_tool(
                     let ok_value =
                         json_to_value(json, ok_decode_ty, types_by_id).map_err(|e| {
                             InterpError::new(
-                                InterpErrorKind::UnusableReply(format!("tool `{callee_name}`: {e}")),
+                                InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("tool", callee_name, &e.to_string())),
                                 span,
                             )
                         })?;
@@ -3210,5 +3282,28 @@ pub(crate) fn hold_refinement(
             span,
         )),
         None => Ok(()),
+    }
+}
+
+/// `value.field`. A field of a grounded record is grounded by the record's
+/// sources and confidence (grounded reads GR-1), so provenance flows into
+/// the parts of a value and nothing is laundered.
+fn read_field(value: Value, field: &str, span: corvid_ast::Span) -> Result<Value, InterpError> {
+    let unknown = |struct_name: String| InterpError::new(InterpErrorKind::UnknownField { struct_name, field: field.to_string() }, span);
+    match value {
+        Value::Struct(s) => s.get_field(field).ok_or_else(|| unknown(s.type_name().to_string())),
+        Value::Partial(p) => p.get_field(field).ok_or_else(|| unknown(p.type_name().to_string())),
+        Value::Grounded(grounded) => {
+            let part = read_field(grounded.inner.get(), field, span)?;
+            Ok(match part {
+                Value::Grounded(mut inner) => {
+                    inner.provenance.merge(&grounded.provenance);
+                    inner.confidence = inner.confidence.min(grounded.confidence);
+                    Value::Grounded(inner)
+                }
+                part => Value::Grounded(crate::value::GroundedValue::with_confidence(part, grounded.provenance, grounded.confidence)),
+            })
+        }
+        other => Err(InterpError::new(InterpErrorKind::TypeMismatch { expected: "struct".into(), got: other.type_name() }, span)),
     }
 }

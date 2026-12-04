@@ -8,6 +8,8 @@
 //! it validates the same command the containers run, in the existing
 //! `cargo test` CI job, cross-platform.
 
+mod serve_support;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -259,25 +261,12 @@ fn seed_actor_headers(
     ]
 }
 
-/// A port no other process is listening on, chosen by the operating
-/// system. Every served app in these tests takes one, so tests running
-/// in parallel never share a port: two tests that both used a fixed
-/// port (8196, 8198, 8204 to 8207 were each used twice) could reach
-/// each other's server and fail at random.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
-}
-
-/// Poll `/healthz` until it answers 200 or the deadline passes.
-fn wait_until_ready(port: u16) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < deadline {
-        if let Some((200, _)) = http_get(port, "/healthz") {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    false
+/// Start `command`, a `corvid serve` told `--listen 127.0.0.1:0`, and
+/// return it once it listens, with the port it bound itself. A port the
+/// server binds itself is never shared with a test running in parallel.
+fn serve(command: &mut Command) -> (ServedApp, u16) {
+    let (child, port) = serve_support::serve_on_its_own_port(command);
+    (ServedApp(child), port)
 }
 
 /// Kills the served process on drop so a failed assertion never leaks a
@@ -303,24 +292,17 @@ impl Drop for ServedApp {
 #[test]
 fn live_upgrade_requires_origin_protocol_and_runtime() {
     use std::io::{BufRead, BufReader};
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .args([
+                "serve",
+                "examples/booking/src/main.cor",
+                "--listen",
+                "127.0.0.1:0",
+            ])
+            .current_dir(repo_root()),
+    );
     let address = format!("127.0.0.1:{port}");
-    let child = Command::new(corvid_bin())
-        .args([
-            "serve",
-            "examples/booking/src/main.cor",
-            "--listen",
-            &address,
-        ])
-        .current_dir(repo_root())
-        .spawn()
-        .unwrap();
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port));
     let local = format!("http://{address}");
     for (origin, protocol, expected) in [
         ("https://other.example", "corvid.live.v1", 403),
@@ -360,7 +342,6 @@ fn reference_apps_serve_their_schema_route() {
     ];
 
     for (app, needle) in apps {
-        let port = free_port();
         let main = repo_root()
             .join("examples")
             .join("backend")
@@ -368,27 +349,25 @@ fn reference_apps_serve_their_schema_route() {
             .join("src")
             .join("main.cor");
         assert!(main.exists(), "{app}: missing {}", main.display());
+        // An app whose writes go through a connector states its mode; serve
+        // never picks one.
+        let source = std::fs::read_to_string(&main).unwrap();
+        let mode: &[&str] = if source.lines().any(|line| line.starts_with("connector ")) { &["--mode", "mock"] } else { &[] };
 
-        let child = Command::new(corvid_bin())
-            .arg("serve")
-            .arg(&main)
-            .arg("--listen")
-            .arg(format!("127.0.0.1:{port}"))
-            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "reference-client-id")
-            .env(
-                "CORVID_OAUTH_GOOGLE_CLIENT_SECRET",
-                "reference-client-secret",
-            )
-            .current_dir(repo_root())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap_or_else(|e| panic!("{app}: spawn corvid serve: {e}"));
-        let _guard = ServedApp(child);
-
-        assert!(
-            wait_until_ready(port),
-            "{app}: server did not become ready on :{port}"
+        let (_guard, port) = serve(
+            Command::new(corvid_bin())
+                .arg("serve")
+                .arg(&main)
+                .args(mode)
+                .arg("--listen")
+                .arg("127.0.0.1:0")
+                .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "reference-client-id")
+                .env(
+                    "CORVID_OAUTH_GOOGLE_CLIENT_SECRET",
+                    "reference-client-secret",
+                )
+                .current_dir(repo_root())
+                .stderr(std::process::Stdio::piped()),
         );
 
         let (status, body) =
@@ -449,26 +428,18 @@ server test_serve_5_api:
 "#;
     std::fs::write(&src_path, format!("{IDENTITY_WITH_REVIEWER}{source}")).unwrap();
 
-    let port = free_port();
     let data_dir = dir.path().join("state");
     let reviewer = seed_reviewer_headers(&data_dir);
     let requester = seed_requester_headers(&data_dir);
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .envs(reviewer_serve_env(&data_dir))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "server did not become ready on :{port}"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .envs(reviewer_serve_env(&data_dir))
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
     );
 
     // 1. POST → 202 with approval_id.
@@ -591,29 +562,21 @@ agent execute_send(req: SendReq) -> SendReceipt uses send_external:
     );
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
     // 52f-4b: approvals are now decided by a VERIFIED reviewer. Seed a
     // reviewer session (holding `approvals.decide`) into the durable
     // store the server opens.
     let data_dir = dir.path().join("state");
     let reviewer = seed_reviewer_headers(&data_dir);
     let requester = seed_requester_headers(&data_dir);
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .envs(reviewer_serve_env(&data_dir))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "server did not become ready on :{port}"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .envs(reviewer_serve_env(&data_dir))
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
     );
 
     // --- /approve path ---
@@ -870,31 +833,19 @@ async def echo_string(value: str) -> str:
         python_path.display()
     );
 
-    let port = free_port();
     let data_dir = dir.path().join("state");
     let reviewer = seed_reviewer_headers(&data_dir);
     let requester = seed_requester_headers(&data_dir);
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .env("PYTHONPATH", &python_path)
-        .envs(reviewer_serve_env(&data_dir))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "server did not become ready on :{port} \
-         (probable cause: tools.py autoloader failed — re-run with stderr \
-         inherited to see the import traceback; common failures: \
-         `corvid_runtime` package not importable (PYTHONPATH wrong) or \
-         tools.py raised at import time)"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .env("PYTHONPATH", &python_path)
+            .envs(reviewer_serve_env(&data_dir))
+            .stderr(std::process::Stdio::piped()),
     );
 
     // 1. POST /echo → 202 + approval_id (approve boundary queues).
@@ -1016,34 +967,21 @@ async def echo_string(value: str) -> str:
 "#;
     std::fs::write(project_root.join("tools.py"), tools_py).unwrap();
 
-    let port = free_port();
     let data_dir = dir.path().join("state");
     let reviewer = seed_reviewer_headers(&data_dir);
     let requester = seed_requester_headers(&data_dir);
     // NO .env("PYTHONPATH", ...) — that's the load-bearing
     // assertion 33Q6 makes: bundled corvid_runtime resolves
     // automatically. The reviewer env vars do not affect that.
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .envs(reviewer_serve_env(&data_dir))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "server did not become ready on :{port} — probable cause: \
-         33Q6 bundled-corvid_runtime autodetection regressed. The CLI \
-         should resolve `find_bundled_corvid_runtime` to the dev-layout \
-         workspace path during `cargo test` (`target/debug/corvid` -> \
-         `../../runtime/python`). If this fails, re-check the path math \
-         in `crates/corvid-runtime/src/python_tools.rs`."
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .envs(reviewer_serve_env(&data_dir))
+            .stderr(std::process::Stdio::piped()),
     );
 
     // Round-trip: POST → 202, /approve → 200 with echoed value
@@ -1160,30 +1098,20 @@ server test_serve_q1a_api:
 "#;
     std::fs::write(&src_path, format!("{IDENTITY_WITH_REVIEWER}{source}")).unwrap();
 
-    let port = free_port();
     let data_dir = dir.path().join("state");
     let reviewer = seed_reviewer_headers(&data_dir);
     let requester = seed_requester_headers(&data_dir);
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .arg("--with-tools-cdylib")
-        .arg(&cdylib_path)
-        .current_dir(repo_root())
-        .envs(reviewer_serve_env(&data_dir))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "server did not become ready on :{port} \
-         (probable cause: --with-tools-cdylib loader rejected the fixture; \
-         re-run with stderr inherited to see the startup log)"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .arg("--with-tools-cdylib")
+            .arg(&cdylib_path)
+            .current_dir(repo_root())
+            .envs(reviewer_serve_env(&data_dir))
+            .stderr(std::process::Stdio::piped()),
     );
 
     // 1. POST /echo → 202 + approval_id.
@@ -1317,28 +1245,23 @@ server test_serve_q2_api:
 "#;
     std::fs::write(&src_path, format!("{IDENTITY_WITH_REVIEWER}{source}")).unwrap();
 
-    let port = free_port();
     let data_dir = dir.path().join("state");
     let reviewer = seed_reviewer_headers(&data_dir);
     let requester = seed_requester_headers(&data_dir);
-    let child = with_reviewer_env(
-        Command::new(corvid_bin())
-            .arg("serve")
-            .arg(&src_path)
-            .arg("--listen")
-            .arg(format!("127.0.0.1:{port}"))
-            .arg("--with-tools-cdylib")
-            .arg(&cdylib_path),
-        &data_dir,
-    )
-    .current_dir(repo_root())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::piped())
-    .spawn()
-    .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(wait_until_ready(port), "server did not become ready on :{port}");
+    let (_guard, port) = serve(
+        with_reviewer_env(
+            Command::new(corvid_bin())
+                .arg("serve")
+                .arg(&src_path)
+                .arg("--listen")
+                .arg("127.0.0.1:0")
+                .arg("--with-tools-cdylib")
+                .arg(&cdylib_path),
+            &data_dir,
+        )
+        .current_dir(repo_root())
+        .stderr(std::process::Stdio::piped()),
+    );
 
     // 1. POST /broken → 202 + approval_id.
     let probe_value = "this approval will be retried then denied";
@@ -1529,13 +1452,12 @@ server test_serve_q9_api:
 "#;
     std::fs::write(&src_path, format!("{IDENTITY_WITH_REVIEWER}{source}")).unwrap();
 
-    let port = free_port();
     let data_dir = dir.path().join("state");
     let mut child = Command::new(corvid_bin())
         .arg("serve")
         .arg(&src_path)
         .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
+        .arg("127.0.0.1:0")
         .envs(reviewer_serve_env(&data_dir))
         .current_dir(repo_root())
         .stdout(std::process::Stdio::piped())
@@ -1543,37 +1465,34 @@ server test_serve_q9_api:
         .spawn()
         .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
 
-    // Wait for server to be ready, then drain stdout. We use a
-    // separate var for the child so the ServedApp guard can take
-    // ownership after we've captured the banner output.
-    if !wait_until_ready(port) {
-        let _ = child.kill();
-        let _ = child.wait();
-        let mut stderr = String::new();
-        if let Some(mut pipe) = child.stderr.take() {
-            let _ = pipe.read_to_string(&mut stderr);
-        }
-        panic!("server did not become ready on :{port}; stderr={stderr}");
-    }
-
     // The banner is written to stdout (println! goes there). Take
     // the stdout pipe and read until the marker line "GET    /__approvals"
     // shows up — that's the last banner line printed before serve
-    // enters its main loop.
+    // enters its main loop. No request is made, so the port serve binds
+    // itself is never needed.
     use std::io::{BufRead, BufReader};
     let stdout = child.stdout.take().expect("child stdout taken");
     let mut banner_lines: Vec<String> = Vec::new();
+    let mut finished = false;
     let reader = BufReader::new(stdout);
     for line in reader.lines() {
         let line = line.expect("read stdout line");
         let done = line.contains("/deny");
         banner_lines.push(line);
         if done {
+            finished = true;
             break;
         }
     }
     let _ = child.kill();
     let _ = child.wait();
+    if !finished {
+        let mut stderr = String::new();
+        if let Some(mut pipe) = child.stderr.take() {
+            let _ = pipe.read_to_string(&mut stderr);
+        }
+        panic!("serve stopped before printing its banner; stderr={stderr}");
+    }
 
     let banner = banner_lines.join("\n");
 
@@ -1661,21 +1580,16 @@ server test_serve_q10_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let mut child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let stderr = child.stderr.take().expect("stderr is piped");
-    let guard = ServedApp(child);
-
-    assert!(wait_until_ready(port), "server did not become ready on :{port}");
+    let (mut guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
+    let stderr = guard.0.stderr.take().expect("stderr is piped");
 
     let (status, body) = http_post(port, "/classify", r#"{"raw":"hello"}"#)
         .expect("POST /classify failed");
@@ -1764,27 +1678,20 @@ server secure_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("run corvid serve");
-    let _guard = ServedApp(child);
-
-    // The server now STARTS — the `requires authenticated` route is
-    // contract-closed as of 52f.
-    assert!(
-        wait_until_ready(port),
-        "serve must START now that authorization enforcement exists (:{port})"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
     );
+
+    // The server STARTS (`serve` waits until it listens) — the `requires
+    // authenticated` route is contract-closed as of 52f.
 
     // An unauthenticated request is refused with 401 — the handler never
     // runs and the classified body is never returned.
@@ -1823,23 +1730,14 @@ server ticker_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "streaming app did not become ready on :{port} — if it refused to \
-         start, the `streaming` RuntimeCapability regressed to false"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
     );
 
     let (status, body) = http_get(port, "/ticks").expect("GET /ticks failed");
@@ -1879,23 +1777,19 @@ fn sse_events(body: &str) -> Vec<(String, serde_json::Value)> {
 #[test]
 fn a_route_stream_sends_typed_items_and_a_sanitized_failure() {
     let source = repo_root().join("sdk/typescript/client/test/route_stream.cor");
-    let port = free_port();
-    let mut child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&source)
-        .args(["--mode", "real", "--listen"])
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .env("CORVID_HTTP_ALLOW", "api.example.com")
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let stderr = child.stderr.take().expect("stderr is piped");
-    let app = ServedApp(child);
-    assert!(wait_until_ready(port), "server did not become ready on :{port}");
+    let (mut app, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&source)
+            .args(["--mode", "real", "--listen"])
+            .arg("127.0.0.1:0")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_HTTP_ALLOW", "api.example.com")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
+    let stderr = app.0.stderr.take().expect("stderr is piped");
 
     let (status, body) = http_get(port, "/boards/7/feed").expect("GET feed");
     assert_eq!(status, 200, "{body}");
@@ -1998,19 +1892,15 @@ server import_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "upload app did not become ready on :{port}");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     let csv = b"id,name\n1,alice\n2,bob\n";
     let (status, body) =
@@ -2079,19 +1969,15 @@ server up_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "upload app did not become ready on :{port}");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     // A binary PDF with embedded non-UTF-8 bytes — the byte count must
     // survive the multipart → List<Int> round-trip exactly.
@@ -2169,19 +2055,15 @@ server items_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "pagination app did not become ready on :{port}");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     let (status, body) =
         http_get(port, "/items?cursor=abc123&limit=10").expect("GET /items failed");
@@ -2222,19 +2104,15 @@ server boards_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "typed path app did not become ready on :{port}");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     let (status, body) = http_get(port, "/boards/7/summary").expect("GET a board");
     assert_eq!(status, 200, "{body}");
@@ -2292,19 +2170,15 @@ server search_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "request text app did not become ready on :{port}");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     let since = "since=2026-11-26T08:30:00Z";
     let (status, body) =
@@ -2375,24 +2249,16 @@ server ping_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "server with an identity block did not become ready on :{port}"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
     );
 
     // 1. GET /auth/google/login → 302 to Google's authorize URL.
@@ -2477,25 +2343,21 @@ server durable_api:
 "#;
     std::fs::write(&src_path, format!("{IDENTITY_WITH_REVIEWER}{source}")).unwrap();
 
-    let port = free_port();
     let reviewer = seed_reviewer_headers(&data_dir);
     let requester = seed_requester_headers(&data_dir);
 
     // First run: queue an approval, then stop the server.
     let approval_id = {
-        let child = Command::new(corvid_bin())
-            .arg("serve")
-            .arg(&src_path)
-            .arg("--listen")
-            .arg(format!("127.0.0.1:{port}"))
-            .envs(reviewer_serve_env(&data_dir))
-            .current_dir(repo_root())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn corvid serve (run 1)");
-        let guard = ServedApp(child);
-        assert!(wait_until_ready(port), "run 1 did not become ready");
+        let (guard, port) = serve(
+            Command::new(corvid_bin())
+                .arg("serve")
+                .arg(&src_path)
+                .arg("--listen")
+                .arg("127.0.0.1:0")
+                .envs(reviewer_serve_env(&data_dir))
+                .current_dir(repo_root())
+                .stderr(std::process::Stdio::piped()),
+        );
 
         let (status, body) =
             http_post_with_headers(port, "/send", r#"{"body":"persist me"}"#, &requester)
@@ -2517,23 +2379,17 @@ server durable_api:
         "the durable approval database must exist at the data dir"
     );
 
-    // Give the OS a moment to release the port before rebinding.
-    std::thread::sleep(Duration::from_millis(500));
-
     // Second run against the SAME data dir: the approval is still there.
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .envs(reviewer_serve_env(&data_dir))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn corvid serve (run 2)");
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "run 2 did not become ready");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .envs(reviewer_serve_env(&data_dir))
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     let (list_status, list_body) = http_get_with_headers(port, "/__approvals", &reviewer)
         .expect("GET /__approvals (run 2) failed");
@@ -2613,22 +2469,18 @@ server admin_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", &data_dir)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn corvid serve");
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "server did not become ready");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_SERVE_DATA_DIR", &data_dir)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     // Anonymous → 401.
     let (anon_status, _) = http_get(port, "/admin").expect("GET /admin (anon) failed");
@@ -2749,15 +2601,13 @@ server adversary_api:
 "#);
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve").arg(&src_path).arg("--listen").arg(format!("127.0.0.1:{port}"))
-        .envs(reviewer_serve_env(&data_dir))
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
-        .spawn().expect("spawn corvid serve");
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "server did not become ready");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve").arg(&src_path).arg("--listen").arg("127.0.0.1:0")
+            .envs(reviewer_serve_env(&data_dir))
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
+    );
 
     // Queue one approval.
     let (_s, body) = http_post_with_headers(
@@ -2919,25 +2769,16 @@ server repo_api:
 "#;
     std::fs::write(&src_path, source).unwrap();
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src_path)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .arg("--mode")
-        .arg("mock")
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "server did not become ready on :{port} — if it exited, serve likely refused a \
-         connector app it should now execute"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src_path)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .arg("--mode")
+            .arg("mock")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
     );
 
     // The route calls the connector; in mock mode the compiled `mock:`
@@ -2996,7 +2837,7 @@ server repo_api:
         .arg("serve")
         .arg(&src_path)
         .arg("--listen")
-        .arg(format!("127.0.0.1:{}", free_port()))
+        .arg("127.0.0.1:0")
         .current_dir(repo_root())
         .output()
         .expect("run corvid serve");
@@ -3045,7 +2886,7 @@ server repo_api:
         .arg("serve")
         .arg(&src_path)
         .arg("--listen")
-        .arg(format!("127.0.0.1:{}", free_port()))
+        .arg("127.0.0.1:0")
         .arg("--mode")
         .arg("real")
         .env("CORVID_HTTP_ALLOW", "other.example.com")
@@ -3080,25 +2921,16 @@ fn the_reference_application_serves_its_connector_route() {
         .join("main.cor");
     assert!(main.exists(), "missing {}", main.display());
 
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&main)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .arg("--mode")
-        .arg("mock")
-        .current_dir(repo_root())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("spawn corvid serve: {e}"));
-    let _guard = ServedApp(child);
-
-    assert!(
-        wait_until_ready(port),
-        "the reference app did not become ready on :{port} — if serve refused a connector \
-         app it should execute, that is the composition gap this gate exists to catch"
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&main)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .arg("--mode")
+            .arg("mock")
+            .current_dir(repo_root())
+            .stderr(std::process::Stdio::piped()),
     );
 
     // A plain route still works (the app did not regress its 52a surface).
@@ -3158,23 +2990,16 @@ server notes:
     );
     std::fs::write(main, source).unwrap();
 
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let child = Command::new(corvid_bin())
-        .current_dir(project)
-        .args([
-            "serve",
-            "src/main.cor",
-            "--listen",
-            &format!("127.0.0.1:{port}"),
-        ])
-        .spawn()
-        .unwrap();
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port));
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .current_dir(project)
+            .args([
+                "serve",
+                "src/main.cor",
+                "--listen",
+                "127.0.0.1:0",
+            ]),
+    );
     for (path, mime, expected) in [
         ("/", "text/html", "<p>Ready &amp; listening</p>"),
         ("/api/status", "application/json", "\"ready\""),
@@ -3246,21 +3071,14 @@ server status_api:
 "#,
     )
     .unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .current_dir(dir.path())
-        .spawn()
-        .unwrap();
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port));
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .current_dir(dir.path()),
+    );
     let (status, reply) = http_get(port, "/openapi.json").unwrap();
     assert_eq!(status, 200);
     let spec: Value = serde_json::from_str(&reply).unwrap();
@@ -3356,24 +3174,17 @@ fn sqlite_service_transactions_survive_restart() {
         ],
     );
     let start = || {
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let child = Command::new(corvid_bin())
-            .current_dir(&project)
-            .args([
-                "serve",
-                "src/main.cor",
-                "--listen",
-                &format!("127.0.0.1:{port}"),
-            ])
-            .env_remove("CORVID_IO_ROOT")
-            .spawn()
-            .unwrap();
-        let guard = ServedApp(child);
-        assert!(wait_until_ready(port));
+        let (guard, port) = serve(
+            Command::new(corvid_bin())
+                .current_dir(&project)
+                .args([
+                    "serve",
+                    "src/main.cor",
+                    "--listen",
+                    "127.0.0.1:0",
+                ])
+                .env_remove("CORVID_IO_ROOT"),
+        );
         (guard, port)
     };
     let (guard, port) = start();
@@ -3512,30 +3323,23 @@ fn served_outbound_http_obeys_deadlines_and_client_cancellation() {
 
     let proxy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let child = Command::new(corvid_bin())
-        .current_dir(&project)
-        .args([
-            "serve",
-            "src/main.cor",
-            "--listen",
-            &format!("127.0.0.1:{port}"),
-            "--mode",
-            "real",
-        ])
-        .env("HTTP_PROXY", &proxy_url)
-        .env("http_proxy", &proxy_url)
-        .env("NO_PROXY", "")
-        .env("no_proxy", "")
-        .env_remove("CORVID_HTTP_ALLOW")
-        .spawn()
-        .unwrap();
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port));
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .current_dir(&project)
+            .args([
+                "serve",
+                "src/main.cor",
+                "--listen",
+                "127.0.0.1:0",
+                "--mode",
+                "real",
+            ])
+            .env("HTTP_PROXY", &proxy_url)
+            .env("http_proxy", &proxy_url)
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
+            .env_remove("CORVID_HTTP_ALLOW"),
+    );
 
     // A loopback HTTP proxy represents the project's allowlisted upstream.
     // Deliver each accepted request to the test without external DNS or network.
@@ -3673,24 +3477,21 @@ server api:
     // then holds the connection open.
     let proxy = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
-    let port = free_port();
-    let child = Command::new(corvid_bin())
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .arg("--mode")
-        .arg("real")
-        .env("CORVID_HTTP_ALLOW", "provider.test")
-        .env("HTTP_PROXY", &proxy_url)
-        .env("http_proxy", &proxy_url)
-        .env("NO_PROXY", "")
-        .env("no_proxy", "")
-        .current_dir(dir.path())
-        .spawn()
-        .unwrap();
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port), "the server must start");
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .arg("--mode")
+            .arg("real")
+            .env("CORVID_HTTP_ALLOW", "provider.test")
+            .env("HTTP_PROXY", &proxy_url)
+            .env("http_proxy", &proxy_url)
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
+            .current_dir(dir.path()),
+    );
 
     let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
     client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -3744,11 +3545,10 @@ fn sigterm_drains_an_inflight_route_before_exiting() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
     std::fs::write(&src, "type Message:\n    text: String\n\ntraces: none\n\nserver relay:\n    route POST \"/echo\" body Message -> json Message:\n        return body\n").unwrap();
-    let port = free_port();
-    let child = Command::new(corvid_bin()).arg("serve").arg(&src).arg("--listen")
-        .arg(format!("127.0.0.1:{port}")).current_dir(dir.path()).spawn().unwrap();
-    let mut guard = ServedApp(child);
-    assert!(wait_until_ready(port));
+    let (mut guard, port) = serve(
+        Command::new(corvid_bin()).arg("serve").arg(&src).arg("--listen")
+            .arg("127.0.0.1:0").current_dir(dir.path()),
+    );
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     // Wait for HTTP 100 Continue so the test signals a request the server has accepted.
@@ -3797,13 +3597,12 @@ server app:
 "#;
     std::fs::write(project.join("src/main.cor"), source).unwrap();
     let log = project.join("access.log");
-    let port = free_port();
-    let child = Command::new(corvid_bin()).current_dir(&project)
-        .args(["serve", "--access-log", "--listen", &format!("127.0.0.1:{port}")])
-        .env("CORVID_TEST_SERVICE_KEY", "sample-secret-for-service")
-        .stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
-    let guard = ServedApp(child);
-    assert!(wait_until_ready(port));
+    let (guard, port) = serve(
+        Command::new(corvid_bin()).current_dir(&project)
+            .args(["serve", "--access-log", "--listen", "127.0.0.1:0"])
+            .env("CORVID_TEST_SERVICE_KEY", "sample-secret-for-service")
+            .stderr(std::fs::File::create(&log).unwrap()),
+    );
     let (status, body) = http_get_with_cookie(port, "/configuration/private-id?key=private-query", "value=private-cookie").unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["ok"], true);
@@ -3841,20 +3640,13 @@ server forms:
 "#,
     )
     .unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let child = Command::new(corvid_bin())
-        .args(["serve"])
-        .arg(&source)
-        .args(["--listen", &format!("127.0.0.1:{port}")])
-        .current_dir(project.path())
-        .spawn()
-        .unwrap();
-    let _guard = ServedApp(child);
-    assert!(wait_until_ready(port));
+    let (_guard, port) = serve(
+        Command::new(corvid_bin())
+            .args(["serve"])
+            .arg(&source)
+            .args(["--listen", "127.0.0.1:0"])
+            .current_dir(project.path()),
+    );
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let base = format!("http://127.0.0.1:{port}");
     let spec: serde_json::Value = client

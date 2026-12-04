@@ -43,6 +43,8 @@ pub fn pre_flight(agent_name: &str, args_json: &str) -> OwnedPreFlight {
 }
 
 pub fn call_agent(agent_name: &str, args_json: &str) -> OwnedCallOutcome {
+    // One call at a time: the native heap is single-threaded (LF-0).
+    let _call = crate::ffi_bridge::library_lock::LibraryCall::enter();
     match call_agent_impl(agent_name, args_json) {
         Ok(outcome) => outcome,
         Err(err) => OwnedCallOutcome {
@@ -201,8 +203,11 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
         }
     };
     begin_catalog_run(agent_name, &validated.args)?;
+    // The pre-approval this call records, forgotten after the agent runs
+    // if the agent never reached it.
+    let mut preapproved: Option<(String, Vec<serde_json::Value>)> = None;
     if entry.abi.approval_contract.required {
-        let approval = build_approval_required(entry, args_json)?;
+        let (approval, approval_args) = build_approval_required(entry, args_json, &validated.args)?;
         match crate::catalog_c_api::request_host_approval(&approval) {
             crate::catalog_c_api::ApprovalRequestOutcome::MissingOrRejected => {
                 emit_embedded_rejected_approval(&approval, &validated.args);
@@ -215,15 +220,14 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
                 });
             }
             crate::catalog_c_api::ApprovalRequestOutcome::Accepted(detail) => {
-                crate::catalog_c_api::mark_preapproved_request(
-                    approval.site_name.clone(),
-                    validated.args.clone(),
-                    detail,
-                );
+                crate::catalog_c_api::mark_preapproved_request(approval.site_name.clone(), approval_args.clone(), detail);
+                preapproved = Some((approval.site_name.clone(), approval_args));
             }
         }
     }
 
+    // A failure is this call's own (library failures LF-1).
+    let _ = crate::ffi_bridge::outage::take_library_failure();
     let invocation = match &entry.invoker {
         CatalogInvoker::Introspection(kind) => {
             let scope = crate::observation_handles::begin_observation(finite_option(
@@ -235,6 +239,14 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
             .map(|invocation| (invocation.result, invocation.observation_handle)),
         CatalogInvoker::Unsupported { .. } => unreachable!(),
     };
+    if let Some((label, args)) = &preapproved {
+        crate::catalog_c_api::forget_preapproved_request(label, args);
+    }
+    // A failure inside the agent was held rather than ending the host, and
+    // its result is zero bits: the call's status says what happened.
+    if let Some(failure) = crate::ffi_bridge::outage::take_library_failure() {
+        return Ok(library_failure_outcome(&validated.args, failure));
+    }
     let (result, observation_handle) = match invocation {
         Ok(values) => values,
         Err(err) => {
@@ -257,6 +269,40 @@ fn call_agent_impl(agent_name: &str, args_json: &str) -> Result<OwnedCallOutcome
         approval: None,
         observation_handle,
     })
+}
+
+/// The status a host reads for a failure that ended its call: a refused
+/// `approve` as `ApprovalRequired`, naming the approval and the arguments
+/// it was asked with; a spent `@budget` as `BudgetExceeded`; anything else
+/// as `RuntimeError`, with the message the program would have stopped with.
+fn library_failure_outcome(
+    agent_args: &[serde_json::Value],
+    failure: crate::ffi_bridge::outage::LibraryFailure,
+) -> OwnedCallOutcome {
+    use crate::ffi_bridge::outage::LibraryStop;
+    let message = failure.message.strip_prefix("corvid: ").unwrap_or(&failure.message).to_string();
+    let error_json = Some(serde_json::json!({ "error": message }).to_string());
+    let (status, approval) = match failure.stop {
+        LibraryStop::ApprovalDenied { label, args } => {
+            let approval = OwnedApprovalRequired {
+                predicate_json: serde_json::json!({ "kind": "approval_request", "label": label }).to_string(),
+                args_json: serde_json::Value::Array(args).to_string(),
+                rationale_prompt: format!("Approval required for `{label}`."),
+                site_name: label,
+            };
+            emit_embedded_rejected_approval(&approval, agent_args);
+            (CorvidCallStatus::ApprovalRequired, Some(approval))
+        }
+        LibraryStop::BudgetExceeded => (CorvidCallStatus::BudgetExceeded, None),
+        LibraryStop::Error => (CorvidCallStatus::RuntimeError, None),
+    };
+    let _ = finish_catalog_run(false, None, Some(&message));
+    OwnedCallOutcome {
+        status,
+        result_json: if approval.is_some() { None } else { error_json },
+        approval,
+        observation_handle: crate::observation_handles::NULL_OBSERVATION_HANDLE,
+    }
 }
 
 struct ValidatedArgs {
@@ -341,10 +387,18 @@ pub(super) fn build_invoker(abi: &AbiAgent) -> Result<CatalogInvoker, RuntimeErr
     }
 }
 
+/// The approval the host is asked for before the agent runs, and the
+/// arguments it is asked with. Each of the approval's own arguments is the
+/// agent's argument of the same name, as `approve EchoString(value)` passes
+/// the agent's `value`, so the host and a per-site approver policy see the
+/// approval's arguments, and the answer is the one the approval itself
+/// finds when the agent reaches it (approvers OA-2). An approval whose
+/// arguments are computed inside the agent is asked with the agent's.
 fn build_approval_required(
     entry: &AgentCatalogEntry,
     args_json: &str,
-) -> Result<OwnedApprovalRequired, RuntimeError> {
+    agent_args: &[serde_json::Value],
+) -> Result<(OwnedApprovalRequired, Vec<serde_json::Value>), RuntimeError> {
     let site = entry
         .abi
         .approval_contract
@@ -364,15 +418,28 @@ fn build_approval_required(
         "labels": entry.abi.approval_contract.labels,
     }))
     .map_err(|err| RuntimeError::Marshal(format!("serialize approval predicate: {err}")))?;
-    Ok(OwnedApprovalRequired {
+    let named = site
+        .args
+        .iter()
+        .map(|arg| entry.abi.params.iter().position(|param| param.name == arg.name).and_then(|index| agent_args.get(index).cloned()))
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| !site.args.is_empty());
+    let (args, args_json) = match named {
+        Some(args) => {
+            let text = serde_json::Value::Array(args.clone()).to_string();
+            (args, text)
+        }
+        None => (agent_args.to_vec(), args_json.to_string()),
+    };
+    Ok((OwnedApprovalRequired {
         site_name: site.label,
         predicate_json,
-        args_json: args_json.to_string(),
+        args_json,
         rationale_prompt: format!(
             "Agent `{}` requires approval before executing dangerous effects.",
             entry.abi.name
         ),
-    })
+    }, args))
 }
 
 fn emit_embedded_rejected_approval(approval: &OwnedApprovalRequired, args: &[serde_json::Value]) {
@@ -536,13 +603,15 @@ pub(super) fn is_introspection_agent(name: &str) -> bool {
     name.starts_with("__corvid_")
 }
 
+/// The agent's cost bound as the C catalog reports it: a number,
+/// converted from the exact amount at this edge.
 pub(super) fn cost_bound_for(agent: &AbiAgent) -> f64 {
     agent
         .budget
         .as_ref()
         .map(|budget| budget.usd_per_call)
         .or_else(|| agent.effects.cost.as_ref().map(|cost| cost.projected_usd))
-        .unwrap_or(f64::NAN)
+        .map_or(f64::NAN, |bound| bound.to_float())
 }
 
 fn unsupported_message(entry: &AgentCatalogEntry) -> String {

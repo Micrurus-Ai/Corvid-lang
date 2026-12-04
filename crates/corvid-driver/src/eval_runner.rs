@@ -326,12 +326,10 @@ fn summarize_trace_events(
                 routes.insert(model_route_label(prompt, model, model_version.as_deref()));
             }
             TraceEvent::HostEvent { payload, .. } => {
-                if let Some(cost) = payload
-                    .get("cost_usd")
-                    .and_then(|value| value.as_f64())
-                    .filter(|value| value.is_finite() && *value > 0.0)
-                {
-                    report.total_cost_usd += cost;
+                // A number, or decimal text for an amount no number holds
+                // (exact money XM-3a): read by the one spend reader.
+                if let Some(cost) = payload.get("cost_usd").and_then(corvid_runtime::lineage::spend_from_json) {
+                    report.total_cost_usd += cost.to_float();
                 }
             }
             TraceEvent::ProvenanceEdge { .. } => report.grounded_edges += 1,

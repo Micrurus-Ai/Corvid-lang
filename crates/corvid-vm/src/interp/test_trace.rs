@@ -68,17 +68,13 @@ pub(super) fn evaluate_trace_assertion(
             }
         }
         IrEvalAssert::Cost { op, bound, .. } => {
+            // Exact, with no tolerance (exact money XM-3b): a trace that
+            // spent the bound to the cent meets `<=` and fails `<`.
             let total = trace_cost_usd(&fixture.events);
-            if compare_number(total, *op, *bound) {
-                Ok(Some(format!(
-                    "trace cost {total:.6} satisfied {:?} {bound:.6}",
-                    op
-                )))
+            if compare_amount(total, *op, *bound) {
+                Ok(Some(format!("trace cost ${total} satisfied {:?} ${bound}", op)))
             } else {
-                Err(format!(
-                    "trace cost {total:.6} did not satisfy {:?} {bound:.6}",
-                    op
-                ))
+                Err(format!("trace cost ${total} did not satisfy {:?} ${bound}", op))
             }
         }
         IrEvalAssert::Ordering {
@@ -133,31 +129,24 @@ fn approval_matches(event: &TraceEvent, label: &str) -> bool {
     }
 }
 
-fn trace_cost_usd(events: &[TraceEvent]) -> f64 {
-    events.iter().fold(0.0, |total, event| {
-        total
-            + match event {
-                TraceEvent::ModelSelected { cost_estimate, .. } => {
-                    if cost_estimate.is_finite() && *cost_estimate > 0.0 {
-                        *cost_estimate
-                    } else {
-                        0.0
-                    }
-                }
-                TraceEvent::HostEvent { payload, .. } => payload
-                    .get("cost_usd")
-                    .and_then(|value| value.as_f64())
-                    .filter(|value| value.is_finite() && *value > 0.0)
-                    .unwrap_or(0.0),
-                _ => 0.0,
-            }
-    })
+fn trace_cost_usd(events: &[TraceEvent]) -> corvid_decimal::Decimal {
+    corvid_runtime::lineage::total_spend(events.iter().filter_map(|event| match event {
+        // A routing estimate is a number; read exactly as the shortest
+        // decimal that reads back as it.
+        TraceEvent::ModelSelected { cost_estimate, .. } if cost_estimate.is_finite() && *cost_estimate > 0.0 => {
+            corvid_decimal::Decimal::from_float(*cost_estimate).ok()
+        }
+        // A number, or decimal text for an amount no number holds.
+        TraceEvent::HostEvent { payload, .. } => payload.get("cost_usd").and_then(corvid_runtime::lineage::spend_from_json),
+        _ => None,
+    }))
 }
 
-fn compare_number(left: f64, op: BinaryOp, right: f64) -> bool {
+/// `left op right` on exact amounts.
+fn compare_amount(left: corvid_decimal::Decimal, op: BinaryOp, right: corvid_decimal::Decimal) -> bool {
     match op {
-        BinaryOp::Eq => (left - right).abs() <= f64::EPSILON,
-        BinaryOp::NotEq => (left - right).abs() > f64::EPSILON,
+        BinaryOp::Eq => left == right,
+        BinaryOp::NotEq => left != right,
         BinaryOp::Lt => left < right,
         BinaryOp::LtEq => left <= right,
         BinaryOp::Gt => left > right,
@@ -165,3 +154,4 @@ fn compare_number(left: f64, op: BinaryOp, right: f64) -> bool {
         _ => false,
     }
 }
+

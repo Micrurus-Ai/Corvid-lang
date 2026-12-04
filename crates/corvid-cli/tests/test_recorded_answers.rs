@@ -30,6 +30,9 @@ fn project_with_tests(parent: &Path, tests: &str) -> PathBuf {
     let project = parent.join("notes");
     let main = project.join("src").join("main.cor");
     let source = std::fs::read_to_string(&main).unwrap();
+    // These tests bring their own; the starter's own test (which ends the
+    // file) is left out, so a stand-in model answers only theirs.
+    let source = source.split("\ntest notes_with_a_deadline_are_urgent:").next().unwrap();
     std::fs::write(&main, format!("{source}\n{tests}")).unwrap();
     project
 }

@@ -29,7 +29,7 @@ pub(crate) fn cmd_jobs_enqueue(
     task: &str,
     payload: &str,
     input_schema: Option<String>,
-    max_retries: u64,
+    max_retries: Option<u64>,
     budget_usd: f64,
     effect_summary: Option<String>,
     replay_key: Option<String>,
@@ -37,6 +37,8 @@ pub(crate) fn cmd_jobs_enqueue(
     delay_ms: u64,
     source: Option<&Path>,
 ) -> Result<u8> {
+    // The flag, else the agent's declared `@retry`, else no retries.
+    let mut declared_retries = None;
     let payload_json: serde_json::Value = serde_json::from_str(payload).context("jobs payload must be valid JSON")?;
     // With the program, a task that names an action is checked against
     // the action's input now, so a bad job is refused before it is stored
@@ -55,7 +57,9 @@ pub(crate) fn cmd_jobs_enqueue(
             eprintln!("error: {refused}");
             return Ok(1);
         }
+        declared_retries = declared_retries_for(&ir, task);
     }
+    let max_retries = max_retries.or(declared_retries).unwrap_or(0);
     if let Some(parent) = state
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -85,6 +89,15 @@ pub(crate) fn cmd_jobs_enqueue(
     println!("state: {}", state.display());
     print_job_summary(&job);
     Ok(0)
+}
+
+/// The retries a job of `task` makes by its agent's `@retry(max_attempts:
+/// N)`: N - 1, or none without `@retry`. A task names an agent, or an action,
+/// whose `@retry` is its agent's.
+fn declared_retries_for(ir: &corvid_ir::IrFile, task: &str) -> Option<u64> {
+    let agent_name = ir.actions.iter().find(|action| action.name == task).and_then(|action| ir.agents.iter().find(|agent| agent.id == action.agent)).map(|agent| agent.name.as_str()).unwrap_or(task);
+    let agent = ir.agents.iter().find(|agent| agent.name == agent_name)?;
+    Some(agent.retry_max_attempts.map_or(0, |attempts| attempts.saturating_sub(1)))
 }
 
 pub(crate) fn cmd_jobs_run_one(
@@ -680,6 +693,7 @@ pub(crate) fn cmd_jobs_schedule_add(
         effect_summary,
         replay_key_prefix,
         missed_policy: missed_policy.into(),
+        max_missed: None,
         last_checked_ms: now,
         last_fire_ms: None,
         created_ms: now,

@@ -12,6 +12,15 @@ pub enum TensorData {
     Bool(Vec<bool>),
 }
 
+/// A tensor's elements as Corvid holds them, before they are narrowed to
+/// the tensor's element type or after they are widened back.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TensorItems {
+    Floats(Vec<f64>),
+    Ints(Vec<i64>),
+    Bools(Vec<bool>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TensorValue {
     pub shape: Vec<u64>,
@@ -34,6 +43,51 @@ impl TensorValue {
 
     pub fn element(&self) -> ElementType {
         self.data.element()
+    }
+
+    /// `Tensor.float32(values, shape)` and the other constructors: a tensor
+    /// of `element` from the items as Corvid holds them and the sizes as
+    /// written. The one implementation of the constructors' rules, for the
+    /// interpreter and native code alike: a negative size is refused, a
+    /// `Float` narrows to `Float32` as written, and an `Int` beyond `Int32`
+    /// is refused, never wrapped.
+    pub fn build(element: ElementType, items: TensorItems, shape: &[i64]) -> Result<Self, String> {
+        let shape = shape
+            .iter()
+            .map(|dim| u64::try_from(*dim).map_err(|_| format!("a tensor dimension cannot be negative, but one is {dim}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let wrong = |want: ElementType, held: &str| format!("a tensor of {} holds a `{held}`", want.name());
+        let data = match (element, items) {
+            (ElementType::Float32, TensorItems::Floats(v)) => TensorData::Float32(v.into_iter().map(|x| x as f32).collect()),
+            (ElementType::Float32, TensorItems::Ints(v)) => TensorData::Float32(v.into_iter().map(|n| n as f32).collect()),
+            (ElementType::Float64, TensorItems::Floats(v)) => TensorData::Float64(v),
+            (ElementType::Float64, TensorItems::Ints(v)) => TensorData::Float64(v.into_iter().map(|n| n as f64).collect()),
+            (ElementType::Int64, TensorItems::Ints(v)) => TensorData::Int64(v),
+            (ElementType::Int32, TensorItems::Ints(v)) => TensorData::Int32(
+                v.into_iter().map(|n| i32::try_from(n).map_err(|_| format!("{n} does not fit in an Int32 tensor"))).collect::<Result<_, _>>()?,
+            ),
+            (ElementType::Bool, TensorItems::Bools(v)) => TensorData::Bool(v),
+            (want, TensorItems::Floats(_)) => return Err(wrong(want, "Float")),
+            (want, TensorItems::Ints(_)) => return Err(wrong(want, "Int")),
+            (want, TensorItems::Bools(_)) => return Err(wrong(want, "Bool")),
+        };
+        TensorValue::new(shape, data)
+    }
+
+    /// `tensor.to_list()`: the elements as Corvid holds them.
+    pub fn items(&self) -> TensorItems {
+        match &self.data {
+            TensorData::Float32(v) => TensorItems::Floats(v.iter().map(|x| f64::from(*x)).collect()),
+            TensorData::Float64(v) => TensorItems::Floats(v.clone()),
+            TensorData::Int64(v) => TensorItems::Ints(v.clone()),
+            TensorData::Int32(v) => TensorItems::Ints(v.iter().map(|x| i64::from(*x)).collect()),
+            TensorData::Bool(v) => TensorItems::Bools(v.clone()),
+        }
+    }
+
+    /// `tensor.shape()`: the sizes as `Int`s.
+    pub fn sizes(&self) -> Result<Vec<i64>, String> {
+        self.shape.iter().map(|d| i64::try_from(*d).map_err(|_| "a tensor dimension exceeds the Int range".to_string())).collect()
     }
 
     /// The tensor as a trace records it: `{"element", "shape", "data"}`.
@@ -166,6 +220,25 @@ impl TensorData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The constructors' rules, shared by the interpreter and native code.
+    #[test]
+    fn a_tensor_is_built_by_the_constructors_rules() {
+        let floats = TensorValue::build(ElementType::Float32, TensorItems::Floats(vec![1.5, 2.0]), &[1, 2]).unwrap();
+        assert_eq!(floats.data, TensorData::Float32(vec![1.5, 2.0]));
+        assert_eq!(floats.sizes().unwrap(), vec![1, 2]);
+        assert_eq!(floats.items(), TensorItems::Floats(vec![1.5, 2.0]));
+        let empty = TensorValue::build(ElementType::Bool, TensorItems::Bools(vec![]), &[0]).unwrap();
+        assert_eq!(empty.items(), TensorItems::Bools(vec![]));
+        let err = TensorValue::build(ElementType::Int32, TensorItems::Ints(vec![1 << 40]), &[1]).unwrap_err();
+        assert_eq!(err, format!("{} does not fit in an Int32 tensor", 1i64 << 40));
+        let err = TensorValue::build(ElementType::Int64, TensorItems::Ints(vec![1]), &[-1]).unwrap_err();
+        assert_eq!(err, "a tensor dimension cannot be negative, but one is -1");
+        let err = TensorValue::build(ElementType::Int64, TensorItems::Floats(vec![1.0]), &[1]).unwrap_err();
+        assert_eq!(err, "a tensor of Int64 holds a `Float`");
+        let err = TensorValue::build(ElementType::Float64, TensorItems::Floats(vec![1.0]), &[2]).unwrap_err();
+        assert!(err.contains("holds 2 elements, but 1 were given"), "{err}");
+    }
 
     #[test]
     fn a_tensor_survives_its_trace_record_exactly() {

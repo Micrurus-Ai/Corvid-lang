@@ -166,9 +166,17 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
         panic!("corvid_runtime_init called twice");
     }
 
+    let corvid = build_corvid_runtime();
+    // A configuration that could not be read refuses to start the binary,
+    // naming it, instead of pricing calls as if it were absent (config
+    // location CL-1).
+    if let Some(error) = corvid.model_catalog_error() {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
-        corvid: Arc::new(build_corvid_runtime()),
+        corvid: Arc::new(corvid),
     }));
 
     BRIDGE.store(ptr, Ordering::Release);
@@ -237,6 +245,15 @@ pub extern "C" fn corvid_runtime_shutdown() {
     // A tool call a `try ... timeout` gave up on may still be running on
     // the runtime; let it finish before the runtime goes away.
     crate::tools::wait_for_host_tools();
+    // The run is finished: send it to the declared collector (lineage L4).
+    if let Some(exporter) = super::tokio_handle::run_exporter() {
+        let tracer = bridge.corvid.tracer().clone();
+        if tracer.is_enabled() {
+            if let Err(reason) = exporter.export_run_from_exit(tracer.path()) {
+                eprintln!("corvid: {reason}");
+            }
+        }
+    }
     if let Some(path) = std::env::var_os("CORVID_REPLAY_DIFFERENTIAL_REPORT_PATH") {
         if let Err(err) = bridge
             .corvid

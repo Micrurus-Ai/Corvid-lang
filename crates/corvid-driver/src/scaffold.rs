@@ -87,7 +87,8 @@ answers = "recorded"
     Ok(root)
 }
 
-/// The starter's program: a greeting and an AI step (B21).
+/// The starter's program: a greeting, an AI step (B21), and a test of the
+/// AI step that `corvid test` answers from the recorded answers.
 pub(crate) const STARTER_MAIN: &str = r#"import "std:time" use time_now_utc
 
 type Summary:
@@ -106,6 +107,10 @@ agent greet(name: String) -> String:
 agent main() -> String:
     summary = summarize("Report due Friday. Call the bank. Buy milk.")
     return greet("Corvid") + "\nSummary: " + summary.text
+
+test notes_with_a_deadline_are_urgent:
+    summary = summarize("Report due Friday. Call the bank. Buy milk.")
+    assert summary.urgent
 "#;
 
 /// The starter's recorded answer, a real model's reply to the question

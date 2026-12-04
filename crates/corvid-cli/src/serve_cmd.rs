@@ -37,7 +37,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::body::{Body, Bytes};
@@ -68,6 +68,8 @@ use libloading::{Library, Symbol};
 use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
 mod action_runs;
+mod durable_runs;
+pub(crate) mod held_requests;
 mod activity_log;
 mod actions;
 mod assistant_endpoint;
@@ -102,12 +104,6 @@ use crate::serve_approval::{ApprovalQueuePolicy, ApprovalRequester, QueueApprove
 /// whether to retry (transient) or `/deny` (permanently broken).
 /// Pre-33Q2 a 500 silently consumed the approval — the bug
 /// anonymous-2026-06-04 P1.2 reported.
-#[derive(Clone)]
-struct PendingInvocation {
-    agent: String,
-    args: Vec<Value>,
-    last_handler_error: Option<String>,
-}
 
 /// Shared, read-only serving state: the lowered app, the interpreter
 /// runtime, and the approval queue the runtime's `QueueApprover` writes
@@ -129,38 +125,29 @@ struct ServeState {
     live_queries: Arc<live::SharedQueries>,
     live_shutdown: tokio::sync::watch::Sender<bool>,
     page_scripts: browser_asset::PageScripts,
-    io_policy: corvid_runtime::io::IoToolPolicy,
-    rag_embedder: Option<Arc<dyn corvid_runtime::rag::RagEmbedder>>,
-    http_policy: corvid_runtime::http::HttpEgressPolicy,
     ir: Arc<IrFile>,
     /// The program's declarations, shared with streamed replies, which
     /// encode chunks after the request handler returns.
     declared_types: Arc<Vec<IrType>>,
     runtime: Runtime,
     approval_queue: Arc<ApprovalQueueRuntime>,
-    /// `approval_id -> PendingInvocation` so the transition handler
+    /// Requests held for approval, by approval id, stored beside the
+    /// approval queue (durable held requests HR-1) so the transition handler
     /// can re-run the agent on `/approve` without the client re-
     /// POSTing the original request. Populated by the dispatch
     /// handlers on the queued path; drained on either `/approve`
     /// (re-executed) or `/deny` (discarded).
-    pending_invocations: Arc<Mutex<HashMap<String, PendingInvocation>>>,
+    held_requests: Arc<held_requests::HeldRequests>,
     /// Action runs a caller follows with `Prefer: respond-async` (live
     /// fan-out progress FP-2), by run ID.
     action_runs: action_runs::Runs,
+    /// The program's durable action runs and their queue (durable action
+    /// runs DR-2), when it has a durable action.
+    durable_runs: Option<Arc<durable_runs::DurableRuns>>,
     /// Every action call made for a signed-in person, with its confirmation,
     /// approval and execution kept apart (agent activity AA-1). Durable in
     /// the data directory.
     activity: Arc<corvid_runtime::activity::ActivityStore>,
-    /// Assistant calls waiting for their person's confirmation (B10-3b).
-    /// Tool handlers registered at startup — typically populated by
-    /// the `--with-tools-cdylib <path>` loader, but could also carry
-    /// handlers from future loader paths (e.g. 33Q1b's tools.py
-    /// autoloader). Cloned into the `/approve` handler's
-    /// `bypass_runtime` builder so the re-executed agent sees the
-    /// same tool registry as the original request, instead of
-    /// failing with "no handler registered for tool `<name>`" — the
-    /// regression anonymous-2026-06-04 round-2 P1.1 documented.
-    host_tools: ToolRegistry,
     /// The Application Contract JSON, served at `/.well-known/corvid`
     /// so clients + tooling discover the surface from the live backend
     /// (slice 51r). `{}` when the contract could not be built.
@@ -242,6 +229,9 @@ pub(crate) fn cmd_serve(
     // — refuses to start rather than mounting a login route that half
     // works. The identity block is not lowered into IR, so read it from
     // the AST (the source already compiled cleanly above).
+    let identity_encryption = identity
+        .as_ref()
+        .and_then(|identity| identity.encryption.clone().map(|encryption| (identity.name.name.clone(), encryption)));
     let auth_context = match identity {
         Some(identity) => match crate::serve_auth::context::AuthContext::from_identity(
             &identity,
@@ -272,7 +262,7 @@ pub(crate) fn cmd_serve(
     // otherwise. A persisted queue survives a restart, so a dangerous
     // action queued for approval is not lost when the server bounces.
     let approval_queue = Arc::new(match &data_dir {
-        Some(dir) => ApprovalQueueRuntime::open(dir.join("approvals.sqlite"))
+        Some(dir) => ApprovalQueueRuntime::open(approval_store_in(dir))
             .context("open durable approval queue for `corvid serve`")?,
         None => ApprovalQueueRuntime::open_in_memory()
             .context("open in-memory approval queue for `corvid serve`")?,
@@ -319,6 +309,11 @@ pub(crate) fn cmd_serve(
         }
     };
     let mut builder = Runtime::builder();
+    // The model catalog is the program's project's, wherever serve is
+    // started from, as `corvid run` reads it (config location CL-1).
+    if let Some(dir) = std::fs::canonicalize(file).ok().and_then(|source| source.parent().map(Path::to_path_buf)) {
+        builder = builder.model_catalog_root(dir);
+    }
     if let Some(embedder) = rag_embedder.clone() {
         builder = builder.rag_embedder(embedder);
     }
@@ -351,6 +346,10 @@ pub(crate) fn cmd_serve(
         answers,
     )
     .build();
+    if let Some(error) = runtime.model_catalog_error() {
+        eprintln!("error: {error}");
+        return Ok(1);
+    }
 
     // Encryption at rest (K3): every data key the program's databases
     // declare, in its own module or an imported one, is read now, so a
@@ -365,10 +364,33 @@ pub(crate) fn cmd_serve(
         }
     };
     for variable in requirements.needed_at_start() {
-        let corvid_driver::VariableReader::DatabaseEncryption { database } = &variable.reader else { continue };
-        if let Err(problem) = runtime.data_key(database, &variable.name) {
+        let checked = match &variable.reader {
+            corvid_driver::VariableReader::DatabaseEncryption { database } => runtime.data_key(database, &variable.name).map(drop),
+            corvid_driver::VariableReader::IdentityEncryption { identity } => {
+                runtime.identity_keyring(identity, &variable.name, None).map(drop)
+            }
+            _ => continue,
+        };
+        if let Err(problem) = checked {
             eprintln!("error: {} cannot start: {problem}", file.display());
             return Ok(1);
+        }
+    }
+    // Kept provider tokens survive a restart in the data directory,
+    // sealed under the identity's declared key (user credentials C3a).
+    if let (Some(ctx), Some(dir), Some(encryption)) =
+        (&auth_context, &data_dir, identity_encryption.as_ref())
+    {
+        let opened = runtime
+            .identity_keyring(&encryption.0, &encryption.1.secret, encryption.1.previous.as_deref())
+            .map_err(corvid_runtime::RuntimeError::Other)
+            .and_then(|keyring| corvid_runtime::caller_tokens::KeptTokenStore::open(dir.join("kept_tokens.sqlite"), keyring));
+        match opened {
+            Ok(store) => ctx.caller_tokens.attach_store(store),
+            Err(problem) => {
+                eprintln!("error: {} cannot keep provider tokens: {problem}", file.display());
+                return Ok(1);
+            }
         }
     }
 
@@ -439,6 +461,7 @@ pub(crate) fn cmd_serve(
                     output_per_million: prices.output_per_million,
                     cache_read_per_million: prices.cache_read_per_million,
                     cache_write_per_million: prices.cache_write_per_million,
+                    batch_per_million: prices.batch_per_million,
                 };
                 pricing.configure(&model, runtime.model_provider_name(&model).map(str::to_string), prices, priced_by);
             }
@@ -457,6 +480,29 @@ pub(crate) fn cmd_serve(
             render_all_pretty(&diags, file, &source)
         )
     })?;
+    // Durable action runs DR-1: an action that can reach a `with batch`
+    // prompt runs as a durable job, so the server needs somewhere durable
+    // to keep it and a declared retention for its result, and the action
+    // needs a signed-in person to run as. Any of them missing refuses to
+    // start, by name, never a fallback to memory that loses a paid batch.
+    let durable_actions: Vec<String> = contract.durable_action_names();
+    let durable_settings = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
+        Ok(settings) => settings,
+        Err(problem) => {
+            eprintln!("error: {} {problem}", file.display());
+            return Ok(1);
+        }
+    };
+    let durable_runs = match (durable_settings, &data_dir) {
+        (Some(settings), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), settings.kept_ms, settings.at_once, &settings.per_action) {
+            Ok(runs) => Some(Arc::new(runs)),
+            Err(problem) => {
+                eprintln!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
+                return Ok(1);
+            }
+        },
+        _ => None,
+    };
     let contract_json =
         serde_json::to_string(&contract).context("serialize live Corvid Application Contract")?;
     let openapi_json = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))
@@ -483,6 +529,11 @@ pub(crate) fn cmd_serve(
                 "serve_cmd/project-board.js"
             ))));
         }
+        // The person's activity panel, which `ui.activity_history` places
+        // (agent activity AA-3).
+        compiled_assets.push(("activity-history.js", mime, Bytes::from_static(include_bytes!(
+            "serve_cmd/activity-history.js"
+        ))));
         compiled_assets.push(("live-actions.js", mime, Bytes::from_static(include_bytes!(
             "../../../sdk/typescript/client/browser/live-actions.js"
         ))));
@@ -549,25 +600,46 @@ pub(crate) fn cmd_serve(
     if let Some(traces) = &request_traces {
         traces.clone().spawn_sweeper();
     }
+    // A request held for approval is stored beside the approval queue, so an
+    // approval decided after a restart still runs what it approved (durable
+    // held requests HR-1). An approval-gated entry point whose request could
+    // not be stored faithfully refuses to start instead.
+    let holds_requests = approval_gated(&ir);
+    let held_requests = match data_dir.as_deref() {
+        Some(dir) => {
+            let refusals = held_requests::unholdable_entry_points(&ir);
+            if !refusals.is_empty() {
+                for refusal in &refusals {
+                    eprintln!("error: {refusal}");
+                }
+                return Ok(1);
+            }
+            match held_requests::HeldRequests::open(dir) {
+                Ok(store) => Arc::new(store),
+                Err(error) => {
+                    eprintln!("error: could not open the held-request store: {error}");
+                    return Ok(1);
+                }
+            }
+        }
+        None => Arc::new(held_requests::HeldRequests::in_memory()),
+    };
     let state = Arc::new(ServeState {
         held_uploads,
         request_traces,
-        action_catalog: actions::catalog(&ir)?,
+        action_catalog: actions::catalog_marking_durable(&ir, &|name| durable_actions.iter().any(|durable| durable == name))?,
         live_routes: live::Routes::new(&ir)?,
         live_queries: Arc::default(),
         live_shutdown: tokio::sync::watch::channel(false).0,
         page_scripts,
-        io_policy,
-        rag_embedder,
-        http_policy,
         declared_types: Arc::new(ir.types.clone()),
         ir: Arc::new(ir),
         runtime,
         approval_queue,
-        pending_invocations: Arc::new(Mutex::new(HashMap::new())),
+        held_requests,
         action_runs: Arc::default(),
+        durable_runs: durable_runs.clone(),
         activity,
-        host_tools,
         contract_json,
         openapi_json,
         // Share the ONE AuthContext with the app-route enforcement path
@@ -613,6 +685,7 @@ pub(crate) fn cmd_serve(
         .route("/__activity/:id/undo", on(MethodFilter::POST, activity_log::undo))
         .route(action_runs::STATUS_ROUTE, on(MethodFilter::GET, action_runs::status))
         .route(action_runs::PROGRESS_ROUTE, on(MethodFilter::GET, action_runs::progress))
+        .route(action_runs::CANCEL_ROUTE, on(MethodFilter::POST, action_runs::cancel))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))
         .route(live::PATH, on(MethodFilter::GET, live::upgrade))
         .route("/.well-known/corvid/stream.js", on(MethodFilter::GET, || async {
@@ -793,10 +866,16 @@ pub(crate) fn cmd_serve(
         .context("build tokio runtime")?;
     rt.block_on(async move {
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
+        if state_for_banner.durable_runs.is_some() {
+            durable_runs::spawn_worker(state_for_banner.clone());
+        }
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("bind {addr}"))?;
-        println!("corvid serve: listening on http://{addr}");
+        // The address bound, so `--listen 127.0.0.1:0` reports the port the
+        // operating system chose.
+        let bound = listener.local_addr().unwrap_or(addr);
+        println!("corvid serve: listening on http://{bound}");
         // The program is compiled once, at start; a reload does not pick up
         // an edit (first-hour audit, macOS stumble 13). Reloading on a source
         // change comes with `corvid dev` (52n).
@@ -807,12 +886,20 @@ pub(crate) fn cmd_serve(
         }
         match &data_dir {
             Some(dir) => println!(
-                "  durable state (approvals + sessions) -> {}",
+                "  durable state (approvals, held requests + sessions) -> {}",
                 dir.display()
             ),
             None => println!(
-                "  state is in-memory (set CORVID_SERVE_DATA_DIR to persist approvals + sessions)"
+                "  state is in-memory (set CORVID_SERVE_DATA_DIR to persist approvals, held requests + sessions)"
             ),
+        }
+        // An app whose requests can wait for approval loses them on restart
+        // without a data directory, so say so where an operator looks
+        // (durable held requests HR-2).
+        if data_dir.is_none() && holds_requests {
+            eprintln!(
+                "warning: this app's requests can wait for approval, but without CORVID_SERVE_DATA_DIR a restart loses every pending approval and the request it holds"
+            );
         }
         // Slice 52a: every declared route is served — its body executes
         // through the synthetic per-route handler agent. The
@@ -865,6 +952,11 @@ pub(crate) fn cmd_serve(
         let drain = async {
             let result = server.await;
             state_for_banner.live_shutdown.closed().await;
+            // Runs answered before the stop are still sent to the declared
+            // collector (lineage L4).
+            if let Some(traces) = &state_for_banner.request_traces {
+                traces.drain_exports().await;
+            }
             result
         };
         match tokio::time::timeout(std::time::Duration::from_secs(30), drain).await {
@@ -917,10 +1009,95 @@ async fn shutdown_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
+/// What a program with durable actions must declare to be served: the
+/// retention and the count its servers declare (durable action runs DR-1,
+/// DC-1), and each durable action's own count (DC-2). `Ok(None)` when it
+/// has no durable action.
+fn durable_run_settings(
+    durable_actions: &[String],
+    contract: &corvid_abi::app_contract::ApplicationContract,
+    ir: &corvid_ir::IrFile,
+    has_data_dir: bool,
+) -> Result<Option<DurableSettings>, String> {
+    // A count on an action that is not durable would limit nothing: only a
+    // durable action's runs wait in the queue.
+    if let Some(action) = ir.actions.iter().find(|action| action.runs_at_once.is_some() && !durable_actions.contains(&action.name)) {
+        return Err(format!(
+            "declares `runs at once:` on the action `{}`, which cannot reach a `with batch` prompt and so does not run as a durable job; only a durable action's runs wait their turn. Remove the line",
+            action.name
+        ));
+    }
+    let Some(first) = durable_actions.first() else { return Ok(None) };
+    if let Some(open) = contract
+        .actions
+        .iter()
+        .find(|action| durable_actions.contains(&action.callable.name) && action.policy.is_none())
+    {
+        return Err(format!(
+            "has the action `{}`, which can reach a `with batch` prompt and so runs as a durable job, but it requires no sign-in: a durable run runs as the person who starts it. Give it a `requires`",
+            open.callable.name
+        ));
+    }
+    if !has_data_dir {
+        return Err(format!(
+            "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: set `CORVID_SERVE_DATA_DIR` to where its runs are kept, so a restart loses no run and no batch already paid for"
+        ));
+    }
+    let kept = declared_once(ir.servers.iter().filter_map(|server| server.runs_kept_ms), "runs kept:").ok_or_else(|| format!(
+        "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: declare how long a finished run's result stays readable, as `runs kept: 168 hours` in a `server` block. Its result can hold a person's data, so it is never kept by default"
+    ))??;
+    // Durable run concurrency DC-1: how many runs may be busy at once is a
+    // load and cost choice, so it is declared, never assumed.
+    let at_once = declared_once(ir.servers.iter().filter_map(|server| server.runs_at_once), "runs at once:").ok_or_else(|| format!(
+        "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: declare how many of its runs may be busy at once, as `runs at once: 4` in a `server` block, beside `runs kept:`. It is a load and cost choice, so there is no default"
+    ))??;
+    // Each durable action's own count (DC-2), within the server's; every
+    // durable action gets one, so a line removed from the source lifts the
+    // limit an earlier start set.
+    let mut per_action = Vec::new();
+    for name in durable_actions {
+        let declared = ir.actions.iter().find(|action| &action.name == name).and_then(|action| action.runs_at_once);
+        if let Some(count) = declared.filter(|count| *count > at_once) {
+            return Err(format!(
+                "declares `runs at once: {count}` on the action `{name}`, more than the server's `runs at once: {at_once}`, so it could never be reached; make it at most {at_once}"
+            ));
+        }
+        per_action.push((name.clone(), declared.unwrap_or(at_once)));
+    }
+    Ok(Some(DurableSettings { kept_ms: kept, at_once, per_action }))
+}
+
+/// The durable-run settings a served program declares.
+struct DurableSettings {
+    kept_ms: u64,
+    at_once: u32,
+    /// Each durable action and how many of its runs may be busy at once.
+    per_action: Vec<(String, u32)>,
+}
+
+/// A durable-run setting declared once for the whole program: `None` when
+/// no server declares it, an error when two declare it differently.
+fn declared_once<T: PartialEq + Copy>(mut declared: impl Iterator<Item = T>, field: &str) -> Option<Result<T, String>> {
+    let first = declared.next()?;
+    if declared.all(|other| other == first) {
+        Some(Ok(first))
+    } else {
+        Some(Err(format!(
+            "declares `{field}` differently in more than one server; it holds once for the whole program's durable runs, so declare it once"
+        )))
+    }
+}
+
 /// Resolve the durable serve data directory from `CORVID_SERVE_DATA_DIR`
 /// (slice 52f). Returns `None` for the in-memory default, or `Some(dir)`
 /// after creating the directory. An empty value is treated as unset.
-fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
+/// The approval queue `corvid serve` keeps in its data directory.
+/// `corvid approvals` opens this same file when no other is named.
+pub(crate) fn approval_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("approvals.sqlite")
+}
+
+pub(crate) fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
     match std::env::var("CORVID_SERVE_DATA_DIR") {
         Ok(value) if !value.trim().is_empty() => {
             let dir = std::path::PathBuf::from(value.trim());
@@ -939,7 +1116,7 @@ fn serve_data_dir() -> Result<Option<std::path::PathBuf>, String> {
 /// lowered into IR (slice 51g), so `corvid serve` reads it straight from
 /// the AST to build its login surface (slice 52e). The source already
 /// compiled to IR above, so a parse here does not re-surface errors.
-fn declared_identity(source: &str) -> Option<corvid_ast::IdentityDecl> {
+pub(crate) fn declared_identity(source: &str) -> Option<corvid_ast::IdentityDecl> {
     let tokens = corvid_syntax::lex(source).ok()?;
     let (file, _perr) = corvid_syntax::parse_file(&tokens);
     file.decls.iter().find_map(|decl| match decl {
@@ -1174,6 +1351,30 @@ fn enforce_grant(
         let enforced = authorize_actor(ctx, actor, policy, route_path, &summary, &trace)?;
         Ok((enforced, grant))
     })())
+}
+
+/// The person who started a durable run, with their authority over
+/// `policy` read afresh (durable action runs DR-2): they must still exist
+/// in the same tenant, and their roles and permissions must still satisfy
+/// the action, by the same step a session or a grant takes. A run they can
+/// no longer start is never run for them.
+fn authorize_stored_actor(
+    state: &ServeState,
+    actor_id: &str,
+    tenant_id: &str,
+    policy: &corvid_ir::IrRoutePolicy,
+    route_path: &str,
+) -> Result<EnforcedRouteActor, Response> {
+    let Some(ctx) = &state.auth_context else {
+        return Err(auth_error(StatusCode::UNAUTHORIZED, "authentication required"));
+    };
+    let actor = match ctx.auth.get_actor(actor_id) {
+        Ok(Some(actor)) if actor.tenant_id == tenant_id => actor,
+        _ => return Err(auth_error(StatusCode::FORBIDDEN, "the person who started this run is gone")),
+    };
+    let summary = requirement_summary(policy);
+    let trace = format!("durable-run-authz-{}", crate::serve_auth::pkce::random_token());
+    authorize_actor(ctx, actor, policy, route_path, &summary, &trace)
 }
 
 /// Steps 3 and 4 of a policy check, for a caller already verified by a
@@ -1672,10 +1873,13 @@ fn request_runtime(
 /// The response to a request, with its run id in `Corvid-Run` when the
 /// program records its requests.
 fn with_run_header(state: &ServeState, runtime: &Runtime, mut response: Response) -> Response {
-    if state.request_traces.is_some() {
+    if let Some(traces) = &state.request_traces {
         if let Ok(value) = axum::http::HeaderValue::from_str(runtime.tracer().run_id()) {
             response.headers_mut().insert(request_traces::RUN_HEADER, value);
         }
+        // The request's run is finished: send it to the declared
+        // collector, if any (lineage L4).
+        traces.export_finished(runtime.tracer().path().to_path_buf());
     }
     response
 }
@@ -1884,14 +2088,16 @@ fn capture_pending_invocation_if_queued(
         },
         _ => return,
     };
-    state.pending_invocations.lock().unwrap().insert(
-        approval_id,
-        PendingInvocation {
-            agent: agent.to_string(),
-            args: args.to_vec(),
-            last_handler_error: None,
-        },
-    );
+    let Some(agent) = state.ir.agents.iter().find(|candidate| candidate.name == agent) else {
+        eprintln!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
+        return;
+    };
+    // Startup refuses an entry point whose request could not be stored, so
+    // a failure here is the store itself; the approval then answers 409
+    // when decided, and the log says why.
+    if let Err(error) = state.held_requests.hold(&approval_id, agent, args) {
+        eprintln!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
+    }
 }
 
 /// Map a handler outcome to an HTTP response: 200 with HTML, JSON or SSE on success,
@@ -2116,10 +2322,18 @@ async fn approve_approval(
             Err(resp) => return resp,
         };
 
+    // The queue's own authorization runs BEFORE the held request does: the
+    // request's side effect cannot be undone, so an approval past its
+    // expiry, or one delegated to someone else, must never run it. The
+    // transition below checks the same rule again, but only after the run.
+    if let Some(refused) = refuse_before_running(&state, &id, &reviewer, &record) {
+        return refused;
+    }
+
     // 33Q2 — peek the pending invocation BEFORE transitioning the
     // queue. If the handler errors, the approval stays at `pending`
     // so the reviewer can retry without re-granting; the invocation
-    // stays in `pending_invocations` for the retry path. Pre-33Q2,
+    // stays held for the retry path. Pre-33Q2,
     // `queue.approve()` ran first and then the invocation was
     // pop'd unconditionally — a handler 500 left the approval
     // permanently `approved` AND the invocation gone, so neither
@@ -2131,20 +2345,63 @@ async fn approve_approval(
     // The invocation is CLONED, not removed; removal only happens
     // after the queue transition succeeds (which itself only runs
     // after the handler succeeds).
-    let invocation = match state.pending_invocations.lock().unwrap().get(&id).cloned() {
-        Some(inv) => inv,
+    // Held beside the approval queue, so it is here after a restart when a
+    // data directory is set (durable held requests HR-1), and read back
+    // against the program as it is now.
+    let invocation = match state.held_requests.get(&id, &state.ir.agents, &state.ir.types) {
+        Some(Ok(held)) => held,
+        Some(Err(held_requests::CannotRestore::Changed(why))) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": "held_request_changed",
+                    "id": id,
+                    "detail": format!("the program changed since this request was held, so it does not run: {why}. Deny it, and send the request again."),
+                })),
+            )
+                .into_response();
+        }
+        Some(Err(held_requests::CannotRestore::Store(why))) => {
+            eprintln!("corvid serve: could not read the request held for approval `{id}`: {why}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "held_request_unreadable", "id": id })),
+            )
+                .into_response();
+        }
         None => {
             return (
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({
                     "error": "no_pending_invocation",
                     "id": id,
-                    "detail": "approval is pending but no pending invocation is linked in this serve process — re-execution is not possible. This happens when the approval id is not one this server queued.",
+                    "detail": "approval is pending but no request is held for it, so there is nothing to run. Without CORVID_SERVE_DATA_DIR a held request lives only in the process that queued it; deny the approval and send the request again.",
                 })),
             )
                 .into_response();
         }
     };
+
+    // The person who asked must still be allowed to ask (durable held
+    // requests HR-2): approval can come much later, after a restart, and a
+    // reviewer's yes never lends the requester authority they have lost.
+    // Their roles are read fresh and the decision audited, as a durable run
+    // checks its person before every run.
+    if let Some((policy, path)) = held_entry_point(&state, &invocation.agent) {
+        if policy.requires_auth()
+            && authorize_stored_actor(&state, &record.requester_actor_id, &record.tenant_id, &policy, &path).is_err()
+        {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "requester_lost_access",
+                    "id": id,
+                    "detail": "the person who made this request can no longer call it, so it does not run; deny the approval",
+                })),
+            )
+                .into_response();
+        }
+    }
 
     // Re-run the agent under a fresh runtime whose approver is
     // `ProgrammaticApprover::always_yes()`. The granted approval
@@ -2155,22 +2412,13 @@ async fn approve_approval(
     // boundaries — those would re-queue normally. (Slice MVP
     // assumes a single approve boundary per route — multi-step
     // approval chains are a follow-up.)
-    //
-    // Tool registry is cloned from the host's startup config
-    // (`ServeState::host_tools`) so the re-executed agent sees the
-    // same `--with-tools-cdylib` / `tools.py` handlers as the
-    // original request. Pre-33Q1a this was an empty default
-    // registry, which is the bug anonymous-2026-06-04 P1.1 hit.
-    let mut builder = Runtime::builder();
-    if let Some(embedder) = state.rag_embedder.clone() {
-        builder = builder.rag_embedder(embedder);
-    }
-    let bypass_runtime = builder
-        .io_policy(state.io_policy.clone())
-        .http_policy(state.http_policy.clone())
-        .approver(Arc::new(ProgrammaticApprover::always_yes()))
-        .tool_registry(state.host_tools.clone())
-        .build();
+
+    // The served runtime with only its approver swapped, as each request
+    // gets one: the connector mode, connector calls, model wiring, caller
+    // tokens, tools and policies are all the ones serve started with. A
+    // fresh runtime here dropped the connector mode and the model wiring,
+    // so an approved request that reached a connector or a model failed.
+    let bypass_runtime = state.runtime.with_approver(Arc::new(ProgrammaticApprover::always_yes()));
     let reply = reply_encoding(&state, &invocation.agent);
     let outcome = run_ir_with_runtime(
         &state.ir,
@@ -2214,7 +2462,7 @@ async fn approve_approval(
                 )
                     .into_response();
             }
-            state.pending_invocations.lock().unwrap().remove(&id);
+            state.held_requests.remove(&id);
             activity_log::reviewed(&state, &id, &reviewer.id, true);
             activity_log::ran_after_approval(&state, &id, &invocation.agent, &Ok(value.clone()));
             (
@@ -2246,12 +2494,7 @@ async fn approve_approval(
             let failure = public_failure(&err);
             log_failure("approved execution", &failure, &err.user_facing_detail());
             let detail = failure.detail.clone();
-            {
-                let mut pending = state.pending_invocations.lock().unwrap();
-                if let Some(stored) = pending.get_mut(&id) {
-                    stored.last_handler_error = Some(detail.clone());
-                }
-            }
+            state.held_requests.set_error(&id, &detail);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({
@@ -2304,7 +2547,7 @@ async fn deny_approval(
     }
 
     // Drop the pending invocation; it will never re-execute.
-    state.pending_invocations.lock().unwrap().remove(&id);
+    state.held_requests.remove(&id);
     activity_log::reviewed(&state, &id, &reviewer.id, false);
 
     (
@@ -2324,6 +2567,50 @@ async fn deny_approval(
 /// depth on the reviewer's real id + tenant, and its `required_role`
 /// check is satisfied by construction (there is no anonymous reviewer and
 /// no magic role gate).
+/// Refuse an approval the queue would refuse to record, before its held
+/// request runs: `410 approval_expired` (and the approval is marked
+/// expired) past its expiry, `403 approval_refused` for any other rule the
+/// queue holds, such as a delegation to someone else.
+fn refuse_before_running(
+    state: &ServeState,
+    id: &str,
+    reviewer: &corvid_runtime::AuthActor,
+    record: &corvid_runtime::approval_queue::ApprovalQueueRecord,
+) -> Option<Response> {
+    let now = corvid_runtime::tracing::now_ms();
+    let actor = reviewer_context(reviewer, record);
+    if now >= record.expires_ms {
+        let _ = state.approval_queue.expire(id, &record.tenant_id, &actor.actor_id, Some("expired before approval"), now);
+        // An expired approval never runs, so its held request is dropped.
+        state.held_requests.remove(id);
+        return Some(
+            (
+                StatusCode::GONE,
+                Json(serde_json::json!({
+                    "error": "approval_expired",
+                    "id": id,
+                    "detail": "the approval expired before it was approved, so its request did not run; send the request again for a new approval",
+                })),
+            )
+                .into_response(),
+        );
+    }
+    let refused = corvid_runtime::authorize_approval_transition(
+        record,
+        &actor,
+        corvid_runtime::ApprovalTransitionKind::Approve,
+        now,
+    )
+    .err()?;
+    Some(
+        (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "approval_refused", "id": id, "detail": refused.to_string() })),
+        )
+            .into_response(),
+    )
+}
+
 fn reviewer_context(
     reviewer: &corvid_runtime::AuthActor,
     record: &corvid_runtime::approval_queue::ApprovalQueueRecord,
@@ -2351,16 +2638,11 @@ async fn get_approval(
     match state.approval_queue.get(&id) {
         Ok(Some(record)) if record.tenant_id == actor.tenant_id => {
             // 33Q2 — surface the captured `last_handler_error` (if any)
-            // from `PendingInvocation` so a reviewer probing why an
+            // from the held request so a reviewer probing why an
             // approval is still `pending` after they POSTed /approve
             // can see "the handler errored with <message>; you may
             // retry or deny" instead of guessing.
-            let last_handler_error = state
-                .pending_invocations
-                .lock()
-                .unwrap()
-                .get(&id)
-                .and_then(|inv| inv.last_handler_error.clone());
+            let last_handler_error = state.held_requests.last_error(&id);
             let mut body = serde_json::json!({
                 "id": record.id,
                 "action": record.action,
@@ -2876,4 +3158,26 @@ mod tests {
         types_by_id.insert(DefId(9), &ty);
         assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, "query").is_err());
     }
+}
+
+/// The `requires` policy and path of the route or action whose handler is
+/// `agent`, for re-checking a held request's requester at approve time.
+fn held_entry_point(state: &ServeState, agent: &str) -> Option<(corvid_ir::IrRoutePolicy, String)> {
+    let ir = &state.ir;
+    if let Some(defined) = ir.agents.iter().find(|candidate| candidate.name == agent) {
+        if let Some(action) = ir.actions.iter().find(|action| action.agent == defined.id) {
+            return Some((action.policy.clone(), format!("{}{}", corvid_types::action_input::ACTIONS_PATH, action.name)));
+        }
+    }
+    ir.servers
+        .iter()
+        .flat_map(|server| server.routes.iter())
+        .find(|route| route.handler_agent == agent)
+        .and_then(|route| route.policy.clone().map(|policy| (policy, route.path.clone())))
+}
+
+/// Whether any route or action of `ir` can hold a request for approval.
+fn approval_gated(ir: &IrFile) -> bool {
+    ir.actions.iter().any(|action| action.approval.is_some())
+        || ir.servers.iter().flat_map(|server| server.routes.iter()).any(|route| route.approval_policy.is_some())
 }

@@ -250,9 +250,9 @@ fn build_tools_lib(root: &Path) -> Result<PathBuf> {
 
 fn ensure_runtime_staticlib(root: &Path) -> Result<()> {
     let lib_name = if cfg!(windows) {
-        "corvid_runtime.lib"
+        "corvid_native_runtime.lib"
     } else {
-        "libcorvid_runtime.a"
+        "libcorvid_native_runtime.a"
     };
     let status = Command::new("cargo")
         .arg("build")

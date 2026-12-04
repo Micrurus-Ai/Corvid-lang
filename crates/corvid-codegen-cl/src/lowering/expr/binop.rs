@@ -51,12 +51,24 @@ pub fn lower_binop_strict(
             let minus_one = builder.ins().icmp_imm(IntCC::Equal, r, -1);
             let overflow = builder.ins().band(min, minus_one);
             let invalid = builder.ins().bor(zero, overflow);
-            trap_if(builder, invalid, module, runtime);
+            // A held failure goes on to the unwind, so divide by 1 rather
+            // than let the hardware fault on the invalid divisor.
+            let r = if trap_if(builder, invalid, 2, module, runtime) {
+                let one = builder.ins().iconst(I64, 1);
+                builder.ins().select(invalid, one, r)
+            } else {
+                r
+            };
             Ok(builder.ins().sdiv(l, r))
         }
         (BinaryOp::Mod, ArithDomain::Int) => {
             let zero = builder.ins().icmp_imm(IntCC::Equal, r, 0);
-            trap_if(builder, zero, module, runtime);
+            let r = if trap_if(builder, zero, 3, module, runtime) {
+                let one = builder.ins().iconst(I64, 1);
+                builder.ins().select(zero, one, r)
+            } else {
+                r
+            };
             Ok(builder.ins().srem(l, r))
         }
 

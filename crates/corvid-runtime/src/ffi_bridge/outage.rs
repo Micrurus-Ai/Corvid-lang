@@ -23,41 +23,208 @@ static PENDING: Mutex<Option<Held>> = Mutex::new(None);
 struct Held {
     message: String,
     deadline: Option<usize>,
+    /// What a `try ... else failure -> ...` fallback reads of it; `None`
+    /// for a cancellation, which no `try` takes.
+    caught: Option<Caught>,
+    /// A failure that is not an outage, held because the call came from a
+    /// library's host, which reads it as the call's status (library
+    /// failures LF-1). No `try` takes it.
+    stop: Option<LibraryStop>,
+}
+
+impl Held {
     /// A parallel arm stopped because its group was cancelled. It unwinds
     /// like an outage, but no `try` takes it, since a cancellation is not
     /// an outage on the interpreter either.
-    cancelled: bool,
+    fn cancelled(&self) -> bool {
+        self.caught.is_none() && self.stop.is_none()
+    }
 }
 
-fn pending() -> std::sync::MutexGuard<'static, Option<Held>> {
-    PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// What stopped a library call, for the status its host reads.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LibraryStop {
+    /// An `approve` the approver or host refused, with its arguments.
+    ApprovalDenied { label: String, args: Vec<serde_json::Value> },
+    /// The agent's `@budget` ran out.
+    BudgetExceeded,
+    /// Any other failure.
+    Error,
+}
+
+/// A failure that ended a library call, taken from the slot by the catalog
+/// invoker that maps it to the call's status.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LibraryFailure {
+    pub message: String,
+    pub stop: LibraryStop,
+}
+
+/// An outage as a fallback reads it (failure values FV-2): its kind, the
+/// call that failed by its declared name, and the runtime's message with
+/// every secret the run's trace redacts replaced, as the interpreter's
+/// `Failure` holds them.
+#[derive(Debug, Clone)]
+pub(crate) struct Caught {
+    kind: corvid_ast::FailureKind,
+    call: String,
+    message: String,
+}
+
+impl Caught {
+    pub(crate) fn new(kind: corvid_ast::FailureKind, call: impl Into<String>, message: &str) -> Self {
+        let message = match super::state::bridge_if_initialized() {
+            Some(bridge) => bridge.corvid_runtime().tracer().redact_text(message),
+            None => message.to_string(),
+        };
+        Self { kind, call: call.into(), message }
+    }
+
+    /// The `Failure` record's JSON, decoded into the native record by the
+    /// plan compiled code passes ([`corvid_outage_failure`]).
+    fn record_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": corvid_public_json::variant_json("FailureKind", self.kind.name(), Vec::new()),
+            "call": self.call,
+            "message": self.message,
+        })
+    }
+}
+
+/// 1 while a failure is held in the slot, 0 otherwise. Compiled code tests
+/// it with one load after each call or operation that can fail, instead of
+/// calling into the runtime and taking the slot's lock (library failures
+/// LF-3, which test after every integer operation in a library). Every
+/// change to the slot goes through [`pending`], whose guard writes it.
+#[no_mangle]
+pub static corvid_outage_flag: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The slot, locked; the flag follows it when the guard is released.
+struct Slot(std::sync::MutexGuard<'static, Option<Held>>);
+
+impl std::ops::Deref for Slot {
+    type Target = Option<Held>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Slot {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        corvid_outage_flag.store(u8::from(self.0.is_some()), Ordering::Release);
+    }
+}
+
+fn pending() -> Slot {
+    Slot(PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 /// A failure at a runtime entry point. `message` is the full line the
-/// program prints if it stops. An outage is held when the program can
-/// catch one, and the caller then returns zero bits; anything else, and
-/// any outage in a program that cannot catch it, stops the program now.
-pub(crate) fn fail(message: String, outage: bool) {
-    fail_held(message, outage, None);
+/// program prints if it stops; `caught` is the outage it is, if it is one.
+/// An outage is held when the program can catch one, and the caller then
+/// returns zero bits; anything else, and any outage in a program that
+/// cannot catch it, stops the program now.
+pub(crate) fn fail(message: String, caught: Option<Caught>) {
+    fail_held(message, caught, None);
 }
 
-/// [`fail`] for an error the runtime classifies: a timeout remembers the
-/// deadline that fired, so only the `try` that set it, or one inside it,
-/// catches it.
-pub(crate) fn fail_error(message: String, error: &crate::RuntimeError) {
+/// A failure that is not an outage, of kind `stop`: held inside a call a
+/// library's host made through the catalog, which returns it as the call's
+/// status (library failures LF-1); anywhere else it stops the program
+/// with `message`, as it always has.
+pub(crate) fn fail_stop(message: String, stop: LibraryStop) {
+    if super::library_lock::in_catalog_call() {
+        let mut slot = pending();
+        if slot.is_none() {
+            *slot = Some(Held { message, deadline: None, caught: None, stop: Some(stop) });
+        }
+        return;
+    }
+    eprintln!("{message}");
+    std::process::exit(1);
+}
+
+/// Integer arithmetic failed inside a library call (library failures LF-3):
+/// `kind` 1 is an overflow, 2 a division by zero or the one overflowing
+/// division, 3 a remainder by zero. Inside a call a host made through the
+/// catalog the failure is held, and the test the expansion placed after
+/// the operation unwinds before its result is used; anywhere else the
+/// program stops, as `corvid_runtime_overflow` stops it.
+#[no_mangle]
+pub extern "C" fn corvid_library_arithmetic_failed(kind: i64) {
+    let what = match kind {
+        1 => "integer overflow",
+        2 => "division by zero or integer overflow in a division",
+        3 => "remainder by zero",
+        4 => "expected a finite Float within Int range",
+        _ => "integer arithmetic failed",
+    };
+    fail_stop(format!("corvid: runtime error: {what}"), LibraryStop::Error);
+}
+
+/// A list index out of bounds inside a library call (LF-3b), held as
+/// [`corvid_library_arithmetic_failed`] holds an arithmetic failure, with
+/// the message a program stops with.
+#[no_mangle]
+pub extern "C" fn corvid_library_index_failed(index: i64, length: i64) {
+    fail_stop(format!("corvid: list index {index} out of bounds for length {length}"), LibraryStop::Error);
+}
+
+/// The failure that ended a library call, if one did, cleared from the
+/// slot. An outage nothing caught is an error.
+pub(crate) fn take_library_failure() -> Option<LibraryFailure> {
+    pending().take().map(|held| LibraryFailure { message: held.message, stop: held.stop.unwrap_or(LibraryStop::Error) })
+}
+
+/// Called by an exported agent's wrapper in a library after the agent
+/// returns: 1 when a failure is held for the catalog call that made it,
+/// whose invoker returns it to the host; 0 when nothing failed. A host
+/// that called the exported symbol directly has no status to read it
+/// from, so the failure stops the program there, as it always has.
+#[no_mangle]
+pub extern "C" fn corvid_library_failed() -> i64 {
+    let mut slot = pending();
+    if slot.is_none() {
+        return 0;
+    }
+    if super::library_lock::in_catalog_call() {
+        return 1;
+    }
+    let held = slot.take().expect("checked above");
+    eprintln!("{}", held.message);
+    std::process::exit(1);
+}
+
+/// [`fail`] for an error the runtime classifies, from the call `call`: its
+/// kind is the one outage rule's, and a timeout remembers the deadline
+/// that fired, so only the `try` that set it, or one inside it, catches
+/// it.
+pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &str) {
     let deadline = matches!(error, crate::RuntimeError::TimedOut { .. })
         .then(|| DEADLINES.with(|stack| stack.borrow().last().map(|d| d.owner)))
         .flatten();
-    fail_held(message, error.is_outage(), deadline);
+    let caught = error.outage_kind().map(|kind| Caught::new(kind, call, &error.to_string()));
+    fail_held(message, caught, deadline);
 }
 
-fn fail_held(message: String, outage: bool, deadline: Option<usize>) {
-    if outage && CATCHING.load(Ordering::Relaxed) {
+fn fail_held(message: String, caught: Option<Caught>, deadline: Option<usize>) {
+    // A library's host reads an outage nothing in the program catches as
+    // the call's status, like any other failure (LF-1).
+    if caught.is_some() && (CATCHING.load(Ordering::Relaxed) || super::library_lock::in_catalog_call()) {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline, cancelled: false });
+            *slot = Some(Held { message, deadline, caught, stop: None });
         }
         return;
+    }
+    if caught.is_none() {
+        return fail_stop(message, LibraryStop::Error);
     }
     eprintln!("{message}");
     std::process::exit(1);
@@ -84,14 +251,14 @@ impl ArmSlots {
 
     /// Whether the arm ended unwinding a cancellation: its group stopped it.
     pub(crate) fn cancelled(&self) -> bool {
-        self.held.as_ref().is_some_and(|held| held.cancelled)
+        self.held.as_ref().is_some_and(Held::cancelled)
     }
 
     /// Takes the outage the arm ended unwinding, whole, so its group can
     /// raise it in the code that started the group. A cancellation is not
     /// one and stays.
     pub(crate) fn take_outage(&mut self) -> Option<HeldOutage> {
-        if self.held.as_ref().is_some_and(|held| !held.cancelled) {
+        if self.held.as_ref().is_some_and(|held| !held.cancelled()) {
             self.held.take().map(HeldOutage)
         } else {
             None
@@ -115,7 +282,10 @@ impl HeldOutage {
 /// otherwise the program stops with its message, as at any failing call.
 pub(crate) fn raise_outage(outage: HeldOutage) {
     let held = outage.0;
-    fail_held(held.message, true, held.deadline);
+    match held.stop {
+        Some(stop) => fail_stop(held.message, stop),
+        None => fail_held(held.message, held.caught, held.deadline),
+    }
 }
 
 /// Stops the parallel arm running now: holds a cancellation in its slot, so
@@ -126,7 +296,7 @@ pub(crate) fn raise_outage(outage: HeldOutage) {
 pub(crate) fn hold_cancellation(message: String) {
     let mut slot = pending();
     if slot.is_none() {
-        *slot = Some(Held { message, deadline: None, cancelled: true });
+        *slot = Some(Held { message, deadline: None, caught: None, stop: None });
     }
 }
 
@@ -159,8 +329,24 @@ pub extern "C" fn corvid_outage_pending_for(depth: i64) -> i64 {
     i64::from(
         pending()
             .as_ref()
-            .is_some_and(|held| !held.cancelled && held.deadline.is_none_or(|owner| owner as i64 >= depth)),
+            .is_some_and(|held| held.caught.is_some() && held.deadline.is_none_or(|owner| owner as i64 >= depth)),
     )
+}
+
+/// The `Failure` record of the outage a `try ... else failure -> ...` is
+/// taking, built through the decode plan of the native `Failure` record,
+/// before compiled code clears the slot.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` describe the native `Failure` record,
+/// as for `corvid_json_decode_typed`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_outage_failure(plan: *const u8, plan_len: i64, typeinfos: *const *const std::ffi::c_void) -> i64 {
+    let json = pending()
+        .as_ref()
+        .and_then(|held| held.caught.as_ref().map(Caught::record_json))
+        .expect("internal compiler error: a fallback read a failure with no outage held");
+    unsafe { super::typed_json::native_value_from_json(&json, plan, plan_len, typeinfos) }
 }
 
 /// A `try` took the outage: forget it.
@@ -272,13 +458,32 @@ mod tests {
         super::tests_serial()
     }
 
+    fn tool_failure(message: &str) -> Caught {
+        Caught::new(corvid_ast::FailureKind::Tool, "lookup", message)
+    }
+
+    /// A held outage keeps what a fallback reads of it: the kind the one
+    /// outage rule gives, the call, and the message.
+    #[test]
+    fn a_held_outage_keeps_its_kind_call_and_message() {
+        let _serial = serial();
+        CATCHING.store(true, Ordering::Relaxed);
+        fail_error("corvid: `slow`: timed out after 30ms".into(), &crate::RuntimeError::TimedOut { milliseconds: 30 }, "slow");
+        let json = pending().as_ref().and_then(|held| held.caught.as_ref().map(Caught::record_json)).expect("held");
+        assert_eq!(json["kind"]["variant"], "Timeout");
+        assert_eq!(json["call"], "slow");
+        assert_eq!(json["message"], "timed out after 30ms");
+        corvid_outage_clear();
+        CATCHING.store(false, Ordering::Relaxed);
+    }
+
     #[test]
     fn an_outage_is_held_only_while_catching_and_a_clear_forgets_it() {
         let _serial = serial();
         // The exit paths cannot run in a unit test; holding and clearing can.
         CATCHING.store(true, Ordering::Relaxed);
-        fail("corvid: `lookup`: first".into(), true);
-        fail("corvid: `lookup`: second".into(), true);
+        fail("corvid: `lookup`: first".into(), Some(tool_failure("first")));
+        fail("corvid: `lookup`: second".into(), Some(tool_failure("second")));
         assert_eq!(corvid_outage_pending(), 1);
         assert_eq!(pending().as_ref().map(|held| held.message.as_str()), Some("corvid: `lookup`: first"), "the first outage is the one reported");
         corvid_outage_clear();
@@ -310,12 +515,12 @@ mod tests {
         let inner_try = corvid_deadline_depth();
         corvid_deadline_begin(10_000);
         // The inner call meets the outer deadline, the nearer one.
-        fail_error("corvid: `slow`: timed out after 30ms".into(), &crate::RuntimeError::TimedOut { milliseconds: 30 });
+        fail_error("corvid: `slow`: timed out after 30ms".into(), &crate::RuntimeError::TimedOut { milliseconds: 30 }, "slow");
         assert_eq!(corvid_outage_pending_for(inner_try), 0, "the inner try does not own it");
         assert_eq!(corvid_outage_pending_for(outer_try), 1, "the outer try does");
         corvid_outage_clear();
         // Any other outage is the inner try's to catch.
-        fail("corvid: `lookup`: down".into(), true);
+        fail("corvid: `lookup`: down".into(), Some(tool_failure("down")));
         assert_eq!(corvid_outage_pending_for(inner_try), 1);
         corvid_outage_clear();
         corvid_deadline_end();

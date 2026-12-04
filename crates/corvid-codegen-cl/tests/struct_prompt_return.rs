@@ -264,6 +264,52 @@ agent run(amount: Int) -> Int:
     );
 }
 
+/// Grounded reads GR-1: a field read from a grounded record carries the
+/// record's sources natively too. Joining a grounded string needs its
+/// attestation, so a string field read without one would fail here; the
+/// number field is read the same way.
+#[test]
+fn native_fields_of_a_grounded_record_carry_its_sources() {
+    let _ = test_tools_lib_path();
+    let source = r#"
+type Decision:
+    code: Int
+    confidence: Float
+    approved: Bool
+    reason: String
+
+prompt classify(amount: Int) -> Grounded<Decision>:
+    """Classify amount {amount}"""
+
+agent run(amount: Int) -> String:
+    g = classify(amount)
+    if g.code > 40:
+        return g.reason + "!"
+    return "low"
+"#;
+    let ir = ir_of(source);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin_path = tmp.path().join("grounded_fields");
+    let produced = build_native_to_disk(&ir, "grounded_fields", &bin_path, &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let mock_reply = r#"{"code":42,"confidence":0.9,"approved":true,"reason":"verified"}"#;
+    let output = Command::new(&produced)
+        .arg("100")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "classify": [mock_reply] }).to_string())
+        .env("CORVID_MODEL", "mock-1")
+        .output()
+        .expect("run native binary");
+    assert!(
+        output.status.success(),
+        "native run failed: status={:?}\nstdout={}\nstderr={}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "verified!");
+}
+
 /// A record reply that does not decode is retried as the prompt's
 /// `with repair N` says, as on the interpreter; without it, one call is
 /// all a prompt makes.

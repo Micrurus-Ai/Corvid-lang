@@ -5,6 +5,8 @@
 //! computed here over the exact bytes sent, with a fresh timestamp, and
 //! every refusal is checked to answer 401 before the handler runs.
 
+mod serve_support;
+
 use corvid_crypto::{hmac_sha256, Bytes, HmacKey};
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -45,11 +47,12 @@ impl Drop for ServedApp {
     }
 }
 
-fn command(dir: &tempfile::TempDir, port: u16, secrets: &[(&str, &str)]) -> Command {
+/// `corvid serve` of the program, on a port it binds itself.
+fn command(dir: &tempfile::TempDir, secrets: &[(&str, &str)]) -> Command {
     let src = dir.path().join("main.cor");
     std::fs::write(&src, PROGRAM).unwrap();
     let mut cmd = Command::new(corvid_bin());
-    cmd.arg("serve").arg(&src).arg("--listen").arg(format!("127.0.0.1:{port}")).current_dir(dir.path());
+    cmd.arg("serve").arg(&src).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
     cmd.env_remove("STRIPE_WEBHOOK_SECRET").env_remove("GITHUB_WEBHOOK_SECRET");
     for (name, value) in secrets {
         cmd.env(name, value);
@@ -57,24 +60,13 @@ fn command(dir: &tempfile::TempDir, port: u16, secrets: &[(&str, &str)]) -> Comm
     cmd
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
-}
-
 fn serve() -> ServedApp {
     let dir = tempfile::tempdir().unwrap();
-    let port = free_port();
-    let child = command(&dir, port, &[("STRIPE_WEBHOOK_SECRET", STRIPE_KEY), ("GITHUB_WEBHOOK_SECRET", GITHUB_KEY)])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let app = ServedApp { child, port, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while get(port, "/openapi.json").is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    app
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command(
+        &dir,
+        &[("STRIPE_WEBHOOK_SECRET", STRIPE_KEY), ("GITHUB_WEBHOOK_SECRET", GITHUB_KEY)],
+    ));
+    ServedApp { child, port, _dir: dir }
 }
 
 fn get(port: u16, path: &str) -> Option<(u16, Value)> {
@@ -182,7 +174,7 @@ fn the_published_surfaces_mark_a_verified_route_and_never_its_secret() {
 #[test]
 fn a_verified_route_without_its_secret_refuses_to_start() {
     let dir = tempfile::tempdir().unwrap();
-    let mut child = command(&dir, free_port(), &[("GITHUB_WEBHOOK_SECRET", GITHUB_KEY)])
+    let mut child = command(&dir, &[("GITHUB_WEBHOOK_SECRET", GITHUB_KEY)])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

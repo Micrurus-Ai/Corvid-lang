@@ -82,6 +82,11 @@ pub(crate) fn derive_string_add(
     ))
 }
 
+/// The attestation attached to a heap object, if any.
+pub fn attestation_for_pointer(ptr: usize) -> Option<Arc<GroundedAttestation>> {
+    store().lock().unwrap().pointer_attestations.get(&ptr).cloned()
+}
+
 pub(crate) fn forget_pointer_attestation(ptr: usize) {
     store().lock().unwrap().pointer_attestations.remove(&ptr);
 }

@@ -693,3 +693,47 @@ agent main() -> String:
         .expect("model lowered");
     assert_eq!(model.context_window, Some(4096));
 }
+
+/// A function value that is not a name is called directly: an item of a
+/// list and the result of a call. Each passes `corvid check`, so each must
+/// run. A record's function field is read into a name first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_function_value_that_is_not_a_name_is_called_directly() {
+    let source = "
+type Handlers:
+    welcome: (String) -> String
+
+agent maker(mark: String) -> (String) -> String:
+    return fn (n: String) -> n + mark
+
+agent main() -> String:
+    fs = [fn (n: String) -> n + \"!\", fn (n: String) -> n + \"?\"]
+    handlers = Handlers(fn (n: String) -> \"hello \" + n)
+    welcome = handlers.welcome
+    return fs[1](\"ada\") + \" \" + welcome(\"bo\") + \" \" + maker(\".\")(\"cy\")
+";
+    let ir = compile_to_ir(source).unwrap_or_else(|e| panic!("{e:#?}"));
+    let out = run_ir_with_runtime(&ir, None, vec![], &Runtime::builder().build()).await.expect("runs");
+    match out {
+        Value::String(s) => assert_eq!(&*s, "ada? hello bo cy."),
+        other => panic!("expected String, got {other:?}"),
+    }
+}
+
+/// `handlers.welcome(x)` names a method, and a record field that holds a
+/// function is not one: the refusal says how to call the function it holds.
+#[test]
+fn calling_a_function_field_as_a_method_says_how_to_call_it() {
+    let source = "
+type Handlers:
+    welcome: (String) -> String
+
+agent main() -> String:
+    handlers = Handlers(fn (n: String) -> n)
+    return handlers.welcome(\"bo\")
+";
+    let errors = compile_to_ir(source).expect_err("a field is not a method");
+    let refused = errors.iter().find(|e| e.code == "E0240").unwrap_or_else(|| panic!("{errors:#?}"));
+    assert_eq!(refused.message, "`Handlers` has no method `welcome`");
+    assert_eq!(refused.hint.as_deref(), Some("`welcome` is a field holding a function, not a method: bind it first, `f = value.welcome`, then call `f(...)`"));
+}

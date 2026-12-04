@@ -98,9 +98,16 @@ pub(crate) fn typecheck_with_sources(
         let (modules, load_errors, digest) = resolve_module_graph(file, source_path, open_source);
         let mut diagnostics = model_diagnostics;
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
+        // Every module's model files open before any file is checked, so a
+        // signature read from a module is typed against the module's own
+        // models wherever it is read.
+        let (opened, opening_diagnostics) = open_module_models(&modules, config);
+        diagnostics.extend(opening_diagnostics);
+        let mut models = models;
+        models.imported = imported_model_files(&opened);
         let checked = typecheck_with_models(file, resolved, config, Some(&modules), &models);
         let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(file, &modules, source_path, &models, config, open_source);
+            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source);
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
             result: DriverTypecheck {
@@ -182,11 +189,39 @@ pub(crate) fn lower_driver_file(
     }
 }
 
+/// Each imported module's model files, opened relative to the module's
+/// file, and the errors opening them, shown in the module.
+fn open_module_models(modules: &ModuleResolution, config: Option<&CorvidConfig>) -> (HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
+    let mut opened = HashMap::new();
+    let mut diagnostics = Vec::new();
+    let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
+    loaded.sort_by(|a, b| a.path.cmp(&b.path));
+    for module in loaded {
+        if !model_imports::has_model_imports(&module.file) {
+            continue;
+        }
+        let (models, errors) = model_imports::load_model_imports(&module.file, &module.path, config);
+        diagnostics.extend(errors.into_iter().map(|diagnostic| Diagnostic {
+            origin: Some((module.path.clone(), module.source.clone())),
+            ..diagnostic
+        }));
+        opened.insert(module.path.clone(), models);
+    }
+    (opened, diagnostics)
+}
+
+/// The model files each module opened, as a checker reads them through
+/// [`ModelTable::imported_by`].
+fn imported_model_files(opened: &HashMap<PathBuf, ModelTable>) -> HashMap<PathBuf, HashMap<String, corvid_types::LoadedModel>> {
+    opened.iter().map(|(path, table)| (path.clone(), table.models.clone())).collect()
+}
+
 fn typecheck_imported_modules(
     root_file: &corvid_ast::File,
     modules: &ModuleResolution,
     root_path: &Path,
     root_models: &ModelTable,
+    mut opened: HashMap<PathBuf, ModelTable>,
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> (HashMap<PathBuf, Checked>, HashMap<PathBuf, contract_types::Imports>, HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
@@ -199,9 +234,9 @@ fn typecheck_imported_modules(
     // Each declared model's name, the file that declares it and what it
     // declares, starting with the root file's.
     let mut declared_models: HashMap<String, (PathBuf, String)> = root_file_models(root_file, root_path);
-    // Each program-wide model name, a language or an embedding model's,
+    // Each program-wide model name, an embedding model's,
     // and the file that imports it.
-    let mut language_models: HashMap<String, PathBuf> = root_models
+    let mut program_wide_models: HashMap<String, PathBuf> = root_models
         .models
         .iter()
         .filter(|(_, model)| named_across_the_program(model).is_some())
@@ -213,17 +248,11 @@ fn typecheck_imported_modules(
             origin: Some((module.path.clone(), module.source.clone())),
             ..Diagnostic::from(err)
         }));
-        // Each module's model imports open with the module, relative to its
-        // file, so its calls are typed against its own model files.
-        let (module_models, model_diagnostics) = if model_imports::has_model_imports(&module.file) {
-            model_imports::load_model_imports(&module.file, &module.path, config)
-        } else {
-            (ModelTable::default(), Vec::new())
-        };
-        diagnostics.extend(model_diagnostics.into_iter().map(|diagnostic| Diagnostic {
-            origin: Some((module.path.clone(), module.source.clone())),
-            ..diagnostic
-        }));
+        // Each module's calls are typed against its own model files, opened
+        // relative to its file by `open_module_models`, and it reads the
+        // modules it imports with theirs.
+        let mut module_models = opened.remove(&module.path).unwrap_or_default();
+        module_models.imported = root_models.imported.clone();
         // A declared model is known by its name across the program too: its
         // agents call it, prompts route to it and its vectors are typed by
         // it, so two files may declare one name only as the same model.
@@ -249,18 +278,18 @@ fn typecheck_imported_modules(
                 }
             }
         }
-        // A prompt routes to a language model by its name, and an embedding
-        // model's vectors are known by its name (`Embedding<minilm>`), each
-        // one name across the whole program, so two imports may not give
-        // such a model the same name; each module's own model is otherwise
-        // its own.
+        // An embedding model's vectors are known by its name
+        // (`Embedding<minilm>`), one name across the whole program, so two
+        // imports may not give one the same name. Every other model is its
+        // module's own: a language model a module imports answers only that
+        // module's prompts.
         for decl in &module.file.decls {
             if let Decl::Import(import) = decl {
                 let Some(alias) = import.alias.as_ref().map(|a| a.name.as_str()) else { continue };
                 let Some((kind, why)) = module_models.get(alias).and_then(named_across_the_program) else {
                     continue;
                 };
-                match language_models.insert(alias.to_string(), module.path.clone()) {
+                match program_wide_models.insert(alias.to_string(), module.path.clone()) {
                     Some(first) if first != module.path => diagnostics.push(Diagnostic {
                         origin: Some((module.path.clone(), module.source.clone())),
                         span: import.span,
@@ -478,7 +507,6 @@ fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
 /// model each module keeps to itself.
 fn named_across_the_program(model: &corvid_types::LoadedModel) -> Option<(&'static str, &'static str)> {
     match model {
-        corvid_types::LoadedModel::Language(_) => Some(("language model", "a prompt routes to a language model by its name")),
         corvid_types::LoadedModel::Embedder(_) => Some(("embedding model", "an embedding model's vectors are known by its name")),
         _ => None,
     }

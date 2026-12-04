@@ -224,6 +224,15 @@ pub enum Command {
         /// `corvid run`.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
+        /// Call the action on a running server instead of here, with the
+        /// grant in `--token-file`: `https://...`, or `http://` to this
+        /// machine only.
+        #[arg(long, value_name = "URL", requires = "token_file", conflicts_with = "mode")]
+        server: Option<String>,
+        /// The file holding a grant's token (`POST /__delegations`), readable
+        /// by you alone.
+        #[arg(long, value_name = "PATH", requires = "server")]
+        token_file: Option<PathBuf>,
         /// `--name value` for each input field or parameter.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         fields: Vec<String>,
@@ -239,10 +248,11 @@ pub enum Command {
         access_log: bool,
         /// Source file. Defaults to `src/main.cor` in a Corvid project.
         file: Option<PathBuf>,
-        /// Address to bind, `host:port`. Honors `CORVID_HOST`/`CORVID_PORT`
-        /// when unset. Composes with `--host` and `--port` — when either
-        /// is provided, the explicit value wins over the corresponding
-        /// half of `--listen`.
+        /// Address to bind, `host:port`. Composes with `--host` and
+        /// `--port` — when either is provided, the explicit value wins over
+        /// the corresponding half of `--listen`. `corvid serve` reads no
+        /// `CORVID_HOST`/`CORVID_PORT`; those configure only a
+        /// `corvid build --target=server` binary.
         #[arg(long, default_value = "127.0.0.1:8080")]
         listen: String,
         /// Slice 33Q17b: ergonomic alias for the host half of `--listen`.
@@ -910,6 +920,11 @@ pub enum Command {
         #[command(subcommand)]
         command: UpgradeCommand,
     },
+    /// Data keys for encryption at rest: `corvid keys new` prints one.
+    Keys {
+        #[command(subcommand)]
+        command: crate::cli::keys::KeysCommand,
+    },
     /// Inspect and apply checked-in database migrations.
     Migrate {
         #[command(subcommand)]
@@ -958,9 +973,10 @@ pub enum Command {
     },
     /// Manage Corvid's auth surface: initialize the session / API
     /// key / approval stores, issue / revoke / rotate API keys.
-    /// Stores live in SQLite files under `target/` by default; the
-    /// `--auth-state` and `--approvals-state` flags accept a
-    /// production-grade location.
+    /// The stores are the ones `corvid serve` keeps in
+    /// `CORVID_SERVE_DATA_DIR`, unless `--auth-state` or
+    /// `--approvals-state` names another file; with neither, the command
+    /// refuses.
     Auth {
         #[command(subcommand)]
         command: AuthCommand,

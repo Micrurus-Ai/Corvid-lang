@@ -546,15 +546,15 @@ fn collect_programs(dir: &Path) -> Result<Vec<PathBuf>> {
 
 fn ensure_native_runtime_staticlib() -> Result<()> {
     let filename = if cfg!(target_env = "msvc") {
-        "corvid_runtime.lib"
+        "corvid_native_runtime.lib"
     } else {
-        "libcorvid_runtime.a"
+        "libcorvid_native_runtime.a"
     };
     // Only a missing staticlib is built here. A stale one is caught where
     // it is linked: the shared lookup checks the archive's source stamp
     // and rebuilds a stale development archive. Rebuilding here on every
     // run instead rewrote the archive while other native builds linked it,
-    // because `cargo build -p corvid-runtime` and a test build produce
+    // because `cargo build -p corvid-native-runtime` and a test build produce
     // different archives and kept replacing each other.
     if corvid_codegen_cl::staticlib_discovery::discover_staticlib(filename)
         .is_some_and(|location| location.path.is_file())
@@ -565,15 +565,15 @@ fn ensure_native_runtime_staticlib() -> Result<()> {
     READY
         .get_or_init(|| {
             let output = Command::new("cargo")
-                .args(["build", "--locked", "-p", "corvid-runtime"])
+                .args(["build", "--locked", "-p", "corvid-native-runtime"])
                 .current_dir(workspace_root())
                 .output()
-                .map_err(|err| format!("failed to spawn cargo build for corvid-runtime: {err}"))?;
+                .map_err(|err| format!("failed to spawn cargo build for corvid-native-runtime: {err}"))?;
             if output.status.success() {
                 Ok(())
             } else {
                 Err(format!(
-                    "cargo build --locked -p corvid-runtime failed: stdout=`{}` stderr=`{}`",
+                    "cargo build --locked -p corvid-native-runtime failed: stdout=`{}` stderr=`{}`",
                     String::from_utf8_lossy(&output.stdout),
                     String::from_utf8_lossy(&output.stderr)
                 ))

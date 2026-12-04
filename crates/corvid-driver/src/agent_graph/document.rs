@@ -61,6 +61,13 @@ pub struct GraphSchedule {
     pub zone: String,
     /// The entry it runs.
     pub runs: String,
+    /// What happens to a missed run, as the source writes it (`skip`,
+    /// `run once`, `run each, up to 7`; schedule policy SP-1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<String>,
+    /// How many times a failed run is retried before it is dead-lettered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
     pub location: Location,
 }
 
@@ -286,6 +293,8 @@ impl GraphDocument {
                 cron: s.cron.clone(),
                 zone: s.zone.clone(),
                 runs: s.runs.clone(),
+                missed: s.missed.clone(),
+                retries: s.retries,
                 location: build.location(s.span),
             })
             .collect();
@@ -316,13 +325,10 @@ impl Builder<'_> {
     fn location_in(&self, file: Option<&str>, span: corvid_ast::Span) -> Location {
         let module = file.and_then(|path| self.files.get(path));
         let source = module.map_or(self.source, |module| module.source.as_str());
-        let before = &source[..span.start.min(source.len())];
-        let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-        Location {
-            file: module.map(|module| module.label.clone()),
-            line: before.matches('\n').count() + 1,
-            column: before[line_start..].chars().count() + 1,
-        }
+        // The one line-and-column reading, which never slices inside a
+        // character of a non-ASCII line.
+        let (line, column) = corvid_ast::line_column(source, span.start);
+        Location { file: module.map(|module| module.label.clone()), line, column }
     }
 
     fn action(&self, name: &str, surface: &ActionSurface) -> ActionCall {
@@ -337,10 +343,14 @@ impl Builder<'_> {
             used_by: surface
                 .used_by
                 .iter()
-                .map(|(builder, container, span)| ActionUse {
-                    builder: builder.to_string(),
-                    container: container.clone(),
-                    location: self.location(*span),
+                .map(|site| ActionUse {
+                    builder: site.builder.to_string(),
+                    container: site.container.clone(),
+                    location: Location {
+                        file: site.module.as_deref().map(|path| self.files.get(path).map_or_else(|| path.to_string(), |module| module.label.clone())),
+                        line: site.line,
+                        column: site.column,
+                    },
                 })
                 .collect(),
         }

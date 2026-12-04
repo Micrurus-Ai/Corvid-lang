@@ -1,5 +1,4 @@
-//! `schedule`, `server`, and HTTP-route declaration parsing —
-//! cron schedules calling agents/tools, server blocks holding
+//! `server` and HTTP-route declaration parsing: server blocks holding
 //! `route GET "/path"` definitions, and the per-route grammar.
 
 use crate::errors::{ParseError, ParseErrorKind};
@@ -7,74 +6,10 @@ use crate::parser::{describe_token, Parser};
 use crate::token::TokKind;
 use corvid_ast::{
     HttpMethod, HttpRouteDecl, Ident, RoutePathParam, RouteResponse, RouteResponseKind,
-    ScheduleDecl, ServerDecl, Span, TypeRef,
+    ServerDecl, Span, TypeRef,
 };
 
 impl<'a> Parser<'a> {
-    pub(super) fn parse_schedule_decl(&mut self) -> Result<ScheduleDecl, ParseError> {
-        let start = self.peek_span();
-        self.expect(TokKind::KwSchedule, "`schedule` declaration")?;
-        let cron_span = self.peek_span();
-        let cron = match self.peek().clone() {
-            TokKind::StringLit(cron) => {
-                self.bump();
-                cron
-            }
-            other => {
-                return Err(ParseError {
-                    kind: ParseErrorKind::UnexpectedToken {
-                        got: describe_token(&other),
-                        expected: "a cron expression string literal".into(),
-                    },
-                    span: cron_span,
-                });
-            }
-        };
-        self.expect(TokKind::KwZone, "`zone` after schedule cron expression")?;
-        let zone_span = self.peek_span();
-        let zone = match self.peek().clone() {
-            TokKind::StringLit(zone) => {
-                self.bump();
-                zone
-            }
-            other => {
-                return Err(ParseError {
-                    kind: ParseErrorKind::UnexpectedToken {
-                        got: describe_token(&other),
-                        expected: "an IANA time zone string literal".into(),
-                    },
-                    span: zone_span,
-                });
-            }
-        };
-        self.expect(TokKind::Arrow, "`->` before schedule target")?;
-        let (target, target_span) = self.expect_ident()?;
-        self.expect(TokKind::LParen, "`(` after schedule target")?;
-        let mut args = Vec::new();
-        if !matches!(self.peek(), TokKind::RParen) {
-            args.push(self.parse_expr()?);
-            while matches!(self.peek(), TokKind::Comma) {
-                self.bump();
-                if matches!(self.peek(), TokKind::RParen) {
-                    break;
-                }
-                args.push(self.parse_expr()?);
-            }
-        }
-        self.expect(TokKind::RParen, "`)` after schedule target arguments")?;
-        let effect_row = self.parse_uses_clause()?;
-        let end = self.peek_span();
-        self.expect_newline()?;
-        Ok(ScheduleDecl {
-            cron,
-            zone,
-            target: Ident::new(target, target_span),
-            args,
-            effect_row,
-            span: start.merge(end),
-        })
-    }
-
     pub(super) fn parse_server_decl(&mut self) -> Result<ServerDecl, ParseError> {
         let start = self.peek_span();
         self.bump(); // server
@@ -92,10 +27,53 @@ impl<'a> Parser<'a> {
         self.bump(); // Indent
 
         let mut routes = Vec::new();
+        let mut runs_kept: Option<corvid_ast::RunRetention> = None;
+        let mut runs_at_once: Option<corvid_ast::RunsAtOnce> = None;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
                 break;
+            }
+            // `runs kept: 168 hours` (durable action runs DR-1). `runs` and
+            // `kept` are contextual: ordinary names everywhere else.
+            if self.peek_ident_is("runs") && matches!(self.peek_ahead(1), TokKind::Ident(word) if word == "kept") {
+                match self.parse_runs_kept() {
+                    Ok(retention) if runs_kept.is_some() => self.errors.push(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `runs kept:`".into(),
+                            expected: "at most one `runs kept:` in a server".into(),
+                        },
+                        span: retention.span,
+                    }),
+                    Ok(retention) => runs_kept = Some(retention),
+                    Err(error) => {
+                        self.errors.push(error);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
+            }
+            // `runs at once: 4` (durable run concurrency DC-1). `at` and
+            // `once` are contextual too.
+            if self.peek_ident_is("runs")
+                && matches!(self.peek_ahead(1), TokKind::Ident(word) if word == "at")
+                && matches!(self.peek_ahead(2), TokKind::Ident(word) if word == "once")
+            {
+                match self.parse_runs_at_once() {
+                    Ok(declared) if runs_at_once.is_some() => self.errors.push(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `runs at once:`".into(),
+                            expected: "at most one `runs at once:` in a server".into(),
+                        },
+                        span: declared.span,
+                    }),
+                    Ok(declared) => runs_at_once = Some(declared),
+                    Err(error) => {
+                        self.errors.push(error);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
             }
             let mut upload = None;
             let mut approval = None;
@@ -177,8 +155,71 @@ impl<'a> Parser<'a> {
         Ok(ServerDecl {
             name: Ident::new(name, name_span),
             routes,
+            runs_kept,
+            runs_at_once,
             span: start.merge(end),
         })
+    }
+
+    /// `runs kept: 168 hours`: a duration literal, as `delegation: up_to`
+    /// takes one. The checker reads its length by the language's one rule.
+    fn parse_runs_kept(&mut self) -> Result<corvid_ast::RunRetention, ParseError> {
+        let start = self.peek_span();
+        self.bump(); // runs
+        self.bump(); // kept
+        self.expect(TokKind::Colon, "`:` after `runs kept`")?;
+        let expected = |got: &TokKind, span| ParseError {
+            kind: ParseErrorKind::UnexpectedToken {
+                got: describe_token(got),
+                expected: "a duration, as in `runs kept: 168 hours`".into(),
+            },
+            span,
+        };
+        let count = match self.peek().clone() {
+            TokKind::Int(n) => {
+                self.bump();
+                n.to_string()
+            }
+            other => return Err(expected(&other, self.peek_span())),
+        };
+        let unit = match self.peek().clone() {
+            TokKind::Ident(word) if corvid_ast::duration_unit(&word).is_some() => {
+                self.bump();
+                word
+            }
+            other => return Err(expected(&other, self.peek_span())),
+        };
+        let span = start.merge(self.prev_span());
+        self.expect_newline()?;
+        Ok(corvid_ast::RunRetention { count, unit, span })
+    }
+
+    /// `runs at once: 4`: a whole number, held to its range by the checker,
+    /// as `parallel for`'s `at most` is.
+    pub(super) fn parse_runs_at_once(&mut self) -> Result<corvid_ast::RunsAtOnce, ParseError> {
+        let start = self.peek_span();
+        self.bump(); // runs
+        self.bump(); // at
+        self.bump(); // once
+        self.expect(TokKind::Colon, "`:` after `runs at once`")?;
+        let count = match self.peek().clone() {
+            TokKind::Int(n) => {
+                self.bump();
+                n
+            }
+            other => {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: describe_token(&other),
+                        expected: "how many runs may be busy at once, as in `runs at once: 4`".into(),
+                    },
+                    span: self.peek_span(),
+                })
+            }
+        };
+        let span = start.merge(self.prev_span());
+        self.expect_newline()?;
+        Ok(corvid_ast::RunsAtOnce { count, span })
     }
 
     /// `live "/boards/{board}/cards" -> Card requires permission("board.view"):`

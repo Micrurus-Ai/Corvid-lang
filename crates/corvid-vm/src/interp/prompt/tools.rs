@@ -18,6 +18,7 @@ impl<'ir> Interpreter<'ir> {
         values: &[Value],
         req: &LlmRequest,
         model: &str,
+        batch: bool,
         span: Span,
     ) -> Result<LlmResponse, InterpError> {
         let error =
@@ -79,7 +80,9 @@ impl<'ir> Interpreter<'ir> {
             None
         };
         let mut ids = HashSet::new();
+        let mut turns = 0usize;
         loop {
+            turns += 1;
             turn.final_answer_only = ids.len() == MAX_PROMPT_TOOL_CALLS
                 || journal
                     .as_ref()
@@ -96,11 +99,14 @@ impl<'ir> Interpreter<'ir> {
             let response = if let Some(saved) = saved {
                 saved
             } else {
-                let response = self
-                    .runtime
-                    .call_llm_ref(request)
-                    .await
-                    .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+                let called = match (batch, journal.as_ref()) {
+                    // `with batch` (batch requests BR-6): each turn is its
+                    // own batch, labelled by its place in the conversation.
+                    (true, Some(j)) => self.runtime.call_llm_batch_turn(request, &format!("{}/turn{turns}", j.label())).await,
+                    (true, None) => Err(corvid_runtime::RuntimeError::BatchOutsideDurableJob { prompt: req.prompt.clone() }),
+                    (false, _) => self.runtime.call_llm_ref(request).await,
+                };
+                let response = called.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
                 if response.value.is_string() {
                     if let Some(j) = journal.as_mut() {
                         j.commit(&response, None).map_err(error)?;
@@ -111,7 +117,7 @@ impl<'ir> Interpreter<'ir> {
             if response.value.is_string() {
                 return Ok(response);
             }
-            let cost = self.prompt_call_cost(prompt, model, &req.rendered, response.usage, span)?;
+            let cost = self.prompt_call_cost(prompt, model, &req.rendered, response.usage, super::cost::reply_text_bytes(&response.value), span)?;
             self.charge_cost(cost, span)?;
             let calls = response.value["tool_calls"]
                 .as_array()

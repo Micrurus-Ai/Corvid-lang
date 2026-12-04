@@ -57,6 +57,9 @@ pub struct ModelCall {
     /// The call asks for a structured reply, so its schema is sent too; the
     /// pricer adds the schema's tokens, which it can count exactly.
     pub structured_reply: bool,
+    /// The call goes through the provider's batch API (`with batch`, batch
+    /// requests BR-3), so it is priced at the model's batch prices.
+    pub batch: bool,
     pub times: u64,
 }
 
@@ -174,6 +177,7 @@ pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
         input_tokens,
         output_tokens,
         structured_reply: !is_text_reply(&prompt.return_ty),
+        batch: prompt.stream.batch.is_some(),
         times: 1,
     };
     let mut calls = Vec::new();
@@ -316,6 +320,12 @@ pub enum ModelPrice {
 /// What pricing a cost tree needs beyond the compiler's bounds.
 pub trait Pricing {
     fn price(&self, model: &str) -> ModelPrice;
+    /// What a call through `model`'s batch API costs (batch requests BR-3).
+    /// Without batch prices it is the ordinary price, which can only
+    /// over-count.
+    fn batch_price(&self, model: &str) -> ModelPrice {
+        self.price(model)
+    }
     /// The model a prompt that names none runs on, when it is known.
     fn default_model(&self) -> Option<String>;
     /// The tokens of the reply schema `prompt` sends, when it asks for a
@@ -466,7 +476,8 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
         let input = call.input_tokens.saturating_add(schema);
         let mut dearest = Decimal::ZERO;
         for model in &models {
-            match pricing.price(model) {
+            let price = if call.batch { pricing.batch_price(model) } else { pricing.price(model) };
+            match price {
                 ModelPrice::Free => {}
                 ModelPrice::Unpriced => reasons.push(UnknownReason {
                     kind: UnknownKind::UnpricedModel,

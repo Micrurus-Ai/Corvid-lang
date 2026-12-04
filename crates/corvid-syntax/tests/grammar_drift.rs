@@ -344,7 +344,7 @@ type Order:
         r#"database library:
     engine: sqlite
     location: env("LIBRARY_DATABASE")
-    encryption: key(secret("LIBRARY_DATA_KEY"))
+    encryption: key(secret("LIBRARY_DATA_KEY"), previous: secret("LIBRARY_DATA_KEY_2025"))
 
 table Shelf:
     key shelf: Int
@@ -493,6 +493,7 @@ extend Customer:
     (
         "identity_settings",
         r#"identity users:
+    encryption: key(secret("IDENTITY_DATA_KEY"), previous: secret("IDENTITY_DATA_KEY_2025"))
     provider github
     provider google:
         keep_token: scopes("openid", "https://www.googleapis.com/auth/calendar.readonly")
@@ -517,6 +518,7 @@ extend Customer:
         r#"traces:
     location: env("TRACE_DIR")
     keep: 720 hours
+    export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"), auth: header("x-honeycomb-team", secret("HONEYCOMB_API_KEY")))
 "#,
     ),
     (
@@ -527,6 +529,7 @@ extend Customer:
 traces: none
 
 server api:
+    runs kept: 168 hours
     route GET "/health" -> json HealthStatus:
         return HealthStatus(true)
     @approval(role: "reviewer", risk: "status_update", data: "internal", expires_ms: 600000, max_cost_usd: $0, irreversible: false)
@@ -552,7 +555,9 @@ server api:
     route POST "/webhooks/github" body Bytes verified github(secret: "GITHUB_WEBHOOK_SECRET", replays: accepted) -> json HealthStatus:
         return HealthStatus(true)
 
-schedule "0 9 * * *" zone "UTC" -> daily_summary()
+schedule "0 9 * * *" zone "UTC" -> daily_summary():
+    missed: run once
+    retries: 3
 "#,
     ),
     (
@@ -772,6 +777,7 @@ action move_card(move: MoveCard) -> Int requires permission("board.edit") and au
 
 action ping() -> String requires anyone:
     assistants: confirm "Check that the board answers."
+    runs at once: 1
     return "pong"
 
 
@@ -845,6 +851,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("action_decl", "shared_actions"),
     ("action_policy", "shared_actions"),
     ("assistants_line", "shared_actions"),
+    ("action_header_line", "shared_actions"),
     ("annotation", "agents_annotations_extern"),
     ("annotation_args", "agents_annotations_extern"),
     ("extern_abi", "agents_annotations_extern"),
@@ -855,6 +862,8 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("server_decl", "server_and_schedule"),
     ("route_decl", "server_and_schedule"),
     ("media_response", "server_and_schedule"),
+    ("runs_kept", "server_and_schedule"),
+    ("runs_at_once", "server_and_schedule"),
     ("route_query", "server_and_schedule"),
     ("live_decl", "server_and_schedule"),
     ("approval_arg", "server_and_schedule"),
@@ -888,6 +897,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("tenant_assignment", "identity_settings"),
     ("route_requirement", "server_and_schedule"),
     ("schedule_decl", "server_and_schedule"),
+    ("schedule_policy", "server_and_schedule"),
     ("eval_decl", "test_surface"),
     ("test_decl", "test_surface"),
     ("fixture_decl", "test_surface"),

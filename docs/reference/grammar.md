@@ -131,8 +131,8 @@ json_key_attr     ::= '@' 'json' '(' 'key' ':' STRING_LITERAL ')' NEWLINE
 field_list        ::= IDENT ':' type_ref refinement? (',' IDENT ':' type_ref refinement?)*
 
 # A refinement bounds every value of the field, however it is built or
-# decoded: `between` an `Int` field's value, `len_between` a `String`
-# field's length, both inclusive. It works the same on a record field
+# decoded: `between` an `Int` field's value, `len_between` a `String`'s
+# characters or a `List`'s items, both inclusive. It works the same on a record field
 # and a variant's payload field: `ColumnFull(limit: Int where between(1, 50))`.
 refinement        ::= 'where' ('between' | 'len_between') '(' INT ',' INT ')'
 
@@ -158,22 +158,34 @@ table_field       ::= 'key'? IDENT ':' type_ref ('searched' 'approximately')? ('
 table_retired     ::= 'retired' IDENT (',' IDENT)* NEWLINE
 table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # Lineage L3: a program with a `server` block declares whether its
-# requests are recorded, once, at the top level. `traces` is contextual.
+# requests are recorded, once, at the top level, across every file it
+# loads (a module it imports that declares one too is refused, E0723).
+# `traces` is contextual.
 # The block form records each request as its own run under `location:`,
 # deleted after `keep:` (1 to 8784 hours; both required, no default).
+# Lineage L4: `export: otlp(env("NAME"))` sends each finished run's
+# redacted lineage to the OTLP/HTTP collector whose base address the
+# variable holds; leaving it out exports nothing. The address always comes
+# from the environment.
+# Collector credentials CC-1: `, auth:` takes a connector's credential
+# forms (`connector_auth`), each value a named secret read from the secret
+# store at startup; leaving it out sends no credential.
 traces_decl       ::= 'traces' ':' 'none' NEWLINE
                     | 'traces' ':' INDENT traces_item+ DEDENT
 traces_item       ::= 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'keep' ':' INT IDENT NEWLINE
+                    | 'export' ':' 'otlp' '(' 'env' '(' STRING ')' [',' 'auth' ':' connector_auth] ')' NEWLINE
 database_decl     ::= 'database' IDENT ':' INDENT database_setting+ DEDENT
 database_setting  ::= 'engine' ':' IDENT NEWLINE
                     | 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'tls' ':' IDENT NEWLINE                       # `required` or `disabled`; Postgres only
                     | 'connections' ':' INT NEWLINE                 # 1 to 1000; Postgres only
-                    | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' ')' NEWLINE
+                    | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' [',' 'previous' ':' 'secret' '(' STRING ')'] ')' NEWLINE
 # Encryption at rest (K2): the database's data key, read from the secret
 # store by name. A `Secret` or `Option<Secret>` column is allowed only
 # under it, and is stored sealed to its table, column and row.
+# While rotating (K4), `previous:` names the key being replaced: rows
+# sealed under it still open, and every write seals under the current key.
 ```
 
 ## Type references
@@ -233,7 +245,12 @@ effect_name       ::= IDENT
 
 The prompt body is a single template string; parameters interpolate
 with `{param}` inside the string (any typed parameter renders as its
-JSON form) — in the single template and in every role block.
+JSON form) — in the single template and in every role block. Any other
+brace is text, except a brace whose contents are a near miss of a
+parameter's name: name-shaped, and differing from it only in letter
+case or by at most two edits (one for a name of three characters or
+fewer). That is `E0262`, naming the parameter meant
+(`corvid_ast::prompt_template::near_miss_placeholders`).
 
 The JSON form is the public one, the form `T.to_json()` writes and HTTP
 bodies carry: a `String` is quoted, an `Option` is its value or `null`,
@@ -243,6 +260,14 @@ is described to the model in the same form, and read in it: an `Option`
 field may be `null` or absent, and undeclared fields are ignored. A
 `Stream<Partial<T>>` reply gives each field as `{"tag": "complete",
 "value": …}` or `{"tag": "streaming"}`, with the value in the public form.
+Any other `Stream<T>` reply, other than `Stream<String>`, lists its items
+as `{"items": [T, ...]}`: the prompt yields each item, in order, held to
+`T`, and an answer of another shape is refused
+(`corvid_prompt_format::prompt_reply_schema`, typed prompt streams TS-2).
+Each item is yielded when its text closes if the model streams and the
+prompt needs nothing from the whole answer (no dispatch clause, repair,
+strict citation, judge, calibration or grounding); otherwise when the
+answer ends.
 
 ```ebnf
 prompt_decl       ::= retired_annotation? 'prompt' IDENT params '->' type_ref uses_clause? ':' INDENT prompt_body DEDENT
@@ -274,7 +299,11 @@ N extra attempts, each fully traced (replay reproduces the
 sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
 (AI breadth B6b) lets the provider keep the prompt's fixed text, its `system:`
 messages or the template before its first placeholder, in its prompt cache; a
-prompt with no such text, or one routed to a local model, is `E0248`. Precedence at dispatch is
+prompt with no such text, or one routed to a local model, is `E0248`. `with batch`
+(batch requests BR-3) sends the prompt to the provider's batch API from a durable
+job, which waits for the answer, one batch per model turn when the prompt calls
+functions (BR-6); a prompt that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
+routed to a local model is `E0260`. Precedence at dispatch is
 prompt override > model declaration field > provider default; the
 resolved values are recorded in the trace's `llm_call` event.
 
@@ -321,7 +350,7 @@ agent_decl        ::= annotation* extern_abi? 'agent' IDENT params '->' type_ref
 # contextual: an ordinary name unless followed by a name and `(`. It takes
 # an agent's annotations, and an `@approval(...)` in any position among
 # them, required when the body can reach an `approve`.
-action_decl       ::= (annotation NEWLINE | approval_annotation NEWLINE)* 'action' IDENT params '->' type_ref uses_clause? action_policy ':' INDENT assistants_line? block DEDENT
+action_decl       ::= (annotation NEWLINE | approval_annotation NEWLINE)* 'action' IDENT params '->' type_ref uses_clause? action_policy ':' INDENT action_header_line* block DEDENT
 action_policy     ::= route_policy
 
 # Only as an action's first line, so `assistants` is an ordinary name
@@ -330,6 +359,13 @@ action_policy     ::= route_policy
 # may run it without asking, in the person's own session or through a
 # grant that names it with `allow`; an `approve` inside still applies.
 assistants_line   ::= 'assistants' ':' ('confirm' | 'allow') STRING_LITERAL NEWLINE
+
+# An action's first lines, in either order, each at most once.
+# `runs at once:` (durable run concurrency DC-2): at most that many of a
+# durable action's runs are busy at once, within the server's own
+# `runs at once:`; `corvid serve` refuses it on an action that does not
+# run as a durable job. `runs`, `at` and `once` stay ordinary names elsewhere.
+action_header_line ::= assistants_line | runs_at_once
 
 # Pure function (slice 45r) — the fourth callable kind. The body is
 # statically EFFECT-FREE: it may call other fns and pure builtins,
@@ -379,7 +415,21 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once)+ DEDENT
+
+# Durable action runs DR-1: how long a finished durable run's result stays
+# readable, at most once per server. A program with an action that can reach
+# a `with batch` prompt must declare it to be served. `runs` and `kept` are
+# contextual: ordinary names elsewhere.
+# The duration is the language's duration literal, so a day (no fixed
+# length) is refused (E0730).
+runs_kept         ::= 'runs' 'kept' ':' INT duration_unit
+
+# Durable run concurrency DC-1: how many durable runs may be busy at once,
+# from 1 to 256 (E0731), at most once per server. Required beside
+# `runs kept:` for a program with a durable action; there is no default.
+# `at` and `once` are contextual, as `runs` and `kept` are.
+runs_at_once      ::= 'runs' 'at' 'once' ':' INT
 
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?
@@ -437,8 +487,14 @@ http_method       ::= 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OP
 route_path        ::= '"' (PATH_TEXT | path_placeholder)* '"'
 path_placeholder  ::= '{' IDENT (':' IDENT)? '}'
 
+# Schedule policy SP-1: what happens to a missed run and a failed one is
+# declared, each line once; a schedule without both is E0283. `missed`,
+# `retries`, `skip`, `run`, `once`, `each`, `up` and `to` are contextual.
 schedule_decl     ::= 'schedule' STRING_LITERAL 'zone' STRING_LITERAL
-                      '->' IDENT '(' arg_list? ')' uses_clause? NEWLINE
+                      '->' IDENT '(' arg_list? ')' uses_clause? ':' NEWLINE
+                      INDENT schedule_policy+ DEDENT
+schedule_policy   ::= 'missed' ':' ('skip' | 'run' 'once' | 'run' 'each' ',' 'up' 'to' INT) NEWLINE
+                    | 'retries' ':' INT NEWLINE
 ```
 
 ## Identity declarations
@@ -459,6 +515,7 @@ identity_item     ::= 'provider' identity_provider NEWLINE
                     | 'provisioning' ':' INDENT (provisioning_setting NEWLINE)+ DEDENT
                     | 'roles' ':' INDENT (IDENT ':' STRING_LITERAL NEWLINE)+ DEDENT
                     | 'delegation' ':' 'up_to' INT duration_unit NEWLINE   # B11: a grant's longest life, 1 minute to 720 hours
+                    | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' [',' 'previous' ':' 'secret' '(' STRING ')'] ')' NEWLINE   # C3a: the key kept tokens are sealed under; required with `keep_token:`
 identity_provider ::= 'google' | 'github' | 'microsoft' | 'apple' | 'discord' | 'slack'
                     | 'oidc' STRING_LITERAL 'as' IDENT
 # Sign-in asks for these scopes and keeps the person's access token, for
@@ -852,10 +909,15 @@ lambda_param      ::= IDENT (':' type_ref)?
 # A bug or a decision (a denied approval, a budget) is raised past it.
 # At least one clause is present. `else` gives the value when the last
 # attempt failed with an outage; it has the expression's type.
+# `else failure -> expr` binds the caught outage, a built-in `Failure`
+# (`kind: FailureKind`, `call: String`, `message: String`), in that
+# fallback alone. `FailureKind`'s cases `Tool`, `Model`, `Database`,
+# `Timeout` and `Unusable` are `match` patterns; a program's own variant
+# of the same name keeps its meaning.
 retry_expr        ::= 'try' expr ('timeout' INT)?
                       ('on' 'error' 'retry' INT 'times'
                        'backoff' ('linear' | 'exponential') INT)?   # base delay in ms; backoff is mandatory
-                      ('else' expr)?
+                      ('else' (IDENT '->')? expr)?
 ```
 
 ## Lexical tokens

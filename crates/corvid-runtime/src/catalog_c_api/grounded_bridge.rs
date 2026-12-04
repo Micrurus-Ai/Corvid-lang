@@ -114,6 +114,17 @@ pub extern "C" fn corvid_observation_release(handle: u64) {
     }
 }
 
+/// [`corvid_begin_direct_observation`] for an agent with a `@budget`, the
+/// bound as the exact decimal text the compiler wrote (exact money XM-2).
+///
+/// # Safety
+/// `declared_bound` must be a live Corvid string, as a compiled literal is.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_begin_direct_observation_text(declared_bound: crate::abi::CorvidString) {
+    let bound = unsafe { crate::ffi_bridge::budget_exports::compiled_amount(&declared_bound) };
+    observation_handles::begin_direct_observation_exact(Some(bound));
+}
+
 #[no_mangle]
 pub extern "C" fn corvid_begin_direct_observation(declared_bound_usd: f64) {
     let declared_bound = if declared_bound_usd.is_finite() {
@@ -269,6 +280,37 @@ pub unsafe extern "C" fn corvid_grounded_attest_struct(
         grounded_handles::make_attestation(chain, confidence),
     );
     value
+}
+
+/// What `corvid_grounded_field_of` attests: a heap object keyed by its
+/// pointer, or a string descriptor; any other kind is a number or boolean,
+/// whose value itself is not passed.
+pub const GROUNDED_FIELD_POINTER: i64 = 1;
+pub const GROUNDED_FIELD_STRING: i64 = 2;
+
+/// A field read from a grounded record carries the record's sources
+/// (grounded reads GR-1). `record` is the record's heap pointer; its
+/// attestation, or an empty chain when it has none, is attached to the
+/// field: by pointer for a heap object or string, or as the last scalar
+/// attestation for a number or boolean. Answers `field` unchanged.
+///
+/// # Safety
+/// For `GROUNDED_FIELD_STRING`, `field` must be a live native string
+/// descriptor, as the field slot holds.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_grounded_field_of(field: i64, record: i64, kind: i64) -> i64 {
+    let attestation = grounded_handles::attestation_for_pointer(record as usize)
+        .unwrap_or_else(|| grounded_handles::make_attestation(crate::provenance::ProvenanceChain::new(), 1.0));
+    match kind {
+        GROUNDED_FIELD_STRING => {
+            // The codegen passes the string field's descriptor word.
+            attach_string_attestation(CorvidString::from_descriptor_word(field as usize), attestation);
+        }
+        GROUNDED_FIELD_POINTER => grounded_handles::attach_pointer_attestation(field as usize, attestation),
+        // A number or boolean.
+        _ => grounded_handles::set_last_scalar_attestation(attestation),
+    }
+    field
 }
 
 #[no_mangle]

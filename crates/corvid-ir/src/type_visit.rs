@@ -122,7 +122,7 @@ fn visit_expr(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut Type)) {
         | IrExprKind::OptionNone => {}
         IrExprKind::Call { kind, args, .. } => {
             match kind {
-                IrCallKind::ClosureLocal { signature, .. } => visit(signature),
+                IrCallKind::ClosureLocal { signature, .. } | IrCallKind::ClosureValue { signature } => visit(signature),
                 IrCallKind::Tool { .. }
                 | IrCallKind::Prompt { .. }
                 | IrCallKind::Agent { .. }

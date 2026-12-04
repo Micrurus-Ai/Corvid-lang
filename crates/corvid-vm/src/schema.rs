@@ -9,11 +9,11 @@
 
 pub use corvid_prompt_format::schema_for;
 
-/// The schema a prompt's reply is requested with; see
-/// `corvid_prompt_format::reply_schema`, which native code asks too.
+/// The schema a prompt with this return type is requested with; see
+/// `corvid_prompt_format::prompt_reply_schema`, which every tier asks.
 pub(crate) fn prompt_output_schema(
-    ty: &corvid_types::Type,
+    return_ty: &corvid_types::Type,
     types: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ir::IrType>,
 ) -> Option<serde_json::Value> {
-    corvid_prompt_format::reply_schema(ty, types)
+    corvid_prompt_format::prompt_reply_schema(return_ty, types)
 }

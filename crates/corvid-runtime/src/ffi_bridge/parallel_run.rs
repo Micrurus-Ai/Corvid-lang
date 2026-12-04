@@ -306,6 +306,8 @@ mod tests {
     /// group with both.
     #[test]
     fn a_native_group_reports_a_finished_arm_before_the_join() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         use crate::run_progress::RunProgress;
         let rt = tokio();
         let handle = rt.handle().clone();
@@ -352,6 +354,8 @@ mod tests {
     /// charged to the code that started the group, and recorded per arm.
     #[test]
     fn a_group_reads_in_arm_order_and_charges_each_arms_spend() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = tokio();
         let handle = rt.handle().clone();
         let dir = tempfile::tempdir().unwrap();
@@ -404,6 +408,8 @@ mod tests {
     /// own and the code around the group is charged the sum once.
     #[test]
     fn usage_recorded_while_an_arms_call_is_polled_is_that_arms() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = tokio();
         let handle = rt.handle().clone();
         let runtime = Arc::new(Runtime::builder().build());
@@ -441,6 +447,8 @@ mod tests {
     /// recorded cancelled, and the group is failed, not cancelled.
     #[test]
     fn a_failure_keeps_the_arms_after_it_from_starting() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = tokio();
         let handle = rt.handle().clone();
         let runtime = Arc::new(Runtime::builder().build());
@@ -559,7 +567,10 @@ mod tests {
     }
 
     unsafe extern "C" fn fails(_env: *const i64, out: *mut i64) {
-        super::super::outage::fail("corvid: `lookup`: the service is down".to_string(), true);
+        super::super::outage::fail(
+            "corvid: `lookup`: the service is down".to_string(),
+            Some(super::super::outage::Caught::new(corvid_ast::FailureKind::Tool, "lookup", "the service is down")),
+        );
         unsafe { out.write(0) };
     }
 

@@ -69,6 +69,8 @@ fn type_ref(
         Type::JsonValue => named_type("JsonValue", span),
         Type::JsonBuilder => named_type("JsonBuilder", span),
         Type::JsonError => named_type("JsonError", span),
+        Type::Failure => named_type("Failure", span),
+        Type::FailureKind => named_type("FailureKind", span),
         Type::RegexMatch => named_type("RegexMatch", span),
         Type::Segment => named_type("Segment", span),
         Type::TextChunk => named_type("TextChunk", span),
@@ -90,7 +92,16 @@ fn type_ref(
                 .collect(),
             span,
         },
-        Type::Function { .. } | Type::RouteParams(_) | Type::Unknown => return None,
+        // `(Int, Int) -> Int`. A lambda's type is always `Safe`: what its
+        // body calls is checked where the lambda is written, so the REPL
+        // carries only a function whose body calls nothing
+        // (`corvid-repl`'s `carried_function`).
+        Type::Function { params, ret, .. } => TypeRef::Function {
+            params: params.iter().map(inner).collect::<Option<Vec<_>>>()?,
+            ret: Box::new(inner(ret)?),
+            span,
+        },
+        Type::RouteParams(_) | Type::Unknown => return None,
     })
 }
 

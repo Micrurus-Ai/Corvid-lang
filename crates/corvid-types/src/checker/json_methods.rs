@@ -204,6 +204,16 @@ impl<'a> Checker<'a> {
                     "decode the plain value, then ground it through a retrieval tool",
                 )),
             },
+            // A route or a reply may send a caught failure, as the
+            // application contract publishes it (failure values FV-3);
+            // only a caught outage makes one, so none is read from JSON.
+            Type::Failure | Type::FailureKind => match direction {
+                Direction::Encode => Ok(false),
+                Direction::Decode => Err(NoForm::new(
+                    "a `Failure` is made by a caught outage, not read from JSON",
+                    "decode the fields you need into a record you declare",
+                )),
+            },
             Type::JsonError => match direction {
                 Direction::Encode => Ok(false),
                 Direction::Decode => Err(NoForm::new(

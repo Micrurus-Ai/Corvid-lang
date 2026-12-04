@@ -8,10 +8,12 @@ description = "Pipeline orchestrator for the Corvid compiler."
 [features]
 python = ["corvid-runtime/python"]
 # Local model files run in-process (B51): ONNX and tokenizers.
-local-models = ["corvid-runtime/local-models"]
-metal = ["local-models", "corvid-runtime/metal"]
-onnxruntime = ["local-models", "corvid-runtime/onnxruntime"]
-llama-cpp = ["local-models", "corvid-runtime/llama-cpp"]
+# Each engine also goes into the runtime archive native builds link, through
+# the code generator, so a native binary runs the models this compiler runs.
+local-models = ["corvid-runtime/local-models", "corvid-codegen-cl/local-models"]
+metal = ["local-models", "corvid-runtime/metal", "corvid-codegen-cl/metal"]
+onnxruntime = ["local-models", "corvid-runtime/onnxruntime", "corvid-codegen-cl/onnxruntime"]
+llama-cpp = ["local-models", "corvid-runtime/llama-cpp", "corvid-codegen-cl/llama-cpp"]
 
 [dependencies]
 corvid-models = { workspace = true }
@@ -50,6 +52,7 @@ semver = "1"
 ed25519-dalek = "3"
 
 [dev-dependencies]
+corvid-decimal = { workspace = true }
 # Test fixtures that sign releases write keys as hex.
 hex = "0.4"
 tempfile = "3"

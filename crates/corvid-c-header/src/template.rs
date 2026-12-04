@@ -109,6 +109,7 @@ pub fn render_header(opts: &HeaderOptions, agents: &[HeaderAgent]) -> String {
     out.push_str("    CORVID_APPROVER_BAD_SIGNATURE = 4,\n");
     out.push_str("    CORVID_APPROVER_UNSAFE = 5,\n");
     out.push_str("    CORVID_APPROVER_OVER_BUDGET = 6,\n");
+    out.push_str("    CORVID_APPROVER_NO_EVALUATOR = 7,\n");
     out.push_str("} CorvidApproverLoadStatus;\n\n");
 
     out.push_str("typedef enum {\n");

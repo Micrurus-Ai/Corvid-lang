@@ -5,8 +5,10 @@ use std::path::PathBuf;
 pub enum ApprovalsCommand {
     /// List approvals for a tenant, optionally filtered by status.
     Queue {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         /// Filter by status: `pending`, `approved`, `denied`, `expired`.
@@ -15,16 +17,20 @@ pub enum ApprovalsCommand {
     },
     /// Inspect a single approval — record + every audit event.
     Inspect {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         approval_id: String,
     },
     /// Approve a pending approval.
     Approve {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         #[arg(long)]
@@ -37,8 +43,10 @@ pub enum ApprovalsCommand {
     },
     /// Deny a pending approval.
     Deny {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         #[arg(long)]
@@ -51,8 +59,10 @@ pub enum ApprovalsCommand {
     },
     /// Expire a pending approval whose contract expiry has passed.
     Expire {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         #[arg(long)]
@@ -63,8 +73,10 @@ pub enum ApprovalsCommand {
     },
     /// Add a comment to an approval — does not change status.
     Comment {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         #[arg(long)]
@@ -75,8 +87,10 @@ pub enum ApprovalsCommand {
     },
     /// Delegate a pending approval to another actor.
     Delegate {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         #[arg(long)]
@@ -97,8 +111,10 @@ pub enum ApprovalsCommand {
     /// supplied — the adversarial-prevention default for the
     /// `batch-approval-drift-across-data-classes` threat.
     Batch {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         #[arg(long)]
@@ -121,8 +137,10 @@ pub enum ApprovalsCommand {
     /// since the supplied timestamp. The output is the auditable
     /// transcript a compliance review consumes.
     Export {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         /// Lower bound timestamp in ms since epoch.
@@ -138,8 +156,10 @@ pub enum ApprovalsCommand {
     /// reviewer can audit-trail every claim back to a queue row.
     /// Assistive AI helper — deterministic by construction.
     Explain {
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
         approval_id: String,

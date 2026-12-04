@@ -285,11 +285,39 @@ public type ScheduleRecurringPaymentReceipt:
     trace_id: String
     status: String
 
-tool submit_payment_intent(req: PaymentIntentRequest) -> PaymentIntentReceipt dangerous uses payment_write
-tool cancel_subscription(req: CancelSubscriptionRequest) -> CancelSubscriptionReceipt dangerous uses subscription_write
-tool dispute_transaction(req: DisputeTransactionRequest) -> DisputeTransactionReceipt dangerous uses dispute_write
-tool export_financial_report(req: ExportFinancialReportRequest) -> ExportFinancialReportReceipt dangerous uses report_export
-tool schedule_recurring_payment(req: ScheduleRecurringPaymentRequest) -> ScheduleRecurringPaymentReceipt dangerous uses recurring_payment_write
+# The five writes go to the payments provider through one connector. Its mode is
+# the operator's stated choice: `corvid serve --mode mock` answers each
+# write with the receipt below, marked `mock`, so an approval runs end to
+# end; `--mode real` calls the provider with PAYMENTS_TOKEN. Serve refuses to
+# start until a mode is named, so a deployment never fakes a write by
+# default (docs/proposals/reference-app-writes-as-connectors.md).
+connector payments:
+    timeout: 10s
+    redirects: never
+    published: no
+    base_url: "https://payments.example.com/api"
+    auth: bearer(secret("PAYMENTS_TOKEN"))
+    modes: [mock, real]
+
+    operation submit_payment_intent(req: PaymentIntentRequest) -> PaymentIntentReceipt dangerous uses payment_write:
+        POST "/submit-payment-intent" body req
+        mock: PaymentIntentReceipt("mock-intent-id", req.tenant_id, req.approval_id, req.trace_id, "mock")
+
+    operation cancel_subscription(req: CancelSubscriptionRequest) -> CancelSubscriptionReceipt dangerous uses subscription_write:
+        POST "/cancel-subscription" body req
+        mock: CancelSubscriptionReceipt("mock-cancellation-id", req.tenant_id, req.subscription_id, req.approval_id, req.trace_id, "mock")
+
+    operation dispute_transaction(req: DisputeTransactionRequest) -> DisputeTransactionReceipt dangerous uses dispute_write:
+        POST "/dispute-transaction" body req
+        mock: DisputeTransactionReceipt("mock-dispute-id", req.tenant_id, req.account_id, req.approval_id, req.trace_id, "mock")
+
+    operation export_financial_report(req: ExportFinancialReportRequest) -> ExportFinancialReportReceipt dangerous uses report_export:
+        POST "/export-financial-report" body req
+        mock: ExportFinancialReportReceipt("mock-export-id", req.tenant_id, req.report_kind, req.export_destination, req.redaction_policy_hash, req.approval_id, req.trace_id, "mock")
+
+    operation schedule_recurring_payment(req: ScheduleRecurringPaymentRequest) -> ScheduleRecurringPaymentReceipt dangerous uses recurring_payment_write:
+        POST "/schedule-recurring-payment" body req
+        mock: ScheduleRecurringPaymentReceipt("mock-schedule-id", req.tenant_id, req.source_account_id, req.cadence, req.approval_id, req.trace_id, "mock")
 
 public @replayable
 agent finance_config() -> FinanceConfig:
@@ -582,9 +610,15 @@ server finance_operations_agent_api:
     route GET "/jobs/daily-subscription-renewal-check/mock" -> json FinanceJobRun uses finance_read:
         return daily_subscription_renewal_check_job("tenant-1", "2026-05-28")
 
-schedule "0 2 * * *" zone "America/New_York" -> nightly_balance_sync_job("tenant-1", "mock_bank") uses finance_read
-schedule "0 6 * * 1" zone "America/New_York" -> weekly_anomaly_scan_job("tenant-1", "business_week") uses finance_read, finance_ai
-schedule "0 7 * * *" zone "America/New_York" -> daily_subscription_renewal_check_job("tenant-1", "business_day") uses finance_read
+schedule "0 2 * * *" zone "America/New_York" -> nightly_balance_sync_job("tenant-1", "mock_bank") uses finance_read:
+    missed: run once
+    retries: 3
+schedule "0 6 * * 1" zone "America/New_York" -> weekly_anomaly_scan_job("tenant-1", "business_week") uses finance_read, finance_ai:
+    missed: run once
+    retries: 3
+schedule "0 7 * * *" zone "America/New_York" -> daily_subscription_renewal_check_job("tenant-1", "business_day") uses finance_read:
+    missed: run once
+    retries: 3
 
 # Directly-embeddable C-ABI entrypoint (see PKA). The full struct-typed
 # surface (auth / jobs / approvals / dispute) rides the catalog ABI.

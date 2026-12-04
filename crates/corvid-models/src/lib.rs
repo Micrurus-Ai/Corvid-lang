@@ -43,7 +43,7 @@ pub use model_file::{ExecutionProvider, ModelBackend, ModelFile};
 #[cfg(feature = "onnxruntime")]
 pub use onnx_runtime::load_onnx_runtime;
 pub use signature::{tensor_fits, tensor_type_text, Dim, ElementType, ModelFormat, ModelSignature, TensorSpec};
-pub use tensor::{TensorData, TensorValue};
+pub use tensor::{TensorData, TensorItems, TensorValue};
 pub use tokenizer::{TokenizerFile, TokenizerOperation};
 pub use reranker::{is_reranker_folder, RerankerModel};
 pub use sentence_encoder::{is_sentence_encoder_folder, Pooling, SentenceEncoder};

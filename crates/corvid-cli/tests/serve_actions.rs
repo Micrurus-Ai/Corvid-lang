@@ -3,14 +3,16 @@
 //! the outside: who may call comes before the input is read, and the
 //! body never runs for a refused caller or a refused input.
 
+mod serve_support;
+
 use serde_json::{json, Value};
+use serve_support::{seed_actor_with as seed_actor, CSRF_SECRET};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
 struct ServedApp {
     child: Child,
@@ -33,53 +35,21 @@ fn serve(source: &str, seed: impl FnOnce(&Path)) -> ServedApp {
     std::fs::create_dir_all(&data).unwrap();
     seed(&data);
     std::fs::write(&src, source).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", &data)
-        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .current_dir(dir.path())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let app = ServedApp { child, port, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while request(app.port, "GET", "/healthz", "", "", &[]).is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    app
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_SERVE_DATA_DIR", &data)
+            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .current_dir(dir.path()),
+    );
+    ServedApp { child, port, _dir: dir }
 }
 
-fn request(
-    port: u16,
-    method: &str,
-    path: &str,
-    content_type: &str,
-    body: &str,
-    headers: &[(String, String)],
-) -> Option<(u16, Value)> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    write!(stream, "{head}\r\n{body}").ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    let status = raw.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let reply = raw.split("\r\n\r\n").nth(1).unwrap_or("");
-    Some((status, serde_json::from_str(reply).unwrap_or(Value::String(reply.to_string()))))
-}
 
 fn post_json(app: &ServedApp, path: &str, body: &Value, headers: &[(String, String)]) -> (u16, Value) {
     request(app.port, "POST", path, "application/json", &body.to_string(), headers).expect("request completes")
@@ -172,43 +142,6 @@ fn a_form_posts_one_field_per_parameter() {
     assert_eq!((status, &reply), (200, &json!("3:  (soon)")));
 }
 
-fn seed_actor(data: &Path, actor: &str, role: Option<&str>) -> Vec<(String, String)> {
-    use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
-    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
-    auth.upsert_actor(AuthActor {
-        id: actor.into(),
-        tenant_id: "public".into(),
-        display_name: actor.into(),
-        actor_kind: "user".into(),
-        auth_method: "oauth".into(),
-        assurance_level: "aal1".into(),
-        role_fingerprint: String::new(),
-        permission_fingerprint: String::new(),
-        created_ms: 0,
-        updated_ms: 0,
-    })
-    .unwrap();
-    if let Some(role) = role {
-        auth.grant_actor_role(actor, role, 1).unwrap();
-    }
-    let token = format!("token-{actor}");
-    let binding = format!("csrf-{actor}");
-    auth.create_session(SessionCreate {
-        id: format!("session-{actor}"),
-        actor_id: actor.into(),
-        tenant_id: "public".into(),
-        raw_token: token.clone(),
-        issued_ms: 1,
-        expires_ms: 9_000_000_000_000,
-        csrf_binding_id: binding.clone(),
-    })
-    .unwrap();
-    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
-    vec![
-        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
-        ("X-CSRF-Token".to_string(), csrf),
-    ]
-}
 
 const GUARDED: &str = r#"identity users:
     provider google
@@ -337,6 +270,36 @@ fn an_action_that_reaches_approve_queues_it_for_the_declared_reviewer() {
 
     let (_, contract) = request(app.port, "GET", "/.well-known/corvid", "application/json", "", &[]).unwrap();
     assert_eq!(contract["actions"][0]["approval"]["role"], "reviewer");
+}
+
+/// An approval past its expiry never runs its held request: the request's
+/// side effect cannot be undone, so the queue's own rule is checked before
+/// the run, not only when the decision is recorded after it.
+#[test]
+fn an_expired_approval_does_not_run_its_request() {
+    let mut editor = Vec::new();
+    let mut reviewer = Vec::new();
+    // Long enough that the approval is still open when it is queued (an
+    // already-expired contract is refused at creation), short enough to
+    // lapse before the reviewer decides.
+    let app = serve(&APPROVED.replace("expires_ms: 900000", "expires_ms: 400"), |data| {
+        editor = seed_actor(data, "editor-1", Some("editor"));
+        reviewer = seed_actor(data, "reviewer-1", Some("reviewer"));
+    });
+    let (status, queued) = post_json(&app, "/actions/wipe_column", &json!({"column": 2}), &editor);
+    assert_eq!(status, 202, "{queued}");
+    let id = queued["approval_id"].as_str().expect("an approval id").to_string();
+    std::thread::sleep(std::time::Duration::from_millis(800));
+
+    let (status, decided) =
+        request(app.port, "POST", &format!("/__approvals/{id}/approve"), "application/json", "", &reviewer).unwrap();
+    assert_eq!(status, 410, "{decided}");
+    assert_eq!(decided["error"], "approval_expired");
+    assert!(decided.get("result").is_none(), "the request did not run: {decided}");
+
+    let (status, again) =
+        request(app.port, "POST", &format!("/__approvals/{id}/approve"), "application/json", "", &reviewer).unwrap();
+    assert_eq!(status, 409, "the approval is now expired, never pending again: {again}");
 }
 
 #[test]
@@ -556,4 +519,9 @@ fn without_a_delegation_line_no_grant_can_be_made() {
     let app = serve(GUARDED, |data| editor = seed_actor(data, "ana", Some("editor")));
     let (status, _) = post_json(&app, "/__delegations", &json!({"label": "x", "actions": [], "expires_in_secs": 60}), &editor);
     assert_eq!(status, 404, "the grant routes are not served");
+}
+
+/// The reply's status and body, without its headers.
+fn request(port: u16, method: &str, path: &str, content_type: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
+    serve_support::request_as(port, method, path, content_type, body, headers).map(|(status, _, body)| (status, body))
 }

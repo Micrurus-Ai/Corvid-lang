@@ -1,0 +1,63 @@
+# Build the Linux release archive the way a release does, install it with
+# the production installer outside the checkout, and build and serve an app
+# from it, on every pull request and push to main that changes more than
+# documentation.
+#
+# Before this ran only in the release workflow, so a change that broke the
+# installed CLI, its starter or its grammar was found after it landed:
+# three changes broke it unseen from 2026-11-25, and no nightly was built
+# for three days. The build is also the one place the release feature set
+# (local models, ONNX Runtime) compiles on the workspace's declared Rust, so
+# a dependency that raises the Rust floor fails here, not in a release run:
+# three did on 2026-11-28.
+#
+# Every step calls the script the release workflow calls, so this checks
+# exactly what a release publishes.
+
+name: release archive check
+
+on:
+  pull_request:
+    paths-ignore: ["docs/**", "dev-log/**", "learnings/**", "*.md"]
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "dev-log/**", "learnings/**", "*.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-archive-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Release archive installs, builds and serves an app
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: extensions/vscode-corvid/package-lock.json
+
+      # Saved from main only, so pull requests reuse main's build without
+      # each filling the shared cache.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-archive-check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the release feature set on the declared Rust, in Debian 12
+        run: install/build_linux_release.sh x86_64-unknown-linux-gnu
+
+      - name: Package the candidate archive
+        run: install/package_release.sh x86_64-unknown-linux-gnu tar.gz
+
+      - name: Install the archive, then build and serve an app from it
+        run: install/check_release_archive.sh x86_64-unknown-linux-gnu tar.gz

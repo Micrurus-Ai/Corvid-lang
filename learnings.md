@@ -10,8 +10,6 @@ Money in a run is exact. A model call's cost, the usage totals, `observe` and `@
 
 The installers no longer fail when GitHub's API rate-limits you. They find the latest release from GitHub's website first, and use the API only as a second try.
 
-In the editor, type a declared model name and a dot to see its available methods. For example, a model with `speaks: wav` offers `speak`, and `transcribes: true` adds `transcribe`.
-
 Rerank search results with a local cross-encoder: `import model "models/<cross-encoder folder>" as ranker effects: ...`, then `ranker.rerank(question, found, fn (c) -> c.text)`. A grounded search reranked stays grounded, so it can still be cited.
 
 An assistant's request waiting for your confirmation now survives a restart of `corvid serve`. If you revoke the assistant's grant before confirming, the request is refused (`410`) and nothing runs.

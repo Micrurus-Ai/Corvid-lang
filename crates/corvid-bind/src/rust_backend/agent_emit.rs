@@ -80,7 +80,7 @@ pub(super) fn render_agent_module(context: &BindingContext, agent: &corvid_abi::
     if let Some(budget) = &agent.budget {
         out.push_str(&format!(
             "    pub const COST_BOUND_USD: Option<f64> = Some({});\n",
-            rust_f64_literal(budget.usd_per_call)
+            rust_f64_literal(budget.usd_per_call.to_float())
         ));
     } else {
         out.push_str("    pub const COST_BOUND_USD: Option<f64> = None;\n");

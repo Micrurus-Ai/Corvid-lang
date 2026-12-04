@@ -169,6 +169,22 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn check_server(&mut self, server: &ServerDecl) {
+        if let Some(retention) = &server.runs_kept {
+            if let Err(message) = crate::run_retention::kept_millis(retention) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RunRetentionInvalid { server: server.name.name.clone(), message },
+                    retention.span,
+                ));
+            }
+        }
+        if let Some(declared) = &server.runs_at_once {
+            if !(1..=super::fan_out::FAN_OUT_MAX_LIMIT).contains(&declared.count) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::RunsAtOnceInvalid { owner: format!("server `{}`", server.name.name), count: declared.count },
+                    declared.span,
+                ));
+            }
+        }
         let mut seen = HashSet::new();
         let mut live_names = HashSet::new();
         for route in &server.routes {
@@ -393,6 +409,16 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_identity(&mut self, decl: &IdentityDecl) {
         self.check_delegation(decl);
+        // Kept tokens are stored sealed (user credentials C3a), so keeping
+        // any needs the key they are sealed under; no silent memory-only.
+        if decl.encryption.is_none() {
+            if let Some(provider) = decl.providers.iter().find(|p| p.keep_token.is_some()) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::KeptTokensNeedKey { identity: decl.name.name.clone(), provider: provider.kind.wire_name() },
+                    provider.span,
+                ));
+            }
+        }
         let name = decl.name.name.clone();
         let invalid = |message: String, span: Span| {
             TypeError::new(
@@ -655,28 +681,8 @@ impl<'a> Checker<'a> {
         // Auth credentials are `secret(...)` references — their names must
         // be non-empty (the parser already forbids literals).
         if let Some(auth) = &decl.auth {
-            let mut secret_names: Vec<&str> = Vec::new();
-            match auth {
-                ConnectorAuth::Bearer(s) => secret_names.push(&s.name),
-                ConnectorAuth::Header { name: header, value } => {
-                    if header.trim().is_empty() {
-                        self.errors.push(invalid(
-                            "a `header(...)` auth needs a non-empty header name".into(),
-                            decl.span,
-                        ));
-                    }
-                    secret_names.push(&value.name);
-                }
-                ConnectorAuth::Basic { username, password } => {
-                    secret_names.push(&username.name);
-                    secret_names.push(&password.name);
-                }
-            }
-            if secret_names.iter().any(|n| n.trim().is_empty()) {
-                self.errors.push(invalid(
-                    "a `secret(...)` reference must name a non-empty secret".into(),
-                    decl.span,
-                ));
+            for problem in connector_auth_problems(auth) {
+                self.errors.push(invalid(problem.into(), decl.span));
             }
         }
 
@@ -2371,4 +2377,20 @@ impl<'a> Checker<'a> {
             }
         }
     }
+}
+
+/// What is wrong with a connector-form credential, as a connector and a
+/// `traces:` export (collector credentials CC-1) both check it: a header
+/// needs a name, and every `secret(...)` names one.
+pub(super) fn connector_auth_problems(auth: &ConnectorAuth) -> Vec<&'static str> {
+    let mut problems = Vec::new();
+    if let ConnectorAuth::Header { name, .. } = auth {
+        if name.trim().is_empty() {
+            problems.push("a `header(...)` auth needs a non-empty header name");
+        }
+    }
+    if auth.secret_names().iter().any(|n| n.trim().is_empty()) {
+        problems.push("a `secret(...)` reference must name a non-empty secret");
+    }
+    problems
 }

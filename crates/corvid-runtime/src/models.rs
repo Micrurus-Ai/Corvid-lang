@@ -1,3 +1,4 @@
+use corvid_ast::capability_satisfies;
 use crate::errors::RuntimeError;
 use corvid_decimal::{Decimal, DecimalError};
 
@@ -33,6 +34,14 @@ pub struct RegisteredModel {
     /// What a prompt token written to the provider's cache costs, or
     /// `None` when not declared.
     pub cost_per_cache_write_token: Option<f64>,
+    /// What a prompt and a completion token cost through the provider's
+    /// batch API (batch requests BR-3), or `None` for the ordinary prices.
+    pub cost_per_batch_token: Option<(f64, f64)>,
+    /// The models a failed call to this one may move to, in order
+    /// (`fall_back_to = ["backup"]`). Empty: a failed call fails. Where a
+    /// person's prompt goes and what it costs is the author's choice, so
+    /// failover is declared, never inferred.
+    pub fall_back_to: Vec<String>,
 }
 
 /// A model's prices per million tokens, as exact amounts, from its
@@ -45,6 +54,10 @@ pub struct CallPrices {
     /// `None` prices a cache read at the input price.
     pub cache_read_per_million: Option<Decimal>,
     pub cache_write_per_million: Option<Decimal>,
+    /// The input and output prices through the provider's batch API (batch
+    /// requests BR-3); `None` prices a batch call at the ordinary prices,
+    /// which can only over-count.
+    pub batch_per_million: Option<(Decimal, Decimal)>,
 }
 
 #[cfg(test)]
@@ -120,7 +133,41 @@ impl CallPrices {
             output_per_million: exact(output)?,
             cache_read_per_million: optional(cache_read)?,
             cache_write_per_million: optional(cache_write)?,
+            batch_per_million: None,
         })
+    }
+
+    /// These prices with batch prices written per million tokens. `None`
+    /// when one is not a finite number.
+    pub fn with_batch_per_million(self, batch: Option<(f64, f64)>) -> Option<Self> {
+        self.with_batch_scaled(batch, &Decimal::from_int(1))
+    }
+
+    /// These prices with batch prices held per token, as a catalog entry
+    /// keeps them.
+    pub fn with_batch_per_token(self, batch: Option<(f64, f64)>) -> Option<Self> {
+        self.with_batch_scaled(batch, &Decimal::from_int(TOKENS_PER_PRICE_EXACT))
+    }
+
+    fn with_batch_scaled(mut self, batch: Option<(f64, f64)>, by: &Decimal) -> Option<Self> {
+        let exact = |amount: f64| Decimal::from_float(amount).ok()?.checked_mul(by).ok();
+        self.batch_per_million = match batch {
+            Some((input, output)) => Some((exact(input)?, exact(output)?)),
+            None => None,
+        };
+        Some(self)
+    }
+
+    /// The prices a call through the provider's batch API is charged:
+    /// the batch prices in place of the input and output prices when they
+    /// are declared, and the ordinary prices when not.
+    pub fn for_batch(&self) -> Self {
+        let mut prices = *self;
+        if let Some((input, output)) = self.batch_per_million {
+            prices.input_per_million = input;
+            prices.output_per_million = output;
+        }
+        prices
     }
 
     /// The rates as a model declaration writes them, in dollars per million
@@ -133,6 +180,10 @@ impl CallPrices {
         rates.insert(corvid_ast::MODEL_OUTPUT_PRICE_FIELD.into(), number(&self.output_per_million).into());
         rates.insert(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD.into(), self.cache_read_per_million.as_ref().map(number).into());
         rates.insert(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD.into(), self.cache_write_per_million.as_ref().map(number).into());
+        if let Some((input, output)) = &self.batch_per_million {
+            rates.insert(corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD.into(), number(input).into());
+            rates.insert(corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD.into(), number(output).into());
+        }
         serde_json::Value::Object(rates)
     }
 
@@ -196,7 +247,19 @@ impl RegisteredModel {
             priced: false,
             cost_per_cache_read_token: None,
             cost_per_cache_write_token: None,
+            cost_per_batch_token: None,
+            fall_back_to: Vec::new(),
         }
+    }
+
+    /// The models a failed call to this one may move to, in order.
+    pub fn fall_back_to<I, S>(mut self, models: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.fall_back_to = models.into_iter().map(Into::into).collect();
+        self
     }
 
     pub fn provider(mut self, provider: impl Into<String>) -> Self {
@@ -286,6 +349,13 @@ impl RegisteredModel {
         self
     }
 
+    /// What a prompt and a completion token cost through the provider's
+    /// batch API (batch requests BR-3).
+    pub fn cost_per_batch_token(mut self, input: f64, output: f64) -> Self {
+        self.cost_per_batch_token = Some((input, output));
+        self
+    }
+
     /// The cost of a call of this size, for ranking candidates: an
     /// estimate, so a price that does not read as an amount ranks at $0.
     pub fn estimated_cost(&self, prompt_tokens: u64, completion_tokens: u64) -> f64 {
@@ -300,7 +370,8 @@ impl RegisteredModel {
     /// The entry's prices, for [`CallPrices::cost`].
     /// `None` when a price is not a finite number.
     pub fn prices(&self) -> Option<CallPrices> {
-        CallPrices::per_token(self.cost_per_token_in, self.cost_per_token_out, self.cost_per_cache_read_token, self.cost_per_cache_write_token)
+        CallPrices::per_token(self.cost_per_token_in, self.cost_per_token_out, self.cost_per_cache_read_token, self.cost_per_cache_write_token)?
+            .with_batch_per_token(self.cost_per_batch_token)
     }
 }
 
@@ -514,22 +585,15 @@ impl ModelCatalog {
         let Some(primary) = self.get(primary_model) else {
             return Vec::new();
         };
-        let mut candidates: Vec<_> = self
-            .models
-            .values()
-            .filter(|candidate| candidate.name != primary.name)
-            .filter(|candidate| model_is_compatible_fallback(primary, candidate))
-            .map(|candidate| {
-                self.describe_named_model(&candidate.name, prompt_tokens, completion_tokens)
-            })
-            .collect();
-        candidates.sort_by(|left, right| {
-            left.cost_estimate
-                .partial_cmp(&right.cost_estimate)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| left.model.cmp(&right.model))
-        });
-        candidates
+        // Only the models the primary declares, in its order, and each
+        // still within what the primary declares it needs.
+        primary
+            .fall_back_to
+            .iter()
+            .filter_map(|name| self.get(name))
+            .filter(|candidate| candidate.name != primary.name && model_is_compatible_fallback(primary, candidate).is_ok())
+            .map(|candidate| self.describe_named_model(&candidate.name, prompt_tokens, completion_tokens))
+            .collect()
     }
 }
 
@@ -592,8 +656,10 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             "task_capabilities",
             spec.get("task_capabilities"),
         )?;
+        let fall_back_to = parse_string_list_field(path, name, "fall_back_to", spec.get("fall_back_to"))?;
         let price = parse_price(path, name, spec)?;
         let (cache_read, cache_write) = parse_cache_prices(path, name, spec, price.is_some())?;
+        let batch = parse_batch_prices(path, name, spec, price.is_some())?;
         catalog.register(RegisteredModel {
             name: name.clone(),
             provider,
@@ -614,9 +680,33 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             priced: price.is_some(),
             cost_per_cache_read_token: cache_read,
             cost_per_cache_write_token: cache_write,
+            cost_per_batch_token: batch,
+            fall_back_to,
         });
     }
+    check_fall_back_to(path, &catalog)?;
     Ok(catalog)
+}
+
+/// Every declared fallback names a model in the catalog, other than its own,
+/// that keeps what the model declares it needs. One that does not is refused
+/// when the catalog is read, never skipped when a call fails.
+fn check_fall_back_to(path: &Path, catalog: &ModelCatalog) -> Result<(), RuntimeError> {
+    let refuse = |message: String| RuntimeError::ModelCatalogParse { path: path.to_path_buf(), message };
+    for model in catalog.models.values() {
+        for name in &model.fall_back_to {
+            if name == &model.name {
+                return Err(refuse(format!("model `{}` names itself in `fall_back_to`", model.name)));
+            }
+            let Some(fallback) = catalog.get(name) else {
+                return Err(refuse(format!("model `{}` falls back to `{name}`, which is not a model in `[llm.models]`", model.name)));
+            };
+            if let Err(reason) = model_is_compatible_fallback(model, fallback) {
+                return Err(refuse(format!("model `{}` cannot fall back to {reason}, which it declares it needs", model.name)));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_optional_u64_field(
@@ -702,6 +792,45 @@ fn parse_cache_prices(
     Ok((read(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD)?, read(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD)?))
 }
 
+/// A table's batch prices per token (batch requests BR-3), as a `model`
+/// declaration writes them: both or neither, and only with the ordinary
+/// prices.
+fn parse_batch_prices(
+    path: &Path,
+    model_name: &str,
+    spec: &toml::value::Table,
+    priced: bool,
+) -> Result<Option<(f64, f64)>, RuntimeError> {
+    let refuse = |message: String| RuntimeError::ModelCatalogParse { path: path.to_path_buf(), message };
+    let read = |field: &str| -> Result<Option<f64>, RuntimeError> {
+        let Some(value) = spec.get(field) else { return Ok(None) };
+        let amount = parse_cost_field(path, model_name, Some(value))?;
+        if !(amount.is_finite() && amount >= 0.0) {
+            return Err(refuse(format!("model `{model_name}`: `{field}` is a dollar amount of zero or more")));
+        }
+        Ok(Some(amount / corvid_ast::TOKENS_PER_PRICE))
+    };
+    let input = read(corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)?;
+    let output = read(corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)?;
+    match (input, output) {
+        (None, None) => Ok(None),
+        (Some(_), Some(_)) if !priced => Err(refuse(format!(
+            "model `{model_name}` gives batch prices without `{}` and `{}`: the model needs its ordinary prices too",
+            corvid_ast::MODEL_INPUT_PRICE_FIELD,
+            corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+        ))),
+        (Some(input), Some(output)) => Ok(Some((input, output))),
+        (given, _) => {
+            let (present, missing) = if given.is_some() {
+                (corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD, corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)
+            } else {
+                (corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD, corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)
+            };
+            Err(refuse(format!("model `{model_name}` gives `{present}` without `{missing}`: a batch call is priced by both its prompt and its completion tokens")))
+        }
+    }
+}
+
 /// A table's price per token, from its price per million tokens, as a
 /// `model` declaration writes it: both fields or neither. The retired
 /// per-token names are refused, naming what to write, so a price written the
@@ -765,66 +894,51 @@ fn parse_cost_string(value: &str) -> Option<f64> {
         .ok()
 }
 
-fn capability_satisfies(model_capability: Option<&str>, required: &str) -> bool {
-    let Some(model_capability) = model_capability else {
-        return false;
-    };
-    match (capability_rank(model_capability), capability_rank(required)) {
-        (Some(model_rank), Some(required_rank)) => model_rank >= required_rank,
-        _ => model_capability == required,
-    }
-}
 
-fn model_is_compatible_fallback(primary: &RegisteredModel, candidate: &RegisteredModel) -> bool {
-    if primary.provider.is_some() && primary.provider == candidate.provider {
-        return false;
-    }
+/// Whether `candidate` keeps what `primary` declares it needs, so a failed
+/// call that moves to it keeps the same capability, output format, privacy
+/// tier, jurisdiction, features and context. The reason when it does not.
+/// A declared fallback may share the primary's provider: the author chose
+/// it.
+fn model_is_compatible_fallback(primary: &RegisteredModel, candidate: &RegisteredModel) -> Result<(), String> {
+    let refuse = |what: String| Err(format!("`{}` {what}", candidate.name));
     if let Some(required) = primary.capability.as_deref() {
         if !capability_satisfies(candidate.capability.as_deref(), required) {
-            return false;
+            return refuse(format!("does not have the capability `{required}`"));
         }
     }
     if primary.output_format.is_some() && primary.output_format != candidate.output_format {
-        return false;
+        return refuse(format!("does not answer in the output format `{}`", primary.output_format.as_deref().unwrap_or_default()));
     }
     if primary.privacy_tier.is_some() && primary.privacy_tier != candidate.privacy_tier {
-        return false;
+        return refuse(format!("is not of the privacy tier `{}`", primary.privacy_tier.as_deref().unwrap_or_default()));
     }
     if primary.jurisdiction.is_some() && primary.jurisdiction != candidate.jurisdiction {
-        return false;
+        return refuse(format!("is not in the jurisdiction `{}`", primary.jurisdiction.as_deref().unwrap_or_default()));
     }
     if primary.structured_output && !candidate.structured_output {
-        return false;
+        return refuse("does not give structured output".into());
     }
     if primary.tool_calling && !candidate.tool_calling {
-        return false;
+        return refuse("does not call tools".into());
     }
     if primary.embeddings && !candidate.embeddings {
-        return false;
+        return refuse("does not embed".into());
     }
     if let Some(required_context) = primary.context_window {
         if candidate.context_window.unwrap_or(0) < required_context {
-            return false;
+            return refuse(format!("has a context window smaller than {required_context} tokens"));
         }
     }
-    primary
-        .multimodal
-        .iter()
-        .all(|tag| candidate.multimodal.contains(tag))
-        && primary
-            .task_capabilities
-            .iter()
-            .all(|tag| candidate.task_capabilities.contains(tag))
+    if let Some(tag) = primary.multimodal.iter().find(|tag| !candidate.multimodal.contains(tag)) {
+        return refuse(format!("does not take `{tag}` input"));
+    }
+    if let Some(tag) = primary.task_capabilities.iter().find(|tag| !candidate.task_capabilities.contains(tag)) {
+        return refuse(format!("does not do `{tag}`"));
+    }
+    Ok(())
 }
 
-fn capability_rank(capability: &str) -> Option<u8> {
-    match capability {
-        "basic" => Some(0),
-        "standard" => Some(1),
-        "expert" => Some(2),
-        _ => None,
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1082,10 +1196,11 @@ output_cost_per_million = 75
     }
 
     #[test]
-    fn compatible_fallbacks_preserve_contract_and_prefer_cheapest_other_provider() {
+    fn a_failed_call_moves_only_to_the_declared_fallbacks_in_their_order_and_within_its_needs() {
         let mut catalog = ModelCatalog::new();
         catalog.register(
             RegisteredModel::new("primary")
+                .fall_back_to(["wrong-jurisdiction", "fallback-expensive", "same-provider", "fallback-cheap"])
                 .provider("openai")
                 .capability("standard")
                 .output_format("strict_json")
@@ -1160,6 +1275,34 @@ output_cost_per_million = 75
             .into_iter()
             .map(|selection| selection.model)
             .collect();
-        assert_eq!(names, vec!["fallback-cheap", "fallback-expensive"]);
+        // The declared order, not the cheapest first; a declared model of the
+        // same provider is the author's choice; one outside the primary's
+        // jurisdiction never.
+        assert_eq!(names, vec!["fallback-expensive", "same-provider", "fallback-cheap"]);
+    }
+
+    /// A model that declares no fallback is never moved: where a person's
+    /// prompt goes is the author's choice.
+    #[test]
+    fn an_undeclared_failover_does_not_happen() {
+        let mut catalog = ModelCatalog::new();
+        catalog.register(RegisteredModel::new("primary").provider("openai"));
+        catalog.register(RegisteredModel::new("anything").provider("anthropic"));
+        assert!(catalog.compatible_fallbacks_for("primary", 100, 0).is_empty());
+    }
+
+    /// A declared fallback that is not a model, or that breaks what the
+    /// model declares it needs, is refused when the catalog is read.
+    #[test]
+    fn a_fallback_that_cannot_be_used_is_refused_when_the_catalog_is_read() {
+        let read = |text: &str| parse_catalog_toml(Path::new("corvid.toml"), toml::from_str(text).unwrap()).map(|_| ()).map_err(|e| e.to_string());
+        let unknown = read("[llm.models.primary]\nfall_back_to = [\"backup\"]\n").unwrap_err();
+        assert!(unknown.contains("`backup`") && unknown.contains("not a model"), "{unknown}");
+        let abroad = read(
+            "[llm.models.primary]\njurisdiction = \"EU\"\nfall_back_to = [\"backup\"]\n\n[llm.models.backup]\njurisdiction = \"US\"\n",
+        )
+        .unwrap_err();
+        assert!(abroad.contains("`backup` is not in the jurisdiction `EU`"), "{abroad}");
+        assert!(read("[llm.models.primary]\njurisdiction = \"EU\"\nfall_back_to = [\"backup\"]\n\n[llm.models.backup]\njurisdiction = \"EU\"\n").is_ok());
     }
 }

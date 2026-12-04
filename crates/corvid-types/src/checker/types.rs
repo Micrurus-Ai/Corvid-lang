@@ -259,9 +259,15 @@ impl<'a> Checker<'a> {
         if let Some(embedding) = declared.and_then(declared_embedding) {
             return Type::Embedding(embedding);
         }
-        // A model folder the module imports is opened with the module, out
-        // of this file's sight: its vectors get an identity of their own,
-        // so they are kept from every other model's rather than let through.
+        // A model folder the module imports: the driver opens every module's
+        // folders before checking, so its type is the folder's, the same
+        // identity the module itself sees.
+        if let Some(crate::LoadedModel::Embedder(encoder)) = self.models.and_then(|models| models.imported_by(&module.path, &model.name)) {
+            return Type::Embedding(local_embedding(&model.name, encoder));
+        }
+        // A folder that did not open (its error is reported with the
+        // module) gets an identity of its own, so its vectors are kept from
+        // every other model's rather than let through.
         Type::Embedding(crate::EmbeddingOf {
             model: model.name.clone(),
             dimension: 0,
@@ -539,7 +545,7 @@ impl<'a> Checker<'a> {
                     ];
                     let suggestion = HEADS
                         .iter()
-                        .find(|h| edit_distance(&h.to_lowercase(), &name.to_lowercase()) <= 2)
+                        .find(|h| corvid_ast::spelling::edit_distance(&h.to_lowercase(), &name.to_lowercase()) <= 2)
                         .map(|h| h.to_string());
                     self.errors.push(TypeError::new(
                         TypeErrorKind::UnknownGenericHead {
@@ -607,22 +613,6 @@ fn imported_module_alias_target<'a>(
 }
 
 
-/// Small Levenshtein distance for did-you-mean suggestions (45q).
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0usize; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
-}
 
 /// A declared model's embedding type: its `embeds: N` length and its
 /// identity from `provider:` and `name:`; `None` when it is not an

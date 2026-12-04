@@ -298,9 +298,10 @@ impl<'a> Checker<'a> {
                 body,
                 timeout_ms,
                 fallback,
+                failure,
                 span,
                 ..
-            } => self.check_try_retry(body, timeout_ms.is_some(), fallback.as_deref(), *span),
+            } => self.check_try_retry(body, timeout_ms.is_some(), fallback.as_deref(), failure.as_ref(), *span),
             Expr::Replay {
                 trace,
                 arms,
@@ -378,6 +379,11 @@ impl<'a> Checker<'a> {
                 | BuiltIn::TextChunk
                 // B01 — a `JsonError` comes only from `from_json`.
                 | BuiltIn::JsonError
+                // A `Failure` comes only from a caught outage.
+                | BuiltIn::Failure
+                | BuiltIn::FailureKind
+                // A failure kind is a pattern; no program builds one.
+                | BuiltIn::FailureCase(_)
                 // B10 — a `Caller` comes only from a verified session.
                 | BuiltIn::Caller => {
                     self.errors.push(TypeError::new(
@@ -532,7 +538,20 @@ impl<'a> Checker<'a> {
             }
         }
         let target_ty = self.check_expr(target);
-        match &target_ty {
+        self.field_type(&target_ty, target, field, span)
+    }
+
+    /// The type of `field` read from a value of `target_ty`.
+    fn field_type(&mut self, target_ty: &Type, target: &Expr, field: &Ident, span: Span) -> Type {
+        match target_ty {
+            // Grounded reads GR-1: a field of a grounded record is grounded
+            // by the record's sources, so provenance flows into the parts of
+            // a value as it flows through lists, and nothing is laundered.
+            Type::Grounded(inner) => match self.field_type(inner, target, field, span) {
+                Type::Unknown => Type::Unknown,
+                grounded @ Type::Grounded(_) => grounded,
+                field_ty => Type::Grounded(Box::new(field_ty)),
+            },
             Type::Struct(def_id) => {
                 let type_decl = *self
                     .types_by_id
@@ -576,9 +595,10 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Partial(inner) => self.check_partial_field(inner, field, span),
-            Type::JsonError | Type::RegexMatch | Type::Segment | Type::TextChunk => {
+            Type::JsonError | Type::RegexMatch | Type::Segment | Type::TextChunk | Type::Failure => {
                 let fields: Vec<(&str, Type)> = match target_ty {
                     Type::JsonError => crate::builtin_methods::json_error_fields().into(),
+                    Type::Failure => crate::builtin_methods::failure_fields().into(),
                     Type::Segment => crate::builtin_methods::segment_fields().into(),
                     Type::TextChunk => crate::builtin_methods::text_chunk_fields().into(),
                     _ => crate::builtin_methods::regex_match_fields().into(),

@@ -62,7 +62,7 @@ impl<'ir> Interpreter<'ir> {
         let plans: Vec<ArmPlan> = arms
             .iter()
             .zip(&per_arm)
-            .map(|(arm, profile)| ArmPlan { name: arm.name.clone(), cost: profile.cost, reversible: profile.reversible })
+            .map(|(arm, profile)| ArmPlan { name: arm.name.clone(), cost: profile.cost.to_float(), reversible: profile.reversible })
             .collect();
         let group = ArmGroup::schedule(self.runtime, form, limit, &plans, self.arm_gate.clone());
 
@@ -90,6 +90,7 @@ impl<'ir> Interpreter<'ir> {
                 let mut sub = Interpreter::new(ir, arm_rt);
                 sub.env = arm.env.clone();
                 sub.mock_tools = mocks.clone();
+                sub.waiting_on = std::sync::Arc::clone(&self.waiting_on);
                 sub.enclosing_budgets = budgets.clone();
                 sub.arm_gate = Some(group.gate(i));
                 group.branch_started(arm_rt, i);
@@ -108,6 +109,7 @@ impl<'ir> Interpreter<'ir> {
             for (i, (arm, arm_rt)) in arms.iter().zip(arm_runtimes.iter()).enumerate() {
                 let env = arm.env.clone();
                 let mocks = self.mock_tools.clone();
+                let waiting_on = std::sync::Arc::clone(&self.waiting_on);
                 let budgets = self.budgets_for_callee();
                 let gate = group.gate(i);
                 let expr = arm.expr;
@@ -116,6 +118,7 @@ impl<'ir> Interpreter<'ir> {
                     let mut sub = Interpreter::new(ir, arm_rt);
                     sub.env = env;
                     sub.mock_tools = mocks;
+                    sub.waiting_on = waiting_on;
                     sub.enclosing_budgets = budgets.clone();
                     sub.arm_gate = Some(gate);
                     group.branch_started(arm_rt, i);

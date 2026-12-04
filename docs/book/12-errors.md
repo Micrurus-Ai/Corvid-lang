@@ -90,6 +90,49 @@ the same way, `match` arms and guards included. A `try` that can reach
 a failing call inside a lambda runs on the interpreter for now, and
 `corvid build` names which one.
 
+### Telling failures apart
+
+`else failure -> …` names the failure the fallback answers, so the
+fallback can say what happened:
+
+```corvid
+type Results:
+    titles: List<String>
+    notice: String
+
+tool find_titles(term: String) -> List<String>
+
+agent search(term: String) -> Results:
+    return try Results(find_titles(term), "") timeout 2000 else failure -> Results([], notice_for(failure))
+
+agent notice_for(failure: Failure) -> String:
+    return match failure.kind:
+        Timeout -> "Search is taking too long. Try again in a moment."
+        Unusable -> "Search returned something we could not read."
+        _ -> "Search is unavailable right now."
+```
+
+`failure` is a built-in `Failure` record, bound only inside the
+fallback:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kind` | `FailureKind` | `Tool`, `Model`, `Database`, `Timeout` or `Unusable` |
+| `call` | `String` | The tool, connector, prompt or model call that failed, by its declared name; for a timeout, the call it was waiting on |
+| `message` | `String` | The runtime's message, with every secret replaced by `<redacted>` |
+
+A `match` on `failure.kind` must cover every kind or end with `_`, so a
+kind added later points at every match that has to handle it. If your
+program already has a variant named `Timeout` (or another kind's name),
+that name keeps meaning your variant. A replay reads the same
+`Failure` the recorded run did, kind and call included.
+
+Compiled programs read the same `Failure`. A route or a reply can send
+a `Failure` as it is: it crosses JSON as `{"call", "kind", "message"}`,
+its kind an ordinary variant, and the application contract publishes
+both types, so every client renders the same notice for each kind. Only
+a caught outage makes a `Failure`, so none is read from JSON.
+
 ## Timeouts
 
 Any call can hang; `timeout` bounds it:

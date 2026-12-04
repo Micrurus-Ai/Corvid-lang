@@ -5,6 +5,15 @@ edition.workspace = true
 license.workspace = true
 description = "Cranelift-based native codegen for Corvid. AOT: IR → object file → system linker → native binary."
 
+[features]
+# The model engines of the runtime archive native builds link, matching the
+# compiler's (`corvid-driver`'s features of the same names). A stale archive
+# is rebuilt with exactly these (`runtime_staticlib.rs`).
+local-models = ["corvid-native-runtime/local-models"]
+onnxruntime = ["local-models", "corvid-native-runtime/onnxruntime"]
+metal = ["local-models", "corvid-native-runtime/metal"]
+llama-cpp = ["local-models", "corvid-native-runtime/llama-cpp"]
+
 [dependencies]
 corvid-ast      = { workspace = true }
 corvid-ir       = { workspace = true }
@@ -21,7 +30,12 @@ corvid-time     = { workspace = true }
 # runtime agree: the connector specs it embeds and the list of tools the
 # runtime implements (native dispatch).
 corvid-runtime  = { workspace = true }
+# The archive every native build links, built whenever this crate is,
+# and the stamp a link checks it against.
+corvid-native-runtime = { workspace = true }
 corvid-prompt-format = { workspace = true }
+# A tensor constructor names its element type (native local models NL-1).
+corvid-models = { workspace = true }
 
 cranelift-codegen  = "0.116"
 cranelift-frontend = "0.116"

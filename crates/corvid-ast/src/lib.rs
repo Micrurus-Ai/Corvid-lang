@@ -9,12 +9,14 @@
 pub mod decl;
 pub mod effect;
 pub mod expr;
+pub mod model_capability;
 mod model_methods;
 pub mod model_price;
 pub mod prompt_template;
 pub mod media_formats;
 pub mod replay_expr;
 pub mod span;
+pub mod spelling;
 pub mod stmt;
 pub mod ty;
 pub mod visit;
@@ -22,6 +24,10 @@ pub mod visit;
 pub use decl::*;
 pub use effect::*;
 pub use expr::*;
+/// The kinds of outage a `try ... else failure -> ...` fallback tells
+/// apart; defined beside the trace that records them.
+pub use corvid_trace_schema::FailureKind;
+pub use model_capability::*;
 pub use model_price::*;
 pub use media_formats::*;
 pub use replay_expr::*;

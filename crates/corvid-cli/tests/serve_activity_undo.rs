@@ -6,12 +6,14 @@
 //! The board is made the way a person makes it: `corvid new board`,
 //! `corvid migrate up`, and `corvid run` to seed its first card.
 
+mod serve_support;
+
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 const TENANT: &str = "project";
@@ -45,25 +47,16 @@ fn board() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn serve(root: &Path) -> Served {
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["serve", "src/main.cor", "--listen"])
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", root.join("sessions"))
-        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .current_dir(root)
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let served = Served { child, port };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while request(served.port, "GET", "/healthz", "", &[]).is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    served
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .args(["serve", "src/main.cor", "--listen", "127.0.0.1:0"])
+            .env("CORVID_SERVE_DATA_DIR", root.join("sessions"))
+            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .current_dir(root),
+    );
+    Served { child, port }
 }
 
 fn seed_editor(root: &Path, actor: &str) -> Vec<(String, String)> {
@@ -159,6 +152,9 @@ fn undo_restores_the_card_and_keeps_a_newer_edit_as_a_conflict() {
     let entry = latest(&served, &ana);
     assert_eq!(entry["execution"]["status"], "succeeded", "{entry}");
     assert_eq!(entry["undo"], json!({"available": true}), "a table-only change is reversible: {entry}");
+    // Inputs are recorded in the action's public JSON form, so a page can
+    // tell the choice from text.
+    assert_eq!(entry["inputs"]["move"]["to"]["variant"], "Done", "{entry}");
     let id = entry["id"].as_str().unwrap().to_string();
     let (status, undone) = call(&served, "POST", &format!("/__activity/{id}/undo"), json!({}), &ana);
     assert_eq!(status, 200, "{undone}");

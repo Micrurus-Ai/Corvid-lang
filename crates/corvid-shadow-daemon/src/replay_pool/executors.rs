@@ -423,8 +423,17 @@ where
     }
 }
 
-fn dimensions_from_trace(events: &[TraceEvent], budget_declared: Option<f64>) -> DimensionSnapshot {
-    let mut cost = 0.0;
+/// A replay's dimensions. Its cost is what its model calls cost, from the
+/// trace's `llm.usage` events read by the one spend reader, exactly (exact
+/// money XM-3c): before, it added the routing estimates in
+/// `ModelSelected`, which are not what was spent.
+fn dimensions_from_trace(events: &[TraceEvent], budget_declared: Option<corvid_decimal::Decimal>) -> DimensionSnapshot {
+    let cost = corvid_runtime::lineage::total_spend(events.iter().filter_map(|event| match event {
+        TraceEvent::HostEvent { name, payload, .. } if name == corvid_runtime::lineage_trace::LLM_USAGE_EVENT => {
+            payload.get("cost_usd").and_then(corvid_runtime::lineage::spend_from_json)
+        }
+        _ => None,
+    }));
     let mut latency_ms = 0;
     let mut start = None;
     let mut end = None;
@@ -434,7 +443,6 @@ fn dimensions_from_trace(events: &[TraceEvent], budget_declared: Option<f64>) ->
         match event {
             TraceEvent::RunStarted { ts_ms, .. } => start = Some(*ts_ms),
             TraceEvent::RunCompleted { ts_ms, .. } => end = Some(*ts_ms),
-            TraceEvent::ModelSelected { cost_estimate, .. } => cost += cost_estimate,
             TraceEvent::ApprovalRequest { .. } | TraceEvent::ApprovalResponse { .. } => {
                 trust = Some(TrustTier::HumanRequired)
             }
@@ -480,5 +488,30 @@ fn provenance_from_trace(events: &[TraceEvent]) -> ProvenanceSnapshot {
         nodes,
         root_sources: roots,
         has_chain,
+    }
+}
+
+#[cfg(test)]
+mod spend_tests {
+    use super::*;
+
+    fn host(name: &str, payload: serde_json::Value) -> TraceEvent {
+        TraceEvent::HostEvent { ts_ms: 0, run_id: "run".into(), name: name.into(), payload }
+    }
+
+    /// Exact money XM-3c: a replay's cost is what its model calls cost, from
+    /// its `llm.usage` events in either form, added exactly; another event
+    /// that happens to carry a `cost_usd` is not a spend.
+    #[test]
+    fn a_replays_cost_is_its_usage_events_spend_exactly() {
+        let events = vec![
+            host("llm.usage", serde_json::json!({ "cost_usd": 0.1 })),
+            host("llm.usage", serde_json::json!({ "cost_usd": "0.2000000000000000001" })),
+            host("parallel.branch.finished", serde_json::json!({ "cost": 9.0, "cost_usd": 9.0 })),
+        ];
+        let budget = corvid_decimal::Decimal::parse("0.3").unwrap();
+        let dimensions = dimensions_from_trace(&events, Some(budget));
+        assert_eq!(dimensions.cost, corvid_decimal::Decimal::parse("0.3000000000000000001").unwrap());
+        assert!(dimensions.cost > budget, "one unit past the budget is over it, exactly");
     }
 }

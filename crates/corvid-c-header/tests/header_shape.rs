@@ -129,6 +129,7 @@ fn scalar_ir() -> IrFile {
         models: Vec::new(),
         connectors: vec![],
         actions: vec![],
+        traces: None,
     }
 }
 

@@ -51,6 +51,46 @@ pub fn reply_schema(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Option<
     (!matches!(ty, Type::String)).then(|| schema_for(ty, types_by_id))
 }
 
+/// The key a typed stream's answer lists its items under:
+/// `{"items": [T, ...]}` (typed prompt streams TS-2).
+pub const STREAM_ITEMS_KEY: &str = "items";
+
+/// The item type of a prompt that streams items, if it does (typed prompt
+/// streams TS-2): `Stream<T>` for any `T` but `String`, which streams text,
+/// and `Partial<_>`, which streams snapshots of one value being written.
+pub fn streamed_item(return_ty: &Type) -> Option<&Type> {
+    match return_ty {
+        Type::Stream(item) if !matches!(**item, Type::String | Type::Partial(_)) => Some(item),
+        _ => None,
+    }
+}
+
+/// The schema a prompt with this return type is requested with, the one
+/// answer to "what does the model get asked for" that every tier reads:
+/// - a prompt that streams items ([`streamed_item`]) is asked for every
+///   item at once, as `{"items": [T, ...]}`, an object because every
+///   provider's structured output mode needs one at the top level;
+/// - any other stream is asked for as its item type is;
+/// - any other type is asked for as [`reply_schema`] says: a `String` with
+///   none, in plain text.
+pub fn prompt_reply_schema(return_ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Option<Value> {
+    match (streamed_item(return_ty), return_ty) {
+        (Some(item), _) => Some(stream_items_schema(schema_for(item, types_by_id))),
+        (None, Type::Stream(inner)) => reply_schema(inner, types_by_id),
+        (None, other) => reply_schema(other, types_by_id),
+    }
+}
+
+/// `{"items": [item, ...]}`, the whole answer a typed stream is read from.
+pub fn stream_items_schema(item: Value) -> Value {
+    json!({
+        "type": "object",
+        "properties": { STREAM_ITEMS_KEY: { "type": "array", "items": item } },
+        "required": [STREAM_ITEMS_KEY],
+        "additionalProperties": false,
+    })
+}
+
 /// JSON Schema for the compiler-known `JsonError` record. Prompt
 /// schemas and the published OpenAPI document both use this one.
 pub fn json_error_schema() -> Value {
@@ -194,6 +234,9 @@ fn schema_for_inner(
         // matched; a model has no such text to point into, so it is
         // not a prompt return type. Permissive, like `DbHandle`.
         Type::RegexMatch => json!({}),
+        // Only a caught outage makes a `Failure`; a model cannot answer
+        // one, and the checker refuses it as a prompt result.
+        Type::Failure | Type::FailureKind => json!({}),
         // A chunk's offsets point into a text the program cut; a model has
         // no such text, so it is not a prompt result either.
         Type::TextChunk => json!({}),

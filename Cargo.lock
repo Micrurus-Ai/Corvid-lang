@@ -962,6 +962,7 @@ dependencies = [
  "base64 0.22.1",
  "corvid-ast",
  "corvid-crypto",
+ "corvid-decimal",
  "corvid-guarantees",
  "corvid-hex",
  "corvid-ir",
@@ -1007,6 +1008,7 @@ version = "0.0.1"
 dependencies = [
  "corvid-decimal",
  "corvid-hex",
+ "corvid-trace-schema",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1069,6 +1071,7 @@ dependencies = [
  "corvid-bind",
  "corvid-connector-runtime",
  "corvid-crypto",
+ "corvid-decimal",
  "corvid-differential-verify",
  "corvid-driver",
  "corvid-guarantees",
@@ -1123,6 +1126,8 @@ dependencies = [
  "corvid-c-header",
  "corvid-decimal",
  "corvid-ir",
+ "corvid-models",
+ "corvid-native-runtime",
  "corvid-prompt-format",
  "corvid-public-json",
  "corvid-resolve",
@@ -1256,6 +1261,7 @@ dependencies = [
  "corvid-codegen-cl",
  "corvid-codegen-wasm",
  "corvid-crypto",
+ "corvid-decimal",
  "corvid-guarantees",
  "corvid-hex",
  "corvid-ir",
@@ -1374,6 +1380,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "corvid-native-runtime"
+version = "0.0.1"
+dependencies = [
+ "corvid-decimal",
+ "corvid-runtime",
+ "corvid-source-stamp",
+ "corvid-vm",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "corvid-prompt-format"
 version = "0.0.1"
 dependencies = [
@@ -1465,7 +1483,6 @@ dependencies = [
  "corvid-public-json",
  "corvid-resolve",
  "corvid-runtime-core",
- "corvid-source-stamp",
  "corvid-syntax",
  "corvid-test-paths",
  "corvid-text",
@@ -1524,6 +1541,7 @@ dependencies = [
  "async-trait",
  "clap",
  "corvid-ast",
+ "corvid-decimal",
  "corvid-driver",
  "corvid-ir",
  "corvid-resolve",
@@ -1571,6 +1589,7 @@ name = "corvid-test-tools"
 version = "0.0.1"
 dependencies = [
  "corvid-macros",
+ "corvid-native-runtime",
  "corvid-runtime",
  "tokio",
 ]
@@ -1591,6 +1610,7 @@ version = "0.0.1"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "corvid-ast",
  "serde",
 ]
 
@@ -1605,8 +1625,11 @@ dependencies = [
 name = "corvid-trace-schema"
 version = "0.0.1"
 dependencies = [
+ "corvid-hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -1651,6 +1674,7 @@ dependencies = [
  "futures",
  "indexmap",
  "parking_lot",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -4770,9 +4794,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkcs1"

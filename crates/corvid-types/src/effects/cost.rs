@@ -107,7 +107,7 @@ impl<'a> CostImports<'a> {
         CostImports { all_modules: &modules.all_modules, here: modules.root_import_map(), config }
     }
 
-    fn module(&self, path: &std::path::Path) -> Option<&'a corvid_resolve::ResolvedModule> {
+    pub(crate) fn module(&self, path: &std::path::Path) -> Option<&'a corvid_resolve::ResolvedModule> {
         self.all_modules.get(path).or_else(|| self.all_modules.values().find(|module| module.path == path))
     }
 }
@@ -157,6 +157,10 @@ struct CostAnalyzer<'a> {
     /// Each refined parameter's `between` bounds, by its local, so a loop
     /// bounded by one is charged at the bound (parameter refinements PR-4).
     param_bounds: HashMap<corvid_resolve::LocalId, (i64, i64)>,
+    /// Each length-refined parameter's most items (`docs: List<Doc> where
+    /// len_between(1, 100)`), by its local, so a loop or fan-out over one is
+    /// charged at that many.
+    param_lengths: HashMap<corvid_resolve::LocalId, u64>,
     /// How to follow a call into another `.cor` module, when there are any.
     imports: Option<&'a CostImports<'a>>,
 }
@@ -175,6 +179,7 @@ impl<'a> CostAnalyzer<'a> {
             memo: HashMap::new(),
             visiting: HashSet::new(),
             param_bounds: refined_param_bounds(file, resolved),
+            param_lengths: refined_param_lengths(file, resolved),
             imports: None,
         }
     }
@@ -508,6 +513,11 @@ impl<'a> CostAnalyzer<'a> {
     fn static_loop_bound(&self, expr: &corvid_ast::Expr) -> Option<u64> {
         match expr {
             corvid_ast::Expr::List { items, .. } => Some(items.len() as u64),
+            // A parameter whose length is refined holds at most its maximum.
+            corvid_ast::Expr::Ident { name, .. } => match self.resolved.bindings.get(&name.span)? {
+                corvid_resolve::Binding::Local(local) => self.param_lengths.get(local).copied(),
+                _ => None,
+            },
             corvid_ast::Expr::Call { callee, args, .. } => {
                 // `range(start, end)` runs `end - start` times: at most the
                 // largest end less the smallest start.
@@ -1573,6 +1583,30 @@ fn refined_param_bounds(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
 ) -> HashMap<corvid_resolve::LocalId, (i64, i64)> {
+    refined_params(file, resolved, |refinement| match refinement {
+        corvid_ast::Refinement::Between { min, max } => Some((min, max)),
+        corvid_ast::Refinement::LenBetween { .. } => None,
+    })
+}
+
+/// The most items of every length-refined parameter in `file` (a `List`
+/// or `String` with `len_between`), by the local its name binds.
+fn refined_param_lengths(
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+) -> HashMap<corvid_resolve::LocalId, u64> {
+    refined_params(file, resolved, |refinement| match refinement {
+        corvid_ast::Refinement::LenBetween { max, .. } => Some(max),
+        corvid_ast::Refinement::Between { .. } => None,
+    })
+}
+
+/// `bound` of each refined parameter in `file`, by its local.
+fn refined_params<T>(
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+    bound: impl Fn(corvid_ast::Refinement) -> Option<T>,
+) -> HashMap<corvid_resolve::LocalId, T> {
     let mut out = HashMap::new();
     // A parameter the body rebinds (`limit = 1000`, `limit += 1`) is
     // checked only when the call starts, so its later values may leave
@@ -1581,11 +1615,11 @@ fn refined_param_bounds(
         let mut rebound = HashSet::new();
         rebound_locals(body, resolved, &mut rebound);
         for param in params {
-            if let (Some(corvid_ast::Refinement::Between { min, max }), Some(corvid_resolve::Binding::Local(local))) =
+            if let (Some(refinement), Some(corvid_resolve::Binding::Local(local))) =
                 (param.refinement, resolved.bindings.get(&param.name.span))
             {
-                if !rebound.contains(local) {
-                    out.insert(*local, (min, max));
+                if let (false, Some(value)) = (rebound.contains(local), bound(refinement)) {
+                    out.insert(*local, value);
                 }
             }
         }

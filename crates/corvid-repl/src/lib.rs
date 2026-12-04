@@ -1,5 +1,9 @@
 //! Interactive Corvid REPL.
 
+mod carried_function;
+mod carried_source;
+mod display;
+mod history;
 mod file_watch;
 mod replay;
 mod session_source;
@@ -11,7 +15,6 @@ mod turn_diagnostics;
 use std::collections::HashSet;
 use std::io::IsTerminal;
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
 
 use corvid_ast::Decl;
 use corvid_driver::{CompiledProgram, Diagnostic};
@@ -24,6 +27,11 @@ use corvid_vm::{
     render_value, run_agent_stepping, Env, ExecutionTrace, InterpError, InterpErrorKind,
     RecordingHook, ReplayForkHook, StepAction, StepEvent, StepHook, StepMode, Value,
 };
+use carried_source::{carried_lambda, declaration_order, shown_local_name, CarriedLambda};
+use display::{append_confidence_gate_reason, display_type_rich, format_confidence_gate, format_dimension_value, format_typeref};
+use history::{ensure_parent_dir, history_path};
+#[cfg(test)]
+use history::history_path_from_vars;
 use replay::ReplaySession;
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
@@ -31,7 +39,6 @@ use rustyline::DefaultEditor;
 const PROMPT: &str = ">>> ";
 const CONT_PROMPT: &str = "... ";
 const REPL_AGENT_NAME: &str = session_source::TURN_AGENT_NAME;
-const HISTORY_FILE: &str = "history";
 
 #[derive(Clone)]
 struct StoredLocal {
@@ -40,6 +47,10 @@ struct StoredLocal {
     /// `ty` as source, for the next turn agent's parameter.
     ty_source: String,
     value: Value,
+    /// A function that calls a declaration, carried as its source instead
+    /// of as a parameter, so each later turn declares it again and checks
+    /// its calls (`docs/proposals/repl-functions-that-call-declarations.md`).
+    source: Option<Box<CarriedLambda>>,
 }
 
 pub struct Repl {
@@ -128,7 +139,9 @@ impl Repl {
         }
     }
 
-    pub fn run_tour_stdio(title: &str, source: &str) -> io::Result<()> {
+    /// Play a tour topic: load its demo, then say what to try next, the
+    /// topic's own `next_step` when it has one.
+    pub fn run_tour_stdio(title: &str, source: &str, next_step: Option<&str>) -> io::Result<()> {
         let mut repl = Self::new()?;
         {
             let stdout = io::stdout();
@@ -136,7 +149,7 @@ impl Repl {
             writeln!(writer, "Corvid tour: {title}")?;
             writeln!(writer, "Loading demo into the REPL:\n")?;
             writeln!(writer, "{source}")?;
-            repl.load_source(source, &mut writer)?;
+            repl.load_source(source, next_step, &mut writer)?;
             let failed = repl.failed_turns.get();
             if failed > 0 {
                 writeln!(
@@ -167,8 +180,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     }
 
     /// Load a demo the way a file is compiled: all its declarations at
-    /// once, so one may use a name declared below it.
-    fn load_source<W: Write>(&mut self, source: &str, output: &mut W) -> io::Result<()> {
+    /// once, so one may use a name declared below it. Then say what to try:
+    /// `next_step` when the demo has its own, else [`Self::what_to_try`].
+    fn load_source<W: Write>(&mut self, source: &str, next_step: Option<&str>, output: &mut W) -> io::Result<()> {
         let parsed = match source_import::parse_text(source.to_string(), &session_source::session_path()) {
             Ok(parsed) => parsed,
             Err(message) => {
@@ -180,7 +194,10 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         let result = source_import::import_all(&parsed);
         if let Some(names) = self.accept_decls(result.decls, output)? {
             writeln!(output, "loaded: {}", names.join(", "))?;
-            write!(output, "{}", self.what_to_try())?;
+            match next_step {
+                Some(step) => write!(output, "{step}")?,
+                None => write!(output, "{}", self.what_to_try())?,
+            }
         }
         output.flush()
     }
@@ -638,15 +655,47 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         source: &str,
         expression: bool,
     ) -> (session_source::Layout, Result<CompiledProgram, Vec<Diagnostic>>) {
-        let params: Vec<(String, String)> = self
-            .locals
-            .iter()
-            .map(|local| (local.name.clone(), local.ty_source.clone()))
-            .collect();
-        let agent = session_source::turn_agent(&params, source, expression);
+        let mut params: Vec<(String, String)> = Vec::new();
+        let mut carried = Vec::new();
+        for (local, user) in declaration_order(&self.locals) {
+            match &local.source {
+                None => params.push((local.name.clone(), local.ty_source.clone())),
+                Some(function) => {
+                    for capture in &function.captures {
+                        params.push((session_source::capture_param(&local.name, &capture.name), capture.ty_source.clone()));
+                    }
+                    carried.push(session_source::CarriedSource {
+                        name: &local.name,
+                        label: match user {
+                            None => format!("<carried `{}`>", local.name),
+                            Some(user) => format!("<carried `{}`, as `{user}` uses it>", shown_local_name(&local.name)),
+                        },
+                        written: &function.written,
+                        renames: &function.renames,
+                        lambda: &function.lambda,
+                        captures: function.captures.iter().map(|c| (c.name.as_str(), c.ty_source.as_str())).collect(),
+                    });
+                }
+            }
+        }
+        let agent = session_source::turn_agent(&params, &carried, source, expression);
         let layout = self.session.layout(Some(&agent), None);
         let compiled = session_source::compile(&layout.text);
-        (layout, compiled)
+        (layout.with_preamble(agent.preamble_statements), compiled)
+    }
+
+    /// The values a turn agent is called with, in its parameters' order:
+    /// each local carried as a parameter, and each value a function
+    /// carried as its source captured.
+    fn turn_args(&self) -> Vec<Value> {
+        let mut args = Vec::new();
+        for (local, _) in declaration_order(&self.locals) {
+            match &local.source {
+                None => args.push(local.value.clone()),
+                Some(function) => args.extend(function.captures.iter().map(|c| c.value.clone())),
+            }
+        }
+        args
     }
 
     /// A statement or expression runs in the turn agent; its locals carry
@@ -658,8 +707,8 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         output: &mut W,
         allow_interrupt: bool,
     ) -> io::Result<()> {
-        let program = match self.compile_turn(source, expression) {
-            (_, Ok(program)) => program,
+        let (layout, program) = match self.compile_turn(source, expression) {
+            (layout, Ok(program)) => (layout, program),
             (layout, Err(diagnostics)) => return self.write_diagnostics(&diagnostics, &layout, output),
         };
         let env = match self.eval_turn(&program.ir, output, allow_interrupt)? {
@@ -667,12 +716,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             None => return Ok(()),
         };
         let result_name = expression.then_some(session_source::TURN_VALUE_NAME);
-        let (result, not_kept) = self.commit_turn_locals(&program, &env, result_name);
-        for (name, ty) in not_kept {
-            writeln!(
-                output,
-                "`{name}` is not kept for later turns: a `{ty}` cannot be written as a parameter yet"
-            )?;
+        let (result, not_kept) = self.commit_turn_locals(&program, &env, result_name, &layout);
+        for (name, reason) in not_kept {
+            writeln!(output, "`{name}` is not kept for later turns: {reason}")?;
         }
         if let Some(value) = result {
             writeln!(output, "{}", render_value(&value))?;
@@ -687,7 +733,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         allow_interrupt: bool,
     ) -> io::Result<Option<Env>> {
         self.last_ir = Some(ir.clone());
-        let args: Vec<Value> = self.locals.iter().map(|local| local.value.clone()).collect();
+        let args: Vec<Value> = self.turn_args();
         let step_mode = self.step_mode;
         let trace_store = std::sync::Arc::new(std::sync::Mutex::new(ExecutionTrace::default()));
         let trace_clone = std::sync::Arc::clone(&trace_store);
@@ -782,7 +828,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         step_mode: StepMode,
     ) -> io::Result<(Option<Env>, Option<ExecutionTrace>)> {
         self.last_ir = Some(ir.clone());
-        let args: Vec<Value> = self.locals.iter().map(|local| local.value.clone()).collect();
+        let args: Vec<Value> = self.turn_args();
 
         let trace_store = std::sync::Arc::new(std::sync::Mutex::new(ExecutionTrace::default()));
         let trace_clone = std::sync::Arc::clone(&trace_store);
@@ -866,7 +912,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         )?;
         output.flush()?;
 
-        let args: Vec<Value> = self.locals.iter().map(|local| local.value.clone()).collect();
+        let args: Vec<Value> = self.turn_args();
         let outcome = self.tokio.block_on(async {
             let live: std::sync::Arc<dyn corvid_vm::StepHook> =
                 std::sync::Arc::new(step_hook::ReplStepHook);
@@ -1227,18 +1273,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             format_typeref(&agent.return_ty)
         )?;
 
-        let effect_decls: Vec<_> = turn
-            .file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Effect(effect) => Some(effect.clone()),
-                _ => None,
-            })
-            .collect();
-        let registry = corvid_types::EffectRegistry::from_decls(&effect_decls);
-        let summaries = corvid_types::analyze_effects(&turn.file, &turn.resolved, &registry);
-        if let Some(summary) = summaries.iter().find(|summary| summary.agent_name == name) {
+        // From the session compiled as a turn is, so an imported tool's
+        // effects are listed, as the checker counts them.
+        if let Some(summary) = session_source::agent_effects(&self.session, name) {
             if summary.composed.dimensions.is_empty() {
                 writeln!(output, "  effects: none")?;
             } else {
@@ -1254,7 +1291,7 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         }
 
         if let Some(estimate) =
-            corvid_types::compute_worst_case_cost_with_types(&turn.file, &turn.resolved, &registry, name, &corvid_types::typecheck(&turn.file, &turn.resolved).types, None)
+            session_source::cost_estimate(&self.session, name)
         {
             let dimension = |name: &str| estimate.dimensions.get(name).map_or(0.0, |value| value.to_float());
             let cost = dimension("cost");
@@ -1498,19 +1535,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             return Ok(());
         };
 
-        let effect_decls: Vec<_> = turn
-            .file
-            .decls
-            .iter()
-            .filter_map(|decl| match decl {
-                Decl::Effect(effect) => Some(effect.clone()),
-                _ => None,
-            })
-            .collect();
-        let registry = corvid_types::EffectRegistry::from_decls(&effect_decls);
-        let Some(estimate) =
-            corvid_types::compute_worst_case_cost_with_types(&turn.file, &turn.resolved, &registry, name, &corvid_types::typecheck(&turn.file, &turn.resolved).types, None)
-        else {
+        // Costed from the session compiled as a turn is, with its imports,
+        // so an agent that calls an imported tool gets its estimate.
+        let Some(estimate) = session_source::cost_estimate(&self.session, name) else {
             writeln!(output, "no cost estimate available for `{name}`")?;
             output.flush()?;
             return Ok(());
@@ -1718,7 +1745,8 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
             writeln!(output, "(no locals)")?;
         } else {
             for local in &self.locals {
-                writeln!(output, "  {}: {} = {}",
+                let carried = if local.source.is_some() { "  (carried as its source)" } else { "" };
+                writeln!(output, "  {}: {} = {}{carried}",
                     local.name,
                     local.ty.display_name(),
                     render_value(&local.value),
@@ -1730,13 +1758,17 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
 
     /// Keep the turn's locals for the next turn: its parameters and every
     /// binding it made. A local whose type cannot be written as a
-    /// parameter is not kept, and is returned with its type so the person
-    /// is told. Returns the expression's value too, when there is one.
+    /// parameter is not kept. A function that uses more than built-in
+    /// operations (`carried_function`) is carried as its source when the
+    /// person bound it to a lambda, and otherwise not kept. What is not
+    /// kept is returned with the reason so the person is told. Returns the
+    /// expression's value too, when there is one.
     fn commit_turn_locals(
         &mut self,
         program: &CompiledProgram,
         env: &Env,
         result_name: Option<&str>,
+        layout: &session_source::Layout,
     ) -> (Option<Value>, Vec<(String, String)>) {
         let agent = program
             .ir
@@ -1749,6 +1781,9 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
         let mut seen_names = HashSet::new();
 
         for param in &agent.params {
+            if session_source::is_hidden(&param.name) {
+                continue;
+            }
             if let Some(value) = env.lookup(param.local_id) {
                 seen_names.insert(param.name.clone());
                 committed.push(StoredLocal {
@@ -1756,36 +1791,74 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
                     ty: param.ty.clone(),
                     ty_source: String::new(),
                     value,
+                    source: None,
                 });
             }
         }
 
-        let result = collect_turn_locals(
-            &agent.body,
-            &program.checked,
-            env,
-            result_name,
-            &mut seen_names,
-            &mut committed,
-        );
+        // The person's own statements, after the lines that declared the
+        // carried functions again.
+        let typed = IrBlock {
+            stmts: agent.body.stmts.iter().skip(layout.preamble_statements()).cloned().collect(),
+            span: agent.body.span,
+        };
+        let result = collect_turn_locals(&typed, &program.checked, env, result_name, &mut seen_names, &mut committed);
+        committed.retain(|local| !session_source::is_hidden(&local.name));
+
+        // A function carried as its source stays unless this turn bound its
+        // name again.
+        let previous: Vec<StoredLocal> = self.locals.iter().filter(|local| local.source.is_some()).cloned().collect();
+        // The lines that declared each earlier carried function again, by
+        // the local each bound, so a new function that captured one can
+        // take a snapshot of it.
+        let mut declared_again = std::collections::HashMap::new();
+        for stmt in agent.body.stmts.iter().take(layout.preamble_statements()) {
+            if let IrStmt::Let { local_id, name, .. } = stmt {
+                if let Some(local) = previous.iter().find(|local| local.name == *name) {
+                    declared_again.insert(*local_id, local.clone());
+                }
+            }
+        }
 
         let symbols = &program.resolved.symbols;
         let modules = program.modules.as_ref();
         let imported = |ty: &corvid_types::ImportedStructType| session_source::imported_type_ref(modules, ty);
+        let write_type = |ty: &Type| corvid_types::type_source(ty, symbols, &imported);
         let mut not_kept = Vec::new();
-        self.locals = committed
-            .into_iter()
-            .filter_map(|mut local| match corvid_types::type_source(&local.ty, symbols, &imported) {
+        let mut kept: Vec<StoredLocal> = Vec::new();
+        for mut local in committed {
+            let reason = match write_type(&local.ty) {
+                None if local.ty.mentions(&|ty| matches!(ty, Type::Function { .. })) => {
+                    "annotate the lambda's parameters, as in `fn (x: Int) -> x * 2`".to_string()
+                }
+                None => format!("a `{}` cannot be written as a parameter yet", local.ty.display_name()),
                 Some(source) => {
                     local.ty_source = source;
-                    Some(local)
+                    match carried_function::why_not_carried(&local.value) {
+                        None => {
+                            kept.push(local);
+                            continue;
+                        }
+                        Some(reason) => match carried_lambda(&typed, &local, agent, &program.checked, layout, &write_type, &declared_again) {
+                            Ok(function) => {
+                                local.source = Some(Box::new(function));
+                                kept.push(local);
+                                continue;
+                            }
+                            Err(None) => format!("{reason}, and only a function written at the prompt, alone or in a list, record or option of lambdas built there, is carried when it does"),
+                            Err(Some(why)) => why,
+                        },
+                    }
                 }
-                None => {
-                    not_kept.push((local.name, local.ty.display_name()));
-                    None
-                }
-            })
-            .collect();
+            };
+            not_kept.push((local.name, reason));
+        }
+        for local in previous {
+            if !kept.iter().any(|kept| kept.name == local.name) && !not_kept.iter().any(|(name, _)| *name == local.name) {
+                kept.push(local);
+            }
+        }
+        self.locals = kept;
         (result, not_kept)
     }
 
@@ -1953,64 +2026,6 @@ This demo did not load cleanly: {failed} of its turns did not compile. Please re
     }
 }
 
-fn display_type_rich(ty: &Type, symbols: &corvid_resolve::SymbolTable) -> String {
-    match ty {
-        Type::Struct(def_id) => {
-            let entry = symbols.get(*def_id);
-            entry.name.clone()
-        }
-        other => other.display_name(),
-    }
-}
-
-fn format_confidence_gate(gate: &corvid_vm::ConfidenceGateStep) -> String {
-    let status = if gate.triggered { "triggered" } else { "clear" };
-    format!(
-        " gate={:.3}/{:.3}:{status}",
-        gate.actual.clamp(0.0, 1.0),
-        gate.threshold.clamp(0.0, 1.0)
-    )
-}
-
-fn append_confidence_gate_reason(line: &mut String, gate: &corvid_vm::ConfidenceGateStep) {
-    if gate.triggered {
-        line.push_str(&format!(
-            "; confidence gate triggered because {:.3} < {:.3}",
-            gate.actual.clamp(0.0, 1.0),
-            gate.threshold.clamp(0.0, 1.0)
-        ));
-    } else {
-        line.push_str(&format!(
-            "; confidence gate stayed clear because {:.3} >= {:.3}",
-            gate.actual.clamp(0.0, 1.0),
-            gate.threshold.clamp(0.0, 1.0)
-        ));
-    }
-}
-
-fn format_dimension_value(value: &corvid_ast::DimensionValue) -> String {
-    match value {
-        corvid_ast::DimensionValue::Bool(value) => value.to_string(),
-        corvid_ast::DimensionValue::Name(value) => value.clone(),
-        corvid_ast::DimensionValue::Cost(value) => format!("${value:.4}"),
-        corvid_ast::DimensionValue::Number(value) => format!("{value}"),
-        corvid_ast::DimensionValue::Streaming { backpressure } => {
-            format!("streaming({})", backpressure.label())
-        }
-        corvid_ast::DimensionValue::ConfidenceGated {
-            threshold,
-            above,
-            below,
-        } => {
-            format!("autonomous_if_confident({threshold:.3}, above={above}, below={below})")
-        }
-    }
-}
-
-fn format_typeref(ty: &corvid_ast::TypeRef) -> String {
-    ty.source_text()
-}
-
 fn collect_turn_locals(
     block: &IrBlock,
     checked: &Checked,
@@ -2040,6 +2055,7 @@ fn collect_turn_locals(
                             ty: ty.clone(),
                             ty_source: String::new(),
                             value,
+                            source: None,
                         });
                     }
                 }
@@ -2090,6 +2106,7 @@ fn collect_turn_locals(
                             ty,
                             ty_source: String::new(),
                             value,
+                            source: None,
                         });
                     }
                 }
@@ -2132,46 +2149,6 @@ fn is_single_line_turn(source: &str) -> bool {
         Some(head) => !head.trim_end().ends_with(':'),
         None => false,
     }
-}
-
-fn history_path() -> io::Result<PathBuf> {
-    let path = if cfg!(windows) {
-        let appdata = std::env::var_os("APPDATA")
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA is not set"))?;
-        history_path_from_vars(Some(PathBuf::from(appdata)), None, None)
-    } else if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
-        history_path_from_vars(None, Some(PathBuf::from(data_home)), None)
-    } else {
-        let home = std::env::var_os("HOME")
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
-        history_path_from_vars(None, None, Some(PathBuf::from(home)))
-    };
-    Ok(path)
-}
-
-fn history_path_from_vars(
-    appdata: Option<PathBuf>,
-    xdg_data_home: Option<PathBuf>,
-    home: Option<PathBuf>,
-) -> PathBuf {
-    if let Some(appdata) = appdata {
-        return appdata.join("corvid").join(HISTORY_FILE);
-    }
-    if let Some(data_home) = xdg_data_home {
-        return data_home.join("corvid").join(HISTORY_FILE);
-    }
-    home.expect("home must be present")
-        .join(".local")
-        .join("share")
-        .join("corvid")
-        .join(HISTORY_FILE)
-}
-
-fn ensure_parent_dir(path: &Path) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -2395,6 +2372,261 @@ p.x\n",
         assert_eq!(repl.locals.iter().map(|l| l.ty_source.as_str()).collect::<Vec<_>>(), ["Int", "Int"]);
     }
 
+    fn turns(lines: &[&str]) -> (Repl, String) {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        for line in lines {
+            repl.process_source(line, &mut output, false).unwrap();
+        }
+        (repl, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn a_lambda_bound_at_the_prompt_is_called_on_a_later_turn() {
+        let (repl, text) = turns(&["step = 10", "add_step = fn (x: Int) -> x + step", "add_step(32)"]);
+        assert!(text.trim_end().ends_with("42"), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        let kept = repl.locals.iter().find(|l| l.name == "add_step").expect("kept");
+        assert_eq!(kept.ty_source, "(Int) -> Int");
+    }
+
+    #[test]
+    fn a_function_built_from_a_carried_function_is_carried_too() {
+        let (_, text) = turns(&[
+            "double = fn (x: Int) -> x * 2",
+            "twice = fn (x: Int) -> double(double(x))",
+            "[1, 2].map(twice)",
+        ]);
+        assert!(text.trim_end().ends_with("[4, 8]"), "{text}");
+    }
+
+    /// A function that calls a declaration is carried as its source and
+    /// declared again in each later turn, so that turn checks its calls.
+    #[test]
+    fn a_lambda_that_calls_a_declaration_is_carried_as_its_source() {
+        let (repl, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "welcome = fn (name: String) -> greet(name) + \"!\"",
+            "welcome(\"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        let kept = repl.locals.iter().find(|l| l.name == "welcome").expect("kept");
+        assert_eq!(kept.source.as_ref().map(|s| s.lambda.as_str()), Some("fn (name: String) -> greet(name) + \"!\""));
+    }
+
+    /// A carried function sees the values it captured when it was made,
+    /// as one passed along as a value would.
+    #[test]
+    fn a_carried_function_keeps_the_values_it_captured() {
+        let (_, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "mark = \"!\"",
+            "welcome = fn (name: String) -> greet(name) + mark",
+            "mark = \"?\"",
+            "welcome(\"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+    }
+
+    /// A function that calls a function carried as its source is carried
+    /// too, with a snapshot of the one it calls under a hidden name.
+    #[test]
+    fn a_function_that_calls_a_carried_function_is_carried() {
+        let greet = "agent greet(name: String) -> String:
+    return \"hello \" + name
+";
+        let (repl, text) = turns(&[
+            greet,
+            "welcome = fn (name: String) -> greet(name) + \"!\"",
+            "twice = fn (name: String) -> welcome(welcome(name))",
+            "twice(\"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"hello hello ada!!\""), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        let twice = repl.locals.iter().find(|l| l.name == "twice").and_then(|l| l.source.as_ref()).expect("carried as its source");
+        assert_eq!(twice.uses.len(), 1);
+        assert!(twice.lambda.contains(&twice.uses[0].name) && !twice.lambda.contains("-> welcome("), "{}", twice.lambda);
+    }
+
+    /// A function keeps the carried function it called when it was made,
+    /// with that function's own captured values, even after the name is
+    /// bound to another function, as a closure passed along would.
+    #[test]
+    fn a_carried_function_keeps_the_function_it_used() {
+        let (_, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "mark = \"!\"",
+            "welcome = fn (name: String) -> greet(name) + mark",
+            "twice = fn (name: String) -> welcome(welcome(name))",
+            "welcome = fn (name: String) -> greet(name) + \"?\"",
+            "mark = \"#\"",
+            "twice(\"ada\")",
+            "welcome(\"ada\")",
+        ]);
+        assert!(text.contains("\"hello hello ada!!\""), "{text}");
+        assert!(text.trim_end().ends_with("\"hello ada?\""), "{text}");
+    }
+
+    /// The function a carried function uses is checked in each later turn
+    /// too: a tool it reaches that has become `dangerous` refuses the turn.
+    #[test]
+    fn a_used_carried_function_is_still_checked() {
+        let (_, text) = turns(&[
+            "tool refund(id: String) -> String",
+            "pay = fn (id: String) -> refund(id)",
+            "pay_twice = fn (id: String) -> pay(pay(id))",
+            "tool refund(id: String) -> String dangerous",
+            "pay_twice(\"r1\")",
+        ]);
+        assert!(text.contains("E0101"), "{text}");
+        assert!(text.contains("<carried `pay`, as `pay_twice` uses it>") && !text.contains("__repl_"), "{text}");
+    }
+
+    /// Binding the name again replaces the carried function.
+    #[test]
+    fn binding_the_name_again_replaces_a_carried_function() {
+        let (repl, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "welcome = fn (name: String) -> greet(name)",
+            "welcome = fn (name: String) -> name + \"?\"",
+            "welcome(\"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"ada?\""), "{text}");
+        assert!(repl.locals.iter().find(|l| l.name == "welcome").is_some_and(|l| l.source.is_none()));
+    }
+
+    /// The carried function is checked against the session as it is now:
+    /// a declaration it calls that changed is an error shown in the
+    /// carried function's own text.
+    #[test]
+    fn a_carried_function_is_checked_against_the_declarations_it_calls_now() {
+        let (_, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "welcome = fn (name: String) -> greet(name)",
+            "agent greet(count: Int) -> String:
+    return count.to_string()
+",
+            "welcome(\"ada\")",
+        ]);
+        assert!(text.contains("<carried `welcome`>"), "{text}");
+    }
+
+    /// A later turn checks the carried function's calls itself: a tool it
+    /// calls that has since become `dangerous` needs an approval the
+    /// function cannot hold, and the turn is refused in the function's text
+    /// instead of running the call unchecked.
+    #[test]
+    fn a_carried_function_cannot_reach_a_tool_that_now_needs_approval() {
+        let (_, text) = turns(&[
+            "tool refund(id: String) -> String",
+            "pay = fn (id: String) -> refund(id)",
+            "tool refund(id: String) -> String dangerous",
+            "pay(\"r1\")",
+        ]);
+        assert!(text.contains("E0101") && text.contains("<carried `pay`>"), "{text}");
+    }
+
+    /// A list, an option or a record of lambdas built at the prompt, whose
+    /// functions call a declaration, is carried as its source too: each
+    /// later turn builds it again, so that turn's checks see every call.
+    #[test]
+    fn functions_in_a_list_an_option_or_a_record_built_at_the_prompt_are_carried() {
+        let greet = "agent greet(name: String) -> String:
+    return \"hello \" + name
+";
+        let (repl, text) = turns(&[greet, "both = [fn (name: String) -> greet(name), fn (name: String) -> greet(name) + \"!\"]", "fn call_at(fs: List<(String) -> String>, i: Int, name: String) -> String:
+    f = fs[i]
+    return f(name)
+", "call_at(both, 1, \"ada\")"]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+        assert!(!text.contains("not kept"), "{text}");
+        assert!(repl.locals.iter().any(|l| l.name == "both" && l.source.is_some()), "kept as its source");
+
+        let (_, text) = turns(&[greet, "maybe = Some(fn (name: String) -> greet(name))", "match maybe:
+    Some(f) -> f(\"bo\")
+    None -> \"none\""]);
+        assert!(text.contains("\"hello bo\""), "{text}");
+
+        let (_, text) = turns(&[
+            greet,
+            "type Handlers:
+    welcome: (String) -> String
+    count: Int
+",
+            "handlers = Handlers(fn (name: String) -> greet(name), 2)",
+            "fn welcome_with(h: Handlers, name: String) -> String:
+    w = h.welcome
+    return w(name)
+",
+            "welcome_with(handlers, \"cy\")",
+        ]);
+        assert!(text.contains("\"hello cy\""), "{text}");
+    }
+
+    /// The values the functions in a carried list read when they were made
+    /// are kept, as for a single carried function.
+    #[test]
+    fn functions_in_a_carried_list_keep_the_values_they_captured() {
+        let (_, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "mark = \"!\"",
+            "both = [fn (name: String) -> greet(name) + mark]",
+            "mark = \"?\"",
+            "fn call_first(fs: List<(String) -> String>, name: String) -> String:
+    f = fs[0]
+    return f(name)
+",
+            "call_first(both, \"ada\")",
+        ]);
+        assert!(text.trim_end().ends_with("\"hello ada!\""), "{text}");
+    }
+
+    /// A list made by a call, not written at the prompt, holding a function
+    /// that calls a declaration, is still not kept, and says why.
+    #[test]
+    fn a_list_of_functions_made_by_a_call_is_not_kept() {
+        let (repl, text) = turns(&[
+            "agent greet(name: String) -> String:
+    return \"hello \" + name
+",
+            "wrap = fn (f: (String) -> String) -> [f]",
+            "both = wrap(fn (name: String) -> greet(name))",
+        ]);
+        assert!(text.contains("`both` is not kept for later turns: it calls `greet`, and only a function written at the prompt, alone or in a list, record or option of lambdas built there, is carried when it does"), "{text}");
+        assert!(repl.locals.iter().all(|l| l.name != "both"));
+    }
+
+    #[test]
+    fn a_lambda_capturing_a_function_that_calls_a_declaration_is_not_carried() {
+        let (repl, text) = turns(&[
+            "fn shout(s: String) -> String:\n    return s + \"!\"\n",
+            "with_echo = fn (f: (String) -> String) -> fn (s: String) -> f(s) + s",
+            "both = with_echo(fn (s: String) -> shout(s))",
+        ]);
+        assert!(text.contains("`both` is not kept for later turns: it calls `shout`"), "{text}");
+        assert!(repl.locals.iter().all(|l| l.name != "both"));
+        assert!(repl.locals.iter().any(|l| l.name == "with_echo"), "a function that calls only its parameter is kept: {text}");
+    }
+
+    #[test]
+    fn a_lambda_with_unannotated_parameters_asks_for_annotations() {
+        let (_, text) = turns(&["double = fn (x) -> x * 2"]);
+        assert!(text.contains("`double` is not kept for later turns: annotate the lambda's parameters"), "{text}");
+    }
+
     #[test]
     fn scratch_summarizes_ai_session_surface() {
         let mut repl = Repl::new().expect("repl init");
@@ -2427,3 +2659,4 @@ p.x\n",
         assert!(text.contains("cost:"), "unexpected output: {text}");
     }
 }
+

@@ -25,8 +25,8 @@ pub fn render_drift_report(report: &LineageDriftReport) -> String {
         report.schema_violation_delta
     ));
     out.push_str(&format!(
-        "cost_usd: baseline={:.6} candidate={:.6} delta={:.6}\n",
-        report.baseline.total_cost_usd, report.candidate.total_cost_usd, report.cost_delta_usd
+        "cost_usd: baseline={} candidate={} delta={}\n",
+        super::money(report.baseline.total_cost_usd), super::money(report.candidate.total_cost_usd), super::money(report.cost_delta_usd)
     ));
     out.push_str(&format!(
         "latency_ms: baseline={} candidate={} delta={}\n",
@@ -65,7 +65,7 @@ pub(super) fn drift_exit_code(report: &LineageDriftReport) -> u8 {
     let regressed = report.schema_violation_delta > 0
         || report.denial_delta > 0
         || report.tool_error_delta > 0
-        || report.cost_delta_usd > 0.0
+        || report.cost_delta_usd > corvid_decimal::Decimal::ZERO
         || report.latency_delta_ms > 0
         || report.confidence_delta < 0.0;
     u8::from(regressed)

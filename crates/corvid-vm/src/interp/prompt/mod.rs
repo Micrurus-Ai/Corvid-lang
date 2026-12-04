@@ -20,7 +20,7 @@ pub(crate) use model_json::{from_model_json, to_model_json, to_model_text};
 /// The program's declared types, by id, as the prompt renderers need them.
 pub(crate) type TypesById<'a> = std::collections::HashMap<corvid_resolve::DefId, &'a corvid_ir::IrType>;
 
-pub(super) const DEFAULT_COMPLETION_TOKEN_ESTIMATE: u64 = 256;
+pub(super) use corvid_runtime::DEFAULT_COMPLETION_TOKEN_ESTIMATE;
 
 struct PromptCallResult {
     value: Value,
@@ -84,6 +84,34 @@ impl<'ir> Interpreter<'ir> {
             .map_err(|e| InterpError::new(InterpErrorKind::Marshal(e), span))
     }
 
+    /// A typed stream's answer as the stream it is (typed prompt streams
+    /// TS-2): one chunk per item, in order. The call's cost and tokens ride
+    /// the last item, as a streamed answer's ride its final chunk. A
+    /// grounded answer grounds each item with its sources.
+    fn stream_items(result: PromptCallResult) -> Vec<StreamChunk> {
+        let (items, grounding) = match result.value {
+            Value::Grounded(grounded) => match grounded.inner.get() {
+                Value::List(list) => (list.iter_cloned(), Some((grounded.provenance.clone(), grounded.confidence))),
+                other => (vec![other], Some((grounded.provenance.clone(), grounded.confidence))),
+            },
+            Value::List(list) => (list.iter_cloned(), None),
+            other => (vec![other], None),
+        };
+        let last = items.len().saturating_sub(1);
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let item = match &grounding {
+                    Some((provenance, confidence)) => Value::Grounded(crate::value::GroundedValue::with_confidence(item, provenance.clone(), *confidence)),
+                    None => item,
+                };
+                let (cost, tokens) = if index == last { (result.cost, result.tokens) } else { (corvid_decimal::Decimal::ZERO, 0) };
+                StreamChunk::with_metrics(item, cost, result.confidence, tokens)
+            })
+            .collect()
+    }
+
     async fn finalize_prompt_result(
         &self,
         prompt: &'ir IrPrompt,
@@ -92,10 +120,39 @@ impl<'ir> Interpreter<'ir> {
         result: PromptCallResult,
         span: Span,
     ) -> Result<ExprFlow, InterpError> {
+        if corvid_prompt_format::streamed_item(&prompt.return_ty).is_some() {
+            let tokens = result.tokens;
+            let confidence = result.confidence;
+            let backpressure = super::effect_compose::prompt_backpressure(prompt);
+            let early = |error: InterpErrorKind| InterpError::new(error, span);
+            let refused = match (prompt.max_tokens, prompt.min_confidence) {
+                (Some(limit), _) if tokens > limit => Some(early(InterpErrorKind::TokenLimitExceeded { limit, used: tokens })),
+                (_, Some(floor)) if confidence < floor => Some(early(InterpErrorKind::ConfidenceFloorBreached { floor, actual: confidence })),
+                _ => None,
+            };
+            if let Some(error) = refused {
+                return self.singleton_stream_error(error, backpressure).await.map(ExprFlow::Value);
+            }
+            let chunks = Self::stream_items(result);
+            let (sender, stream) = crate::value::StreamValue::channel(backpressure);
+            stream.spawn_producer(async move {
+                for chunk in chunks {
+                    if !sender.send_chunk(Ok(chunk)).await {
+                        return;
+                    }
+                }
+            });
+            stream.set_resume_context(StreamResumeContext {
+                prompt_name: callee_name.to_string(),
+                args: arg_values.to_vec(),
+                provider_session: None,
+            });
+            return Ok(ExprFlow::Value(Value::Stream(stream)));
+        }
         if matches!(&prompt.return_ty, Type::Stream(_)) {
             let chunk = StreamChunk::with_metrics(
                 result.value,
-                result.cost.to_float(),
+                result.cost,
                 result.confidence,
                 result.tokens,
             );
@@ -669,6 +726,7 @@ pub(crate) async fn judge_score(
 ) -> Result<f64, String> {
     let req = corvid_runtime::llm::LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "__corvid_eval_judge".to_string(),
         model: String::new(),
         rendered: format!(
@@ -694,4 +752,35 @@ pub(crate) async fn judge_score(
         .as_f64()
         .or_else(|| resp.value.as_f64())
         .ok_or_else(|| format!("judge returned no numeric score: {}", resp.value))
+}
+
+/// The type a prompt's whole answer decodes to: a prompt that streams
+/// items reads every item at once, `List<T>` (typed prompt streams TS-2);
+/// any other stream reads its item type, and any other prompt its return
+/// type.
+pub(super) fn answer_type(return_ty: &Type) -> Type {
+    match (corvid_prompt_format::streamed_item(return_ty), return_ty) {
+        (Some(item), _) => Type::List(Box::new(item.clone())),
+        (None, Type::Stream(inner)) => inner.as_ref().clone(),
+        (None, other) => other.clone(),
+    }
+}
+
+/// The answer's JSON as [`answer_type`] reads it: a typed stream is
+/// answered `{"items": [...]}`, as `corvid_prompt_format::prompt_reply_schema`
+/// asks, and read as its list. An answer of another shape is refused by
+/// name, never read as one item.
+pub(super) fn answer_json(return_ty: &Type, json: serde_json::Value) -> Result<serde_json::Value, String> {
+    match corvid_prompt_format::streamed_item(return_ty) {
+        Some(_) => match json {
+            serde_json::Value::Object(mut map) if map.get(corvid_prompt_format::STREAM_ITEMS_KEY).is_some_and(serde_json::Value::is_array) => {
+                Ok(map.remove(corvid_prompt_format::STREAM_ITEMS_KEY).unwrap_or_default())
+            }
+            other => Err(format!(
+                "a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}",
+                corvid_prompt_format::STREAM_ITEMS_KEY
+            )),
+        },
+        None => Ok(json),
+    }
 }

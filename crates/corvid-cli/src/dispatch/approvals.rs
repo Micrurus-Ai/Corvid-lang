@@ -9,7 +9,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             status,
         } => {
             let out = run_approvals_queue(ApprovalsQueueArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 status,
             })?;
@@ -27,7 +27,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             approval_id,
         } => {
             let out = run_approvals_inspect(ApprovalsInspectArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 approval_id,
             })?;
@@ -46,7 +46,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             approval_id,
         } => {
             let summary = run_approvals_approve(ApprovalsTransitionArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 approval_id,
                 actor_id: actor,
@@ -67,8 +67,9 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             reason,
             approval_id,
         } => {
+            let store = auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?;
             let summary = run_approvals_deny(ApprovalsTransitionArgs {
-                approvals_state,
+                approvals_state: store.clone(),
                 tenant_id: tenant,
                 approval_id,
                 actor_id: actor,
@@ -79,6 +80,8 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
                 "{}",
                 serde_json::to_string_pretty(&approval_summary_value(&summary))?
             );
+            // A decided approval never runs, so its held request is dropped.
+            crate::serve_cmd::held_requests::forget(&store, &summary.id).map_err(anyhow::Error::msg)?;
             Ok(0)
         }
         ApprovalsCommand::Expire {
@@ -88,8 +91,9 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             reason,
             approval_id,
         } => {
+            let store = auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?;
             let summary = run_approvals_expire(ApprovalsExpireArgs {
-                approvals_state,
+                approvals_state: store.clone(),
                 tenant_id: tenant,
                 approval_id,
                 actor_id: actor,
@@ -99,6 +103,8 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
                 "{}",
                 serde_json::to_string_pretty(&approval_summary_value(&summary))?
             );
+            // A decided approval never runs, so its held request is dropped.
+            crate::serve_cmd::held_requests::forget(&store, &summary.id).map_err(anyhow::Error::msg)?;
             Ok(0)
         }
         ApprovalsCommand::Comment {
@@ -109,7 +115,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             approval_id,
         } => {
             let event = run_approvals_comment(ApprovalsCommentArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 approval_id,
                 actor_id: actor,
@@ -131,7 +137,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             approval_id,
         } => {
             let summary = run_approvals_delegate(ApprovalsDelegateArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 approval_id,
                 actor_id: actor,
@@ -155,7 +161,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             require_data_class,
         } => {
             let out = run_approvals_batch(ApprovalsBatchArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 actor_id: actor,
                 role,
@@ -189,7 +195,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             out,
         } => {
             let result = run_approvals_export(ApprovalsExportArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 since_ms,
             })?;
@@ -229,7 +235,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
             approval_id,
         } => {
             let report = run_approvals_explain(ApprovalsExplainArgs {
-                approvals_state,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
                 tenant_id: tenant,
                 approval_id,
             })?;
@@ -247,7 +253,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
                     "risk_level": report.reviewer_facts.risk_level,
                     "data_class": report.reviewer_facts.data_class,
                     "irreversible": report.reviewer_facts.irreversible,
-                    "max_cost_usd": report.reviewer_facts.max_cost_usd,
+                    "max_cost_usd": corvid_runtime::lineage::amount_json(report.reviewer_facts.max_cost_usd),
                     "expires_at_ms": report.reviewer_facts.expires_at_ms,
                     "created_at_ms": report.reviewer_facts.created_at_ms,
                     "trace_id": report.reviewer_facts.trace_id,

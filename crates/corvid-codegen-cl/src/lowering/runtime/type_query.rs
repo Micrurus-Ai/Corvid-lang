@@ -108,6 +108,8 @@ pub fn mangle_type_name(ty: &Type) -> String {
         Type::JsonValue => "JsonValue".into(),
         Type::JsonBuilder => "JsonBuilder".into(),
         Type::JsonError => "JsonError".into(),
+        Type::Failure => "Failure".into(),
+        Type::FailureKind => "FailureKind".into(),
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
         Type::TextChunk => "TextChunk".into(),
@@ -503,7 +505,7 @@ fn visit_expr_types(
         | IrExprKind::TryPropagate { inner } => {
             visit_expr_types(inner, seen, order, visit);
         }
-        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth) => {}
+        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => {}
         IrExprKind::TrustBoundary { inner: body, .. } | IrExprKind::Outage(corvid_ir::IrOutage::Checked(body) | corvid_ir::IrOutage::PendingFor(body)) | IrExprKind::TryRetry { body, .. } => {
             visit_expr_types(body, seen, order, visit);
         }
@@ -589,6 +591,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         | Type::Bytes
         // Native dispatch N3 — the runtime's reference-counted secret.
         | Type::Secret
+        // Native local models NL-1 — the runtime's reference-counted tensor.
+        | Type::Tensor { .. }
+        | Type::Embedding(_)
         | Type::Struct(_)
         | Type::ImportedStruct(_)
         | Type::List(_)
@@ -602,12 +607,18 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         Type::Tainted(inner) => is_refcounted_type_for(inner, question),
         // Native code represents JsonError as a record of strings.
         Type::JsonError => question == NativeTypeQuestion::Program,
+        // A caught failure is a record and its kind a sum type, after
+        // `compile_to_object`'s rewrite (`failure_record`).
+        Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,
         // Native dispatch N4 — `compile_to_object` rewrites each
         // `Response<Body>` as a record (see `response_record`).
         Type::Response(_) => question == NativeTypeQuestion::Program,
         // `compile_to_object` rewrites `RegexMatch` as a record (see
         // `regex_match_record`).
         Type::RegexMatch => question == NativeTypeQuestion::Program,
+        // `compile_to_object` rewrites `TextChunk` as a record (see
+        // `text_chunk_record`).
+        Type::TextChunk => question == NativeTypeQuestion::Program,
         _ => false,
     }
 }
@@ -621,7 +632,18 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
     match ty {
         // A transcript comes from a speech model, which runs on the
         // interpreter, like a tensor.
-        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) | Type::TextChunk => false,
+        // Native local models NL-1 — a tensor is the runtime's opaque
+        // object; only the runtime's exports read it.
+        Type::Tensor { .. } | Type::Embedding(_) => true,
+        // NL-2c: `compile_to_object` rewrites a model's `Outputs` into its
+        // record (see `model_outputs_record`), so lowering never meets it.
+        Type::ModelOutputs(_) => question == NativeTypeQuestion::Program,
+        // A transcript and an embedding come from model calls that run on
+        // the interpreter until NL-3.
+        Type::Segment => false,
+        // `compile_to_object` rewrites both before lowering (see
+        // `failure_record`), so lowering never meets them.
+        Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,
         Type::Map(_, _) => crate::native_string_map(ty),
         Type::Int | Type::Bool | Type::Float | Type::String => true,
         Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Weak(_, _) => true,
@@ -659,6 +681,8 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // `compile_to_object` rewrites `RegexMatch` as an ordinary record
         // before lowering (see `regex_match_record`).
         Type::RegexMatch => question == NativeTypeQuestion::Program,
+        // ... and `TextChunk` likewise (see `text_chunk_record`).
+        Type::TextChunk => question == NativeTypeQuestion::Program,
         // B06 — a native `Decimal`, time, currency or locale value is a
         // String holding its canonical text; every operation calls the
         // runtime's `corvid-decimal`, `corvid-time` or `corvid-currency`.

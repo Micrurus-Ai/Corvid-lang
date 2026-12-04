@@ -64,6 +64,57 @@ action file_issue(repo: String, title: String, by: Caller) -> Result<Issue, Issu
 - A delegated assistant (B11) reaches the token only through an action the source declares with `assistants:`, and the trace marks each call made with a person's token, so people see which calls an agent made as them.
 - **Replay (decided when building, 2026-11-27).** `by.token(...)` is not a pure built-in method: it reads a person's credential, which a replay does not have. Each read is recorded like a tool call (`caller:token`, with the provider as its argument), and its result records only whether a token was present, never the token. A replay serves that record: a present token becomes a placeholder `Secret`, so the run takes the same branches. Any call that would use the placeholder is itself served from the trace, so it never reaches a provider.
 
+### C3. Keeping tokens across restarts, and refreshing them (proposed 2026-12-03)
+
+Encryption at rest K2 to K4 now seal values to their place under a declared, rotatable key, so the reason for C2's memory-only narrowing is gone.
+
+```corvid
+identity app:
+    encryption: key(secret("IDENTITY_DATA_KEY"))
+    provider google:
+        keep_token: scopes("https://www.googleapis.com/auth/calendar.readonly"), refreshed
+    provider github:
+        keep_token: scopes("repo")
+    session:
+        lifetime: 12h
+    provisioning:
+        first_login: invited
+        tenant: fixed("acme")
+```
+
+- **The key, said once, as a database says it.** `encryption: key(secret("NAME"))` in the `identity` block, with `previous: secret("OLD")` while rotating, exactly as in a `database` block. One form for every sealed value in the language. A block that declares `keep_token:` on any provider must declare it: kept tokens are now stored, and where a credential is stored at rest is a decision the source states. Leaving it out is a compile error naming the line to add (no hidden default, and no silent fallback to memory).
+- **Stored sealed.** Each kept token is stored in the server's auth store beside the person's sessions, sealed to `<provider>/<person>`. A restart, or another instance sharing the store, reads the same token. Signing out of every session, or revoking the person, deletes their tokens. `corvid serve` reads the key at start and refuses to start without it, as for a database's key.
+- **`refreshed`: renewed when it expires.** With `refreshed`, sign-in asks the provider for offline access (each provider's own form of it: Google's `access_type=offline`, Microsoft's `offline_access` scope) and keeps the refresh token too, sealed the same way. When `by.token("google")` finds the access token expired, it renews it once, for every request waiting on it, and stores the new pair. If the provider refuses the refresh (revoked, expired), both tokens are deleted and the read is `None`, so the program offers sign-in again as it does today. Without `refreshed`, the token is kept until it expires and then reads `None`. Asking for offline access changes what the person is asked to consent to and keeps a long-lived credential, so it is written in source, never assumed.
+- **Replay unchanged.** `by.token(...)` is still recorded as `caller:token` with presence only. A refresh happens inside that read, so a replay serves the recorded presence and never contacts the provider.
+- **Narrowing.** GitHub OAuth apps issue tokens that never expire unless the app turns on expiring tokens, so `refreshed` on `github` is accepted and refreshes only when GitHub sends a refresh token. A provider that never returns one makes `refreshed` a compile error, naming the provider.
+
+#### Across the tiers
+
+- **Backend:** a person connects a calendar once and background work, durable runs and scheduled jobs keep acting as them across restarts and deploys, within the scopes the source declares.
+- **Frontend:** nothing new in the contract. The sign-in button already asks for the declared scopes; a `refreshed` provider's consent screen asks for offline access, which the provider shows. `kept_token_scopes` gains `refreshed: true` so a settings page can say "Corvid keeps you connected to Google".
+- **AI:** an assistant acting for a person still reaches the token only through declared actions. A refresh is invisible to it, and it never sees either token.
+
+#### Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| Keep memory-only when no key is declared | A silent difference in where credentials live, chosen by omission. |
+| A key per provider | More secrets to store and rotate for no gain; the sealing context already separates providers and people. |
+| Refresh by default | Asks every person for offline access without the author choosing it. |
+| `keep_token: scopes(...)` with a separate `refresh: true` line | Two lines for one decision about one token. `, refreshed` reads as part of keeping it. |
+| A table the program declares for tokens | Puts credentials in the program's own data, readable by its queries and agents. The auth store keeps them out of reach of every query. |
+
+#### Questions for frontend development
+
+1. `encryption: key(secret("NAME"))`, with the optional `, previous: secret("OLD")`, as an `identity` item: the same form the parser already reads in a `database` block. Safe for your parser?
+2. `, refreshed` after `keep_token: scopes(...)`. Safe for your parser?
+3. `kept_token_scopes` entries gain `refreshed: bool`. Acceptable in the contract?
+
+#### Slices
+
+- [x] C3a (encryption at rest K5), built 2026-12-04 after a working day without objection. The identity `encryption:` item (the database's parser, unchanged), required with `keep_token:` (`E0732`); `corvid serve` reads its key, and its `previous:` while rotating, at start (`Runtime::identity_keyring`) and, with a data directory, keeps each token in `kept_tokens.sqlite`, sealed to `<provider>/<person>` (`KeptTokenStore`), so a restart or another instance sharing the directory reads it. Signing out of a person's last session deletes their tokens (`SessionAuthRuntime::has_live_session`). As built, the store is its own file beside `auth.sqlite`, not a table inside it, and there is no separate "revoke a person" operation yet, so sign-out is where tokens are deleted; a server without a data directory keeps them in memory, as it keeps its sessions. Tests: `a_stored_token_survives_a_restart_and_only_its_person_reads_it` and `keeping_a_token_needs_the_key_it_is_stored_under`.
+- [ ] C3b. `refreshed`: offline access at sign-in per provider, the refresh token kept sealed, single renewal on an expired read, deletion on a refused refresh, and the contract's `refreshed`.
+
 ## Three tiers
 
 - **Backend:** the compiler knows which operations act as a person, and the contract can say so per action.
@@ -84,8 +135,8 @@ action file_issue(repo: String, title: String, by: Caller) -> Result<Issue, Issu
 
 - [x] C1. Operation `auth: bearer(param)` on the interpreter: parser, checker (a `Secret` parameter, only in `auth:`, refused on `async:`), the runtime sending the revealed token, `<redacted>` recording and replay without the token, and tests for each refusal, for a cross-origin redirect, and that the token reaches no trace or log. Built 2026-11-26. The token is marked as the request's credential header, which the existing redirect handling drops on another origin. The test asserts the marking rather than adding a second redirect test.
 - [x] C2. `keep_token: scopes(...)` and `Caller.token("provider")`, with the token held in memory beside its session. Frontend review cleared 2026-11-27. Built 2026-11-27. The parser takes the provider block, the checker refuses an unkept provider (E0717), and the contract lists `kept_token_scopes`. Sign-in asks for the scopes and keeps the token with its expiry, keyed by person and provider. The interpreter reads it as `Option<Secret>` and records each read as `caller:token` with presence only. Tests: `crates/corvid-driver/tests/user_credentials.rs`, the callback test `a_kept_providers_token_is_kept_for_the_person_and_no_other`, and `caller_tokens` unit tests.
-- [ ] C3. Durable, encrypted token storage and refresh, after the key-storage design. This widens C2's memory-only narrowing.
-- [ ] C4. Native code, with the native connector dispatch: `auth: bearer(...)` and `by.token(...)`. Native code refuses `by.token` by name today.
+- [ ] C3. Durable, encrypted token storage and refresh. This widens C2's memory-only narrowing. Designed 2026-12-03 ([C3 above](#c3-keeping-tokens-across-restarts-and-refreshing-them-proposed-2026-12-03)) as C3a and C3b, sent to frontend development.
+- [ ] C4. Native code, with the native connector dispatch: `auth: bearer(...)` and `by.token(...)`. `auth: bearer(token)` runs natively, confirmed 2026-12-03 by a native test (the native dispatch builds requests through the same `build_connector_request`). Native code refuses `by.token` by name today, because it needs a native `Caller`.
 
 ## Non-scope
 

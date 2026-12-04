@@ -204,7 +204,16 @@ impl<'a> Checker<'a> {
         match spread {
             Some(s) => {
                 let spread_ty = self.check_expr(s);
-                let matches = matches!(&spread_ty, Type::Struct(id) if *id == def_id)
+                // A grounded record is a base too (grounded reads GR-2):
+                // its fields are copied into a new, plain record, which
+                // drops their sources, so it is recorded as the coercion
+                // it is, and a `@grounded_pure` agent is refused it.
+                let grounded_base = matches!(&spread_ty, Type::Grounded(inner) if matches!(&**inner, Type::Struct(id) if *id == def_id));
+                if grounded_base {
+                    self.record_if_grounded_coercion(&spread_ty, &Type::Struct(def_id), s.span());
+                }
+                let matches = grounded_base
+                    || matches!(&spread_ty, Type::Struct(id) if *id == def_id)
                     || matches!(spread_ty, Type::Unknown);
                 if !matches {
                     self.errors.push(TypeError::new(

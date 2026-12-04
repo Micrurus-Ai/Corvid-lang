@@ -1,4 +1,4 @@
-use corvid_trace_schema::{append_event, TraceEvent};
+use corvid_trace_schema::{append_event_beside, TraceEvent};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -10,6 +10,8 @@ pub(crate) struct JsonlTraceWriter {
 
 struct JsonlTraceWriterInner {
     path: PathBuf,
+    /// Where the trace's large values are kept (large values LV-1).
+    values: PathBuf,
     file: Mutex<Option<BufWriter<std::fs::File>>>,
 }
 
@@ -29,6 +31,7 @@ impl JsonlTraceWriter {
         .map(BufWriter::new);
         Self {
             inner: Arc::new(JsonlTraceWriterInner {
+                values: corvid_trace_schema::large_values::values_dir(&path),
                 path,
                 file: Mutex::new(file),
             }),
@@ -50,7 +53,7 @@ impl JsonlTraceWriter {
     pub(crate) fn append(&self, event: &TraceEvent) {
         if let Ok(mut guard) = self.inner.file.lock() {
             if let Some(file) = guard.as_mut() {
-                let _ = append_event(file, event);
+                let _ = append_event_beside(file, event, &self.inner.values);
                 let _ = file.flush();
             }
         }

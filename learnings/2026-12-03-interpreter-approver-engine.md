@@ -1,0 +1,3 @@
+# 2026-12-03: an approver loaded from source can use the whole language
+
+An approval policy that a host loads from a `.cor` file with `corvid_register_approver_from_source`, or previews with `corvid approver simulate`, now runs on the same interpreter as every Corvid program. Methods, loops, `match`, durations and the standard library all work. Before, the policy ran on a smaller evaluator that refused most of these when it was loaded. A simulated decision is now the decision the host gets. The C header has one new load status, `CORVID_APPROVER_NO_EVALUATOR = 7`. A library Corvid builds never returns it: it is for a host that links the runtime without the interpreter.
