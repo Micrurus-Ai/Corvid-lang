@@ -48,6 +48,14 @@ corvid replay TRACE_PATH --source src/main.cor
 
 The replay prints the same greeting with the **same timestamp**, because it reads the clock result the first run recorded.
 
+The starter also holds a test of its AI step, `notes_with_a_deadline_are_urgent`. Run it:
+
+```sh
+corvid test
+```
+
+It answers the prompt from the same recorded answers, so it needs no key and passes the same way on every machine.
+
 ## Step 2 — Ask a different question
 
 In `src/main.cor`, change the notes, for example `Buy milk.` to `Buy bread.`, and run again:

@@ -103,3 +103,21 @@ fn a_new_projects_ai_step_runs_natively_from_its_recorded_answers() {
     assert!(!changed.status.success(), "a changed question is never guessed natively either: {out}");
     assert!(out.contains("`summarize`") && out.contains("--live --record"), "{out}");
 }
+
+/// First-hour audit: `corvid test` in a new project tests its entry file,
+/// as `corvid run` and `corvid check` do, with no key; outside a project it
+/// says what to pass.
+#[test]
+fn corvid_test_in_a_new_project_tests_its_entry_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = new_project(tmp.path());
+    let tested = corvid(&project, &["test"], &[]);
+    let out = text(&tested);
+    assert!(!out.contains("Legacy verification targets"), "a project is tested, not refused: {out}");
+    assert!(tested.status.success(), "{out}");
+    assert!(out.contains("1 passed, 0 failed"), "the starter's own test passes from its recorded answers: {out}");
+
+    let outside = corvid(tmp.path(), &["test"], &[]);
+    assert!(!outside.status.success());
+    assert!(text(&outside).contains("in a Corvid project to test its `src/main.cor`"), "{}", text(&outside));
+}
