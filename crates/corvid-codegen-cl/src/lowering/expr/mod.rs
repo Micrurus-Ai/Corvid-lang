@@ -206,7 +206,14 @@ pub(super) fn lower_expr(
         }
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_numeric_conversion(*kind) => {
             let input = lower_expr(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-            overflow::convert_number(builder, module, *kind, input, expr.span)
+            // A conversion the expansion hoisted in a library holds a Float
+            // outside Int range instead of trapping (LF-3c).
+            if runtime.outage_plan.library && expr.ty == Type::Int {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
+            let result = overflow::convert_number(builder, module, runtime, *kind, input, expr.span);
+            runtime.arith_held.set(false);
+            result
         }
         IrExprKind::BuiltinMethod { kind, receiver, args }
             if crate::native_integer_list_transform(*kind, &receiver.ty, args) => {
