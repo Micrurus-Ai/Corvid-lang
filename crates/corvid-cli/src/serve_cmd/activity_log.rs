@@ -77,7 +77,7 @@ pub(super) fn begin(
 pub(super) fn decided(state: &ServeState, id: Option<&str>, by: &str, status: &str) {
     let Some(id) = id else { return };
     let at = super::epoch_ms();
-    logged(state.activity.set_confirmation(id, &Confirmation { status: status.into(), by: Some(by.into()), at_ms: Some(at) }));
+    logged(state.activity.set_confirmation(id, &Confirmation { status: status.into(), by: Some(by.into()), at_ms: Some(at), id: None, expires_ms: None }));
     if status != "confirmed" {
         let reason = format!("the request was {status}");
         logged(state.activity.set_execution(id, &Execution::Refused { at_ms: at, reason }));
