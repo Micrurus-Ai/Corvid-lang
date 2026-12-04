@@ -227,7 +227,7 @@ def trial(cli, browser, root, renamed):
             assert status == 200 and moved["tag"] == "ok", moved
             newer = row()
             expect(entries.first).to_contain_text("You: " + label)
-            change = entries.filter(has_text="to In progress, position 2").filter(has_text="You confirmed it")
+            change = entries.filter(has_text="position 2, to In progress").filter(has_text="You confirmed it")
             try:
                 expect(change).to_have_count(1)
             except AssertionError:
@@ -243,7 +243,7 @@ def trial(cli, browser, root, renamed):
             assert row() == newer
 
             # Undoing the newest change restores the card.
-            expect(entries.first).to_contain_text("to Planned, position 0")
+            expect(entries.first).to_contain_text("position 0, to Planned")
             entries.first.get_by_role("button", name="Undo").click()
             expect(said).to_have_text(label + " undone.")
             expect(card).to_contain_text("In progress, position 2")
