@@ -27,6 +27,9 @@ action archive_card(card: Int) -> String requires permission("board.edit"):
     return "archived " + card.to_string()
 
 traces: none
+
+server app:
+    retries answered for: 24 hours
 "#;
 
 struct Served(Child);
