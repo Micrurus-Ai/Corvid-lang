@@ -63,6 +63,9 @@ pub enum VariableReader {
     Webhook { route: String },
     /// A database's `encryption: key(secret(...))`.
     DatabaseEncryption { database: String },
+    /// An identity block's `encryption: key(secret(...))`, the key its kept
+    /// tokens are sealed under (user credentials C3a).
+    IdentityEncryption { identity: String },
     /// A database's `location: env(...)`.
     DatabaseLocation { database: String },
     /// The `traces:` block's `location: env(...)`.
@@ -96,6 +99,7 @@ impl std::fmt::Display for VariableReader {
             Self::Connector { connector } => write!(f, "connector `{connector}`"),
             Self::Webhook { route } => write!(f, "verified route {route}"),
             Self::DatabaseEncryption { database } => write!(f, "database `{database}` encryption key"),
+            Self::IdentityEncryption { identity } => write!(f, "identity `{identity}` key for kept tokens"),
             Self::DatabaseLocation { database } => write!(f, "database `{database}` location"),
             Self::TracesLocation => write!(f, "traces location"),
             Self::OAuthClientId { provider } => write!(f, "sign-in provider `{provider}` client id"),
@@ -241,6 +245,18 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
     for module_file in &module_files {
         for decl in &module_file.decls {
             let Decl::Identity(identity) = decl else { continue };
+            // The key kept tokens are sealed under, and the previous one
+            // while rotating: both read at start, so a missing one stops
+            // the server by name (user credentials C3a).
+            if let Some(encryption) = &identity.encryption {
+                for secret in std::iter::once(&encryption.secret).chain(&encryption.previous) {
+                    variables.push(RequiredVariable {
+                        name: secret.clone(),
+                        reader: VariableReader::IdentityEncryption { identity: identity.name.name.clone() },
+                        when: NeededWhen::AtStart,
+                    });
+                }
+            }
             for provider in &identity.providers {
                 let name = provider.kind.wire_name();
                 variables.push(RequiredVariable {

@@ -13,6 +13,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub release: FuncId,
     pub string_concat: FuncId,
     pub grounded_string_concat: FuncId,
+    /// `corvid_grounded_field_of(field, record, kind)`: a field read from a
+    /// grounded record carries the record's sources (grounded reads GR-1).
+    pub grounded_field_of: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,
