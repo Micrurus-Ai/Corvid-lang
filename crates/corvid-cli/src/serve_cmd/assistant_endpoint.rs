@@ -254,8 +254,17 @@ fn propose(
         label: grant.map(|grant| grant.label.clone()),
     };
     let activity = super::activity_log::begin(state, &tool.endpoint, enforced, &inputs, requested);
+    let expires_ms = now + CONFIRMATION_WINDOW_MS;
     if let Some(entry) = &activity {
-        let pending = corvid_runtime::activity::Confirmation { status: "pending".into(), by: None, at_ms: None };
+        // The person's page decides it from their history, so the entry
+        // names the request while it waits.
+        let pending = corvid_runtime::activity::Confirmation {
+            status: "pending".into(),
+            by: None,
+            at_ms: None,
+            id: Some(id.clone()),
+            expires_ms: Some(expires_ms),
+        };
         if let Err(error) = state.activity.set_confirmation(entry, &pending) {
             eprintln!("corvid serve: the activity store failed: {error}");
         }
@@ -269,7 +278,7 @@ fn propose(
         tenant_id: enforced.actor.tenant_id.clone(),
         actor_id: enforced.actor.id.clone(),
         inputs: stored_inputs(state, &tool.endpoint, &inputs),
-        expires_ms: now + CONFIRMATION_WINDOW_MS,
+        expires_ms,
         activity,
         delegation: grant.map(|grant| grant.id.clone()),
     };
@@ -347,7 +356,11 @@ async fn decide(
         super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "declined");
         return Json(json!({ "status": "declined" })).into_response();
     }
+    // The person decided, and the request is spent: whatever stops it below
+    // is the result, never a request still waiting for them.
+    super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "confirmed");
     let Some(tool) = offered.iter().find(|o| o.endpoint.name == pending.action) else {
+        super::activity_log::refused(state, pending.activity.as_deref(), "the action is no longer offered to assistants");
         return unknown();
     };
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
@@ -371,7 +384,6 @@ async fn decide(
         enforced
     };
     trace_confirmation(state, id, &pending.action, &pending.actor_id, "confirmed");
-    super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "confirmed");
     let mut trace = json!({ "surface": "assistant", "confirmation": id });
     if let Some(entry) = &pending.activity {
         trace["activity"] = json!(entry);

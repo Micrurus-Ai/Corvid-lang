@@ -117,6 +117,8 @@ board.addEventListener("submit", async event => {
         // The write may already have reached the server. Never retry it here.
     }
     status.textContent = outcome ?? "Move outcome unknown. Check the current board.";
+    // The activity panel, when the page has one, shows the move in the history.
+    document.dispatchEvent(new CustomEvent("corvid:action-completed"));
     try {
         await refresh(version, heading.id);
     } catch {
@@ -124,6 +126,11 @@ board.addEventListener("submit", async event => {
     } finally {
         busy = false;
     }
+});
+
+// A confirmed request or an undo in the activity panel moved a card.
+document.addEventListener("corvid:activity-changed", () => {
+    if (!busy && !dragging) refresh(++generation).catch(() => {});
 });
 
 // Serialize reads and discard any read overtaken by a move or drag.

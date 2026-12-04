@@ -162,6 +162,7 @@ pub extern "C" fn corvid_library_arithmetic_failed(kind: i64) {
         1 => "integer overflow",
         2 => "division by zero or integer overflow in a division",
         3 => "remainder by zero",
+        4 => "expected a finite Float within Int range",
         _ => "integer arithmetic failed",
     };
     fail_stop(format!("corvid: runtime error: {what}"), LibraryStop::Error);

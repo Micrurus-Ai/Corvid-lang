@@ -484,16 +484,19 @@ mod tests {
         let nested = |handle: &tokio::runtime::Handle| {
             let handle = handle.clone();
             ArmBody::new(move || {
-                let inner = (0..2).map(|n| waits(&handle, 100, 1, n)).collect();
+                let inner = (0..2).map(|n| waits(&handle, 400, 1, n)).collect();
                 values(run_arms(&handle, inner, 2, |_, _| true)).into_iter().flatten().sum::<i64>()
             })
         };
         let started = Instant::now();
-        let ended = run_arms(&handle, vec![nested(&handle), nested(&handle), waits(&handle, 100, 1, 7)], 3, |_, _| true);
+        let ended = run_arms(&handle, vec![nested(&handle), nested(&handle), waits(&handle, 400, 1, 7)], 3, |_, _| true);
         let took = started.elapsed();
         assert_eq!(values(ended), [Some(1), Some(1), Some(7)]);
-        // Every one of the five waits overlaps: about 100 ms, not 300.
-        assert!(took < Duration::from_millis(250), "a nested group blocked the arms outside: {took:?}");
+        // Every one of the five waits overlaps: about 400 ms, where a
+        // nested group blocking the arms outside takes 1200 ms or more. The
+        // bound sits halfway, so a loaded machine does not fail it (it
+        // once sat at 250 ms between 100 and 300, and CI went past it).
+        assert!(took < Duration::from_millis(800), "a nested group blocked the arms outside: {took:?}");
     }
 
     #[test]

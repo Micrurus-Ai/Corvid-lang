@@ -777,6 +777,7 @@ action move_card(move: MoveCard) -> Int requires permission("board.edit") and au
 
 action ping() -> String requires anyone:
     assistants: confirm "Check that the board answers."
+    runs at once: 1
     return "pong"
 
 
@@ -850,6 +851,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("action_decl", "shared_actions"),
     ("action_policy", "shared_actions"),
     ("assistants_line", "shared_actions"),
+    ("action_header_line", "shared_actions"),
     ("annotation", "agents_annotations_extern"),
     ("annotation_args", "agents_annotations_extern"),
     ("extern_abi", "agents_annotations_extern"),

@@ -9037,3 +9037,66 @@ fn a_schedule_without_its_policy_is_refused_by_name() {
     assert!(message.contains("retries: N") && !message.contains("missed:"), "only the missing line: {message}");
     assert_eq!(refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly():\n    missed: run each, up to 7\n    retries: 0\n")), None);
 }
+
+// ------------------------------------------------------------------
+// Grounded reads GR-1: a field of a grounded record is grounded by the
+// record's sources. Ordinary code reads it as a plain value (the usual
+// coercion); `@grounded_pure` keeps it grounded or refuses the coercion.
+// ------------------------------------------------------------------
+
+const GROUNDED_RECORD: &str = "\
+effect retrieval:
+    data: grounded
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+";
+
+#[test]
+fn a_field_of_a_grounded_record_is_grounded() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent title(id: String) -> Grounded<String>:
+    return fetch(id).title
+
+@grounded_pure
+agent pages(id: String) -> Grounded<Int>:
+    doc = fetch(id)
+    return doc.pages
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_grounded_field_reads_as_plain_in_ordinary_code() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+agent title(id: String) -> String:
+    doc = fetch(id)
+    if doc.pages > 300:
+        return doc.title + \" (long)\"
+    return doc.title
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_strict_agent_refuses_dropping_a_grounded_fields_sources() {
+    let src = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String) -> String:
+    return fetch(id).title
+"
+    );
+    let c = check(&src);
+    assert!(has_grounded_pure_laundering(&c), "the field's sources may not be dropped silently: {:?}", c.errors);
+}

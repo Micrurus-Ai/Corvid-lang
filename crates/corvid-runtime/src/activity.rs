@@ -54,6 +54,14 @@ pub struct Confirmation {
     pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_ms: Option<u64>,
+    /// While `pending`: the waiting request's ID, which the person's
+    /// `/__confirmations/<id>/confirm` and `/decline` name, so the page
+    /// showing their history can decide it. Gone once decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// While `pending`: when the request expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
 }
 
 /// A reviewer's decision, when the action needs approval.
@@ -418,7 +426,7 @@ mod tests {
     fn a_confirmed_call_that_failed_keeps_both_apart() {
         let store = ActivityStore::in_memory().unwrap();
         let id = store.record(&request("ana", RequestedBy::Assistant { delegation: Some("d1".into()), label: Some("Desk assistant".into()) })).unwrap();
-        store.set_confirmation(&id, &Confirmation { status: "confirmed".into(), by: Some("ana".into()), at_ms: Some(2) }).unwrap();
+        store.set_confirmation(&id, &Confirmation { status: "confirmed".into(), by: Some("ana".into()), at_ms: Some(2), id: None, expires_ms: None }).unwrap();
         let conflict = serde_json::json!({"tag": "variant", "type": "Conflict", "variant": "Changed", "fields": [{"id": 7, "revision": 4}]});
         store.set_execution(&id, &Execution::Failed { at_ms: 3, error: conflict.clone() }).unwrap();
 

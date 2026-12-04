@@ -350,7 +350,7 @@ agent_decl        ::= annotation* extern_abi? 'agent' IDENT params '->' type_ref
 # contextual: an ordinary name unless followed by a name and `(`. It takes
 # an agent's annotations, and an `@approval(...)` in any position among
 # them, required when the body can reach an `approve`.
-action_decl       ::= (annotation NEWLINE | approval_annotation NEWLINE)* 'action' IDENT params '->' type_ref uses_clause? action_policy ':' INDENT assistants_line? block DEDENT
+action_decl       ::= (annotation NEWLINE | approval_annotation NEWLINE)* 'action' IDENT params '->' type_ref uses_clause? action_policy ':' INDENT action_header_line* block DEDENT
 action_policy     ::= route_policy
 
 # Only as an action's first line, so `assistants` is an ordinary name
@@ -359,6 +359,13 @@ action_policy     ::= route_policy
 # may run it without asking, in the person's own session or through a
 # grant that names it with `allow`; an `approve` inside still applies.
 assistants_line   ::= 'assistants' ':' ('confirm' | 'allow') STRING_LITERAL NEWLINE
+
+# An action's first lines, in either order, each at most once.
+# `runs at once:` (durable run concurrency DC-2): at most that many of a
+# durable action's runs are busy at once, within the server's own
+# `runs at once:`; `corvid serve` refuses it on an action that does not
+# run as a durable job. `runs`, `at` and `once` stay ordinary names elsewhere.
+action_header_line ::= assistants_line | runs_at_once
 
 # Pure function (slice 45r) — the fourth callable kind. The body is
 # statically EFFECT-FREE: it may call other fns and pure builtins,

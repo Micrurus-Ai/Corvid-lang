@@ -2287,6 +2287,11 @@ pub struct ActionSpec {
     /// The `assistants:` line: whether an authorized assistant is offered
     /// the action. Absent, it is not offered to any assistant.
     pub assistants: Option<AssistantExposure>,
+    /// `runs at once: N` among the action's first lines (durable run
+    /// concurrency DC-2): at most N of a durable action's runs are busy at
+    /// once, within the server's own count. Absent, it shares the server's.
+    #[serde(default)]
+    pub runs_at_once: Option<RunsAtOnce>,
     pub span: Span,
 }
 
