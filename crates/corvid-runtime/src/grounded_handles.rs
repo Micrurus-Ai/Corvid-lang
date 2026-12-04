@@ -87,6 +87,44 @@ pub fn attestation_for_pointer(ptr: usize) -> Option<Arc<GroundedAttestation>> {
     store().lock().unwrap().pointer_attestations.get(&ptr).cloned()
 }
 
+thread_local! {
+    /// The sources being gathered for a value that is grounded by several
+    /// others (grounded methods GM-2): one frame per value under way, so a
+    /// call made while another's sources are gathered does not disturb it.
+    static GATHERED_SOURCES: RefCell<Vec<Vec<Arc<GroundedAttestation>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Start gathering the sources of a value grounded by other values.
+pub fn begin_gathering_sources() {
+    GATHERED_SOURCES.with(|frames| frames.borrow_mut().push(Vec::new()));
+}
+
+/// Add the sources of the heap object at `ptr`, if it has any, to the value
+/// whose sources are being gathered.
+pub fn gather_sources_of(ptr: usize) {
+    let Some(attestation) = attestation_for_pointer(ptr) else { return };
+    GATHERED_SOURCES.with(|frames| {
+        if let Some(frame) = frames.borrow_mut().last_mut() {
+            frame.push(attestation);
+        }
+    });
+}
+
+/// End the gathering: one attestation whose chain is every gathered chain
+/// merged, in the order gathered, and whose confidence is the least of
+/// them, as the interpreter grounds a value by several. With nothing
+/// gathered it is an empty chain at full confidence.
+pub fn gathered_sources() -> Arc<GroundedAttestation> {
+    let gathered = GATHERED_SOURCES.with(|frames| frames.borrow_mut().pop()).unwrap_or_default();
+    let mut chain = ProvenanceChain::new();
+    let mut confidence = 1.0_f64;
+    for attestation in &gathered {
+        chain.merge(&attestation.provenance);
+        confidence = confidence.min(attestation.confidence);
+    }
+    make_attestation(chain, confidence)
+}
+
 pub(crate) fn forget_pointer_attestation(ptr: usize) {
     store().lock().unwrap().pointer_attestations.remove(&ptr);
 }
