@@ -63,7 +63,7 @@ pub fn completion_at(source: &str, position: Position) -> CompletionResponse {
     items.into_response()
 }
 
-pub(crate) fn imported_members_at(
+pub(crate) fn receiver_members_at(
     documents: &std::collections::HashMap<lsp_types::Url, String>,
     uri: &lsp_types::Url,
     source: &str,
@@ -87,6 +87,22 @@ pub(crate) fn imported_members_at(
     let (file, _) = parse_file(&tokens);
     let resolved = resolve(&file);
     let Binding::Decl(id) = resolved.bindings.get(&tokens[member - 2].span)? else { return None };
+    if resolved.symbols.get(*id).kind == DeclKind::Model {
+        let model = file.decls.iter().find_map(|decl| match decl {
+            Decl::Model(model) if resolved.symbols.lookup_def(&model.name.name) == Some(*id) => Some(model),
+            _ => None,
+        })?;
+        let mut items = CompletionSet::default();
+        for (name, signature) in model.declared_methods().filter(|(name, _)| name.starts_with(prefix)) {
+            items.add(CompletionItem {
+                label: name.into(),
+                kind: Some(CompletionItemKind::METHOD),
+                detail: Some(signature.into()),
+                ..CompletionItem::default()
+            });
+        }
+        return Some(items.into_response());
+    }
     if resolved.symbols.get(*id).kind != DeclKind::Import { return None; }
     let import = file.decls.iter().find_map(|d| match d {
         Decl::Import(i) if i.alias.as_ref().is_some_and(|a| resolved.symbols.lookup_def(&a.name) == Some(*id)) => Some(i),
@@ -442,9 +458,26 @@ mod tests {
         let documents = [(target, "public fn double(n: Int) -> Int:\n    return n * 2\nfn hidden() -> Int:\n    return 0\n".into())].into();
         for partial in ["", "do"] {
             let source = format!("import \"./numbers\" as math\nagent main() -> Int:\n    return math.{partial}\n");
-            let response = imported_members_at(&documents, &uri, &source, Position::new(2, 16 + partial.len() as u32)).unwrap();
+            let response = receiver_members_at(&documents, &uri, &source, Position::new(2, 16 + partial.len() as u32)).unwrap();
             let CompletionResponse::Array(items) = response else { panic!("expected completion items") };
             assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["double"]);
+        }
+    }
+
+    #[test]
+    fn model_completion_follows_the_receiver_declaration() {
+        let uri = lsp_types::Url::parse("file:///example.cor").unwrap();
+        let base = "model media:\n    embeds: 8\n    speaks: wav\n    draws: png\n    transcribes: true\nmodel quiet:\n    transcribes: false\nfn show() -> String:\n";
+        for (access, expected) in [
+            ("media.", vec!["draw", "embed", "speak", "transcribe"]),
+            ("media.sp", vec!["speak"]),
+            ("quiet.", vec![]),
+        ] {
+            let line = format!("    return {access}");
+            let source = format!("{base}{line}\n");
+            let position = Position::new(base.lines().count() as u32, line.len() as u32);
+            let response = receiver_members_at(&Default::default(), &uri, &source, position).unwrap();
+            assert_eq!(labels(response), expected);
         }
     }
 

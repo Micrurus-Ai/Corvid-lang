@@ -26,25 +26,18 @@ impl<'a> Checker<'a> {
             Type::Unknown
         };
         let has = |name: &str| declared.fields.iter().any(|f| f.name.name == name);
-        let transcribes = declared
-            .fields
-            .iter()
-            .any(|f| f.name.name == "transcribes" && matches!(f.value, corvid_ast::DimensionValue::Bool(true)));
-        // What the model declares it does decides its methods (AI breadth
-        // B1), so a wrong call says what the method needs and what the
-        // model does have.
-        let capabilities: Vec<&str> = [(has("embeds"), "`embed(text)`"), (transcribes, "`transcribe(audio)`"), (has("speaks"), "`speak(text)`"), (has("draws"), "`draw(prompt)`")]
-            .into_iter()
-            .filter_map(|(declared, method)| declared.then_some(method))
+        let available = declared.declared_methods().any(|(name, _)| name == field.name);
+        let capabilities: Vec<_> = declared.declared_methods()
+            .map(|(_, signature)| format!("`{signature}`"))
             .collect();
         let what_it_has = if capabilities.is_empty() { "prompts route to it".to_string() } else { format!("it has {}", capabilities.join(" and ")) };
         let refusal = match field.name.as_str() {
-            "embed" if !has("embeds") => Some(format!("it is not an embedding model: `embed(text)` needs `embeds: N`; {what_it_has}")),
-            "transcribe" if !transcribes => {
+            "embed" if !available => Some(format!("it is not an embedding model: `embed(text)` needs `embeds: N`; {what_it_has}")),
+            "transcribe" if !available => {
                 Some(format!("it is not a transcription model: `transcribe(audio)` needs `transcribes: true`; {what_it_has}"))
             }
-            "speak" if !has("speaks") => Some(format!("it is not a speech model: `speak(text)` needs `speaks:` and a format; {what_it_has}")),
-            "draw" if !has("draws") => Some(format!("it is not an image model: `draw(prompt)` needs `draws:` and a format; {what_it_has}")),
+            "speak" if !available => Some(format!("it is not a speech model: `speak(text)` needs `speaks:` and a format; {what_it_has}")),
+            "draw" if !available => Some(format!("it is not an image model: `draw(prompt)` needs `draws:` and a format; {what_it_has}")),
             "embed" | "transcribe" | "speak" | "draw" => None,
             other => Some(format!("a model has no `{other}`; {what_it_has}")),
         };
