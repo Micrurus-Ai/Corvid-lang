@@ -16,6 +16,8 @@ use corvid_syntax::{lex, parse_file};
 use corvid_types::{Checked, CorvidConfig, EffectRegistry};
 use std::path::{Path, PathBuf};
 
+mod models_beside;
+pub(crate) use models_beside::place_models_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
@@ -105,6 +107,10 @@ fn build_native_entry(
                 corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
                     .map_err(|e| anyhow::anyhow!("native codegen failed: {e}"))?;
             carry_config_beside(source_path, &produced)?;
+            // The models it imports travel beside it too (NL-2b).
+            for placed in place_models_beside(source_path, &ir, &produced)? {
+                eprintln!("placed model `{}` beside the binary", placed.display());
+            }
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),

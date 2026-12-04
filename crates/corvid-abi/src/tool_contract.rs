@@ -119,11 +119,13 @@ fn generated_approval_contract(
         .or_else(|| pick_target("external"))
         .or_else(|| tool.params.first().map(|param| param.name.name.clone()))
         .unwrap_or_else(|| tool.name.name.clone());
+    // Exact, held at the largest amount past what `Decimal` holds, as the
+    // cost analysis holds a worst case (exact money XM-3b).
     let max_cost_usd = profiles
         .iter()
         .filter_map(|profile| profile.dimensions.get("cost"))
         .filter_map(cost_value)
-        .sum::<f64>();
+        .fold(corvid_decimal::Decimal::ZERO, corvid_types::effects::amount::add);
     let data_touched = profiles
         .iter()
         .filter_map(|profile| profile.dimensions.get("data"))
@@ -325,10 +327,10 @@ fn dim_value_label(value: &DimensionValue) -> Option<String> {
     }
 }
 
-fn cost_value(value: &DimensionValue) -> Option<f64> {
+fn cost_value(value: &DimensionValue) -> Option<corvid_decimal::Decimal> {
     match value {
-        DimensionValue::Cost(value) => Some(value.to_float()),
-        DimensionValue::Number(value) => Some(*value),
+        DimensionValue::Cost(value) => Some(*value),
+        DimensionValue::Number(value) => Some(corvid_types::effects::amount::from_number(*value)),
         _ => None,
     }
 }

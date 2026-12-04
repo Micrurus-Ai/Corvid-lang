@@ -95,7 +95,7 @@ fn introspection_agent(name: &str, symbol: &str, params: Vec<AbiParam>) -> AbiAg
         return_type: scalar(ScalarTypeName::String),
         return_ownership: None,
         effects: AbiEffects {
-            cost: Some(AbiProjectedUsd { projected_usd: 0.0 }),
+            cost: Some(AbiProjectedUsd { projected_usd: corvid_decimal::Decimal::ZERO }),
             trust_tier: Some("autonomous".to_string()),
             reversibility: Some("reversible".to_string()),
             ..AbiEffects::default()
@@ -106,7 +106,7 @@ fn introspection_agent(name: &str, symbol: &str, params: Vec<AbiParam>) -> AbiAg
             dangerous: false,
             pub_extern_c: true,
         },
-        budget: Some(AbiBudget { usd_per_call: 0.0 }),
+        budget: Some(AbiBudget { usd_per_call: corvid_decimal::Decimal::ZERO }),
         required_capability: None,
         dispatch: None,
         approval_contract: AbiApprovalContract {

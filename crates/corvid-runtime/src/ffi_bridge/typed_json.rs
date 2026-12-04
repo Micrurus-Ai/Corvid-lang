@@ -85,6 +85,26 @@ pub(crate) unsafe fn native_value_from_json(json: &J, plan: *const u8, plan_len:
     }
 }
 
+/// [`native_value_from_json`] for a value the runtime did not make itself,
+/// such as a model's outputs, which can fail the type the program declared:
+/// the decoder's message instead of a panic.
+///
+/// # Safety
+/// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_value_from_json_checked(
+    json: &J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> Result<i64, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::decode(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder)
+        .map(|value| value.bits)
+        .map_err(|error| error.message().to_string())
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring
@@ -186,7 +206,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
         Err(err) => {
             runtime.record_connector_call(&name, false);
             crate::ffi_bridge::panic_if_replay_runtime_error(&format!("corvid: `{name}`"), &err);
-            crate::ffi_bridge::outage::fail_error(format!("corvid: `{name}`: {err}"), &err);
+            crate::ffi_bridge::outage::fail_error(format!("corvid: `{name}`: {err}"), &err, &name);
             unsafe { payload.write(0) };
             return RESULT_TAG_OK;
         }
@@ -199,7 +219,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
         Ok(value) => value,
         Err(error) => match runtime.connector_failure_variant(&name) {
             Some((variant, takes_reason)) => {
-                let reason = format!("the response does not match the declared type {}", error.message());
+                let reason = corvid_public_json::response_mismatch(&plan.root, &types_by_id, &error);
                 let failure = crate::connectors::failure_result(&variant, takes_reason, &reason);
                 corvid_public_json::decode(&failure, &plan.root, &types_by_id, UnknownFields::Ignore, &mut builder)
                     .unwrap_or_else(|e| panic!("internal error: `{name}`'s failure value does not decode: {}", e.message()))
@@ -208,9 +228,17 @@ pub unsafe extern "C" fn corvid_runtime_call(
                 // An answer that does not fit its type is an unusable
                 // reply, an outage on both tiers.
                 runtime.record_connector_call(&name, false);
+                // Worded as the interpreter words it: a connector names the
+                // type its response does not match.
+                let (kind, problem) = if runtime.is_connector_call(&name) {
+                    ("connector", corvid_public_json::response_mismatch(&plan.root, &types_by_id, &error))
+                } else {
+                    ("tool", error.message())
+                };
+                let unusable = format!("unusable reply: {}", corvid_public_json::unusable_answer(kind, &name, &problem));
                 crate::ffi_bridge::outage::fail(
-                    format!("corvid: `{name}`: the answer does not match the declared type {}", error.message()),
-                    true,
+                    format!("corvid: {unusable}"),
+                    Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );
                 unsafe { payload.write(0) };
                 return RESULT_TAG_OK;
@@ -349,6 +377,10 @@ impl ValueBuilder for NativeValues<'_> {
     }
     fn bool(&mut self, value: bool) -> Slot {
         Slot::scalar(i64::from(value))
+    }
+    /// A native tensor object holding the decoded tensor (NL-1).
+    fn tensor(&mut self, tensor: corvid_models::TensorValue) -> Option<Slot> {
+        Some(Slot::reference(super::tensor_object::new_tensor_object(std::sync::Arc::new(tensor))))
     }
     fn nothing(&mut self) -> Slot {
         Slot::scalar(0)
@@ -540,6 +572,11 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     /// A Bool occupies the low byte of its slot.
     fn bool(&mut self, value: &Slot) -> Result<bool, String> {
         Ok(value.bits & 0xff != 0)
+    }
+    /// The tensor a native tensor object holds (NL-1).
+    fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
+        // SAFETY: a native Tensor slot holds a live tensor object.
+        Ok(unsafe { super::tensor_object::tensor_of(value.bits as *const c_void) }.as_ref().clone())
     }
     fn string(&mut self, value: &Slot) -> Result<String, String> {
         // SAFETY: a native String slot holds a live descriptor pointer;

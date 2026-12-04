@@ -337,7 +337,7 @@ impl<'ir> Interpreter<'ir> {
         let zero = || match untainted(&column_ty) {
             Type::Decimal => Ok(Value::Decimal(corvid_decimal::Decimal::parse("0").map_err(|e| fail(e.to_string()))?)),
             Type::Duration => Ok(Value::Duration(corvid_time::Duration::from_nanoseconds(0).map_err(|e| fail(e.to_string()))?)),
-            other => Err(fail(format!("`{name}` cannot add a `{}` column", other.display_name()))),
+            other => Err(fail(format!("`{name}` cannot add a `{}` column", self.ir.type_name(other)))),
         };
         let integer_total = matches!(untainted(&column_ty), Type::Int);
         match aggregate.op {
@@ -688,7 +688,7 @@ impl<'ir> Interpreter<'ir> {
                     .ok_or_else(|| format!("a `{}` row has no `{}`", record.name, field.name))?;
                 match &sealing {
                     Some((key, row_key)) if corvid_runtime::tables::is_sealed_column(&field.ty) => {
-                        seal_column(key, &field_value, &sealed_context(table, &field.name, row_key))
+                        seal_column(key.current(), &field_value, &sealed_context(table, &field.name, row_key))
                             .map_err(|reason| format!("column `{}` of table `{}`: {reason}", field.name, record.name))
                     }
                     _ => self.to_column(&field_value, &field.ty),
@@ -700,14 +700,16 @@ impl<'ir> Interpreter<'ir> {
     /// The data key of a table with `Secret` columns, or `None` when it
     /// has none. The checker allows such columns only under a declared
     /// key, so a missing one here is the secret store's.
-    fn sealing_key(&self, record: &IrType, table: &IrTable) -> Result<Option<Arc<corvid_crypto::DataKey>>, String> {
+    fn sealing_key(&self, record: &IrType, table: &IrTable) -> Result<Option<Arc<corvid_crypto::Keyring>>, String> {
         if !record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty)) {
             return Ok(None);
         }
         let Some(secret) = &table.database.encryption_key_secret else {
             return Err(format!("table `{}` has `Secret` columns, but its database declares no data key", table.name));
         };
-        self.runtime.data_key(&table.database.name, secret).map(Some)
+        self.runtime
+            .data_keyring(&table.database.name, secret, table.database.encryption_previous_secret.as_deref())
+            .map(|ring| Some(Arc::new(ring)))
     }
 
     /// A stored row as a record value.
@@ -814,14 +816,14 @@ impl<'ir> Interpreter<'ir> {
             // Embeddings E2b — the vector, with its model's identity.
             (ColumnKind::Embedding { .. }, Value::Tensor(tensor)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the column holds {}", ty.display_name()));
+                    return Err(format!("an embedding where the column holds {}", self.ir.type_name(ty)));
                 };
                 let corvid_models::TensorData::Float32(values) = &tensor.data else {
                     return Err(format!("a `{}` embedding holds numbers that are not 32-bit floats", of.model));
                 };
                 DbValue::Bytes(corvid_runtime::embedding_column::encode(&self.embedding_identity(&of.model)?, values)?)
             }
-            (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), ty.display_name())),
+            (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), self.ir.type_name(ty))),
         })
     }
 
@@ -834,7 +836,7 @@ impl<'ir> Interpreter<'ir> {
         }
         if kind == ColumnKind::Json {
             let DbValue::Text(json) = column else {
-                return Err(format!("the database holds {column:?} where JSON text for {} belongs", ty.display_name()));
+                return Err(format!("the database holds {column:?} where JSON text for {} belongs", self.ir.type_name(ty)));
             };
             return decode_public_json_text(&json, ty, &self.types_by_id, UnknownFields::Ignore).map_err(|e| e.message());
         }
@@ -852,7 +854,7 @@ impl<'ir> Interpreter<'ir> {
             // checked when the table was first used (embeddings E3b).
             (ColumnKind::Embedding { dimension }, DbValue::Text(text)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
                 let values = corvid_runtime::embedding_column::parse_vector_text(&text, &of.model, dimension)?;
                 let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
@@ -860,14 +862,14 @@ impl<'ir> Interpreter<'ir> {
             }
             (ColumnKind::Embedding { dimension }, DbValue::Bytes(bytes)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
                 let values = corvid_runtime::embedding_column::decode(&bytes, &of.model, &self.embedding_identity(&of.model)?, dimension)?;
                 let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
                 Value::Tensor(Arc::new(tensor))
             }
             (_, column) => {
-                return Err(format!("the database holds {column:?} where the declaration says {}", ty.display_name()))
+                return Err(format!("the database holds {column:?} where the declaration says {}", self.ir.type_name(ty)))
             }
         };
         Ok(if nullable { Value::OptionSome(BoxedValue::new(scalar)) } else { scalar })
@@ -902,7 +904,7 @@ fn seal_secret(key: &corvid_crypto::DataKey, secret: &corvid_crypto::Secret, con
 }
 
 /// A sealed column opened for its row, as the `Secret` it holds.
-fn open_column(key: &corvid_crypto::DataKey, column: DbValue, ty: &Type, context: &[u8]) -> Result<Value, String> {
+fn open_column(key: &corvid_crypto::Keyring, column: DbValue, ty: &Type, context: &[u8]) -> Result<Value, String> {
     let nullable = matches!(untainted(ty), Type::Option(_));
     let sealed = match column {
         DbValue::Null if nullable => return Ok(Value::OptionNone),

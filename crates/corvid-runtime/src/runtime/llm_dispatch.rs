@@ -213,7 +213,11 @@ impl Runtime {
                         result: recorded,
                     });
                 }
-                return Err(e);
+                // The program never receives the secret's text either.
+                return Err(match &revealed {
+                    Some(revealed) => revealed.scrubbed_error(e),
+                    None => e,
+                });
             }
         };
         if self.tracer.is_enabled() {
@@ -1192,9 +1196,10 @@ impl Runtime {
                 "total_tokens": usage_record.total_tokens,
                 "cache_read_tokens": usage_record.cache_read_tokens,
                 "cache_write_tokens": usage_record.cache_write_tokens,
-                "cost_usd": if journaled { 0.0 } else { usage_record.cost_usd.to_float() },
+                // Exact, by `json_number`'s rule (exact money XM-3).
+                "cost_usd": crate::lineage::amount_json(if journaled { corvid_decimal::Decimal::ZERO } else { usage_record.cost_usd }),
                 "journaled": journaled,
-                "journal_cost_usd": journaled.then(|| usage_record.cost_usd.to_float()),
+                "journal_cost_usd": journaled.then(|| crate::lineage::amount_json(usage_record.cost_usd)),
                 "cost_known": usage_record.cost_known,
                 "prices": prices.map(|prices| prices.per_million_json()),
                 "currency": "USD",
@@ -1273,7 +1278,7 @@ impl Runtime {
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
             // re-chunk at the recorded boundaries.
-            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true, false).await?;
+            let resp = self.call_llm_ref_streamed(req.as_ref(), None, false, true, false, None).await?;
             let text = match resp.value {
                 serde_json::Value::String(s) => s,
                 other => other.to_string(),
@@ -1464,6 +1469,18 @@ impl Runtime {
         self.call_llm_ref_impl(req, trace_rendered, false).await
     }
 
+    /// `with batch` from native code (batch requests BR-5a): the path
+    /// [`Self::call_llm_batch`] takes, with its refusals outside a durable
+    /// job and to a provider with no batch API, for a request the native
+    /// bridge holds borrowed.
+    pub async fn call_llm_ref_batch_with_trace_rendered(
+        &self,
+        req: LlmRequestRef<'_>,
+        trace_rendered: Option<&str>,
+    ) -> Result<LlmResponse, RuntimeError> {
+        self.call_llm_ref_streamed(req, trace_rendered, false, false, true, None).await
+    }
+
     /// Borrowed LLM-call path for native bridges that already hold prompt and
     /// rendered text as borrowed strings and only need owned clones when
     /// tracing or provider JSON construction requires them.
@@ -1477,7 +1494,7 @@ impl Runtime {
         trace_rendered_override: Option<&str>,
         cacheable: bool,
     ) -> Result<LlmResponse, RuntimeError> {
-        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false, false).await
+        self.call_llm_ref_streamed(req, trace_rendered_override, cacheable, false, false, None).await
     }
 
     /// Call an LLM through the provider's batch API (`with batch`, batch
@@ -1489,7 +1506,16 @@ impl Runtime {
         if req.model.is_empty() {
             req.model = self.default_model().to_owned();
         }
-        self.call_llm_ref_streamed(req.as_ref(), None, false, false, true).await
+        self.call_llm_ref_streamed(req.as_ref(), None, false, false, true, None).await
+    }
+
+    /// One model turn of a function-calling prompt sent `with batch`
+    /// (batch requests BR-6): its own batch, under `label`, the turn's place
+    /// in the prompt's conversation, so each turn has its own custom id and
+    /// the job waits between turns. The prompt's conversation journal keeps
+    /// the turns themselves.
+    pub async fn call_llm_batch_turn(&self, req: LlmRequestRef<'_>, label: &str) -> Result<LlmResponse, RuntimeError> {
+        self.call_llm_ref_streamed(req, None, false, false, true, Some(label)).await
     }
 
     /// `call_llm_ref_impl`, told whether the call is a streamed prompt's,
@@ -1501,6 +1527,7 @@ impl Runtime {
         cacheable: bool,
         streamed: bool,
         batch: bool,
+        turn_label: Option<&str>,
     ) -> Result<LlmResponse, RuntimeError> {
         let req = if req.model.is_empty() {
             req.with_model(self.default_model())
@@ -1632,11 +1659,16 @@ impl Runtime {
         } else if let Some(adapter) = &batch_adapter {
             // A batch call has no fallback: another model would be an
             // ordinary call at the ordinary price.
-            let super::job_journal::Journaled::Record(label) = &journaled else {
-                return Err(RuntimeError::Other(format!(
-                    "the prompt `{}` is sent `with batch` from inside a function-calling prompt's function, whose calls that prompt journals itself; call it from the agent instead",
-                    req.prompt
-                )));
+            let label = match (&journaled, turn_label) {
+                (super::job_journal::Journaled::Record(label), _) => label.as_str(),
+                // A function-calling prompt's turn, journaled by the prompt.
+                (_, Some(label)) => label,
+                _ => {
+                    return Err(RuntimeError::Other(format!(
+                        "the prompt `{}` is sent `with batch` from inside a function-calling prompt's function, whose calls that prompt journals itself; call it from the agent instead",
+                        req.prompt
+                    )))
+                }
             };
             actual_adapter = Some(adapter.serving_adapter_name().to_string());
             self.batch_answer(&req, label, adapter.as_ref()).await?
@@ -1930,9 +1962,22 @@ impl Runtime {
     }
 }
 
-fn estimate_tokens(text: &str) -> u64 {
-    (text.len() as u64).div_ceil(4).max(1)
+/// A rough count of the tokens in `text`, a quarter of its characters
+/// (at least 1 when it is not empty): what model selection, costs and
+/// fallbacks estimate with before a provider reports the real count. The
+/// interpreter and native code both use this one rule.
+pub fn estimate_tokens(text: &str) -> u64 {
+    let chars = text.chars().count() as u64;
+    if chars == 0 {
+        0
+    } else {
+        (chars / 4).max(1)
+    }
 }
+
+/// The completion tokens a call is estimated at when its prompt sets no
+/// `max_tokens`.
+pub const DEFAULT_COMPLETION_TOKEN_ESTIMATE: u64 = 256;
 
 fn approval_token_id(
     run_id: &str,

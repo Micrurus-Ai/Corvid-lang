@@ -17,7 +17,11 @@
 use crate::migrate_cmd::{migration_version, scan_migration_files};
 use crate::migrate_postgres;
 use anyhow::{bail, Context, Result};
-use corvid_runtime::tables::{create_table_sql_on, plan_index_changes, plan_table_change, StoredColumn, TableEngine, TableSchema};
+use corvid_runtime::tables::{
+    create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, StoredColumn, TableEngine,
+    TableSchema, EMBEDDING_RECORD_TABLE,
+};
+use std::collections::HashMap;
 use rusqlite::Connection;
 use std::path::Path;
 
@@ -130,6 +134,54 @@ impl History<'_, '_> {
         }
     }
 
+    /// Each `(column, model identity)` the history records for `table`
+    /// (embedding models MI-1); empty when it records none.
+    fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>> {
+        match self {
+            History::Sqlite(connection) => {
+                let exists: i64 = connection.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [EMBEDDING_RECORD_TABLE],
+                    |row| row.get(0),
+                )?;
+                if exists == 0 {
+                    return Ok(Vec::new());
+                }
+                let mut statement = connection.prepare(&format!(
+                    "SELECT \"column_name\", \"model_identity\" FROM \"{EMBEDDING_RECORD_TABLE}\" WHERE \"table_name\" = ?1"
+                ))?;
+                let rows = statement.query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            }
+            History::Postgres(tx) => migrate_postgres::recorded_models(tx, table),
+        }
+    }
+
+    /// The model each of `schema`'s embedding columns, under its name or
+    /// the name it is renamed from, records in its PostgreSQL comment, as
+    /// histories written before the record table did. SQLite has none.
+    fn legacy_comments(&mut self, schema: &TableSchema) -> Result<HashMap<String, String>> {
+        let History::Postgres(tx) = self else { return Ok(HashMap::new()) };
+        let mut comments = HashMap::new();
+        for (column, _) in &schema.embedding_models {
+            let old = schema.renamed.iter().filter(|(field, _)| field == column).map(|(_, old)| old);
+            for name in std::iter::once(column).chain(old) {
+                if let Some(identity) = migrate_postgres::comment_identity(tx, &schema.name, name)? {
+                    comments.insert(name.clone(), identity);
+                }
+            }
+        }
+        Ok(comments)
+    }
+
+    /// The statements bringing `schema`'s embedding records to its
+    /// declarations, or why they cannot.
+    fn plan_records(&mut self, schema: &TableSchema) -> Result<std::result::Result<Vec<String>, Vec<String>>> {
+        let recorded = self.recorded_models(&schema.name)?;
+        let comments = self.legacy_comments(schema)?;
+        Ok(plan_embedding_records(schema, &recorded, &|column| comments.get(column).cloned()))
+    }
+
     /// The names of a table's indexes as the migrations left them, not
     /// counting the one SQLite makes for a key.
     fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
@@ -171,6 +223,24 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
             Err(reasons) => refusals.extend(reasons),
         }
     }
+    // Each embedding column's model, read from the history as it stands:
+    // a column made for another model than it now declares is refused
+    // before any migration is written (embedding models MI-1).
+    let mut records = String::new();
+    let mut recorded_tables: Vec<&TableSchema> = Vec::new();
+    for schema in schemas {
+        match history.plan_records(schema)? {
+            Ok(statements) if statements.is_empty() => {}
+            Ok(statements) => {
+                for statement in statements {
+                    records.push_str(&statement);
+                    records.push('\n');
+                }
+                recorded_tables.push(schema);
+            }
+            Err(reasons) => refusals.extend(reasons),
+        }
+    }
     if !refusals.is_empty() {
         for refusal in &refusals {
             eprintln!("refused: {refusal}");
@@ -192,6 +262,13 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
             sql.push_str(statement);
             sql.push('\n');
         }
+        sql.push('\n');
+    }
+    if !records.is_empty() {
+        sql.push_str("-- Record the model each embedding column is made for.\n");
+        sql.push_str(&create_record_table_sql());
+        sql.push('\n');
+        sql.push_str(&records);
         sql.push('\n');
     }
     // Indexes are planned against the tables as these changes leave them:
@@ -232,11 +309,15 @@ fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], histo
         if !plan_index_changes(schema, &history.stored_indexes(&schema.name)?).is_empty() {
             bail!("the planned migration leaves the indexes of table `{}` different from its queries; this is a planner bug", schema.name);
         }
+        if !matches!(history.plan_records(schema)?, Ok(statements) if statements.is_empty()) {
+            bail!("the planned migration leaves the embedding models of table `{}` unrecorded; this is a planner bug", schema.name);
+        }
     }
 
-    let verb = if changed.is_empty() && indexed.iter().all(|t| created.iter().any(|c| c.name == t.name)) { "create" } else { "change" };
+    let only_created = |tables: &[&TableSchema]| tables.iter().all(|t| created.iter().any(|c| c.name == t.name));
+    let verb = if changed.is_empty() && only_created(&indexed) && only_created(&recorded_tables) { "create" } else { "change" };
     let mut names: Vec<&str> = created.iter().copied().chain(changed.iter().map(|(t, _)| *t)).map(|t| t.name.as_str()).collect();
-    for table in &indexed {
+    for table in indexed.iter().chain(&recorded_tables) {
         if !names.contains(&table.name.as_str()) {
             names.push(&table.name);
         }

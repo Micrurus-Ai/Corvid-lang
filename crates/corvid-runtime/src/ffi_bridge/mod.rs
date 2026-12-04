@@ -47,7 +47,9 @@ use std::path::PathBuf;
 mod equality;
 mod number_text;
 pub(crate) mod outage;
-mod budget_exports;
+pub(crate) mod library_lock;
+mod agent_frame_exports;
+pub(crate) mod budget_exports;
 // Where corosensei has a backend; see the dependency in Cargo.toml.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod arm_scheduler;
@@ -56,6 +58,9 @@ pub mod parallel_run;
 mod waiting;
 pub use waiting::{before_tool_call, wait};
 mod secret_object;
+pub mod tensor_object;
+pub mod model_exports;
+mod media_exports;
 mod response_exports;
 mod approval_exports;
 mod bytes;

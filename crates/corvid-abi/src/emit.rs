@@ -157,7 +157,11 @@ pub fn emit_abi(
         })
         .collect();
 
-    let approval_sites = collect_all_approval_sites(file, resolved, registry);
+    let mut approval_sites = collect_all_approval_sites(file, resolved, registry);
+    for site in &mut approval_sites {
+        let span = &site.declared_at.source_span;
+        site.declared_at.source_line = source_line(opts.source_text, Span::new(span.start, span.end));
+    }
 
     CorvidAbi {
         corvid_abi_version: crate::schema::CORVID_ABI_VERSION,
@@ -376,7 +380,7 @@ fn emit_ir_only_agent(agent: &IrAgent, resolved: &Resolved, names: &StructNames)
         },
         budget: agent
             .cost_budget
-            .map(|usd_per_call| AbiBudget { usd_per_call }),
+            .map(|budget| AbiBudget { usd_per_call: budget }),
         required_capability: None,
         dispatch: None,
         approval_contract: AbiApprovalContract {
@@ -871,7 +875,7 @@ fn walk_ir_expr_for_prompt(
             }
         }
         IrExprKind::Call { kind, args, .. } => {
-            if let IrCallKind::Prompt { def_id } = kind {
+            if let IrCallKind::Prompt { def_id, .. } = kind {
                 if let Some(prompt) = prompt_map.get(def_id) {
                     *found = emit_prompt_dispatch(prompt);
                     if found.is_some() {
@@ -960,12 +964,10 @@ fn extract_budget(constraints: &[corvid_ast::EffectConstraint]) -> Option<AbiBud
     constraints.iter().find_map(|constraint| {
         if constraint.dimension.name == "budget" || constraint.dimension.name == "cost" {
             match &constraint.value {
-                Some(DimensionValue::Cost(value)) => Some(AbiBudget {
-                    usd_per_call: value.to_float(),
-                }),
-                Some(DimensionValue::Number(value)) => Some(AbiBudget {
-                    usd_per_call: *value,
-                }),
+                Some(DimensionValue::Cost(value)) => Some(AbiBudget { usd_per_call: *value }),
+                // A plain number, read exactly as the shortest decimal
+                // that reads back as it.
+                Some(DimensionValue::Number(value)) => corvid_decimal::Decimal::from_float(*value).ok().map(|usd_per_call| AbiBudget { usd_per_call }),
                 _ => None,
             }
         } else {

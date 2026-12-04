@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 const TABLE_TOOL_PREFIX: &str = "table:";
 
 /// The host event a model call's usage is recorded as.
-pub(crate) const LLM_USAGE_EVENT: &str = "llm.usage";
+pub const LLM_USAGE_EVENT: &str = "llm.usage";
 
 /// The host event `corvid serve` writes first in each request's run
 /// (lineage L3b), with the request's `method` and `route`. The projection
@@ -196,14 +196,15 @@ impl RunLineage {
                         let count = |key: &str| payload.get(key).and_then(|v| v.as_u64()).unwrap_or(0);
                         span.tokens_in = count("prompt_tokens");
                         span.tokens_out = count("completion_tokens");
-                        span.cost_usd = payload
-                            .get("cost_usd")
-                            .and_then(|v| v.as_f64())
-                            .filter(|cost| cost.is_finite() && *cost >= 0.0)
-                            .unwrap_or(0.0);
+                        // A number from an event recorded before exact
+                        // money, or decimal text. One that reads as no
+                        // spend (negative, or not an amount) is an
+                        // unknown cost, never $0 (exact money XM-3).
+                        let spent = payload.get("cost_usd").and_then(crate::lineage::spend_from_json);
+                        span.cost_usd = spent.unwrap_or(corvid_decimal::Decimal::ZERO);
                         // An event recorded before model prices MP-3 has
                         // no flag, and reads as known, as it did.
-                        span.cost_known = payload.get("cost_known").and_then(|v| v.as_bool()).unwrap_or(true);
+                        span.cost_known = spent.is_some() && payload.get("cost_known").and_then(|v| v.as_bool()).unwrap_or(true);
                         if let Some(model) = payload.get("model").and_then(|m| m.as_str()).filter(|m| !m.is_empty()) {
                             span.model_id = model.to_string();
                         }
@@ -622,9 +623,9 @@ mod tests {
             result(4),
             completed(5, None),
         ]);
-        let usage: Vec<_> = lineage[1..].iter().map(|s| (s.tokens_in, s.tokens_out, s.cost_usd, s.model_id.as_str())).collect();
-        assert_eq!(usage[0], (120, 7, 0.0042, "fallback"), "the model actually used, after any fallback");
-        assert_eq!(usage[1], (80, 7, 0.0, "fallback"), "a cost that is not a number counts as none");
+        let usage: Vec<_> = lineage[1..].iter().map(|s| (s.tokens_in, s.tokens_out, s.cost_usd.to_string(), s.cost_known, s.model_id.as_str())).collect();
+        assert_eq!(usage[0], (120, 7, "0.0042".to_string(), true, "fallback"), "the model actually used, after any fallback");
+        assert_eq!(usage[1], (80, 7, "0".to_string(), false, "fallback"), "a cost that is not an amount is unknown, never $0");
     }
 
     #[test]
@@ -812,7 +813,7 @@ mod tests {
         );
         let report = lineage.iter().find(|s| s.name == "report").unwrap();
         assert_eq!(parent_of(report).as_deref(), Some("main"), "a step after the join belongs to the caller");
-        assert!(lineage.iter().all(|s| s.kind != LineageKind::ParallelBranch || s.cost_usd == 0.0));
+        assert!(lineage.iter().all(|s| s.kind != LineageKind::ParallelBranch || s.cost_usd.is_zero()));
     }
 
     /// A trace written before branches were recorded still shows one branch

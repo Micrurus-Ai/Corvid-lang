@@ -103,7 +103,7 @@ fn emit_stringify_arg(
         other => Err(CodegenError::not_supported(
             format!(
                 "prompt argument type `{}` is not yet supported in template interpolation — the native prompt bridge currently supports only Int / Bool / Float / String; Struct / List interpolation is not implemented yet",
-                other.display_name()
+                runtime.type_name(&other)
             ),
             span,
         )),
@@ -138,7 +138,7 @@ fn emit_citation_text(
         other => Err(CodegenError::not_supported(
             format!(
                 "`cites ... strictly` for `{}` is not yet supported by native codegen; use Grounded<String> or a scalar grounded context",
-                other.display_name()
+                runtime.type_name(&other)
             ),
             span,
         )),
@@ -220,7 +220,7 @@ fn emit_grounded_prompt_attestation(
                 return Err(CodegenError::not_supported(
                     format!(
                         "prompt grounded return `{}` is not yet supported at the native ABI boundary",
-                        other.display_name()
+                        runtime.type_name(&other)
                     ),
                     span,
                 ))
@@ -241,6 +241,7 @@ pub(super) fn lower_prompt_call(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     def_id: DefId,
+    route_arm: Option<LocalId>,
     callee_name: &str,
     args: &[IrExpr],
     current_return_ty: &Type,
@@ -266,6 +267,14 @@ pub(super) fn lower_prompt_call(
             )
         })?;
 
+    // A clause native code does not honour is refused by name, never
+    // ignored (see `prompt_support`).
+    if let Some(clause) = crate::prompt_support::native_prompt_refusal(&prompt) {
+        return Err(CodegenError::not_supported(
+            format!("prompt `{}` declares {clause}, which runs on the interpreter tier for now", prompt.name),
+            span,
+        ));
+    }
     if prompt.params.len() != args.len() {
         return Err(CodegenError::cranelift(
             format!(
@@ -277,14 +286,6 @@ pub(super) fn lower_prompt_call(
         ));
     }
 
-    // `with batch` runs in the interpreter's durable jobs for now (batch
-    // requests BR-3); refused here, never sent as an ordinary call.
-    if prompt.batch {
-        return Err(CodegenError::not_supported(
-            format!("prompt `{}` is sent `with batch`, which runs on the interpreter tier for now; native batch calls are planned", prompt.name),
-            span,
-        ));
-    }
     let pinned_locals = runtime.prompt_pins.get(&span);
     let mut arg_vals: Vec<ClValue> = Vec::with_capacity(args.len());
     let outer_temporaries = runtime.return_temporaries.borrow().len();
@@ -335,7 +336,7 @@ pub(super) fn lower_prompt_call(
             return Err(CodegenError::not_supported(
                 format!(
                     "prompt `{callee_name}` takes a `{}`, which has no native JSON form; use the interpreter tier",
-                    shown.display_name()
+                    runtime.type_name(&shown)
                 ),
                 arg.span,
             ));
@@ -365,7 +366,35 @@ pub(super) fn lower_prompt_call(
     };
 
     let prompt_name_val = emit_string_const(builder, module, runtime, &prompt.name, span)?;
-    let model_val = emit_string_const(builder, module, runtime, "", span)?;
+    // The model an unconditional `route: _ -> model` names, else the
+    // runtime's default; every other clause was refused above.
+    // A route with guards: the arm the expansion chose (native prompt
+    // routes GR-1), read here to pick the arm's model.
+    let arm = match route_arm {
+        Some(local) => {
+            let (var, _) = env.get(&local).ok_or_else(|| CodegenError::cranelift("route arm local is unbound", span))?;
+            Some(builder.use_var(*var))
+        }
+        None if prompt.route.iter().any(|arm| matches!(arm.pattern, corvid_ir::IrRoutePattern::Guard(_))) => {
+            return Err(CodegenError::not_supported(
+                format!("prompt `{}`: a route with guards whose arm was not chosen before the call", prompt.name),
+                span,
+            ));
+        }
+        None => None,
+    };
+    let model_val = match arm {
+        Some(arm) => {
+            let mut chosen = emit_string_const(builder, module, runtime, "", span)?;
+            for (index, route) in prompt.route.iter().enumerate() {
+                let name = emit_string_const(builder, module, runtime, &route.model_name, span)?;
+                let here = builder.ins().icmp_imm(IntCC::Equal, arm, index as i64);
+                chosen = builder.ins().select(here, name, chosen);
+            }
+            chosen
+        }
+        None => emit_string_const(builder, module, runtime, crate::prompt_support::native_prompt_model(&prompt).unwrap_or(""), span)?,
+    };
     let trace_payload = super::runtime::json_trace_payload(builder, module, runtime, &arg_json, span)?;
 
     let bridge_return_ty = match return_ty {
@@ -388,7 +417,7 @@ pub(super) fn lower_prompt_call(
         return Err(CodegenError::not_supported(
             format!(
                 "prompt `{callee_name}` returns `{}`, which has no native JSON form; use the interpreter tier",
-                reply_ty.display_name()
+                runtime.type_name(&reply_ty)
             ),
             span,
         ));
@@ -404,6 +433,11 @@ pub(super) fn lower_prompt_call(
     // `.rodata`: an immortal string, never released.
     let schema_val = emit_string_const(builder, module, runtime, &schema_text, span)?;
     let repair_attempts = builder.ins().iconst(I64, prompt.repair_attempts.unwrap_or(0) as i64);
+    // The prompt's declared cost as exact decimal text, charged when its
+    // model's price charges nothing, as the interpreter charges it (exact
+    // money XM-2); empty when it declares none.
+    let declared_cost_text = if prompt.effect_cost.is_zero() { String::new() } else { prompt.effect_cost.canonical_text().to_string() };
+    let declared_cost = emit_string_const(builder, module, runtime, &declared_cost_text, span)?;
     let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, reply_ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
@@ -413,6 +447,44 @@ pub(super) fn lower_prompt_call(
     let payload_slot =
         builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
     let payload = builder.ins().stack_addr(I64, payload_slot, 0);
+    // `with batch` (batch requests BR-5a): the runtime's batch path, with
+    // the interpreter's refusals outside a durable job and to a provider
+    // with no batch API; never sent as an ordinary call.
+    let batch = builder.ins().iconst(I64, i64::from(prompt.batch));
+    // Sampling resolved as the interpreter resolves it: the prompt's own
+    // settings, then the routed model's declared ones.
+    let routed = crate::prompt_support::native_prompt_model(&prompt);
+    let model_decl = |name: &str| runtime.ir_models.iter().find(|model| model.name == name);
+    let sampling = prompt.sampling(routed.and_then(model_decl));
+    let mut temperature = builder.ins().f64const(sampling.temperature.unwrap_or(f64::NAN));
+    let mut top_p = builder.ins().f64const(sampling.top_p.unwrap_or(f64::NAN));
+    let mut max_tokens = builder.ins().iconst(I64, sampling.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
+    if let Some(arm) = arm {
+        // Each arm's model has its own declared sampling.
+        for (index, route) in prompt.route.iter().enumerate() {
+            let here = builder.ins().icmp_imm(IntCC::Equal, arm, index as i64);
+            let own = prompt.sampling(model_decl(&route.model_name));
+            let t = builder.ins().f64const(own.temperature.unwrap_or(f64::NAN));
+            let p = builder.ins().f64const(own.top_p.unwrap_or(f64::NAN));
+            let m = builder.ins().iconst(I64, own.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
+            temperature = builder.ins().select(here, t, temperature);
+            top_p = builder.ins().select(here, p, top_p);
+            max_tokens = builder.ins().select(here, m, max_tokens);
+        }
+    }
+    // The unconditional route's arm, the first, records its selection as
+    // on the interpreter.
+    let route_arm = match arm {
+        // -2: a guarded route where no arm held, which the runtime fails
+        // with `NoMatchingRoute`, as the interpreter does.
+        Some(arm) => {
+            let none = builder.ins().icmp_imm(IntCC::SignedLessThan, arm, 0);
+            let no_match = builder.ins().iconst(I64, -2);
+            builder.ins().select(none, no_match, arm)
+        }
+        None => builder.ins().iconst(I64, if routed.is_some() { 0 } else { -1 }),
+    };
+    let prompt_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -425,10 +497,17 @@ pub(super) fn lower_prompt_call(
             trace_payload.values_ptr,
             schema_val,
             repair_attempts,
+            declared_cost,
             plan,
             plan_len,
             table,
             payload,
+            batch,
+            temperature,
+            top_p,
+            max_tokens,
+            route_arm,
+            prompt_max_tokens,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

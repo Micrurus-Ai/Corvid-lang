@@ -1023,7 +1023,7 @@ impl Resolver {
                 let unit = match name.name.as_str() {
                     "None" => Some(crate::scope::BuiltIn::None),
                     "Deleted" => Some(crate::scope::BuiltIn::Deleted),
-                    _ => None,
+                    other => corvid_ast::FailureKind::from_name(other).map(crate::scope::BuiltIn::FailureCase),
                 };
                 if let Some(unit) = unit {
                     self.bindings.insert(name.span, Binding::BuiltIn(unit));
@@ -1209,10 +1209,19 @@ impl Resolver {
                 self.pop_scope();
             }
             Expr::TryPropagate { inner, .. } => self.resolve_expr(inner),
-            Expr::TryRetry { body, fallback, .. } => {
+            Expr::TryRetry { body, fallback, failure, .. } => {
                 self.resolve_expr(body);
                 if let Some(fallback) = fallback {
+                    // `else failure -> ...` binds the failure for the
+                    // fallback alone.
+                    self.push_scope();
+                    if let Some(failure) = failure {
+                        let id = self.fresh_local();
+                        self.current_scope_mut().insert(&failure.name, id);
+                        self.bindings.insert(failure.span, Binding::Local(id));
+                    }
                     self.resolve_expr(fallback);
+                    self.pop_scope();
                 }
             }
             Expr::TrustBoundary { inner, .. } => self.resolve_expr(inner),

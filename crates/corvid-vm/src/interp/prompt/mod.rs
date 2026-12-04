@@ -20,7 +20,7 @@ pub(crate) use model_json::{from_model_json, to_model_json, to_model_text};
 /// The program's declared types, by id, as the prompt renderers need them.
 pub(crate) type TypesById<'a> = std::collections::HashMap<corvid_resolve::DefId, &'a corvid_ir::IrType>;
 
-pub(super) const DEFAULT_COMPLETION_TOKEN_ESTIMATE: u64 = 256;
+pub(super) use corvid_runtime::DEFAULT_COMPLETION_TOKEN_ESTIMATE;
 
 struct PromptCallResult {
     value: Value,
@@ -106,7 +106,7 @@ impl<'ir> Interpreter<'ir> {
                     Some((provenance, confidence)) => Value::Grounded(crate::value::GroundedValue::with_confidence(item, provenance.clone(), *confidence)),
                     None => item,
                 };
-                let (cost, tokens) = if index == last { (result.cost.to_float(), result.tokens) } else { (0.0, 0) };
+                let (cost, tokens) = if index == last { (result.cost, result.tokens) } else { (corvid_decimal::Decimal::ZERO, 0) };
                 StreamChunk::with_metrics(item, cost, result.confidence, tokens)
             })
             .collect()
@@ -152,7 +152,7 @@ impl<'ir> Interpreter<'ir> {
         if matches!(&prompt.return_ty, Type::Stream(_)) {
             let chunk = StreamChunk::with_metrics(
                 result.value,
-                result.cost.to_float(),
+                result.cost,
                 result.confidence,
                 result.tokens,
             );
@@ -726,6 +726,7 @@ pub(crate) async fn judge_score(
 ) -> Result<f64, String> {
     let req = corvid_runtime::llm::LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "__corvid_eval_judge".to_string(),
         model: String::new(),
         rendered: format!(

@@ -559,9 +559,15 @@ server customer_support_agent_api:
     route GET "/jobs/policy-reindex/mock" -> json SupportJobRun uses policy_search:
         return policy_reindex_job("tenant-1", "support_policies")
 
-schedule "0 * * * *" zone "America/New_York" -> sla_breach_scan_job("tenant-1", "business_hour") uses ticket_read
-schedule "0 2 * * *" zone "America/New_York" -> nightly_csat_rollup_job("tenant-1", "business_day") uses ticket_read
-schedule "0 3 * * *" zone "America/New_York" -> policy_reindex_job("tenant-1", "support_policies") uses policy_search
+schedule "0 * * * *" zone "America/New_York" -> sla_breach_scan_job("tenant-1", "business_hour") uses ticket_read:
+    missed: run once
+    retries: 3
+schedule "0 2 * * *" zone "America/New_York" -> nightly_csat_rollup_job("tenant-1", "business_day") uses ticket_read:
+    missed: run once
+    retries: 3
+schedule "0 3 * * *" zone "America/New_York" -> policy_reindex_job("tenant-1", "support_policies") uses policy_search:
+    missed: run once
+    retries: 3
 
 # Directly-embeddable C-ABI entrypoint (see PKA). The full struct-typed
 # surface (auth / jobs / approvals / reply-send) rides the catalog ABI.

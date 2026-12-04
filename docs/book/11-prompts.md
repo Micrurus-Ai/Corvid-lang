@@ -331,9 +331,14 @@ agent overnight(ticket: String) -> String:
 - Called outside a durable job, a batch prompt is refused by name, because
   only a job can wait hours for it. A provider with no batch API is refused
   too. Neither is ever sent as an ordinary call at the ordinary price.
-- A prompt that streams, calls functions, makes several model calls per call
-  (`progressive`, `ensemble`, `adversarial`), or is routed to a local model is a
-  compile error (`E0260`).
+- A prompt that calls functions sends each model turn as its own batch: the job
+  waits for the turn's answer, runs the functions it asks for, journals their
+  results, then sends the next turn. Each turn has its own custom id, so none is
+  paid for twice. OpenAI and Anthropic both answer with function calls, through
+  OpenAI Batch and Message Batches; a provider that cannot is refused by name.
+- A prompt that streams, makes several model calls per call (`progressive`,
+  `ensemble`, `adversarial`), or is routed to a local model is a compile error
+  (`E0260`).
 - A batch call is charged at `batch_input_cost_per_million` and
   `batch_output_cost_per_million` when the model declares them (both or
   neither), and at the ordinary prices otherwise, which can only over-count.
@@ -504,7 +509,7 @@ agent main() -> String:
     return answer("What is 17 plus 25?", add)
 ```
 
-Select a Chat Completions provider with function calling enabled and run the file with `corvid run`. The provider sees a function named `calculate` with integer arguments named `left` and `right`. Corvid checks every call in a batch before invoking the supplied functions, then returns each result with its original call ID. The prompt returns the provider's final text. A conversation allows up to eight function calls and reserves a final model turn.
+Select an OpenAI-compatible provider with function calling enabled, or an Anthropic model, and run the file with `corvid run`. The provider sees a function named `calculate` with integer arguments named `left` and `right`. Corvid checks every call in a batch before invoking the supplied functions, then returns each result with its original call ID. The prompt returns the provider's final text. A conversation allows up to eight function calls and reserves a final model turn.
 
 Durable jobs use capture-free functions for this form. Once a worker checkpoints a tool result, its replacement can reuse that result when continuing the conversation. If your function changes an external system, give that operation an idempotency key to handle interruption between the external write and the checkpoint.
 

@@ -23,7 +23,7 @@ use corvid_runtime::{
 
 use super::list::summarize_run;
 use super::{
-    display_optional, finite_cost, read_lineage_events, resolve_lineage_path,
+    display_optional, read_lineage_events, resolve_lineage_path,
     ObserveShowReport, ObservedEvent, ObservedGroup,
 };
 
@@ -49,12 +49,12 @@ pub fn build_observe_show(id_or_path: &str, trace_dir: Option<&Path>) -> Result<
 pub fn render_observe_show(report: &ObserveShowReport) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "observe show: {} | trace={} root={} duration_ms={} cost=${:.6} failures={} approvals={} denials={}\n",
+        "observe show: {} | trace={} root={} duration_ms={} cost={} failures={} approvals={} denials={}\n",
         report.path.display(),
         report.run.trace_id,
         report.run.root_name,
         report.run.duration_ms,
-        report.run.cost_usd,
+        super::money(report.run.cost_usd),
         report.run.failure_count,
         report.run.approval_count,
         report.run.approval_denied_count
@@ -99,7 +99,7 @@ fn render_incident_groups(out: &mut String, groups: &[LineageIncidentGroup]) {
     }
     for group in groups {
         out.push_str(&format!(
-            "- {:?}:{} count={} failed={} denied={} pending={} schema={} cost_usd={:.6}\n",
+            "- {:?}:{} count={} failed={} denied={} pending={} schema={} cost_usd={}\n",
             group.kind,
             group.key,
             group.count,
@@ -107,7 +107,7 @@ fn render_incident_groups(out: &mut String, groups: &[LineageIncidentGroup]) {
             group.denied,
             group.pending_review,
             group.schema_violations,
-            group.cost_usd
+            super::money(group.cost_usd)
         ));
     }
 }
@@ -120,7 +120,7 @@ fn observed_event(event: &LineageEvent) -> ObservedEvent {
         name: event.name.clone(),
         status: event.status.as_str().to_string(),
         latency_ms: event.latency_ms,
-        cost_usd: format!("{:.6}", finite_cost(event.cost_usd)),
+        cost_usd: super::money(event.cost_usd),
         guarantee_id: event.guarantee_id.clone(),
         approval_id: event.approval_id.clone(),
         replay_key: event.replay_key.clone(),
@@ -139,7 +139,7 @@ struct GroupAccumulator {
     count: u64,
     failures: u64,
     denials: u64,
-    cost_usd: f64,
+    cost_usd: corvid_decimal::Decimal,
 }
 
 pub(super) fn build_groups(events: &[LineageEvent], kind: GroupKind) -> Vec<ObservedGroup> {
@@ -159,7 +159,7 @@ pub(super) fn build_groups(events: &[LineageEvent], kind: GroupKind) -> Vec<Obse
             if event.status == LineageStatus::Denied {
                 group.denials += 1;
             }
-            group.cost_usd += finite_cost(event.cost_usd);
+            group.cost_usd = corvid_runtime::lineage::total_spend([group.cost_usd, event.cost_usd]);
         }
     }
     groups
@@ -169,7 +169,7 @@ pub(super) fn build_groups(events: &[LineageEvent], kind: GroupKind) -> Vec<Obse
             count: group.count,
             failures: group.failures,
             denials: group.denials,
-            cost_usd: format!("{:.6}", group.cost_usd),
+            cost_usd: super::money(group.cost_usd),
         })
         .collect()
 }

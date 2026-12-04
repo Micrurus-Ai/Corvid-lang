@@ -102,7 +102,7 @@ pub fn link_binary(
             // explicitly.
             .arg("legacy_stdio_definitions.lib");
     } else {
-        // GCC/Clang: cc object.o libcorvid_runtime.a <tool-libs...> <native libs> -o output
+        // GCC/Clang: cc object.o libcorvid_native_runtime.a <tool-libs...> <native libs> -o output
         // Always link the standalone runtime explicitly for the same
         // reason as the MSVC path above.
         cmd.arg(object_path);
@@ -194,8 +194,8 @@ pub(crate) fn missing_staticlib_diagnostic(primary: &Path) -> String {
          \n  \
          2. If you have the Corvid source tree, build the staticlib for the\n  \
             active profile:\n  \
-              cargo build -p corvid-runtime --release\n  \
-            (or `cargo build -p corvid-runtime` for the debug profile).\n",
+              cargo build -p corvid-native-runtime --release\n  \
+            (or `cargo build -p corvid-native-runtime` for the debug profile).\n",
         primary.display()
     )
 }
@@ -213,9 +213,9 @@ mod tests {
         // for users without a source tree, and the cargo build line
         // for users who do have one. Before this fix the diagnostic
         // ran on one line and was easy to miss.
-        let msg = missing_staticlib_diagnostic(Path::new("/tmp/corvid_runtime.lib"));
+        let msg = missing_staticlib_diagnostic(Path::new("/tmp/corvid_native_runtime.lib"));
         assert!(
-            msg.contains("/tmp/corvid_runtime.lib"),
+            msg.contains("/tmp/corvid_native_runtime.lib"),
             "diagnostic must surface the absolute lookup path; got:\n{msg}"
         );
         assert!(
@@ -223,7 +223,7 @@ mod tests {
             "diagnostic must mention the interpreter escape hatch; got:\n{msg}"
         );
         assert!(
-            msg.contains("cargo build -p corvid-runtime --release"),
+            msg.contains("cargo build -p corvid-native-runtime --release"),
             "diagnostic must mention the dev-tree build command; got:\n{msg}"
         );
     }

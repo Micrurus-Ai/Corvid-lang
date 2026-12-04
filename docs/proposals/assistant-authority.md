@@ -41,7 +41,7 @@ A signed-in person grants an assistant authority from the page (`POST /__delegat
 | `actions` | The offered actions the grant covers, each with `confirm` or `allow` (no more than the action declares). |
 | `expires_in` | How long it lasts, at most the declared cap. |
 
-The answer carries a bearer token, shown once. It is stored only as a hash in the auth store beside sessions, bound to the person's actor and tenant. The person lists their grants (`GET /__delegations`) and revokes one (`DELETE /__delegations/<id>`).
+The answer carries a bearer token, shown once. It is stored only as a hash in the auth store beside sessions, bound to the person's actor and tenant. The person lists their grants (`GET /__delegations`) and revokes one (`DELETE /__delegations/<id>`). Revoking ends every request the assistant made under it that still waits for the person, recorded as revoked in their history.
 
 ### What a call with a grant may do
 
@@ -91,8 +91,11 @@ The roadmap's earlier B11 line said omitting the exposure should be a compile er
 - [x] B11-2a. The grant store (`SessionAuthRuntime::create_delegation`, `resolve_delegation`, `list_delegations`, `revoke_delegation`), grammar-independent, so built during the review window. Built 2026-11-26.
 - [x] B11-2b. `POST/GET/DELETE /__delegations`, expiry bounded by the declared cap, traced. Built 2026-11-27.
 - [x] B11-3. Bearer authority on `/mcp` and `/actions/<name>`: the three-way intersection read fresh, `allow` without confirmation through a grant or session, grant id and label in the trace. Built 2026-11-27.
-- [ ] B11-4. Revocation: pending confirmations under a revoked or expired grant are dropped and answer `410`; tests revoke mid-flow.
-- [ ] B11-5. `corvid act --server --token-file`, and workers carrying the grant (B10-4b).
+- [x] B11-4. Revocation: pending confirmations under a revoked or expired grant are dropped and answer `410`; tests revoke mid-flow. Done 2026-12-03. Revoking a grant ends every request still waiting under it at once (`ActivityStore::end_confirmations_under`): each is recorded as revoked in the person's history and the trace, and its confirm link answers `404` as any decided request does. A request under a grant that expired is refused with `410 grant_revoked` when someone tries to decide it; a request waits at most 15 minutes in any case. Tests: `revoking_a_grant_ends_the_requests_made_under_it` and `ending_a_grants_requests_leaves_the_others_waiting`.
+- [x] B11-5. `corvid act --server --token-file`, and workers carrying the grant (B10-4b). Done 2026-12-03 as B11-5a and B11-5b below.
+  - [x] B11-5a. `corvid act --server <url> --token-file <file>`, built 2026-12-03 (`act_remote.rs`): the input is checked locally through the shared decoders and encoded by `encode_json_input`, then posted to `/actions/<name>` with the grant as a bearer token, which the server authorizes as any grant call. The token goes only over `https` or to this machine, and a token file others can read is refused (on Windows by its access list, since 2026-12-03). Test: `an_operator_calls_a_signed_in_action_with_a_grant_they_made`.
+  - [x] B11-5b, decided 2026-12-03: work done as a person runs on the server, not in the local job queue. `corvid act --server` starts it as a run with the person's grant, durable when the action is durable, so it works in the background, survives restarts and is checked against the grant and the person's authority at every step. `corvid jobs enqueue` of a signed-in action is refused, naming that command. Considered: carrying the grant id into the local queue, with `corvid jobs run` opening the server's auth store to check it. Rejected, because it is a second place that holds a person's authority, outside the server that revokes it, and a second way to do what a run already does.
+  - [x] Check a token file's Windows access list as the Unix mode is checked. Done 2026-12-03: `corvid_runtime::private_file::others_can_read`, beside the private-directory code in `held_upload_windows.rs`.
 
 ## Non-scope
 

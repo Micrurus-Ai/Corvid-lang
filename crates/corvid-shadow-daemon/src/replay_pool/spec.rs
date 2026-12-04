@@ -8,10 +8,14 @@ pub enum TrustTier {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DimensionSnapshot {
-    pub cost: f64,
+    /// What the run's model calls cost, from its `llm.usage` events,
+    /// exactly (exact money XM-3c).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub cost: corvid_decimal::Decimal,
     pub latency_ms: u64,
     pub trust_tier: Option<TrustTier>,
-    pub budget_declared: Option<f64>,
+    #[serde(default, with = "corvid_decimal::json_number::option")]
+    pub budget_declared: Option<corvid_decimal::Decimal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -33,7 +37,9 @@ pub struct AgentInvariantInfo {
     pub replayable: bool,
     pub deterministic: bool,
     pub grounded_return: bool,
-    pub budget_declared: Option<f64>,
+    /// The agent's `@budget`, exact.
+    #[serde(default, with = "corvid_decimal::json_number::option")]
+    pub budget_declared: Option<corvid_decimal::Decimal>,
     pub dangerous_tools: Vec<DangerousToolSpec>,
 }
 

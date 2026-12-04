@@ -65,6 +65,24 @@ pub fn closure_stamp() -> String {
     format!("{:x}", hash.finalize())
 }
 
+/// [`closure_stamp`] together with the Cargo features the building crate
+/// is compiled with, so an archive built with other features, such as
+/// other model engines, has another stamp and is never linked in place of
+/// this one.
+pub fn closure_stamp_with_features() -> String {
+    let mut features: Vec<String> = std::env::vars()
+        .filter_map(|(name, _)| name.strip_prefix("CARGO_FEATURE_").map(str::to_string))
+        .collect();
+    features.sort();
+    let mut hash = Sha256::new();
+    hash.update(closure_stamp());
+    for feature in &features {
+        hash.update((feature.len() as u64).to_le_bytes());
+        hash.update(feature.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+
 /// The crate named `root` and every workspace crate it depends on
 /// (normal and target-specific dependencies), in name order.
 fn dependency_closure(crates_dir: &Path, root: &str) -> BTreeSet<String> {

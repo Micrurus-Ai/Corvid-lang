@@ -63,7 +63,8 @@ pub struct ReviewerFacts {
     pub risk_level: String,
     pub data_class: String,
     pub irreversible: bool,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b).
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub expires_at_ms: u64,
     pub created_at_ms: u64,
     pub trace_id: String,
@@ -132,7 +133,7 @@ fn render_headline(record: &ApprovalQueueRecord, lifecycle: &str) -> String {
     match lifecycle {
         "pending" => format!(
             "Pending: `{}` on {}/{} requires role `{}` ({} risk, data_class={}{}). \
-             Reviewer must accept the cost-of-being-wrong up to ${:.2}.",
+             Reviewer must accept the cost-of-being-wrong up to {}.",
             record.action,
             record.target_kind,
             record.target_id,
@@ -144,7 +145,8 @@ fn render_headline(record: &ApprovalQueueRecord, lifecycle: &str) -> String {
             } else {
                 ""
             },
-            record.max_cost_usd,
+            // Every digit, never rounded to cents (exact money XM-3b).
+            corvid_types::effects::format_numeric_dimension("cost", record.max_cost_usd),
         ),
         "approved" => format!(
             "Approved: `{}` on {}/{} resolved by {}.",
@@ -268,7 +270,7 @@ mod tests {
             target_id: "ord_99".to_string(),
             tenant_id: tenant.to_string(),
             required_role: role.to_string(),
-            max_cost_usd: 250.0,
+            max_cost_usd: corvid_decimal::Decimal::from_int(250),
             data_class: "financial".to_string(),
             irreversible: true,
             expires_ms: now_ms + 60_000,
@@ -314,7 +316,7 @@ mod tests {
             assert!(report.sources.contains(&transition.audit_event_id));
         }
         assert_eq!(report.reviewer_facts.required_role, "Admin");
-        assert_eq!(report.reviewer_facts.max_cost_usd, 250.0);
+        assert_eq!(report.reviewer_facts.max_cost_usd, corvid_decimal::Decimal::from_int(250));
     }
 
     /// Slice 35V2-P39-G-LR (positive, resolved): after approval,

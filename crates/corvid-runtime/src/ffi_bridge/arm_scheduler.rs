@@ -185,19 +185,27 @@ impl ArmContext {
     }
 }
 
-/// An arm's observation stacks, shared between the arm and the call it waits
-/// on. A model call records its usage while its future is polled, which
-/// happens in the scheduler's wait rather than on the arm, so the arm's
-/// stacks must be in place for each poll of its call as well as while the
-/// arm runs.
-type SharedObservations = Rc<RefCell<ArmObservations>>;
+/// An arm's observation stacks and agent frames, shared between the arm and
+/// the call it waits on. A model call records its usage, and a traced call
+/// writes events that nest under the arm's agents, while its future is
+/// polled, which happens in the scheduler's wait rather than on the arm, so
+/// the arm's stacks must be in place for each poll of its call as well as
+/// while the arm runs.
+struct ArmStacks {
+    observations: ArmObservations,
+    frames: crate::agent_frames::NativeFrames,
+}
+
+type SharedObservations = Rc<RefCell<ArmStacks>>;
 
 /// Runs `f` with `observations` in place of the running code's own.
 fn with_observations<T>(observations: &SharedObservations, f: impl FnOnce() -> T) -> T {
     let mut held = observations.borrow_mut();
-    exchange_arm_observations(&mut held);
+    exchange_arm_observations(&mut held.observations);
+    crate::agent_frames::exchange_native_frames(&mut held.frames);
     let out = f();
-    exchange_arm_observations(&mut held);
+    crate::agent_frames::exchange_native_frames(&mut held.frames);
+    exchange_arm_observations(&mut held.observations);
     out
 }
 
@@ -241,7 +249,10 @@ impl<R: 'static> Arm<R> {
             run()
         });
         let context = ArmContext { slots: ArmSlots::inherited(), runtime, gate };
-        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmObservations::within_running())) }
+        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmStacks {
+            observations: ArmObservations::within_running(),
+            frames: crate::agent_frames::NativeFrames::within_running(),
+        })) }
     }
 
     /// Runs the arm until it waits or ends, with its own yielder and context
@@ -302,7 +313,7 @@ pub fn run_arms<R: 'static>(
                 let context = done.context.as_mut().expect("an ended arm holds its context");
                 let cancelled = context.slots.cancelled();
                 let failure = context.slots.take_outage();
-                let spend = done.observations.borrow().spend();
+                let spend = done.observations.borrow().observations.spend();
                 let result = ArmEnded { value, failure, spend, cancelled };
                 if !settle(index, &result) {
                     *may_start = false;
@@ -473,16 +484,19 @@ mod tests {
         let nested = |handle: &tokio::runtime::Handle| {
             let handle = handle.clone();
             ArmBody::new(move || {
-                let inner = (0..2).map(|n| waits(&handle, 100, 1, n)).collect();
+                let inner = (0..2).map(|n| waits(&handle, 400, 1, n)).collect();
                 values(run_arms(&handle, inner, 2, |_, _| true)).into_iter().flatten().sum::<i64>()
             })
         };
         let started = Instant::now();
-        let ended = run_arms(&handle, vec![nested(&handle), nested(&handle), waits(&handle, 100, 1, 7)], 3, |_, _| true);
+        let ended = run_arms(&handle, vec![nested(&handle), nested(&handle), waits(&handle, 400, 1, 7)], 3, |_, _| true);
         let took = started.elapsed();
         assert_eq!(values(ended), [Some(1), Some(1), Some(7)]);
-        // Every one of the five waits overlaps: about 100 ms, not 300.
-        assert!(took < Duration::from_millis(250), "a nested group blocked the arms outside: {took:?}");
+        // Every one of the five waits overlaps: about 400 ms, where a
+        // nested group blocking the arms outside takes 1200 ms or more. The
+        // bound sits halfway, so a loaded machine does not fail it (it
+        // once sat at 250 ms between 100 and 300, and CI went past it).
+        assert!(took < Duration::from_millis(800), "a nested group blocked the arms outside: {took:?}");
     }
 
     #[test]
@@ -496,7 +510,10 @@ mod tests {
             ArmBody::new(move || {
                 super::super::outage::corvid_deadline_begin(1_000);
                 wait(&handle, tokio::time::sleep(Duration::from_millis(10)));
-                super::super::outage::fail("corvid: the lookup failed".to_string(), true);
+                super::super::outage::fail(
+                    "corvid: the lookup failed".to_string(),
+                    Some(super::super::outage::Caught::new(corvid_ast::FailureKind::Tool, "lookup", "the lookup failed")),
+                );
                 0
             })
         };

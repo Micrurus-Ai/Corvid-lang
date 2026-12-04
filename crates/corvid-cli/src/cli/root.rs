@@ -224,6 +224,15 @@ pub enum Command {
         /// `corvid run`.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
+        /// Call the action on a running server instead of here, with the
+        /// grant in `--token-file`: `https://...`, or `http://` to this
+        /// machine only.
+        #[arg(long, value_name = "URL", requires = "token_file", conflicts_with = "mode")]
+        server: Option<String>,
+        /// The file holding a grant's token (`POST /__delegations`), readable
+        /// by you alone.
+        #[arg(long, value_name = "PATH", requires = "server")]
+        token_file: Option<PathBuf>,
         /// `--name value` for each input field or parameter.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         fields: Vec<String>,
@@ -910,6 +919,11 @@ pub enum Command {
     Upgrade {
         #[command(subcommand)]
         command: UpgradeCommand,
+    },
+    /// Data keys for encryption at rest: `corvid keys new` prints one.
+    Keys {
+        #[command(subcommand)]
+        command: crate::cli::keys::KeysCommand,
     },
     /// Inspect and apply checked-in database migrations.
     Migrate {

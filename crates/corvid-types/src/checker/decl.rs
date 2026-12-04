@@ -671,19 +671,8 @@ impl<'a> Checker<'a> {
         // Auth credentials are `secret(...)` references — their names must
         // be non-empty (the parser already forbids literals).
         if let Some(auth) = &decl.auth {
-            if let ConnectorAuth::Header { name: header, .. } = auth {
-                if header.trim().is_empty() {
-                    self.errors.push(invalid(
-                        "a `header(...)` auth needs a non-empty header name".into(),
-                        decl.span,
-                    ));
-                }
-            }
-            if auth.secret_names().iter().any(|n| n.trim().is_empty()) {
-                self.errors.push(invalid(
-                    "a `secret(...)` reference must name a non-empty secret".into(),
-                    decl.span,
-                ));
+            for problem in connector_auth_problems(auth) {
+                self.errors.push(invalid(problem.into(), decl.span));
             }
         }
 
@@ -2378,4 +2367,20 @@ impl<'a> Checker<'a> {
             }
         }
     }
+}
+
+/// What is wrong with a connector-form credential, as a connector and a
+/// `traces:` export (collector credentials CC-1) both check it: a header
+/// needs a name, and every `secret(...)` names one.
+pub(super) fn connector_auth_problems(auth: &ConnectorAuth) -> Vec<&'static str> {
+    let mut problems = Vec::new();
+    if let ConnectorAuth::Header { name, .. } = auth {
+        if name.trim().is_empty() {
+            problems.push("a `header(...)` auth needs a non-empty header name");
+        }
+    }
+    if auth.secret_names().iter().any(|n| n.trim().is_empty()) {
+        problems.push("a `secret(...)` reference must name a non-empty secret");
+    }
+    problems
 }

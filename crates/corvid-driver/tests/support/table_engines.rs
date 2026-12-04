@@ -146,6 +146,19 @@ impl TestDatabase {
                 sql.push('\n');
             }
         }
+        // Each embedding column's model, recorded as a planned migration
+        // records it (embedding models MI-1, MI-2).
+        if schemas.iter().any(|table| !table.embedding_models.is_empty()) {
+            sql.push_str(&corvid_runtime::tables::create_record_table_sql());
+            sql.push('\n');
+            for table in &schemas {
+                let records = corvid_runtime::tables::plan_embedding_records(table, &[], &|_| None).expect("a new table's records");
+                for statement in records {
+                    sql.push_str(&statement);
+                    sql.push('\n');
+                }
+            }
+        }
         match self {
             TestDatabase::Sqlite { path, .. } => {
                 let connection = rusqlite::Connection::open(path).expect("open");

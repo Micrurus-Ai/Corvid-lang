@@ -14,6 +14,7 @@
 //! holding the work up, and sending never blocks a branch. A snapshot names
 //! each group's label and counts only, never a branch's name, payload or cost.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -46,7 +47,7 @@ impl BranchState {
 }
 
 /// The branch of an enclosing group that a nested group runs inside.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct GroupParent {
     pub group: String,
     pub index: usize,
@@ -71,7 +72,7 @@ impl RunState {
 /// One group's counts. Pending is `total` minus `running` and the three
 /// terminal counts. A nested group is its own entry, never summed into its
 /// parent's counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct GroupProgress {
     pub id: String,
     pub parent: Option<GroupParent>,
@@ -82,6 +83,47 @@ pub struct GroupProgress {
     pub errored: usize,
     pub cancelled: usize,
     pub closed: bool,
+}
+
+impl GroupProgress {
+    /// How many branches have ended, whatever their outcome.
+    pub fn ended(&self) -> usize {
+        self.completed + self.errored + self.cancelled
+    }
+}
+
+/// A run's groups while it has not ended (live fan-out progress FP-4). A
+/// durable run that waits on a provider or retries stops by unwinding, which
+/// ends its unfinished branches as errored or cancelled; none of them
+/// failed, and each runs again. So, until the run ends, a branch counts as
+/// finished only once it completed, and a group that closed by unwinding is
+/// open. A run that does fail ends, and its final snapshot shows how.
+pub fn in_flight(groups: &[GroupProgress]) -> Vec<GroupProgress> {
+    groups
+        .iter()
+        .map(|group| {
+            let unwound = group.errored + group.cancelled > 0;
+            GroupProgress { errored: 0, cancelled: 0, closed: group.closed && !unwound, ..group.clone() }
+        })
+        .collect()
+}
+
+/// `stored` brought forward by `live`, never back (live fan-out progress
+/// FP-4). A durable run that runs again, after a restart, a provider wait or
+/// a retry, replays from its journal, so its live groups start again from
+/// pending. A group keeps whichever of its two snapshots has more branches
+/// completed, so a page reading the run never sees its counts fall. Groups
+/// either side lacks are kept, in the order they were first scheduled.
+pub fn merge_forward(stored: &[GroupProgress], live: &[GroupProgress]) -> Vec<GroupProgress> {
+    let mut merged: Vec<GroupProgress> = stored.to_vec();
+    for group in live {
+        match merged.iter_mut().find(|kept| kept.id == group.id) {
+            Some(kept) if group.completed >= kept.completed => *kept = group.clone(),
+            Some(_) => {}
+            None => merged.push(group.clone()),
+        }
+    }
+    merged
 }
 
 /// What a subscriber sees: the whole run's progress at one moment. `id`
@@ -136,6 +178,9 @@ pub struct RunProgress {
     run: String,
     state: Mutex<State>,
     published: watch::Sender<ProgressSnapshot>,
+    /// Whether the person who started the run asked to cancel it (cancel a
+    /// run CR-1): the run's gate, which every branch it schedules asks.
+    cancel: Arc<AtomicBool>,
 }
 
 impl RunProgress {
@@ -143,7 +188,29 @@ impl RunProgress {
         let run = run.into();
         let first = ProgressSnapshot { id: 0, run: run.clone(), state: RunState::Running, groups: Vec::new() };
         let (published, _) = watch::channel(first);
-        Arc::new(Self { run, state: Mutex::new(State { version: 0, state: RunState::Running, groups: Vec::new() }), published })
+        Arc::new(Self {
+            run,
+            state: Mutex::new(State { version: 0, state: RunState::Running, groups: Vec::new() }),
+            published,
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Ask the run to stop (cancel a run CR-1): no branch starts its next
+    /// call, unless it is past a non-reversible step, and the run's own code
+    /// stops at its next call. Nothing in flight is interrupted.
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether cancelling was asked for.
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// The run's gate, every arm it schedules running inside it.
+    pub fn run_gate(&self) -> Arc<crate::parallel_group::ArmGate> {
+        crate::parallel_group::ArmGate::for_run(self.cancel.clone())
     }
 
     pub fn run(&self) -> &str {
@@ -243,6 +310,32 @@ fn branch_of<'s>(state: &'s mut State, group: &str, index: usize) -> Option<&'s 
 
 #[cfg(test)]
 mod tests {
+
+    fn group(id: &str, completed: usize, running: usize) -> GroupProgress {
+        GroupProgress { id: id.into(), parent: None, label: "parallel for x".into(), total: 4, running, completed, errored: 0, cancelled: 0, closed: false }
+    }
+
+    /// FP-4: a run that waits unwinds its branches; until it ends, none of
+    /// them counts as errored or cancelled, and the group stays open.
+    #[test]
+    fn a_waiting_runs_unwound_branches_are_not_failures() {
+        let unwound = GroupProgress { errored: 2, closed: true, ..group("g1", 1, 0) };
+        let shown = in_flight(&[unwound]);
+        assert_eq!((shown[0].completed, shown[0].errored, shown[0].closed), (1, 0, false));
+        assert_eq!(in_flight(&[GroupProgress { closed: true, ..group("g1", 4, 0) }])[0].closed, true, "a group that finished stays closed");
+    }
+
+    /// FP-4: a durable run's replay starts its groups again from pending;
+    /// what a page reads keeps the furthest each group reached.
+    #[test]
+    fn merging_forward_never_lowers_a_groups_count() {
+        let stored = vec![group("g1", 3, 1), group("g2", 1, 0)];
+        let replayed = vec![group("g1", 0, 2), group("g2", 2, 0), group("g3", 0, 1)];
+        let merged = merge_forward(&stored, &replayed);
+        assert_eq!(merged.iter().map(|g| (g.id.as_str(), g.completed)).collect::<Vec<_>>(), vec![("g1", 3), ("g2", 2), ("g3", 0)]);
+        assert_eq!(merge_forward(&merged, &merged), merged, "nothing new, nothing changes");
+    }
+
     use super::*;
 
     fn counts(snapshot: &ProgressSnapshot, group: usize) -> (usize, usize, usize, usize, usize, bool) {

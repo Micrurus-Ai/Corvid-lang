@@ -114,6 +114,17 @@ pub extern "C" fn corvid_observation_release(handle: u64) {
     }
 }
 
+/// [`corvid_begin_direct_observation`] for an agent with a `@budget`, the
+/// bound as the exact decimal text the compiler wrote (exact money XM-2).
+///
+/// # Safety
+/// `declared_bound` must be a live Corvid string, as a compiled literal is.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_begin_direct_observation_text(declared_bound: crate::abi::CorvidString) {
+    let bound = unsafe { crate::ffi_bridge::budget_exports::compiled_amount(&declared_bound) };
+    observation_handles::begin_direct_observation_exact(Some(bound));
+}
+
 #[no_mangle]
 pub extern "C" fn corvid_begin_direct_observation(declared_bound_usd: f64) {
     let declared_bound = if declared_bound_usd.is_finite() {

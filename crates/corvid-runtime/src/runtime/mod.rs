@@ -45,7 +45,7 @@ pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
-pub use llm_dispatch::{is_native_runtime_tool, is_stdlib_secret_value_tool};
+pub use llm_dispatch::{estimate_tokens, is_native_runtime_tool, is_stdlib_secret_value_tool, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
 
 mod builder;
 mod connector_dispatch;
@@ -370,6 +370,12 @@ impl Runtime {
     /// by default.
     pub fn egress_configured(&self) -> bool {
         self.http_policy.is_configured()
+    }
+
+    /// Whether `name` is a connector operation, so a failure names it as
+    /// one, as the interpreter does.
+    pub(crate) fn is_connector_call(&self, name: &str) -> bool {
+        self.connector_calls.contains_key(name)
     }
 
     /// The `on failure` variant of connector operation `name`, and whether
@@ -710,8 +716,8 @@ mod tests {
             routing: Default::default(),
             context_window: None,
             price: Some(crate::model_declarations::DeclaredPrice {
-                input_per_million: input,
-                output_per_million: output,
+                input_per_million: corvid_decimal::Decimal::from_float(input).unwrap(),
+                output_per_million: corvid_decimal::Decimal::from_float(output).unwrap(),
                 cache_read_per_million: None,
                 cache_write_per_million: None,
                 batch_per_million: None,

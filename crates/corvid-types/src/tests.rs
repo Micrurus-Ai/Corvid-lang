@@ -14,6 +14,7 @@ mod json_forms;
 mod json_error_type;
 mod typed_path_parameters;
 mod try_else;
+mod failure_values;
 mod text_methods;
 mod bytes;
 mod hmac;
@@ -573,7 +574,9 @@ tool issue_refund(id: String) -> Receipt dangerous
 agent refund_job() -> Receipt:
     return issue_refund("ord_1")
 
-schedule "0 8 * * *" zone "UTC" -> refund_job()
+schedule "0 8 * * *" zone "UTC" -> refund_job():
+    missed: run once
+    retries: 3
 "#;
     let c = check(src);
     assert!(
@@ -9014,4 +9017,23 @@ fn integer_literals_beyond_int_are_decimals_or_refused() {
     let refused = errors("agent main() -> Int:\n    return 99999999999999999999\n");
     assert_eq!(refused, vec!["`99999999999999999999` is beyond `Int`'s range, -9223372036854775808 to 9223372036854775807"]);
     assert!(!errors("agent main() -> Float:\n    return 99999999999999999999\n").is_empty(), "no exact Float, so refused");
+}
+
+/// A schedule without `missed:` or `retries:` is `E0283`, naming each line
+/// it lacks and its values (schedule policy SP-1).
+#[test]
+fn a_schedule_without_its_policy_is_refused_by_name() {
+    let base = "agent nightly() -> Int:\n    return 1\n\n";
+    let refusal = |src: String| {
+        check(&src)
+            .errors
+            .into_iter()
+            .find(|e| matches!(e.kind, TypeErrorKind::SchedulePolicyRequired { .. }))
+            .map(|e| e.kind.message())
+    };
+    let message = refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly()\n")).expect("E0283");
+    assert!(message.contains("missed: skip | run once | run each, up to N") && message.contains("retries: N"), "{message}");
+    let message = refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly():\n    missed: skip\n")).expect("E0283");
+    assert!(message.contains("retries: N") && !message.contains("missed:"), "only the missing line: {message}");
+    assert_eq!(refusal(format!("{base}schedule \"0 2 * * *\" zone \"UTC\" -> nightly():\n    missed: run each, up to 7\n    retries: 0\n")), None);
 }

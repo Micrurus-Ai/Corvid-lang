@@ -92,8 +92,9 @@ agent closest(question: String) -> List<Ranked<Chunk>>:
   `split("")` does.
 - `start` keeps each chunk's place, so an answer can cite the passage it
   came from.
-- Native builds refuse `TextChunk` by name for now; `corvid run` runs
-  such a program on the interpreter.
+- `chunks` runs in native builds too, through the same chunker, so a
+  compiled program gets the same chunks and the same message for a size
+  below 1.
 
 ## Updating a document
 

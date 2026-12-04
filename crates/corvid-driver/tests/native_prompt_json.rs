@@ -234,3 +234,252 @@ fn all_rendered(trace: &std::path::Path) -> Vec<String> {
         })
         .collect()
 }
+
+/// A prompt's sampling reaches the model the same way on both tiers: its
+/// own `with max_tokens` and the routed model's declared `temperature`,
+/// resolved by the one rule both use (`IrPrompt::sampling`). Native code
+/// once refused a sampling setting, and silently ignored a model's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sampling_reaches_the_model_on_both_tiers() {
+    let program = "model fast:\n    temperature: 0.3\n\nprompt answer(question: String) -> String:\n    route:\n        _ -> fast\n    with max_tokens 50\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    return answer(\"why\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a sampling setting runs natively");
+    let sampling = |trace: &std::path::Path| {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .find_map(|event| match event {
+                TraceEvent::LlmCall { sampling, .. } => Some(sampling),
+                _ => None,
+            })
+            .expect("the prompt call is recorded")
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("fast").reply("answer", serde_json::json!("because"))))
+        .trace_to(traces.path())
+        .build();
+    run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted = sampling(runtime.tracer().path());
+    assert_eq!(interpreted, Some(serde_json::json!({"temperature": 0.3, "max_tokens": 50})));
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "because"}"#)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(sampling(&native_trace), interpreted, "native code sends the same sampling");
+
+    // Both tiers record which route arm chose the model, and its estimate.
+    let selected = |trace: &std::path::Path| {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .find_map(|event| match event {
+                TraceEvent::ModelSelected { prompt, model, arm_index, cost_estimate, .. } => Some((prompt, model, arm_index, cost_estimate)),
+                _ => None,
+            })
+    };
+    let interpreted_selection = selected(runtime.tracer().path());
+    assert_eq!(interpreted_selection.as_ref().map(|s| (s.0.as_str(), s.1.as_str(), s.2)), Some(("answer", "fast", Some(0))));
+    assert_eq!(selected(&native_trace), interpreted_selection, "native code records the same selection");
+}
+
+/// Native prompt routes GR-1: a route with guards runs natively. One call's
+/// record guard holds (arm 0), another falls to `_` (arm 2); both tiers
+/// answer alike, record the same `ModelSelected` arm for each call, and
+/// send each arm's model's own sampling.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guarded_route_chooses_the_same_arm_on_both_tiers() {
+    let program = "type Account:\n    tier: String\n\nmodel careful:\n    temperature: 0.1\n\nmodel quick:\n    temperature: 0.7\n\nprompt answer(question: String, account: Account) -> String:\n    route:\n        account.tier == \"enterprise\" -> careful\n        question.length() > 20 -> careful\n        _ -> quick\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    first = answer(\"why\", Account(\"enterprise\"))\n    second = answer(\"how\", Account(\"free\"))\n    return first + \"|\" + second\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a guarded route runs natively");
+    let recorded = |trace: &std::path::Path| {
+        let events = read_events_from_path(trace).unwrap();
+        let selected: Vec<(String, Option<usize>)> = events
+            .iter()
+            .filter_map(|event| match event {
+                TraceEvent::ModelSelected { model, arm_index, .. } => Some((model.clone(), *arm_index)),
+                _ => None,
+            })
+            .collect();
+        let sampling: Vec<Option<serde_json::Value>> = events
+            .iter()
+            .filter_map(|event| match event {
+                TraceEvent::LlmCall { sampling, .. } => Some(sampling.clone()),
+                _ => None,
+            })
+            .collect();
+        (selected, sampling)
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("careful").reply("answer", serde_json::json!("because"))))
+        .llm(Arc::new(MockAdapter::new("quick").reply("answer", serde_json::json!("because"))))
+        .trace_to(traces.path())
+        .build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert_eq!(
+        interpreted_record.0,
+        vec![("careful".to_string(), Some(0)), ("quick".to_string(), Some(2))],
+        "the interpreter's choices"
+    );
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": ["because", "because"]}"#)
+        // The collector runs at every allocation and the leak detector
+        // counts: the guards read a `String` and a record (GR-1).
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+    assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers choose and sample alike");
+}
+
+/// A route whose guards all fail and which has no `_` arm fails the call on
+/// both tiers, naming the prompt: `NoMatchingRoute`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_route_with_no_matching_arm_fails_on_both_tiers() {
+    let program = "model careful:\n    temperature: 0.1\n\nprompt answer(question: String) -> String:\n    route:\n        question.length() > 400 -> careful\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    return answer(\"short\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("careful").reply("answer", serde_json::json!("because"))))
+        .build();
+    let error = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("no arm matches").to_string();
+    assert!(error.contains("answer"), "{error}");
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "because"}"#)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "the native call fails too");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected = corvid_runtime::RuntimeError::NoMatchingRoute { prompt: "answer".into() }.to_string();
+    assert!(stderr.contains(&expected) && error.contains(&expected), "native: {stderr}\ninterpreter: {error}");
+}
+
+const TOOL_GUARD_SRC: &str = "model careful:\n    temperature: 0.1\n\nmodel quick:\n    temperature: 0.7\n\ntool lookup_or_fail(name: String) -> Int\n\nprompt answer(question: String) -> String:\n    route:\n        lookup_or_fail(question) > 2 -> careful\n        _ -> quick\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    first = try answer(\"why\") else \"fallback\"\n    second = try answer(\"\") else \"fallback\"\n    return first + \"|\" + second\n";
+
+/// Native prompt routes GR-2: a guard that calls a tool runs natively. When
+/// the tool answers, both tiers take the same arm; when it fails (an empty
+/// name), the failure unwinds out of the guard like any failing call, and
+/// the `try` around the prompt takes its fallback on both tiers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_route_guard_that_calls_a_tool_runs_natively() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, TOOL_GUARD_SRC).unwrap();
+    let ir = compile_to_ir_with_config_at_path(TOOL_GUARD_SRC, &source, None).expect("program compiles");
+    let arms = |trace: &std::path::Path| -> Vec<(String, Option<usize>)> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::ModelSelected { model, arm_index, .. } => Some((model, arm_index)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder()
+        .tool("lookup_or_fail", |args| async move {
+            let name = args[0].as_str().unwrap_or_default().to_string();
+            if name.is_empty() {
+                Err(corvid_runtime::RuntimeError::ToolFailed { tool: "lookup_or_fail".into(), message: "the lookup service is down".into() })
+            } else {
+                Ok(serde_json::json!(name.chars().count()))
+            }
+        })
+        .llm(Arc::new(MockAdapter::new("careful").reply("answer", serde_json::json!("because"))))
+        .llm(Arc::new(MockAdapter::new("quick").reply("answer", serde_json::json!("because"))))
+        .trace_to(traces.path())
+        .build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("{interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "because|fallback");
+    let interpreted_arms = arms(runtime.tracer().path());
+    assert_eq!(interpreted_arms, vec![("careful".to_string(), Some(0))]);
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, TOOL_GUARD_SRC, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "because"}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(arms(&native_trace), interpreted_arms, "and choose the same arm");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+}

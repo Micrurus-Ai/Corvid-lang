@@ -58,7 +58,10 @@ pub(super) fn convert_number(
 }
 
 /// Run an overflow-producing Cranelift op, branch to an overflow handler
-/// block on the flag, and return the sum/diff/product value.
+/// block on the flag, and return the sum/diff/product value. In a library,
+/// an operation the expansion hoisted holds the failure and goes on instead
+/// of trapping; the slot test after it unwinds before the value is used
+/// (library failures LF-3).
 pub fn with_overflow_trap<F>(
     builder: &mut FunctionBuilder,
     _l: ClValue,
@@ -71,43 +74,51 @@ where
     F: FnOnce(&mut FunctionBuilder) -> (ClValue, ClValue),
 {
     let (result, overflow) = op(builder);
-    let overflow_block = builder.create_block();
-    let cont_block = builder.create_block();
-    builder
-        .ins()
-        .brif(overflow, overflow_block, &[], cont_block, &[]);
-
-    builder.switch_to_block(overflow_block);
-    builder.seal_block(overflow_block);
-    let callee_ref = module.declare_func_in_func(runtime.overflow, builder.func);
-    builder.ins().call(callee_ref, &[]);
-    builder
-        .ins()
-        .trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
-
-    builder.switch_to_block(cont_block);
-    builder.seal_block(cont_block);
+    fail_if(builder, overflow, 1, module, runtime);
     Ok(result)
 }
 
+/// Stop the program when `invalid`, or, for a hoisted operation in a
+/// library, hold the failure of kind `kind` and go on. Returns whether it
+/// holds, so the caller can keep the operation itself from faulting.
 pub fn trap_if(
     builder: &mut FunctionBuilder,
     invalid: ClValue,
+    kind: i64,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
-) {
-    let trap_block = builder.create_block();
+) -> bool {
+    fail_if(builder, invalid, kind, module, runtime)
+}
+
+fn fail_if(
+    builder: &mut FunctionBuilder,
+    invalid: ClValue,
+    kind: i64,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> bool {
+    let held = runtime.arith_held.replace(false);
+    let fail_block = builder.create_block();
     let cont_block = builder.create_block();
     builder
         .ins()
-        .brif(invalid, trap_block, &[], cont_block, &[]);
-    builder.switch_to_block(trap_block);
-    builder.seal_block(trap_block);
-    let callee_ref = module.declare_func_in_func(runtime.overflow, builder.func);
-    builder.ins().call(callee_ref, &[]);
-    builder
-        .ins()
-        .trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+        .brif(invalid, fail_block, &[], cont_block, &[]);
+    builder.switch_to_block(fail_block);
+    builder.seal_block(fail_block);
+    if held {
+        let failed = module.declare_func_in_func(runtime.library_arithmetic_failed, builder.func);
+        let kind = builder.ins().iconst(I64, kind);
+        builder.ins().call(failed, &[kind]);
+        builder.ins().jump(cont_block, &[]);
+    } else {
+        let callee_ref = module.declare_func_in_func(runtime.overflow, builder.func);
+        builder.ins().call(callee_ref, &[]);
+        builder
+            .ins()
+            .trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+    }
     builder.switch_to_block(cont_block);
     builder.seal_block(cont_block);
+    held
 }

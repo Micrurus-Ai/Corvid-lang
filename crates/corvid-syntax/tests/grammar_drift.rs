@@ -344,7 +344,7 @@ type Order:
         r#"database library:
     engine: sqlite
     location: env("LIBRARY_DATABASE")
-    encryption: key(secret("LIBRARY_DATA_KEY"))
+    encryption: key(secret("LIBRARY_DATA_KEY"), previous: secret("LIBRARY_DATA_KEY_2025"))
 
 table Shelf:
     key shelf: Int
@@ -517,6 +517,7 @@ extend Customer:
         r#"traces:
     location: env("TRACE_DIR")
     keep: 720 hours
+    export: otlp(env("OTEL_EXPORTER_OTLP_ENDPOINT"), auth: header("x-honeycomb-team", secret("HONEYCOMB_API_KEY")))
 "#,
     ),
     (
@@ -553,7 +554,9 @@ server api:
     route POST "/webhooks/github" body Bytes verified github(secret: "GITHUB_WEBHOOK_SECRET", replays: accepted) -> json HealthStatus:
         return HealthStatus(true)
 
-schedule "0 9 * * *" zone "UTC" -> daily_summary()
+schedule "0 9 * * *" zone "UTC" -> daily_summary():
+    missed: run once
+    retries: 3
 "#,
     ),
     (
@@ -891,6 +894,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("tenant_assignment", "identity_settings"),
     ("route_requirement", "server_and_schedule"),
     ("schedule_decl", "server_and_schedule"),
+    ("schedule_policy", "server_and_schedule"),
     ("eval_decl", "test_surface"),
     ("test_decl", "test_surface"),
     ("fixture_decl", "test_surface"),

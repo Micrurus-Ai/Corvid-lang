@@ -168,6 +168,80 @@ pub fn conflict_decl(row: &corvid_types::Type) -> corvid_ir::IrType {
     }
 }
 
+/// The record declaration of the compiler-known `Failure` a `try ...
+/// else failure -> ...` fallback reads: the reserved
+/// [`corvid_types::FAILURE_TYPE_ID`] and the fields
+/// [`corvid_types::failure_fields`] lists, in that order, so a failure
+/// crosses JSON as `{"call", "kind", "message"}`. Native code declares the
+/// same record, its `kind` the native sum type.
+pub fn failure_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::FAILURE_TYPE_ID,
+        name: "Failure".into(),
+        fields: corvid_types::failure_fields()
+            .into_iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
+/// The sum-type declaration of the compiler-known `FailureKind`: one unit
+/// variant per [`corvid_ast::FailureKind`], each kind's index its variant
+/// index, so a kind crosses JSON as an ordinary variant.
+pub fn failure_kind_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::FAILURE_KIND_TYPE_ID,
+        name: "FailureKind".into(),
+        fields: Vec::new(),
+        variants: corvid_ast::FailureKind::ALL
+            .into_iter()
+            .map(|kind| corvid_ir::IrEnumVariant { name: kind.name().into(), fields: Vec::new(), span })
+            .collect(),
+        span,
+    }
+}
+
+/// Why a connector's response does not fit the type its operation
+/// declares, on every tier: ``the response does not match `Charge` at
+/// `amount`: expected an integer, found "five hundred"``. The interpreter
+/// and native code word a connector's unusable answer, and an `on failure`
+/// variant's reason, from this.
+pub fn response_mismatch(
+    ty: &corvid_types::Type,
+    types_by_id: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ir::IrType>,
+    error: &JsonDecodeError,
+) -> String {
+    format!("the response does not match `{}` {}", declared_name(ty, types_by_id), error.message())
+}
+
+/// A type as the source writes it, with records and enums by name.
+pub fn declared_name(
+    ty: &corvid_types::Type,
+    types_by_id: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ir::IrType>,
+) -> String {
+    use corvid_types::Type;
+    match ty {
+        Type::Struct(id) => types_by_id.get(id).map(|decl| decl.name.clone()).unwrap_or_else(|| ty.display_name()),
+        Type::List(inner) => format!("List<{}>", declared_name(inner, types_by_id)),
+        Type::Option(inner) => format!("Option<{}>", declared_name(inner, types_by_id)),
+        Type::Result(ok, err) => format!("Result<{}, {}>", declared_name(ok, types_by_id), declared_name(err, types_by_id)),
+        other => other.display_name(),
+    }
+}
+
+/// What a tool or connector call says when its answer does not fit the
+/// type it declares, on every tier: ``tool `lookup`: at `count`: expected an
+/// integer, found "x"``. `kind` is `tool` or `connector`, and `problem` is
+/// the decoder's message. An `Unusable` failure's message is this after
+/// `unusable reply: `, so a fallback reads the same text whichever tier ran.
+pub fn unusable_answer(kind: &str, call: &str, problem: &str) -> String {
+    format!("{kind} `{call}`: {problem}")
+}
+
 /// Parse JSON text. Text that is not JSON fails at the root path,
 /// naming where the text stopped making sense.
 pub fn parse_json_text(text: &str) -> Result<J, JsonDecodeError> {

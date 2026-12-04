@@ -47,6 +47,16 @@ impl crate::Runtime {
     }
 }
 
+impl crate::Runtime {
+    /// The keyring of `database`: its current key, and its previous one
+    /// while rotating (encryption at rest K4), each read once and cached.
+    pub fn data_keyring(&self, database: &str, current: &str, previous: Option<&str>) -> Result<corvid_crypto::Keyring, String> {
+        let current = self.data_key(database, current)?;
+        let previous = previous.map(|secret| self.data_key(database, secret)).transpose()?;
+        Ok(corvid_crypto::Keyring::new(current, previous))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::Runtime;

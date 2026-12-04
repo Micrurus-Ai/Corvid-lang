@@ -158,9 +158,9 @@ fn ffi_bridge_init_probe_shutdown() {
     // the staticlib next to the test binary's parent dir, matching
     // the resolution every shipped corvid binary performs.
     let staticlib_name = if compiler.is_like_msvc() {
-        "corvid_runtime.lib"
+        "corvid_native_runtime.lib"
     } else {
-        "libcorvid_runtime.a"
+        "libcorvid_native_runtime.a"
     };
     let staticlib_path = corvid_codegen_cl::staticlib_discovery::discover_staticlib(staticlib_name)
         .map(|loc| loc.path)
@@ -168,7 +168,7 @@ fn ffi_bridge_init_probe_shutdown() {
             panic!(
                 "discover_staticlib found no `{staticlib_name}` via any strategy \
                  (override env var, dir env var, walk-up from current_exe, sibling \
-                 lib dirs). Run `cargo build -p corvid-runtime --release` first."
+                 lib dirs). Run `cargo build -p corvid-native-runtime --release` first."
             )
         });
     assert!(

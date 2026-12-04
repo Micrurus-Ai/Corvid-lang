@@ -20,17 +20,23 @@ use corvid_types::{TypeError, TypeErrorKind};
 
 pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typechecked: &DriverTypecheck, ir: &IrFile) -> Vec<Diagnostic> {
     let config = typechecked.config.as_ref();
+    // The budget is the IR's, exact (exact money XM-1): the one amount the
+    // interpreter and native code hold the agent to. The source gives the
+    // span to point at.
     let budgeted: Vec<_> = file
         .decls
         .iter()
         .filter_map(|decl| match decl {
-            Decl::Agent(agent) => agent
-                .constraints
-                .iter()
-                .filter(|constraint| canonical_dimension_name(&constraint.dimension.name) == "cost")
-                .filter_map(|constraint| numeric_constraint_value(constraint).map(|budget| (budget, constraint.span)))
-                .min_by_key(|(budget, _)| *budget)
-                .map(|(budget, span)| (agent, budget, span)),
+            Decl::Agent(agent) => {
+                let budget = ir.agents.iter().find(|lowered| lowered.name == agent.name.name)?.cost_budget?;
+                let span = agent
+                    .constraints
+                    .iter()
+                    .filter(|constraint| canonical_dimension_name(&constraint.dimension.name) == "cost")
+                    .find(|constraint| numeric_constraint_value(constraint) == Some(budget))?
+                    .span;
+                Some((agent, budget, span))
+            }
             _ => None,
         })
         .collect();

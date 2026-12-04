@@ -44,8 +44,14 @@ pub(crate) fn cmd_test(
     update_baseline: bool,
 ) -> Result<u8> {
     match target {
+        // In a project, `corvid test` tests its entry file, as `corvid run`
+        // and `corvid check` run and check it.
+        None if Path::new("corvid.toml").is_file() => {
+            let source = crate::project_source::resolve_project_source(None)?;
+            cmd_test_file(&source, update_snapshots, live, update_baseline)
+        }
         None => {
-            eprintln!("usage: `corvid test <file.cor>`");
+            eprintln!("usage: `corvid test <file.cor>`, or `corvid test` in a Corvid project to test its `src/main.cor`");
             eprintln!("Legacy verification targets are still available:");
             eprintln!("  `corvid test dimensions`, `corvid test spec`,");
             eprintln!(

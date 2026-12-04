@@ -55,12 +55,12 @@ fn per_arm_profiles_reflect_declared_cost_and_reversibility() {
 
     // Arm `r` calls a cheap, reversible read.
     let read = arm_effect_profile(&ir, calls[0]);
-    assert!((read.cost - 0.01).abs() < 1e-9, "read cost: {}", read.cost);
+    assert!(read.cost == corvid_decimal::Decimal::parse("0.01").unwrap(), "read cost: {}", read.cost);
     assert!(read.reversible, "read must be reversible");
 
     // Arm `w` calls an irreversible write.
     let write = arm_effect_profile(&ir, calls[1]);
-    assert!((write.cost - 0.50).abs() < 1e-9, "write cost: {}", write.cost);
+    assert!(write.cost == corvid_decimal::Decimal::parse("0.50").unwrap(), "write cost: {}", write.cost);
     assert!(!write.reversible, "write must be irreversible");
 }
 
@@ -73,7 +73,7 @@ fn combined_profile_sums_cost_and_ands_reversibility() {
     assert_eq!(per_arm.len(), 2);
     // Costs SUM (every arm runs — the parallel operator's Sum).
     assert!(
-        (combined.cost - 0.51).abs() < 1e-9,
+        combined.cost == corvid_decimal::Decimal::parse("0.51").unwrap(),
         "combined cost: {}",
         combined.cost
     );
@@ -101,7 +101,7 @@ agent worker() -> Bool:
     let ir = compile(source);
     let calls = parallel_arm_calls(&ir, "worker");
     let (combined, _) = block_effect_profile(&ir, &calls);
-    assert!((combined.cost - 0.04).abs() < 1e-9, "combined cost: {}", combined.cost);
+    assert!(combined.cost == corvid_decimal::Decimal::parse("0.04").unwrap(), "combined cost: {}", combined.cost);
     assert!(combined.reversible, "all-reversible block must be reversible");
 }
 
@@ -128,6 +128,46 @@ agent worker() -> Bool:
     let ir = compile(source);
     let calls = parallel_arm_calls(&ir, "worker");
     let one = arm_effect_profile(&ir, calls[0]);
-    assert!((one.cost - 0.30).abs() < 1e-9, "transitive cost: {}", one.cost);
+    assert!(one.cost == corvid_decimal::Decimal::parse("0.30").unwrap(), "transitive cost: {}", one.cost);
     assert!(!one.reversible, "transitive irreversibility must propagate");
+}
+
+/// An arm that reaches an irreversible tool through a lambda or a fan-out
+/// is irreversible, so the group never cancels it past that tool. The walk
+/// used to stop at those bodies for scheduling and count the arm
+/// reversible. (An `atomic:` block cannot hold a tool call, E0605.)
+#[test]
+fn an_irreversible_tool_inside_a_lambda_or_fan_out_makes_the_arm_irreversible() {
+    let source = r#"effect cheap_read:
+    cost: $0.01
+    trust: autonomous
+
+effect pricey_write:
+    cost: $0.50
+    trust: autonomous
+    reversible: false
+
+tool do_read() -> Bool uses cheap_read
+tool do_write(n: Int) -> Bool uses pricey_write
+
+agent through_lambda() -> Bool:
+    write = fn (n: Int) -> do_write(n)
+    return write(1)
+
+agent through_fan_out() -> Bool:
+    done = parallel for n in [1, 2], at most 2:
+        do_write(n)
+    return done.length() == 2
+
+agent worker() -> Bool:
+    parallel:
+        a = through_lambda()
+        b = through_fan_out()
+        d = do_read()
+    return d
+"#;
+    let ir = compile(source);
+    let calls = parallel_arm_calls(&ir, "worker");
+    let reversible: Vec<bool> = calls.iter().map(|call| arm_effect_profile(&ir, call).reversible).collect();
+    assert_eq!(reversible, [false, false, true], "only the plain read may be cancelled");
 }

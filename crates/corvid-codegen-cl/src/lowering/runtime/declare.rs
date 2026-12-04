@@ -130,7 +130,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             NativeTextShape::Decoder => &char_at_sig,
             NativeTextShape::RegexSearch => &search_sig,
             NativeTextShape::RegexReplace | NativeTextShape::RegexSplit => &substring_sig,
-            NativeTextShape::RegexFind => &regex_find_sig,
+            // Both take two words, then the result type's decode plan.
+            NativeTextShape::RegexFind | NativeTextShape::Chunks => &regex_find_sig,
         };
         let id = module
             .declare_function(symbol, Linkage::Import, sig)
@@ -174,6 +175,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         currency_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
     }
     // B04 `Bytes`: the same one-word shape.
+    // Native local models NL-1 `Tensor`: the same one-word shape.
+    let mut tensor_operations = HashMap::new();
+    for operation in crate::tensor_methods::TensorOperation::all() {
+        tensor_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
+    }
     let mut bytes_operations = HashMap::new();
     for operation in crate::bytes_methods::BytesOperation::all() {
         bytes_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
@@ -303,6 +309,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let secret_typeinfo = module
         .declare_data("corvid_typeinfo_Secret", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Secret typeinfo: {e}"), Span::new(0, 0)))?;
+    let outage_flag = module
+        .declare_data("corvid_outage_flag", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare outage flag: {e}"), Span::new(0, 0)))?;
+    // Native local models NL-1 — the runtime's `Tensor` object.
+    let tensor_typeinfo = module
+        .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare Tensor typeinfo: {e}"), Span::new(0, 0)))?;
     let map_typeinfo = module
         .declare_data("corvid_typeinfo_OrderedMap", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Map typeinfo: {e}"), Span::new(0, 0)))?;
@@ -442,9 +455,71 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let register_connectors_id = module
         .declare_function("corvid_register_connectors", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_connectors: {e}"), Span::new(0, 0)))?;
+    let agent_enter_id = module
+        .declare_function("corvid_agent_enter", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare agent_enter: {e}"), Span::new(0, 0)))?;
+    let agent_leave_id = module
+        .declare_function("corvid_agent_leave", Linkage::Import, &module.make_signature())
+        .map_err(|e| CodegenError::cranelift(format!("declare agent_leave: {e}"), Span::new(0, 0)))?;
     let register_models_id = module
         .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
+    let register_traces_id = module
+        .declare_function("corvid_register_traces", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_traces: {e}"), Span::new(0, 0)))?;
+    let register_local_models_id = module
+        .declare_function("corvid_register_local_models", Linkage::Import, &register_connectors_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_local_models: {e}"), Span::new(0, 0)))?;
+    // corvid_model_call(alias, declared_in, inputs, count) -> tensor (NL-2b)
+    let mut model_call_sig = module.make_signature();
+    for _ in 0..4 {
+        model_call_sig.params.push(AbiParam::new(I64));
+    }
+    model_call_sig.returns.push(AbiParam::new(I64));
+    let model_call_id = module
+        .declare_function("corvid_model_call", Linkage::Import, &model_call_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare model_call: {e}"), Span::new(0, 0)))?;
+    // corvid_embed(model, text) -> tensor (NL-3b)
+    let mut embed_sig = module.make_signature();
+    embed_sig.params.push(AbiParam::new(I64));
+    embed_sig.params.push(AbiParam::new(I64));
+    embed_sig.returns.push(AbiParam::new(I64));
+    let embed_id = module
+        .declare_function("corvid_embed", Linkage::Import, &embed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare embed: {e}"), Span::new(0, 0)))?;
+    // corvid_speak(model, text) and corvid_draw(model, prompt) -> Bytes (NL-3c)
+    let speak_id = module
+        .declare_function("corvid_speak", Linkage::Import, &embed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare speak: {e}"), Span::new(0, 0)))?;
+    let draw_id = module
+        .declare_function("corvid_draw", Linkage::Import, &embed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare draw: {e}"), Span::new(0, 0)))?;
+    // corvid_tokenizer_{encode,decode,count}(alias, declared_in, input) (NL-3a)
+    let mut tokenizer_sig = module.make_signature();
+    for _ in 0..3 {
+        tokenizer_sig.params.push(AbiParam::new(I64));
+    }
+    tokenizer_sig.returns.push(AbiParam::new(I64));
+    let mut declare_tokenizer = |symbol: &str| {
+        module
+            .declare_function(symbol, Linkage::Import, &tokenizer_sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {symbol}: {e}"), Span::new(0, 0)))
+    };
+    let tokenizer_calls = [
+        declare_tokenizer("corvid_tokenizer_encode")?,
+        declare_tokenizer("corvid_tokenizer_decode")?,
+        declare_tokenizer("corvid_tokenizer_count")?,
+    ];
+    // corvid_model_call_record(alias, declared_in, inputs, count, plan,
+    // plan_len, typeinfos) -> record (NL-2c)
+    let mut model_call_record_sig = module.make_signature();
+    for _ in 0..7 {
+        model_call_record_sig.params.push(AbiParam::new(I64));
+    }
+    model_call_record_sig.returns.push(AbiParam::new(I64));
+    let model_call_record_id = module
+        .declare_function("corvid_model_call_record", Linkage::Import, &model_call_record_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare model_call_record: {e}"), Span::new(0, 0)))?;
 
     // `int.to_string()`, `float.to_string()`, `bool.to_string()`, in the
     // interpreter's text.
@@ -500,6 +575,33 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare runtime_embed_init: {e}"), Span::new(0, 0))
         })?;
 
+    let library_lock_sig = module.make_signature();
+    let library_enter_id = module
+        .declare_function(LIBRARY_ENTER_SYMBOL, Linkage::Import, &library_lock_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_enter: {e}"), Span::new(0, 0)))?;
+    let library_leave_id = module
+        .declare_function(LIBRARY_LEAVE_SYMBOL, Linkage::Import, &library_lock_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_leave: {e}"), Span::new(0, 0)))?;
+
+    let mut library_failed_sig = module.make_signature();
+    library_failed_sig.returns.push(AbiParam::new(I64));
+    let library_failed_id = module
+        .declare_function(LIBRARY_FAILED_SYMBOL, Linkage::Import, &library_failed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_failed: {e}"), Span::new(0, 0)))?;
+
+    let mut library_arithmetic_failed_sig = module.make_signature();
+    library_arithmetic_failed_sig.params.push(AbiParam::new(I64));
+    let library_arithmetic_failed_id = module
+        .declare_function(LIBRARY_ARITHMETIC_FAILED_SYMBOL, Linkage::Import, &library_arithmetic_failed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_arithmetic_failed: {e}"), Span::new(0, 0)))?;
+
+    let mut library_index_failed_sig = module.make_signature();
+    library_index_failed_sig.params.push(AbiParam::new(I64));
+    library_index_failed_sig.params.push(AbiParam::new(I64));
+    let library_index_failed_id = module
+        .declare_function(LIBRARY_INDEX_FAILED_SYMBOL, Linkage::Import, &library_index_failed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_index_failed: {e}"), Span::new(0, 0)))?;
+
     let mut string_into_cstr_sig = module.make_signature();
     string_into_cstr_sig.params.push(AbiParam::new(I64));
     string_into_cstr_sig.returns.push(AbiParam::new(I64));
@@ -518,10 +620,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let budget_stops_id = module
         .declare_function("corvid_budget_stops", Linkage::Import, &module.make_signature())
         .map_err(|e| CodegenError::cranelift(format!("declare budget_stops: {e}"), Span::new(0, 0)))?;
+    // The bound is the compiled amount's exact decimal text, a string
+    // literal, never a float (exact money XM-2).
     let mut budget_scope_begin_sig = module.make_signature();
-    budget_scope_begin_sig.params.push(AbiParam::new(F64));
+    budget_scope_begin_sig.params.push(AbiParam::new(I64));
     let budget_scope_begin_id = module
-        .declare_function("corvid_budget_scope_begin", Linkage::Import, &budget_scope_begin_sig)
+        .declare_function("corvid_budget_scope_begin_text", Linkage::Import, &budget_scope_begin_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare budget_scope_begin: {e}"), Span::new(0, 0)))?;
     let budget_scope_end_id = module
         .declare_function("corvid_budget_scope_end", Linkage::Import, &module.make_signature())
@@ -540,6 +644,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
                 Span::new(0, 0),
             )
         })?;
+
+    let mut begin_direct_observation_budgeted_sig = module.make_signature();
+    begin_direct_observation_budgeted_sig.params.push(AbiParam::new(I64));
+    let begin_direct_observation_budgeted_id = module
+        .declare_function("corvid_begin_direct_observation_text", Linkage::Import, &begin_direct_observation_budgeted_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare begin_direct_observation_text: {e}"), Span::new(0, 0)))?;
 
     let mut finish_direct_observation_sig = module.make_signature();
     finish_direct_observation_sig
@@ -712,11 +822,21 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare approve_sync: {e}"), Span::new(0, 0))
         })?;
 
-    // The prompt bridge every native prompt call uses (B1b).
+    // The prompt bridge every native prompt call uses (B1b); its last
+    // argument is 1 for a `with batch` prompt (batch requests BR-5a).
     let mut prompt_typed_sig = module.make_signature();
-    for _ in 0..12 {
+    for _ in 0..14 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
+    // Then its resolved sampling: temperature, top_p (NaN for the
+    // adapter's default) and max_tokens (negative for the default).
+    prompt_typed_sig.params.push(AbiParam::new(F64));
+    prompt_typed_sig.params.push(AbiParam::new(F64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then the route arm that chose the model (-1 for none) and the
+    // prompt's own max_tokens (-1 when unset).
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -787,6 +907,15 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let outage_pending_for_id = module
         .declare_function("corvid_outage_pending_for", Linkage::Import, &pending_for_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_outage_pending_for: {e}"), Span::new(0, 0)))?;
+    // corvid_outage_failure(plan, plan_len, typeinfos) -> Failure record.
+    let mut outage_failure_sig = module.make_signature();
+    for _ in 0..3 {
+        outage_failure_sig.params.push(AbiParam::new(I64));
+    }
+    outage_failure_sig.returns.push(AbiParam::new(I64));
+    let outage_failure_id = module
+        .declare_function("corvid_outage_failure", Linkage::Import, &outage_failure_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_outage_failure: {e}"), Span::new(0, 0)))?;
     let mut deadline_begin_sig = module.make_signature();
     deadline_begin_sig.params.push(AbiParam::new(I64));
     let deadline_begin_id = module
@@ -827,6 +956,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         time_operations,
         currency_operations,
         bytes_operations,
+        tensor_operations,
         json_decode_typed: json_decode_typed_id,
         runtime_call: runtime_call_id,
         json_encode_typed: json_encode_typed_id,
@@ -842,6 +972,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         weak_clear_self: weak_clear_self_id,
         string_typeinfo: string_typeinfo_id,
         secret_typeinfo,
+        outage_flag,
+        tensor_typeinfo,
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,
@@ -861,6 +993,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         register_connectors: register_connectors_id,
         register_models: register_models_id,
         model_declarations: None,
+        register_traces: register_traces_id,
+        register_local_models: register_local_models_id,
+        local_models_declaration: None,
+        model_call: model_call_id,
+        model_call_record: model_call_record_id,
+        tokenizer_calls,
+        embed: embed_id,
+        speak: speak_id,
+        draw: draw_id,
+        traces_declaration: None,
         secret_eq,
         int_to_string,
         float_to_string,
@@ -868,9 +1010,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         response_header,
         runtime_shutdown: runtime_shutdown_id,
         runtime_embed_init: embed_init_id,
+        library_enter: library_enter_id,
+        library_leave: library_leave_id,
+        library_failed: library_failed_id,
         sleep_ms: sleep_ms_id,
         string_into_cstr: string_into_cstr_id,
         begin_direct_observation: begin_direct_observation_id,
+        begin_direct_observation_budgeted: begin_direct_observation_budgeted_id,
         budget_stops: budget_stops_id,
         budget_scope_begin: budget_scope_begin_id,
         budget_scope_end: budget_scope_end_id,
@@ -893,6 +1039,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         trace_run_completed: trace_run_completed_id,
         outage_pending: outage_pending_id,
         outage_clear: outage_clear_id,
+        outage_failure: outage_failure_id,
         outage_stop_if_pending: outage_stop_if_pending_id,
         outage_catching: outage_catching_id,
         parallel_run: parallel_run_id,
@@ -903,6 +1050,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_pending_for: outage_pending_for_id,
         outage_plan: Default::default(),
         outage_checked: Default::default(),
+        arith_held: Default::default(),
+        library_arithmetic_failed: library_arithmetic_failed_id,
+        library_index_failed: library_index_failed_id,
         literal_counter: std::cell::Cell::new(0),
         // The unified ownership pass is the default. It produces
         // refcount-correct code
@@ -916,6 +1066,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         // stabilized in production.
         in_match_operand: Default::default(),
         next_variable: Default::default(),
+        agent_enter: agent_enter_id,
+        agent_leave: agent_leave_id,
+        in_agent_body: Default::default(),
         dup_drop_enabled: crate::dup_drop_pass_enabled(),
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
@@ -931,6 +1084,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         result_typeinfos: HashMap::new(),
         option_typeinfos: HashMap::new(),
         ir_types: HashMap::new(),
+        ir_models: Vec::new(),
         runtime_call_ops: std::collections::HashSet::new(),
         ir_tools: HashMap::new(),
         tool_wrapper_ids: std::cell::RefCell::new(HashMap::new()),

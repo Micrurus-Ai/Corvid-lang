@@ -42,8 +42,8 @@ impl DurableQueueRuntime {
             .unwrap()
             .execute(
                 "insert into queue_schedules
-                 (id, cron, zone, task, payload_json, max_retries, budget_usd, effect_summary, replay_key_prefix, missed_policy, last_checked_ms, last_fire_ms, created_ms, updated_ms)
-                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 (id, cron, zone, task, payload_json, max_retries, budget_usd, effect_summary, replay_key_prefix, missed_policy, last_checked_ms, last_fire_ms, created_ms, updated_ms, max_missed)
+                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  on conflict(id) do update set
                    cron = excluded.cron,
                    zone = excluded.zone,
@@ -54,6 +54,7 @@ impl DurableQueueRuntime {
                    effect_summary = excluded.effect_summary,
                    replay_key_prefix = excluded.replay_key_prefix,
                    missed_policy = excluded.missed_policy,
+                   max_missed = excluded.max_missed,
                    updated_ms = excluded.updated_ms",
                 params![
                     manifest.id,
@@ -70,6 +71,7 @@ impl DurableQueueRuntime {
                     manifest.last_fire_ms.map(|value| value as i64),
                     created_ms as i64,
                     now as i64,
+                    manifest.max_missed.map(|value| value as i64),
                 ],
             )
             .map_err(|err| RuntimeError::Other(format!("failed to upsert schedule: {err}")))?;
@@ -82,7 +84,7 @@ impl DurableQueueRuntime {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
             .prepare(
-                "select id, cron, zone, task, payload_json, max_retries, budget_usd, effect_summary, replay_key_prefix, missed_policy, last_checked_ms, last_fire_ms, created_ms, updated_ms
+                "select id, cron, zone, task, payload_json, max_retries, budget_usd, effect_summary, replay_key_prefix, missed_policy, last_checked_ms, last_fire_ms, created_ms, updated_ms, max_missed
                  from queue_schedules where id = ?1",
             )
             .map_err(|err| RuntimeError::Other(format!("failed to prepare schedule read: {err}")))?;
@@ -105,7 +107,7 @@ impl DurableQueueRuntime {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
             .prepare(
-                "select id, cron, zone, task, payload_json, max_retries, budget_usd, effect_summary, replay_key_prefix, missed_policy, last_checked_ms, last_fire_ms, created_ms, updated_ms
+                "select id, cron, zone, task, payload_json, max_retries, budget_usd, effect_summary, replay_key_prefix, missed_policy, last_checked_ms, last_fire_ms, created_ms, updated_ms, max_missed
                  from queue_schedules order by id",
             )
             .map_err(|err| RuntimeError::Other(format!("failed to prepare schedule list: {err}")))?;
@@ -178,6 +180,24 @@ impl DurableQueueRuntime {
                 }
                 ScheduleMissedPolicy::EnqueueAllBounded => {
                     let mut last_fire = schedule.last_fire_ms;
+                    // `run each, up to N`: the most recent N fire, and the
+                    // older ones are skipped, so a long outage never floods
+                    // the queue on this recovery or a later one.
+                    let keep = schedule.max_missed.map_or(due.len(), |n| (n as usize).min(due.len()));
+                    let (older, due) = due.split_at(due.len() - keep);
+                    for fire_ms in older {
+                        last_fire = Some(*fire_ms);
+                        report.skipped = report.skipped.saturating_add(1);
+                        report.recoveries.push(ScheduleRecovery {
+                            schedule_id: schedule.id.clone(),
+                            task: schedule.task.clone(),
+                            fire_ms: *fire_ms,
+                            job_id: None,
+                            policy: schedule.missed_policy,
+                            action: "skipped".to_string(),
+                        });
+                    }
+                    let due = due.to_vec();
                     for fire_ms in due {
                         last_fire = Some(fire_ms);
                         if let Some(job) = self.enqueue_schedule_fire(&schedule, fire_ms)? {

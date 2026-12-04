@@ -32,6 +32,20 @@ impl TypeName {
             .collect()
     }
 
+    /// A tensor shape's canonical text, its sizes as written joined by
+    /// `, ` (`[batch, 8]`), however the contract spaced them.
+    pub fn shape_text(&self) -> String {
+        let sizes: Vec<&str> = self
+            .head
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .split(',')
+            .map(str::trim)
+            .filter(|dim| !dim.is_empty())
+            .collect();
+        format!("[{}]", sizes.join(", "))
+    }
+
     /// The first argument, for one-argument heads such as `List<T>`.
     pub fn arg(&self, index: usize) -> &TypeName {
         &self.args[index]

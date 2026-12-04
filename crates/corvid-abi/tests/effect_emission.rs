@@ -39,7 +39,7 @@ agent refund_bot(ticket_id: String) -> Bool:
 fn cost_emits_as_projected_usd() {
     let abi = emit_descriptor(EFFECT_SRC);
     let actual = abi.agents[0].effects.cost.as_ref().unwrap().projected_usd;
-    assert!((actual - 0.105).abs() < 1e-12, "actual cost was {actual}");
+    assert_eq!(actual, corvid_abi::Decimal::parse("0.105").unwrap(), "exact, with no tolerance");
 }
 
 #[test]

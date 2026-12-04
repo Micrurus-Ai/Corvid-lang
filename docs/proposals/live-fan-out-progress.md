@@ -43,16 +43,18 @@ The enhanced action form can recognize an admitted run by its JSON receipt. Use 
 
 A page opts its enhanced form region into progress with `data-corvid-form-progress`. The form sends the contract's preference on its ordinary action POST when that capability exists. An explicit region keeps existing receipt fields, page refreshes and live-page actions on their established submission paths unless the author asks for progress. The server supplies the counts and result for both the form and an independently authorized assistant. A terminal status read displays the action's own HTTP status and JSON body. When EventSource closes on an HTTP error, a status GET distinguishes lost access from a missing run without resubmitting the action.
 
-## Backend, as built (2026-11-30)
+## Backend, as built (2026-12-03)
 
-FP-1 to FP-3 shipped for transient runs. [Durable batch runs](durable-action-runs.md) also stream queued and waiting states, which keep the form subscribed. Their snapshots currently carry an empty groups list. Persisted fan-out counts and native serve remain backend work.
+FP-1 to FP-4 are on `main`; FP-5 (native fan-out) remains.
+
+- **Durable runs (FP-4, 2026-12-03):** [Durable batch runs](durable-action-runs.md) keep the form subscribed while queued or waiting. A durable run reports the same `groups` an in-memory run does. They are kept with the run, in its `progress_groups`, so a page that reopens or reads after a restart sees them, and each change raises the run's revision, the stream's event id. A durable run that runs again replays from its journal, so its live groups restart from pending. Each group keeps the furthest it reached, so a reader never sees its counts fall.
 
 - **Contract:** every action that requires a sign-in carries `"progress": {"prefer": "respond-async", "status": "/runs/{run}", "stream": "/runs/{run}/progress"}`. An action that runs without a sign-in has no one to bind a run to, so `Prefer: respond-async` on one answers `400` `respond_async_needs_sign_in`.
 - **Receipt:** `POST /actions/<name>` with `Prefer: respond-async` runs every check as before, then answers `202` with `{"kind":"action_run","run":"r…","progress":"/runs/r…/progress"}`, `Location: /runs/r…` and `Cache-Control: private, no-store`. A run ID is a random URL-safe token after `r`.
 - **Status:** `GET /runs/<run>` answers `{"run","state","groups":[…],"action"}`, and once the run has ended also `"result": {"status": <the reply's HTTP status>, "body": <the reply's JSON>}`.
 - **Stream:** `GET /runs/<run>/progress` sends `event: progress` with a decimal `id:` and the snapshot as `data:`. The current snapshot comes first. The last one carries `succeeded` or `failed`, and the stream then closes.
 - **Authorization:** each read checks the action's own `requires` afresh, through the session or an assistant grant that covers the action, and must come from the person and tenant who started the run. Anyone else gets `404`. A stream rechecks before each event and every second while idle. When access is lost it ends without a final snapshot, and the reads then answer `401` (a revoked role ends its session) or `403`.
-- **Retention:** a run lives in memory, so a restart loses it. A finished run stays readable for 15 minutes.
+- **Retention:** a transient run lives in memory, so a restart loses it. A finished run stays readable for 15 minutes.
 - **Not yet:**
   - A whole run cannot be cancelled, so it ends `succeeded` or `failed`. A branch a sibling's failure cancelled is counted in `cancelled`.
   - `corvid serve` runs actions on the interpreter. Native code reports through the same group lifecycle, proven by a runtime test, but serve does not yet run native code.

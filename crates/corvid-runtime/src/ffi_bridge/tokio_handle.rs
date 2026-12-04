@@ -44,6 +44,9 @@ pub(super) fn build_tokio_runtime() -> tokio::runtime::Runtime {
 }
 
 pub(super) fn build_corvid_runtime() -> Runtime {
+    // The models the program imports, opened beside the binary before it
+    // runs (a library calls no model yet); a missing or changed file stops it here (NL-2b).
+    super::model_exports::open_registered_models();
     let mut b: RuntimeBuilder = Runtime::builder()
         .tracer(build_tracer_from_env_or_default())
         .trace_schema_writer(WRITER_NATIVE);
@@ -62,9 +65,6 @@ pub(super) fn build_corvid_runtime() -> Runtime {
         b = b.approver(Arc::new(StdinApprover::new()));
     }
 
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        b = b.default_model(&model);
-    }
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {
             b = b.rollout_seed(parsed);
@@ -100,11 +100,10 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     // `CORVID_TEST_MOCK_LLM=1`, the mock handles every model spec
     // (its `handles` returns true unconditionally), avoiding real
     // API calls in CI even when keys leak into the env.
-    if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
-        b = b.llm(Arc::new(EnvVarMockAdapter::from_env()));
-    }
-    // Every provider, from the one table both tiers wire from.
-    b = crate::llm::providers::with_providers_from_env(b);
+    // The models, through the one wiring the interpreter takes too: the
+    // test stand-in, the recorded answers `corvid run` hands over (first
+    // run offline F3b), `CORVID_MODEL`, then every provider.
+    b = crate::llm::providers::with_model_wiring(b, crate::llm::providers::recorded_answers_from_env());
 
     // Test-only mock-tool registration. Format:
     //   CORVID_TEST_MOCK_INT_TOOLS="name1:value1;name2:value2"
@@ -140,7 +139,10 @@ pub(super) fn build_corvid_runtime() -> Runtime {
     }
 
     b = install_connectors(b);
-    with_model_declarations(b.build())
+    let runtime = with_model_declarations(b.build());
+    // The local embedding models the program imports (NL-3b).
+    super::model_exports::register_opened_embedders(&runtime);
+    runtime
 }
 
 /// The connector specs the compiled program embeds, installed by its
@@ -301,26 +303,74 @@ pub(super) fn build_embedded_corvid_runtime() -> Runtime {
     with_model_declarations(b.build())
 }
 
+/// Where a compiled run is recorded (lineage L5). An operator's override
+/// comes first: `CORVID_TRACE_DISABLE=1` records nothing, and
+/// `CORVID_TRACE_PATH` names the one file to write, as the replay and
+/// differential tools set it. Otherwise the run follows the program's
+/// `traces:` declaration, as `corvid serve` does: `traces: none` or no
+/// declaration records nothing, and a block records under its location.
+/// A location that cannot be opened stops the program by name, as it
+/// stops the server.
 pub(super) fn build_tracer_from_env_or_default() -> Tracer {
     if std::env::var("CORVID_TRACE_DISABLE").ok().as_deref() == Some("1") {
-        Tracer::null()
-    } else if let Some(trace_path) = trace_path_from_env() {
-        Tracer::open_path(trace_path, fresh_run_id()).with_redaction(RedactionSet::from_env())
-    } else {
-        let trace_dir = trace_dir_for_current_process();
-        Tracer::open(&trace_dir, fresh_run_id()).with_redaction(RedactionSet::from_env())
+        return Tracer::null();
+    }
+    if let Some(trace_path) = trace_path_from_env() {
+        return Tracer::open_path(trace_path, fresh_run_id()).with_redaction(RedactionSet::from_env());
+    }
+    let declared = REGISTERED_TRACES.get().map(|text| {
+        serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
+            .unwrap_or_else(|reason| panic!("internal compiler error: the embedded `traces:` declaration does not read: {reason}"))
+    });
+    // A block that exports names its collector; one that is not set stops
+    // the program now, as it stops `corvid serve` (lineage L4).
+    if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), export_auth, .. }) = &declared {
+        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, export_auth.as_ref(), "corvid-native") {
+            Ok(exporter) => {
+                let _ = RUN_EXPORTER.set(exporter);
+            }
+            Err(reason) => {
+                eprintln!("corvid: {reason}");
+                std::process::exit(1);
+            }
+        }
+    }
+    match crate::trace_directory::declared_tracer(declared.as_ref()) {
+        Ok(tracer) => tracer.with_redaction(RedactionSet::from_env()),
+        Err(reason) => {
+            eprintln!("corvid: {reason}");
+            std::process::exit(1);
+        }
     }
 }
 
-/// `target/trace/` under the current process's working directory. Same
-/// convention as the interpreter tier uses — a compiled binary run
-/// from `<project>/` writes traces next to the project's other
-/// build artifacts.
-pub(super) fn trace_dir_for_current_process() -> PathBuf {
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("target")
-        .join("trace")
+/// The collector a compiled run is sent to when it ends, when its program's
+/// `traces:` block declares `export:` (lineage L4).
+static RUN_EXPORTER: std::sync::OnceLock<crate::run_export::RunExporter> = std::sync::OnceLock::new();
+
+/// The collector a compiled run is sent to when it ends, if any.
+pub(super) fn run_exporter() -> Option<&'static crate::run_export::RunExporter> {
+    RUN_EXPORTER.get()
+}
+
+/// The `traces:` declaration the compiled program embeds, installed by its
+/// `main`, or a library's first call, through [`corvid_register_traces`]
+/// before the runtime is built. Unset when the program declares none.
+static REGISTERED_TRACES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Install the `traces:` declaration a native program embeds, so its runs
+/// are recorded where the program says. The first call wins.
+///
+/// # Safety
+/// `declaration` must be a live Corvid string holding the JSON the compiler
+/// wrote with `trace_directory::traces_declaration_json`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_register_traces(declaration: crate::abi::CorvidString) {
+    if REGISTERED_TRACES.get().is_some() {
+        return;
+    }
+    let text = unsafe { declaration.as_str() }.to_string();
+    let _ = REGISTERED_TRACES.set(text);
 }
 
 // ------------------------------------------------------------
