@@ -322,7 +322,7 @@ pub use review_queue::{
     ReviewQueueError, ReviewQueuePolicy, ReviewQueueRecord, ReviewQueueRuntime, ReviewReason,
     ReviewStatus,
 };
-pub use runtime::{audio_media_type, image_media_type, AudioInput, ImageModel, OpenAiPainter, OpenAiSpeaker, OpenAiTranscriber, Painter, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Speaker, SpeechModel, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
+pub use runtime::{estimate_tokens, DEFAULT_COMPLETION_TOKEN_ESTIMATE, audio_media_type, image_media_type, AudioInput, ImageModel, OpenAiPainter, OpenAiSpeaker, OpenAiTranscriber, Painter, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Speaker, SpeechModel, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
 pub use secret_arguments::{wipe_json, RevealedToolArguments, CORVID_SECRET_SCRUBBED_KEY, DECODED_KEY_TO_TOOL, REDACTED_SECRET};
 pub use secrets::{SecretAuditMetadata, SecretRead, SecretRuntime};
 #[cfg(feature = "python")]

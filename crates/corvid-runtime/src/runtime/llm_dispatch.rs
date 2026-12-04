@@ -1962,9 +1962,22 @@ impl Runtime {
     }
 }
 
-fn estimate_tokens(text: &str) -> u64 {
-    (text.len() as u64).div_ceil(4).max(1)
+/// A rough count of the tokens in `text`, a quarter of its characters
+/// (at least 1 when it is not empty): what model selection, costs and
+/// fallbacks estimate with before a provider reports the real count. The
+/// interpreter and native code both use this one rule.
+pub fn estimate_tokens(text: &str) -> u64 {
+    let chars = text.chars().count() as u64;
+    if chars == 0 {
+        0
+    } else {
+        (chars / 4).max(1)
+    }
 }
+
+/// The completion tokens a call is estimated at when its prompt sets no
+/// `max_tokens`.
+pub const DEFAULT_COMPLETION_TOKEN_ESTIMATE: u64 = 256;
 
 fn approval_token_id(
     run_id: &str,
