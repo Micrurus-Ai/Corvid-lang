@@ -137,6 +137,12 @@ pub struct IdentityDecl {
     /// person's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<DelegationPolicy>,
+    /// `encryption: key(secret("NAME"))`, with `previous:` while rotating
+    /// (user credentials C3a): the key a kept provider token is sealed
+    /// under in the server's store. Required when any provider declares
+    /// `keep_token:`, the same form a `database` block uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<DatabaseEncryption>,
     pub span: Span,
 }
 

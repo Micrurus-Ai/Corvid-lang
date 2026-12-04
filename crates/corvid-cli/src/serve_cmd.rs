@@ -229,6 +229,9 @@ pub(crate) fn cmd_serve(
     // — refuses to start rather than mounting a login route that half
     // works. The identity block is not lowered into IR, so read it from
     // the AST (the source already compiled cleanly above).
+    let identity_encryption = identity
+        .as_ref()
+        .and_then(|identity| identity.encryption.clone().map(|encryption| (identity.name.name.clone(), encryption)));
     let auth_context = match identity {
         Some(identity) => match crate::serve_auth::context::AuthContext::from_identity(
             &identity,
@@ -361,10 +364,33 @@ pub(crate) fn cmd_serve(
         }
     };
     for variable in requirements.needed_at_start() {
-        let corvid_driver::VariableReader::DatabaseEncryption { database } = &variable.reader else { continue };
-        if let Err(problem) = runtime.data_key(database, &variable.name) {
+        let checked = match &variable.reader {
+            corvid_driver::VariableReader::DatabaseEncryption { database } => runtime.data_key(database, &variable.name).map(drop),
+            corvid_driver::VariableReader::IdentityEncryption { identity } => {
+                runtime.identity_keyring(identity, &variable.name, None).map(drop)
+            }
+            _ => continue,
+        };
+        if let Err(problem) = checked {
             eprintln!("error: {} cannot start: {problem}", file.display());
             return Ok(1);
+        }
+    }
+    // Kept provider tokens survive a restart in the data directory,
+    // sealed under the identity's declared key (user credentials C3a).
+    if let (Some(ctx), Some(dir), Some(encryption)) =
+        (&auth_context, &data_dir, identity_encryption.as_ref())
+    {
+        let opened = runtime
+            .identity_keyring(&encryption.0, &encryption.1.secret, encryption.1.previous.as_deref())
+            .map_err(corvid_runtime::RuntimeError::Other)
+            .and_then(|keyring| corvid_runtime::caller_tokens::KeptTokenStore::open(dir.join("kept_tokens.sqlite"), keyring));
+        match opened {
+            Ok(store) => ctx.caller_tokens.attach_store(store),
+            Err(problem) => {
+                eprintln!("error: {} cannot keep provider tokens: {problem}", file.display());
+                return Ok(1);
+            }
         }
     }
 

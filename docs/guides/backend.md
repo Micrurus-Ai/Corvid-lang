@@ -106,11 +106,16 @@ Notes on the shape:
   `auth: bearer(token)`. Without `keep_token:` nothing is kept, and the
   checker refuses `by.token` for that provider (E0717). Each read is
   recorded in the trace as present or absent, never the token, and a
-  replay takes the same branches without it. **Narrowed for now:** the
-  token is held in memory only, so a restart or another instance sees
-  `None` until the person signs in again; encrypted storage and refresh
-  are planned (user credentials C3), and native code refuses `by.token`
-  by name (C4).
+  replay takes the same branches without it. Kept tokens are stored, so
+  the identity block declares the key they are sealed under, the same
+  form a database uses: `encryption: key(secret("IDENTITY_DATA_KEY"))`
+  (`corvid keys new` prints one); without it, `keep_token:` is refused
+  (E0732). `corvid serve` with a data directory keeps each token sealed
+  to its provider and person in `kept_tokens.sqlite`, so it survives a
+  restart and another instance sharing the directory reads it; signing
+  out of a person's last session deletes their tokens. **Narrowed for
+  now:** refreshing an expired token is planned (C3b), and native code
+  refuses `by.token` by name (C4).
 - A provider's webhook is a verified route:
   `route POST "/webhooks/stripe" body PaymentEvent verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json Nothing:`.
   `corvid serve` checks the signature over the exact bytes that arrived

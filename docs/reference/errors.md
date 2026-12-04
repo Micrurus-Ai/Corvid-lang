@@ -237,6 +237,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0729` | `TypeErrorKind::InvalidStreamView` | A browser renderer cannot consume the declared route in this view. |
 | `E0730` | `TypeErrorKind::RunRetentionInvalid` | `runs kept:` on a server is not a fixed, positive duration (durable action runs DR-1). |
 | `E0731` | `TypeErrorKind::RunsAtOnceInvalid` | A server's `runs at once:` (durable run concurrency DC-1) is not a whole number from 1 to 256. |
+| `E0732` | `TypeErrorKind::KeptTokensNeedKey` | A provider declares `keep_token:` and the identity block declares no `encryption:` key to seal the kept tokens under (user credentials C3a). |
 
 ## E08xx: Connectors
 

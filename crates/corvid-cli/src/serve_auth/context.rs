@@ -351,6 +351,7 @@ mod tests {
             session,
             linking: None,
             delegation: None,
+            encryption: None,
             provisioning: Some(ProvisioningPolicy {
                 first_login,
                 tenant,

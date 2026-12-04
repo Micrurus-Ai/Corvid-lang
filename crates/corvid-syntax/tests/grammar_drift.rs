@@ -493,6 +493,7 @@ extend Customer:
     (
         "identity_settings",
         r#"identity users:
+    encryption: key(secret("IDENTITY_DATA_KEY"), previous: secret("IDENTITY_DATA_KEY_2025"))
     provider github
     provider google:
         keep_token: scopes("openid", "https://www.googleapis.com/auth/calendar.readonly")

@@ -508,6 +508,7 @@ identity_item     ::= 'provider' identity_provider NEWLINE
                     | 'provisioning' ':' INDENT (provisioning_setting NEWLINE)+ DEDENT
                     | 'roles' ':' INDENT (IDENT ':' STRING_LITERAL NEWLINE)+ DEDENT
                     | 'delegation' ':' 'up_to' INT duration_unit NEWLINE   # B11: a grant's longest life, 1 minute to 720 hours
+                    | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' [',' 'previous' ':' 'secret' '(' STRING ')'] ')' NEWLINE   # C3a: the key kept tokens are sealed under; required with `keep_token:`
 identity_provider ::= 'google' | 'github' | 'microsoft' | 'apple' | 'discord' | 'slack'
                     | 'oidc' STRING_LITERAL 'as' IDENT
 # Sign-in asks for these scopes and keeps the person's access token, for
