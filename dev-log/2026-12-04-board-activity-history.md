@@ -12,6 +12,8 @@ The server has kept one record per action call since AA-1: who asked, the person
 - **The page could not decide a waiting request.** A pending confirmation in the history did not carry the waiting request's ID; only the assistant was told it. The pending confirmation now carries `id` and `expires_ms`, both gone once the person decides.
 - **A spent request still read as waiting.** When the person confirmed but the server refused the call (the permission was gone, the action no longer offered, or the stored inputs no longer read), the request was used up, yet the history still said "pending", so a page would offer Confirm for a request that no longer existed. The person's decision is now recorded before the refusal. Test: `a_confirmation_refused_for_lost_permission_is_spent_in_the_history`.
 
+- **The history wrote inputs in the interpreter's own JSON.** A choice such as `InProgress` was a bare string, so a page could not tell it from text. Found by the first Edge run. Each input is now encoded by its declared type, in the public JSON form the action's callers send and read: `{"tag": "variant", ...}`. Test: `serve_activity_undo` checks the recorded choice.
+
 **Proof:**
 - `cargo test -p corvid-cli --test serve_activity`.
 - The board's hosted Edge check, `scripts/verify_project_board.py`, on both the board and its renamed action:
