@@ -431,6 +431,10 @@ pub(super) fn lower_prompt_call(
     let temperature = builder.ins().f64const(sampling.temperature.unwrap_or(f64::NAN));
     let top_p = builder.ins().f64const(sampling.top_p.unwrap_or(f64::NAN));
     let max_tokens = builder.ins().iconst(I64, sampling.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
+    // The unconditional route's arm, the first, records its selection as
+    // on the interpreter.
+    let route_arm = builder.ins().iconst(I64, if routed.is_some() { 0 } else { -1 });
+    let prompt_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -452,6 +456,8 @@ pub(super) fn lower_prompt_call(
             temperature,
             top_p,
             max_tokens,
+            route_arm,
+            prompt_max_tokens,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

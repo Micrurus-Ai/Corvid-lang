@@ -68,38 +68,17 @@ impl<'ir> Interpreter<'ir> {
         stage_index: Option<usize>,
         span: Span,
     ) -> Result<String, InterpError> {
-        let selection = self
-            .runtime
-            .describe_named_model(model_name, prompt_tokens, completion_tokens)
-            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
-        if let Some(required) = required_output_format {
-            if selection.output_format_picked.as_deref() != Some(required) {
-                return Err(InterpError::new(
-                    InterpErrorKind::Runtime(
-                        corvid_runtime::RuntimeError::ModelOutputFormatMismatch {
-                            prompt: callee_name.to_string(),
-                            model: selection.model.clone(),
-                            required_output_format: required.to_string(),
-                            model_output_format: selection.output_format_picked.clone(),
-                        },
-                    ),
-                    span,
-                ));
-            }
-        }
-        self.emit_model_selected(
-            callee_name,
-            selection.model.clone(),
-            selection.version,
-            selection.capability_required,
-            selection.capability_picked,
-            required_output_format.map(ToString::to_string),
-            selection.output_format_picked,
-            selection.cost_estimate,
-            arm_index,
-            stage_index,
-        );
-        Ok(selection.model)
+        self.runtime
+            .select_named_model_recorded(
+                callee_name,
+                model_name,
+                required_output_format,
+                prompt_tokens,
+                completion_tokens,
+                arm_index,
+                stage_index,
+            )
+            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))
     }
 
     pub(super) async fn select_prompt_model(
