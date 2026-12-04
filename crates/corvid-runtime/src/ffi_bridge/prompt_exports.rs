@@ -70,6 +70,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     temperature: f64,
     top_p: f64,
     max_tokens: i64,
+    // The route arm that chose `model`, or -1 when the prompt has no
+    // route, and the prompt's own `max_tokens` (-1 when unset), which the
+    // selection's cost estimate uses as the interpreter's does.
+    route_arm: i64,
+    prompt_max_tokens: i64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -99,6 +104,23 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
         .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
+    // A routed prompt records which arm chose its model, through the
+    // selection the interpreter makes too.
+    if let Ok(arm) = usize::try_from(route_arm) {
+        let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        if let Err(e) = state.corvid_runtime().select_named_model_recorded(
+            &prompt_name,
+            &model,
+            None,
+            crate::estimate_tokens(&rendered),
+            completion,
+            Some(arm),
+            None,
+        ) {
+            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+            return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+        }
+    }
     let mut attempt_rendered = rendered.clone();
     let mut last_failure = String::new();
     for _attempt in 0..=repair_attempts.max(0) {

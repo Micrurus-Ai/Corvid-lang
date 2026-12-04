@@ -286,4 +286,18 @@ async fn sampling_reaches_the_model_on_both_tiers() {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(sampling(&native_trace), interpreted, "native code sends the same sampling");
+
+    // Both tiers record which route arm chose the model, and its estimate.
+    let selected = |trace: &std::path::Path| {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .find_map(|event| match event {
+                TraceEvent::ModelSelected { prompt, model, arm_index, cost_estimate, .. } => Some((prompt, model, arm_index, cost_estimate)),
+                _ => None,
+            })
+    };
+    let interpreted_selection = selected(runtime.tracer().path());
+    assert_eq!(interpreted_selection.as_ref().map(|s| (s.0.as_str(), s.1.as_str(), s.2)), Some(("answer", "fast", Some(0))));
+    assert_eq!(selected(&native_trace), interpreted_selection, "native code records the same selection");
 }
