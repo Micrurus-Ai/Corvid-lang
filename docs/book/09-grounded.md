@@ -111,8 +111,25 @@ carrying `doc`'s sources, so a prompt can cite the title strictly and the
 sources reach the answer:
 
 ```corvid
-for result in Chunk.nearest(fn (c) -> c.meaning, text_small.embed(question)).take(3):
-    texts.append(result.item.text)      # each text keeps its row as source
+effect retrieval:
+    data: grounded
+
+effect llm_call:
+    cost: $0.02
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+
+prompt describe(title: Grounded<String>) -> Grounded<String> uses llm_call:
+    cites title strictly
+    "Describe the document titled {title}"
+
+agent about(id: String) -> Grounded<String>:
+    doc = fetch(id)
+    return describe(doc.title)
 ```
 
 In ordinary code a grounded field reads as a plain value, as any
