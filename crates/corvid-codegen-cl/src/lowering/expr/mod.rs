@@ -882,7 +882,13 @@ pub(super) fn lower_expr(
             }
             let l = lower_expr(builder, left, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
             let r = lower_expr(builder, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            // An integer operation the expansion hoisted in a library holds
+            // its failure instead of trapping (library failures LF-3).
+            if runtime.outage_plan.library && expr.ty == Type::Int {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
             let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;
+            runtime.arith_held.set(false);
             if is_refcounted_type(&left.ty) {
                 emit_release(builder, module, runtime, l);
             }
@@ -912,7 +918,12 @@ pub(super) fn lower_expr(
         }
         IrExprKind::UnOp { op, operand } => {
             let v = lower_expr(builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-            lower_unop(builder, *op, v, expr.span, module, runtime)
+            if runtime.outage_plan.library && expr.ty == Type::Int {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
+            let result = lower_unop(builder, *op, v, expr.span, module, runtime);
+            runtime.arith_held.set(false);
+            result
         }
         IrExprKind::WrappingUnOp { op, operand } => {
             let v = lower_expr(builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
@@ -1709,9 +1720,10 @@ fn lower_outage(
             lower_expr(builder, inner, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
         }
         corvid_ir::IrOutage::Pending => {
-            let pending = module.declare_func_in_func(runtime.outage_pending, builder.func);
-            let call = builder.ins().call(pending, &[]);
-            let held = builder.inst_results(call)[0];
+            // One load of the runtime's flag, not a call (LF-3).
+            let flag = module.declare_data_in_func(runtime.outage_flag, builder.func);
+            let address = builder.ins().symbol_value(I64, flag);
+            let held = builder.ins().load(I8, clir::MemFlags::trusted(), address, 0);
             Ok(builder.ins().icmp_imm(IntCC::NotEqual, held, 0))
         }
         corvid_ir::IrOutage::Clear => {

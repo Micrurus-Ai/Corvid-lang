@@ -124,10 +124,17 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
                 super::outage::hoist_checked_match(expr, cx, next, output);
             }
         }
+        UnOp { operand, .. } => {
+            expand_expr(operand, cx, next, output);
+            // An integer operation that can fail is hoisted and tested in a
+            // library build (library failures LF-3).
+            if cx.outages.traps(expr) {
+                super::outage::hoist_checked_call(expr, cx, next, output);
+            }
+        }
         OptionSome { inner }
         | ResultOk { inner }
         | ResultErr { inner }
-        | UnOp { operand: inner, .. }
         | WrappingUnOp { operand: inner, .. }
         | FieldAccess { target: inner, .. }
         | TrustBoundary { inner } => expand_expr(inner, cx, next, output),
@@ -186,8 +193,13 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             });
             *expr = local;
         }
-        BinOp { left, right, .. }
-        | WrappingBinOp { left, right, .. }
+        BinOp { left, right, .. } => {
+            expand_operands([left.as_mut(), right.as_mut()].into_iter(), cx, next, output);
+            if cx.outages.traps(expr) {
+                super::outage::hoist_checked_call(expr, cx, next, output);
+            }
+        }
+        WrappingBinOp { left, right, .. }
         | Index {
             target: left,
             index: right,

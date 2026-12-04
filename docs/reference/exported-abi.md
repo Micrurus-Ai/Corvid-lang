@@ -31,7 +31,7 @@ A host may call a library from any number of threads. The library serves one cal
 
 A failure inside a call made through `corvid_call_agent` comes back as the call's status, and the host keeps running: an `approve` the approver or host refuses inside the agent returns `CORVID_CALL_APPROVAL_REQUIRED` with the approval's label and the arguments it was asked with, a spent `@budget` returns `CORVID_CALL_BUDGET_EXCEEDED`, and a tool, prompt or other runtime failure returns `CORVID_CALL_RUNTIME_ERROR` with `{"error": "<message>"}`.
 
-Not yet: checked-arithmetic overflow, a failed refinement and an unmatched value still end the host process, and so does any failure when the host calls an exported agent's symbol directly rather than through `corvid_call_agent`. Both are planned in [a library never takes its host down](../proposals/library-failures-return.md).
+Integer overflow and division by zero inside such a call return `CORVID_CALL_RUNTIME_ERROR` too, naming the failure. Not yet: a list index out of bounds, a failed refinement, an unmatched value, a Decimal or time error, and arithmetic inside a lambda or a `match` arm still end the host process, and so does any failure when the host calls an exported agent's symbol directly rather than through `corvid_call_agent`. These are planned in [a library never takes its host down](../proposals/library-failures-return.md).
 
 ## Accepted boundary types (v1.0)
 

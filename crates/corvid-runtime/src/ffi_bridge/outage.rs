@@ -91,8 +91,38 @@ impl Caught {
     }
 }
 
-fn pending() -> std::sync::MutexGuard<'static, Option<Held>> {
-    PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// 1 while a failure is held in the slot, 0 otherwise. Compiled code tests
+/// it with one load after each call or operation that can fail, instead of
+/// calling into the runtime and taking the slot's lock (library failures
+/// LF-3, which test after every integer operation in a library). Every
+/// change to the slot goes through [`pending`], whose guard writes it.
+#[no_mangle]
+pub static corvid_outage_flag: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The slot, locked; the flag follows it when the guard is released.
+struct Slot(std::sync::MutexGuard<'static, Option<Held>>);
+
+impl std::ops::Deref for Slot {
+    type Target = Option<Held>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Slot {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        corvid_outage_flag.store(u8::from(self.0.is_some()), Ordering::Release);
+    }
+}
+
+fn pending() -> Slot {
+    Slot(PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 /// A failure at a runtime entry point. `message` is the full line the
@@ -118,6 +148,23 @@ pub(crate) fn fail_stop(message: String, stop: LibraryStop) {
     }
     eprintln!("{message}");
     std::process::exit(1);
+}
+
+/// Integer arithmetic failed inside a library call (library failures LF-3):
+/// `kind` 1 is an overflow, 2 a division by zero or the one overflowing
+/// division, 3 a remainder by zero. Inside a call a host made through the
+/// catalog the failure is held, and the test the expansion placed after
+/// the operation unwinds before its result is used; anywhere else the
+/// program stops, as `corvid_runtime_overflow` stops it.
+#[no_mangle]
+pub extern "C" fn corvid_library_arithmetic_failed(kind: i64) {
+    let what = match kind {
+        1 => "integer overflow",
+        2 => "division by zero or integer overflow in a division",
+        3 => "remainder by zero",
+        _ => "integer arithmetic failed",
+    };
+    fail_stop(format!("corvid: runtime error: {what}"), LibraryStop::Error);
 }
 
 /// The failure that ended a library call, if one did, cleared from the
