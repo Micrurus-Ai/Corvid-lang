@@ -520,7 +520,7 @@ identity_provider ::= 'google' | 'github' | 'microsoft' | 'apple' | 'discord' | 
                     | 'oidc' STRING_LITERAL 'as' IDENT
 # Sign-in asks for these scopes and keeps the person's access token, for
 # `by.token("<provider>")`. Without the item, sign-in keeps nothing.
-provider_item     ::= 'keep_token' ':' 'scopes' '(' STRING_LITERAL (',' STRING_LITERAL)* ')' NEWLINE
+provider_item     ::= 'keep_token' ':' 'scopes' '(' STRING_LITERAL (',' STRING_LITERAL)* ')' [',' 'refreshed'] NEWLINE   # C3b: renew the kept token when it expires
 session_setting   ::= 'lifetime' ':' INT ('s' | 'm' | 'h' | 'd')
                     | 'same_site' ':' ('strict' | 'lax' | 'none')
                     | ('secure' | 'http_only' | 'rotate_on_privilege_change' | 'insecure_opt_out') ':' ('true' | 'false')

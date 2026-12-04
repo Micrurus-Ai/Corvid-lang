@@ -268,6 +268,11 @@ pub struct IdentityProvider {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeepToken {
     pub scopes: Vec<String>,
+    /// `, refreshed` (user credentials C3b): sign-in asks for offline
+    /// access and keeps the refresh token too, so an expired token is
+    /// renewed when it is read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refreshed: bool,
     pub span: Span,
 }
 

@@ -393,6 +393,13 @@ pub(crate) fn cmd_serve(
             }
         }
     }
+    // An expired token of a provider declared `refreshed` is renewed at the
+    // provider's token endpoint when it is read (user credentials C3b).
+    if let Some(ctx) = &auth_context {
+        if !ctx.refreshed_providers.is_empty() {
+            ctx.caller_tokens.set_renewer(crate::serve_auth::token_renewer(ctx));
+        }
+    }
 
     // Connector startup closure, the same one `corvid run` enforces: a
     // program that declares connectors must have a real, executable mode
