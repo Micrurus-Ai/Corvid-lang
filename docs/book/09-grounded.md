@@ -136,6 +136,40 @@ In ordinary code a grounded field reads as a plain value, as any
 `Grounded<T>` does, so `log(doc.title)` simply works. An agent marked
 `@grounded_pure` must keep it grounded or drop the sources explicitly.
 
+## Methods on a grounded value
+
+A built-in method called on a grounded value is the method on the value
+inside, and its result is grounded by the same sources, as an operator's
+is. So retrieved text can be trimmed, cut or searched and still be cited:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+
+agent heading(id: String) -> Grounded<String>:
+    doc = fetch(id)
+    if doc.title.contains("draft"):
+        return doc.title.replace("draft", "").trim()
+    return doc.title.to_upper()
+```
+
+- `doc.title.to_upper()` is a `Grounded<String>`, `doc.title.length()` a
+  `Grounded<Int>`, and `doc.title.contains("draft")` a `Grounded<Bool>`,
+  which an `if` accepts.
+- A grounded argument grounds the result too: in
+  `text.replace("NAME", doc.title)` the result carries `doc`'s sources.
+- `unwrap_discarding_sources()` is the one method that removes them.
+
+**Narrowed for now:** native code refuses such a call by name, so a
+program that makes one runs on the interpreter; native support is next
+(grounded methods GM-2).
+
 ## What the compiler always refuses
 
 Passing an ungrounded value into a grounded slot:

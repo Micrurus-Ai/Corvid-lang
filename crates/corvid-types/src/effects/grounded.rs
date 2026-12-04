@@ -246,6 +246,18 @@ fn expr_is_grounded(
             {
                 return true;
             }
+            // A builtin method on a grounded value, or given a grounded
+            // argument, is grounded by it (grounded methods GM-1), as an
+            // operator is. `unwrap_discarding_sources` is the one method
+            // that removes the sources, and is not in the table.
+            if let corvid_ast::Expr::FieldAccess { target, field, .. } = &**callee {
+                if crate::builtin_methods::BUILTIN_METHOD_NAMES.contains(&field.name.as_str())
+                    && (expr_is_grounded(target, file, resolved, registry, grounded)
+                        || args.iter().any(|arg| expr_is_grounded(arg, file, resolved, registry, grounded)))
+                {
+                    return true;
+                }
+            }
             // Check if callee is a tool/prompt/agent with grounded effects.
             if let corvid_ast::Expr::Ident { span, .. } = &**callee {
                 if let Some(corvid_resolve::Binding::Decl(def_id)) = resolved.bindings.get(span) {

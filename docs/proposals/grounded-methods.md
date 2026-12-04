@@ -1,0 +1,60 @@
+# Built-in methods on grounded values
+
+Status: proposed 2026-12-04, backend and AI session. No new syntax, so nothing for the frontend parser. Roadmap: "A built-in method on a grounded value is refused" (found by grounded reads GR-1).
+
+## The problem
+
+A built-in method cannot be called on a grounded value:
+
+```corvid
+for row in Chunk.where(fn (c) -> c.source == "atlas"):
+    title = row.text.to_upper()        # error: no method `to_upper` on Grounded<String>
+    size = row.text.length()           # error: no method `length` on Grounded<String>
+```
+
+The only way through is `row.text.unwrap_discarding_sources().to_upper()`, which drops the sources. So the natural code is refused, and the code that compiles loses the guarantee `grounded` declares. Since GR-2, every row read from a grounded table is grounded, so this is now the first thing a program that reads retrieved knowledge runs into.
+
+An operator already does the right thing: `row.text + "!"` is a `Grounded<String>` carrying `row.text`'s sources (contagion, D1 and D4). A method is the same kind of computation and should follow the same rule.
+
+## The design
+
+**A built-in method called on a `Grounded<T>` is the method on `T`, and its result is grounded by the receiver's sources.**
+
+- `row.text.to_upper()` is a `Grounded<String>`.
+- `row.text.length()` is a `Grounded<Int>`, and `row.text.contains("river")` is a `Grounded<Bool>`. A condition already accepts a grounded `Bool`, so `if row.text.contains(word):` works unchanged.
+- A result that is already grounded keeps one wrapper.
+- A grounded argument grounds the result too, as a grounded operand does: `plain.replace(old, grounded_new)` is grounded by `grounded_new`'s sources. Both the receiver's and the arguments' sources are merged.
+- Built-in methods are pure, which is already law for replay, so calling one cannot launder: the result is a function of grounded inputs and says so.
+- In ordinary code the result is used as a plain value through the existing coercion. An agent marked `@grounded_pure` keeps it grounded or drops the sources explicitly.
+
+**Not included, each refused by name as today:**
+- `unwrap_discarding_sources()` keeps its meaning: it is the one method that removes the wrapper.
+- A method whose result cannot carry sources through the type system today: one returning a function, a stream or a builder. These are rare on grounded values, and each is listed in the slice that builds this.
+- Methods a program declares on its own records (`extend`). A user method takes its receiver as a parameter, and a `Grounded<T>` is accepted where a `T` is, so it is already callable; whether its result should be grounded is the callee's declared return type, as for any agent.
+
+## The three tiers
+
+- **Backend:** one rule for operators and methods. Nothing computed from retrieved knowledge silently stops being retrieved knowledge.
+- **Frontend:** no wire change by itself. A route that returns the result of such a call, declared `Grounded<String>`, sends `{value, sources}` as any grounded value does.
+- **AI:** a prompt can cite a cleaned-up form of retrieved text (`row.text.trim()`, `row.text.substring(0, 500)`) strictly, and the answer still names the row.
+
+## Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| Keep refusing, require an explicit unwrap | The compiling form drops sources, so the easy path is the unsafe one. |
+| Accept the call and return a plain value | Silent laundering: `@grounded_pure` would need a new recorded site per method call, and ordinary code would lose sources without a word. |
+| Ground only methods that return the receiver's type | Two rules, and `length()` or `contains()` on retrieved text would still need an unwrap. |
+
+## Slices
+
+- [x] GM-1, built 2026-12-04. One lookup in the shared table, `builtin_method_on`, tries the receiver as written and then the type inside a grounded receiver; the checker and the lowerer both ask it. The checker wraps the result (`grounded_method_result`) when the receiver or an argument is grounded. The interpreter runs a call typed as grounded on the plain values and wraps the result with the merged sources and the least confidence. The provenance analysis counts such a call as a proven source. Native code refuses it by name (`NotNativeReason::GroundedMethod`) until GM-2, never running it with the sources lost.
+  - **Found on the way:** a grounded argument to a built-in method was dropped without a record, so `@grounded_pure` did not see `text.replace(old, grounded_new)` launder a grounded value. The result is grounded now, so the strict agent is refused the silent coercion.
+  - **Tests:** `a_builtin_method_on_a_grounded_value_keeps_its_sources`, `a_strict_agent_refuses_dropping_a_method_results_sources`, `every_builtin_method_grounds_or_is_refused_on_a_grounded_receiver` (walks the table, so a new method cannot be left out), `native_ability_rejects_a_builtin_method_on_a_grounded_value`, and, on SQLite and PostgreSQL, the method checks in `a_keyword_lookup_of_a_grounded_table_carries_its_rows_as_sources`.
+- [ ] GM-2. Native code: the same calls, with the receiver's attestation attached to the result through the hook GR-1 added (`corvid_grounded_field_of`), and a parity test. Until then the call is refused by name.
+- [ ] GM-3. Matching a grounded value: `match grounded_text.parse_int():` and `match grounded_option:` look through the wrapper and bind grounded parts, as a field read does. Today a method that returns an `Option` or a `Result` on a grounded receiver gives a grounded one, which a `match` cannot yet take apart without dropping the sources first.
+
+## Non-scope
+
+- Grounding the results of user-declared methods beyond their declared return types.
+- Methods on `Tainted<T>`, which has its own rules.

@@ -763,6 +763,31 @@ impl<'ir> Interpreter<'ir> {
                         Err(v) => return Ok(ExprFlow::Propagate(v)),
                     }
                 }
+                // Grounded methods GM-1: a call the checker typed as
+                // grounded runs on the plain values, and its result is
+                // grounded by the receiver's and the arguments' sources.
+                let mut grounded_by: Option<(crate::ProvenanceChain, f64)> = None;
+                let (recv, arg_vals) = if matches!(expr.ty, Type::Grounded(_)) {
+                    let mut plain = |value: Value| match value {
+                        grounded @ Value::Grounded(_) => {
+                            let (inner, chain, confidence) = expr::unwrap_for_op(grounded);
+                            match &mut grounded_by {
+                                Some((sources, least)) => {
+                                    sources.merge(&chain);
+                                    *least = least.min(confidence);
+                                }
+                                None => grounded_by = Some((chain, confidence)),
+                            }
+                            inner
+                        }
+                        other => other,
+                    };
+                    let recv = plain(recv);
+                    (recv, arg_vals.into_iter().map(&mut plain).collect::<Vec<_>>())
+                } else {
+                    (recv, arg_vals)
+                };
+                let called: Result<ExprFlow, InterpError> = async {
                 // The lambda-taking methods (slice 45j) re-enter
                 // the evaluator to apply the closure, so they
                 // dispatch here in the async path instead of the
@@ -846,6 +871,19 @@ impl<'ir> Interpreter<'ir> {
                 Ok(ExprFlow::Value(eval_builtin_method(
                     *kind, recv, arg_vals, expr.span, &self.types_by_id,
                 )?))
+                }
+                .await;
+                match (called?, grounded_by) {
+                    (ExprFlow::Value(Value::Grounded(mut already)), Some((sources, least))) => {
+                        already.provenance.merge(&sources);
+                        already.confidence = already.confidence.min(least);
+                        Ok(ExprFlow::Value(Value::Grounded(already)))
+                    }
+                    (ExprFlow::Value(value), Some((sources, least))) => Ok(ExprFlow::Value(Value::Grounded(
+                        crate::value::GroundedValue::with_confidence(value, sources, least),
+                    ))),
+                    (flow, _) => Ok(flow),
+                }
             },
             IrExprKind::Literal(lit) => Ok(ExprFlow::Value(eval_literal(lit))),
 

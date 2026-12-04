@@ -1839,6 +1839,28 @@ agent load(id: String) -> String:
         }
     }
 
+    /// Grounded methods GM-1: a builtin method on a grounded value keeps
+    /// its sources, which native code does not attach yet, so the call is
+    /// refused by name and never run with the sources lost. The same
+    /// program without the method call is native-able.
+    #[test]
+    fn native_ability_rejects_a_builtin_method_on_a_grounded_value() {
+        let program = |body: &str| {
+            format!(
+                "prompt summarize(text: String) -> Grounded<String>:\n    \"\"\"Summarize {{text}}\"\"\"\n\nagent main(text: String) -> String:\n    summary = summarize(text)\n    return {body}\n"
+            )
+        };
+        let lifted = compile_to_ir(&program("summary.to_upper()")).expect("compile");
+        match native_ability(&lifted) {
+            Err(reason @ NotNativeReason::GroundedMethod) => {
+                assert!(reason.to_string().contains("built-in method on a grounded value"), "{reason}");
+            }
+            other => panic!("expected GroundedMethod rejection, got {other:?}"),
+        }
+        let plain = compile_to_ir(&program("summary.unwrap_discarding_sources()")).expect("compile");
+        assert!(native_ability(&plain).is_ok(), "{:?}", native_ability(&plain));
+    }
+
     #[test]
     fn native_ability_rejects_python_import() {
         let ir = compile_to_ir(PYTHON_IMPORT_SRC).expect("compile");

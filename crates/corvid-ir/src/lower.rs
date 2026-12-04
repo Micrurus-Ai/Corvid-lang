@@ -2684,7 +2684,9 @@ impl<'a> Lowerer<'a> {
         args: &[Expr],
     ) -> Option<IrExprKind> {
         let recv_ty = self.types.get(&target.span())?;
-        let sig = corvid_types::builtin_method(recv_ty, &field.name)?;
+        // The checker's own lookup, which looks through a grounded
+        // receiver (grounded methods GM-1).
+        let (sig, _) = corvid_types::builtin_method_on(recv_ty, &field.name)?;
         // B06 — `(a / b).round_<mode>(places)` on decimals is one
         // rounded division: the quotient never exists unrounded.
         if let (corvid_types::BuiltinMethodKind::DecimalRound(mode), Expr::BinOp { op: BinaryOp::Div, left, right, .. }) =

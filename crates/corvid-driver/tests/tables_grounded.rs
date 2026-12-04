@@ -263,6 +263,21 @@ agent forget(word: String) -> Int:
 
 agent how_many() -> Int:
     return Chunk.all().count()
+
+agent shouted(word: String) -> List<Grounded<String>>:
+    a = remember("north", "atlas", "the river runs north to the sea")
+    b = remember("east", "gazetteer", "the road climbs east into the hills")
+    out: List<Grounded<String>> = []
+    for row in Chunk.all():
+        if row.text.contains(word):
+            out.append(row.text.to_upper().replace("ROAD", "PATH"))
+    return out
+
+agent lengths() -> List<Grounded<Int>>:
+    out: List<Grounded<Int>> = []
+    for row in Chunk.all():
+        out.append(row.text.length())
+    return out
 "#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -275,6 +290,25 @@ async fn a_keyword_lookup_of_a_grounded_table_carries_its_rows_as_sources() {
         let on = database.label();
         let text = |value: &str| Value::String(value.into());
         let source_of = |answer: &Value, row: &str| matches!(answer, Value::Grounded(g) if g.provenance.has_source(row));
+
+        // Grounded methods GM-1: a builtin method on a grounded field
+        // gives a grounded result with the same row as its source, and a
+        // grounded `Bool` decides a condition.
+        let shouted = run_ir_with_runtime(&ir, Some("shouted"), vec![text("road")], &runtime_answering(&server, "unused"))
+            .await
+            .unwrap_or_else(|e| panic!("on {on}: {e}"));
+        let Value::List(shouted) = shouted else { panic!("on {on}: a list") };
+        let shouted = shouted.iter_cloned();
+        assert_eq!(shouted.len(), 1, "on {on}: only the row whose text holds the word");
+        let Value::Grounded(upper) = &shouted[0] else { panic!("on {on}: grounded, got {:?}", shouted[0]) };
+        assert!(matches!(upper.inner.get(), Value::String(s) if &*s == "THE PATH CLIMBS EAST INTO THE HILLS"), "on {on}: {:?}", upper.inner.get());
+        assert!(upper.provenance.has_source("Chunk[\"east\"]") && !upper.provenance.has_source("Chunk[\"north\"]"), "on {on}: {:?}", upper.provenance);
+        let lengths = run_ir_with_runtime(&ir, Some("lengths"), vec![], &runtime_answering(&server, "unused")).await.expect("reads");
+        let Value::List(lengths) = lengths else { panic!("on {on}: a list") };
+        assert!(
+            lengths.iter_cloned().iter().all(|n| matches!(n, Value::Grounded(g) if matches!(g.inner.get(), Value::Int(_)))),
+            "on {on}: each length is a grounded number"
+        );
 
         // A keyword lookup is cited strictly, and the answer names its row.
         let runtime = runtime_answering(&server, "It says the road climbs east into the hills.");
