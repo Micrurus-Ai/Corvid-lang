@@ -253,7 +253,9 @@ fn run_callback(
     if ctx.kept_providers.contains(provider) {
         if let Some(token) = identity.access_token.clone() {
             let expires_ms = identity.access_expires_in.map(|secs| at.saturating_add(secs.saturating_mul(1000)));
-            ctx.caller_tokens.keep(&provisioned.actor.id, provider, token, expires_ms);
+            if let Err(error) = ctx.caller_tokens.keep(&provisioned.actor.id, provider, token, expires_ms) {
+                eprintln!("corvid serve: a provider token could not be stored, so it lasts only until a restart: {error}");
+            }
         }
     }
 
@@ -294,6 +296,15 @@ async fn logout(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Resp
         if let Ok(resolution) = ctx.auth.resolve_session_cookie(&token, &trace, at) {
             if ctx.auth.revoke_session(&resolution.session.id, at).is_err() {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            // Signed out of every session: the provider tokens kept for
+            // them go too, so a stored credential never outlives the
+            // person's last session (user credentials C3a).
+            let actor = &resolution.session.actor_id;
+            if matches!(ctx.auth.has_live_session(actor, at), Ok(false)) {
+                if let Err(error) = ctx.caller_tokens.forget(actor) {
+                    eprintln!("corvid serve: the kept tokens of a person who signed out could not be removed: {error}");
+                }
             }
         }
     }

@@ -371,6 +371,9 @@ pub enum TypeErrorKind {
     /// declare with `keep_token: scopes(...)` (user credentials C2), or does
     /// not name it with a string literal.
     TokenNotKept { provider: String },
+    /// A provider declares `keep_token:` and the identity block declares no
+    /// `encryption:` key to seal the kept tokens under (user credentials C3a).
+    KeptTokensNeedKey { identity: String, provider: String },
     /// A `Caller` where a request, a client or a model supplies the value.
     ActorFromInput { place: String, at: String },
     /// A route's `query` record with a field the server cannot read
@@ -908,6 +911,7 @@ impl TypeErrorKind {
             Self::ActionCallerWithoutSignIn { .. } => "E0713",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
+            Self::KeptTokensNeedKey { .. } => "E0732",
             Self::ActorFromInput { .. } => "E0226",
             Self::RouteQueryFieldType { .. } => "E0725",
             Self::TryElseFallbackType { .. } => "E0227",
@@ -1297,6 +1301,9 @@ impl TypeErrorKind {
             }
             Self::AssistantsWithoutIdentity { action } => format!(
                 "action `{action}` is offered to assistants, but no one can sign in to confirm an assistant's call"
+            ),
+            Self::KeptTokensNeedKey { identity, provider } => format!(
+                "identity `{identity}` keeps `{provider}` tokens, but declares no key to store them under"
             ),
             Self::TokenNotKept { provider } => format!(
                 "`by.token({provider})` reads a token sign-in never keeps: no provider `{provider}` is declared with `keep_token:`"
@@ -2201,6 +2208,9 @@ impl TypeErrorKind {
                 "declare it in the identity block's `roles:`, e.g. a role granting `{name}`, or a role named `{name}` (for a `requires {kind}`)"
             )),
             Self::ActionInputReservedName { .. } => Some("rename the input: `corvid_csrf` is reserved for every action's forms".into()),
+            Self::KeptTokensNeedKey { .. } => Some(
+                "add `encryption: key(secret(\"IDENTITY_DATA_KEY\"))` to the identity block: kept tokens are stored sealed under it so they survive a restart, and where a person's credential is stored is written in the source; `corvid keys new` prints a key".into(),
+            ),
             Self::TokenNotKept { .. } => Some(
                 "declare the provider with a block in the identity block, such as `provider github:` then `keep_token: scopes(\"repo\")`, and name it as a string literal".into(),
             ),

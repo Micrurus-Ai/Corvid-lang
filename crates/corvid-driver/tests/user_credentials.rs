@@ -8,6 +8,7 @@ use corvid_runtime::Runtime;
 use corvid_vm::Value;
 
 const PROGRAM: &str = r#"identity users:
+    encryption: key(secret("CORVID_TEST_IDENTITY_KEY"))
     provider google
     provider github:
         keep_token: scopes("repo", "read:org")
@@ -69,7 +70,21 @@ async fn the_token_is_the_persons_own_and_absent_until_kept() {
     let runtime = Runtime::builder().build();
     let run = |id: &str| run_ir_with_runtime(&ir, Some("has_github"), vec![caller(id)], &runtime);
     assert!(matches!(run("ada").await.expect("runs"), Value::Bool(false)), "nothing kept yet");
-    runtime.caller_tokens().keep("ada", "github", corvid_crypto::Secret::from_text("gho_ada".to_string()), None);
+    runtime.caller_tokens().keep("ada", "github", corvid_crypto::Secret::from_text("gho_ada".to_string()), None).unwrap();
     assert!(matches!(run("ada").await.expect("runs"), Value::Bool(true)));
     assert!(matches!(run("bo").await.expect("runs"), Value::Bool(false)), "another person's token is never read");
+}
+
+/// User credentials C3a: kept tokens are stored, so the identity block
+/// declares the key they are sealed under; without it, keeping one is
+/// refused by name.
+#[test]
+fn keeping_a_token_needs_the_key_it_is_stored_under() {
+    let without_key = PROGRAM.replace("    encryption: key(secret(\"CORVID_TEST_IDENTITY_KEY\"))
+", "");
+    let errors = corvid_driver::compile_to_ir(&without_key).expect_err("refused without a key");
+    let refused = errors.iter().find(|e| e.code == "E0732").unwrap_or_else(|| panic!("{errors:#?}"));
+    assert!(refused.message.contains("`github`") && refused.message.contains("no key"), "{}", refused.message);
+    assert!(refused.hint.as_deref().is_some_and(|hint| hint.contains("encryption: key(secret(")), "{:?}", refused.hint);
+    assert!(corvid_driver::compile_to_ir(PROGRAM).is_ok(), "with the key, it compiles");
 }

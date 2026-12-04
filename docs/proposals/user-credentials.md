@@ -112,7 +112,7 @@ identity app:
 
 #### Slices
 
-- [ ] C3a (encryption at rest K5). The identity `encryption:` item, required with `keep_token:`; kept access tokens stored sealed in the auth store and read after a restart; deleted with the person's last session or revocation.
+- [x] C3a (encryption at rest K5), built 2026-12-04 after a working day without objection. The identity `encryption:` item (the database's parser, unchanged), required with `keep_token:` (`E0732`); `corvid serve` reads its key, and its `previous:` while rotating, at start (`Runtime::identity_keyring`) and, with a data directory, keeps each token in `kept_tokens.sqlite`, sealed to `<provider>/<person>` (`KeptTokenStore`), so a restart or another instance sharing the directory reads it. Signing out of a person's last session deletes their tokens (`SessionAuthRuntime::has_live_session`). As built, the store is its own file beside `auth.sqlite`, not a table inside it, and there is no separate "revoke a person" operation yet, so sign-out is where tokens are deleted; a server without a data directory keeps them in memory, as it keeps its sessions. Tests: `a_stored_token_survives_a_restart_and_only_its_person_reads_it` and `keeping_a_token_needs_the_key_it_is_stored_under`.
 - [ ] C3b. `refreshed`: offline access at sign-in per provider, the refresh token kept sealed, single renewal on an expired read, deletion on a refused refresh, and the contract's `refreshed`.
 
 ## Three tiers
