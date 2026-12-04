@@ -214,11 +214,6 @@ pub enum TypeErrorKind {
     /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
     ApproximateSearchUnavailable { table: String, column: String, reason: String },
 
-    /// `table T grounded:` with no embedding column: only a `nearest`
-    /// search grounds its results, so the word would change nothing
-    /// (embeddings E4c-1).
-    GroundedTableNotSearchable { table: String },
-
     /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
     /// a model whose declared format differs (routes with media MR-1).
     MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
@@ -878,7 +873,6 @@ impl TypeErrorKind {
             Self::CacheWritePriceMissing { .. } => "E0254",
             Self::PromptResultUnreadable { .. } => "E0255",
             Self::ApproximateSearchUnavailable { .. } => "E0257",
-            Self::GroundedTableNotSearchable { .. } => "E0258",
             Self::MediaRouteFormatMismatch { .. } => "E0259",
             Self::BatchPromptUnusable { .. } => "E0260",
             Self::PromptPlaceholderTypo { .. } => "E0262",
@@ -1151,9 +1145,6 @@ impl TypeErrorKind {
             }
             Self::MediaRouteFormatMismatch { route, promised, model, gives } => format!(
                 "the route `{route}` answers `{promised}`, and `{model}` gives {gives}"
-            ),
-            Self::GroundedTableNotSearchable { table } => format!(
-                "table `{table}` is declared `grounded`, but it has no embedding column, and only a `nearest` search of one makes its results grounded"
             ),
             Self::PromptResultUnreadable { prompt, result, reason } => {
                 format!("the prompt `{prompt}` returns `{result}`, which a model's answer cannot be read into: {reason}")
@@ -1817,9 +1808,6 @@ impl TypeErrorKind {
             ),
             Self::MediaRouteFormatMismatch { .. } => Some(
                 "declare the route with the model's format, or declare the model with the route's".into(),
-            ),
-            Self::GroundedTableNotSearchable { .. } => Some(
-                "add an `Embedding<model>` column for the table to be searched by, or remove `grounded`".into(),
             ),
             Self::PromptResultUnreadable { .. } => Some(
                 "return a record you declare with the fields the model should give, and build the value from it".into(),
