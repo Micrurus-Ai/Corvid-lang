@@ -513,6 +513,11 @@ pub(crate) fn cmd_serve(
                 "serve_cmd/project-board.js"
             ))));
         }
+        // The person's activity panel, which `ui.activity_history` places
+        // (agent activity AA-3).
+        compiled_assets.push(("activity-history.js", mime, Bytes::from_static(include_bytes!(
+            "serve_cmd/activity-history.js"
+        ))));
         compiled_assets.push(("live-actions.js", mime, Bytes::from_static(include_bytes!(
             "../../../sdk/typescript/client/browser/live-actions.js"
         ))));
