@@ -93,20 +93,24 @@ impl OutagePlan {
         }
     }
 
-    /// Whether `expr` is an integer operation that can fail, counted as a
+    /// Whether `expr` is an integer operation or list read that can fail, counted as a
     /// call that can fail in a library build (library failures LF-3): its
     /// failure is held and unwinds to the host instead of trapping. A
     /// binary keeps trapping, and so does an operation the expansion cannot
     /// hoist (in a lambda, a `match` arm or a guard) until LF-4.
     pub fn traps(&self, expr: &IrExpr) -> bool {
         use corvid_ast::{BinaryOp, UnaryOp};
-        self.library
-            && expr.ty == corvid_types::Type::Int
-            && matches!(
-                &expr.kind,
-                IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
-                    | IrExprKind::UnOp { op: UnaryOp::Neg, .. }
-            )
+        if !self.library {
+            return false;
+        }
+        match &expr.kind {
+            IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
+            | IrExprKind::UnOp { op: UnaryOp::Neg, .. } => expr.ty == corvid_types::Type::Int,
+            // A list read out of bounds (LF-3b); a map's lookup is an
+            // `Option` and never fails.
+            IrExprKind::Index { target, .. } => matches!(target.ty, corvid_types::Type::List(_)),
+            _ => false,
+        }
     }
 
     /// Whether evaluating `expr` can raise an outage anywhere inside it.

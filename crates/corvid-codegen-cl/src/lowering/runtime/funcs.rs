@@ -247,6 +247,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub arith_held: std::cell::Cell<bool>,
     /// `corvid_library_arithmetic_failed(kind)`.
     pub library_arithmetic_failed: FuncId,
+    /// `corvid_library_index_failed(index, length)`.
+    pub library_index_failed: FuncId,
     pub literal_counter: std::cell::Cell<u64>,
     /// When true, codegen-level scattered
     /// `emit_retain` / `emit_release` sites are skipped because the

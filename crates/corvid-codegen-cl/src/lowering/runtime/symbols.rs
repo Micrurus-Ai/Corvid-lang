@@ -116,6 +116,8 @@ pub(in crate::lowering) const LIBRARY_LEAVE_SYMBOL: &str = "corvid_library_leave
 pub(in crate::lowering) const LIBRARY_FAILED_SYMBOL: &str = "corvid_library_failed";
 /// Holds a failed integer operation in a library (LF-3).
 pub(in crate::lowering) const LIBRARY_ARITHMETIC_FAILED_SYMBOL: &str = "corvid_library_arithmetic_failed";
+/// Holds a list index out of bounds in a library (LF-3b).
+pub(in crate::lowering) const LIBRARY_INDEX_FAILED_SYMBOL: &str = "corvid_library_index_failed";
 pub(in crate::lowering) const SLEEP_MS_SYMBOL: &str = "corvid_sleep_ms";
 pub(in crate::lowering) const STRING_INTO_CSTR_SYMBOL: &str = "corvid_string_into_cstr";
 pub(in crate::lowering) const BEGIN_DIRECT_OBSERVATION_SYMBOL: &str =

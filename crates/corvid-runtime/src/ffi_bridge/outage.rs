@@ -167,6 +167,14 @@ pub extern "C" fn corvid_library_arithmetic_failed(kind: i64) {
     fail_stop(format!("corvid: runtime error: {what}"), LibraryStop::Error);
 }
 
+/// A list index out of bounds inside a library call (LF-3b), held as
+/// [`corvid_library_arithmetic_failed`] holds an arithmetic failure, with
+/// the message a program stops with.
+#[no_mangle]
+pub extern "C" fn corvid_library_index_failed(index: i64, length: i64) {
+    fail_stop(format!("corvid: list index {index} out of bounds for length {length}"), LibraryStop::Error);
+}
+
 /// The failure that ended a library call, if one did, cleared from the
 /// slot. An outage nothing caught is an error.
 pub(crate) fn take_library_failure() -> Option<LibraryFailure> {

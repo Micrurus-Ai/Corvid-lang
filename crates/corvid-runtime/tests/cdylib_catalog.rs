@@ -1319,3 +1319,70 @@ agent ratio(a: Int, b: Int) -> Int:
         std::mem::forget(lib);
     }
 }
+
+/// Library failures LF-3b: a list read out of bounds inside a library call
+/// returns `CORVID_CALL_RUNTIME_ERROR` naming the index and the length, for
+/// a list of numbers and of strings, whose elements are counted
+/// references, and the next call works.
+#[test]
+fn a_list_index_out_of_bounds_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent pick(i: Int) -> Int:
+    xs = [10, 20, 30]
+    return xs[i] + 1
+
+pub extern "c"
+agent shout(i: Int) -> String:
+    names = ["ada", "bo"]
+    return names[i] + "!"
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call("pick", "[5]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError);
+        assert!(text.as_deref().unwrap_or("").contains("list index 5 out of bounds for length 3"), "{text:?}");
+        assert_eq!(call("pick", "[1]"), (CorvidCallStatus::Ok, Some("21".to_string())));
+        let (status, text) = call("shout", "[-1]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError);
+        assert!(text.as_deref().unwrap_or("").contains("out of bounds for length 2"), "{text:?}");
+        assert_eq!(call("shout", "[0]"), (CorvidCallStatus::Ok, Some("\"ada!\"".to_string())));
+        std::mem::forget(lib);
+    }
+}

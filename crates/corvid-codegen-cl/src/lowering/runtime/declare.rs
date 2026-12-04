@@ -595,6 +595,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function(LIBRARY_ARITHMETIC_FAILED_SYMBOL, Linkage::Import, &library_arithmetic_failed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare library_arithmetic_failed: {e}"), Span::new(0, 0)))?;
 
+    let mut library_index_failed_sig = module.make_signature();
+    library_index_failed_sig.params.push(AbiParam::new(I64));
+    library_index_failed_sig.params.push(AbiParam::new(I64));
+    let library_index_failed_id = module
+        .declare_function(LIBRARY_INDEX_FAILED_SYMBOL, Linkage::Import, &library_index_failed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_index_failed: {e}"), Span::new(0, 0)))?;
+
     let mut string_into_cstr_sig = module.make_signature();
     string_into_cstr_sig.params.push(AbiParam::new(I64));
     string_into_cstr_sig.returns.push(AbiParam::new(I64));
@@ -1041,6 +1048,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_checked: Default::default(),
         arith_held: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,
+        library_index_failed: library_index_failed_id,
         literal_counter: std::cell::Cell::new(0),
         // The unified ownership pass is the default. It produces
         // refcount-correct code
