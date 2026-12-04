@@ -72,7 +72,7 @@ async fn embeddings_server() -> MockServer {
 
 fn runtime_answering(server: &MockServer, reply: &str) -> corvid_runtime::Runtime {
     let runtime = corvid_runtime::Runtime::builder()
-        .llm(Arc::new(MockAdapter::new("mock-1").reply("answer", json!(reply))))
+        .llm(Arc::new(MockAdapter::new("mock-1").reply("answer", json!(reply)).reply("answer_from", json!(reply))))
         .default_model("mock-1")
         .build();
     let embedder = corvid_runtime::rag::OpenAiEmbedder::new("sk-test", "text-embedding-3-small").with_base_url(server.uri());
@@ -153,6 +153,61 @@ async fn an_answer_that_quotes_no_result_is_refused() {
         let error = run_ir_with_runtime(&ir, Some("ask"), vec![Value::String("where does the river go".into())], &runtime)
             .await
             .expect_err("an answer citing nothing it was given");
+        assert!(format!("{error}").contains("citation verification failed"), "on {}: {error}", database.label());
+        database.finish().await;
+    }
+}
+
+/// Grounded reads GR-1: a field read from a grounded result keeps the
+/// result's sources, so the text of each found row can be cited strictly
+/// on its own, and an answer that quotes none of it is refused.
+const FIELD_READS: &str = r#"
+agent passages(question: String) -> List<Grounded<String>>:
+    a = remember("north", "atlas", "the river runs north to the sea")
+    b = remember("east", "atlas", "the road climbs east into the hills")
+    texts: List<Grounded<String>> = []
+    for result in closest(question):
+        texts.append(result.item.text)
+    return texts
+
+prompt answer_from(question: String, passages: List<Grounded<String>>) -> Grounded<String>:
+    cites passages strictly
+    "Answer {question} from {passages}"
+
+agent ask_from_text(question: String) -> Grounded<String>:
+    return answer_from(question, passages(question))
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_field_read_from_a_grounded_result_keeps_its_row_as_source() {
+    for database in TestDatabase::every_engine().await {
+        let source = format!("{}{FIELD_READS}", program(&database.settings()));
+        database.create_tables(&source).await;
+        let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+        let server = embeddings_server().await;
+        let runtime = runtime_answering(&server, "It says the river runs north to the sea.");
+        let question = || vec![Value::String("where does the river go".into())];
+
+        let texts = run_ir_with_runtime(&ir, Some("passages"), question(), &runtime).await.expect("reads");
+        let Value::List(texts) = texts else { panic!("a list") };
+        let sources: Vec<bool> = texts
+            .iter_cloned()
+            .into_iter()
+            .zip(["Chunk[\"north\"]", "Chunk[\"east\"]"])
+            .map(|(text, row)| matches!(&text, Value::Grounded(g) if g.provenance.has_source(row)))
+            .collect();
+        assert_eq!(sources, vec![true, true], "on {}: each text keeps its row as source", database.label());
+
+        let answer = run_ir_with_runtime(&ir, Some("ask_from_text"), question(), &runtime)
+            .await
+            .unwrap_or_else(|e| panic!("on {}: {e}", database.label()));
+        let Value::Grounded(grounded) = &answer else { panic!("on {}: a grounded answer, got {answer:?}", database.label()) };
+        assert!(grounded.provenance.has_source("Chunk[\"north\"]"), "on {}: {:?}", database.label(), grounded.provenance);
+
+        let unfounded = runtime_answering(&server, "It flows into a lake far to the south.");
+        let error = run_ir_with_runtime(&ir, Some("ask_from_text"), question(), &unfounded)
+            .await
+            .expect_err("an answer citing none of the texts");
         assert!(format!("{error}").contains("citation verification failed"), "on {}: {error}", database.label());
         database.finish().await;
     }

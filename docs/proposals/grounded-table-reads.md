@@ -59,7 +59,7 @@ The roadmap item once proposed that `get` stay plain, as the program's own read 
 
 ## Slices
 
-- [ ] GR-1. Field reads on a grounded record yield grounded fields with the record's sources, on both tiers, with `@grounded_pure` refusing the coercion as usual. Tests: a field read keeps its sources through a prompt that cites `strictly`; a strict agent refuses the silent coercion.
+- [x] GR-1, built 2026-12-04 after a working day without objection. The checker types `record.field` on a `Grounded<Record>` as `Grounded<Field>` (a field that is itself grounded keeps one wrapper); the interpreter wraps the field with the record's sources and confidence (`read_field`); native code reads the field from the record as before and attaches the record's attestation to it through `corvid_grounded_field_of`, by pointer for a string or heap value and as the last scalar for a number, so a grounded string field can be joined natively, which needs its attestation. Tests: `a_field_read_from_a_grounded_result_keeps_its_row_as_source` (each text read from a search result keeps its row as source on SQLite and PostgreSQL, a prompt citing those texts strictly answers, and one quoting none is refused), `a_field_of_a_grounded_record_is_grounded`, `a_grounded_field_reads_as_plain_in_ordinary_code`, `a_strict_agent_refuses_dropping_a_grounded_fields_sources`, `native_fields_of_a_grounded_record_carry_its_sources`.
 - [ ] GR-2. `where`, `all` and `get` on a grounded table return grounded rows; aggregates stay plain; writes accept grounded rows. The contract and the TypeScript client show `{value, sources}` for such reads. Tests: a keyword lookup cites strictly; hybrid search keeps both halves' sources; maintenance loops compile unchanged.
 
 ## Non-scope
