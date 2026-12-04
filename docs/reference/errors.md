@@ -91,7 +91,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0237` | `TypeErrorKind::NonScalarInExternC` | `pub extern "c"` currently supports only scalar ABI types. |
 | `E0238` | `TypeErrorKind::AmbiguousExternOwnership` | The compiler cannot infer a sound ownership contract for an extern-visible boundary slot without an explicit annotation. |
 | `E0239` | `TypeErrorKind::ExternOwnershipMismatch` | A user-declared ownership annotation disagrees with the compiler's inference for the same extern-visible boundary slot. |
-| `E0240` | `TypeErrorKind::UnknownMethod` | A method call on a type that has no method of that name: neither a builtin method nor, for a record, one added with `extend`. |
+| `E0240` | `TypeErrorKind::UnknownMethod` | A method call on a type that has no method of that name: neither a builtin method nor, for a record, one added with `extend`. `field_holds_function`: the record has a field of that name holding a function, which is called once bound to a name, not as a method. |
 | `E0241` | `TypeErrorKind::TensorElementUnknown` | A `Tensor` whose element type is not one a model file declares: `Float32`, `Float64`, `Int64`, `Int32` or `Bool` (B51). |
 | `E0242` | `TypeErrorKind::ModelCallMismatch` | A call to an imported model whose arguments do not fit the inputs the model file declares (B51). |
 | `E0243` | `TypeErrorKind::ModelNotCallable` | An imported model that cannot be called as written (B51). |

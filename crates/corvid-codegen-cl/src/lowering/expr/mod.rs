@@ -1046,7 +1046,7 @@ pub(super) fn lower_expr(
                 let call = builder.ins().call_indirect(sig, address, &operands);
                 Ok(builder.inst_results(call)[0])
             }
-            IrCallKind::ClosureLocal { .. } => {
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                 return Err(CodegenError::not_supported(
                     "closure calls run on the interpreter only",
                     expr.span,

@@ -670,6 +670,7 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 | corvid_ir::IrCallKind::Prompt { .. }
                 | corvid_ir::IrCallKind::Fixture { .. }
                 | corvid_ir::IrCallKind::ClosureLocal { .. }
+                | corvid_ir::IrCallKind::ClosureValue { .. }
                 | corvid_ir::IrCallKind::Model { .. }
                 | corvid_ir::IrCallKind::Tokenizer { .. }
                 | corvid_ir::IrCallKind::Transcribe { .. } | corvid_ir::IrCallKind::Rerank { .. }

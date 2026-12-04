@@ -593,7 +593,7 @@ fn collect_expr_imports(
                 IrCallKind::EnumConstructor { .. } => Err(WasmCodegenError::unsupported(
                     "sum-type variants run on the interpreter only".to_string(),
                 )),
-                IrCallKind::ClosureLocal { .. } => Err(WasmCodegenError::unsupported(
+                IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => Err(WasmCodegenError::unsupported(
                     "closure calls run on the interpreter only".to_string(),
                 )),
                 IrCallKind::Agent { .. } => Ok(()),
@@ -1223,7 +1223,7 @@ fn emit_expr(
                     "sum-type variants run on the interpreter only".to_string(),
                 ));
             }
-            IrCallKind::ClosureLocal { .. } => {
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                 return Err(WasmCodegenError::unsupported(
                     "closure calls run on the interpreter only".to_string(),
                 ));

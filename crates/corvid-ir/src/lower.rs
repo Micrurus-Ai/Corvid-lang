@@ -2601,7 +2601,22 @@ impl<'a> Lowerer<'a> {
                 ),
                 _ => (IrCallKind::Unknown, name.name.clone()),
             },
-            _ => (IrCallKind::Unknown, "<indirect>".to_string()),
+            // Any other callee is a function value (`fs[0](x)`): it is
+            // lowered as the first argument, then applied to the rest.
+            other => {
+                // The checker accepted the call, so the callee is a
+                // function; an index or field read may carry no recorded
+                // type, and the interpreter checks the value it applies.
+                let callee = self.lower_expr(other);
+                if !matches!(callee.ty, Type::Function { .. } | Type::Unknown) {
+                    (IrCallKind::Unknown, "<indirect>".to_string())
+                } else {
+                    let signature = callee.ty.clone();
+                    let mut lowered = vec![callee];
+                    lowered.extend(args.iter().map(|a| self.lower_expr(a)));
+                    return IrExprKind::Call { kind: IrCallKind::ClosureValue { signature }, callee_name: "<function value>".to_string(), args: lowered };
+                }
+            }
         };
         let mut lowered: Vec<IrExpr> = args.iter().map(|a| self.lower_expr(a)).collect();
         // A table row built without its trailing `revision` has never

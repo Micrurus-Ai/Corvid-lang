@@ -1736,6 +1736,13 @@ pub enum IrCallKind {
         local_id: LocalId,
         signature: Type,
     },
+    /// Call of a function value that is not a name: `fs[0](x)`,
+    /// `handlers.welcome(x)`, `make()(x)`. The callee expression is the
+    /// call's first argument, so every walk over a call's arguments sees
+    /// it; the interpreter evaluates it and applies the closure to the rest.
+    ClosureValue {
+        signature: Type,
+    },
     /// A call to an imported model file (B51), by the name the program
     /// imports it under. The runtime holds the opened file under that
     /// name, so the interpreter runs it and traces the call; native code
