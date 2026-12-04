@@ -16,6 +16,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_grounded_field_of(field, record, kind)`: a field read from a
     /// grounded record carries the record's sources (grounded reads GR-1).
     pub grounded_field_of: FuncId,
+    /// `corvid_grounded_sources_begin()`, `_add(operand)` and
+    /// `_attach(value, kind)`: a builtin method's result carries the
+    /// merged sources of its grounded operands (grounded methods GM-2).
+    pub grounded_sources_begin: FuncId,
+    pub grounded_sources_add: FuncId,
+    pub grounded_sources_attach: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,

@@ -283,6 +283,7 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
         | UnOp { operand: inner, .. }
         | WrappingUnOp { operand: inner, .. }
         | FieldAccess { target: inner, .. }
+        | UnwrapGrounded { value: inner }
         | TrustBoundary { inner } => vec![(inner.as_ref(), true)],
         Match { scrutinee, arms } => {
             // An arm body or a guard that is a call is checked after the
