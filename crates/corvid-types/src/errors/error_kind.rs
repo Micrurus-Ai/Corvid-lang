@@ -685,7 +685,8 @@ pub enum TypeErrorKind {
 
     /// A server's `runs at once:` (durable run concurrency DC-1) is not a
     /// whole number from 1 to 256.
-    RunsAtOnceInvalid { server: String, count: i64 },
+    /// `owner` is "server `api`" or "action `summarize_archive`".
+    RunsAtOnceInvalid { owner: String, count: i64 },
 
     /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
     /// that cannot be served: an unknown scheme, a missing or misplaced
@@ -1170,8 +1171,8 @@ impl TypeErrorKind {
             Self::RunRetentionInvalid { server, message } => {
                 format!("server `{server}`'s `runs kept:` is not a retention: {message}")
             }
-            Self::RunsAtOnceInvalid { server, count } => {
-                format!("server `{server}`'s `runs at once: {count}` is not from 1 to 256")
+            Self::RunsAtOnceInvalid { owner, count } => {
+                format!("{owner}'s `runs at once: {count}` is not from 1 to 256")
             }
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"

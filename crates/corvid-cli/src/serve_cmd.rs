@@ -468,7 +468,7 @@ pub(crate) fn cmd_serve(
         }
     };
     let durable_runs = match (durable_settings, &data_dir) {
-        (Some((kept, at_once)), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), kept, at_once) {
+        (Some(settings), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), settings.kept_ms, settings.at_once, &settings.per_action) {
             Ok(runs) => Some(Arc::new(runs)),
             Err(problem) => {
                 eprintln!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
@@ -983,15 +983,24 @@ async fn shutdown_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
-/// What a program with durable actions must declare to be served, and the
-/// retention its servers declare (durable action runs DR-1). `Ok(None)`
-/// when it has no durable action.
+/// What a program with durable actions must declare to be served: the
+/// retention and the count its servers declare (durable action runs DR-1,
+/// DC-1), and each durable action's own count (DC-2). `Ok(None)` when it
+/// has no durable action.
 fn durable_run_settings(
     durable_actions: &[String],
     contract: &corvid_abi::app_contract::ApplicationContract,
     ir: &corvid_ir::IrFile,
     has_data_dir: bool,
-) -> Result<Option<(u64, u32)>, String> {
+) -> Result<Option<DurableSettings>, String> {
+    // A count on an action that is not durable would limit nothing: only a
+    // durable action's runs wait in the queue.
+    if let Some(action) = ir.actions.iter().find(|action| action.runs_at_once.is_some() && !durable_actions.contains(&action.name)) {
+        return Err(format!(
+            "declares `runs at once:` on the action `{}`, which cannot reach a `with batch` prompt and so does not run as a durable job; only a durable action's runs wait their turn. Remove the line",
+            action.name
+        ));
+    }
     let Some(first) = durable_actions.first() else { return Ok(None) };
     if let Some(open) = contract
         .actions
@@ -1016,7 +1025,28 @@ fn durable_run_settings(
     let at_once = declared_once(ir.servers.iter().filter_map(|server| server.runs_at_once), "runs at once:").ok_or_else(|| format!(
         "has the action `{first}`, which can reach a `with batch` prompt and so runs as a durable job: declare how many of its runs may be busy at once, as `runs at once: 4` in a `server` block, beside `runs kept:`. It is a load and cost choice, so there is no default"
     ))??;
-    Ok(Some((kept, at_once)))
+    // Each durable action's own count (DC-2), within the server's; every
+    // durable action gets one, so a line removed from the source lifts the
+    // limit an earlier start set.
+    let mut per_action = Vec::new();
+    for name in durable_actions {
+        let declared = ir.actions.iter().find(|action| &action.name == name).and_then(|action| action.runs_at_once);
+        if let Some(count) = declared.filter(|count| *count > at_once) {
+            return Err(format!(
+                "declares `runs at once: {count}` on the action `{name}`, more than the server's `runs at once: {at_once}`, so it could never be reached; make it at most {at_once}"
+            ));
+        }
+        per_action.push((name.clone(), declared.unwrap_or(at_once)));
+    }
+    Ok(Some(DurableSettings { kept_ms: kept, at_once, per_action }))
+}
+
+/// The durable-run settings a served program declares.
+struct DurableSettings {
+    kept_ms: u64,
+    at_once: u32,
+    /// Each durable action and how many of its runs may be busy at once.
+    per_action: Vec<(String, u32)>,
 }
 
 /// A durable-run setting declared once for the whole program: `None` when

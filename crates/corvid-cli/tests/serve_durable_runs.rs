@@ -565,3 +565,65 @@ fn corvid_act_starts_a_durable_run_and_prints_its_result() {
     assert!(states.len() >= 2 && states.last() == Some(&"succeeded"), "shows the run's states as it reads them: {stderr}");
     assert!(states[..states.len() - 1].iter().all(|s| ["queued", "running", "waiting"].iter().any(|w| s.starts_with(w))), "{stderr}");
 }
+
+/// DC-2: `runs at once: N` among an action's first lines is refused where
+/// it could limit nothing: on an action that does not run as a durable job,
+/// above the server's own count, and outside 1 to 256.
+#[test]
+fn an_actions_own_count_is_refused_where_it_could_limit_nothing() {
+    let on_plain = program(KEPT).replace(
+        "action say_hello(name: String) -> String requires permission(\"tickets.sort\"):\n",
+        "action say_hello(name: String) -> String requires permission(\"tickets.sort\"):\n    runs at once: 1\n",
+    );
+    let said = String::from_utf8_lossy(&refused_to_start(&on_plain, true).stderr).to_string();
+    assert!(said.contains("say_hello") && said.contains("does not run as a durable job"), "{said}");
+
+    let above = program(KEPT).replace(
+        "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n",
+        "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n    runs at once: 9\n",
+    );
+    let said = String::from_utf8_lossy(&refused_to_start(&above, true).stderr).to_string();
+    assert!(said.contains("sort_ticket") && said.contains("more than the server's `runs at once: 4`"), "{said}");
+
+    let zero = program(KEPT).replace(
+        "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n",
+        "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n    runs at once: 0\n",
+    );
+    let errors = corvid_driver::compile_to_ir(&zero).expect_err("out of range");
+    assert!(errors.iter().any(|e| e.code == "E0731" && e.message.contains("action `sort_ticket`")), "{errors:#?}");
+}
+
+/// DC-2: an action limited to one run at a time keeps its second run
+/// `queued`, while a run of another durable action takes one of the
+/// server's free slots beside it.
+#[test]
+fn an_action_at_its_own_count_waits_while_another_action_runs() {
+    let source = program(KEPT)
+        .replace("    return classify(text)", "    return classify(greet(text))")
+        .replace(
+            "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n",
+            "action sort_ticket(text: String) -> String requires permission(\"tickets.sort\"):\n    runs at once: 1\n",
+        )
+        + "\naction sort_urgent(text: String) -> String requires permission(\"tickets.sort\"):\n    return classify(greet(text))\n";
+    let app = App::start_with(&source, json!({ "greet": [6000, 6000, 6000] }));
+    let ana = seed_actor(&app.data(), "ana", "sorter");
+    let first = app.start_run(&ana);
+    let second = app.start_run(&ana);
+    let body = json!({ "text": "the site is down" }).to_string();
+    let (status, _, receipt) = request(app.port, "POST", "/actions/sort_urgent", &body, &with(&ana, ("Prefer", "respond-async"))).unwrap();
+    assert_eq!(status, 202, "{receipt}");
+    let urgent = receipt["run"].as_str().unwrap().to_string();
+
+    let state = |run: &str| request(app.port, "GET", &format!("/runs/{run}"), "", &ana).unwrap().2["state"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (a, b, c) = (state(&first), state(&second), state(&urgent));
+        assert!(!(a == "running" && b == "running"), "never two `sort_ticket` runs at once: {a} {b}");
+        if c == "running" && (a == "running" || b == "running") {
+            assert!(a == "queued" || b == "queued", "the other `sort_ticket` run waits: {a} {b}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the urgent run never ran beside a ticket run: {a} {b} {c}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
