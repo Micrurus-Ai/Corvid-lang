@@ -831,6 +831,7 @@ impl<'ir> Interpreter<'ir> {
                         let token = self
                             .runtime
                             .caller_token(&actor, provider)
+                            .await
                             .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), expr.span))?;
                         return Ok(ExprFlow::Value(match token {
                             Some(secret) => Value::OptionSome(crate::value::BoxedValue::new(Value::Secret(secret))),
