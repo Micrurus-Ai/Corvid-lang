@@ -129,7 +129,7 @@ agent main() -> Int:
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr={stderr}");
     assert!(output.stdout.is_empty(), "nothing is printed: {}", String::from_utf8_lossy(&output.stdout));
-    assert!(stderr.contains("corvid: `echo_string`:"), "the failing call is named: {stderr}");
+    assert!(stderr.contains("corvid: unusable reply: tool `echo_string`:"), "the failing call is named: {stderr}");
 }
 
 #[test]
@@ -435,3 +435,104 @@ agent main() -> String:
     assert_no_leaks(&stderr, src);
 }
 
+
+/// `else failure -> ...` in native code (failure values FV-2): the
+/// fallback reads the same `Failure` on both tiers, kind, call and
+/// message, matches on its kind, and the binary releases the record.
+#[test]
+fn a_fallback_reads_the_same_failure_on_both_tiers() {
+    let src = r#"
+tool lookup_or_fail(name: String) -> Int
+tool slow_answer(ms: Int) -> Int
+
+agent kind_name(failure: Failure) -> String:
+    return match failure.kind:
+        Tool -> "Tool"
+        Model -> "Model"
+        Database -> "Database"
+        Timeout -> "Timeout"
+        Unusable -> "Unusable"
+
+agent describe(failure: Failure) -> String:
+    return kind_name(failure) + "|" + failure.call + "|" + failure.message
+
+agent main() -> String:
+    failed = try lookup_or_fail("").to_string() else failure -> describe(failure)
+    late = try slow_answer(400).to_string() timeout 30 else failure -> describe(failure)
+    found = try lookup_or_fail("abc").to_string() else failure -> describe(failure)
+    return failed + " / " + late + " / " + found
+"#;
+    let ir = ir_of(src);
+    let runtime = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .tool("lookup_or_fail", |args| async move {
+            let name = args[0].as_str().unwrap_or_default().to_string();
+            if name.is_empty() {
+                Err(RuntimeError::ToolFailed { tool: "lookup_or_fail".into(), message: "the lookup service is down".into() })
+            } else {
+                Ok(serde_json::json!(name.chars().count()))
+            }
+        })
+        .tool("slow_answer", |args| async move {
+            let ms = args[0].as_i64().unwrap_or(0);
+            tokio::time::sleep(std::time::Duration::from_millis(ms.max(0) as u64)).await;
+            Ok(serde_json::json!(ms))
+        })
+        .build();
+    let interpreted = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(&ir, entry_name(&ir), vec![], &runtime).await })
+        .expect("interpreter run");
+    let expected = "Tool|lookup_or_fail|tool `lookup_or_fail` failed: the lookup service is down / Timeout|slow_answer|timed out after 30ms / 3";
+    assert_eq!(interpreted, corvid_vm::Value::String(expected.into()));
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (stdout, stderr, status) = run_with_leak_detector(&compile(&ir, &tmp));
+    assert!(status.success(), "compiled binary failed: {stderr}");
+    assert_eq!(stdout.trim(), expected, "stderr={stderr}");
+    assert_no_leaks(&stderr, src);
+}
+
+/// A tool answer that does not fit its declared type is an `Unusable`
+/// failure naming the tool, natively. (The interpreter's handler for
+/// `echo_string` fails outright instead, so this one runs natively only.)
+#[test]
+fn an_answer_that_does_not_fit_is_an_unusable_failure_natively() {
+    let src = format!(
+        "{TOOLS}agent kind_name(failure: Failure) -> String:\n    return match failure.kind:\n        Unusable -> \"Unusable\"\n        _ -> \"other\"\n\nagent main() -> String:\n    return try echo_string(\"x\").to_string() else failure -> failure.call + \" \" + kind_name(failure)\n"
+    );
+    let ir = ir_of(&src);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (stdout, stderr, status) = run_with_leak_detector(&compile(&ir, &tmp));
+    assert!(status.success(), "compiled binary failed: {stderr}");
+    assert_eq!(stdout.trim(), "echo_string Unusable", "stderr={stderr}");
+    assert_no_leaks(&stderr, &src);
+}
+
+/// A tool answer that does not fit its declared type is the same
+/// `Unusable` failure, word for word, on both tiers.
+#[test]
+fn an_unusable_answer_reads_the_same_message_on_both_tiers() {
+    let src = format!("{TOOLS}agent main() -> String:\n    return try echo_string(\"x\").to_string() else failure -> failure.message\n");
+    let ir = ir_of(&src);
+    // The test tools library's `echo_string` answers with its text; the
+    // interpreter's handler does the same here.
+    let runtime = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .tool("echo_string", |args| async move { Ok(args[0].clone()) })
+        .build();
+    let interpreted = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(&ir, entry_name(&ir), vec![], &runtime).await })
+        .expect("interpreter run");
+    let corvid_vm::Value::String(message) = interpreted else { panic!("text expected") };
+    assert!(message.starts_with("unusable reply: tool `echo_string`: "), "{message}");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (stdout, stderr, status) = run_with_leak_detector(&compile(&ir, &tmp));
+    assert!(status.success(), "compiled binary failed: {stderr}");
+    assert_eq!(stdout.trim(), message.as_ref() as &str, "stderr={stderr}");
+    assert_no_leaks(&stderr, &src);
+}

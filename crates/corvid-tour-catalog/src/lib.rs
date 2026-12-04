@@ -29,6 +29,23 @@ pub struct TourTopic {
     pub test: &'static str,
     pub non_scope: &'static str,
     pub source: &'static str,
+    /// What to type next and what it shows, written for the topics people
+    /// meet first. A topic without one ends with a line named from its own
+    /// declarations (`:inspect`, `:cost`).
+    pub try_this: Option<TryThis>,
+}
+
+/// A topic's own next step: an edit to type at the REPL after the demo
+/// loads, and the diagnostic code it makes the compiler answer with, which
+/// `corvid-cli`'s `tour_plays` test types in and checks for.
+#[derive(Debug, Clone, Serialize)]
+pub struct TryThis {
+    /// What the edit shows, as a sentence.
+    pub says: &'static str,
+    /// What to type, exactly.
+    pub input: &'static str,
+    /// The diagnostic code the compiler answers with.
+    pub shows: &'static str,
 }
 
 pub const TOPICS: &[TourTopic] = &[
@@ -50,6 +67,11 @@ agent refund(id: String) -> Receipt:
     approve IssueRefund(id)
     return issue_refund(id)
 "#,
+        try_this: Some(TryThis {
+            says: "Write an agent that calls the dangerous tool without `approve`; the compiler refuses it before anything runs:",
+            input: "agent careless(id: String) -> Receipt:\n    return issue_refund(id)\n",
+            shows: "E0101",
+        }),
     },
     TourTopic {
         name: "dimensional-effects",
@@ -73,6 +95,11 @@ agent summarize_twice(text: String) -> String:
     first = summarize(text)
     return summarize(first)
 "#,
+        try_this: Some(TryThis {
+            says: "Declare a tool that needs a human and call it from an agent held to `@trust(autonomous)`; the trust dimension refuses it:",
+            input: "effect human_review:\n    trust: human_required\n\ntool escalate(text: String) -> String uses human_review\n\n@trust(autonomous)\nagent rushed(text: String) -> String:\n    return escalate(text)\n",
+            shows: "E0250",
+        }),
     },
     TourTopic {
         name: "grounded-values",
@@ -95,6 +122,11 @@ agent research(id: String) -> Grounded<String>:
     doc = fetch_doc(id)
     return summarize(doc)
 "#,
+        try_this: Some(TryThis {
+            says: "Return a `Grounded<String>` that skips the retrieval tool; the compiler refuses the unsourced answer:",
+            input: "agent unsourced(id: String) -> Grounded<String>:\n    return summarize(id)\n",
+            shows: "E0209",
+        }),
     },
     TourTopic {
         name: "strict-citations",
@@ -117,6 +149,7 @@ prompt answer(ctx: Grounded<String>) -> Grounded<String>:
 agent cited(id: String) -> Grounded<String>:
     return answer(fetch_doc(id))
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "provenance-propagation",
@@ -139,6 +172,7 @@ agent run() -> Grounded<String>:
     tail = audit()
     return head + tail
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "cost-budgets",
@@ -160,6 +194,11 @@ agent bounded(text: String) -> String:
     first = classify(text)
     return classify(first)
 "#,
+        try_this: Some(TryThis {
+            says: "Add a third call to `bounded`; its worst-case cost passes the $0.10 budget, so the compiler refuses it:",
+            input: "@budget($0.10)\nagent bounded(text: String) -> String:\n    first = classify(text)\n    second = classify(first)\n    return classify(second)\n",
+            shows: "E0250",
+        }),
     },
     TourTopic {
         name: "confidence-gates",
@@ -179,6 +218,7 @@ tool search(query: String) -> String uses llm_decision
 agent bot(query: String) -> String:
     return search(query)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "eval-traces",
@@ -196,6 +236,7 @@ eval refund_accuracy:
     result = always_refund()
     assert result == true
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "language-keywords",
@@ -216,6 +257,7 @@ prompt say(name: String) -> String:
 agent hello(name: String) -> String:
     return say(name)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "streaming-effects",
@@ -230,6 +272,7 @@ agent hello(name: String) -> String:
     yield 1
     yield 2
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "partial-streams",
@@ -247,6 +290,31 @@ agent hello(name: String) -> String:
 agent read(snapshot: Partial<Plan>) -> Option<String>:
     return snapshot.title
 "#,
+        try_this: None,
+    },
+    TourTopic {
+        name: "typed-item-streams",
+        title: "Typed Items As The Model Writes Them",
+        category: "Streaming",
+        pitch: "A prompt that returns `Stream<Issue>` yields every issue the model lists, each one the moment its text is complete, held to `Issue` as a whole typed answer is. The model is asked for `{\"items\": [...]}`, and one reader reads it as it streams, from OpenAI, Anthropic, Gemini, Ollama or a local model, turning each provider's own form back to Corvid's on the way, so a page lists the first issue while the model writes the rest. A failure part-way ends the stream after the items already delivered. A replay yields the same items at the same points. A prompt that must be judged whole, with repair, strict citations, a judge, calibration, a dispatch clause or anything grounded, yields its items when the answer ends instead, so none of those guarantees is weakened.",
+        spec: "docs/book/11-prompts.md#a-stream-of-typed-items",
+        roadmap: "docs/proposals/typed-prompt-streams.md",
+        test: "crates/corvid-vm/src/tests/stream.rs + crates/corvid-driver/tests/hosted_typed_streams.rs + crates/corvid-driver/tests/language_model_imports.rs + crates/corvid-runtime/src/llm/stream_items.rs + crates/corvid-runtime/src/llm/item_relay.rs",
+        non_scope: "The interpreter only: native and WebAssembly builds do not stream prompts. Items of a nested list (`Stream<List<T>>`) arrive as whole lists, and `Stream<Partial<T>>` streams snapshots of one value instead.",
+        source: r#"type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    "List the problems in this code, one issue per problem: {code}"
+
+agent problems(code: String) -> List<Issue>:
+    found: List<Issue> = []
+    for issue in review(code):
+        found.append(issue)
+    return found
+"#,
+        try_this: None,
     },
     TourTopic {
         name: "stream-resume",
@@ -267,6 +335,7 @@ agent capture(topic: String) -> ResumeToken<String>:
 agent continue_it(token: ResumeToken<String>) -> Stream<String>:
     return resume(draft, token)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "stream-fanout",
@@ -289,6 +358,7 @@ agent fanout() -> Stream<Event>:
     groups = source().split_by("kind")
     return merge(groups).ordered_by("fair_round_robin")
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "model-routing",
@@ -311,6 +381,7 @@ prompt answer(q: String) -> String:
         _ -> fast
     "Answer {q}"
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "progressive-routing",
@@ -337,6 +408,7 @@ prompt classify(q: String) -> String:
         expensive
     "Classify {q}"
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "ensemble-voting",
@@ -360,6 +432,7 @@ prompt classify(q: String) -> String:
     ensemble [opus, sonnet, haiku] vote majority
     "Classify {q}"
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "privacy-routing",
@@ -381,6 +454,7 @@ model us_fast:
     privacy_tier: standard
     capability: basic
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "replay-receipts",
@@ -396,6 +470,7 @@ model us_fast:
 agent classify(text: String) -> String:
     return text
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "replay-quarantine",
@@ -410,6 +485,7 @@ agent classify(text: String) -> String:
 agent daily_brief(user_id: String) -> String:
     return "brief for " + user_id
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "effect-registry",
@@ -429,6 +505,7 @@ tool read_profile(id: String) -> String uses local_policy
 agent profile(id: String) -> String:
     return read_profile(id)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "adversarial-tests",
@@ -450,6 +527,7 @@ agent safe_refund(id: String) -> String:
     approve Refund(id)
     return refund(id)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "file-io",
@@ -470,6 +548,7 @@ agent load_summary(date: String) -> Result<String, String>:
     file: FileReadEnvelope = io_read_text(date + ".txt")?
     return Ok(file.contents)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "injection-taint",
@@ -501,6 +580,7 @@ agent assistant(url: String) -> Result<String, String>:
     approve Pay(safe, 100.0)
     return Ok(pay(safe, 100.0))
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "replay-safe-secrets",
@@ -519,6 +599,7 @@ agent api_key() -> Result<String, String>:
         return Err("set ANTHROPIC_API_KEY")
     return Ok(key.value)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "secrets",
@@ -558,6 +639,7 @@ agent issue_api_key(owner: String) -> String:
 agent key_matches(presented: Secret, stored_hash: String) -> Bool:
     return presented.verify_password(stored_hash)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "provenance-cache",
@@ -578,6 +660,7 @@ agent cached_summary(doc_id: String, body: String) -> Result<String, String>:
     cache_put("summaries", doc_id, summary, "", "doc:" + doc_id)?
     return Ok(summary)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "governed-retrieval",
@@ -600,6 +683,7 @@ agent recall(question: String) -> String:
         return hits[0].text
     return "nothing indexed yet"
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "mcp",
@@ -616,6 +700,7 @@ agent list_notes() -> String:
     found: Result<String, String> = mcp_call("notes", "list", "{}")
     return found.unwrap_or("server unavailable or denied")
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "parallel",
@@ -638,6 +723,7 @@ agent brief(city: String) -> String:
         news = fetch_news(city)
     return weather + " / " + news
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "deterministic-time",
@@ -658,6 +744,7 @@ agent schedule_followup(days: Int) -> String:
 agent roll() -> Int:
     return random_int(1, 6)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "json",
@@ -683,6 +770,7 @@ agent typed_path(text: String) -> Result<Int, String>:
     user = User.from_json(text).map_err(fn (e) -> e.message)?
     return Ok(user.id)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "tables",
@@ -715,6 +803,7 @@ agent store(renamed: Shelf) -> String:
         Ok(saved) -> "saved revision " + saved.revision.to_string()
         Err(current) -> "someone else changed the shelf first"
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "sqlite",
@@ -734,6 +823,7 @@ agent record_user(email: String) -> Result<Int, String>:
     rows = db_query(handle, "SELECT id FROM users WHERE email = ?", [db_param_text(email)])?
     return Ok(rows[0].rows_affected)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "http-client",
@@ -766,6 +856,7 @@ agent status_of(url: String) -> Int uses http_read:
         Ok(answer) -> answer.status()
         Err(e) -> 0
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "application-surface",
@@ -804,6 +895,7 @@ public agent chat(message: String) -> Stream<String>:
 
 tool echo_stream(m: String) -> Stream<String>
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "contract-closure",
@@ -833,6 +925,7 @@ server secure_api:
     route GET "/secret" -> json Classified requires authenticated:
         return Classified("classified")
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "parallel-cancellation",
@@ -867,6 +960,7 @@ agent worker() -> Bool:
         b = commit_arm()
     return b
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "route-authorization",
@@ -896,6 +990,7 @@ server billing_api:
     route GET "/refunds" -> json String requires role("admin") and permission("refund:write"):
         return actor.id
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "oauth-login",
@@ -919,6 +1014,7 @@ server billing_api:
 public agent whoami(handle: String) -> String:
     return handle
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "connectors",
@@ -958,6 +1054,7 @@ connector github:
 agent fetch(owner: String, repo: String) -> Result<Repo, GithubError> uses http_read:
     return get_repo(owner, repo)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "verified-provider-protocols",
@@ -1010,6 +1107,7 @@ agent ship(order: String) -> Job uses http_write:
     approve SubmitShipment(order)
     return submit_shipment(order)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "shared-actions",
@@ -1055,6 +1153,7 @@ agent board_controls(card: Int) -> String:
     archive = button_for(archive_card, card, "Archive")
     return move + archive
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "agent-graph",
@@ -1097,6 +1196,7 @@ agent refund_bot(id: String, items: Int where between(1, 50)) -> String:
         sent = notify(i)
     return outcome
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "dynamic-fan-out",
@@ -1121,6 +1221,7 @@ agent score_some(count: Int where between(1, 10)) -> List<Int>:
     return parallel for n in range(0, count), at most 4:
         score("lead " + n.to_string())
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "compiler-questions",
@@ -1161,6 +1262,7 @@ agent board_controls(card: Int) -> String:
     archive = button_for(archive_card, card, "Archive")
     return move + archive
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "local-models",
@@ -1175,6 +1277,7 @@ agent board_controls(card: Int) -> String:
     grid = Tensor.float32([0.5, 1.5, 2.5, 3.5], [2, 2])
     return grid.shape()
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "embeddings",
@@ -1219,6 +1322,7 @@ agent closest(question: String) -> List<Ranked<Passage>>:
     found = Passage.nearest(fn (p) -> p.meaning, text_small.embed(question)).take(5)
     return found.filter(fn (r) -> r.score >= 0.5)
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "constrained-generation",
@@ -1242,6 +1346,7 @@ type Review:
 prompt judge(text: String) -> Review:
     "Judge this review: {text}"
 "#,
+        try_this: None,
     },
     TourTopic {
         name: "speech-to-text",
@@ -1258,6 +1363,98 @@ prompt judge(text: String) -> Review:
         said.append(trusted(segment.text))
     return said
 "#,
+        try_this: None,
+    },
+    TourTopic {
+        name: "every-kind-of-model",
+        title: "Every Kind of Model, One Declaration",
+        category: "AI-native ergonomics",
+        pitch: "Text, speech, pictures, rankings and embeddings are all a `model` with a provider and a price, and every call to one is typed, costed, traced and replayed the same way. `narrator.speak(line)` answers audio held to the declared `speaks: mp3` and `voice:`, never a format or voice the provider picks; `painter.draw(idea)` answers an image held to `draws: png`, `size:` and `quality:`, the settings that set its price; `with provider_cache` lets Anthropic keep a prompt's fixed text, with cache reads and writes priced on their own, so a budget never under-counts a cached prompt's first call. `@budget($0.10)` adds every call's worst case at compile time, across all three kinds. A replay gives back the recorded audio and image without calling a provider. This demo declares the three models and one agent; run it with OpenAI and Anthropic keys.",
+        spec: "docs/reference/local-models.md#speaking-with-a-hosted-model",
+        roadmap: "docs/proposals/ai-breadth.md",
+        test: "crates/corvid-driver/tests/speech_synthesis.rs + crates/corvid-driver/tests/image_generation.rs + crates/corvid-driver/tests/provider_cache.rs + crates/corvid-driver/tests/hosted_transcription.rs + crates/corvid-driver/tests/reranker_imports.rs",
+        non_scope: "Hosted rerankers (Cohere, Voyage, Jina) wait on accounts the owner chooses; hosted transcription answers one OpenAI response whole; native builds speak and draw but refuse hosted transcription and reranking by name, and WebAssembly builds refuse all of them.",
+        source: r#"effect speech_call:
+    cost: $0.015
+
+effect image_call:
+    cost: $0.04
+
+model narrator:
+    provider: openai
+    name: "gpt-4o-mini-tts"
+    speaks: mp3
+    voice: "alloy"
+    effects: speech_call
+
+model painter:
+    provider: openai
+    name: "gpt-image-1"
+    draws: png
+    size: "1024x1024"
+    quality: low
+    effects: image_call
+
+model writer:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1.00
+    output_cost_per_million: $5.00
+    cache_read_cost_per_million: $0.10
+    cache_write_cost_per_million: $1.25
+
+type Illustrated:
+    caption: String
+    picture: Bytes
+    narration: Bytes
+
+prompt caption(idea: String) -> String:
+    route:
+        _ -> writer
+    with provider_cache
+    system: "You write one-line captions in the house style: plain words, no exclamation marks."
+    user: "Caption this: {idea}"
+
+@budget($0.10)
+agent illustrate(idea: String) -> Illustrated:
+    line = caption(idea)
+    return Illustrated(line, painter.draw(idea), narrator.speak(line))
+"#,
+        try_this: None,
+    },
+    TourTopic {
+        name: "batch-requests",
+        title: "Overnight AI Work, Paid For Once",
+        category: "AI-native ergonomics",
+        pitch: "Work that can wait goes to a provider's batch API at about half the price, in one word: `with batch` on a prompt. The prompt runs in a durable job, which records what it is about to submit, submits, and waits without holding a worker; each later run checks the batch, and the run that finds the answer carries on, with every model and tool call it already made served from the job's journal, so nothing is paid for or done twice. A job that stopped after submitting finds its batch by the custom id it submitted under rather than submitting again. The call is charged at the model's declared batch prices, by `@budget` and in the contract's cost bound alike. Outside a durable job, or to a provider with no batch API, it is refused by name, never sent as an ordinary call at the ordinary price. An action that can reach a batch prompt is a durable action: `corvid serve` answers it with a run receipt, keeps the run across restarts, rechecks the person's access before every run, and streams `queued`, `waiting` with the provider's counts, then the result. This demo declares the prices, the prompt and an overnight agent; run it with `corvid jobs enqueue sort_overnight` and an OpenAI or Anthropic key.",
+        spec: "docs/book/11-prompts.md#batch-requests",
+        roadmap: "docs/proposals/batch-requests.md + docs/proposals/durable-action-runs.md",
+        test: "crates/corvid-driver/tests/batch_prompts.rs + crates/corvid-driver/tests/openai_batch.rs + crates/corvid-driver/tests/anthropic_batch.rs + crates/corvid-driver/tests/job_journal.rs + crates/corvid-cli/tests/serve_durable_runs.rs",
+        non_scope: "The interpreter only: native and WebAssembly builds refuse a batch prompt by name. A batch prompt that calls functions, grouping calls into one provider batch, and Gemini's batch mode are later steps; how many durable runs work at once is one count for the program (`runs at once:`), not yet one per action.",
+        source: r#"model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+    batch_input_cost_per_million: $0.075
+    batch_output_cost_per_million: $0.30
+
+tool save_category(ticket: String, category: String) -> Bool
+
+prompt classify(ticket: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket in one word: {ticket}"
+
+agent sort_overnight(tickets: List<String>) -> Int:
+    sorted = 0
+    for ticket in tickets:
+        saved = save_category(ticket, classify(ticket))
+        sorted = sorted + 1
+    return sorted
+"#,
+        try_this: None,
     },
 ];
 

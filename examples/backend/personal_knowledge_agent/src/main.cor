@@ -303,11 +303,39 @@ public type CrossTenantIndexShareReceipt:
     trace_id: String
     status: String
 
-tool share_answer_to_chat(req: ShareAnswerToChatRequest) -> ShareAnswerToChatReceipt dangerous uses chat_share
-tool share_answer_via_email(req: ShareAnswerViaEmailRequest) -> ShareAnswerViaEmailReceipt dangerous uses email_share
-tool publish_authoritative_answer(req: PublishAuthoritativeAnswerRequest) -> PublishAuthoritativeAnswerReceipt dangerous uses kb_publish
-tool export_tenant_corpus(req: ExportTenantCorpusRequest) -> ExportTenantCorpusReceipt dangerous uses corpus_export
-tool cross_tenant_index_share(req: CrossTenantIndexShareRequest) -> CrossTenantIndexShareReceipt dangerous uses cross_tenant_share
+# The five writes go to the knowledge hub through one connector. Its mode is
+# the operator's stated choice: `corvid serve --mode mock` answers each
+# write with the receipt below, marked `mock`, so an approval runs end to
+# end; `--mode real` calls the provider with KNOWLEDGE_HUB_TOKEN. Serve refuses to
+# start until a mode is named, so a deployment never fakes a write by
+# default (docs/proposals/reference-app-writes-as-connectors.md).
+connector knowledge_hub:
+    timeout: 10s
+    redirects: never
+    published: no
+    base_url: "https://knowledge.example.com/api"
+    auth: bearer(secret("KNOWLEDGE_HUB_TOKEN"))
+    modes: [mock, real]
+
+    operation share_answer_to_chat(req: ShareAnswerToChatRequest) -> ShareAnswerToChatReceipt dangerous uses chat_share:
+        POST "/share-answer-to-chat" body req
+        mock: ShareAnswerToChatReceipt("mock-message-id", req.tenant_id, req.channel_id, req.approval_id, req.trace_id, "mock")
+
+    operation share_answer_via_email(req: ShareAnswerViaEmailRequest) -> ShareAnswerViaEmailReceipt dangerous uses email_share:
+        POST "/share-answer-via-email" body req
+        mock: ShareAnswerViaEmailReceipt("mock-message-id", req.tenant_id, req.recipient, req.approval_id, req.trace_id, "mock")
+
+    operation publish_authoritative_answer(req: PublishAuthoritativeAnswerRequest) -> PublishAuthoritativeAnswerReceipt dangerous uses kb_publish:
+        POST "/publish-authoritative-answer" body req
+        mock: PublishAuthoritativeAnswerReceipt("mock-publication-id", req.tenant_id, req.knowledge_base_id, req.answer_fingerprint, req.approval_id, req.trace_id, "mock")
+
+    operation export_tenant_corpus(req: ExportTenantCorpusRequest) -> ExportTenantCorpusReceipt dangerous uses corpus_export:
+        POST "/export-tenant-corpus" body req
+        mock: ExportTenantCorpusReceipt("mock-export-id", req.tenant_id, req.export_destination, 0, 0, req.redaction_policy_hash, req.approval_id, req.trace_id, "mock")
+
+    operation cross_tenant_index_share(req: CrossTenantIndexShareRequest) -> CrossTenantIndexShareReceipt dangerous uses cross_tenant_share:
+        POST "/cross-tenant-index-share" body req
+        mock: CrossTenantIndexShareReceipt("mock-share-id", req.source_tenant_id, req.target_tenant_id, req.index_id, req.approval_id, req.trace_id, "mock")
 
 public @replayable
 agent knowledge_config() -> KnowledgeConfig:
@@ -611,9 +639,15 @@ server personal_knowledge_agent_api:
     route POST "/actions/share/cross-tenant" body CrossTenantIndexShareRequest -> json CrossTenantIndexShareReceipt uses cross_tenant_share requires authenticated:
         return execute_approved_cross_tenant_index_share(body)
 
-schedule "0 2 * * *" zone "America/New_York" -> nightly_reindex_job("tenant-1", "notes") uses files_read, local_embed, index_write
-schedule "0 6 * * 1" zone "America/New_York" -> weekly_feedback_batch_job("tenant-1", "business_week") uses knowledge_llm
-schedule "0 3 * * *" zone "America/New_York" -> daily_provenance_audit_job("tenant-1", "business_day") uses files_read
+schedule "0 2 * * *" zone "America/New_York" -> nightly_reindex_job("tenant-1", "notes") uses files_read, local_embed, index_write:
+    missed: run once
+    retries: 3
+schedule "0 6 * * 1" zone "America/New_York" -> weekly_feedback_batch_job("tenant-1", "business_week") uses knowledge_llm:
+    missed: run once
+    retries: 3
+schedule "0 3 * * *" zone "America/New_York" -> daily_provenance_audit_job("tenant-1", "business_day") uses files_read:
+    missed: run once
+    retries: 3
 
 # Directly-embeddable C-ABI entrypoint. A host loads the cdylib and
 # calls `ask` for a provenance-keyed answer; the richer struct-typed

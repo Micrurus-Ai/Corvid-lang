@@ -346,7 +346,7 @@ An embedding only means something beside embeddings from the same model, so its 
 - **Each result says how close it is.** A search returns `Ranked<Row>`, the row as `item` and its `score`. It has one `{item, score}` shape in every client, and the row's vector is never sent to a page. Only a search makes a score: there is no constructor, and a prompt cannot claim one.
 - **On PostgreSQL** the column is pgvector's `vector(N)` with its model recorded on the column, and `searched approximately` builds an HNSW index. It is written in source because it can return different rows at the margin.
 - **Or no provider at all.** `import model "models/all-MiniLM-L6-v2" as minilm` makes `Embedding<minilm>` from a sentence-transformers folder, in-process and offline, its length read from the folder and its identity the folder's files; with the local reranker a program embeds, searches and reranks with nothing leaving the machine.
-- **A table of retrieved knowledge says so.** `table Chunk grounded:` makes each `nearest` result `Grounded<Ranked<Chunk>>`, with its row as the source, so a prompt can be required to cite the results (`cites found strictly`) and its answer carries the rows it came from.
+- **A table of retrieved knowledge says so.** `table Chunk grounded:` makes every row read from it grounded, with the row as its source: a `nearest` result is `Grounded<Ranked<Chunk>>`, and a `where`, `all` or `get` read is `Grounded<Chunk>`. A field of a grounded row keeps the row's sources. So a prompt can be required to cite what was found by meaning or by keyword (`cites found strictly`), and its answer carries the rows it came from.
 - **`text.chunks(size)`** splits a document into overlapping pieces to embed.
 
 ```corvid
@@ -389,7 +389,7 @@ Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../pro
 Tour: `corvid tour --topic embeddings`
 Roadmap: [Embedding types with model identity](../proposals/embedding-types.md)
 Proof: [local_embeddings](../../crates/corvid-driver/tests/local_embeddings.rs) + [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
-Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
+Non-scope: The interpreter only, for now: native builds refuse embedding tables and `Ranked` by name (`TextChunk` and `chunks` run natively since 2026-12-03). A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
 
 #### Transcripts That Cannot Give Orders
 
@@ -437,6 +437,112 @@ Spec: [dynamic fan-out](../proposals/dynamic-fan-out.md), [grammar](./grammar.md
 Tour: `corvid tour --topic dynamic-fan-out`
 
 Non-scope: native and WebAssembly builds refuse it by name until native fan-out lands; progress events for the UI are a later slice, with frontend development.
+
+#### Overnight AI Work, Paid For Once
+
+Classifying ten thousand tickets overnight should cost half as much as doing it live, and never twice. Provider batch APIs offer the price, but using one means building a queue, a poller, a status table and retry logic, and a job that crashes after submitting either loses the batch or pays for it again. In Corvid it is one word on the prompt:
+
+```corvid
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+    batch_input_cost_per_million: $0.075
+    batch_output_cost_per_million: $0.30
+
+tool save_category(ticket: String, category: String) -> Bool
+
+prompt classify(ticket: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket in one word: {ticket}"
+
+agent sort_overnight(tickets: List<String>) -> Int:
+    sorted = 0
+    for ticket in tickets:
+        saved = save_category(ticket, classify(ticket))
+        sorted = sorted + 1
+    return sorted
+```
+
+- **Waiting costs nothing.** The prompt runs in a durable job. The job submits and waits without holding a worker, and checks the batch after 1, 2 and 4 minutes, then every 10.
+- **Nothing runs twice.** Every model and tool call in a durable job is journaled. A job that runs again, after a wait, a failure or an approval, is served each recorded result instead of calling again, streamed answers included.
+- **A batch is never paid for twice.** The intent is recorded before anything is sent. A job that stopped after submitting finds its batch by its custom id, on OpenAI by the batch's metadata. On Anthropic, whose batches cannot be searched that way, it is refused by name, naming the request to look for. A submission the provider clearly refused is simply sent again.
+- **The batch price, everywhere.** `batch_input_cost_per_million` and `batch_output_cost_per_million` price the call for `@budget`, the usage record and the contract's published cost bound. Without them, the ordinary price, which can only over-count.
+- **Refused, never degraded.** Outside a durable job, to a provider with no batch API, on a prompt that streams (`E0260`), or in a native build, the prompt is refused by name. It is never sent as an ordinary call at the ordinary price.
+- **A receipt across the tiers.** An action that can reach a batch prompt is marked `durable` in the contract. `corvid serve` answers it with a run receipt and keeps the run on disk. It runs the action as the person who started it, checking their access before every run, and streams `queued`, `waiting` (with the provider's counts and the next check) and the result, whose expiry the program declares (`runs kept: 168 hours`), as it declares how many runs work at once (`runs at once: 4`). An assistant gets the same receipt through its grant.
+
+Spec: [batch requests](../book/11-prompts.md#batch-requests), [the job journal](../book/10-agents.md), [durable action runs](../proposals/durable-action-runs.md)
+Tour: `corvid tour --topic batch-requests`
+Roadmap: [batch requests](../proposals/batch-requests.md)
+Proof: [batch_prompts](../../crates/corvid-driver/tests/batch_prompts.rs) + [openai_batch](../../crates/corvid-driver/tests/openai_batch.rs) + [anthropic_batch](../../crates/corvid-driver/tests/anthropic_batch.rs) + [job_journal](../../crates/corvid-driver/tests/job_journal.rs) + [contract_cost](../../crates/corvid-driver/tests/contract_cost.rs) + [serve_durable_runs](../../crates/corvid-cli/tests/serve_durable_runs.rs)
+Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; grouping calls into one provider batch, and Gemini's batch mode are later steps; how many durable runs work at once is one count for the program (`runs at once:`), with a count per action proposed.
+
+#### Every Kind of Model, One Declaration
+
+An application that writes, speaks, draws and ranks usually wires four SDKs with four ways to count cost, retry and log. In Corvid each is a `model` with a provider and a price, and every call is typed, costed, traced and replayed the same way:
+
+```corvid
+effect speech_call:
+    cost: $0.015
+
+effect image_call:
+    cost: $0.04
+
+model narrator:
+    provider: openai
+    name: "gpt-4o-mini-tts"
+    speaks: mp3
+    voice: "alloy"
+    effects: speech_call
+
+model painter:
+    provider: openai
+    name: "gpt-image-1"
+    draws: png
+    size: "1024x1024"
+    quality: low
+    effects: image_call
+
+model writer:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1.00
+    output_cost_per_million: $5.00
+    cache_read_cost_per_million: $0.10
+    cache_write_cost_per_million: $1.25
+
+type Illustrated:
+    caption: String
+    picture: Bytes
+    narration: Bytes
+
+prompt caption(idea: String) -> String:
+    route:
+        _ -> writer
+    with provider_cache
+    system: "You write one-line captions in the house style: plain words, no exclamation marks."
+    user: "Caption this: {idea}"
+
+@budget($0.10)
+agent illustrate(idea: String) -> Illustrated:
+    line = caption(idea)
+    return Illustrated(line, painter.draw(idea), narrator.speak(line))
+```
+
+- **The format and voice are declared.** `speaks:` and `voice:`, `draws:`, `size:` and `quality:` are the source's, never the provider's defaults, and each answer is checked against them before the program sees it: audio in another format, or a link instead of an image, fails the call by name.
+- **Cached prompts priced honestly.** `with provider_cache` lets Anthropic keep the prompt's fixed text; cache reads and writes are priced on their own, and a cached prompt to a model without a write price is refused (`E0254`), so a budget never under-counts.
+- **One budget across every kind.** `@budget($0.10)` adds the worst case of the caption, the picture and the narration at compile time.
+- **Replay without a provider.** The trace keeps each answer's hash and media type, and a replay gives back the recorded audio and image, in a native build too.
+- **Rankings and transcripts too.** `ranker.rerank(question, found, fn (c) -> c.text)` ranks search results with a local cross-encoder, keeping their sources, and a hosted transcription answers the same `Stream<Segment>` as a local Whisper model.
+
+Spec: [speaking](./local-models.md#speaking-with-a-hosted-model), [drawing](./local-models.md#drawing-with-a-hosted-model), [reranking](./local-models.md#reranking-search-results), [provider caching](../proposals/ai-breadth.md)
+Tour: `corvid tour --topic every-kind-of-model`
+Roadmap: [AI breadth](../proposals/ai-breadth.md)
+Proof: [speech_synthesis](../../crates/corvid-driver/tests/speech_synthesis.rs) + [image_generation](../../crates/corvid-driver/tests/image_generation.rs) + [provider_cache](../../crates/corvid-driver/tests/provider_cache.rs) + [hosted_transcription](../../crates/corvid-driver/tests/hosted_transcription.rs) + [reranker_imports](../../crates/corvid-driver/tests/reranker_imports.rs)
+Non-scope: hosted rerankers wait on accounts the owner chooses; hosted transcription answers one OpenAI response whole; native builds speak and draw but refuse hosted transcription and reranking by name, and WebAssembly builds refuse all of them.
 
 #### Replay And Receipts
 
@@ -674,7 +780,28 @@ Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic streaming-effects`
 Roadmap: [Phase 20f](../../ROADMAP.md)
 Proof: [stream tests](../../crates/corvid-vm/src/tests/stream.rs)
-Non-scope: Provider token streaming is REAL as of slice 46d — a plain `-> Stream<String>` prompt streams SSE deltas from all four provider adapters through this algebra (mid-stream token limits, confidence floors, budget termination), and the trace records chunk boundaries so replay re-chunks identically. Structured `Stream<T>` and prompts using multi-model dispatch clauses (route/progressive/rollout/ensemble/adversarial) still make one whole call and yield it as a single chunk; provider-native continuation additionally depends on provider APIs.
+Non-scope: Provider token streaming is real as of slice 46d. A plain `-> Stream<String>` prompt streams deltas from every provider adapter, and from local models, through this algebra: mid-stream token limits, confidence floors and budget termination. The trace records chunk boundaries, so replay re-chunks identically. A typed `Stream<T>` yields each item as it is written ([Typed Items As The Model Writes Them](#typed-items-as-the-model-writes-them)). A prompt with a multi-model dispatch clause (route, progressive, rollout, ensemble, adversarial) makes one whole call. Provider-native continuation depends on provider APIs.
+
+#### Typed Items As The Model Writes Them
+
+A prompt returning `Stream<Issue>` yields every issue the model lists, each one as soon as its text is complete, and each checked as an `Issue`.
+
+Other stacks parse half-written JSON by hand or wait for the whole answer. In Corvid, one reader serves OpenAI, Anthropic, Gemini, Ollama and local models, and a replay yields the same items at the same points.
+
+```corvid
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    "List the problems in this code, one issue per problem: {code}"
+```
+
+Spec: [prompts](../book/11-prompts.md#a-stream-of-typed-items)
+Tour: `corvid tour --topic typed-item-streams`
+Roadmap: [typed prompt streams](../proposals/typed-prompt-streams.md)
+Proof: [interpreter stream tests](../../crates/corvid-vm/src/tests/stream.rs), [hosted providers](../../crates/corvid-driver/tests/hosted_typed_streams.rs), [local models](../../crates/corvid-driver/tests/language_model_imports.rs)
+Non-scope: the interpreter only. A prompt that must be judged whole (repair, strict citations, a judge, calibration, a dispatch clause, anything grounded) yields its items when the answer ends. `Stream<List<T>>` yields whole lists.
 
 #### Progressive Structured Streams
 
@@ -1249,7 +1376,8 @@ definition, so there is no separate agent API:
 - **Grants.** `delegation: up_to 8 hours` caps how long a grant lasts.
   Each grant is checked at every call against what the person may do at
   that moment, so it never exceeds their authority, and revoking it
-  stops it at once.
+  stops it at once, ending any request it made that still waits for the
+  person.
 
 ```corvid
 action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):

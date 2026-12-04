@@ -30,9 +30,12 @@ pub enum JobsCommand {
         /// Typed input schema name carried with the persisted job.
         #[arg(long)]
         input_schema: Option<String>,
-        /// Maximum retry count available to later retry policies.
-        #[arg(long, default_value = "3")]
-        max_retries: u64,
+        /// How many times a failed job is retried. Without it, the agent's
+        /// `@retry(max_attempts: N)` decides when `--source` is given (N - 1
+        /// retries), and otherwise none: a job never repeats work no one
+        /// chose to repeat.
+        #[arg(long)]
+        max_retries: Option<u64>,
         /// Budget carried with the job metadata.
         #[arg(long, default_value = "0")]
         budget_usd: f64,

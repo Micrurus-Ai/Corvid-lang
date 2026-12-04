@@ -452,7 +452,8 @@ type Person:
 ```
 
 `between(min, max)` refines `Int` fields; `len_between(min, max)`
-refines `String` fields (character count); bounds are inclusive. A
+refines `String` fields (character count) and `List` fields (item
+count); bounds are inclusive. A
 refinement whose form doesn't fit the field's type is a compile
 error.
 
@@ -524,6 +525,30 @@ Compiled code checks a refined parameter the same way, with the same
 message. The standard library uses the form: `random_token`'s
 `bytes: Int where between(16, 1024)` makes `random_token(8)` a compile
 error.
+
+A `List` parameter states its most items the same way, and a loop over
+it is then bounded by that many, so `@budget` can check work done for
+each item a caller passes:
+
+```corvid
+effect paid_notice:
+    cost: $0.30
+
+tool notify(name: String) -> String uses paid_notice
+
+@budget($1.00)
+agent notify_all(names: List<String> where len_between(1, 3)) -> String:
+    sent = ""
+    for name in names:
+        sent = notify(name)
+    return sent
+```
+
+Without the refinement the loop has no bound and `@budget` cannot pass
+it; with `len_between(1, 50)` fifty notices exceed the budget, a compile
+error. A list longer than its refinement stops the call when it starts,
+on both tiers: `` `names` is a list of 4 items, outside
+`len_between(1, 3)` ``.
 
 ## Sum types (enums)
 

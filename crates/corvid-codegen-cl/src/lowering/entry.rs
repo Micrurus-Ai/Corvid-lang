@@ -73,7 +73,9 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
         }
         IrExprKind::Literal(_) | IrExprKind::Local { .. } | IrExprKind::Decl { .. } => false,
         IrExprKind::Call { kind, args, .. } => {
-            let self_needs = matches!(kind, IrCallKind::Tool { .. } | IrCallKind::Prompt { .. });
+            // A model call runs in the runtime, which opens the program's
+            // models when it is built (native local models NL-2b).
+            let self_needs = matches!(kind, IrCallKind::Tool { .. } | IrCallKind::Prompt { .. } | IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Embed { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. });
             self_needs || args.iter().any(expr_uses_runtime)
         }
         IrExprKind::FieldAccess { target, .. } => expr_uses_runtime(target),
@@ -104,7 +106,7 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
         | IrExprKind::Ask { prompt: inner, .. }
         | IrExprKind::Choose { options: inner }
         | IrExprKind::TryPropagate { inner } => expr_uses_runtime(inner),
-        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth) => false,
+        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => false,
         IrExprKind::TrustBoundary { inner: body, .. } | IrExprKind::Outage(corvid_ir::IrOutage::Checked(body) | corvid_ir::IrOutage::PendingFor(body)) | IrExprKind::TryRetry { body, .. } => {
             expr_uses_runtime(body)
         }
@@ -209,6 +211,19 @@ pub(super) fn emit_entry_main(
                 let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
                 builder.ins().call(register_ref, &[text]);
             }
+            // The run is recorded where the program's `traces:` says (L5).
+            if let Some(declaration) = &runtime.traces_declaration {
+                let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, entry_agent.span)?;
+                let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
+                builder.ins().call(register_ref, &[text]);
+            }
+            // The models the program imports, opened beside the binary when
+            // the runtime is built (native local models NL-2b).
+            if let Some(imports) = &runtime.local_models_declaration {
+                let text = super::prompt::emit_string_const(&mut builder, module, runtime, imports, entry_agent.span)?;
+                let register_ref = module.declare_func_in_func(runtime.register_local_models, builder.func);
+                builder.ins().call(register_ref, &[text]);
+            }
             let rt_init_ref = module.declare_func_in_func(runtime.runtime_init, builder.func);
             builder.ins().call(rt_init_ref, &[]);
             if runtime.outage_plan.catches {
@@ -299,7 +314,7 @@ pub(super) fn emit_entry_main(
                         format!(
                             "entry parameter `{}` of type `{}` reached lowering despite the boundary check",
                             p.name,
-                            p.ty.display_name()
+                            runtime.type_name(&p.ty)
                         ),
                         p.span,
                     ));
@@ -339,7 +354,7 @@ pub(super) fn emit_entry_main(
         builder.switch_to_block(bench_body_b);
         let trial_idx = builder.block_params(bench_body_b)[0];
         if let Some(bound) = entry_agent.cost_budget {
-            emit_budget_scope_begin(&mut builder, module, runtime, bound);
+            emit_budget_scope_begin(&mut builder, module, runtime, bound, entry_agent.span)?;
         }
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
         if entry_agent.cost_budget.is_some() {
@@ -406,7 +421,7 @@ pub(super) fn emit_entry_main(
             emit_release(&mut builder, module, runtime, entry_name_val);
         }
         if let Some(bound) = entry_agent.cost_budget {
-            emit_budget_scope_begin(&mut builder, module, runtime, bound);
+            emit_budget_scope_begin(&mut builder, module, runtime, bound, entry_agent.span)?;
         }
         let entry_call = builder.ins().call(entry_ref, &decoded_args);
         if entry_agent.cost_budget.is_some() {
@@ -486,8 +501,14 @@ fn prints_as_json(ty: &Type) -> bool {
 
 fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
     match ty {
-        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
-        Type::TextChunk => Err(CodegenError::not_supported(crate::NATIVE_TEXT_CHUNK_REQUIREMENTS, span)),
+        // Native local models NL-1 — a returned tensor prints the
+        // interpreter's form; neither tier reads one from the command line.
+        Type::Tensor { .. } | Type::Embedding(_) if role == "return" => Ok(()),
+        Type::Tensor { .. } | Type::Embedding(_) => Err(CodegenError::not_supported(
+            format!("entry agent {role} of type `{}` - a tensor cannot be read from the command line; build one inside the program with `Tensor.float32(values, shape)` or the other constructors", corvid_ir::type_name_among(types, &ty)),
+            span,
+        )),
+        Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
             if native_public_json_type(ty, types) {
                 Ok(())
@@ -495,7 +516,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
                 Err(CodegenError::not_supported(
                     format!(
                         "entry agent return of type `{}` - a type in it has no native JSON form, so native code cannot print it",
-                        ty.display_name()
+                        corvid_ir::type_name_among(types, &ty)
                     ),
                     span,
                 ))
@@ -516,7 +537,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::ImportedStruct(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - `ImportedStruct` requires the cross-file native layout work tracked separately as the lang-cor-imports-basic driver-integration slice; declare a file-local struct alias and convert internally for now",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
@@ -525,7 +546,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             Err(CodegenError::not_supported(
                 format!(
                     "entry agent {role} of type `{}` - the native command line takes `Int`, `Float`, `Bool` and `String` arguments and prints scalars, records, variants, lists, options, results and maps; a `Weak`, `Stream`, `Partial`, `ResumeToken` or `RouteParams` has no form there, nor does a `List`, `Option` or `Result` argument",
-                    ty.display_name()
+                    corvid_ir::type_name_among(types, &ty)
                 ),
                 span,
             ))
@@ -550,13 +571,26 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::JsonValue | Type::JsonBuilder | Type::JsonError => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - the executing JSON surface is interpreter-only in 33R5b; an entry agent that returns a JSON handle has no native command-line representation. Convert to a printable shape (e.g. via `json_object_finish` returning String) for native execution, or use the interpreter tier (`corvid run --tier interp`).",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::RegexMatch => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `RegexMatch` - a match has no native command-line representation; return its `text` or positions instead, or use the interpreter tier (`corvid run --tier interp`)."
+            ),
+            span,
+        )),
+        Type::TextChunk => Err(CodegenError::not_supported(
+            format!(
+                "entry agent {role} of type `TextChunk` - a chunk has no native command-line representation; return its `text` or `to_json()` instead, or use the interpreter tier (`corvid run --tier interp`)."
+            ),
+            span,
+        )),
+        Type::Failure | Type::FailureKind => Err(CodegenError::not_supported(
+            format!(
+                "entry agent {role} of type `{}` - a caught failure has no native form yet (failure values FV-2); return its `message` instead, or use the interpreter tier (`corvid run --tier interp`).",
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
@@ -587,7 +621,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             Err(CodegenError::not_supported(
                 format!(
                     "entry agent {role} of type `{}` - `corvid run` passes `Int`, `Float`, `Bool` and `String` arguments; take a `String` and {read}",
-                    ty.display_name()
+                    corvid_ir::type_name_among(types, &ty)
                 ),
                 span,
             ))
@@ -595,33 +629,33 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         Type::Ranked(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a search result comes from a table search, which runs on the interpreter until tables compile natively (B09 P6)",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Conflict(_, _) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a table write's conflict runs on the interpreter until tables compile natively (B09 P6)",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Response(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a connector response never crosses the command-line boundary; return its `body()` or `status()`",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Upload(_) | Type::Page(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - uploads and pagination are HTTP-boundary types served by `corvid serve`, not the native command-line boundary; the application contract describes the surface. Use the interpreter/serve tier.",
-                ty.display_name()
+                corvid_ir::type_name_among(types, &ty)
             ),
             span,
         )),
         Type::Function { .. } | Type::Unknown => Err(CodegenError::cranelift(
-            format!("entry agent {role} has un-printable type `{}`", ty.display_name()),
+            format!("entry agent {role} has un-printable type `{}`", corvid_ir::type_name_among(types, &ty)),
             span,
         )),
     }
@@ -662,6 +696,21 @@ fn emit_entry_result_print(
         Type::Bytes => {
             let display = runtime.bytes_operations.get(&crate::bytes_methods::BytesOperation::Display).copied().ok_or_else(|| {
                 CodegenError::cranelift("the `Bytes` display operation was not declared", span)
+            })?;
+            let display = module.declare_func_in_func(display, builder.func);
+            let call = builder.ins().call(display, &[result_val]);
+            let text = builder.inst_results(call)[0];
+            builder.declare_value_needs_stack_map(text);
+            let r = module.declare_func_in_func(runtime.print_string, builder.func);
+            builder.ins().call(r, &[text]);
+            emit_release(builder, module, runtime, text);
+            emit_release(builder, module, runtime, result_val);
+        }
+        // Native local models NL-1 — `Tensor<Float32, [1, 2]> [1.5, 2]`,
+        // the interpreter's printed form, from the same `Display`.
+        Type::Tensor { .. } | Type::Embedding(_) => {
+            let display = runtime.tensor_operations.get(&crate::tensor_methods::TensorOperation::Display).copied().ok_or_else(|| {
+                CodegenError::cranelift("the `Tensor` display operation was not declared", span)
             })?;
             let display = module.declare_func_in_func(display, builder.func);
             let call = builder.ins().call(display, &[result_val]);

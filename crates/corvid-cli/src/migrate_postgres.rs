@@ -198,6 +198,37 @@ pub(crate) fn stored_columns(tx: &mut Transaction<'_>, table: &str) -> Result<Ve
 }
 
 /// The names of a table's indexes in the current schema.
+/// Each `(column, model identity)` the record table holds for `table`
+/// (embedding models MI-1); empty when the history has no record table.
+pub(crate) fn recorded_models(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<(String, String)>> {
+    let record = corvid_runtime::tables::EMBEDDING_RECORD_TABLE;
+    let exists: bool = tx.query_one("SELECT to_regclass(quote_ident($1)) IS NOT NULL", &[&record])?.get(0);
+    if !exists {
+        return Ok(Vec::new());
+    }
+    let rows = tx.query(
+        &format!("SELECT \"column_name\", \"model_identity\" FROM \"{record}\" WHERE \"table_name\" = $1"),
+        &[&table],
+    )?;
+    Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+}
+
+/// The model identity a column's comment records, as migrations written
+/// before the record table did (embeddings E3b).
+pub(crate) fn comment_identity(tx: &mut Transaction<'_>, table: &str, column: &str) -> Result<Option<String>> {
+    let rows = tx.query(
+        "SELECT col_description(c.oid, a.attnum)::text FROM pg_catalog.pg_class c \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
+         WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2",
+        &[&table, &column],
+    )?;
+    Ok(rows
+        .first()
+        .and_then(|row| row.get::<_, Option<String>>(0))
+        .and_then(|comment| corvid_runtime::embedding_column::comment_identity(&comment).map(str::to_string)))
+}
+
 pub(crate) fn stored_indexes(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<String>> {
     let rows = tx.query(
         "SELECT indexname::text FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 ORDER BY indexname",

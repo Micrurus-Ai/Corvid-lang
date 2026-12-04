@@ -1,0 +1,9 @@
+### A library serves one call at a time (LF-0)
+
+Writing [a library never takes its host down](../docs/proposals/library-failures-return.md), I found a worse hole than the one being designed for. The native heap is single-threaded: reference counts are plain integers and the collector's tracking lists are global (`runtime/alloc.c`). A binary runs on its one native thread, but nothing stopped a host from calling a library's `corvid_call_agent`, or an exported agent's symbol, from two threads at once. Two host threads calling an agent that allocates crashed the host in two of three runs.
+
+**Now:** `ffi_bridge/library_lock.rs` holds one process-wide lock per library call. Each exported agent's wrapper calls `corvid_library_enter` first and `corvid_library_leave` just before each of its returns, after its result is converted; the catalog's `call_agent` holds it through a guard. It is re-entrant, because a tool a host registered from C may call back into the library on the same thread. A multi-threaded host is served one call at a time, correctly.
+
+**Decisions:** atomic reference counts and a thread-safe collector were not chosen now: they slow every program, including binaries, and the collector's trial deletion would need a stop-the-world design. A lock is correct today and costs one uncontended lock per call. Parallel calls into one library are a later design, named in the reference.
+
+**Proof:** `two_host_threads_calling_at_once_are_served_one_call_at_a_time` (two host threads, 300 calls each, every answer checked) passes; with the lock turned off it crashed with `SIGTRAP` in two of three runs. `one_thread_at_a_time_and_reentrant` holds the lock's own rule. `cdylib_catalog` (11) and `cdylib_emission` (13) pass. The [exported ABI reference](../docs/reference/exported-abi.md#calling-from-many-threads) says how threads are served, and that a failure inside a call still ends the host until LF-1 to LF-3.

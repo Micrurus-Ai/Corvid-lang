@@ -129,3 +129,38 @@ fn a_rebound_parameter_bounds_no_loop() {
     let rebound = check(&cost_program("Int where between(1, 3)", "    limit = 1000\n"));
     assert!(unbounded(&rebound), "the loop reads 1000, not a value in 1..3: {:?}", rebound.warnings);
 }
+
+/// A `List` parameter can state its most items with `len_between`, and a
+/// loop over it is bounded by that many, so `@budget` can bound work over
+/// a list a caller passes (filed from FO-2).
+#[test]
+fn a_loop_over_a_length_refined_list_is_bounded_by_its_refinement() {
+    let program = |param: &str| {
+        format!(
+            "effect paid_notice:\n    cost: $0.30\n\ntool notify(name: String) -> String uses paid_notice\n\n@budget($1.00)\nagent notify_all(names: {param}) -> String:\n    sent = \"\"\n    for name in names:\n        sent = notify(name)\n    return sent\n"
+        )
+    };
+    let three = check(&program("List<String> where len_between(1, 3)"));
+    assert!(three.errors.is_empty() && !unbounded(&three), "errors {:?} warnings {:?}", three.errors, three.warnings);
+
+    let fifty = check(&program("List<String> where len_between(1, 50)"));
+    assert!(over_budget(&fifty), "fifty notices at $0.30 exceed $1.00: {:?}", fifty.errors);
+
+    let unrefined = check(&program("List<String>"));
+    assert!(unbounded(&unrefined), "an unrefined list has no bound: {:?}", unrefined.warnings);
+}
+
+#[test]
+fn a_length_refinement_fits_a_list_but_not_an_option() {
+    let errors = kinds(
+        "agent ok(names: List<String> where len_between(1, 5)) -> Int:\n    return names.length()\n\nagent bad(name: Option<String> where len_between(1, 5)) -> Int:\n    return 0\n",
+    );
+    let invalid: Vec<&str> = errors
+        .iter()
+        .filter_map(|e| match e {
+            TypeErrorKind::ParamRefinementInvalid { callable, .. } => Some(callable.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(invalid, ["bad"], "{errors:?}");
+}

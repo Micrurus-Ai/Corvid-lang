@@ -400,7 +400,9 @@ pub struct ApprovalSpec {
     pub risk: String,
     pub data: String,
     pub expires_ms: u64,
-    pub max_cost_usd: f64,
+    /// Exact, as written (exact money XM-3b).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub irreversible: bool,
     pub span: Span,
 }
@@ -437,11 +439,14 @@ impl Refinement {
 
     /// Whether a `String` satisfies this refinement, counting characters.
     pub fn admits_text(&self, value: &str) -> bool {
+        self.admits_length(value.chars().count() as u64)
+    }
+
+    /// Whether something of `length` (a `String`'s characters, a `List`'s
+    /// items) satisfies this refinement: the one length rule both share.
+    pub fn admits_length(&self, length: u64) -> bool {
         match self {
-            Self::LenBetween { min, max } => {
-                let len = value.chars().count() as u64;
-                (*min..=*max).contains(&len)
-            }
+            Self::LenBetween { min, max } => (*min..=*max).contains(&length),
             Self::Between { .. } => true,
         }
     }

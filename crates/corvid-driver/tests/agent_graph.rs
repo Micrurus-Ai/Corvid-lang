@@ -356,8 +356,12 @@ public @replayable
 agent daily_brief() -> Int uses email:
     return send_brief("ok")
 
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email
-schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email:
+    missed: run once
+    retries: 3
+schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email:
+    missed: run each, up to 7
+    retries: 0
 "#;
     let doc = GraphDocument::new(&graph(source, None), "brief.cor", source);
     let ids: Vec<_> = doc.schedules.iter().map(|s| s.id.as_str()).collect();
@@ -365,6 +369,12 @@ schedule "0 18 * * *" zone "Europe/London" -> daily_brief() uses email
     let first = &doc.schedules[0];
     assert_eq!((first.cron.as_str(), first.zone.as_str(), first.runs.as_str()), ("0 8 * * *", "America/New_York", "daily_brief"));
     assert_eq!(first.location.line, line_of(source, "schedule \"0 8"));
+    // Each schedule's declared policy (schedule policy SP-2), in the words
+    // the source uses, for an operator or an assistant reading the graph.
+    let policies: Vec<_> = doc.schedules.iter().map(|s| (s.missed.as_deref(), s.retries)).collect();
+    assert_eq!(policies, vec![(Some("run once"), Some(3)), (Some("run each, up to 7"), Some(0))]);
+    let json = serde_json::to_value(&doc).unwrap();
+    assert_eq!(json["schedules"][1]["missed"], "run each, up to 7");
     assert_eq!(doc.entries.len(), 1, "the agent it runs is drawn once, as an entry");
     assert_eq!(doc.entries[0].name, "daily_brief");
 }
@@ -394,4 +404,21 @@ fn a_step_inside_an_imported_agent_is_located_in_its_own_file() {
     assert_eq!(charge.location.file.as_deref(), Some("billing.cor"));
     assert_eq!(charge.location.line, 7);
     assert_eq!(charge.effects, vec!["charge"], "the module's own declaration names its effects");
+}
+
+/// A step after non-ASCII text on its line is located by characters, not
+/// bytes, through `corvid_ast::line_column`, the one reading every
+/// location uses. Before, the graph had its own copy, which could slice
+/// inside a character.
+#[test]
+fn a_step_after_non_ascii_text_on_its_line_is_located_by_characters() {
+    use corvid_driver::agent_graph::GraphDocument;
+    let source = "prompt describe(note: String) -> String:\n    \"Describe {note}\"\n\n\
+                  agent greet(note: String) -> String:\n    return \"naïve café: \" + describe(note)\n";
+    let doc = GraphDocument::new(&graph(source, Some("greet")), "greet.cor", source);
+    let step = doc.entries[0].steps.iter().find(|step| step.id.contains("describe")).expect("the prompt step");
+    let line = "    return \"naïve café: \" + describe(note)";
+    let column = line[..line.find("describe").unwrap()].chars().count() + 1;
+    assert_eq!((step.location.line, step.location.column), (5, column), "characters, not bytes: {:?}", step.location);
+    assert_ne!(column, line.find("describe").unwrap() + 1, "the line has multi-byte characters before the step");
 }

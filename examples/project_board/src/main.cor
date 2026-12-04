@@ -83,7 +83,8 @@ agent board_page(by: Caller) -> String:
 #board-columns [draggable=true] { cursor: grab }
 #board-columns [data-destination], #board-columns :focus-visible { outline: 3px solid Highlight; outline-offset: 2px }
 </style>""")
-    return ui.page_in_language("en", "Project board", [layout, ui.text("Drag a card to a column or use its move buttons."), board, status, behavior])
+    activity = ui.activity_history("Activity")
+    return ui.page_in_language("en", "Project board", [layout, ui.text("Drag a card to a column or use its move buttons."), board, status, activity, behavior])
 
 traces: none
 

@@ -185,19 +185,27 @@ impl ArmContext {
     }
 }
 
-/// An arm's observation stacks, shared between the arm and the call it waits
-/// on. A model call records its usage while its future is polled, which
-/// happens in the scheduler's wait rather than on the arm, so the arm's
-/// stacks must be in place for each poll of its call as well as while the
-/// arm runs.
-type SharedObservations = Rc<RefCell<ArmObservations>>;
+/// An arm's observation stacks and agent frames, shared between the arm and
+/// the call it waits on. A model call records its usage, and a traced call
+/// writes events that nest under the arm's agents, while its future is
+/// polled, which happens in the scheduler's wait rather than on the arm, so
+/// the arm's stacks must be in place for each poll of its call as well as
+/// while the arm runs.
+struct ArmStacks {
+    observations: ArmObservations,
+    frames: crate::agent_frames::NativeFrames,
+}
+
+type SharedObservations = Rc<RefCell<ArmStacks>>;
 
 /// Runs `f` with `observations` in place of the running code's own.
 fn with_observations<T>(observations: &SharedObservations, f: impl FnOnce() -> T) -> T {
     let mut held = observations.borrow_mut();
-    exchange_arm_observations(&mut held);
+    exchange_arm_observations(&mut held.observations);
+    crate::agent_frames::exchange_native_frames(&mut held.frames);
     let out = f();
-    exchange_arm_observations(&mut held);
+    crate::agent_frames::exchange_native_frames(&mut held.frames);
+    exchange_arm_observations(&mut held.observations);
     out
 }
 
@@ -241,7 +249,10 @@ impl<R: 'static> Arm<R> {
             run()
         });
         let context = ArmContext { slots: ArmSlots::inherited(), runtime, gate };
-        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmObservations::within_running())) }
+        Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmStacks {
+            observations: ArmObservations::within_running(),
+            frames: crate::agent_frames::NativeFrames::within_running(),
+        })) }
     }
 
     /// Runs the arm until it waits or ends, with its own yielder and context
@@ -302,7 +313,7 @@ pub fn run_arms<R: 'static>(
                 let context = done.context.as_mut().expect("an ended arm holds its context");
                 let cancelled = context.slots.cancelled();
                 let failure = context.slots.take_outage();
-                let spend = done.observations.borrow().spend();
+                let spend = done.observations.borrow().observations.spend();
                 let result = ArmEnded { value, failure, spend, cancelled };
                 if !settle(index, &result) {
                     *may_start = false;
@@ -364,16 +375,33 @@ mod tests {
 
     #[test]
     fn arms_wait_at_once_and_end_in_arm_order() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
-        // Smaller values wait longer, so the arms finish in reverse.
-        let bodies = (1..=4).map(|n| waits(&handle, 200 - n as u64 * 40, 1, n)).collect();
-        let started = Instant::now();
+        // Overlap is counted, not timed (a slow runner can exceed any wall
+        // clock bound): each arm counts itself waiting, and all four must
+        // be waiting at once. Smaller values wait longer, so the arms
+        // finish in reverse.
+        let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let bodies = (1..=4)
+            .map(|n| {
+                let handle = handle.clone();
+                let (in_flight, most) = (in_flight.clone(), most.clone());
+                ArmBody::new(move || {
+                    use std::sync::atomic::Ordering::SeqCst;
+                    let now = in_flight.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(now, SeqCst);
+                    wait(&handle, tokio::time::sleep(Duration::from_millis(200 - n as u64 * 40)));
+                    in_flight.fetch_sub(1, SeqCst);
+                    n
+                })
+            })
+            .collect();
         let ended = run_arms(&handle, bodies, 4, |_, _| true);
-        let took = started.elapsed();
         assert_eq!(values(ended), [Some(1), Some(2), Some(3), Some(4)]);
-        // One after another would take 160 + 120 + 80 + 40 = 400 ms.
-        assert!(took < Duration::from_millis(300), "the waits did not overlap: {took:?}");
+        assert_eq!(most.load(std::sync::atomic::Ordering::SeqCst), 4, "the waits did not overlap");
     }
 
     /// A wait through the bridge's own helper, the one model calls and typed
@@ -381,27 +409,40 @@ mod tests {
     /// overlap.
     #[test]
     fn calls_through_the_bridge_overlap_on_arms() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
+        // Overlap is measured, not timed: each call counts itself in flight
+        // while it waits, and the most at once must be both. A wall-clock
+        // bound failed on an overloaded CI runner that took longer than the
+        // calls would one after another, which says nothing about blocking.
+        let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let most = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let call = |handle: &tokio::runtime::Handle, value: i64| {
             let handle = handle.clone();
+            let (in_flight, most) = (in_flight.clone(), most.clone());
             ArmBody::new(move || {
                 super::super::outage::within_deadline(&handle, async move {
+                    use std::sync::atomic::Ordering::SeqCst;
+                    let now = in_flight.fetch_add(1, SeqCst) + 1;
+                    most.fetch_max(now, SeqCst);
                     tokio::time::sleep(Duration::from_millis(150)).await;
+                    in_flight.fetch_sub(1, SeqCst);
                     Ok::<i64, crate::RuntimeError>(value)
                 })
                 .expect("the call answers")
             })
         };
-        let started = Instant::now();
         let ended = run_arms(&handle, vec![call(&handle, 1), call(&handle, 2)], 2, |_, _| true);
-        let took = started.elapsed();
         assert_eq!(values(ended), [Some(1), Some(2)]);
-        assert!(took < Duration::from_millis(270), "the bridge's wait blocked the other arm: {took:?}");
+        assert_eq!(most.load(std::sync::atomic::Ordering::SeqCst), 2, "the bridge's wait blocked the other arm");
     }
 
     #[test]
     fn no_more_than_the_limit_wait_at_once() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         let running = Arc::new(AtomicUsize::new(0));
@@ -425,6 +466,8 @@ mod tests {
 
     #[test]
     fn once_settle_says_stop_no_further_arm_starts() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         let bodies = (0..4).map(|n| waits(&handle, 5, 1, n)).collect();
@@ -434,21 +477,26 @@ mod tests {
 
     #[test]
     fn a_group_nested_in_an_arm_lets_the_arms_outside_run() {
+        // Each arm swaps the process-wide outage slots, so this runs alone.
+        let _serial = super::super::outage::tests_serial();
         let rt = runtime();
         let handle = rt.handle().clone();
         let nested = |handle: &tokio::runtime::Handle| {
             let handle = handle.clone();
             ArmBody::new(move || {
-                let inner = (0..2).map(|n| waits(&handle, 100, 1, n)).collect();
+                let inner = (0..2).map(|n| waits(&handle, 400, 1, n)).collect();
                 values(run_arms(&handle, inner, 2, |_, _| true)).into_iter().flatten().sum::<i64>()
             })
         };
         let started = Instant::now();
-        let ended = run_arms(&handle, vec![nested(&handle), nested(&handle), waits(&handle, 100, 1, 7)], 3, |_, _| true);
+        let ended = run_arms(&handle, vec![nested(&handle), nested(&handle), waits(&handle, 400, 1, 7)], 3, |_, _| true);
         let took = started.elapsed();
         assert_eq!(values(ended), [Some(1), Some(1), Some(7)]);
-        // Every one of the five waits overlaps: about 100 ms, not 300.
-        assert!(took < Duration::from_millis(250), "a nested group blocked the arms outside: {took:?}");
+        // Every one of the five waits overlaps: about 400 ms, where a
+        // nested group blocking the arms outside takes 1200 ms or more. The
+        // bound sits halfway, so a loaded machine does not fail it (it
+        // once sat at 250 ms between 100 and 300, and CI went past it).
+        assert!(took < Duration::from_millis(800), "a nested group blocked the arms outside: {took:?}");
     }
 
     #[test]
@@ -462,7 +510,10 @@ mod tests {
             ArmBody::new(move || {
                 super::super::outage::corvid_deadline_begin(1_000);
                 wait(&handle, tokio::time::sleep(Duration::from_millis(10)));
-                super::super::outage::fail("corvid: the lookup failed".to_string(), true);
+                super::super::outage::fail(
+                    "corvid: the lookup failed".to_string(),
+                    Some(super::super::outage::Caught::new(corvid_ast::FailureKind::Tool, "lookup", "the lookup failed")),
+                );
                 0
             })
         };

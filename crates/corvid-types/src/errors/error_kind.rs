@@ -214,14 +214,19 @@ pub enum TypeErrorKind {
     /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
     ApproximateSearchUnavailable { table: String, column: String, reason: String },
 
-    /// `table T grounded:` with no embedding column: only a `nearest`
-    /// search grounds its results, so the word would change nothing
-    /// (embeddings E4c-1).
-    GroundedTableNotSearchable { table: String },
-
     /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
     /// a model whose declared format differs (routes with media MR-1).
     MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
+    /// `with batch` on a prompt a batch API cannot answer: one that streams,
+    /// makes several model calls per call (`progressive`, `ensemble`,
+    /// `adversarial`), or is routed to a local model (batch requests BR-3).
+    BatchPromptUnusable { prompt: String, reason: String },
+
+    /// A brace in a prompt's template that is a near miss of one of its
+    /// parameters, such as `{nmae}` beside `name` (prompt placeholder typos
+    /// PT-1). Every other brace is text, so the model would be sent the
+    /// typo.
+    PromptPlaceholderTypo { prompt: String, written: String, param: String },
 
     /// The project's `corvid.toml` could not be read or parsed. Every
     /// setting in it would otherwise be dropped without a word.
@@ -366,6 +371,9 @@ pub enum TypeErrorKind {
     /// declare with `keep_token: scopes(...)` (user credentials C2), or does
     /// not name it with a string literal.
     TokenNotKept { provider: String },
+    /// A provider declares `keep_token:` and the identity block declares no
+    /// `encryption:` key to seal the kept tokens under (user credentials C3a).
+    KeptTokensNeedKey { identity: String, provider: String },
     /// A `Caller` where a request, a client or a model supplies the value.
     ActorFromInput { place: String, at: String },
     /// A route's `query` record with a field the server cannot read
@@ -476,6 +484,15 @@ pub enum TypeErrorKind {
         agent: String,
         prompt: String,
         model: String,
+    },
+
+    /// A prompt routes by `requires:` and could choose a declared model a
+    /// billed provider serves with no price: routing picks the cheapest, and
+    /// an unknown price would rank as free (declared model routing DM-1).
+    RoutingCandidateUnpriced {
+        prompt: String,
+        model: String,
+        capability: String,
     },
 
     /// `assert <expr>` inside an eval must typecheck to Bool.
@@ -590,7 +607,9 @@ pub enum TypeErrorKind {
     DurationLiteralInvalid { message: String },
     /// A method call on a type that has no method of that name: neither a
     /// builtin method nor, for a record, one added with `extend`.
-    UnknownMethod { receiver: String, method: String, suggestion: Option<String> },
+    /// `field_holds_function`: the record has a field of that name holding
+    /// a function, which is called once bound to a name, not as a method.
+    UnknownMethod { receiver: String, method: String, suggestion: Option<String>, field_holds_function: bool },
     /// An integer literal where a `Float` is meant that no `Float` holds
     /// exactly (beyond 2^53), so reading it as one would round it.
     FloatLiteralInexact { literal: i64 },
@@ -658,6 +677,14 @@ pub enum TypeErrorKind {
     /// A route declared with `HEAD` or `OPTIONS`, which the server
     /// answers itself (B05: the methods exist for connector operations).
     RouteMethodAnsweredByServer { server: String, method: String, path: String },
+    /// `runs kept:` on a server is not a fixed, positive duration (durable
+    /// action runs DR-1).
+    RunRetentionInvalid { server: String, message: String },
+
+    /// A server's `runs at once:` (durable run concurrency DC-1) is not a
+    /// whole number from 1 to 256.
+    /// `owner` is "server `api`" or "action `summarize_archive`".
+    RunsAtOnceInvalid { owner: String, count: i64 },
 
     /// A route's `verified <scheme>(...)` clause (verified webhooks, B16)
     /// that cannot be served: an unknown scheme, a missing or misplaced
@@ -668,6 +695,10 @@ pub enum TypeErrorKind {
     /// A served program's `traces:` declaration (lineage L3) is missing,
     /// declared twice, or asks for recording not built yet.
     TracesPolicyInvalid { problem: String },
+
+    /// A `schedule` that does not say what happens to a missed run or a
+    /// failed one (schedule policy SP-1). `missing` names each line.
+    SchedulePolicyRequired { target: String, missing: String },
 
     /// A connector `Response` outside the program that made the call.
     ResponseOutsideCaller { place: String },
@@ -845,8 +876,9 @@ impl TypeErrorKind {
             Self::CacheWritePriceMissing { .. } => "E0254",
             Self::PromptResultUnreadable { .. } => "E0255",
             Self::ApproximateSearchUnavailable { .. } => "E0257",
-            Self::GroundedTableNotSearchable { .. } => "E0258",
             Self::MediaRouteFormatMismatch { .. } => "E0259",
+            Self::BatchPromptUnusable { .. } => "E0260",
+            Self::PromptPlaceholderTypo { .. } => "E0262",
             Self::EmbeddingModelInvalid { .. } => "E0249",
             Self::InvalidWeakNewTarget { .. } => "E0218",
             Self::InvalidWeakUpgradeTarget { .. } => "E0219",
@@ -879,6 +911,7 @@ impl TypeErrorKind {
             Self::ActionCallerWithoutSignIn { .. } => "E0713",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
+            Self::KeptTokensNeedKey { .. } => "E0732",
             Self::ActorFromInput { .. } => "E0226",
             Self::RouteQueryFieldType { .. } => "E0725",
             Self::TryElseFallbackType { .. } => "E0227",
@@ -898,6 +931,7 @@ impl TypeErrorKind {
             Self::EffectConstraintViolation { .. } => "E0250",
             Self::BudgetUnbounded { .. } => "E0251",
             Self::BudgetModelUnpriced { .. } => "E0256",
+            Self::RoutingCandidateUnpriced { .. } => "E0261",
             Self::AssertNotBool { .. } => "E0230",
             Self::EvalUnknownTool { .. } => "E0906",
             Self::EvalUnknownApproval { .. } => "E0111",
@@ -937,8 +971,11 @@ impl TypeErrorKind {
             Self::DuplicateServerRoute { .. } => "E0720",
             Self::GetRouteBody { .. } => "E0721",
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
+            Self::RunRetentionInvalid { .. } => "E0730",
+            Self::RunsAtOnceInvalid { .. } => "E0731",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
+            Self::SchedulePolicyRequired { .. } => "E0283",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
             Self::RolloutPercentOutOfRange { .. } => "E0233",
@@ -1113,9 +1150,6 @@ impl TypeErrorKind {
             Self::MediaRouteFormatMismatch { route, promised, model, gives } => format!(
                 "the route `{route}` answers `{promised}`, and `{model}` gives {gives}"
             ),
-            Self::GroundedTableNotSearchable { table } => format!(
-                "table `{table}` is declared `grounded`, but it has no embedding column, and only a `nearest` search of one makes its results grounded"
-            ),
             Self::PromptResultUnreadable { prompt, result, reason } => {
                 format!("the prompt `{prompt}` returns `{result}`, which a model's answer cannot be read into: {reason}")
             }
@@ -1128,6 +1162,21 @@ impl TypeErrorKind {
             }
             Self::RankedOutsideSearch { place } => {
                 format!("`Ranked` cannot be {place}: a score is measured by a search or a reranker, never claimed or read back")
+            }
+            Self::RunRetentionInvalid { server, message } => {
+                format!("server `{server}`'s `runs kept:` is not a retention: {message}")
+            }
+            Self::RunsAtOnceInvalid { owner, count } => {
+                format!("{owner}'s `runs at once: {count}` is not from 1 to 256")
+            }
+            Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
+                "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
+            ),
+            Self::PromptPlaceholderTypo { prompt, written, param } => {
+                format!("prompt `{prompt}` has no parameter `{written}`; did you mean `{param}`?")
+            }
+            Self::BatchPromptUnusable { prompt, reason } => {
+                format!("`with batch` on the prompt `{prompt}` cannot be sent as a batch: {reason}")
             }
             Self::ProviderCacheUnusable { prompt, reason } => {
                 format!("`with provider_cache` on the prompt `{prompt}` caches nothing: {reason}")
@@ -1252,6 +1301,9 @@ impl TypeErrorKind {
             }
             Self::AssistantsWithoutIdentity { action } => format!(
                 "action `{action}` is offered to assistants, but no one can sign in to confirm an assistant's call"
+            ),
+            Self::KeptTokensNeedKey { identity, provider } => format!(
+                "identity `{identity}` keeps `{provider}` tokens, but declares no key to store them under"
             ),
             Self::TokenNotKept { provider } => format!(
                 "`by.token({provider})` reads a token sign-in never keeps: no provider `{provider}` is declared with `keep_token:`"
@@ -1487,6 +1539,9 @@ impl TypeErrorKind {
                 format!("verified route `{path}`: {problem}")
             }
             Self::TracesPolicyInvalid { problem } => problem.clone(),
+            Self::SchedulePolicyRequired { target, missing } => format!(
+                "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
+            ),
             Self::RouteMethodAnsweredByServer { server, method, path } => {
                 format!("route `{method} {path}` in server `{server}` declares a method the server answers itself")
             }
@@ -1619,7 +1674,7 @@ impl TypeErrorKind {
                 "use a value the refinement admits; every value of a refined field holds its refinement, however it is built".into(),
             ),
             Self::ParamRefinementInvalid { .. } => Some(
-                "use `between(min, max)` on an `Int` parameter and `len_between(min, max)` on a `String` one, with min no greater than max".into(),
+                "use `between(min, max)` on an `Int` parameter and `len_between(min, max)` on a `String` or `List` one, with min no greater than max".into(),
             ),
             Self::ArgumentOutOfRange { .. } => Some(
                 "pass a value the parameter's refinement admits; a computed value outside it stops the call when it starts".into(),
@@ -1741,11 +1796,25 @@ impl TypeErrorKind {
             Self::ApproximateSearchUnavailable { .. } => Some(
                 "write `searched approximately` on an `Embedding<model>` column of a table in a PostgreSQL database".into(),
             ),
+            Self::RunRetentionInvalid { .. } => Some(
+                "write how long a finished durable run stays readable as a fixed duration, such as `runs kept: 168 hours`".into(),
+            ),
+            Self::RunsAtOnceInvalid { .. } => Some(
+                "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),
+            ),
+            Self::RoutingCandidateUnpriced { .. } => Some(format!(
+                "declare the model's `{}` and `{}`, as its provider publishes them",
+                corvid_ast::MODEL_INPUT_PRICE_FIELD,
+                corvid_ast::MODEL_OUTPUT_PRICE_FIELD
+            )),
+            Self::PromptPlaceholderTypo { param, .. } => Some(format!(
+                "write `{{{param}}}`, or rename the parameter; any other brace is sent to the model as text"
+            )),
+            Self::BatchPromptUnusable { .. } => Some(
+                "a batch answers one whole request, hours later, from a provider's batch API: remove `with batch`, or make the prompt a single call to a hosted model that answers whole".into(),
+            ),
             Self::MediaRouteFormatMismatch { .. } => Some(
                 "declare the route with the model's format, or declare the model with the route's".into(),
-            ),
-            Self::GroundedTableNotSearchable { .. } => Some(
-                "add an `Embedding<model>` column for the table to be searched by, or remove `grounded`".into(),
             ),
             Self::PromptResultUnreadable { .. } => Some(
                 "return a record you declare with the fields the model should give, and build the value from it".into(),
@@ -1991,7 +2060,10 @@ impl TypeErrorKind {
             Self::FloatLiteralInexact { .. } => Some(
                 "a `Float` holds every whole number up to 9007199254740992 (2^53) exactly; write the nearest value you mean as a `Float` literal, or keep it an `Int`".into(),
             ),
-            Self::UnknownMethod { receiver, method, suggestion } => Some(match suggestion {
+            Self::UnknownMethod { receiver, method, suggestion, field_holds_function } => Some(match suggestion {
+                _ if *field_holds_function => format!(
+                    "`{method}` is a field holding a function, not a method: bind it first, `f = value.{method}`, then call `f(...)`"
+                ),
                 Some(suggestion) => format!("did you mean `{suggestion}`?"),
                 None if receiver.starts_with("Option<") => format!(
                     "an `Option` may hold nothing: take the value out first, with `value.unwrap_or(default).{method}()` or a `match`"
@@ -2008,7 +2080,7 @@ impl TypeErrorKind {
                 "give each field its own non-empty key with `@json(key: \"...\")`; a field's key replaces the one its type's `@json(case:)` derives".into(),
             ),
             Self::RefinementInvalid { .. } => Some(
-                "`between(min, max)` refines Int fields; `len_between(min, max)` refines                  String fields; bounds are inclusive and min must not exceed max"
+                "`between(min, max)` refines Int fields; `len_between(min, max)` refines String and List fields; bounds are inclusive and min must not exceed max"
                     .into(),
             ),
             Self::InvalidCustomDimension { .. } => Some(
@@ -2028,6 +2100,9 @@ impl TypeErrorKind {
             )),
             Self::GetRouteBody { .. } => Some(
                 "move request data for GET into a `query Type` clause, or change the method to POST/PUT/PATCH".into(),
+            ),
+            Self::SchedulePolicyRequired { .. } => Some(
+                "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
             ),
             Self::TracesPolicyInvalid { .. } => Some(
                 "at the top level, record each request with a `traces:` block naming where and for how long (`traces:` then, indented, `location: env(\"TRACE_DIR\")` and `keep: 720 hours`), or record nothing with `traces: none`".into(),
@@ -2133,6 +2208,9 @@ impl TypeErrorKind {
                 "declare it in the identity block's `roles:`, e.g. a role granting `{name}`, or a role named `{name}` (for a `requires {kind}`)"
             )),
             Self::ActionInputReservedName { .. } => Some("rename the input: `corvid_csrf` is reserved for every action's forms".into()),
+            Self::KeptTokensNeedKey { .. } => Some(
+                "add `encryption: key(secret(\"IDENTITY_DATA_KEY\"))` to the identity block: kept tokens are stored sealed under it so they survive a restart, and where a person's credential is stored is written in the source; `corvid keys new` prints a key".into(),
+            ),
             Self::TokenNotKept { .. } => Some(
                 "declare the provider with a block in the identity block, such as `provider github:` then `keep_token: scopes(\"repo\")`, and name it as a string literal".into(),
             ),

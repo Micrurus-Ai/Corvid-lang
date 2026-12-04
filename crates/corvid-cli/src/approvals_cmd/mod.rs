@@ -50,7 +50,8 @@ pub struct ApprovalSummary {
     pub target_id: String,
     pub required_role: String,
     pub risk_level: String,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b).
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub expires_at_ms: u64,
     pub created_at_ms: u64,
     pub trace_id: String,

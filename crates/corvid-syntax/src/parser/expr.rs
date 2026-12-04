@@ -779,9 +779,17 @@ impl<'a> Parser<'a> {
         };
 
         // `else <fallback>`: the value when the last attempt failed with
-        // an outage.
+        // an outage. `else failure -> <fallback>` names the failure the
+        // fallback reads; no expression starts with a name and `->`, so
+        // the two forms never overlap.
+        let mut failure = None;
         let fallback = if matches!(self.peek(), TokKind::KwElse) {
             self.bump();
+            if matches!(self.peek(), TokKind::Ident(_)) && matches!(self.peek_ahead(1), TokKind::Arrow) {
+                let (name, span) = self.expect_ident()?;
+                self.bump(); // ->
+                failure = Some(Ident::new(name, span));
+            }
             Some(Box::new(self.parse_expr()?))
         } else {
             None
@@ -802,6 +810,7 @@ impl<'a> Parser<'a> {
             backoff,
             timeout_ms,
             fallback,
+            failure,
             span: start.merge(self.prev_span()),
         })
     }

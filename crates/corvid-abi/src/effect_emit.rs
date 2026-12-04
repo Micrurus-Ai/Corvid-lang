@@ -34,7 +34,7 @@ pub fn emit_effects_from_effect_names(
 fn apply_dimension(out: &mut AbiEffects, name: &str, value: &DimensionValue) {
     match (name, value) {
         ("cost", DimensionValue::Cost(v)) => {
-            out.cost = Some(AbiProjectedUsd { projected_usd: v.to_float() });
+            out.cost = Some(AbiProjectedUsd { projected_usd: *v });
         }
         ("trust", DimensionValue::Name(v)) => {
             out.trust_tier = Some(v.clone());

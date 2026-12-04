@@ -143,3 +143,31 @@ fn a_budget_is_charged_each_speak_call_and_a_transcript_can_be_spoken() {
     let tainted = format!("{MODELS}{scribe}agent echo(call: Bytes) -> Bytes:\n    for segment in scribe.transcribe(call):\n        return narrator.speak(segment.text)\n    return narrator.speak(\"nothing was said\")\n");
     assert_eq!(errors(&tainted), Vec::<String>::new());
 }
+
+/// Native local models NL-3c: a native build speaks through the runtime's
+/// own `speak`. A run recorded on the interpreter against the provider
+/// replays in the native binary, which gives back the very same audio
+/// without calling the provider.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_native_build_speaks_and_replays_the_recorded_audio() {
+    let source = format!("traces: none\n\n{MODELS}agent main() -> Bytes:\n    return narrator.speak(\"The river runs north.\")\n");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, &source).unwrap();
+    let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+    let server = provider(mp3()).await;
+    let runtime = runtime_for(&server, Some(dir.path()));
+    let audio = run_ir_with_runtime(&ir, Some("main"), vec![], &runtime).await.expect("speaks");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let output = std::process::Command::new(built.output_path.expect("a binary"))
+        .env("CORVID_REPLAY_TRACE_PATH", &trace)
+        .env("CORVID_TRACE_PATH", dir.path().join("replayed.jsonl"))
+        .output()
+        .expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), audio.to_string(), "the recorded audio, printed as the interpreter prints it");
+}

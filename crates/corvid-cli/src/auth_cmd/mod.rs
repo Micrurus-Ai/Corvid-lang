@@ -24,7 +24,10 @@
 //! [`crate::approvals_cmd`] module; auth and approval lanes
 //! evolve independently from this slice forward.
 
+pub mod invite;
 pub mod keys;
+pub mod roles;
+pub mod store;
 #[allow(unused_imports)]
 pub use keys::*;
 

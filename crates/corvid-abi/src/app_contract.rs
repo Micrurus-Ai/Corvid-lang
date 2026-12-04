@@ -71,10 +71,87 @@ pub struct ApplicationContract {
     /// MP-4b). A served contract carries the deployment's effective prices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<crate::contract_cost::ContractModel>,
+    /// Each `schedule`, in source order (schedules in the contract SC-1):
+    /// when it runs and what an outage does to it, for an operations page
+    /// and an assistant. Never its arguments, which can name a tenant or a
+    /// person. Empty when the program declares none; a contract without it
+    /// still reads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ContractSchedule>,
     /// What the connector operations send and read. Never serialized:
     /// see [`ConnectorWire`] for why it stays out of every published copy.
     #[serde(skip)]
     pub connector_wire: ConnectorWire,
+}
+
+impl ApplicationContract {
+    /// The actions that run only as durable runs (durable action runs
+    /// DR-1): `corvid serve` keeps their runs durably, and `corvid act
+    /// --server` starts them as runs. One rule both read.
+    pub fn durable_action_names(&self) -> Vec<String> {
+        self.actions
+            .iter()
+            .filter(|action| action.progress.as_ref().is_some_and(|progress| progress.durable))
+            .map(|action| action.callable.name.clone())
+            .collect()
+    }
+}
+
+/// A `schedule` in the contract (schedules in the contract SC-1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContractSchedule {
+    /// The id `corvid graph` names it by (`corvid_ast::schedule_ids`).
+    pub id: String,
+    pub cron: String,
+    /// The IANA time zone the cron is read in.
+    pub zone: String,
+    /// The agent it runs.
+    pub runs: String,
+    /// The action it runs, when the agent is a declared action, so a page
+    /// can link to what an assistant may also call.
+    pub action: Option<String>,
+    /// What happens to the runs missed while the scheduler was down, as the
+    /// source writes it (`corvid_ast::MissedRuns::describe`).
+    pub missed: Option<String>,
+    /// How many times a failed run is retried before it is dead-lettered.
+    pub retries: Option<u32>,
+    /// The effects its declaration uses, such as `billing`.
+    pub effects: Vec<String>,
+}
+
+/// The program's schedules as the contract lists them.
+fn contract_schedules(file: &File) -> Vec<ContractSchedule> {
+    let schedules: Vec<&corvid_ast::ScheduleDecl> = file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Schedule(schedule) => Some(schedule),
+            _ => None,
+        })
+        .collect();
+    let actions: std::collections::HashSet<&str> = file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            // An action is an agent declared with `action`.
+            Decl::Agent(agent) if agent.action.is_some() => Some(agent.name.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    schedules
+        .iter()
+        .zip(corvid_ast::schedule_ids(schedules.iter().copied()))
+        .map(|(schedule, id)| ContractSchedule {
+            id,
+            cron: schedule.cron.clone(),
+            zone: schedule.zone.clone(),
+            runs: schedule.target.name.clone(),
+            action: actions.contains(schedule.target.name.as_str()).then(|| schedule.target.name.clone()),
+            missed: schedule.missed.map(corvid_ast::MissedRuns::describe),
+            retries: schedule.retries,
+            effects: schedule.effect_row.effects.iter().map(|effect| effect.name.name.clone()).collect(),
+        })
+        .collect()
 }
 
 /// A declared `connector` in the contract (slice 52g-3d). Credentials
@@ -543,12 +620,26 @@ pub struct ContractActionProgress {
     pub prefer: String,
     pub status: String,
     pub stream: String,
+    /// Where the person who started a run cancels it (cancel a run CR-1).
+    #[serde(default)]
+    pub cancel: String,
+    /// The action can reach a `with batch` prompt, so it runs as a durable
+    /// job (durable action runs DR-1): a caller must ask for a run receipt
+    /// on its first POST, and a plain POST is `409 respond_async_required`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub durable: bool,
 }
 
 impl ContractActionProgress {
     /// The one way `corvid serve` offers it.
     pub fn served() -> Self {
-        Self { prefer: "respond-async".into(), status: "/runs/{run}".into(), stream: "/runs/{run}/progress".into() }
+        Self {
+            prefer: "respond-async".into(),
+            status: "/runs/{run}".into(),
+            stream: "/runs/{run}/progress".into(),
+            cancel: "/runs/{run}/cancel".into(),
+            durable: false,
+        }
     }
 }
 
@@ -586,7 +677,10 @@ pub struct ContractApprovalPolicy {
     pub risk: String,
     pub data: String,
     pub expires_ms: u64,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b): a JSON number where the number reads
+    /// back exactly, as every written amount does, decimal text otherwise.
+    #[serde(with = "corvid_decimal::json_number")]
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub irreversible: bool,
 }
 
@@ -718,6 +812,7 @@ pub fn emit_application_contract(
         })
         .chain(builtin_segment(checked))
         .chain(builtin_text_chunk(checked))
+        .chain(builtin_failure(checked))
         .chain(model_outputs(checked))
         .collect();
     let connector_wire = connector_wire(file, &names);
@@ -872,7 +967,12 @@ pub fn emit_application_contract(
         costs.fill(agent);
     }
     for action in &mut actions {
-        costs.fill(&mut action.callable);
+        // A durable action is marked even when it runs without a sign-in,
+        // which `corvid serve` then refuses to start with, by name: a
+        // durable run is bound to the person who starts it.
+        if costs.fill(&mut action.callable) {
+            action.progress.get_or_insert_with(ContractActionProgress::served).durable = true;
+        }
     }
     for prompt in &mut prompts {
         costs.fill(prompt);
@@ -893,6 +993,7 @@ pub fn emit_application_contract(
         identities,
         connectors,
         models,
+        schedules: contract_schedules(file),
         connector_wire,
     }
 }
@@ -909,8 +1010,9 @@ struct CallableCosts<'a> {
 
 impl CallableCosts<'_> {
     /// The callable's bound, from the cost analysis an agent's `@budget` is
-    /// checked with, and its `@budget`.
-    fn fill(&self, callable: &mut ContractCallable) {
+    /// checked with, and its `@budget`. Whether it can reach a `with batch`
+    /// prompt, read from the same analysis.
+    fn fill(&self, callable: &mut ContractCallable) -> bool {
         let name = callable.name.as_str();
         let decl = self.file.decls.iter().find_map(|decl| match decl {
             Decl::Agent(agent) if agent.name.name == name => Some(Ok(agent)),
@@ -927,6 +1029,7 @@ impl CallableCosts<'_> {
                     &self.checked.types,
                     self.imports,
                 );
+                let reaches_batch = estimate.as_ref().is_some_and(|estimate| estimate.tree.reaches_batch());
                 callable.capabilities.cost = estimate.map(|estimate| self.pricing.bound(&estimate));
                 callable.capabilities.budget_usd = agent
                     .constraints
@@ -935,12 +1038,14 @@ impl CallableCosts<'_> {
                     .filter_map(corvid_types::effects::numeric_constraint_value)
                     .min()
                     .map(|budget| budget.to_string());
+                reaches_batch
             }
             Some(Err(prompt)) => {
                 let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry);
                 callable.capabilities.cost = Some(self.pricing.bound(&estimate));
+                prompt.stream.batch.is_some()
             }
-            None => {}
+            None => false,
         }
     }
 }
@@ -1273,24 +1378,52 @@ fn builtin_text_chunk(checked: &Checked) -> Option<ContractType> {
     builtin_record(checked, "TextChunk", corvid_types::Type::TextChunk, &corvid_types::text_chunk_fields())
 }
 
+/// The compiler-known `Failure` a `try ... else failure -> ...` fallback
+/// reads, and its `FailureKind`, when the program writes either type
+/// (failure values FV-3): a route that answers with a failure, a page and
+/// an assistant see one shape, and a client renders a notice for each
+/// kind exhaustively. A program's own type of either name resolves to
+/// that type instead, so it is not counted.
+fn builtin_failure(checked: &Checked) -> Vec<ContractType> {
+    let used = |ty: corvid_types::Type| checked.type_refs.values().any(|found| found.mentions(&|inner| *inner == ty));
+    if !used(corvid_types::Type::Failure) && !used(corvid_types::Type::FailureKind) {
+        return Vec::new();
+    }
+    let record = ContractType {
+        name: "Failure".to_string(),
+        fields: corvid_types::failure_fields().iter().map(|(name, ty)| builtin_field(name, ty)).collect(),
+        variants: Vec::new(),
+    };
+    let kind = ContractType {
+        name: "FailureKind".to_string(),
+        fields: Vec::new(),
+        variants: corvid_ast::FailureKind::ALL
+            .iter()
+            .map(|kind| ContractVariant { name: kind.name().to_string(), fields: Vec::new(), status: None, ui: Default::default() })
+            .collect(),
+    };
+    vec![record, kind]
+}
+
+/// One field of a compiler-known record, as the contract states it.
+fn builtin_field(name: &str, ty: &corvid_types::Type) -> ContractField {
+    ContractField {
+        json_key: None,
+        name: name.to_string(),
+        type_name: ty.display_name(),
+        bounds: ContractBounds::default(),
+        ui: Default::default(),
+        upload: None,
+    }
+}
+
 /// A compiler-known record the program uses, as a contract type with the
 /// fields the checker types it by.
 fn builtin_record(checked: &Checked, name: &str, ty: corvid_types::Type, fields: &[(&str, corvid_types::Type)]) -> Option<ContractType> {
     let used = checked.type_refs.values().any(|found| found.mentions(&|inner| *inner == ty));
     used.then(|| ContractType {
         name: name.to_string(),
-        fields: fields
-            .iter()
-            .cloned()
-            .map(|(name, ty)| ContractField {
-                json_key: None,
-                name: name.to_string(),
-                type_name: ty.display_name(),
-                bounds: ContractBounds::default(),
-                ui: Default::default(),
-                upload: None,
-            })
-            .collect(),
+        fields: fields.iter().map(|(name, ty)| builtin_field(name, ty)).collect(),
         variants: Vec::new(),
     })
 }
@@ -1803,6 +1936,37 @@ mod tests {
 
     /// A tensor is named as source writes it, never as the parser's
     /// debug form, which the contract wrote before 2026-11-29.
+    /// Schedules in the contract SC-1: each schedule, in source order, with
+    /// the graph's id, the action it runs when it runs one, its policy in
+    /// the source's words and its effects; never its arguments.
+    #[test]
+    fn the_contract_lists_each_schedule_with_its_policy() {
+        let contract = contract_for("effect billing:\n    cost: $0.01\n\naction close_books() -> Int requires anyone:\n    return 1\n\nagent rollup() -> Int:\n    return 2\n\nschedule \"0 2 * * *\" zone \"America/New_York\" -> close_books() uses billing:\n    missed: run each, up to 7\n    retries: 2\n\nschedule \"0 3 * * *\" zone \"UTC\" -> rollup():\n    missed: skip\n    retries: 0\n\nschedule \"0 4 * * *\" zone \"UTC\" -> rollup():\n    missed: run once\n    retries: 3\n");
+        let listed: Vec<_> = contract
+            .schedules
+            .iter()
+            .map(|s| (s.id.as_str(), s.action.as_deref(), s.missed.as_deref(), s.retries, s.effects.clone()))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("schedule:close_books", Some("close_books"), Some("run each, up to 7"), Some(2), vec!["billing".to_string()]),
+                ("schedule:rollup", None, Some("skip"), Some(0), Vec::new()),
+                ("schedule:rollup#2", None, Some("run once"), Some(3), Vec::new()),
+            ]
+        );
+        let json = serde_json::to_value(&contract).unwrap();
+        assert_eq!(json["schedules"][0]["zone"], "America/New_York");
+        assert_eq!(json["schedules"][1]["action"], serde_json::Value::Null, "a null action, not a missing one");
+        let older: ApplicationContract = serde_json::from_value({
+            let mut older = json.clone();
+            older.as_object_mut().unwrap().remove("schedules");
+            older
+        })
+        .expect("a contract without schedules still reads");
+        assert!(older.schedules.is_empty());
+    }
+
     #[test]
     fn a_tensor_is_named_as_source_writes_it() {
         let contract = contract_for(
@@ -2165,7 +2329,7 @@ server payments:
         assert_eq!(policy.risk, "financial_transfer");
         assert_eq!(policy.data, "financial");
         assert_eq!(policy.expires_ms, 600_000);
-        assert_eq!(policy.max_cost_usd, 2_500.0);
+        assert_eq!(policy.max_cost_usd, corvid_decimal::Decimal::parse("2500.0").unwrap());
         assert!(policy.irreversible);
         let json = serde_json::to_value(&contract).expect("serialize application contract");
         assert_eq!(

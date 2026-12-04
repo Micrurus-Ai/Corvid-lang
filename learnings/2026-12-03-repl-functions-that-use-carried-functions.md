@@ -1,0 +1,3 @@
+# 2026-12-03: a REPL function can call another one that calls a declaration
+
+At the prompt, `welcome = fn (name: String) -> greet(name) + "!"` followed by `twice = fn (name: String) -> welcome(welcome(name))` now keeps `twice` for later turns. Before this change it was refused. `twice` keeps the `welcome` it was made with, even if `welcome` is later bound to another function. Each later turn still checks the calls both functions make, so a tool that has since become `dangerous` is refused in their text. A function stored inside a record, list or option that calls a declaration is still not kept.

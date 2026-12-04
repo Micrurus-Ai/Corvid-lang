@@ -102,18 +102,30 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(super) fn parse_cost_literal(&mut self) -> Result<f64, ParseError> {
+    /// `$0.15`: a dollar amount read from its written digits, so it is
+    /// exactly what the source says, never the nearest float (exact money
+    /// EM-3, XM-3b). Every `$` amount in the grammar is read here.
+    pub(super) fn parse_cost_literal(&mut self) -> Result<corvid_decimal::Decimal, ParseError> {
         self.expect(TokKind::Dollar, "`$` before cost literal")?;
         let span = self.peek_span();
         match self.peek().clone() {
-            TokKind::Float { value, .. } => {
+            TokKind::Int(n) => {
                 self.bump();
-                Ok(value)
+                Ok(corvid_decimal::Decimal::from_int(n))
             }
-            TokKind::Int(value) => {
-                self.bump();
-                Ok(value as f64)
-            }
+            TokKind::Float { text, .. } => match corvid_decimal::Decimal::parse(&text) {
+                Ok(amount) => {
+                    self.bump();
+                    Ok(amount)
+                }
+                Err(error) => Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: format!("`${text}` ({error})"),
+                        expected: "a dollar amount of at most 38 digits, 28 of them after the point".into(),
+                    },
+                    span,
+                }),
+            },
             other => Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: describe_token(&other),

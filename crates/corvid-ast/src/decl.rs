@@ -137,6 +137,12 @@ pub struct IdentityDecl {
     /// person's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<DelegationPolicy>,
+    /// `encryption: key(secret("NAME"))`, with `previous:` while rotating
+    /// (user credentials C3a): the key a kept provider token is sealed
+    /// under in the server's store. Required when any provider declares
+    /// `keep_token:`, the same form a `database` block uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<DatabaseEncryption>,
     pub span: Span,
 }
 
@@ -418,7 +424,59 @@ pub struct ScheduleDecl {
     pub args: Vec<Expr>,
     #[serde(default)]
     pub effect_row: EffectRow,
+    /// `missed:` (schedule policy SP-1): what happens to the runs missed
+    /// while the scheduler was down. Required; a schedule without it is
+    /// `E0283`, since the source must choose.
+    #[serde(default)]
+    pub missed: Option<MissedRuns>,
+    /// `retries:` (SP-1): how many times a failed run is retried before it
+    /// is dead-lettered, `0` included. Required, as `missed:` is.
+    #[serde(default)]
+    pub retries: Option<u32>,
     pub span: Span,
+}
+
+/// What a schedule does with the runs it missed (schedule policy SP-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MissedRuns {
+    /// `missed: skip`: the missed runs never happen.
+    Skip,
+    /// `missed: run once`: one run stands for all that were missed.
+    RunOnce,
+    /// `missed: run each, up to N`: each missed run fires, the most recent
+    /// `up_to` of them, so a long outage never floods the queue.
+    RunEach { up_to: u32 },
+}
+
+/// Each schedule's id, in source order: `schedule:<agent>`, with `#2` for
+/// a second schedule of one agent. The one rule `corvid graph` and the
+/// application contract both name schedules by, so a page links a contract
+/// schedule to the same one in the graph.
+pub fn schedule_ids<'a>(schedules: impl IntoIterator<Item = &'a ScheduleDecl>) -> Vec<String> {
+    let mut per_agent: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    schedules
+        .into_iter()
+        .map(|schedule| {
+            let count = per_agent.entry(schedule.target.name.as_str()).or_insert(0);
+            *count += 1;
+            match *count {
+                1 => format!("schedule:{}", schedule.target.name),
+                n => format!("schedule:{}#{n}", schedule.target.name),
+            }
+        })
+        .collect()
+}
+
+impl MissedRuns {
+    /// The policy as the source writes it after `missed:`, the one wording
+    /// every reader shows (`corvid graph`, its document, the console).
+    pub fn describe(self) -> String {
+        match self {
+            Self::Skip => "skip".into(),
+            Self::RunOnce => "run once".into(),
+            Self::RunEach { up_to } => format!("run each, up to {up_to}"),
+        }
+    }
 }
 
 /// A backend server surface:
@@ -432,6 +490,35 @@ pub struct ScheduleDecl {
 pub struct ServerDecl {
     pub name: Ident,
     pub routes: Vec<HttpRouteDecl>,
+    /// `runs kept: 168 hours` (durable action runs DR-1): how long a finished
+    /// durable run's result stays readable. Declared, never assumed, because
+    /// the result can hold a person's data.
+    #[serde(default)]
+    pub runs_kept: Option<RunRetention>,
+    /// `runs at once: 4` (durable run concurrency DC-1): how many durable
+    /// runs may be busy at once. Declared, never assumed, because it is a
+    /// load and cost choice.
+    #[serde(default)]
+    pub runs_at_once: Option<RunsAtOnce>,
+    pub span: Span,
+}
+
+/// How many durable runs may be busy at once: `runs at once: 4`, as
+/// written. The checker holds it to 1 through 256, as `parallel for`'s
+/// `at most` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsAtOnce {
+    pub count: i64,
+    pub span: Span,
+}
+
+/// How long a finished durable run stays readable: `runs kept: 168 hours`,
+/// a duration literal as written, read by `corvid_types::run_retention`, the
+/// one rule the checker and the lowering share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRetention {
+    pub count: String,
+    pub unit: String,
     pub span: Span,
 }
 
@@ -702,6 +789,20 @@ pub enum ConnectorAuth {
     Header { name: String, value: SecretRef },
     /// `auth: basic(secret("USER"), secret("PASS"))` — HTTP Basic.
     Basic { username: SecretRef, password: SecretRef },
+}
+
+impl ConnectorAuth {
+    /// The names of the secrets this auth reads, in order: what the checker
+    /// validates and what startup must find in the secret store. The lowered
+    /// form answers the same (`IrConnectorAuth::secret_names`); a test
+    /// holds the two equal for every form.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match self {
+            Self::Bearer(secret) => vec![&secret.name],
+            Self::Header { value, .. } => vec![&value.name],
+            Self::Basic { username, password } => vec![&username.name, &password.name],
+        }
+    }
 }
 
 /// An operation's own credential, taken from one of its parameters.
@@ -1689,6 +1790,28 @@ pub struct TraceRecording {
     /// `keep:`, how long a trace file is kept: the number and unit as
     /// written, with the span of the duration.
     pub keep: Option<(String, String, Span)>,
+    /// `export: otlp(env("NAME"))` (lineage L4): each finished run's
+    /// redacted lineage is sent to the OTLP/HTTP collector whose address
+    /// the variable holds. `None` exports nothing.
+    #[serde(default)]
+    pub export: Option<TraceExport>,
+    pub span: Span,
+}
+
+/// Where a `traces:` block sends each finished run's lineage: an
+/// OTLP/HTTP collector at the address an environment variable holds, so a
+/// deployment points it at its own collector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceExport {
+    /// The variable holding the collector's base URL, as
+    /// `OTEL_EXPORTER_OTLP_ENDPOINT` does by convention.
+    pub endpoint_env: String,
+    /// `auth: header("x-honeycomb-team", secret("KEY"))` and the other
+    /// connector forms (collector credentials CC-1): the credential sent
+    /// with each export, its value read from the secret store at startup.
+    /// `None` sends none, for a collector on the program's own network.
+    #[serde(default)]
+    pub auth: Option<ConnectorAuth>,
     pub span: Span,
 }
 
@@ -1697,6 +1820,10 @@ pub struct TraceRecording {
 pub struct DatabaseEncryption {
     /// The name the data key is read by from the secret store.
     pub secret: String,
+    /// `previous: secret("NAME")` (encryption at rest K4): the key being
+    /// rotated away from, which still opens rows sealed under it.
+    #[serde(default)]
+    pub previous: Option<String>,
     pub span: Span,
 }
 
@@ -1802,6 +1929,12 @@ pub struct PromptStreamSettings {
     /// changes what the provider retains.
     #[serde(default)]
     pub provider_cache: Option<Span>,
+    /// `with batch` (batch requests BR-3): the prompt is sent to the
+    /// provider's batch API, which answers within hours at a lower price.
+    /// It runs only in a durable job, which waits for the answer without
+    /// holding a worker.
+    #[serde(default)]
+    pub batch: Option<Span>,
 }
 
 /// A prompt declaration:
@@ -1831,6 +1964,10 @@ pub struct PromptDecl {
     #[serde(default)]
     pub return_ownership: Option<OwnershipAnnotation>,
     pub template: String,
+    /// Where the single template's string is written, for an error about
+    /// its text; with role blocks, each message carries its own span.
+    #[serde(default)]
+    pub template_span: Span,
     /// Multi-message role blocks (slice 46b). Empty means the
     /// single-`template` form; non-empty means `template` holds the
     /// role-labeled concatenation for display and the blocks carry
@@ -2145,6 +2282,11 @@ pub struct ActionSpec {
     /// The `assistants:` line: whether an authorized assistant is offered
     /// the action. Absent, it is not offered to any assistant.
     pub assistants: Option<AssistantExposure>,
+    /// `runs at once: N` among the action's first lines (durable run
+    /// concurrency DC-2): at most N of a durable action's runs are busy at
+    /// once, within the server's own count. Absent, it shares the server's.
+    #[serde(default)]
+    pub runs_at_once: Option<RunsAtOnce>,
     pub span: Span,
 }
 
@@ -2383,7 +2525,9 @@ pub enum EvalAssert {
     /// `assert cost < $0.50`
     Cost {
         op: BinaryOp,
-        bound: f64,
+        /// Exact, as written (exact money XM-3b).
+        #[serde(with = "corvid_decimal::json_number")]
+        bound: corvid_decimal::Decimal,
         span: Span,
     },
     /// `assert called <A> before <B>`

@@ -77,7 +77,6 @@ use crate::catalog_c_api::{
     corvid_list_agents as _corvid_list_agents_marker,
     corvid_pre_flight as _corvid_pre_flight_marker,
     corvid_register_approver as _corvid_register_approver_marker,
-    corvid_register_approver_from_source as _corvid_register_approver_from_source_marker,
     corvid_register_tool as _corvid_register_tool_marker,
     corvid_clear_tools as _corvid_clear_tools_marker,
 }; // keep the catalog C-API surface referenced for cdylib/staticlib linking
@@ -156,12 +155,6 @@ fn _depends_on_ffi_bridge() {
             Option<crate::catalog::CorvidApproverFn>,
             *mut std::ffi::c_void,
         );
-    let _ = _corvid_register_approver_from_source_marker
-        as unsafe extern "C" fn(
-            *const std::ffi::c_char,
-            f64,
-            *mut *mut std::ffi::c_char,
-        ) -> crate::approver_bridge::CorvidApproverLoadStatus;
     let _ = _corvid_clear_approver_marker as extern "C" fn();
     let _ = _corvid_mark_preapproved_request_marker
         as unsafe extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char, usize) -> bool;
@@ -292,6 +285,12 @@ unsafe impl Sync for CorvidString {}
 impl CorvidString {
     pub(crate) fn null() -> Self {
         Self { descriptor: std::ptr::null(), _marker: PhantomData }
+    }
+
+    /// The string whose descriptor is at `word`, as native code passes a
+    /// `String` through an integer slot.
+    pub(crate) fn from_descriptor_word(word: usize) -> Self {
+        Self { descriptor: word as *const CorvidStringDescriptor, _marker: PhantomData }
     }
 
     /// Read the bytes backing this string as a slice. Valid for as

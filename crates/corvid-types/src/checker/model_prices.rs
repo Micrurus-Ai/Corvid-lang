@@ -3,7 +3,9 @@
 //! per-token names are refused with the per-million amount to write, so no
 //! price is silently dropped. Its cache prices (AI breadth B6c),
 //! `cache_read_cost_per_million` and `cache_write_cost_per_million`, price
-//! part of a call's prompt, so they need the other two.
+//! part of a call's prompt, so they need the other two. Its batch prices
+//! (batch requests BR-3), `batch_input_cost_per_million` and
+//! `batch_output_cost_per_million`, come as a pair and need the other two.
 
 use corvid_ast::{DimensionValue, ModelDecl, ModelField};
 
@@ -21,6 +23,7 @@ impl<'a> Checker<'a> {
             )
         };
         let mut prices = [None, None];
+        let mut batch_prices = [None, None];
         let mut cache_prices = Vec::new();
         for field in &m.fields {
             let name = field.name.name.as_str();
@@ -34,15 +37,13 @@ impl<'a> Checker<'a> {
                 self.errors.push(invalid(field, hint));
                 continue;
             }
-            let slot = match name {
-                corvid_ast::MODEL_INPUT_PRICE_FIELD => Some(0),
-                corvid_ast::MODEL_OUTPUT_PRICE_FIELD => Some(1),
-                corvid_ast::MODEL_CACHE_READ_PRICE_FIELD | corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD => None,
+            match name {
+                corvid_ast::MODEL_INPUT_PRICE_FIELD => prices[0] = Some(field),
+                corvid_ast::MODEL_OUTPUT_PRICE_FIELD => prices[1] = Some(field),
+                corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD => batch_prices[0] = Some(field),
+                corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD => batch_prices[1] = Some(field),
+                corvid_ast::MODEL_CACHE_READ_PRICE_FIELD | corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD => cache_prices.push(field),
                 _ => continue,
-            };
-            match slot {
-                Some(slot) => prices[slot] = Some(field),
-                None => cache_prices.push(field),
             }
             if !matches!(field.value, DimensionValue::Cost(amount) if amount >= corvid_decimal::Decimal::ZERO) {
                 self.errors.push(invalid(
@@ -65,8 +66,22 @@ impl<'a> Checker<'a> {
                 ),
             ));
         }
+        let batch_missing = match batch_prices {
+            [Some(present), None] => Some((present, corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)),
+            [None, Some(present)] => Some((present, corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)),
+            _ => None,
+        };
+        if let Some((present, missing)) = batch_missing {
+            self.errors.push(invalid(
+                present,
+                format!(
+                    "a model with `{}` also needs `{missing}`: a batch call is priced by both its prompt and its completion tokens",
+                    present.name.name
+                ),
+            ));
+        }
         if matches!(prices, [None, None]) {
-            for field in cache_prices {
+            for field in cache_prices.into_iter().chain(batch_prices.into_iter().flatten()) {
                 self.errors.push(invalid(
                     field,
                     format!(
@@ -143,6 +158,43 @@ fn collect_prompts(node: &CostTreeNode, out: &mut Vec<String>) {
 /// A model served by a provider that bills per token, with no price. A model
 /// with no `provider:` is served by whatever adapter answers to its name,
 /// which the checker cannot see; the runtime holds its calls to a price.
+/// The prompts that route by `requires:` and the declared models they could
+/// choose that a billed provider serves with no price (declared model
+/// routing DM-1). Routing picks the cheapest candidate, and an unpriced one
+/// would rank as free, so each pair is refused rather than assumed to cost
+/// nothing. A candidate is a declared language model with a provider and the
+/// provider's id for it, whose capability meets the requirement.
+pub(crate) fn unpriced_routing_candidates(file: &corvid_ast::File) -> Vec<(&corvid_ast::PromptDecl, &ModelDecl)> {
+    let has = |model: &ModelDecl, field: &str| model.fields.iter().any(|f| f.name.name == field);
+    let capability = |model: &ModelDecl| {
+        model.fields.iter().find_map(|f| match &f.value {
+            DimensionValue::Name(value) if f.name.name == "capability" => Some(value.clone()),
+            _ => None,
+        })
+    };
+    let candidates: Vec<&ModelDecl> = file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            corvid_ast::Decl::Model(model) => Some(model),
+            _ => None,
+        })
+        .filter(|model| has(model, "provider") && has(model, "name"))
+        .filter(|model| ["embeds", "transcribes", "speaks", "draws"].iter().all(|field| !has(model, field)))
+        .collect();
+    let mut found = Vec::new();
+    for decl in &file.decls {
+        let corvid_ast::Decl::Prompt(prompt) = decl else { continue };
+        let Some(required) = &prompt.capability_required else { continue };
+        for model in &candidates {
+            if corvid_ast::capability_satisfies(capability(model).as_deref(), &required.name) && bills_without_a_price(model) {
+                found.push((prompt, *model));
+            }
+        }
+    }
+    found
+}
+
 fn bills_without_a_price(model: &ModelDecl) -> bool {
     let provider = model.fields.iter().find_map(|field| match &field.value {
         DimensionValue::Name(provider) if field.name.name == "provider" => Some(provider.as_str()),

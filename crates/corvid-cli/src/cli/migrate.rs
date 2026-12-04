@@ -2,7 +2,7 @@
 //! surface, decomposed in Phase 20j-A1.
 //!
 //! Owns the [`MigrateCommand`] subcommand enum that the
-//! `corvid migrate plan|status|up|down` dispatch arms in main.rs
+//! `corvid migrate plan|status|up|down|rekey` dispatch arms in main.rs
 //! consume.
 
 use clap::Subcommand;
@@ -98,5 +98,17 @@ pub enum MigrateCommand {
         /// engine, connection string and TLS policy, instead of `--database`.
         #[arg(long, value_name = "SOURCE", conflicts_with = "database")]
         program: Option<PathBuf>,
+    },
+    /// Seal every row still under a database's `previous:` key again under
+    /// its current key, so the previous key can be retired.
+    Rekey {
+        /// The Corvid program whose `database` blocks name the keys.
+        program: PathBuf,
+        /// Count the rows still under the previous key without changing any.
+        #[arg(long)]
+        dry_run: bool,
+        /// Rows read and saved again at a time.
+        #[arg(long, value_name = "ROWS", default_value_t = 500)]
+        batch: u32,
     },
 }

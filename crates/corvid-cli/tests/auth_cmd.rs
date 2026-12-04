@@ -159,3 +159,33 @@ fn approvals_export_writes_to_file() {
     let parsed: serde_json::Value = serde_json::from_str(&written).expect("export json");
     assert_eq!(parsed["tenant_id"], "tenant-empty");
 }
+
+/// With no store named and no serve data directory, the commands refuse
+/// instead of opening a default file `corvid serve` never reads, and with
+/// `CORVID_SERVE_DATA_DIR` set they open serve's own stores (operator role
+/// grants OG-3).
+#[test]
+fn the_commands_use_serves_stores_or_refuse() {
+    let exe = env!("CARGO_BIN_EXE_corvid");
+    let cwd = tempfile::tempdir().expect("temp");
+    let refused = Command::new(exe)
+        .args(["approvals", "queue", "--tenant", "public"])
+        .current_dir(cwd.path())
+        .env_remove("CORVID_SERVE_DATA_DIR")
+        .output()
+        .expect("run corvid");
+    assert!(!refused.status.success(), "no store named: refused");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("--approvals-state") && stderr.contains("CORVID_SERVE_DATA_DIR"), "{stderr}");
+    assert!(!cwd.path().join("target").exists(), "no default store was created");
+
+    let data = tempfile::tempdir().expect("temp");
+    let migrated = Command::new(exe)
+        .args(["auth", "migrate"])
+        .current_dir(cwd.path())
+        .env("CORVID_SERVE_DATA_DIR", data.path())
+        .output()
+        .expect("run corvid");
+    assert!(migrated.status.success(), "{}", String::from_utf8_lossy(&migrated.stderr));
+    assert!(data.path().join("auth.sqlite").exists() && data.path().join("approvals.sqlite").exists(), "serve's own stores");
+}

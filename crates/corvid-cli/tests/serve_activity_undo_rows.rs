@@ -2,12 +2,14 @@
 //! an expense tracker written as a developer would write it. Undoing an
 //! insert removes the row; undoing a delete brings the row back.
 
+mod serve_support;
+
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
@@ -126,24 +128,16 @@ fn undo_removes_an_inserted_row_and_restores_a_deleted_one() {
     std::fs::create_dir_all(&data).unwrap();
     let ana = seed_editor(&data, "ana");
 
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["serve", "src/main.cor", "--listen"])
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", &data)
-        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .current_dir(root)
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .args(["serve", "src/main.cor", "--listen", "127.0.0.1:0"])
+            .env("CORVID_SERVE_DATA_DIR", &data)
+            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .current_dir(root),
+    );
     let served = Served { child, port };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while request(served.port, "GET", "/healthz", "", &[]).is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
     let call = |method: &str, path: &str, body: Value| request(served.port, method, path, &body.to_string(), &ana).expect("the request completes");
     let latest = || call("GET", "/__activity", json!(null)).1["activity"][0].clone();
 

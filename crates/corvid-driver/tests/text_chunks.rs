@@ -47,7 +47,7 @@ async fn chunks_are_the_windows_rag_ingest_makes() {
 #[tokio::test]
 async fn a_size_below_one_is_refused_by_name() {
     let error = run("agent main() -> Int:\n    return \"abc\".chunks(0).length()\n", "main").await.unwrap_err();
-    assert!(error.contains("a chunk size of at least 1 character for `chunks`"), "{error}");
+    assert!(error.contains("`chunks` needs a chunk size of at least 1 character, got 0"), "{error}");
     let empty = run("agent main() -> Int:\n    return \"\".chunks(10).length()\n", "main").await.unwrap();
     assert_eq!(empty, Value::Int(0), "an empty text has no chunks");
 }
@@ -66,7 +66,7 @@ async fn a_chunk_is_sent_as_json_and_never_read_from_it() {
 }
 
 #[test]
-fn the_contract_declares_a_chunk_and_native_code_refuses_it_by_name() {
+fn the_contract_declares_a_chunk_and_native_code_holds_it_as_a_record() {
     let main = "public agent pieces(text: String) -> List<TextChunk>:\n    return text.chunks(200)\n\nagent main() -> Int:\n    return 1\n";
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.cor");
@@ -76,8 +76,10 @@ fn the_contract_declares_a_chunk_and_native_code_refuses_it_by_name() {
     let chunk = contract.types.iter().find(|ty| ty.name == "TextChunk").expect("the contract declares TextChunk");
     let fields: Vec<(&str, &str)> = chunk.fields.iter().map(|f| (f.name.as_str(), f.type_name.as_str())).collect();
     assert_eq!(fields, [("text", "String"), ("start", "Int"), ("end", "Int")]);
+    // Native code rewrites a chunk as an ordinary record before lowering,
+    // so a program that cuts text compiles natively.
+    assert!(corvid_codegen_cl::is_native_value_type_for(&corvid_types::Type::TextChunk, corvid_codegen_cl::NativeTypeQuestion::Program));
     assert!(!corvid_codegen_cl::is_native_value_type_for(&corvid_types::Type::TextChunk, corvid_codegen_cl::NativeTypeQuestion::Lowering));
-    assert!(corvid_codegen_cl::NATIVE_TEXT_CHUNK_REQUIREMENTS.contains("`TextChunk`"));
 }
 
 /// The pattern the retrieval reference shows: a document cut into chunks,

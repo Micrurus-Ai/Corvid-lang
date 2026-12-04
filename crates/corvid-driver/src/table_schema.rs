@@ -19,6 +19,8 @@ pub struct DeclaredDatabase {
     pub tables: Vec<String>,
     /// `encryption: key(secret("NAME"))`: the secret holding its data key.
     pub encryption_key_secret: Option<String>,
+    /// The previous key's secret while rotating (K4).
+    pub encryption_previous_secret: Option<String>,
 }
 
 /// Compile the program at `source_path` exactly as `corvid check` does:
@@ -61,6 +63,7 @@ pub fn declared_databases(source: &str, source_path: &Path) -> Result<Vec<Declar
                 engine: TableEngine::from_declaration(&db.engine.as_ref()?.name, db.tls.as_ref().map(|t| t.name.as_str()), declared_connections(db))?,
                 location: db.location.clone()?,
                 encryption_key_secret: db.encryption.as_ref().map(|encryption| encryption.secret.clone()),
+                encryption_previous_secret: db.encryption.as_ref().and_then(|encryption| encryption.previous.clone()),
                 tables: placed
                     .iter()
                     .filter(|(_, home)| std::ptr::eq(*home, db))
@@ -186,6 +189,34 @@ fn embedding_models(ir: &corvid_ir::IrFile, record: &corvid_ir::IrType) -> Vec<(
             Some((field.name.clone(), identity))
         })
         .collect()
+}
+
+/// Every table of the program at `source_path`, its own and those of the
+/// modules it imports, that has `Secret` columns, as table operations
+/// reach it, with the compiled program. `corvid migrate rekey` (encryption
+/// at rest K4b) runs over these. The program must compile.
+pub fn sealed_tables(source: &str, source_path: &Path) -> Result<(IrFile, Vec<corvid_ir::IrTable>), Vec<Diagnostic>> {
+    let (ir, file) = compile_program(source, source_path)?;
+    let (modules, _, _) = crate::modules::resolve_module_graph(&file, source_path, &|_| None);
+    let tables = placed_tables(&file, &modules)
+        .into_iter()
+        .filter_map(|(table, database)| {
+            let record = ir.types.iter().find(|ty| ty.name == table.name().name)?;
+            if !record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty)) {
+                return None;
+            }
+            Some(corvid_ir::IrTable {
+                def_id: record.id,
+                name: record.name.clone(),
+                keys: table.keys.iter().map(|key| key.name.clone()).collect(),
+                columns: record.fields.iter().map(|field| field.name.clone()).collect(),
+                unique: table.unique.iter().map(|rule| rule.iter().map(|c| c.name.clone()).collect()).collect(),
+                database: corvid_ir::ir_database(database)?,
+                grounded: table.grounded,
+            })
+        })
+        .collect();
+    Ok((ir, tables))
 }
 
 /// What each query in the program asks of its table: the columns its

@@ -95,6 +95,25 @@ pub fn mentions_tensor(contract: &ApplicationContract) -> bool {
     typed_places(contract).iter().any(|(_, type_name)| names(type_name).any(|name| name == "Tensor"))
 }
 
+/// Every distinct tensor shape in `contract`, as its canonical text
+/// (`[batch, 8]`), in a fixed order, so an SDK that declares a type per
+/// shape writes each once.
+pub(crate) fn tensor_shapes(contract: &ApplicationContract) -> std::collections::BTreeSet<String> {
+    fn walk(ty: &super::type_name::TypeName, shapes: &mut std::collections::BTreeSet<String>) {
+        if ty.head == "Tensor" && ty.args.len() == 2 {
+            shapes.insert(ty.arg(1).shape_text());
+        }
+        for argument in &ty.args {
+            walk(argument, shapes);
+        }
+    }
+    let mut shapes = std::collections::BTreeSet::new();
+    for (_, type_name) in typed_places(contract) {
+        walk(&super::type_name::TypeName::parse(&type_name), &mut shapes);
+    }
+    shapes
+}
+
 /// The names in a type's text: `List<Tensor<Int64, [n]>>` holds `List`,
 /// `Tensor`, `Int64` and `n`.
 fn names(type_name: &str) -> impl Iterator<Item = &str> {

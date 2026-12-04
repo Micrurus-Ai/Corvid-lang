@@ -144,8 +144,9 @@ impl SessionAuthRuntime {
     ) -> Result<(), RuntimeError> {
         let now = now_ms();
         let unique = {
-            use rand_core::RngCore;
-            rand_core::OsRng.next_u64()
+            let mut bytes = [0u8; 8];
+            corvid_crypto::fill_random(&mut bytes).map_err(RuntimeError::Other)?;
+            u64::from_le_bytes(bytes)
         };
         let id = format!("auth_audit_{now}_{}_{unique:016x}", stable_suffix(event_kind, session_id, trace_id));
         self.conn

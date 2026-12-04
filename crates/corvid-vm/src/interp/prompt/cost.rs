@@ -20,14 +20,11 @@ impl<'ir> Interpreter<'ir> {
         model_name: &str,
     ) -> corvid_runtime::llm::SamplingParams {
         let model = self.ir.models.iter().find(|m| m.name == model_name);
+        let sampling = prompt.sampling(model);
         corvid_runtime::llm::SamplingParams {
-            temperature: prompt
-                .temperature
-                .or_else(|| model.and_then(|m| m.temperature)),
-            top_p: prompt.top_p.or_else(|| model.and_then(|m| m.top_p)),
-            max_tokens: prompt
-                .max_tokens
-                .or_else(|| model.and_then(|m| m.max_tokens)),
+            temperature: sampling.temperature,
+            top_p: sampling.top_p,
+            max_tokens: sampling.max_tokens,
         }
     }
 
@@ -71,38 +68,17 @@ impl<'ir> Interpreter<'ir> {
         stage_index: Option<usize>,
         span: Span,
     ) -> Result<String, InterpError> {
-        let selection = self
-            .runtime
-            .describe_named_model(model_name, prompt_tokens, completion_tokens)
-            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
-        if let Some(required) = required_output_format {
-            if selection.output_format_picked.as_deref() != Some(required) {
-                return Err(InterpError::new(
-                    InterpErrorKind::Runtime(
-                        corvid_runtime::RuntimeError::ModelOutputFormatMismatch {
-                            prompt: callee_name.to_string(),
-                            model: selection.model.clone(),
-                            required_output_format: required.to_string(),
-                            model_output_format: selection.output_format_picked.clone(),
-                        },
-                    ),
-                    span,
-                ));
-            }
-        }
-        self.emit_model_selected(
-            callee_name,
-            selection.model.clone(),
-            selection.version,
-            selection.capability_required,
-            selection.capability_picked,
-            required_output_format.map(ToString::to_string),
-            selection.output_format_picked,
-            selection.cost_estimate,
-            arm_index,
-            stage_index,
-        );
-        Ok(selection.model)
+        self.runtime
+            .select_named_model_recorded(
+                callee_name,
+                model_name,
+                required_output_format,
+                prompt_tokens,
+                completion_tokens,
+                arm_index,
+                stage_index,
+            )
+            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))
     }
 
     pub(super) async fn select_prompt_model(
@@ -174,12 +150,18 @@ impl<'ir> Interpreter<'ir> {
         model_name: &str,
         rendered: &str,
         usage: TokenUsage,
+        reply_bytes: u64,
         span: Span,
     ) -> Result<super::super::Decimal, InterpError> {
+        // Tokens a provider did not report are bounded by bytes, as the
+        // contract's cost bound counts them: every supported tokenizer makes
+        // at most one token per byte, so a budget is never charged less than
+        // the call cost. A characters-over-four estimate could be four times
+        // too low, and an unreported reply used to be charged nothing.
         let prompt_tokens = if usage.prompt_tokens > 0 {
             usage.prompt_tokens as u64
         } else {
-            super::super::effect_compose::estimate_tokens(rendered)
+            rendered.len() as u64
         };
         let completion_tokens = if usage.completion_tokens > 0 {
             usage.completion_tokens as u64
@@ -188,7 +170,7 @@ impl<'ir> Interpreter<'ir> {
         } else if usage.total_tokens > 0 {
             usage.total_tokens as u64
         } else {
-            0
+            reply_bytes
         };
         // The runtime's one exact formula, with the cache's tokens, so a
         // budget is charged what the usage ledger records for the same call
@@ -202,12 +184,12 @@ impl<'ir> Interpreter<'ir> {
         };
         let cost = self
             .runtime
-            .model_call_cost(model_name, priced)
+            .model_call_cost_for(model_name, priced, prompt.batch)
             .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))?;
         if cost > super::super::Decimal::ZERO {
             Ok(cost)
         } else {
-            super::super::exact_amount(prompt.effect_cost, span)
+            Ok(prompt.effect_cost)
         }
     }
 
@@ -267,10 +249,11 @@ impl<'ir> Interpreter<'ir> {
         calibration_actual: Option<bool>,
         span: Span,
     ) -> Result<PromptCallResult, InterpError> {
-        let declared_result_ty = match &prompt.return_ty {
-            Type::Stream(inner) => inner.as_ref(),
-            other => other,
-        };
+        let reply_bytes = reply_text_bytes(&response_value);
+        let answer_ty = super::answer_type(&prompt.return_ty);
+        let declared_result_ty = &answer_ty;
+        let response_value = super::answer_json(&prompt.return_ty, response_value)
+            .map_err(|e| InterpError::new(InterpErrorKind::UnusableReply(format!("prompt `{callee_name}`: {e}")), span))?;
         let result_ty = match declared_result_ty {
             Type::Grounded(inner) => inner.as_ref(),
             other => other,
@@ -367,9 +350,9 @@ impl<'ir> Interpreter<'ir> {
         } else if usage.total_tokens > 0 {
             usage.total_tokens as u64
         } else {
-            super::super::effect_compose::estimate_tokens(&self.model_json(&value, &prompt.return_ty, span)?.to_string())
+            super::super::effect_compose::estimate_tokens(&self.model_json(&value, &answer_ty, span)?.to_string())
         };
-        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, span)?;
+        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, reply_bytes, span)?;
 
         Ok(PromptCallResult {
             value,
@@ -403,11 +386,8 @@ impl<'ir> Interpreter<'ir> {
                 })
                 .await?;
             if let StepAction::Override(val) = action {
-                let result_ty = match &prompt.return_ty {
-                    Type::Stream(inner) => inner.as_ref(),
-                    other => other,
-                };
-                let value = super::from_model_json(val, result_ty, &self.types_by_id).map_err(|e| {
+                let result_ty = &super::answer_type(&prompt.return_ty);
+                let value = super::answer_json(&prompt.return_ty, val).and_then(|val| super::from_model_json(val, result_ty, &self.types_by_id)).map_err(|e| {
                     InterpError::new(
                         InterpErrorKind::Marshal(format!("prompt `{callee_name}` override: {e}")),
                         span,
@@ -416,7 +396,7 @@ impl<'ir> Interpreter<'ir> {
                 let confidence =
                     super::super::effect_compose::prompt_effective_confidence(prompt, &value);
                 let tokens = super::super::effect_compose::estimate_tokens(
-                    &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
+                    &self.model_json(&value, result_ty, span)?.to_string(),
                 );
                 let model_name = selected_model
                     .clone()
@@ -434,6 +414,7 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
+                    0,
                     span,
                 )?;
                 return Ok(PromptCallResult {
@@ -446,12 +427,9 @@ impl<'ir> Interpreter<'ir> {
             }
         }
 
-        let result_ty = match &prompt.return_ty {
-            Type::Stream(inner) => inner.as_ref(),
-            other => other,
-        };
+        let result_ty = &super::answer_type(&prompt.return_ty);
 
-        let output_schema = crate::schema::prompt_output_schema(result_ty, &self.types_by_id);
+        let output_schema = crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id);
         let sampling = self.resolve_sampling(prompt, selected_model.as_deref().unwrap_or(""));
         // Conversation history + context-window policy (46c): build
         // the segmented message form, then drop history OLDEST-FIRST
@@ -494,6 +472,7 @@ impl<'ir> Interpreter<'ir> {
         }
         let req = LlmRequest {
             cache_point: super::cache_point_for(prompt),
+            declared_in: prompt.declared_in.clone(),
             prompt: callee_name.to_string(),
             model: selected_model.clone().unwrap_or_default(),
             rendered: final_rendered,
@@ -508,9 +487,19 @@ impl<'ir> Interpreter<'ir> {
             req.model.clone()
         };
         self.require_price_under_budget(&actual_model, span)?;
+        // A cancelled run, or arm, makes no further model call (cancel a run
+        // CR-1). A model call undoes nothing, so it never crosses a gate.
+        if self.arm_gate.as_ref().is_some_and(|gate| gate.is_cancelled()) {
+            return Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span));
+        }
         let start = std::time::Instant::now();
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
-            self.call_with_functions(prompt, arg_values, &req, &actual_model, span).await?
+            self.call_with_functions(prompt, arg_values, &req, &actual_model, prompt.batch, span).await?
+        } else if prompt.batch {
+            // `with batch` (batch requests BR-3): the provider's batch API,
+            // from a durable job, which waits for the answer.
+            self.runtime.call_llm_batch(req).await
+                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
         } else {
             self.runtime.call_llm_cacheable(req, prompt.cacheable).await
                 .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
@@ -530,7 +519,7 @@ impl<'ir> Interpreter<'ir> {
                 })
                 .await?;
             if let StepAction::Override(val) = action {
-                let value = super::from_model_json(val, result_ty, &self.types_by_id).map_err(|e| {
+                let value = super::answer_json(&prompt.return_ty, val).and_then(|val| super::from_model_json(val, result_ty, &self.types_by_id)).map_err(|e| {
                     InterpError::new(
                         InterpErrorKind::Marshal(format!("prompt `{callee_name}` override: {e}")),
                         span,
@@ -539,7 +528,7 @@ impl<'ir> Interpreter<'ir> {
                 let confidence =
                     super::super::effect_compose::prompt_effective_confidence(prompt, &value);
                 let tokens = super::super::effect_compose::estimate_tokens(
-                    &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
+                    &self.model_json(&value, result_ty, span)?.to_string(),
                 );
                 let cost = self.prompt_call_cost(
                     prompt,
@@ -554,6 +543,7 @@ impl<'ir> Interpreter<'ir> {
                         cache_read_tokens: 0,
                         cache_write_tokens: 0,
                     },
+                    0,
                     span,
                 )?;
                 return Ok(PromptCallResult {
@@ -593,7 +583,7 @@ impl<'ir> Interpreter<'ir> {
         let (mut last_err, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
             Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, span)?;
+                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
                 (e, wasted)
             }
             Err(e) => return Err(e),
@@ -607,19 +597,22 @@ impl<'ir> Interpreter<'ir> {
             let retry_rendered = corvid_runtime::prompt_repair_rendered(rendered, &failed_value, feedback);
             let retry_req = LlmRequest {
                 cache_point: super::cache_point_for(prompt),
+                declared_in: prompt.declared_in.clone(),
                 prompt: callee_name.to_string(),
                 model: actual_model.clone(),
                 rendered: retry_rendered.clone(),
                 args: self.model_args(prompt, arg_values, span)?,
-                output_schema: crate::schema::prompt_output_schema(result_ty, &self.types_by_id),
+                output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
                 sampling: self.resolve_sampling(prompt, &actual_model),
                 messages: Vec::new(),
             };
-            let retry_resp = self
-                .runtime
-                .call_llm_cacheable(retry_req, false)
-                .await
-                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+            // A batch prompt's retry is a batch too, at the batch price.
+            let retry_resp = if prompt.batch {
+                self.runtime.call_llm_batch(retry_req).await
+            } else {
+                self.runtime.call_llm_cacheable(retry_req, false).await
+            }
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
             match match self.decode_prompt_response(
                 prompt,
                 callee_name,
@@ -642,7 +635,7 @@ impl<'ir> Interpreter<'ir> {
                     return Ok(result);
                 }
                 Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, span)?;
+                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
                     wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
                     last_err = e;
@@ -658,7 +651,7 @@ impl<'ir> Interpreter<'ir> {
 /// holds: itself, or inside a list, an option, a result, a record, a sum
 /// type's fields or a map's values (provenance through collections P2).
 /// Whether it held any.
-fn merge_held_provenance(value: &Value, chain: &mut crate::ProvenanceChain) -> bool {
+pub(super) fn merge_held_provenance(value: &Value, chain: &mut crate::ProvenanceChain) -> bool {
     match value {
         Value::Grounded(grounded) => {
             chain.merge(&grounded.provenance);
@@ -748,5 +741,14 @@ mod tests {
         let mut plain = Vec::new();
         collect_grounded_texts(&Value::String("not retrieved".into()), &mut plain);
         assert!(plain.is_empty(), "nothing ungrounded is citable");
+    }
+}
+
+/// The bytes of a model's reply as it sent it: its text, or the JSON text
+/// of a structured reply. A bound on its tokens when none are reported.
+pub(super) fn reply_text_bytes(reply: &serde_json::Value) -> u64 {
+    match reply {
+        serde_json::Value::String(text) => text.len() as u64,
+        other => other.to_string().len() as u64,
     }
 }

@@ -415,7 +415,9 @@ impl<'a> Checker<'a> {
                             .unwrap_or(Type::Unknown)
                     })
                     .collect::<Vec<_>>();
-                (key_types, Type::Option(Box::new(row.clone())))
+                // A read of a `grounded` table is grounded by its row (GR-2).
+                let read = if op.yields_grounded(table) { Type::Grounded(Box::new(row.clone())) } else { row.clone() };
+                (key_types, Type::Option(Box::new(read)))
             }
             TableOp::Insert | TableOp::Save | TableOp::Delete => (
                 vec![row.clone()],
@@ -519,6 +521,9 @@ impl<'a> Checker<'a> {
             return Some(Type::List(Box::new(result)));
         }
         match query.aggregate {
+            // Every row read from a `grounded` table carries its row as a
+            // source, as a search's results do (grounded reads GR-2).
+            None if query.yields_grounded() => Some(Type::List(Box::new(Type::Grounded(Box::new(row))))),
             None => Some(Type::List(Box::new(row))),
             Some((aggregate, args)) => Some(self.check_query_aggregate(&query, &row, aggregate, args, method.span)),
         }
@@ -601,7 +606,10 @@ impl<'a> Checker<'a> {
                 None => Type::Unknown,
             },
             (QueryAggregate::ByKey, []) => match self.single_key_type(query, name, span) {
-                Some(key) => Type::Map(Box::new(key), Box::new(row.clone())),
+                Some(key) => {
+                    let held = if query.yields_grounded() { Type::Grounded(Box::new(row.clone())) } else { row.clone() };
+                    Type::Map(Box::new(key), Box::new(held))
+                }
                 None => Type::Unknown,
             },
             (QueryAggregate::Sum, [(column, ty, at)]) => self.summed(name, column, ty, *at),

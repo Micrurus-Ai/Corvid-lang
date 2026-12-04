@@ -183,17 +183,21 @@ jobs:
         with:
           key: ${{ matrix.target }}-${{ needs.prepare.outputs.channel }}
 
-      # Build corvid-runtime FIRST so cargo emits the `staticlib`
+      # Build corvid-native-runtime FIRST so cargo emits the `staticlib`
       # crate-type output that the cdylib link + native-tier
       # build paths both require. Cargo only emits all crate-type
       # outputs when the crate is the build TARGET, not when it's
       # pulled in as a dep — the same constraint that bit
       # `effect-system-gates` at `fcf4ce4` and `app-deploy-smoke`
-      # at `0fc9d89`. Without this step, `libcorvid_runtime.a`
+      # at `0fc9d89`. Without this step, `libcorvid_native_runtime.a`
       # never lands and the install script can't ship it.
-      - name: Build corvid-runtime (must precede CLI build so staticlib lands)
+      - name: Build corvid-native-runtime (must precede CLI build so staticlib lands)
         if: runner.os != 'Linux'
-        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-runtime
+        # Built with the model engines the CLI below is built with, so a
+        # native binary runs the models the interpreter runs; the archive's
+        # stamp covers them, and the compiler refuses an archive whose
+        # engines differ from its own.
+        run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-native-runtime --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime,corvid-native-runtime/metal' || 'corvid-native-runtime/local-models,corvid-native-runtime/onnxruntime' }}
 
       # `CORVID_BUILD_SHA` + `CORVID_BUILD_DATE` are env-var
       # overrides honored by `crates/corvid-cli/build.rs` (slice
@@ -214,22 +218,15 @@ jobs:
         run: cargo build --release --locked --target ${{ matrix.target }} -p corvid-cli -p corvid-lsp -p corvid-python --features ${{ contains(matrix.target, 'apple-darwin') && 'corvid-cli/local-models,corvid-cli/onnxruntime,corvid-cli/metal' || 'corvid-cli/local-models,corvid-cli/onnxruntime' }}
 
       # The generated container runs on Debian 12. Link its release binary
-      # against the same glibc and Python ABI on both Linux architectures.
+      # against the same glibc and Python ABI on both Linux architectures,
+      # on the workspace's declared Rust (the script says why).
       - name: Build Linux distribution on Bookworm
         if: runner.os == 'Linux'
         env:
           CORVID_BUILD_SHA: ${{ needs.prepare.outputs.short_sha }}
           CORVID_BUILD_DATE: ${{ needs.prepare.outputs.commit_date }}
           CORVID_RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-          RELEASE_TARGET: ${{ matrix.target }}
-        run: |
-          docker run --rm -v "$PWD:/src" -w /src \
-            -e CORVID_BUILD_SHA -e CORVID_BUILD_DATE -e CORVID_RELEASE_TAG -e RELEASE_TARGET rust:1.98-bookworm sh -ec '
-              apt-get update -qq && apt-get install -y -qq python3-dev
-              cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-runtime
-              cargo build --release --locked --target "$RELEASE_TARGET" -p corvid-cli -p corvid-lsp -p corvid-python --features corvid-cli/local-models,corvid-cli/onnxruntime
-              python3 install/rust_notices.py "$RELEASE_TARGET" target/corvid-rust-notices.txt
-            '
+        run: install/build_linux_release.sh ${{ matrix.target }}
 
       - name: Verify an executable linked to a Rust tool
         if: inputs.verify_performance && matrix.target == 'x86_64-pc-windows-msvc'
@@ -239,7 +236,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
           $cli = Join-Path $build 'corvid.exe'
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
           $project = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'static-tool-check')
           Set-Location $project.FullName
           @'
@@ -270,7 +267,7 @@ jobs:
         shell: pwsh
         run: |
           $build = (Resolve-Path 'target/${{ matrix.target }}/release').Path
-          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_runtime.lib'
+          $env:CORVID_RUNTIME_STATICLIB_OVERRIDE = Join-Path $build 'corvid_native_runtime.lib'
           $cli = Join-Path $build 'corvid.exe'
           python benches/analysis/application.py $cli --output baseline.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -290,75 +287,11 @@ jobs:
         if: runner.os != 'Linux'
         run: python install/rust_notices.py ${{ matrix.target }} target/corvid-rust-notices.txt
 
-      # Bundle the editor grammar with the compiler release rather than
-      # requiring a separately published Marketplace version. The
-      # installer feeds this VSIX to every supported editor CLI it finds,
-      # so highlighting is automatic and version-matched with Corvid.
-      - name: Package Corvid editor extension
+      # The pull-request release archive check packages with the same
+      # script, so it checks the archive this publishes.
+      - name: Package the candidate archive
         shell: bash
-        run: |
-          mkdir -p dist
-          npm ci --prefix extensions/vscode-corvid
-          (
-            cd extensions/vscode-corvid
-            npx --yes @vscode/vsce@3.6.2 package \
-              --out "$GITHUB_WORKSPACE/dist/corvid.vsix"
-          )
-
-      - name: Stage artifact
-        shell: bash
-        run: |
-          name="corvid-${{ matrix.target }}"
-          stage="dist/$name"
-          mkdir -p "$stage/bin" "$stage/lib" "$stage/extensions"
-          case "${{ matrix.target }}" in
-            *windows*)
-              cp "target/${{ matrix.target }}/release/corvid.exe" "$stage/bin/"
-              cp "target/${{ matrix.target }}/release/corvid-lsp.exe" "$stage/bin/"
-              ;;
-            *)
-              cp "target/${{ matrix.target }}/release/corvid" "$stage/bin/"
-              cp "target/${{ matrix.target }}/release/corvid-lsp" "$stage/bin/"
-              ;;
-          esac
-          cp target/corvid-rust-notices.txt "$stage/lib/"
-          cp LICENSE "$stage/"
-          cp "dist/corvid.vsix" "$stage/extensions/"
-          # Stage the runtime staticlib alongside the bin under
-          # `$stage/lib/` so post-install discovery via
-          # `staticlib_discovery::SiblingLibDir` (which checks
-          # `exe_parent.parent()/lib/<name>` = `$CORVID_HOME/lib/<name>`
-          # when the bin lives at `$CORVID_HOME/bin/corvid`) finds
-          # it without env-var setup. Slice
-          # `35V2-P33-release-archive-staticlib`. Without this the
-          # `cargo install`-shape friction the first 33M trial
-          # reviewer hit ships in every release.
-          case "${{ matrix.target }}" in
-            *windows-msvc*) cp "target/${{ matrix.target }}/release/corvid_runtime.lib" "$stage/lib/" ;;
-            *)              cp "target/${{ matrix.target }}/release/libcorvid_runtime.a" "$stage/lib/" ;;
-          esac
-          # Python on demand: the plugin the runtime opens on the first Python call.
-          case "${{ matrix.target }}" in
-            *windows-msvc*) cp "target/${{ matrix.target }}/release/corvid_python.dll" "$stage/lib/" ;;
-            *apple-darwin*) cp "target/${{ matrix.target }}/release/libcorvid_python.dylib" "$stage/lib/" ;;
-            *)              cp "target/${{ matrix.target }}/release/libcorvid_python.so" "$stage/lib/" ;;
-          esac
-          cp -R std "$stage/std"
-          # Slice 33Q6 (maintainer-as-reviewer-2026-06-05 P1.1): ship the
-          # `corvid_runtime` Python package alongside the binary so the
-          # `corvid serve` tools.py autoloader (33Q1b) finds it without
-          # the reviewer needing to set PYTHONPATH or `pip install`. The
-          # autoloader's `find_bundled_corvid_runtime` resolves this at
-          # `<binary_parent>/../runtime-py/` — for a binary installed at
-          # `$CORVID_HOME/bin/corvid`, that's `$CORVID_HOME/runtime-py/`.
-          # Pre-33Q6 the scaffold's "Next steps" output told reviewers to
-          # `pip install corvid-runtime`, but the package isn't on PyPI;
-          # every release-installed reviewer's first attempt at Surface 3
-          # of the trial died with `ModuleNotFoundError`.
-          cp -R runtime/python "$stage/runtime-py"
-          [ -f LICENSE-MIT ]    && cp    LICENSE-MIT    "$stage/LICENSE-MIT"    || true
-          [ -f LICENSE-APACHE ] && cp    LICENSE-APACHE "$stage/LICENSE-APACHE" || true
-          [ -f README.md ]      && cp    README.md      "$stage/README.md"      || true
+        run: install/package_release.sh ${{ matrix.target }} ${{ matrix.archive }}
 
       - name: Verify the packaged macOS Python dependency
         if: runner.os == 'macOS'
@@ -377,39 +310,9 @@ jobs:
             fi
           done
 
-      - name: Archive (tar.gz)
-        if: matrix.archive == 'tar.gz'
-        shell: bash
-        run: |
-          cd dist && tar -czf "corvid-${{ matrix.target }}.tar.gz" "corvid-${{ matrix.target }}"
-
-      - name: Archive (zip)
-        if: matrix.archive == 'zip'
-        shell: pwsh
-        run: |
-          $name = "corvid-${{ matrix.target }}"
-          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip" -Force
-
       - name: Build and serve an app from the candidate archive
         shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          EXTENSION: ${{ matrix.archive }}
-        run: |
-          set -eu
-          id="$(cargo pkgid --locked -p corvid-cli)"
-          version="${id##*#}"
-          version="${version##*@}"
-          archive="dist/corvid-$TARGET.$EXTENSION"
-          if [ "$RUNNER_OS" = Linux ]; then
-            docker run --rm -v "$PWD:/checkout:ro" -w /tmp debian:bookworm-slim \
-              sh -ec 'apt-get update -qq && apt-get install -y -qq python3 libpython3.11 gcc libc6-dev &&
-                python3 /checkout/install/test_release_archive.py "$1" "$2"' sh "/checkout/$archive" "$version"
-          elif [ "$TARGET" = x86_64-pc-windows-msvc ]; then
-            python install/test_release_archive.py "$archive" "$version" --reading-list
-          else
-            python install/test_release_archive.py "$archive" "$version"
-          fi
+        run: install/check_release_archive.sh ${{ matrix.target }} ${{ matrix.archive }} ${{ matrix.target == 'x86_64-pc-windows-msvc' && '--reading-list' || '' }}
 
       - name: Start on stock Ubuntu with no Python (Python on demand)
         if: runner.os == 'Linux'

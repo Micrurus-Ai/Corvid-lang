@@ -479,3 +479,12 @@ async fn a_record_result_and_approval_record_the_same_public_form_on_both_tiers(
     assert_eq!(approval_and_result(&native_events), (interp_approval, interp_started, interp_result));
 }
 
+
+/// A native refusal names a record as the program declares it: an entry
+/// parameter of type `List<Note>` reads `List<Note>`, never `List<struct>`.
+#[test]
+fn a_native_refusal_names_a_record_by_its_declared_name() {
+    let ir = ir_of("type Note:\n    text: String\n\nagent main(notes: List<Note>) -> Int:\n    return notes.length()\n");
+    let refusal = corvid_codegen_cl::native_entry_refusal(&ir).expect("a list argument is refused");
+    assert!(refusal.contains("`List<Note>`"), "{refusal}");
+}

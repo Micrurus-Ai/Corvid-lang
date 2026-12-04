@@ -113,6 +113,11 @@ pub struct ArmGate {
     /// This arm's group and index in a watched run, so a group nested inside
     /// it names its parent (live fan-out progress FP-1).
     progress_slot: Option<crate::run_progress::GroupParent>,
+    /// The whole run's gate, at the top of every chain (cancel a run CR-1).
+    /// A branch past a non-reversible step does not mark it, so cancelling
+    /// the run still stops every other branch; the run's own code stops at
+    /// its next call.
+    run_root: bool,
 }
 
 impl ArmGate {
@@ -135,12 +140,26 @@ impl ArmGate {
         self.dispatches.fetch_add(1, Ordering::SeqCst);
         if !reversible {
             let mut arm = Some(self);
-            while let Some(gate) = arm {
+            while let Some(gate) = arm.filter(|gate| !gate.run_root) {
                 gate.crossed.store(true, Ordering::SeqCst);
                 arm = gate.enclosing.as_deref();
             }
         }
         Ok(())
+    }
+
+    /// The gate of a whole run whose cancellation `cancel` holds (cancel a
+    /// run CR-1): every arm the run schedules runs inside it.
+    pub fn for_run(cancel: Arc<AtomicBool>) -> Arc<ArmGate> {
+        Arc::new(ArmGate {
+            cancel,
+            crossed: AtomicBool::new(false),
+            dispatches: AtomicUsize::new(0),
+            replay_stop_after: None,
+            enclosing: None,
+            progress_slot: None,
+            run_root: true,
+        })
     }
 
     /// Whether this arm must stop: its group, or the group of an arm it runs
@@ -149,8 +168,13 @@ impl ArmGate {
     /// has every enclosing arm past one too, so it is never stopped.
     pub fn is_cancelled(&self) -> bool {
         let mut arm = Some(self);
+        let mut crossed_below = false;
         while let Some(gate) = arm {
-            if gate.cancel.load(Ordering::SeqCst) && !gate.crossed.load(Ordering::SeqCst) {
+            crossed_below |= gate.crossed.load(Ordering::SeqCst);
+            // A run's gate stops whatever has not crossed a non-reversible
+            // step inside it; another gate, its own arms unless crossed.
+            let stops = if gate.run_root { !crossed_below } else { !gate.crossed.load(Ordering::SeqCst) };
+            if gate.cancel.load(Ordering::SeqCst) && stops {
                 return true;
             }
             arm = gate.enclosing.as_deref();
@@ -237,6 +261,7 @@ impl ArmGroup {
                     replay_stop_after: recorded.as_ref().and_then(|rec| rec.cancelled_arm_dispatch_count(i, &arm.name)),
                     enclosing: enclosing.clone(),
                     progress_slot: progress.as_ref().map(|(_, group)| crate::run_progress::GroupParent { group: group.clone(), index: i }),
+                    run_root: false,
                 })
             })
             .collect();
@@ -344,7 +369,24 @@ mod tests {
             replay_stop_after,
             enclosing,
             progress_slot: None,
+            run_root: false,
         }
+    }
+
+    /// CR-1: cancelling a run stops each branch that has not crossed a
+    /// non-reversible step, though a sibling crossed one; the crossed one
+    /// goes on.
+    #[test]
+    fn cancelling_a_run_stops_every_branch_but_one_past_a_non_reversible_step() {
+        let run_cancel = Arc::new(AtomicBool::new(false));
+        let run = ArmGate::for_run(run_cancel.clone());
+        let crossed = inside(false, None, Some(run.clone()));
+        let other = inside(false, None, Some(run.clone()));
+        crossed.before_dispatch(false).unwrap();
+        run_cancel.store(true, Ordering::SeqCst);
+        assert!(!crossed.is_cancelled(), "past a non-reversible step, it goes on");
+        assert!(other.is_cancelled(), "the sibling stops, though one branch crossed");
+        assert!(run.is_cancelled(), "the run's own code stops at its next call");
     }
 
     #[test]

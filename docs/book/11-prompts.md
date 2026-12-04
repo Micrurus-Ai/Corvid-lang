@@ -38,6 +38,20 @@ The body is a template, not an expression — `"Score is " + score`
 is not a prompt body. Everything the model should see goes inside
 the one template string.
 
+A brace that names no parameter is sent as written, so a JSON example
+in the instructions reaches the model unchanged. A brace that is a near
+miss of a parameter's name is a compile error instead, because it is
+almost always a typo the model would otherwise be sent:
+
+```text
+error[E0262]: prompt `summarize` has no parameter `artcle`; did you mean `article`?
+```
+
+A near miss differs from a parameter's name only in letter case, or is
+at most two edits away from it (one for a name of three letters or
+fewer). An edit is one inserted, deleted or changed letter, or two
+neighbouring letters swapped.
+
 ## Typed return values
 
 ```corvid
@@ -282,6 +296,64 @@ prompt brief(notes: String) -> String:
   `cache_write_cost_per_million` is a compile error (`E0254`), and a price
   only `corvid.toml` gives is checked the same way before the call.
 
+## Batch requests
+
+Work that can wait can be sent to a provider's batch API, which answers within
+hours at about half the price:
+
+```corvid
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+    input_cost_per_million: $0.15
+    output_cost_per_million: $0.60
+    batch_input_cost_per_million: $0.075
+    batch_output_cost_per_million: $0.30
+
+prompt classify(ticket: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify this support ticket: {ticket}"
+
+agent overnight(ticket: String) -> String:
+    return classify(ticket)
+```
+
+- A batch prompt runs in a durable job (`corvid jobs enqueue overnight`). The
+  job records that it is about to submit, submits, records the provider's
+  batch id, and waits without holding a worker. Each later run checks the
+  batch, and the run that finds the answer carries on past the prompt. Every
+  call the job made before is served from its journal, not made again.
+- A batch is never paid for twice. A job that stopped after submitting finds
+  its batch again by the custom id it submitted under, and does not submit
+  again.
+- Called outside a durable job, a batch prompt is refused by name, because
+  only a job can wait hours for it. A provider with no batch API is refused
+  too. Neither is ever sent as an ordinary call at the ordinary price.
+- A prompt that calls functions sends each model turn as its own batch: the job
+  waits for the turn's answer, runs the functions it asks for, journals their
+  results, then sends the next turn. Each turn has its own custom id, so none is
+  paid for twice. OpenAI and Anthropic both answer with function calls, through
+  OpenAI Batch and Message Batches; a provider that cannot is refused by name.
+- A prompt that streams, makes several model calls per call (`progressive`,
+  `ensemble`, `adversarial`), or is routed to a local model is a compile error
+  (`E0260`).
+- A batch call is charged at `batch_input_cost_per_million` and
+  `batch_output_cost_per_million` when the model declares them (both or
+  neither), and at the ordinary prices otherwise, which can only over-count.
+- OpenAI models go through the OpenAI Batch API, and Anthropic models through
+  Message Batches. A batch prompt to another provider is refused as having no
+  batch API.
+- A submission the provider turned down (a rate limit, a bad request) sent
+  nothing, so the next run tries again. Anthropic's batches cannot be looked up
+  by their request's id. So if an Anthropic submission ends without a clear
+  answer (a server error, a dropped connection), the job is refused by name,
+  naming the request to look for in the Anthropic console, rather than risk
+  paying twice.
+- For now the interpreter runs batch prompts. Native and WebAssembly builds
+  refuse them by name.
+
 ## Budgets
 
 A prompt's `cost` dimension flows into the enclosing agent's budget.
@@ -330,9 +402,33 @@ agent brief(text: String) -> String:
   output_cost_per_million = "$0.60"
   ```
 
-  `corvid run` reads it from the program's directory. A compiled
-  binary carries its declared prices, and for now reads an override
-  from the directory it starts in.
+  `corvid run`, `corvid serve` and the other commands read it from the
+  program's project. A compiled binary reads the `corvid.toml` beside
+  it, which `corvid build` copies there, and never one near the
+  directory it is started in. `CORVID_CONFIG=<file>` names another
+  file; a named file that is missing or broken stops the program at
+  start, naming it, and is never priced as if it were absent.
+
+## Failover
+
+A call to a model whose provider fails moves to another model only when the
+model's `corvid.toml` entry says so, in order:
+
+```toml
+[llm.models.openai_fast]
+provider = "openai"
+privacy_tier = "hosted"
+fall_back_to = ["anthropic_deep"]
+```
+
+- Without `fall_back_to`, a failed call fails. Where a person's prompt goes
+  and what it costs is the author's choice, so it never moves on its own.
+- A fallback must keep what the model declares it needs: its capability,
+  output format, privacy tier, jurisdiction, features and context. One that
+  does not, or that names no model, is refused when `corvid.toml` is read,
+  naming what it breaks.
+- Each move is traced as `llm.provider_failover`, and the call is priced
+  as the model that answered.
 
 ## Replay
 
@@ -379,6 +475,27 @@ server answers:
 
 With an OpenAI-compatible streaming provider, the client can consume server-sent events while generation continues. The 700 ms deadline applies to starting each attempt and receiving the first chunk. A setup error can trigger a retry. A provider disconnect after text has been delivered ends that stream with an error. Closing the consumer connection cancels the pending generation. Corvid estimates token use as text arrives and checks the provider's final completion-token count against `max_tokens`.
 
+### A stream of typed items
+
+```corvid
+type Issue:
+    line: Int
+    message: String
+
+prompt review(code: String) -> Stream<Issue>:
+    "List the problems in this code: {code}"
+
+agent problems(code: String) -> List<Issue>:
+    found: List<Issue> = []
+    for issue in review(code):
+        found.append(issue)
+    return found
+```
+
+A `Stream<T>` prompt answers any number of items, zero included. The model is asked for every item as `{"items": [T, ...]}`, and the stream yields each item in order, held to `T` as a whole typed answer is. A prompt that means exactly one value should return `T`, not `Stream<T>`. `Stream<Partial<T>>` is different: it streams snapshots of one value while the model writes it.
+
+Each item arrives as soon as its text is complete, while the model is still writing the rest. That works on OpenAI, Anthropic, Gemini, Ollama and a local model imported with `import model`. A failure part-way, such as a dropped connection or an item that is not an `Issue`, ends the stream there, after the items already delivered. A prompt that has to judge the whole answer gets its items when the answer ends instead. That covers `with repair`, `cites ... strictly`, `with judged`, `calibrated`, a dispatch clause such as `route:`, and anything grounded, because an item already delivered cannot be taken back.
+
 ### Passing a Corvid function to a prompt
 
 ```corvid
@@ -392,7 +509,7 @@ agent main() -> String:
     return answer("What is 17 plus 25?", add)
 ```
 
-Select a Chat Completions provider with function calling enabled and run the file with `corvid run`. The provider sees a function named `calculate` with integer arguments named `left` and `right`. Corvid checks every call in a batch before invoking the supplied functions, then returns each result with its original call ID. The prompt returns the provider's final text. A conversation allows up to eight function calls and reserves a final model turn.
+Select an OpenAI-compatible provider with function calling enabled, or an Anthropic model, and run the file with `corvid run`. The provider sees a function named `calculate` with integer arguments named `left` and `right`. Corvid checks every call in a batch before invoking the supplied functions, then returns each result with its original call ID. The prompt returns the provider's final text. A conversation allows up to eight function calls and reserves a final model turn.
 
 Durable jobs use capture-free functions for this form. Once a worker checkpoints a tool result, its replacement can reuse that result when continuing the conversation. If your function changes an external system, give that operation an idempotency key to handle interruption between the external write and the checkpoint.
 

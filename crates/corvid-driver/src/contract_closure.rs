@@ -315,11 +315,14 @@ mod tests {
                 id: DefId(1),
                 name: "api".to_string(),
                 routes: vec![route],
+                runs_kept_ms: None,
+                runs_at_once: None,
                 span: span(),
             }],
             models: vec![],
             connectors: vec![],
             actions: vec![],
+            traces: None,
         }
     }
 

@@ -78,53 +78,33 @@ impl LlmAdapter for OllamaAdapter {
         handles_model(model)
     }
 
+    /// The answer as it streams (JSON lines, the last `done: true` with the
+    /// counts), from the same request a whole call sends. A typed stream's
+    /// items are passed on as the JSON text is written (typed prompt
+    /// streams TS-3); any other structured answer is read whole.
     fn stream<'a>(
         &'a self,
         req: &'a LlmRequestRef<'a>,
     ) -> BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
         use futures::StreamExt;
         Box::pin(async move {
-            if req.output_schema.is_some() {
+            let items = req.output_schema.and_then(super::item_relay::item_schema).is_some();
+            if req.output_schema.is_some() && !items {
                 let resp = self.call(req).await?;
                 let text = match resp.value {
                     serde_json::Value::String(s) => s,
                     other => other.to_string(),
                 };
                 return Ok(Box::pin(futures::stream::once(async move {
-                    Ok(crate::llm::LlmStreamChunk {
-                        delta: text,
-                        done: true,
-                        usage: None,
-                        confidence: None,
-                    })
+                    Ok(crate::llm::LlmStreamChunk { delta: text, done: true, usage: Some(resp.usage), confidence: None })
                 })) as crate::llm::LlmChunkStream);
             }
-            let model_name = req
-                .model
-                .strip_prefix(OLLAMA_MODEL_PREFIX)
-                .unwrap_or(&req.model);
             let url = format!("{}/api/chat", self.base_url.trim_end_matches('/'));
-            // Ollama streams JSONL: one JSON object per line with
-            // message.content deltas and a final done:true object.
-            let body = json!({
-                "model": model_name,
-                "stream": true,
-                "messages": if req.messages.is_empty() {
-                    json!([{"role": "user", "content": req.rendered}])
-                } else {
-                    serde_json::Value::Array(
-                        req.messages
-                            .iter()
-                            .map(message_json)
-                            .collect(),
-                    )
-                },
-            });
             let resp = self
                 .client
                 .post(&url)
                 .header("content-type", "application/json")
-                .json(&body)
+                .json(&request_body(req, true))
                 .send()
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
@@ -140,23 +120,24 @@ impl LlmAdapter for OllamaAdapter {
                 });
             }
             let lines = super::sse::response_lines(resp, "ollama");
-            let chunks = lines.filter_map(|line| async move {
+            let raw: crate::llm::LlmChunkStream = Box::pin(lines.filter_map(|line| async move {
                 let line = match line {
                     Ok(l) => l,
                     Err(e) => return Some(Err(e)),
                 };
                 let json: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
                 let done = json["done"].as_bool().unwrap_or(false);
-                let delta = json["message"]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
+                let delta = json["message"]["content"].as_str().unwrap_or_default().to_string();
                 if delta.is_empty() && !done {
                     return None;
                 }
-                Some(Ok(crate::llm::LlmStreamChunk { delta, done, usage: None, confidence: None }))
-            });
-            Ok(Box::pin(chunks) as crate::llm::LlmChunkStream)
+                let usage = done.then(|| extract_usage(&json));
+                Some(Ok(crate::llm::LlmStreamChunk { delta, done, usage, confidence: None }))
+            }));
+            if items {
+                return Ok(super::item_relay::relay_items(raw, Box::new(Ok), "ollama"));
+            }
+            Ok(raw)
         })
     }
 
@@ -165,52 +146,8 @@ impl LlmAdapter for OllamaAdapter {
         req: &'a LlmRequestRef<'a>,
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
-            let model_name = req
-                .model
-                .strip_prefix(OLLAMA_MODEL_PREFIX)
-                .unwrap_or(&req.model);
             let url = format!("{}/api/chat", self.base_url.trim_end_matches('/'));
-
-            let mut body = json!({
-                "model": model_name,
-                // `stream: false` returns the full response in one
-                // JSON object; streaming is not implemented yet.
-                "stream": false,
-                "messages": if req.messages.is_empty() {
-                    json!([{"role": "user", "content": req.rendered}])
-                } else {
-                    serde_json::Value::Array(
-                        req.messages
-                            .iter()
-                            .map(message_json)
-                            .collect(),
-                    )
-                },
-            });
-            // Sampling (46a): Ollama takes these under `options`.
-            {
-                let mut opts = serde_json::Map::new();
-                if let Some(t) = req.sampling.temperature {
-                    opts.insert("temperature".into(), json!(t));
-                }
-                if let Some(p) = req.sampling.top_p {
-                    opts.insert("top_p".into(), json!(p));
-                }
-                if let Some(mt) = req.sampling.max_tokens {
-                    opts.insert("num_predict".into(), json!(mt));
-                }
-                if !opts.is_empty() {
-                    body["options"] = serde_json::Value::Object(opts);
-                }
-            }
-            if let Some(schema) = req.output_schema {
-                // Newer Ollama (≥ 0.5.x) accepts a JSON schema
-                // directly in `format`. Older versions accepted
-                // only `format: "json"`. We send the schema; Ollama
-                // ignores unknown fields gracefully on older
-                // versions, falling through to JSON-mode behaviour.
-                body["format"] = schema.clone();
-            }
+            let body = request_body(req, false);
 
             let resp = self
                 .client
@@ -250,6 +187,57 @@ impl LlmAdapter for OllamaAdapter {
     }
 }
 
+/// The request body a call and a stream both send: the conversation, the
+/// sampling options and the reply schema.
+fn request_body(req: &LlmRequestRef<'_>, stream: bool) -> Value {
+    let model_name = req
+        .model
+        .strip_prefix(OLLAMA_MODEL_PREFIX)
+        .unwrap_or(&req.model);
+
+    let mut body = json!({
+        "model": model_name,
+        // `stream: false` returns the whole answer in one object;
+        // `stream: true`, JSON lines.
+        "stream": stream,
+        "messages": if req.messages.is_empty() {
+            json!([{"role": "user", "content": req.rendered}])
+        } else {
+            serde_json::Value::Array(
+                req.messages
+                    .iter()
+                    .map(message_json)
+                    .collect(),
+            )
+        },
+    });
+    // Sampling (46a): Ollama takes these under `options`.
+    {
+        let mut opts = serde_json::Map::new();
+        if let Some(t) = req.sampling.temperature {
+            opts.insert("temperature".into(), json!(t));
+        }
+        if let Some(p) = req.sampling.top_p {
+            opts.insert("top_p".into(), json!(p));
+        }
+        if let Some(mt) = req.sampling.max_tokens {
+            opts.insert("num_predict".into(), json!(mt));
+        }
+        if !opts.is_empty() {
+            body["options"] = serde_json::Value::Object(opts);
+        }
+    }
+    if let Some(schema) = req.output_schema {
+        // Newer Ollama (≥ 0.5.x) accepts a JSON schema
+        // directly in `format`. Older versions accepted
+        // only `format: "json"`. We send the schema; Ollama
+        // ignores unknown fields gracefully on older
+        // versions, falling through to JSON-mode behaviour.
+        body["format"] = schema.clone();
+    }
+    body
+}
+
 fn extract_response(
     parsed: &Value,
     expect_structured: bool,
@@ -266,23 +254,7 @@ fn extract_response(
             message: "response missing `message.content`".into(),
         })?;
 
-    let usage = TokenUsage {
-        prompt_tokens: parsed
-            .get("prompt_eval_count")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32,
-        completion_tokens: parsed
-            .get("eval_count")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32,
-        total_tokens: 0, // filled below,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
-    };
-    let usage = TokenUsage {
-        total_tokens: usage.prompt_tokens + usage.completion_tokens,
-        ..usage
-    };
+    let usage = extract_usage(parsed);
 
     if expect_structured {
         let value: Value = serde_json::from_str(content).map_err(|e| {
@@ -296,6 +268,20 @@ fn extract_response(
         Ok(LlmResponse::new(value, usage))
     } else {
         Ok(LlmResponse::new(Value::String(content.to_string()), usage))
+    }
+}
+
+/// The answer's token counts: `prompt_eval_count` and `eval_count`, on a
+/// whole answer and on a stream's last line alike.
+fn extract_usage(parsed: &Value) -> TokenUsage {
+    let count = |key: &str| parsed.get(key).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let (prompt_tokens, completion_tokens) = (count("prompt_eval_count"), count("eval_count"));
+    TokenUsage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens: prompt_tokens + completion_tokens,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
     }
 }
 

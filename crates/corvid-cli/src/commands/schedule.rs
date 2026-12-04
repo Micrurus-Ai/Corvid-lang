@@ -11,7 +11,7 @@
 //! any of it.
 
 use anyhow::{Context, Result};
-use corvid_ast::{Decl, Expr, Literal, ScheduleDecl};
+use corvid_ast::{Decl, Expr, Literal, MissedRuns, ScheduleDecl};
 use corvid_runtime::queue::{DurableQueueRuntime, QueueScheduleManifest, ScheduleMissedPolicy};
 use std::path::Path;
 
@@ -56,7 +56,9 @@ pub(crate) fn cmd_schedule_run(
             "`{}` declares no `schedule` blocks — nothing to run.\n\
              Declare one like:\n\
              \n    \
-             schedule \"0 8 * * *\" zone \"UTC\" -> daily_brief(\"morning\")",
+             schedule \"0 8 * * *\" zone \"UTC\" -> daily_brief(\"morning\"):\n        \
+                 missed: run once\n        \
+                 retries: 3",
             source.display()
         );
     }
@@ -199,17 +201,32 @@ fn manifest_for(schedule: &ScheduleDecl, index: usize) -> Result<QueueScheduleMa
                 .join(","),
         )
     };
+    // The policy the source declares (schedule policy SP-1); the checker
+    // refuses a schedule without one (`E0283`).
+    let (Some(missed), Some(retries)) = (schedule.missed, schedule.retries) else {
+        anyhow::bail!(
+            "schedule \"{}\" -> {}(...) does not say what happens to a missed run or a failed one (E0283); declare `missed:` and `retries:`, or run `corvid upgrade apply` to write today's behavior",
+            schedule.cron,
+            schedule.target.name,
+        );
+    };
+    let (missed_policy, max_missed) = match missed {
+        MissedRuns::Skip => (ScheduleMissedPolicy::SkipMissed, None),
+        MissedRuns::RunOnce => (ScheduleMissedPolicy::FireOnceOnRecovery, None),
+        MissedRuns::RunEach { up_to } => (ScheduleMissedPolicy::EnqueueAllBounded, Some(u64::from(up_to))),
+    };
     Ok(QueueScheduleManifest {
         id: id.clone(),
         cron: schedule.cron.clone(),
         zone: schedule.zone.clone(),
         task: schedule.target.name.clone(),
         payload,
-        max_retries: 3,
+        max_retries: u64::from(retries),
         budget_usd: 0.0,
         effect_summary,
         replay_key_prefix: Some(id),
-        missed_policy: ScheduleMissedPolicy::FireOnceOnRecovery,
+        missed_policy,
+        max_missed,
         last_checked_ms: 0,
         last_fire_ms: None,
         created_ms: 0,

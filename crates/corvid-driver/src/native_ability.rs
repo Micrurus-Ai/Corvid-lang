@@ -39,6 +39,10 @@ pub enum NotNativeReason {
         module: String,
     },
     /// A local model file (B51), which runs on the interpreter for now.
+    /// A prompt clause native code does not honour yet, by name.
+    PromptClauseNotNative { prompt: String, clause: String },
+    /// A model import native code cannot call yet (NL-2b), and why.
+    ModelNotNative { file: String, reason: String },
     ModelImport {
         file: String,
     },
@@ -52,9 +56,6 @@ pub enum NotNativeReason {
     /// `--mode mock` on a program with connectors: a mock payload is a
     /// Corvid expression the interpreter evaluates.
     ConnectorMockMode,
-    /// B21: the project answers model calls from its recorded answers,
-    /// which the interpreter serves.
-    RecordedAnswersNotNative,
     /// This machine cannot build native code at all; the reason is the
     /// code generator's own (Windows on Arm today).
     HostNotSupported { reason: String },
@@ -136,17 +137,17 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::ModelImport { file } => write!(
                 f,
-                "program imports the model `{file}` - local models run on the interpreter; native model calls are planned (B51)"
+                "program uses the model `{file}` - tokenizers, speech, embedding, reranking and language models run on the interpreter; native calls of them are planned (native local models NL-3, NL-4)"
             ),
+            Self::PromptClauseNotNative { prompt, clause } => {
+                write!(f, "prompt `{prompt}` declares {clause}, which runs on the interpreter for now")
+            }
+            Self::ModelNotNative { file, reason } => write!(f, "program imports the model `{file}`, which {reason}"),
             Self::EntryBoundary { reason } => write!(f, "{reason}"),
             Self::HostNotSupported { reason } => write!(f, "{reason}"),
             Self::ConnectorMockMode => write!(
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
-            ),
-            Self::RecordedAnswersNotNative => write!(
-                f,
-                "the project answers model calls from its recorded answers (`[models] answers = \"recorded\"`), which the interpreter serves for now"
             ),
             Self::RuntimeToolNotNative { name } => write!(
                 f,
@@ -285,6 +286,7 @@ struct ScanContext<'a> {
     has_tools_lib: bool,
     connectors: &'a [corvid_ir::IrConnector],
     tools: &'a [corvid_ir::IrTool],
+    prompts: &'a [corvid_ir::IrPrompt],
 }
 
 /// Why native code cannot call connector operation `tool_id` yet, or
@@ -331,10 +333,12 @@ fn runtime_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'
 pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
+    let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
+    let ir = routes_lifted.as_ref().unwrap_or(ir);
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
-    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools };
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts };
     if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: module.clone() });
     }
@@ -345,8 +349,14 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
                     module: import.module.clone(),
                 });
             }
+            // Native local models NL-2b: a tensor model with one output,
+            // imported by the program's own file and run on the built-in
+            // engine, is called natively; every other model import is
+            // refused by name and runs on the interpreter.
             IrImportSource::Model => {
-                return Err(NotNativeReason::ModelImport { file: import.module.clone() });
+                if let Some(reason) = model_import_not_native(import) {
+                    return Err(NotNativeReason::ModelNotNative { file: import.module.clone(), reason });
+                }
             }
             IrImportSource::Corvid
             | IrImportSource::RemoteCorvid
@@ -534,6 +544,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 || corvid_codegen_cl::is_native_time_method(*kind)
                 || corvid_codegen_cl::is_native_currency_method(*kind)
                 || corvid_codegen_cl::is_native_bytes_method(*kind)
+                || corvid_codegen_cl::tensor_methods::is_native_tensor_method(*kind)
                 || matches!(kind, corvid_types::BuiltinMethodKind::StringParseInt | corvid_types::BuiltinMethodKind::ResultIsOk | corvid_types::BuiltinMethodKind::ResultIsErr) => {
             scan_expr(receiver, current_return_ty, context)?;
             args.iter().try_for_each(|arg| scan_expr(arg, current_return_ty, context))
@@ -564,15 +575,24 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             args,
         } => {
             match kind {
+                IrCallKind::Model { declared_in: None, .. } if matches!(expr.ty, Type::Tensor { .. } | Type::ModelOutputs(_)) => {}
+                // NL-3a: a tokenizer the program's own file imports.
+                IrCallKind::Tokenizer { declared_in: None, .. } => {}
+                // NL-3b: `embed` on a hosted model the program declares or a
+                // local one its own file imports (other imports are refused
+                // where they are imported).
+                IrCallKind::Embed { .. } => {}
+                // NL-3c: hosted speech and images on a declared model.
+                IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {}
                 IrCallKind::Model { name, .. }
                 | IrCallKind::Tokenizer { name, .. }
                 | IrCallKind::Transcribe { name, .. } | IrCallKind::Rerank { name, .. }
-                | IrCallKind::Embed { model: name } | IrCallKind::TranscribeHosted { model: name } | IrCallKind::Speak { model: name } | IrCallKind::Draw { model: name } => {
+                | IrCallKind::TranscribeHosted { model: name } => {
                     return Err(NotNativeReason::ModelImport { file: name.clone() });
                 }
                 IrCallKind::EnumConstructor { .. } => {}
                 IrCallKind::ClosureLocal { signature, .. } if corvid_codegen_cl::native_callback_type(signature) => {}
-                IrCallKind::ClosureLocal { .. } => {
+                IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                     return Err(NotNativeReason::CallbackNotNative)
                 }
                 // A connector operation is a runtime-owned call; it needs
@@ -613,6 +633,15 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 }
                 IrCallKind::Prompt { .. } if args.iter().any(|arg| matches!(arg.ty, Type::Function { .. })) => {
                     return Err(NotNativeReason::PromptToolsRequireInterpreter);
+                }
+                // A prompt clause native code does not honour sends the
+                // program to the interpreter, by name, never degraded.
+                IrCallKind::Prompt { def_id, .. } if context.prompts.iter().find(|prompt| prompt.id == *def_id).and_then(corvid_codegen_cl::prompt_support::native_prompt_refusal).is_some() => {
+                    let prompt = context.prompts.iter().find(|prompt| prompt.id == *def_id).expect("checked above");
+                    return Err(NotNativeReason::PromptClauseNotNative {
+                        prompt: prompt.name.clone(),
+                        clause: corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt).expect("checked above").to_string(),
+                    });
                 }
                 IrCallKind::Prompt { .. } => {
                     // Prompt calls compile and run natively: arguments and
@@ -804,6 +833,27 @@ agent main() -> Int:
 "#).expect("valid program using a tool and list sorting");
         assert!(matches!(native_ability(&ir), Err(NotNativeReason::ToolCall { .. })));
         assert!(matches!(native_ability_with_tools(&ir, true), Err(NotNativeReason::BuiltinMethodNotNative { .. })));
+    }
+
+    /// A prompt clause native code does not honour sends the program to the
+    /// interpreter, naming the clause, instead of being dropped from the
+    /// native call; an unconditional `route: _ -> model` is honoured.
+    #[test]
+    fn a_prompt_clause_native_code_ignores_is_refused_by_name() {
+        let models = "model fast:\n    provider: openai\n    name: \"gpt-4o-mini\"\n\nmodel careful:\n    provider: openai\n    name: \"gpt-4o\"\n\n";
+        let ability = |prompt_body: &str| {
+            let src = format!("{models}prompt answer(question: String) -> String:\n{prompt_body}    \"Answer {{question}}\"\n\nagent main() -> String:\n    return answer(\"why\")\n");
+            native_ability(&crate::compile_to_ir(&src).unwrap_or_else(|e| panic!("{e:#?}")))
+        };
+        assert!(ability("").is_ok(), "a plain prompt runs natively");
+        assert!(ability("    route:\n        _ -> fast\n").is_ok(), "an unconditional route runs natively");
+        let refused = |body: &str, clause: &str| match ability(body) {
+            Err(NotNativeReason::PromptClauseNotNative { clause: found, .. }) => assert!(found.contains(clause), "{found}"),
+            other => panic!("{body}: expected a refusal naming {clause}, got {other:?}"),
+        };
+        assert!(ability("    route:\n        question.length() > 40 -> careful\n        _ -> fast\n").is_ok(), "a guarded route runs natively");
+        assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
+        refused("    with provider_cache\n", "cache");
     }
 
     /// Each form native code does not run yet is named for what it is. These
@@ -1027,11 +1077,38 @@ agent main() -> Int:
             models: Vec::new(),
             connectors: vec![],
             actions: vec![],
+            traces: None,
         };
 
         assert!(matches!(
             native_ability(&ir),
             Err(NotNativeReason::StreamLoweringNotImplemented)
         ));
+    }
+}
+
+/// Why native code cannot call the model `import` yet, or `None` when it
+/// can (native local models NL-2b, NL-2c): a tensor model imported by the
+/// program's own file, run on the built-in engine.
+fn model_import_not_native(import: &corvid_ir::IrImport) -> Option<String> {
+    if import.declared_in.is_some() {
+        return Some("an imported module declares; native code calls only the models the program's own file imports for now (native local models, planned)".into());
+    }
+    match &import.model {
+        Some(corvid_models::LoadedModel::Tensors(file)) => {
+            if file.backend_label().is_some() {
+                Some("runs on the backend `corvid.toml` chooses for it; native code runs the built-in engine only for now (native local models, planned)".into())
+            } else {
+                None
+            }
+        }
+        Some(corvid_models::LoadedModel::Tokenizer(_) | corvid_models::LoadedModel::Embedder(_)) => None,
+        // NL-4: a GGUF model prompts route to, on its default engine.
+        Some(corvid_models::LoadedModel::Language(file)) if file.backend_label().is_some() => {
+            Some("runs on the engine `corvid.toml` chooses for it; native code runs GGUF models on candle only for now (native local models, planned)".into())
+        }
+        Some(corvid_models::LoadedModel::Language(_)) => None,
+        Some(_) => Some("is a speech or reranking model; native calls of those are planned (`transcribe` waits on native streams; `rerank` on native search results, NL-3d)".into()),
+        None => Some("was not opened when the program was checked".into()),
     }
 }

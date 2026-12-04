@@ -9,7 +9,7 @@
 
 use crate::diagnostic::Diagnostic;
 use corvid_ir::IrFile;
-use corvid_types::{LoadedModel, LocalPrompt, ModelTable, Type, TypeError, TypeErrorKind};
+use corvid_types::{LoadedModel, LocalPrompt, ModelTable, TypeError, TypeErrorKind};
 use std::collections::HashMap;
 
 /// The prompts `local_prompts` names, declared in `declared_in` (`None` for
@@ -38,13 +38,10 @@ pub(crate) fn local_prompt_diagnostics(
             ))
         };
         let mut words = local.fixed_words.clone();
-        // A stream of text is sent text by text with no schema, as the VM's
-        // streaming dispatch sends it. A stream of another type is answered
-        // as a hosted one is, one value held to the item type's schema.
-        let schema = match &prompt.return_ty {
-            Type::Stream(inner) if matches!(**inner, Type::String) => None,
-            answers => corvid_prompt_format::reply_schema(answers, &types),
-        };
+        // The schema the runtime asks the model with: none for text, and
+        // `{"items": [...]}` for a stream of another type (typed prompt
+        // streams TS-2).
+        let schema = corvid_prompt_format::prompt_reply_schema(&prompt.return_ty, &types);
         if let Some(schema) = schema {
             match held_to(&schema) {
                 Ok(instruction) => words.push_str(&instruction),

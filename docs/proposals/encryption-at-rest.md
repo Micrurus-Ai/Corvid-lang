@@ -1,6 +1,6 @@
 # Keys and encryption at rest
 
-**Built:** K1, K2 and K3 on 2026-11-27; K4 to K6 are on the roadmap.
+**Built:** K1, K2 and K3 on 2026-11-27, K4a and K4b on 2026-12-03; K5 and K6 are on the roadmap.
 **Status:** proposal, 2026-11-27. It adds an item to the `database` block, which is in the shared grammar reference, so it is item 8 of [the review brief](frontend-review-2026-11-27.md) and is built after one working day without objection.
 **Owner:** backend (Claude Code).
 **Unblocks:** a `Secret` table column (B09), durable sign-in tokens ([user credentials](user-credentials.md) C3), and the key handling Ed25519 signing will reuse ([cryptography](cryptography.md), deferred work).
@@ -71,8 +71,9 @@ K2 alone would let a program declare `Secret` columns the runtime stores unencry
 - [x] K1. `corvid-crypto` gains XChaCha20-Poly1305 sealing bound to associated data, with known-answer tests and a test that a ciphertext moved to another row fails. Built 2026-11-27 as `corvid_crypto::DataKey` (`seal`, `open`, `sealed_key_id`, `generate_base64`), checked against draft-irtf-cfrg-xchacha's published vector, with the key's bytes wiped on drop and its `Debug` showing only the key id.
 - [x] K2. `encryption: key(secret(...))` parsed and checked; a `Secret` column allowed only under it; an encrypted column refused in `where` and `order_by`. Built 2026-11-27 with K3, following the plan above. The refusals also cover grouping, `unique` and `live`. One rule, `ColumnKind::not_comparable`, now gives every comparison refusal its reason.
 - [x] K3. Writes encrypt and reads decrypt on both engines, the trace holds ciphertext, and replay without the key is a typed refusal. Built 2026-11-27. Tests: `crates/corvid-driver/tests/tables_sealed_columns.rs`, on SQLite and Postgres, and `corvid-runtime`'s `data_keys` unit test.
-- [ ] K4. `previous:` keys, `corvid migrate rekey`, and `corvid keys new`.
-- [ ] K5. Durable sign-in tokens (user credentials C3) stored under the identity database's key.
+- [x] K4a. `previous:` keys and `corvid keys new`. Built 2026-12-03. A `Keyring` in `corvid-crypto` holds the current key and at most one previous key; it opens a value by the key id the value names and seals only under the current key. A value under any other key is refused with that key's id and a hint to declare it `previous:`. `corvid serve` reads both keys at start. Tests: `tables_sealed_columns.rs` rotates on SQLite and Postgres, and the keyring unit test.
+- [x] K4b. `corvid migrate rekey`: seal every row still under the previous key again under the current one, in batches, and report how many, after which `previous:` can go. Built 2026-12-03. The database selects the rows by the key id each sealed value starts with, so paging needs no cursor and composite keys work. Each row goes through the interpreter's own open and seal, and is saved under its revision, so a concurrent write is never overwritten. `--dry-run` counts. Test: `a_rekey_moves_every_old_row_to_the_current_key` on SQLite and Postgres.
+- [x] K5, done 2026-12-04 as [user credentials C3a](user-credentials.md). Durable sign-in tokens (user credentials C3) stored under the identity database's key.
 - [ ] K6. Native code, with native tables.
 
 ## Non-scope

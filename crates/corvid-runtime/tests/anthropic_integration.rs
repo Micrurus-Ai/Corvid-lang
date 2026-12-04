@@ -39,6 +39,7 @@ async fn structured_call_sends_tool_definition_and_extracts_input() {
         AnthropicAdapter::new("sk-test-anthropic").with_base_url(server.uri());
     let req = LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "decide".into(),
         model: "claude-haiku-4-5".into(),
         rendered: "Decide.".into(),
@@ -91,6 +92,7 @@ async fn unstructured_call_concatenates_text_blocks() {
     let adapter = AnthropicAdapter::new("k").with_base_url(server.uri());
     let req = LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "chat".into(),
         model: "claude-haiku-4-5".into(),
         rendered: "say hi".into(),
@@ -115,6 +117,7 @@ async fn http_error_surfaces_as_adapter_failed() {
     let adapter = AnthropicAdapter::new("bad").with_base_url(server.uri());
     let req = LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "x".into(),
         model: "claude-haiku-4-5".into(),
         rendered: "".into(),
@@ -177,6 +180,7 @@ async fn streams_sse_deltas_incrementally() {
     let adapter = AnthropicAdapter::new("sk-test").with_base_url(server.uri());
     let req = LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "chat".into(),
         model: "claude-haiku-4-5".into(),
         rendered: "say hi".into(),
@@ -220,6 +224,7 @@ async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() 
     let list = json!({"type": "array", "items": {"type": "integer"}});
     let req = LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "primes".into(),
         model: "claude-haiku-4-5".into(),
         rendered: "Three numbers.".into(),
@@ -254,6 +259,7 @@ async fn cache_reads_and_writes_are_read_from_the_usage() {
     let adapter = AnthropicAdapter::new("sk-test-anthropic").with_base_url(server.uri());
     let req = LlmRequest {
         cache_point: None,
+        declared_in: None,
         prompt: "greet".into(),
         model: "claude-haiku-4-5".into(),
         rendered: "Hi.".into(),

@@ -42,7 +42,7 @@ fn sample_descriptor() -> CorvidAbi {
                     dangerous: false,
                     pub_extern_c: true,
                 },
-                budget: Some(AbiBudget { usd_per_call: 0.01 }),
+                budget: Some(AbiBudget { usd_per_call: corvid_abi::Decimal::parse("0.01").unwrap() }),
                 required_capability: None,
                 dispatch: None,
                 approval_contract: AbiApprovalContract {
@@ -80,7 +80,7 @@ fn sample_descriptor() -> CorvidAbi {
                     dangerous: true,
                     pub_extern_c: true,
                 },
-                budget: Some(AbiBudget { usd_per_call: 0.02 }),
+                budget: Some(AbiBudget { usd_per_call: corvid_abi::Decimal::parse("0.02").unwrap() }),
                 required_capability: None,
                 dispatch: None,
                 approval_contract: AbiApprovalContract {
@@ -94,7 +94,7 @@ fn sample_descriptor() -> CorvidAbi {
                             },
                             ownership: None,
                         }],
-                        cost_at_site: Some(0.02),
+                        cost_at_site: Some(corvid_abi::Decimal::parse("0.02").unwrap()),
                         reversibility: Some("reversible".to_string()),
                         required_tier: Some("human_required".to_string()),
                     }],
@@ -134,7 +134,7 @@ fn sample_descriptor() -> CorvidAbi {
                     dangerous: false,
                     pub_extern_c: true,
                 },
-                budget: Some(AbiBudget { usd_per_call: 0.01 }),
+                budget: Some(AbiBudget { usd_per_call: corvid_abi::Decimal::parse("0.01").unwrap() }),
                 required_capability: None,
                 dispatch: None,
                 approval_contract: AbiApprovalContract {
@@ -203,7 +203,7 @@ fn dangerous_grounded_descriptor() -> CorvidAbi {
             dangerous: true,
             pub_extern_c: true,
         },
-        budget: Some(AbiBudget { usd_per_call: 0.5 }),
+        budget: Some(AbiBudget { usd_per_call: corvid_abi::Decimal::parse("0.5").unwrap() }),
         required_capability: None,
         dispatch: None,
         approval_contract: AbiApprovalContract {

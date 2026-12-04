@@ -176,7 +176,7 @@ pub fn run_eval_drift_explain(
                 + (base.input_fingerprint != cand.input_fingerprint) as i32;
             if dimensions_changed == 0
                 && (base.status != cand.status
-                    || (base.cost_usd - cand.cost_usd).abs() > f64::EPSILON)
+                    || base.cost_usd != cand.cost_usd)
             {
                 residual += 1;
             }

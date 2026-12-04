@@ -180,6 +180,19 @@ pub enum BuiltIn {
     /// take its caller as a parameter and an agent can pass one along;
     /// only a verified session produces one.
     Caller,
+    /// `Failure`, the compiler-known record `try ... else failure -> ...`
+    /// binds: the kind, the call and the scrubbed message of the outage
+    /// the fallback answers. Nameable so a helper agent can take one;
+    /// only a caught outage constructs one.
+    Failure,
+    /// `FailureKind`, the compiler-known enum of [`corvid_ast::FailureKind`]
+    /// a `Failure` carries. Nameable as a type; its cases are patterns.
+    FailureKind,
+    /// One case of `FailureKind` (`Tool`, `Model`, `Database`, `Timeout`,
+    /// `Unusable`) in a `match` pattern. Only a pattern names a case: a
+    /// program never builds a failure, so no expression needs one, and a
+    /// program's own variant or local of the same name keeps its meaning.
+    FailureCase(corvid_ast::FailureKind),
 }
 
 /// Kind of top-level declaration, for error messages and later passes.
@@ -309,6 +322,8 @@ impl SymbolTable {
         // B01 — see the `BuiltIn::JsonError` docstring.
         self.builtins.insert("JsonError".into(), BuiltIn::JsonError);
         self.builtins.insert("Caller".into(), BuiltIn::Caller);
+        self.builtins.insert("Failure".into(), BuiltIn::Failure);
+        self.builtins.insert("FailureKind".into(), BuiltIn::FailureKind);
     }
 
     /// Insert a top-level declaration.

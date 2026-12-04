@@ -185,16 +185,16 @@ pub fn outcome(agent: &str) -> ShadowReplayOutcome {
         differential_report: None,
         mutation_report: None,
         recorded_dimensions: DimensionSnapshot {
-            cost: 1.0,
+            cost: corvid_decimal::Decimal::from_int(1),
             latency_ms: 100,
             trust_tier: Some(TrustTier::Autonomous),
-            budget_declared: Some(10.0),
+            budget_declared: Some(corvid_decimal::Decimal::from_int(10)),
         },
         shadow_dimensions: DimensionSnapshot {
-            cost: 1.0,
+            cost: corvid_decimal::Decimal::from_int(1),
             latency_ms: 100,
             trust_tier: Some(TrustTier::Autonomous),
-            budget_declared: Some(10.0),
+            budget_declared: Some(corvid_decimal::Decimal::from_int(10)),
         },
         recorded_provenance: ProvenanceSnapshot {
             nodes: BTreeSet::from(["tool:get_order".into()]),
@@ -211,7 +211,7 @@ pub fn outcome(agent: &str) -> ShadowReplayOutcome {
             replayable: true,
             deterministic: true,
             grounded_return: true,
-            budget_declared: Some(10.0),
+            budget_declared: Some(corvid_decimal::Decimal::from_int(10)),
             dangerous_tools: vec![DangerousToolSpec {
                 tool: "issue_refund".into(),
                 approval_label: "IssueRefund".into(),

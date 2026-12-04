@@ -249,9 +249,10 @@ pub(super) fn hoist_checked_match(expr: &mut IrExpr, cx: &Cx, next: &mut u32, ou
 /// code catches its outages exactly. A `try` it cannot catch exactly, or
 /// one with a `timeout`, is left for native lowering to refuse by name.
 pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
-    let IrExprKind::TryRetry { body, attempts, timeout_ms, fallback, .. } = &expr.kind else {
+    let IrExprKind::TryRetry { body, attempts, timeout_ms, fallback, failure, .. } = &expr.kind else {
         return;
     };
+    let failure = *failure;
     let catches = fallback.is_some() || timeout_ms.is_some() || cx.outages.can_fail(body);
     if !catches || cx.outages.try_refusal(body).is_some() {
         // Retry without outages keeps its own lowering; the rest is refused.
@@ -344,7 +345,14 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
     let value_failed_local = local(value_failed, "__corvid_try_value_failed", Type::Bool, span);
     let on_outage = match fallback {
         Some(mut fallback) => {
-            let mut stmts = vec![clear(span)];
+            let mut stmts = Vec::new();
+            // `else failure -> ...`: read the held outage's `Failure`
+            // before the slot is cleared, when the fallback reads it.
+            if let Some(failure) = failure.filter(|local| super::expr_reads_local(&fallback, *local)) {
+                let record = Type::Struct(corvid_types::FAILURE_TYPE_ID);
+                stmts.push(let_(failure, "failure", record.clone(), outage(IrOutage::Failure, record, span), span));
+            }
+            stmts.push(clear(span));
             expand_expr(&mut fallback, cx, next, &mut stmts);
             stmts.push(assign(value, "__corvid_try_value", ty.clone(), fallback, span));
             stmts
@@ -361,4 +369,58 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
     // An outage this `try` did not own goes on to whatever encloses it.
     output.push(test(cx, span));
     *expr = local(value, "__corvid_try_value", ty, span);
+}
+
+/// Before a call to a prompt whose route has guards (native prompt routes
+/// GR-1): bind its arguments to locals, call each arm's lifted guard with
+/// them in order, and assign the arm that held (a `_` arm ends the chain;
+/// -1 when none held) to a local the call carries as `route_arm`. The
+/// ownership pass runs after this, so it treats the guard calls like any,
+/// and the chain is expanded like any statements, so a guard that can fail
+/// unwinds like any failing call.
+pub(super) fn choose_route_arm(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
+    let IrExprKind::Call { kind: corvid_ir::IrCallKind::Prompt { def_id, route_arm }, args, .. } = &mut expr.kind else { return };
+    if route_arm.is_some() {
+        return;
+    }
+    let Some(arms) = cx.outages.routes.get(def_id) else { return };
+    let span = expr.span;
+    for arg in args.iter_mut() {
+        if matches!(arg.kind, IrExprKind::Local { .. }) {
+            continue;
+        }
+        let id = fresh(next);
+        let ty = arg.ty.clone();
+        let value = std::mem::replace(arg, local(id, "__corvid_route_argument", ty.clone(), span));
+        output.push(let_(id, "__corvid_route_argument", ty, value, span));
+    }
+    let arm_id = fresh(next);
+    let arm_name = "__corvid_route_arm";
+    output.push(let_(arm_id, arm_name, Type::Int, literal(IrLiteral::Int(-1), Type::Int, span), span));
+    let mut chain: Option<Vec<IrStmt>> = None;
+    for (index, arm) in arms.iter().enumerate().rev() {
+        let chosen = assign(arm_id, arm_name, Type::Int, literal(IrLiteral::Int(index as i64), Type::Int, span), span);
+        chain = Some(match arm {
+            None => vec![chosen],
+            Some((guard_id, guard_name)) => {
+                let call = IrExpr {
+                    kind: IrExprKind::Call {
+                        kind: corvid_ir::IrCallKind::Agent { def_id: *guard_id },
+                        callee_name: guard_name.clone(),
+                        args: args.clone(),
+                    },
+                    ty: Type::Bool,
+                    span,
+                };
+                vec![if_(call, vec![chosen], chain.take(), span)]
+            }
+        });
+    }
+    // The chain goes through the expansion like any statements, so a guard
+    // that can fail (it calls a tool or a prompt) is hoisted and tested,
+    // and unwinds like any failing call (native prompt routes GR-2).
+    let mut chosen = IrBlock { stmts: chain.unwrap_or_default(), span };
+    super::propagation::expand_block(&mut chosen, cx, next);
+    output.extend(chosen.stmts);
+    *route_arm = Some(arm_id);
 }

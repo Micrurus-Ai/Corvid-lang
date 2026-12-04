@@ -36,12 +36,31 @@ pub struct OutagePlan {
     /// program runs arms at once, whose failure is raised at the join and
     /// whose cancellation unwinds an arm (native parallel arms NP-3c).
     pub catches: bool,
+    /// Whether this is a library build, whose host reads a failure as the
+    /// call's status (library failures LF-1): an `approve` the approver
+    /// refuses is then a failure that unwinds, not a trap.
+    pub library: bool,
+    /// Each prompt whose route has guards, with its arms in order: the
+    /// agent its guard was lifted into (`route_lift`), or `None` for `_`
+    /// (native prompt routes GR-1).
+    pub routes: HashMap<DefId, Vec<Option<(DefId, String)>>>,
 }
 
 impl OutagePlan {
     pub fn for_file(ir: &IrFile) -> OutagePlan {
+        Self::build(ir, false)
+    }
+
+    /// The plan for a library build, in which an `approve` can fail.
+    pub fn for_library(ir: &IrFile) -> OutagePlan {
+        Self::build(ir, true)
+    }
+
+    fn build(ir: &IrFile, library: bool) -> OutagePlan {
         let mut plan = OutagePlan {
             names: ir.agents.iter().map(|agent| (agent.id, agent.name.clone())).collect(),
+            library,
+            routes: route_arms(ir),
             ..OutagePlan::default()
         };
         // Both sets only grow, so this reaches a fixed point.
@@ -79,6 +98,37 @@ impl OutagePlan {
         }
     }
 
+    /// Whether `expr` is an integer operation or list read that can fail, counted as a
+    /// call that can fail in a library build (library failures LF-3): its
+    /// failure is held and unwinds to the host instead of trapping. A
+    /// binary keeps trapping, and so does an operation the expansion cannot
+    /// hoist (in a lambda, a `match` arm or a guard) until LF-4.
+    pub fn traps(&self, expr: &IrExpr) -> bool {
+        use corvid_ast::{BinaryOp, UnaryOp};
+        if !self.library {
+            return false;
+        }
+        match &expr.kind {
+            IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
+            | IrExprKind::UnOp { op: UnaryOp::Neg, .. } => expr.ty == corvid_types::Type::Int,
+            // A list read out of bounds (LF-3b); a map's lookup is an
+            // `Option` and never fails.
+            IrExprKind::Index { target, .. } => matches!(target.ty, corvid_types::Type::List(_)),
+            // A Float that is NaN, infinite or outside Int range (LF-3c).
+            IrExprKind::BuiltinMethod { kind, .. } => {
+                expr.ty == corvid_types::Type::Int
+                    && matches!(
+                        kind,
+                        corvid_types::BuiltinMethodKind::FloatToIntTruncated
+                            | corvid_types::BuiltinMethodKind::FloatFloor
+                            | corvid_types::BuiltinMethodKind::FloatCeil
+                            | corvid_types::BuiltinMethodKind::FloatRound
+                    )
+            }
+            _ => false,
+        }
+    }
+
     /// Whether evaluating `expr` can raise an outage anywhere inside it.
     pub fn can_fail(&self, expr: &IrExpr) -> bool {
         let mut found = false;
@@ -109,12 +159,16 @@ impl OutagePlan {
 
 
     fn block_can_fail(&self, block: &IrBlock) -> bool {
+        if self.library && block_approves(block) {
+            return true;
+        }
         block.stmts.iter().any(|stmt| {
             let mut found = false;
             corvid_ir::for_each_stmt_expr(stmt, &mut |e| {
                 if let IrExprKind::Call { kind, .. } = &e.kind {
                     found |= self.call_can_fail(kind);
                 }
+                found |= self.traps(e);
             });
             found
         })
@@ -257,4 +311,42 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
         Literal(_) | Local { .. } | Decl { .. } | OptionNone => Vec::new(),
         _ => return None,
     })
+}
+
+/// Whether `block` holds an `approve` statement, at any depth.
+fn block_approves(block: &IrBlock) -> bool {
+    block.stmts.iter().any(|stmt| match stmt {
+        IrStmt::Approve { .. } => true,
+        IrStmt::If { then_block, else_block, .. } => {
+            block_approves(then_block) || else_block.as_ref().is_some_and(block_approves)
+        }
+        IrStmt::For { body, .. } | IrStmt::While { body, .. } | IrStmt::Atomic { body, .. } => block_approves(body),
+        _ => false,
+    })
+}
+
+/// Each prompt whose route has a guard, with each arm's lifted guard agent
+/// (by `route_lift::route_agent_name`) or `None` for the wildcard. A guard
+/// whose agent was not lifted leaves the prompt out, and lowering then
+/// refuses its route.
+fn route_arms(ir: &IrFile) -> HashMap<DefId, Vec<Option<(DefId, String)>>> {
+    ir.prompts
+        .iter()
+        .filter(|prompt| prompt.route.iter().any(|arm| matches!(arm.pattern, corvid_ir::IrRoutePattern::Guard(_))))
+        .filter_map(|prompt| {
+            let arms = prompt
+                .route
+                .iter()
+                .enumerate()
+                .map(|(arm, route)| match route.pattern {
+                    corvid_ir::IrRoutePattern::Wildcard => Some(None),
+                    corvid_ir::IrRoutePattern::Guard(_) => {
+                        let name = crate::route_lift::route_agent_name(&prompt.name, arm);
+                        ir.agents.iter().find(|agent| agent.name == name).map(|agent| Some((agent.id, name)))
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some((prompt.id, arms))
+        })
+        .collect()
 }

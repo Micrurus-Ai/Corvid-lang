@@ -13,6 +13,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub release: FuncId,
     pub string_concat: FuncId,
     pub grounded_string_concat: FuncId,
+    /// `corvid_grounded_field_of(field, record, kind)`: a field read from a
+    /// grounded record carries the record's sources (grounded reads GR-1).
+    pub grounded_field_of: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,
@@ -90,6 +93,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Secret` (native dispatch N3).
     pub secret_typeinfo: cranelift_module::DataId,
+    /// `corvid_outage_flag`: 1 while a failure is held. The test after a
+    /// call or operation that can fail loads it rather than calling the
+    /// runtime (library failures LF-3).
+    pub outage_flag: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
+    pub tensor_typeinfo: cranelift_module::DataId,
+    /// The runtime entry points native tensors use (NL-1).
+    pub tensor_operations: HashMap<crate::tensor_methods::TensorOperation, FuncId>,
     pub weak_box_typeinfo: cranelift_module::DataId,
     // Entry helpers used by the codegen-emitted `main`.
     pub entry_init: FuncId,
@@ -119,6 +130,31 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// acts on.
     pub register_models: FuncId,
     pub model_declarations: Option<String>,
+    /// `corvid_register_traces(declaration)`: install the program's
+    /// `traces:` declaration before the runtime is built (lineage L5), with
+    /// the JSON to install, or `None` when the program declares none.
+    pub register_traces: FuncId,
+    pub traces_declaration: Option<String>,
+    /// `corvid_register_local_models(imports)`: install the models the
+    /// program imports before the runtime is built (native local models
+    /// NL-2b), with the JSON to install, or `None` when it imports none.
+    pub register_local_models: FuncId,
+    pub local_models_declaration: Option<String>,
+    /// `corvid_model_call(alias, declared_in, inputs, count) -> tensor`.
+    pub model_call: FuncId,
+    /// `corvid_model_call_record(alias, declared_in, inputs, count, plan,
+    /// plan_len, typeinfos) -> record`, for a model with several outputs
+    /// (NL-2c).
+    pub model_call_record: FuncId,
+    /// `corvid_tokenizer_encode`, `_decode` and `_count(alias,
+    /// declared_in, input)` (native local models NL-3a), in that order.
+    pub tokenizer_calls: [FuncId; 3],
+    /// `corvid_embed(model, text) -> tensor` (NL-3b).
+    pub embed: FuncId,
+    /// `corvid_speak(model, text)` and `corvid_draw(model, prompt)`, each
+    /// answering native `Bytes` (NL-3c).
+    pub speak: FuncId,
+    pub draw: FuncId,
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,
@@ -132,18 +168,27 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub response_header: FuncId,
     pub runtime_shutdown: FuncId,
     pub runtime_embed_init: FuncId,
+    /// `corvid_library_enter()`, first in each exported agent's wrapper.
+    pub library_enter: FuncId,
+    /// `corvid_library_leave()`, just before the wrapper returns.
+    pub library_leave: FuncId,
+    /// `corvid_library_failed() -> i64`, after the agent returns in a library.
+    pub library_failed: FuncId,
     pub sleep_ms: FuncId,
     pub string_into_cstr: FuncId,
     pub begin_direct_observation: FuncId,
+    /// `corvid_begin_direct_observation_text(bound)`: the observation of an
+    /// agent with a `@budget`, its bound as exact decimal text (XM-2).
+    pub begin_direct_observation_budgeted: FuncId,
     pub finish_direct_observation: FuncId,
-    /// `corvid_budget_stops()`, `corvid_budget_scope_begin(bound)` and
+    /// `corvid_budget_stops()`, `corvid_budget_scope_begin_text(bound)` and
     /// `corvid_budget_scope_end()`: the run-time `@budget` stop (native
-    /// parallel arms NP-4a).
+    /// parallel arms NP-4a), the bound as exact decimal text (XM-2).
     pub budget_stops: FuncId,
     pub budget_scope_begin: FuncId,
     pub budget_scope_end: FuncId,
-    /// Each agent's `@budget`, for the scope around a call to it.
-    pub agent_budgets: HashMap<DefId, f64>,
+    /// Each agent's `@budget`, exact, for the scope around a call to it.
+    pub agent_budgets: HashMap<DefId, corvid_decimal::Decimal>,
     pub grounded_capture_scalar_handle: FuncId,
     pub grounded_capture_string_handle: FuncId,
     pub grounded_attest_int: FuncId,
@@ -173,6 +218,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub outage_pending: FuncId,
     /// `corvid_outage_clear()`: a `try` took the outage.
     pub outage_clear: FuncId,
+    /// `corvid_outage_failure(plan, plan_len, typeinfos) -> i64`: the
+    /// `Failure` record of the outage a fallback is taking.
+    pub outage_failure: FuncId,
     /// `corvid_outage_stop_if_pending()`: stop on an outage nothing can catch.
     pub outage_stop_if_pending: FuncId,
     /// `corvid_outage_catching()`: the program has a `try` that catches.
@@ -196,6 +244,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Set while lowering the call inside an `IrOutage::Checked`, whose
     /// caller tests the slot itself.
     pub outage_checked: std::cell::Cell<bool>,
+    /// Set while lowering an integer operation the expansion hoisted in a
+    /// library build: its failure is held and unwinds instead of trapping
+    /// (library failures LF-3). An operation not hoisted still traps.
+    pub arith_held: std::cell::Cell<bool>,
+    /// `corvid_library_arithmetic_failed(kind)`.
+    pub library_arithmetic_failed: FuncId,
+    /// `corvid_library_index_failed(index, length)`.
+    pub library_index_failed: FuncId,
     pub literal_counter: std::cell::Cell<u64>,
     /// When true, codegen-level scattered
     /// `emit_retain` / `emit_release` sites are skipped because the
@@ -207,6 +263,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub dup_drop_enabled: bool,
     pub in_match_operand: std::cell::Cell<bool>,
     pub next_variable: std::cell::Cell<u32>,
+    /// `corvid_agent_enter(name)` and `corvid_agent_leave()`: a compiled
+    /// agent begins and ends, so a run nests its steps under the agents
+    /// that took them (native agent nesting NN-1).
+    pub agent_enter: FuncId,
+    pub agent_leave: FuncId,
+    /// Set while an agent's body is lowered, so its returns leave its frame;
+    /// other functions lowered with the same helpers have none.
+    pub in_agent_body: std::cell::Cell<bool>,
     /// When true (library targets: cdylib/staticlib), a tool call is
     /// dispatched through the runtime registry
     /// (`corvid_invoke_tool_<type>`) so the binary links without the
@@ -257,6 +321,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// offsets, constructor arity checks, destructor lookup) without
     /// threading `&IrFile` through every call site.
     pub ir_types: HashMap<DefId, corvid_ir::IrType>,
+    /// The program's `model` declarations, whose sampling fields a prompt
+    /// routed to one of them uses (`IrPrompt::sampling`).
+    pub ir_models: Vec<corvid_ir::IrModel>,
     /// The runtime-owned tools, by id: connector operations and the
     /// tools the runtime implements (`is_native_runtime_tool`). Native code
     /// calls them through `corvid_runtime_call`, which runs
@@ -307,6 +374,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
 }
 
 impl RuntimeFuncs {
+    /// `ty` named as the program declares it, for a message: `Note`,
+    /// never `struct`.
+    pub fn type_name(&self, ty: &Type) -> String {
+        corvid_ir::type_name_among(self.ir_types.values(), ty)
+    }
+
     pub fn declare_variable(&self, builder: &mut FunctionBuilder, ty: clir::Type) -> Variable {
         let index = self.next_variable.get();
         self.next_variable.set(index + 1);

@@ -66,16 +66,27 @@ fn emit_refinement_check(
     span: Span,
 ) -> Result<(), CodegenError> {
     use corvid_ast::Refinement;
-    let (measured, min, max, handler) = match (refinement, untainted(ty)) {
-        (Refinement::Between { min, max }, Type::Int) => (value, *min, *max, INT_HANDLER),
+    let mut prefix = prefix.to_string();
+    let mut suffix = suffix.to_string();
+    let (measured, shown, min, max, handler) = match (refinement, untainted(ty)) {
+        (Refinement::Between { min, max }, Type::Int) => (value, value, *min, *max, INT_HANDLER),
         (Refinement::LenBetween { min, max }, Type::String) => {
             let count = module.declare_func_in_func(runtime.string_char_len, builder.func);
             let call = builder.ins().call(count, &[value]);
             let length = builder.inst_results(call)[0];
-            (length, *min as i64, *max as i64, TEXT_HANDLER)
+            (length, value, *min as i64, *max as i64, TEXT_HANDLER)
+        }
+        // A list's length is the first word of its header, as `.len()`
+        // reads it; it is shown as its count, as the interpreter shows it.
+        (Refinement::LenBetween { min, max }, Type::List(_)) => {
+            let length = builder.ins().load(I64, MemFlags::trusted(), value, 0);
+            prefix.push_str("a list of ");
+            suffix.insert_str(0, " items");
+            (length, length, *min as i64, *max as i64, INT_HANDLER)
         }
         _ => return Ok(()),
     };
+    let (prefix, suffix) = (prefix.as_str(), suffix.as_str());
     let below = builder.ins().icmp_imm(IntCC::SignedLessThan, measured, min);
     let above = builder.ins().icmp_imm(IntCC::SignedGreaterThan, measured, max);
     let breached = builder.ins().bor(below, above);
@@ -93,7 +104,7 @@ fn emit_refinement_check(
         .declare_function(handler, Linkage::Import, &signature)
         .map_err(|e| CodegenError::cranelift(format!("declare {handler}: {e}"), span))?;
     let handler = module.declare_func_in_func(handler, builder.func);
-    builder.ins().call(handler, &[prefix, value, suffix]);
+    builder.ins().call(handler, &[prefix, shown, suffix]);
     builder.ins().trap(clir::TrapCode::unwrap_user(3));
 
     builder.switch_to_block(held);

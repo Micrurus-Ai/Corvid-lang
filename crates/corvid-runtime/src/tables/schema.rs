@@ -79,13 +79,9 @@ fn create_table_named_on(table: &TableSchema, name: &str, engine: TableEngine) -
         }
     }
     let domains: String = domains.into_iter().map(|d| d + "\n").collect();
-    let comments: String = table
-        .embedding_models
-        .iter()
-        .filter_map(|(column, identity)| engine.embedding_model_comment(name, column, identity))
-        .map(|comment| comment + "\n")
-        .collect();
-    format!("{domains}CREATE TABLE {} (\n{columns}{constraint}\n);\n{comments}", quote(name))
+    // An embedding column's model is recorded in the history's record table
+    // (`plan_embedding_records`, embedding models MI-2), never its comment.
+    format!("{domains}CREATE TABLE {} (\n{columns}{constraint}\n);\n", quote(name))
 }
 
 /// `name` as a quoted SQL identifier.

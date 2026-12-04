@@ -190,6 +190,20 @@ impl DurableQueueRuntime {
         failure_fingerprint: impl Into<String>,
         base_delay_ms: u64,
     ) -> Result<QueueJob, RuntimeError> {
+        self.fail_leased_with(id, worker_id, failure_kind, failure_fingerprint, &|attempts| base_delay_ms.saturating_mul(attempts))
+    }
+
+    /// [`Self::fail_leased`], with the wait before the next attempt given by
+    /// `delay` from the number of attempts made, as an agent's declared
+    /// `@retry(backoff: ...)` says (durable action runs).
+    pub fn fail_leased_with(
+        &self,
+        id: &str,
+        worker_id: &str,
+        failure_kind: impl Into<String>,
+        failure_fingerprint: impl Into<String>,
+        delay: &dyn Fn(u64) -> u64,
+    ) -> Result<QueueJob, RuntimeError> {
         let mut job = self
             .get(id)?
             .ok_or_else(|| RuntimeError::Other(format!("std.queue job `{id}` not found")))?;
@@ -204,7 +218,7 @@ impl DurableQueueRuntime {
         job.failure_fingerprint = Some(failure_fingerprint.into());
         if job.attempts <= job.max_retries {
             job.status = QueueJobStatus::RetryWait;
-            job.next_run_ms = Some(now.saturating_add(base_delay_ms.saturating_mul(job.attempts)));
+            job.next_run_ms = Some(now.saturating_add(delay(job.attempts)));
         } else {
             job.status = QueueJobStatus::DeadLettered;
             job.next_run_ms = None;
@@ -243,6 +257,25 @@ impl DurableQueueRuntime {
 }
 
 impl DurableQueueRuntime {
+    /// Extend the lease `worker_id` holds on job `id` to `ttl_ms` from now,
+    /// so a run that takes longer than one lease is never leased again by
+    /// another worker while it runs (durable action runs DR-2). `false` when
+    /// the worker no longer holds the lease.
+    pub fn renew_lease(&self, id: &str, worker_id: &str, ttl_ms: u64) -> Result<bool, RuntimeError> {
+        let now = now_ms();
+        let updated = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "update queue_jobs set lease_expires_ms = ?3, updated_ms = ?4
+                 where id = ?1 and status = 'leased' and lease_owner = ?2",
+                params![id, worker_id, now.saturating_add(ttl_ms.max(1)) as i64, now as i64],
+            )
+            .map_err(|err| RuntimeError::Other(format!("failed to renew a queue job's lease: {err}")))?;
+        Ok(updated == 1)
+    }
+
     /// Release a leased job that is waiting for something outside the
     /// program (batch requests BR-2): it runs again at `until_ms`, and its
     /// attempts are unchanged, because waiting is not failing.
@@ -318,5 +351,21 @@ fn eligible_to_lease(job: &QueueJob, now: u64) -> bool {
             .map(|expires| expires <= now)
             .unwrap_or(true),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod lease_renewal_tests {
+    use super::*;
+
+    #[test]
+    fn a_renewed_lease_is_not_leased_again_and_only_its_holder_renews_it() {
+        let queue = DurableQueueRuntime::open_in_memory().unwrap();
+        let job = queue.enqueue("long", serde_json::json!([]), 0, 0.0, None, None).unwrap();
+        let now = now_ms();
+        queue.lease_next_at("first", 1_000, now).unwrap().expect("leased");
+        assert!(queue.renew_lease(&job.id, "first", 60_000).unwrap());
+        assert!(queue.lease_next_at("second", 1_000, now + 5_000).unwrap().is_none(), "the renewed lease still holds");
+        assert!(!queue.renew_lease(&job.id, "second", 60_000).unwrap(), "only the holder renews");
     }
 }

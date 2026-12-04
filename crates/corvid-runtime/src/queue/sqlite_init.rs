@@ -169,6 +169,7 @@ impl DurableQueueRuntime {
         self.ensure_column("approval_id", "text")?;
         self.ensure_column("approval_expires_ms", "integer")?;
         self.ensure_column("approval_reason", "text")?;
+        self.ensure_table_column("queue_schedules", "max_missed", "integer")?;
         self.conn
             .lock()
             .unwrap()
@@ -181,9 +182,14 @@ impl DurableQueueRuntime {
     }
 
     pub(super) fn ensure_column(&self, name: &str, ty: &str) -> Result<(), RuntimeError> {
+        self.ensure_table_column("queue_jobs", name, ty)
+    }
+
+    /// Add `name` to `table` in a queue written before the column existed.
+    pub(super) fn ensure_table_column(&self, table: &str, name: &str, ty: &str) -> Result<(), RuntimeError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
-            .prepare("pragma table_info(queue_jobs)")
+            .prepare(&format!("pragma table_info({table})"))
             .map_err(|err| {
                 RuntimeError::Other(format!("failed to inspect durable queue schema: {err}"))
             })?;
@@ -200,8 +206,9 @@ impl DurableQueueRuntime {
                 return Ok(());
             }
         }
+        drop(stmt);
         conn.execute(
-            &format!("alter table queue_jobs add column {name} {ty}"),
+            &format!("alter table {table} add column {name} {ty}"),
             [],
         )
         .map_err(|err| {

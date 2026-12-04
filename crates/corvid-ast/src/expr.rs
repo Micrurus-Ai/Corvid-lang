@@ -141,6 +141,11 @@ pub enum Expr {
         /// timeout). A bug or a decision is never caught.
         #[serde(default)]
         fallback: Option<Box<Expr>>,
+        /// `else failure -> <fallback>`: the name the fallback reads the
+        /// caught failure by, a built-in `Failure`. Bound only inside the
+        /// fallback.
+        #[serde(default)]
+        failure: Option<Ident>,
         span: Span,
     },
 

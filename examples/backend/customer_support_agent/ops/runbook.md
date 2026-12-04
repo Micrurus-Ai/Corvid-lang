@@ -4,20 +4,35 @@ This runbook is the operational source of truth for running the Customer
 Support Agent backend in development, staging, and production. The
 Support agent is a reference Corvid application: it triages support
 tickets, drafts policy-grounded replies, tracks SLA deadlines, and
-executes support operations a human has approved (reply send, refund,
-escalation, ticket close, account credit) — each behind a typed,
-developer-authored approval contract.
+holds five support operations (reply send, refund, escalation, ticket
+close, account credit) behind typed approval boundaries a human must
+pass.
 
 **The defining constraint: every customer-facing reply is
-policy-grounded.** A draft reply is not produced from the model's
-imagination — it carries a `PolicyCitation` with a `provenance_id`, and
-the triage/draft contract fails if the citation is missing. The agent
-answers from policy, and a human approves the send.
+policy-grounded.** A draft reply carries a `PolicyCitation` with a
+`provenance_id`, and the draft contract (`support_triage_contract_valid`
+in [`src/main.cor`](../src/main.cor)) fails if the citation is missing.
+The agent answers from policy, and a human approves the send.
 
-Every procedure below is grounded in surfaces the app actually ships.
-The schema manifest at [`src/main.cor`](../src/main.cor) declares the
-canonical counts (5 migrations / 20 tables / 3 connectors / 3 durable
-jobs / 5 approval contracts / policy-grounded) and `corvid serve` exposes the routes that drive each procedure.
+**Read this first: what the reference app is, and what it is not.** The
+app's read routes return fixed demo values (one ticket, one citation,
+one SLA job); it reads no database and calls no model. Its five writes
+are `dangerous` operations of one connector declared in source,
+`helpdesk` (§2, §12): in `--mode mock` an approved write answers a mock
+receipt, and in `--mode real` it is a real HTTPS call to a placeholder
+helpdesk URL the integrator replaces. The migrations, seeds and mocks
+describe the schema the app is designed against, and the evals and
+adversarial fixtures prove its compile-time guarantees. Every procedure below says which part is the Corvid runtime
+(and cites the code that does it) and which part an operator supplies.
+
+The schema manifest at [`src/main.cor`](../src/main.cor)
+(`support_schema_manifest`) declares the counts the app is designed for
+(5 migrations / 20 tables / 3 connectors / 3 durable jobs / 5 approval
+contracts / policy-grounded). The migrations, tables, jobs and approval
+contracts exist in the app folder; the three connectors counted there
+are the designed read connectors, named in the design but not declared
+in source (§2). The one connector the source does declare, `helpdesk`
+for the writes, is not part of that count.
 
 ## Table of contents
 
@@ -45,71 +60,83 @@ jobs / 5 approval contracts / policy-grounded) and `corvid serve` exposes the ro
 
 ### What the Customer Support Agent does
 
-The Customer Support Agent runs three durable jobs on a cron and exposes
-a typed HTTP surface for the work a support team's assistant performs:
+The source declares three cron schedules and a typed HTTP surface for the
+work a support team's assistant performs:
 
-- `sla_breach_scan` (cron `0 * * * *` America/New_York, hourly) — scans
-  open tickets for ones approaching their SLA deadline and flags them.
-  SLA work is time-sensitive, so this runs hourly rather than nightly.
-  It flags; it does not reply, escalate, or close.
-- `nightly_csat_rollup` (cron `0 2 * * *` America/New_York) — aggregates
-  customer-satisfaction signals and eval-dashboard counts for the day.
-  Observational; it produces a rollup, not an action.
-- `policy_reindex` (cron `0 3 * * *` America/New_York) — refreshes the
-  policy corpus that grounds every reply. Keeps `PolicyCitation`
-  provenance current so a drafted reply cites live policy, not a stale
-  snapshot.
+- `sla_breach_scan_job` (cron `0 * * * *` America/New_York, hourly) — the
+  SLA scan. SLA work is time-sensitive, so it is declared hourly rather
+  than nightly. It flags; it does not reply, escalate, or close.
+- `nightly_csat_rollup_job` (cron `0 2 * * *` America/New_York) — the
+  customer-satisfaction rollup. Observational.
+- `policy_reindex_job` (cron `0 3 * * *` America/New_York) — the policy
+  corpus refresh that keeps `PolicyCitation` provenance current.
 
-Every support write enters one of five approval contracts. The flow is
-the developer's choice — role and reversibility differ per surface on
-purpose:
+In the reference app each job agent returns a typed `SupportJobRun`
+description (contract, retry plan, idempotency and replay keys) rather
+than scanning real tickets; the real scan, rollup and reindex logic is
+the integrator's to write. `corvid serve` does not run these schedules;
+`corvid schedule run` does (§15).
 
-| Approval label | Tool | Effect | Target type | Required role | Cost ceiling | Reversible |
-|---|---|---|---|---|---|---|
-| `SendSupportReply` | `send_support_reply` | `support_write` | `ticket` | Reviewer | $0.05 | no (can't unsend) |
-| `IssueSupportRefund` | `issue_support_refund` | `refund_write` | `ticket` | Admin | $0.25 | no (money leaves) |
-| `EscalateTicket` | `escalate_ticket` | `escalate_write` | `ticket` | Reviewer | $0.05 | yes (de-escalate) |
-| `CloseTicket` | `close_ticket` | `ticket_write` | `ticket` | Reviewer | $0.05 | yes (reopen) |
-| `ApplyAccountCredit` | `apply_account_credit` | `credit_write` | `customer` | Admin | $0.25 | no (money-equivalent) |
+Every support write passes one of five `approve` boundaries. The
+developer declared two things per write, and they are not the same
+(see §13 for what an operator must know):
 
-The role gradient encodes blast radius: the two Admin contracts move
-money (refund, goodwill credit); the three Reviewer contracts are
-customer-facing or state changes, two of which are reversible.
+- the **contract data** each `*_approval_contract` agent returns, which
+  the eval suite checks (role gradient, ceiling, reversibility);
+- the **route `@approval` policy**, which `corvid serve` enforces when a
+  person calls the route.
+
+| Approval label | Tool | Effect | Contract role / ceiling / reversible (eval-checked) | Route `@approval` serve enforces (role, expiry, ceiling) |
+|---|---|---|---|---|
+| `SendSupportReply` | `send_support_reply` | `support_write` | Reviewer / $0.05 / no | `reviewer`, 15 min, $5 |
+| `IssueSupportRefund` | `issue_support_refund` | `refund_write` | Admin / $0.25 / no | `reviewer`, 10 min, $1000 |
+| `EscalateTicket` | `escalate_ticket` | `escalate_write` | Reviewer / $0.05 / yes | `reviewer`, 15 min, $10 |
+| `CloseTicket` | `close_ticket` | `ticket_write` | Reviewer / $0.05 / yes | `reviewer`, 15 min, $10 |
+| `ApplyAccountCredit` | `apply_account_credit` | `credit_write` | Admin / $0.25 / no | `reviewer`, 10 min, $1000 |
+
+The contract data encodes the intended blast radius: the two Admin
+contracts move money (refund, goodwill credit). The served routes do not
+yet enforce it: every route's `@approval` names the `reviewer` role, so
+any reviewer can approve a refund or a credit. Treat the Admin column as
+the policy your reviewers follow by hand until the route policies are
+aligned with the contracts.
 
 ### What the Customer Support Agent does NOT do
 
 - **It does not reply without policy grounding.** Every `SupportDraftReply`
-  carries a `PolicyCitation`; the draft contract fails without it. The
-  agent does not improvise customer-facing answers.
+  carries a `PolicyCitation`; the draft contract fails without it.
 - **It does not send a reply, issue a refund, escalate, close, or credit
-  without human approval.** Every one of those tools is `dangerous` and
-  the compiler rejects callers that lack a matching `approve <Label>(...)`
-  boundary. Drafting a reply is allowed; *sending* it without approval
-  does not compile.
-- **It does not talk to real provider APIs in the default mode.** The
-  default `CORVID_CONNECTOR_MODE=mock` keeps every connector offline with
-  deterministic fixtures so `corvid eval` and `corvid replay` stay
-  reproducible.
-- **It does not store raw customer PII in the database.** The DB holds
-  fingerprints (`customer_fingerprint`, `subject_fingerprint`,
-  `body_fingerprint`) and provenance ids. Raw ticket bodies live in the
-  ticketing provider, not at rest in the app DB.
-- **It does not auto-resolve or auto-refund.** The three cron jobs scan,
-  aggregate, and reindex — none of them sends, refunds, escalates, or
-  closes. Those are human-approved actions only.
+  without human approval.** Every one of those operations is `dangerous` and
+  the compiler rejects a call without a prior `approve <Label>(...)`
+  (`E0101`, see [docs/reference/errors.md](../../../../docs/reference/errors.md);
+  proved by the five fixtures in [`adversarial/`](../adversarial/)).
+  Drafting a reply is allowed; *sending* it without approval does not
+  compile.
+- **It does not talk to a real provider unless you say so.** The read
+  routes return fixed demo values, so `corvid eval` and `corvid replay`
+  stay reproducible. The writes go through the `helpdesk` connector, and
+  `corvid serve` refuses to start until the operator names its mode:
+  `mock` answers a mock receipt, `real` calls the helpdesk (§12).
+- **It does not store raw customer PII in its schema.** The migrations
+  hold fingerprints (`customer_fingerprint`, `subject_fingerprint`,
+  `body_fingerprint`) and provenance ids, not raw ticket bodies.
+- **It does not auto-resolve or auto-refund.** The three scheduled agents
+  use only `ticket_read` or `policy_search`; none of them can call a
+  write operation.
 
 ### Service-level objectives
 
-- Availability: 99.9 % monthly for `GET /tickets/triage` and
-  `/replies/draft`; 99.5 % for `POST /replies/send`, `/refunds/issue`,
-  `/tickets/*`, `/credits/apply` (lower because approval-gated).
-- Latency (p99): `/tickets/triage` < 1200 ms, `/replies/draft` < 1500 ms
-  (both involve the policy search + model). Approved sends/refunds are
-  async through the durable-job pool — see §15.
+These are targets the operator sets and measures; Corvid does not
+measure them for you (§9).
+
+- Availability: 99.9 % monthly for `GET /tickets/triage/mock` and
+  `GET /replies/draft/mock`; 99.5 % for the five `POST` write routes
+  (lower because approval-gated).
+- Latency (p99): the triage and draft routes under 1200 ms and 1500 ms.
 - Grounding integrity: 100 % of drafted replies carry a policy citation.
   Any ungrounded reply is a Sev-2.
-- SLA integrity: `sla_breach_scan` runs every hour without a miss; a
-  missed scan that lets a ticket breach undetected is a Sev-3.
+- SLA integrity: the hourly SLA scan fires every hour; a missed scan that
+  lets a ticket breach undetected is a Sev-3.
 
 ---
 
@@ -117,57 +144,65 @@ customer-facing or state changes, two of which are reversible.
 
 ### Process layout
 
-The Support agent runs as a single Corvid server binary plus a SQLite or
-Postgres backing store plus the policy corpus index. The binary is built
-from `src/main.cor` via `corvid build --target=server`. In production it
-is wrapped in a distroless OCI image; the same binary serves all HTTP
-routes, runs the durable-job pool, the scheduler, the OTLP exporter, and
-the metrics endpoint.
+Two Corvid processes run the app. Both are the `corvid` binary; neither
+is a separately built server binary.
 
 ```
-+---------------------------+
-|   corvid jobs run         |
-|   (durable job pool,      |  <-- sla_breach_scan (hourly),
-|    in-process)            |       nightly_csat_rollup,
-+---------------------------+       policy_reindex
-            |
-            v
-+---------------------------+
-|   corvid runtime          |  <-- typed effects, approvals,
-|   (HTTP routes,           |       policy-grounded posture, replay
-|    scheduler,             |       quarantine
-|    OTLP exporter,         |
-|    /metrics)              |
-+---------------------------+
-            |
-   +--------+--------+
-   |        |        |
-   v        v        v
-+------+ +--------+ +-----------+
-| DB   | | Policy | | Ticketing |
-| (5   | | corpus | | provider  |
-|  migs| | index  | | (real     |
-| / 20 | | (cite  | |  mode)    |
-| tbls)| |  source| |           |
-+------+ +--------+ +-----------+
++-----------------------------------+
+| corvid schedule run               |  <-- the three `schedule`
+|   --source src/main.cor           |      declarations; durable queue
+|   (queue: target/corvid-jobs.sqlite)     + worker pool
++-----------------------------------+
++-----------------------------------+
+| corvid serve src/main.cor         |  <-- HTTP routes, Google sign-in,
+|   --mode mock|real                |      approval queue, /healthz,
+|   (state: $CORVID_SERVE_DATA_DIR) |      /readyz, /openapi.json,
+|                                   |      helpdesk writes
++-----------------------------------+
 ```
+
+- `corvid serve` compiles `src/main.cor` and serves every declared route,
+  the sign-in routes for the `identity` block, the approval endpoints
+  (`/__approvals`), `/healthz`, `/readyz`, `/.well-known/corvid` and
+  `/openapi.json` (see crates/corvid-cli/src/serve_cmd.rs).
+- `corvid schedule run --source src/main.cor` registers the three
+  `schedule` declarations in a durable SQLite queue and fires them
+  through a worker pool (see crates/corvid-cli/src/commands/schedule.rs).
+
+There is no OTLP exporter, `/metrics` endpoint or policy index in this
+process layout (§8, §9).
 
 ### Data classes
 
-The Support agent processes three data classes; the compiler enforces
-that each effect carries one and refuses to cross boundaries without an
-approval:
+The effects declare three data classes:
 
-- `customer` — ticket content fingerprints, draft reply bodies, escalation
-  and close state. Effects: `ticket_read`, `support_ai`, `support_write`,
+- `customer` — `ticket_read`, `support_ai`, `support_write`,
   `escalate_write`, `ticket_write`.
-- `internal` — the policy corpus the replies cite. Effect: `policy_search`.
-- `financial` — refunds and account credits (money or money-equivalent).
-  Effects: `refund_write`, `credit_write`.
+- `internal` — `policy_search`.
+- `financial` — `refund_write`, `credit_write`.
 
 ### Storage surfaces
 
-- **Database** (5 migrations, 20 tables):
+- **Runtime state `corvid serve` keeps** (see
+  crates/corvid-cli/src/serve_cmd.rs and
+  crates/corvid-cli/src/serve_auth/context.rs). With
+  `CORVID_SERVE_DATA_DIR` set, these live as SQLite files in that
+  directory; without it they are in memory and lost on restart:
+  - `approvals.sqlite` — the approval queue (`approval_queue`) and its
+    audit trail (`approval_queue_audit`).
+  - `auth.sqlite` — signed-in actors, sessions, role grants
+    (`auth_actor_roles`) and authorization decisions
+    (`auth_audit_events`).
+  - `held_requests.sqlite` — each request waiting for its approval
+    (agent and arguments), so an approval decided after a restart still
+    runs it (crates/corvid-cli/src/serve_cmd/held_requests.rs).
+  - `activity.sqlite` — each signed-in person's action history.
+- **Runtime state `corvid schedule run` keeps**: the durable queue file
+  given by `--state` (default `target/corvid-jobs.sqlite`), holding
+  schedules, jobs, attempts and checkpoints.
+- **The app's designed schema** (5 migrations, 20 tables) in
+  [`migrations/`](../migrations/). `corvid migrate up` applies it (§6),
+  but no route in the reference app reads or writes these tables:
   - Support domain (`0001`/`0002`/`0005`, 8 tables): `support_tickets`,
     `support_policy_citations`, `support_draft_replies`,
     `support_sla_jobs`, `support_approval_audits`, `support_escalations`,
@@ -177,60 +212,62 @@ approval:
   - Approvals + jobs + lineage (`0004`, 5 tables): `approvals`,
     `audit_events`, `queue_jobs`, `queue_job_checkpoints`,
     `trace_lineage`.
-- **Policy corpus index**: the searchable index of support policies that
-  every reply cites. Rebuildable via `policy_reindex`. It is the
-  grounding source — a stale or empty index is a grounding incident.
-- **Ticketing provider** (real mode only): the external system holding
-  raw ticket content. Reached read-only via the tickets connector;
-  writes (reply send, status change) go through the approval-gated tools.
+
+  The runtime's own approval, session and job records live in the files
+  above, not in these tables.
 
 ### Connector layout
 
-The Support agent's three connectors are:
+The design names three connectors — `tickets_connector` (`ticket_read`),
+`policy_connector` (`policy_search`) and `support_ai_connector`
+(`support_ai`) — and the schema manifest counts them. None is declared
+in `src/main.cor` yet: the effects exist, and the agents that use them
+return fixed values.
 
-- `tickets_connector` (effect: `ticket_read`) — reads tickets from the
-  ticketing provider (Zendesk, Intercom, or a CSV import).
-- `policy_connector` (effect: `policy_search`) — searches the policy
-  corpus and returns `PolicyCitation`s with provenance.
-- `support_ai_connector` (effect: `support_ai`) — runs the bounded
-  triage/draft model. Bounded trust: it drafts grounded replies, it does
-  not invent policy.
+One connector is declared: `helpdesk`, which carries the five writes
+(see the `connector helpdesk` block in [`src/main.cor`](../src/main.cor)):
 
-The write effects (`support_write`, `refund_write`, `escalate_write`,
-`ticket_write`, `credit_write`) route through the runtime's `HttpRuntime`
-to the ticketing / billing providers; they are approval-gated and fail
-closed without approval.
+| Operation | Effect | Real call | Mock receipt |
+|---|---|---|---|
+| `send_support_reply` | `support_write` | `POST /replies` | `status` `"mock"` |
+| `issue_support_refund` | `refund_write` | `POST /refunds` | `status` `"mock"` |
+| `escalate_ticket` | `escalate_write` | `POST /escalations` | id `"mock-escalation"`, `status` `"mock"` |
+| `close_ticket` | `ticket_write` | `POST /closures` | id `"mock-closure"`, `status` `"mock"` |
+| `apply_account_credit` | `credit_write` | `POST /credits` | id `"mock-credit"`, `status` `"mock"` |
+
+The block declares `base_url: "https://helpdesk.example.com/api"` (a
+placeholder the integrator replaces), `auth:
+bearer(secret("HELPDESK_TOKEN"))`, `timeout: 10s`, `redirects: never`,
+`published: no` and `modes: [mock, real]`. Each operation is `dangerous`,
+so it runs only after its `approve` boundary (§13).
 
 ### The triage → draft → approve → send pipeline
 
 The core customer-facing flow is four stages, and the grounding +
 approval guarantees live at specific points in it:
 
-1. **Triage** (`GET /tickets/triage`, effects `ticket_read`,
-   `policy_search`, `support_ai`). Reads the ticket, searches the policy
-   corpus, and classifies the ticket with a confidence. The triage
-   already carries a `PolicyCitation` — grounding starts here, not at
-   draft time.
-2. **Draft** (`GET /replies/draft`, same effects). Produces a
+1. **Triage** (`GET /tickets/triage/mock`, effects `ticket_read`,
+   `policy_search`, `support_ai`). Returns the demo ticket classified
+   with a confidence and a `PolicyCitation` — grounding starts here.
+2. **Draft** (`GET /replies/draft/mock`, same effects). Returns a
    `SupportDraftReply` that inherits the triage's citation. The draft
    contract (`support_triage_contract_valid`) fails if the reply is not
    grounded, its citation has no provenance, or its approval label is
-   wrong. An ungrounded draft never leaves this stage.
-3. **Approve** (`corvid approvals approve`, or the queue UI). A human
-   `Reviewer` checks the draft and its citation and approves the
-   `SendSupportReply` contract. This is the point where a human takes
-   responsibility for the customer-facing message.
+   wrong.
+3. **Approve** (`POST /__approvals/<id>/approve`). A signed-in person with
+   the `reviewer` role checks the request and approves it. This is the
+   point where a human takes responsibility for the customer-facing
+   message.
 4. **Send** (`POST /replies/send`, effect `support_write`, gated by
-   `approve SendSupportReply`). Only an approved draft reaches the
-   provider. The compiler guarantees `send_support_reply` cannot be
-   called without the `approve` boundary.
+   `approve SendSupportReply`). The first call answers `202` with an
+   approval id; the send runs only when a reviewer approves. The compiler
+   guarantees `send_support_reply` cannot be called without the `approve`
+   boundary.
 
-The invariant that matters operationally: **grounding is enforced at
-stage 2 (draft), human responsibility at stage 3 (approve), and the
-compiler gate at stage 4 (send).** A failure at any stage stops the
-pipeline rather than shipping an ungrounded or unapproved message. The
-refund, escalate, close, and credit flows skip stages 1–2 (no draft) but
-share stages 3–4 (approve + compiler-gated execute).
+**Grounding is enforced at stage 2 (draft, in the contract the eval
+checks), human responsibility at stage 3 (approve), and the compiler
+gate at stage 4 (send).** The refund, escalate, close, and credit flows
+skip stages 1–2 but share stages 3–4.
 
 ---
 
@@ -238,37 +275,61 @@ share stages 3–4 (approve + compiler-gated execute).
 
 ### Prerequisites
 
-- Corvid toolchain installed (`corvid --version` reports a tag in the
-  `35V2` series).
-- SQLite 3.40+ (default) or Postgres 14+ (set `CORVID_DATABASE_URL` to a
-  `postgres://` URL).
-- A writable `target/` directory in the workspace root.
+- Corvid toolchain installed. `corvid --version` prints
+  `<version> (<commit>, <date>)`, for example `0.0.1 (e8efa23,
+  2026-06-04)` (see crates/corvid-cli/src/cli/root.rs).
+- `sqlite3`, only if you want to load the designed schema and seed data.
+- A writable `target/` directory.
 
 ### First-time local boot
 
 ```
 # from the repo root
 cd examples/backend/customer_support_agent
-export CORVID_APP_ENV=local              # local | staging | production
-export CORVID_CONNECTOR_MODE=mock        # default; keeps everything offline
-export CORVID_DATABASE_URL=sqlite:target/support.db
-export CORVID_REQUIRE_APPROVALS=true     # default; fail closed on every dangerous tool
 corvid check src/main.cor
-corvid migrate --database-url=$CORVID_DATABASE_URL --dir=migrations
-corvid seeds load seeds/demo.sql
-corvid serve src/main.cor --listen 127.0.0.1:8088
+export CORVID_OAUTH_GOOGLE_CLIENT_ID=local-placeholder
+export CORVID_OAUTH_GOOGLE_CLIENT_SECRET=local-placeholder
+corvid serve src/main.cor --mode mock --listen 127.0.0.1:8088
 ```
 
-If everything is wired correctly, `corvid serve` exposes the routes on
-port 8088. `GET /config` returns the
-`SupportConfig("customer_support_agent", "mock", true)` envelope — note
-`policy_required = true`.
+- The app declares the `helpdesk` connector, so `corvid serve` refuses
+  to start without `--mode mock` or `--mode real` (`E5205 Connector mode
+  not selected`); there is no default. Use `mock` locally: an approved
+  write answers a mock receipt and calls nothing (tested in
+  crates/corvid-cli/tests/reference_app_writes.rs).
+- The `identity support_users` block declares Google sign-in, so
+  `corvid serve` refuses to start until both
+  `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`
+  are set and non-blank (see crates/corvid-cli/src/serve_auth/provider.rs;
+  tested in crates/corvid-cli/tests/serve_smoke.rs, which starts this app
+  with placeholder values). Placeholders are enough to serve the `GET`
+  routes; signing in needs a real Google OAuth client.
+- Without `CORVID_SERVE_DATA_DIR`, approvals, the requests they hold and
+  sessions live in memory; the startup banner says so.
+- `--listen` defaults to `127.0.0.1:8080`; `--host` and `--port` override
+  its halves.
+
+The startup banner lists every route, marks the five write routes
+`(approval-gated -> 202 + queued)`, and lists the `/__approvals` and
+`/auth/...` endpoints (see crates/corvid-cli/src/serve_cmd.rs).
+`GET /config` returns `SupportConfig("customer_support_agent", "mock",
+true)` — `connector_mode` there is a literal in the source, not the
+mode `corvid serve` was started with.
+
+The designed schema and demo rows are separate from `corvid serve`. To
+inspect them, apply them to a scratch database (§6):
+
+```
+corvid migrate up --dir migrations --database target/support.sqlite
+sqlite3 target/support.sqlite < seeds/demo.sql
+```
 
 ### Smoke test the local boot
 
 In a second shell:
 
 ```
+curl -s http://127.0.0.1:8088/healthz -o /dev/null -w '%{http_code}\n'   # 200
 curl -s http://127.0.0.1:8088/schema | jq
 curl -s http://127.0.0.1:8088/tickets/triage/mock | jq '.grounded, .confidence'
 curl -s http://127.0.0.1:8088/replies/draft/mock | jq '.grounded, .approval_label'
@@ -277,10 +338,13 @@ curl -s http://127.0.0.1:8088/jobs/sla-breach-scan/mock | jq '.contract.job_kind
 curl -s http://127.0.0.1:8088/eval/dashboard/mock | jq '.approval_gated_writes'
 ```
 
-Expected: `grounded` is `true`, `approval_label` is `SendSupportReply`,
-`approval_gated_writes` is `5`. If `grounded` is ever `false` or a draft
-lacks a citation, *do not deploy* — the policy-grounding invariant has
-regressed.
+Expected: `grounded` is `true`, `confidence` is `0.9`, `approval_label` is
+`SendSupportReply`, `replay_key` is `support:sla:ticket-1`, `job_kind` is
+`sla_breach_scan`, `approval_gated_writes` is `5`. `GET /schema` is
+checked for every reference app in
+crates/corvid-cli/tests/serve_smoke.rs. If `grounded` is ever `false` or a
+draft lacks a citation, *do not deploy* — the policy-grounding invariant
+has regressed.
 
 ### Run the typed eval suite
 
@@ -288,10 +352,13 @@ regressed.
 corvid eval evals/support_ops_eval.cor
 ```
 
-Must exit 0 with `values: 11/11 passed`. The suite covers the maturity
-bar minima, the five approval contracts, the role/reversibility
-gradient, the three cron schedules, job bounding, and the policy-grounded
-posture (case 11).
+Must exit 0 (tested in crates/corvid-cli/tests/reference_apps.rs). The
+report prints `values: 11/11 passed`: one eval with eleven assertions
+covering the maturity-bar minima, the five approval contracts, the
+role/reversibility gradient, cost ceilings, the three cron schedules, job
+bounding, replay keys, the mock default, label uniqueness, and the
+policy-grounded reply. The JSON and HTML reports land under
+`evals/target/eval/support_ops_eval/`.
 
 ### Confirm the adversarial gates
 
@@ -303,9 +370,10 @@ corvid check adversarial/ungated_close_ticket.cor            # → E0101
 corvid check adversarial/ungated_apply_account_credit.cor    # → E0101
 ```
 
-Each must exit `1` with `E0101 — dangerous tool called without a prior
-approve`. The declarative `adversarial/ungrounded_reply.json` is the
-sixth named threat (no ungrounded reply).
+Each must fail with `E0101` (a `dangerous` tool called without a matching
+prior `approve`); CI checks it (`every_adversarial_program_is_refused_with_the_code_it_promises` in `crates/corvid-cli/tests/reference_apps.rs`). The declarative `adversarial/ungrounded_reply.json` is
+the sixth named threat (no ungrounded reply); no command runs it — it
+states the rule the draft contract and eval case 11 enforce.
 
 ### Promote a new fixture
 
@@ -313,8 +381,11 @@ sixth named threat (no ungrounded reply).
 corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
-The promotion writes a `corvid.eval.lineage_fixture.v1` record, checked
-into git so the next release replays it deterministically.
+The promotion writes `<trace_id>.lineage-eval.json`, a
+`corvid.eval.lineage_fixture.v1` record (see
+crates/corvid-cli/src/eval_cmd/promote.rs and
+crates/corvid-runtime/src/lineage_eval.rs), checked into git so the next
+release replays it deterministically.
 
 ---
 
@@ -322,88 +393,105 @@ into git so the next release replays it deterministically.
 
 ### Topology
 
-The reference deployment is three tiers:
+- **Edge** — TLS termination, rate limit, request id injection. Corvid
+  does not bundle an edge proxy; use `nginx`, `envoy`, or the cloud
+  provider's L7 load balancer.
+- **App** — **one** `corvid serve` replica. Do not run several behind a
+  load balancer yet: sessions, approvals and the requests they hold are
+  SQLite files in one host's `CORVID_SERVE_DATA_DIR`, and a replica on
+  another host does not see them. On the same host, an approval decided
+  after a restart or deploy still runs the request it held (tested in
+  crates/corvid-cli/tests/serve_held_requests.rs,
+  `an_approval_decided_after_a_restart_runs_the_request_it_held`).
+- **Scheduler** — one `corvid schedule run` process per queue state file
+  (§15).
 
-- **Edge** — TLS termination, request authentication, rate limit, request
-  id injection. The agent does not bundle an edge proxy; use `nginx`,
-  `envoy`, or the cloud provider's L7 LB.
-- **App** — N replicas behind the edge. Each runs the HTTP server,
-  durable-job pool, and scheduler. The scheduler uses a per-job advisory
-  lock so only one replica runs each cron tick.
-- **Data** — Postgres primary + read replica + the policy corpus index.
+### Deployment files
 
-### Fly.io reference
-
-`deploy/fly.toml` defines the canonical Fly.io deployment. Key
-parameters:
-
-- `app = "customer-support-agent"`
-- Primary region: `iad`.
-- VM size: `shared-cpu-1x`, 512 MB.
-- Auto-scaling: 1 to 3 replicas; HTTP service on internal port `8080`.
-- `[env]`: `CORVID_CONNECTOR_MODE = "mock"` by default. Production unsets
-  this to `real` only after the operator has verified the ticketing +
-  billing provider credentials are configured (§5) AND the
-  policy-grounding posture has been re-confirmed in the release
-  checklist.
-
-Deploy:
+The deployment files come from the program, so they always match what it
+reads. Generate them where you deploy from:
 
 ```
-flyctl deploy --config deploy/fly.toml
-flyctl logs --app customer-support-agent
-flyctl ssh console --app customer-support-agent --command "corvid ops show"
+corvid deploy compose examples/backend/customer_support_agent --connector-mode real --out deploy/compose   # Dockerfile, docker-compose.yml, .env.example
+corvid deploy paas examples/backend/customer_support_agent --connector-mode real --out deploy/paas         # Dockerfile, fly.toml, render.yaml, secrets.example
+corvid deploy k8s examples/backend/customer_support_agent --connector-mode real --out deploy/k8s           # deployment.yaml
 ```
 
-Archive each production `corvid ops show` snapshot under
-`ops/snapshots/<YYYY-MM-DD>.json` so audits can diff a release against
-the deployed surface.
+The app declares the `helpdesk` connector, so `--connector-mode mock` or
+`--connector-mode real` is required: the generator refuses to write
+files without it and never picks one (see
+crates/corvid-cli/src/deploy_cmd/needs.rs; tested in
+crates/corvid-cli/tests/deploy_manifests.rs). The same holds for
+`corvid deploy package`. Choose `mock` for a staging deploy that must not
+reach the helpdesk, and `real` only when the agent may send replies and
+move money (§12).
 
-### Kubernetes reference
+Each file names every variable the program reads at start — for this app
+`CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`,
+plus `HELPDESK_TOKEN` when the mode is `real` (see
+crates/corvid-cli/src/deploy_cmd/needs.rs and
+crates/corvid-driver/src/program_requirements.rs). The image runs
+`corvid serve /app/src/main.cor` with the chosen mode and health-checks
+`/healthz` and `/readyz` (see crates/corvid-cli/src/deploy_cmd/mod.rs).
 
-`deploy/k8s/` defines the canonical Kubernetes deployment in six files:
-`namespace.yaml`, `configmap.yaml`, `secret.example.yaml` (template),
-`service.yaml` (ClusterIP API + headless worker metrics + PVC),
-`deployment-api.yaml` (2 replicas, RollingUpdate, `/schema` probes),
-`deployment-worker.yaml` (durable job pool).
+Add yourself what the generator does not set:
 
-Deploy:
+- `CORVID_SERVE_DATA_DIR` on a volume that outlives a deploy, so
+  approvals, the requests they hold and sessions survive a restart.
+- `CORVID_CSRF_SECRET`, so CSRF tokens survive a restart.
+- `CORVID_PUBLIC_URL`, the external origin, so the Google callback URL is
+  `https://<origin>/auth/google/callback` rather than one built from the
+  request's `Host` (see crates/corvid-cli/src/serve_auth/routes.rs).
+- The `corvid schedule run` process, which the generated files do not
+  start.
 
-```
-kubectl apply -f deploy/k8s/namespace.yaml
-kubectl apply -f deploy/k8s/configmap.yaml
-kubectl apply -f deploy/k8s/secret.example.yaml   # after editing real values
-kubectl apply -f deploy/k8s/service.yaml
-kubectl apply -f deploy/k8s/deployment-api.yaml
-kubectl apply -f deploy/k8s/deployment-worker.yaml
-kubectl -n support rollout status deploy/support-api
-```
+The generated names are the app folder's name written as a DNS label,
+`customer-support-agent`, which Kubernetes and Fly.io accept (see
+`app_name_of` in `crates/corvid-cli/src/deploy_cmd/mod.rs`).
 
-### Docker Compose (single-host)
-
-```
-cd examples/backend/customer_support_agent
-docker compose -f deploy/docker-compose.yml up -d
-docker compose -f deploy/docker-compose.yml exec support corvid ops show
-```
+- Fly.io: `fly deploy --config deploy/paas/fly.toml`, or `corvid ship --to
+  fly` to build and deploy in one step.
+- Kubernetes: `kubectl apply -f deploy/k8s/deployment.yaml` (it reads the
+  secrets from a Secret named `<app>-secrets`).
+- Docker Compose: `docker compose -f deploy/compose/docker-compose.yml up -d`.
 
 ### Boot sequence
 
-1. Read env. If any `CORVID_*` variable is malformed, exit non-zero.
-2. Connect to the DB. Five-attempt exponential backoff, then exit
-   non-zero so the orchestrator restarts the pod.
-3. Run migrations 0001 → 0005 (idempotent — see §6).
-4. If `CORVID_CONNECTOR_MODE=real`, verify ticketing + billing provider
-   credentials are present; fail closed if not.
-5. Confirm the policy corpus index is non-empty (a support agent that
-   can't ground replies should not serve drafts); if empty, run
-   `policy_reindex` before binding the listener.
-6. Start the OTLP exporter and `/metrics` endpoint.
-7. Start the durable-job pool; resume expired-lease jobs as `retryable`.
-8. Start the scheduler; compute next-fire timestamps for the 3 crons.
-9. Bind the HTTP listener.
+What `corvid serve` does at start, in order (see
+crates/corvid-cli/src/serve_cmd.rs, `cmd_serve`):
 
-If steps 1–5 fail, the binary exits and the orchestrator restarts it.
+1. Compile `src/main.cor`. A compile error prints the diagnostics and
+   exits `1`.
+2. Check contract closure: every route the contract advertises must be
+   executable by this runtime, or it exits `1` naming each route.
+3. Resolve `CORVID_SERVE_DATA_DIR` if set (creating it); a directory that
+   cannot be created exits `1`.
+4. Resolve the `identity` block: missing or blank Google client variables
+   exit `1` naming them.
+5. Open the approval queue and activity store (on disk under the data
+   directory, otherwise in memory).
+6. Check the connector mode: without `--mode mock` or `--mode real` it
+   refuses to start with `E5205 Connector mode not selected` (tested in
+   crates/corvid-cli/tests/reference_app_writes.rs).
+7. Build the Application Contract and OpenAPI document served at
+   `/.well-known/corvid` and `/openapi.json`.
+8. Open the held-request store (`held_requests.sqlite` under the data
+   directory, otherwise in memory). With a data directory, an
+   approval-gated route or action whose parameter cannot be stored
+   faithfully (a `Secret` or an upload) exits `1` naming it; this app
+   has none (see `unholdable_entry_points` in
+   crates/corvid-cli/src/serve_cmd/held_requests.rs).
+9. Bind the listener. A bind failure exits non-zero.
+
+`corvid serve` does not connect to a database, run migrations, retry a
+connection, start the scheduler, call the helpdesk, or check a policy
+index at start; it reads no other `CORVID_*` variable for this app. Run migrations as a
+separate step (§6) and the scheduler as a separate process (§15).
+`/healthz` and `/readyz` answer `200` as soon as the listener is up; they
+check nothing deeper.
+
+On `SIGTERM` or Ctrl-C the server stops accepting connections and drains
+active requests for up to 30 seconds.
 
 ---
 
@@ -411,67 +499,84 @@ If steps 1–5 fail, the binary exits and the orchestrator restarts it.
 
 ### Inventory
 
-The Support agent stores four classes of secrets:
+What the running app reads:
 
-- **Database credentials** — Postgres URL or SQLite path. Read at boot;
-  never logged.
-- **Ticketing-provider credentials** — API token/OAuth for the ticketing
-  system. Stored only in `connector_tokens` (encrypted with the
-  connector-token key), never in env.
-- **Billing-provider credentials** — for refunds and account credits.
-  Same storage rules; this is the highest-value secret (it moves money).
-- **Connector-token key + auth secrets** — `CORVID_CONNECTOR_TOKEN_KEY`
-  (AES-256), `CORVID_API_KEY_PEPPER` (Argon2id pepper),
-  `CORVID_SESSION_SIGNING_KEY`, `CORVID_CSRF_SECRET`. Injected from the
-  secret manager at boot.
+- **`CORVID_OAUTH_GOOGLE_CLIENT_ID` / `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`**
+  — the Google OAuth client for the `identity` block. Read at start;
+  missing or blank refuses to start (see
+  crates/corvid-cli/src/serve_auth/provider.rs).
+- **`CORVID_CSRF_SECRET`** — the HMAC secret for CSRF double-submit
+  tokens. Optional: without it each process generates a random 32-byte
+  secret, so tokens stop working after a restart (see
+  crates/corvid-cli/src/serve_auth/context.rs).
+- **`HELPDESK_TOKEN`** — the bearer token the `helpdesk` connector sends
+  as `Authorization: Bearer $HELPDESK_TOKEN` on every real write. It is a
+  declared secret (`secret("HELPDESK_TOKEN")` in the `connector helpdesk`
+  block), and must be set when the app runs with `--mode real`. In
+  `--mode mock` nothing is sent.
+- **The data directory** (`CORVID_SERVE_DATA_DIR`) — not a secret, but it
+  holds sessions and the approval trail; restrict it to the server's
+  user.
+
+What the integrator adds when the design's read connectors are wired in:
+the ticketing-provider credentials. Corvid reads a program's secrets by
+the literal names its source passes to `secret("...")`, and `corvid
+deploy` then lists them; today the source reads one, `HELPDESK_TOKEN`.
 
 ### Where to store them
 
-- **Production:** secret manager (Vault, AWS SM, GCP SM, K8s Secret).
-  Never in env files committed to git, never in `configmap.yaml`.
-- **Staging:** same, in a separate secret namespace.
+- **Production:** a secret manager (Vault, AWS SM, GCP SM, a Kubernetes
+  Secret). Never in env files committed to git.
+- **Staging:** the same, in a separate secret namespace.
 - **Local:** a developer-private `.env.local` (gitignored). Never check
-  in real provider credentials; use mock connectors.
+  in real provider credentials.
 
 ### Rotation
 
-- **DB credentials** — rotate quarterly via mint-new-user → update secret
-  → roll deploy → drop old user.
-- **Ticketing-provider credentials** — rotate per provider policy.
-- **Billing-provider credentials** — rotate quarterly at minimum; treat a
-  suspected leak as a Sev-1 (it can move money) and rotate immediately,
-  which pauses real-mode refunds/credits until the new credential is
-  verified.
-- **Connector-token key** — rotate annually or on suspected compromise
-  via `corvid auth keys rotate --kind connector-token` under a
-  maintenance window.
-- **API-key pepper / session signing / CSRF secret** — pepper rotation
-  invalidates API keys, session signing rotates every 30 days with a
-  15-minute grace, CSRF secret rotates immediately.
+- **Google OAuth client secret** — rotate in the Google console, update
+  the secret, restart `corvid serve`. Existing sessions stay valid.
+- **`CORVID_CSRF_SECRET`** — changing it invalidates outstanding CSRF
+  tokens; signed-in pages fetch a fresh one.
+- **`HELPDESK_TOKEN`** — in `real` mode it is sent with every write,
+  refunds and credits included, so treat a suspected leak as a Sev-1 (it can move money): rotate
+  it at the helpdesk, update the secret, restart `corvid serve`.
+
+Corvid has no command that rotates these for you.
 
 ### What never gets logged
 
-- Plaintext provider credentials or customer PII.
-- Raw ticket bodies or reply bodies (only fingerprints).
-- Policy citation text (only the citation id + provenance id).
-- Approval payloads beyond the `approval_id` and target type.
-
-The redaction policy is enforced by the runtime's `redaction_policy_hash`
-on every trace span; a span missing it or not matching the active policy
-is dropped and an alert fires (§9).
+- `--access-log` writes only the method, matched route, status and
+  elapsed time per request (see crates/corvid-cli/src/serve_cmd.rs,
+  `log_request`).
+- A failed approved execution answers with a public sentence, never the
+  error's own text; the full detail goes to the server log.
+- The app declares `traces: none`, so served requests are not recorded
+  (§8).
 
 ---
 
 ## 6. Migrations — apply, drift, rollback
 
+`corvid migrate` applies the SQL files in `migrations/` to a SQLite file
+and records each applied file's SHA-256 in a state file (see
+crates/corvid-cli/src/cli/migrate.rs and
+crates/corvid-cli/src/migrate_cmd.rs; tested in
+crates/corvid-cli/tests/migrate.rs). The app declares no `database`
+block, so give the database with `--database`.
+
 ### Applying migrations
 
 ```
-corvid migrate --database-url=$CORVID_DATABASE_URL --dir=migrations
+corvid migrate status --dir migrations --database target/support.sqlite
+corvid migrate up     --dir migrations --database target/support.sqlite
 ```
 
-Migrations are idempotent: every migration begins with the schema-version
-check. Re-running an applied migration is a no-op.
+`--database` defaults to `target/corvid.sqlite` and `--state` to
+`target/corvid-migrations.json`. `up` applies pending files in order in
+one transaction. Re-running is safe because applied files are tracked by
+name and hash, not because the SQL checks anything: the files are plain
+`CREATE TABLE` statements and would fail if run twice by hand. `--dry-run`
+reports without applying.
 
 ### The five migrations
 
@@ -482,63 +587,63 @@ check. Re-running an applied migration is a no-op.
   `sessions`, `api_keys`, `permissions`.
 - `0004_approvals_and_durable_jobs.sql` — `approvals`, `audit_events`,
   `queue_jobs`, `queue_job_checkpoints`, `trace_lineage`.
-- `0005_support_operations.sql` — backing tables for the three new write
-  surfaces: `support_escalations`, `support_ticket_closures`,
-  `support_account_credits`.
+- `0005_support_operations.sql` — `support_escalations`,
+  `support_ticket_closures`, `support_account_credits`.
+
+All five apply cleanly in order with the seed data on top (tested in
+crates/corvid-cli/tests/reference_apps.rs,
+`customer_support_agent_triage_and_drafts_are_policy_grounded`).
 
 ### Detecting drift
 
 ```
-corvid migrate --check --database-url=$CORVID_DATABASE_URL --dir=migrations
+corvid migrate status --dir migrations --database target/support.sqlite
 ```
 
-Compares the DB's `schema_version` to the migration directory. Non-zero
-exit on any mismatch. `corvid ops show` includes the schema version and
-each migration's file hash; archive it per release.
+Prints `applied_count`, `pending_count`, `drift_count` and one line per
+migration with its hash. Drift — an applied file whose content changed or
+that disappeared — prints `drift_found: <n>` and exits `1`; `up` refuses
+to run while drift exists. Archive the `status` output per release.
 
 ### Rollback
 
-Support migrations are **forward-only**. There is no `migrate down`. To
-revert: restore the DB from the latest backup before the bad migration
-(§7), roll back the binary, write a fix-forward migration. Forward-only
-protects the `approvals` + `audit_events` + operation tables that are the
-support compliance trail.
+`corvid migrate down` rolls back the latest applied migration by running
+`migrations/down/<name>.down.sql` (`--down-dir` to change it). This app
+ships no down files, so `down` fails naming the missing file: support
+migrations are **forward-only** in practice. To revert: restore the
+database from a backup taken before the bad migration (§7), roll back the
+release, write a fix-forward migration.
 
 ---
 
 ## 7. Backups — what, where, how often
 
-### What gets backed up
+Corvid ships no backup tooling; schedule and retention are the
+operator's policy. What to back up:
 
-- **DB**: full snapshot + WAL ship every 15 min (Postgres) or hot-copy
-  every hour (SQLite).
-- **Approvals + audit_events + the operation tables**: included in the DB
-  backup. These are the record of every executed support operation
-  (reply, refund, escalation, close, credit).
-- **Policy corpus index**: not backed up — rebuildable from the policy
-  source via `policy_reindex`. The source policies themselves live in
-  their system of record (a docs repo or CMS) and are backed up there.
+- **`$CORVID_SERVE_DATA_DIR/approvals.sqlite`** — the approval queue and
+  its audit trail: the record of every approved, denied and expired
+  support write.
+- **`$CORVID_SERVE_DATA_DIR/held_requests.sqlite`** — the request each
+  pending approval will run. Back it up together with
+  `approvals.sqlite`, so a restored approval still has its request.
+- **`$CORVID_SERVE_DATA_DIR/auth.sqlite`** — actors, role grants,
+  sessions, authorization decisions.
+- **`$CORVID_SERVE_DATA_DIR/activity.sqlite`** — per-person action
+  history.
+- **The scheduler's queue file** (`--state`, default
+  `target/corvid-jobs.sqlite`) — schedules, jobs and checkpoints.
+- **The app's database** (once the integrator connects one) and the
+  migration state file.
 
-### Where
+These are SQLite files: copy them with `sqlite3 <file> ".backup
+<dest>"` or a filesystem snapshot, not a plain `cp` of a file in use.
 
-- DB backups: cloud-provider managed object storage in a separate account
-  with cross-region replication and an immutable retention lock. The lock
-  window matches the customer-data retention policy.
-
-### How often
-
-- DB: 15-min WAL ship, hourly base backup, daily verified restore.
-- Verified-restore drill: every Monday 09:00 UTC, staging restores the
-  most recent prod backup and runs the smoke suite (§3). Failure is a
-  Sev-2.
-
-### Retention
-
-- DB backups: governed by the customer-data retention policy; refunds and
-  credits (financial records) follow the financial-records retention
-  window, commonly longer.
-- `approvals` + `audit_events` + operation tables: retained for the full
-  retention window even after tenant offboarding, subject to legal hold.
+A suggested policy to adapt: hourly snapshots of the data directory to
+object storage in a separate account with an immutable retention lock,
+retention matched to the customer-data and financial-records windows,
+and a weekly restore drill that runs the smoke test (§3) against the
+restored files.
 
 ---
 
@@ -546,108 +651,112 @@ support compliance trail.
 
 ### Log streams
 
-- **App log** — structured JSON to stdout. One line per request, one per
-  job state transition, one per error.
-- **Trace log** — OTLP-equivalent JSONL under
-  `target/traces/<date>/<trace_id>.lineage.jsonl`, schema
-  `corvid.trace.lineage.v1`.
-- **Audit log** — written to `audit_events` on every approval
-  approve/deny and every executed support write. Never logged to stdout.
+- **Startup banner** — stdout: the listen address, whether state is on
+  disk or in memory, every route, and the admin endpoints.
+- **Access log** — with `corvid serve --access-log`, one JSON line per
+  request on stderr: `{"event":"http_request","method",...,"route",
+  "status","elapsed_ms"}` (see crates/corvid-cli/src/serve_cmd.rs).
+- **Errors** — stderr: start refusals, and the full detail of a failed
+  approved execution.
+- **Scheduler** — `corvid schedule run` prints each registered schedule,
+  each tick that enqueued fires, and a final `result:` line.
 
-### What every trace must include
+### Request traces
+
+The app declares `traces: none`, so `corvid serve` records no per-request
+trace (see crates/corvid-cli/src/serve_cmd/request_traces.rs). To record
+them, declare a `traces:` block with `location:` and `keep:`; each
+request is then written under that location and its run id returned in
+the `Corvid-Run` response header.
+
+Scheduled jobs of `@replayable` agents record per-job traces under
+`target/trace/jobs/<job_id>.jsonl`, which `corvid jobs replay` reads
+(§15).
+
+### Lineage records
+
+The checked-in traces under [`traces/`](../traces/) use the
+`corvid.trace.lineage.v1` schema. Each record carries:
 
 - `kind` ∈ `{ route, job, agent, prompt, tool, approval, db, retry,
-  error, eval, review }`.
-- `status` ∈ `{ ok, failed, denied, pending_review, replayed, redacted }`.
-- `replay_key` — populated for every durable-job and approval span.
-- `effect_ids` — the typed effects exercised; empty for read-only spans.
-- `redaction_policy_hash` — must match the runtime's active policy.
+  error, eval, review, parallel, parallel_branch }` and `status` ∈ `{ ok,
+  failed, denied, pending_review, replayed, redacted, cancelled }` (see
+  crates/corvid-runtime/src/lineage.rs).
+- `replay_key`, `effect_ids`, `approval_id`, `data_classes` and the
+  redaction fields.
 
-### Audit event kinds
+### Approval audit events
 
-The `audit_events.event_kind` column is the support compliance
-vocabulary:
+The approval trail lives in `approval_queue_audit` in
+`$CORVID_SERVE_DATA_DIR/approvals.sqlite`. Its `event_kind` vocabulary
+(see crates/corvid-runtime/src/approval_queue.rs):
 
-| event_kind | When | Joins to |
-|---|---|---|
-| `approval.request` | a write intent is created | `approvals.id` |
-| `approval.approve` | an approver approves | `approvals.id`, `decided_by_actor_id` |
-| `approval.deny` | an approver denies | `approvals.id`, `decision_reason` |
-| `reply.send` | an approved reply is sent | `approvals.id` |
-| `refund.issue` | an approved refund executes | `approvals.id` |
-| `ticket.escalate` | an approved escalation executes | `support_escalations.id` |
-| `ticket.close` | an approved closure executes | `support_ticket_closures.id` |
-| `credit.apply` | an approved account credit executes | `support_account_credits.id` |
-| `schedule.disable` / `schedule.enable` | a cron schedule is toggled | job kind |
+| event_kind | When |
+|---|---|
+| `created` | a write was queued for approval |
+| `approved` | a reviewer approved it and the held request ran |
+| `denied` | a reviewer denied it |
+| `expired` | it was expired after its deadline |
+| `commented` | a comment was added (CLI) |
+| `delegated` | it was delegated to another actor (CLI) |
 
-Every customer-facing or money-moving event_kind must have a preceding
-`approval.approve` with a matching `approval_id`.
+Each row has `approval_id`, `tenant_id`, `actor_id`, `status_before`,
+`status_after`, `reason`, `trace_id` and `created_ms`. Every approval
+decision through `/__approvals` is also recorded as an authorization
+decision in `auth_audit_events` in `auth.sqlite`. Corvid writes no
+`reply.send`, `refund.issue` or similar event of its own; an executed
+write is the `approved` row for its approval.
 
 ### Where to look
 
-| Symptom | First log to read |
+| Symptom | First thing to read |
 |---|---|
-| `POST /replies/send` returns 403 | `audit_events` for the matching `approval_id`, then the `kind=approval` span |
-| A drafted reply has no citation | the `kind=agent` span for the draft; check the `PolicyCitation` provenance |
-| `sla_breach_scan` did not run | latest `queue_jobs` row with `task=sla_breach_scan`, then the `kind=job` span |
-| Refund executed unexpectedly | `audit_events` for the `approval:issue_refund:*` row and its `approval.approve` event |
-| Policy citations look stale | the `policy_reindex` job trace; the policy corpus index hash |
+| A `POST` write route returns 401 | the caller has no valid session cookie |
+| An approve returns 403 | the response's `error` text (missing role, missing `approvals.decide`, cross-tenant, self-approval, or CSRF) |
+| An approve returns 409 | `approval_already_decided`; `no_pending_invocation` (no held request: serve restarted without `CORVID_SERVE_DATA_DIR`, §13); or `held_request_changed` (the program no longer reads the held request, §13) |
+| An approve returns 500 | `GET /__approvals/<id>` for `last_handler_error`, and the server's stderr |
+| An SLA scan did not run | `corvid jobs dlq` and `corvid jobs inspect --job <id>` on the scheduler's state file |
 
 ### Promoting a trace to an eval fixture
 
 ```
-corvid eval promote target/traces/<date>/<trace_id>.lineage.jsonl \
-    --promote-out evals/promoted
+corvid eval promote traces/<trace>.lineage.jsonl --promote-out evals/promoted
 ```
 
 The agent ships three promoted fixtures under
 [`evals/promoted/`](../evals/promoted/) (support-demo, support-sla-scan,
-support-reply-send); every regression replays them.
+support-reply-send).
 
 ---
 
 ## 9. Metrics and alerting
 
-### What we export
+`corvid serve` exports no metrics: there is no `/metrics` endpoint, no
+OTLP exporter, and no alert routing. Metrics and alerts are the
+operator's to build from the signals that exist:
 
-`/metrics` exposes Prometheus-format counters and histograms:
+| Signal | Where it comes from |
+|---|---|
+| Liveness / readiness | `GET /healthz`, `GET /readyz` (200 once listening) |
+| Request rate, status mix, latency per route | `--access-log` JSON lines on stderr |
+| Pending approvals and their age | `GET /__approvals` (`id`, `action`, `requester_actor_id`, `created_ms`), or `corvid approvals queue --approvals-state $CORVID_SERVE_DATA_DIR/approvals.sqlite --tenant customer-support --status pending` |
+| Approval decisions | `approval_queue_audit` rows (§8) |
+| Failed or dead-lettered scheduled jobs | `corvid jobs dlq --state <queue file>` |
+| Grounding regressions | the smoke test (§3) and `corvid eval` in CI |
 
-- `support_http_requests_total{route,status}` — counter.
-- `support_http_request_duration_seconds{route}` — histogram.
-- `support_job_runs_total{kind,status}` — counter.
-- `support_job_duration_seconds{kind}` — histogram.
-- `support_approval_decisions_total{label,decision}` — counter.
-- `support_approval_pending_age_seconds{label}` — gauge.
-- `support_replies_sent_total` — counter.
-- `support_refunds_issued_cents` — counter (running sum).
-- `support_credits_applied_cents` — counter (running sum).
-- `support_ungrounded_replies_total` — counter (must stay at 0).
-- `support_autonomous_write_attempts_total` — counter (must stay at 0).
-- `support_redaction_policy_mismatch_total` — counter (must stay at 0).
-- `support_replay_quarantine_violations_total{surface}` — counter (must
-  stay at 0 outside intentional fuzz tests).
-- `support_sla_breaches_total` — counter (tickets that breached SLA
-  before being flagged).
-- `support_tickets_open` — gauge.
+Alerts worth building on those signals, with the severities this
+runbook uses:
 
-### Alerts
+| Alert | Severity | First action |
+|---|---|---|
+| A drafted reply without a citation | Sev-2 | Freeze deploys; see incident B |
+| A write executed with no `approved` audit row | Sev-1 | Page security; see incident C |
+| A refund or credit approval pending over 1 h | Sev-3 | Page the on-call reviewer |
+| An SLA scan job dead-lettered | Sev-2 | Rerun and investigate; see incident D |
+| `/healthz` failing | Sev-2 | Restart; check the start refusal on stderr |
 
-| Alert | Condition | Severity | First action |
-|---|---|---|---|
-| `support_ungrounded_replies_total > 0` | any | Sev-2 | Freeze deploys; pull the draft's trace; a reply was produced without a policy citation |
-| `support_autonomous_write_attempts_total > 0` | any | Sev-1 | Page security; a write reached a tool without an approved row |
-| `support_redaction_policy_mismatch_total > 0` | any | Sev-2 | Page on-call; freeze deploys until the policy hash reconciles |
-| `support_replay_quarantine_violations_total > 0` | any non-test | Sev-1 | Page security; pull the trace for the violating surface |
-| `support_approval_pending_age_seconds{label="IssueSupportRefund"} > 3600` | pending > 1 h | Sev-3 | Page the admin on-call to review the pending refund |
-| `support_job_runs_total{kind="sla_breach_scan",status="failed"} >= 2` | 2 in a row | Sev-2 | The SLA scanner is the time-sensitive job; rerun manually and investigate |
-| `support_sla_breaches_total` increasing | any breach | Sev-3 | A ticket breached SLA before being flagged; check the scan cadence |
-| `support_refunds_issued_cents` spike | > 3σ over 7-day baseline | Sev-2 | Possible refund abuse; freeze the refund route, audit recent approvals |
-
-### Where alerts go
-
-- Sev-1 → pager + security channel + incident channel.
-- Sev-2 → pager + operations channel.
-- Sev-3 → operations channel.
+Route Sev-1 to pager + security + incident channels, Sev-2 to pager +
+operations, Sev-3 to operations.
 
 ---
 
@@ -655,22 +764,27 @@ support-reply-send); every regression replays them.
 
 ### Common incidents
 
-#### A. `POST /replies/send` (or another write) returns 403
+#### A. A `POST` write route returns 401 or 403, or an approval is refused
 
 **Diagnose:**
 
-1. Pull the trace: `grep -r <request_id> target/traces/`.
-2. Find the `kind=approval` span; `status` is `denied` or `pending_review`.
-3. Check `audit_events` for the matching `approval_id`. The denial
-   `reason` names which policy fired (expired, wrong role, cost ceiling).
+1. `401` on the write route: no valid session. The five write routes
+   `requires authenticated`; sign in at `/auth/google/login`.
+2. The write route answered `202`: that is correct — it queued an
+   approval. Poll `GET /__approvals/<id>`.
+3. `403` on `POST /__approvals/<id>/approve` or `/deny`: the `error`
+   field names the reason (see crates/corvid-cli/src/serve_cmd.rs,
+   `enforce_approval_reviewer`): the reviewer lacks the approval's
+   required role (`reviewer`), lacks the `approvals.decide` permission, is
+   in another tenant, is the requester, or failed CSRF.
 
 **Recover:**
 
-- Wrong role: the requester needs `Admin` (refund/credit) or `Reviewer`
-  (reply/escalate/close); have them request via the tenant admin.
-- Expired approval: re-issue; the contract has an `expires_ms`.
-- Cost ceiling exceeded: file a contract change request, do not raise the
-  ceiling in place.
+- Missing role: grant `reviewer` to the person (§14).
+- Self-approval: a different reviewer must decide.
+- CSRF: send the `corvid_csrf` cookie's value as `X-CSRF-Token`.
+- Cost ceiling: change the route's `@approval(max_cost_usd: ...)` in
+  source and redeploy; do not work around it.
 
 #### B. A drafted reply was ungrounded (no policy citation)
 
@@ -678,64 +792,58 @@ This is the support agent's signature failure mode and a Sev-2.
 
 **Diagnose:**
 
-1. `support_ungrounded_replies_total` incremented, or a human reported a
-   reply that cited no policy.
-2. Pull the `kind=agent` span for the draft. Check whether the
-   `PolicyCitation` provenance is empty.
-3. Determine whether the cause is (a) an empty/stale policy corpus index
-   (the search returned nothing to cite), or (b) a code change that
-   produced a draft without requiring a citation.
+1. The smoke test shows `grounded: false`, a human reported a reply that
+   cited no policy, or `corvid eval evals/support_ops_eval.cor` fails.
+2. Read `GET /replies/draft/mock`: check `citation.provenance_id`.
+3. Determine whether a code change produced a draft without requiring a
+   citation (in the reference app the citation is a fixed value, so a
+   change in `src/main.cor` is the only cause).
 
 **Recover:**
 
-- Empty/stale index: run `policy_reindex` to refresh the corpus, then
-  re-draft. If the index was empty at boot, that is a boot-check failure
-  (step 5 of §4) — investigate why the listener bound with an empty
-  index.
-- Code change: revert it. The grounding requirement is a hard
-  constraint; a draft without a citation must fail its contract, not ship.
+- Revert the change. The grounding requirement is a hard constraint; a
+  draft without a citation must fail its contract, not ship.
 - Add an eval case reproducing the ungrounded draft before unfreezing.
 
-#### C. Suspected autonomous write (reply/refund without approval)
+#### C. Suspected autonomous write (a write without approval)
 
-A write reached a tool without an `approved` row. The compiler enforces
-the `approve` gate, so a violation means a defect or a bypassed binary.
-
-**Diagnose:**
-
-1. `support_autonomous_write_attempts_total` incremented.
-2. `SELECT * FROM audit_events WHERE event_kind IN ('reply.send',
-   'refund.issue', 'credit.apply') AND approval_id NOT IN (SELECT id FROM
-   approvals WHERE decision = 'approved');` — any row is a confirmed
-   bypass.
-3. Confirm the deployed binary hash matches a `corvid check`-clean build.
-
-**Recover:**
-
-- Sev-1. Page security. Freeze the affected write routes at the edge.
-- If a refund/credit executed, reverse it through the billing provider.
-- Confirm binary provenance; redeploy from a verified build.
-- Notify compliance.
-
-#### D. `sla_breach_scan` job stuck or missed
+The compiler enforces the `approve` gate, so a write without an approval
+means a defect or a bypassed binary.
 
 **Diagnose:**
 
-1. `SELECT * FROM queue_jobs WHERE task = 'sla_breach_scan' ORDER BY
-   created_ms DESC LIMIT 5;`
-2. `running` with expired `lease_expires_ms` → the replica crashed.
-   `retryable` → awaiting next retry.
-3. Check `support_sla_breaches_total` — a rise means tickets breached
-   while the scanner was down.
+1. In `approvals.sqlite`, every executed write has an `approved` row in
+   `approval_queue_audit`. Compare the provider's record of sent replies,
+   refunds and credits (the helpdesk, in `real` mode) with those rows; a provider action
+   with no matching approval is a confirmed bypass.
+2. Confirm the deployed source matches a `corvid check`-clean commit and
+   that `corvid check` still refuses the five `adversarial/` fixtures.
 
 **Recover:**
 
-- The scanner is hourly and time-sensitive; a missed run risks an
-  undetected breach. Force a run: `corvid jobs run --kind=sla_breach_scan
-  --tenant=<id> --window=business_hour`.
-- Persistent failure: read the latest `queue_job_checkpoints` row; the
-  `failure_fingerprint` names the cause. Common: the tickets connector
-  token expired (§12).
+- Sev-1. Page security. Block the affected write routes at the edge.
+- If a refund or credit executed, reverse it through the billing provider.
+- Redeploy from a verified commit. Notify compliance.
+
+#### D. The SLA scan job is stuck or missed
+
+**Diagnose:**
+
+1. Is `corvid schedule run` running? It is the only process that fires
+   schedules; `corvid serve` does not.
+2. `corvid jobs dlq --state <queue file>` lists dead-lettered jobs;
+   `corvid jobs inspect --state <queue file> --job <id>` shows one job's
+   status, attempts and failure fingerprint.
+3. A job `leased` past its lease deadline belongs to a worker that died;
+   the next lease takes it over (see
+   crates/corvid-runtime/src/queue/leases.rs).
+
+**Recover:**
+
+- Requeue a dead-lettered job: `corvid jobs retry --state <queue file>
+  --job <id>`.
+- Restart `corvid schedule run`; a fire missed while it was down is fired
+  once on recovery (§15).
 
 #### E. Escalation loop
 
@@ -743,44 +851,41 @@ A ticket bounces between escalation tiers repeatedly.
 
 **Diagnose:**
 
-1. `SELECT * FROM support_escalations WHERE ticket_id = '<id>' ORDER BY
-   created_at;` — a loop shows alternating tiers in a short window.
-2. Each escalation required an `EscalateTicket` approval, so the loop is
-   human-driven, not autonomous.
+1. In `approval_queue_audit`, list the `EscalateTicket` approvals for the
+   ticket and their approvers.
+2. Each escalation required an approval, so the loop is human-driven, not
+   autonomous.
 
 **Recover:**
 
-- Escalation is reversible (de-escalate), so this is Sev-3, not Sev-1.
-- The fix is process, not code — the agent did exactly what humans
-  approved. Flag the ticket for a supervisor to break the loop.
+- Escalation is reversible by design, so this is Sev-3.
+- The fix is process, not code. Flag the ticket for a supervisor.
 
 #### F. Refund/credit abuse pattern
 
-`support_refunds_issued_cents` or `support_credits_applied_cents` spiked.
-
 **Diagnose:**
 
-1. Pull recent `approval.approve` events for `IssueSupportRefund` /
-   `ApplyAccountCredit`.
+1. List recent `approved` events for `IssueSupportRefund` and
+   `ApplyAccountCredit` approvals in `approval_queue_audit`.
 2. Check whether one approver approved an unusual volume, or one customer
    fingerprint received repeated credits.
 
 **Recover:**
 
-- Freeze the refund/credit routes at the edge.
-- Audit the approver's recent decisions; both are Admin contracts, so the
-  blast radius is bounded to Admin actors.
-- Apply the segregation-of-duties check (§13): requester ≠ approver.
+- Block the refund/credit routes at the edge.
+- Audit the approver's recent decisions. Note that the served routes let
+  any `reviewer` approve these (§1), so the blast radius is every
+  reviewer, not only admins.
+- Self-approval is refused by the server (§13).
 
 #### G. Replay quarantine violation
 
-Replay quarantine refuses live connector / provider surfaces during a
-Substitute-mode replay.
+Replay quarantine refuses live connector and provider surfaces during a
+substituting replay.
 
 **Diagnose:**
 
-1. `RuntimeError::QuarantineViolation { surface, detail }` is logged with
-   the calling span's `replay_key`.
+1. The replay reports a quarantine violation naming the surface.
 2. Almost always a missing `@replayable` on a downstream call or a
    non-deterministic input not captured in the replay key.
 
@@ -792,511 +897,466 @@ Substitute-mode replay.
 #### H. Triage low-confidence / misclassification
 
 A ticket was triaged into the wrong category, or the triage confidence
-is below the floor (the demo floor is 0.80).
-
-**Diagnose:**
-
-1. Pull the `kind=agent` span for the triage; read `confidence` and the
-   chosen `category`.
-2. A confidence below the floor means the model was unsure — the triage
-   should not be treated as authoritative.
+is below your floor (the demo triage returns `0.9`).
 
 **Recover:**
 
-- Low confidence is not an error — it is a signal to route the ticket to
-  a human triager rather than auto-drafting. The agent surfaces the
-  confidence; it does not hide it. There is no autonomous action to undo.
-- A systematic misclassification (a whole category triaging wrong) is a
-  model-tuning change with its own eval; do not hand-edit triage rows.
+- Low confidence is a signal to route the ticket to a human triager
+  rather than auto-drafting. The agent surfaces the confidence.
+- A systematic misclassification is a model change with its own eval; do
+  not hand-edit triage results.
 - The reply drafted from a wrong triage still requires `SendSupportReply`
-  approval — the reviewer is the backstop, and an off-base draft should
-  be denied at the queue.
+  approval — the reviewer is the backstop.
 
 #### I. Duplicate reply sent to a customer
-
-The same `SendSupportReply` produced two outbound messages.
 
 **Diagnose:**
 
 1. Check the ticketing provider for two outbound messages with the same
    body fingerprint in a short window.
-2. Match both to `audit_events`. Same `approval_id` → a provider-side
-   retry that did not dedupe on the idempotency key; different
-   `approval_id`s → two approvals were issued for the same draft.
+2. Match both to approvals. Two `approved` approvals → two requests were
+   queued for the same draft. One approval → the provider retried without
+   deduplicating.
 
 **Recover:**
 
-- Same `approval_id`: the durable-job pool keys the send by the
-  approval's replay key; a duplicate means the ticketing provider did not
-  honor idempotency. Confirm the provider dedupes on the idempotency key
-  before enabling real mode.
-- Two approvals: an approval-queue hygiene problem — the first approval
-  should have moved the draft out of `pending`. Add a guard that refuses
-  a second approval against an already-sent draft, and apologize to the
-  customer for the duplicate.
+- An approval runs its held request once: a second approve answers `409
+  approval_already_decided`. If the approved execution failed, the
+  approval stays `pending` and a retry runs it again, so the helpdesk must
+  be idempotent on the request's `approval_id`.
+- Two approvals: the second `POST /replies/send` queued a new approval.
+  Deny duplicates at review, and apologize to the customer.
 
 ---
 
 ## 11. Rollback procedures
 
-### Rolling back the binary
+### Rolling back the release
 
 ```
-flyctl releases list --app customer-support-agent
-flyctl deploy --image registry.fly.io/customer-support-agent:<prior-tag>
+fly releases --app <app>
+fly deploy --image <prior image>
 ```
 
 or in Kubernetes:
 
 ```
-kubectl rollout undo deployment/support-api -n support
-kubectl rollout status deployment/support-api -n support
+kubectl rollout undo deployment/<app>
+kubectl rollout status deployment/<app>
 ```
 
-Verify by running the smoke (§3); the `corvid ops show` snapshot must
-match the archived snapshot for the prior release.
+`corvid ship --rollback` is declared but not built yet. Verify by running
+the smoke test (§3).
 
 ### Rolling back a migration
 
-Forward-only (§6). Rollback = restore DB from backup, roll back the
-binary, fix-forward.
+Forward-only (§6). Rollback = restore the database from backup, roll back
+the release, fix forward.
 
-### Rolling back an approval contract
+### Rolling back an approval policy
 
-Approval contracts are typed and live in the binary; rolling back the
-binary rolls back the contract. The contract's `version` field is checked
-at every approval request and refuses mismatches. Roll the binary, not
-the contract.
-
-### Rolling back a connector mode switch
-
-If `CORVID_CONNECTOR_MODE` was flipped from `mock` to `real` in error,
-flip it back (re-read on every connector call, immediate). Then audit
-`audit_events` for any `reply.send` / `refund.issue` / `credit.apply`
-rows in the window the flag was live — a real-mode flip could have sent
-replies or moved money.
+The route `@approval` policies and the approval contracts are in the
+source; rolling back the release rolls them back. An approval queued
+under the old release keeps the role and expiry it was queued with.
 
 ---
 
 ## 12. Connector mode operations
 
-### Modes
+The app declares one connector, `helpdesk`, which carries the five
+writes (§2), with `modes: [mock, real]`. Connector modes therefore apply
+to it, and there is no default:
 
-The three connectors honor `CORVID_CONNECTOR_MODE`:
+- `corvid serve src/main.cor --mode mock` or `--mode real` is required.
+  Without it, `corvid serve` refuses to start with `E5205 Connector mode
+  not selected` (see crates/corvid-cli/src/serve_cmd.rs, connector
+  startup closure; tested in
+  crates/corvid-cli/tests/reference_app_writes.rs). A mode the block does
+  not list also refuses to start.
+- **`mock`** — an approved write runs end to end and answers the mock
+  receipt the operation declares, with `status` `"mock"` (escalation,
+  closure and credit receipts also carry the ids `"mock-escalation"`,
+  `"mock-closure"` and `"mock-credit"`). Nothing leaves the process.
+  Tested in crates/corvid-cli/tests/reference_app_writes.rs: `POST
+  /refunds/issue` answers `202` with an approval id, a person granted
+  `reviewer` approves it, and the approve answers `200` with the mock
+  refund receipt.
+- **`real`** — each approved write is an HTTPS `POST` to the block's
+  `base_url` plus the operation's path (`/replies`, `/refunds`,
+  `/escalations`, `/closures`, `/credits`), with `Authorization: Bearer
+  $HELPDESK_TOKEN`. `HELPDESK_TOKEN` must be set (§5). The base URL,
+  `https://helpdesk.example.com/api`, is a placeholder: replace it in the
+  `connector helpdesk` block with your helpdesk's address before using
+  `real`.
+- `corvid deploy compose|paas|k8s|package` requires `--connector-mode
+  mock|real` for this app and writes the chosen mode into the generated
+  files; the deploy never picks one (§4).
+- Switching to `real` is a release-checklist event: it means the agent
+  can send customer-facing replies and move money.
 
-- `mock` (default) — deterministic fixtures, no network, no customer
-  contact, no money movement. Used by `corvid eval`, `corvid tour`,
-  smoke suites.
-- `real` — real provider calls. Requires valid ticketing + billing
-  provider tokens per tenant (§5).
-- `record` — proxies to `real` but writes the raw response to a fixture
-  under `target/recordings/`.
-- `replay` — reads from `target/recordings/` instead of the provider.
+In `--mode real`, `corvid serve` also refuses to start unless the `helpdesk`
+connector's host is allowed outbound: list it in `CORVID_HTTP_ALLOW` or
+under `[http] allow` in `corvid.toml` (see `check_connector_startup` in
+`crates/corvid-driver/src/connector_startup.rs`).
 
-### Switching modes
+Mock is an explicit mode the operator names, never a hidden fake behind
+a real-looking deploy; the decision record is
+[docs/proposals/reference-app-writes-as-connectors.md](../../../../docs/proposals/reference-app-writes-as-connectors.md).
 
-```
-export CORVID_CONNECTOR_MODE=real
-corvid ops show | jq '.connector_mode'   # must print "real"
-```
+There is no `record` mode, and `corvid serve` does not read
+`CORVID_CONNECTOR_MODE` (only a natively built program that calls
+connectors does).
 
-Switching to `real` is a release-checklist event: it means the agent can
-send customer-facing replies and move money. Confirm provider
-credentials, re-verify the policy-grounding posture, and log the change
-in `corvid ops show` before serving traffic.
-
-### Per-tenant connector tokens
-
-```
-corvid connectors token put --tenant=<id> --connector=tickets --token-file=<path>
-corvid connectors token put --tenant=<id> --connector=billing --token-file=<path>
-corvid connectors token list --tenant=<id>
-corvid connectors token revoke --tenant=<id> --connector=billing
-```
-
-Tokens are encrypted at rest with the connector-token key (§5). Revoking
-is immediate — the next write fails closed.
-
-### When a connector token expires
-
-The connector raises a typed error. The job retry policy
-(`exponential_jitter`, 5 attempts) absorbs transient failures; a refresh
-failure that survives all retries lands in the dead-letter queue. Mint a
-new token and rerun; the replay key makes the rerun idempotent.
+The three designed read connectors (`tickets_connector`,
+`policy_connector`, `support_ai_connector`) are still not declared in
+source; when the integrator declares them, the same mode applies to
+them.
 
 ### Keeping the policy corpus fresh
 
-The `policy_connector` searches the policy corpus that grounds every
-reply. The `policy_reindex` job refreshes it nightly. If support policies
-change mid-day (a new refund window, a changed SLA), run `policy_reindex`
-manually rather than waiting for the nightly tick — a stale corpus means
-replies cite outdated policy, which is a grounding-quality issue even
-though the citation provenance is still valid.
+Once a real `policy_connector` exists, the policy corpus is the
+grounding source, and the `provenance_id` on each `PolicyCitation`
+should point back to the source policy and section so an auditor can
+trace any reply to the exact text it cited. If policies change mid-day
+(a new refund window, a changed SLA), run the reindex by hand rather than
+waiting for the 03:00 schedule. In the reference app `policy_reindex_job`
+returns a fixed contract and there is no index to refresh.
 
-### Policy corpus lifecycle
+### Daily reconciliation
 
-The policy corpus is the grounding source; treat it as a first-class
-operational asset, not a static file.
-
-- **Source of truth.** Policies live in their system of record (a docs
-  repo, CMS, or knowledge base), not in the support agent. The agent
-  indexes a snapshot. The `provenance_id` on each `PolicyCitation` points
-  back to the source policy + section, so an auditor can trace any reply
-  to the exact policy text it cited.
-- **Versioning.** Each `policy_reindex` records a corpus index hash. The
-  `corvid ops show` snapshot includes it, so you can tell which policy
-  version a release was grounding against. When a policy changes, the
-  hash changes — that is the signal that replies drafted before the
-  change cited the prior version.
-- **Validation before promotion.** A new policy corpus should be indexed
-  in staging and smoke-tested (`GET /replies/draft` returns `grounded =
-  true` with a citation to the new policy) before promoting to
-  production. A corpus that fails to index leaves the agent unable to
-  ground replies — the boot check (§4 step 5) refuses to serve drafts
-  against an empty index.
-- **Stale-policy detection.** If the source policies move ahead of the
-  indexed corpus, replies cite valid-but-outdated policy. Reconcile by
-  comparing the source's last-modified timestamp to the last
-  `policy_reindex` run; if the source is newer, reindex. Consider a
-  source webhook that triggers `policy_reindex` on policy publication for
-  tenants with frequently changing policies.
-- **Per-tenant corpora.** Each tenant grounds against its own policy
-  corpus (`policy_reindex --tenant=<id> --corpus=<name>`). A tenant's
-  replies never cite another tenant's policies — `corvid tenants
-  verify-isolation` asserts this.
-
-### Daily reconciliation cadence
-
-Run a daily reconciliation (a cron outside the agent or a future durable
-job) that:
-
-1. Pulls the ticketing + billing provider activity for the prior day.
-2. Matches each outbound reply / refund / credit to an `approvals` row by
-   idempotency key.
-3. Emits a reconciliation report: matched, provider-only (incident C),
-   app-only (failed execution to re-run).
-
-The reconciliation report is a compliance artifact; archive it alongside
-the `corvid ops show` snapshots.
+Run a daily reconciliation outside the agent that matches each outbound
+reply, refund and credit at the provider to an `approved` approval by
+`approval_id`, and reports matched, provider-only (incident C) and
+approved-but-not-executed items. Archive the report.
 
 ---
 
 ## 13. Approval queue operations
 
-### Inspecting the queue
+### How a write is approved
+
+1. A signed-in person calls a write route, for example `POST
+   /replies/send`. The server queues an approval with the route's
+   `@approval` policy and answers `202` with `approval_id`, `status:
+   "pending"` and a `poll` URL, plus a `Location: /__approvals/<id>`
+   header (tested in crates/corvid-cli/tests/serve_smoke.rs).
+2. A reviewer lists and inspects pending approvals for their tenant:
+
+   ```
+   GET /__approvals          # pending approvals: id, action, requester_actor_id, created_ms
+   GET /__approvals/<id>     # one approval, with last_handler_error after a failed run
+   ```
+
+   Both require a session whose roles grant `approvals.decide`.
+3. The reviewer decides, with the session cookie and `X-CSRF-Token`:
+
+   ```
+   POST /__approvals/<id>/approve   # runs the held request, answers 200 with its result
+   POST /__approvals/<id>/deny      # drops the held request
+   ```
+
+### What the server checks on a decision
+
+(see crates/corvid-cli/src/serve_cmd.rs, `enforce_approval_reviewer`)
+
+- The approval exists (`404`) and is still pending (`409`).
+- A valid session (`401`), and CSRF double-submit on approve/deny.
+- The reviewer is in the approval's tenant.
+- The reviewer holds the route's `@approval` role (`reviewer` for all
+  five routes) **and** a role granting `approvals.decide`.
+- The reviewer is not the requester — segregation of duties is enforced
+  for every approval, not only refunds and credits.
+
+If the held request fails, the approval stays `pending`, the error is
+shown as `last_handler_error`, and approving again retries it.
+
+**Expiry.** Approving an approval past its `expires_ms` answers `410
+approval_expired`, marks it expired and does not run its held request; the
+caller sends the request again (see `refuse_before_running` in
+crates/corvid-cli/src/serve_cmd.rs, tested in
+crates/corvid-cli/tests/serve_actions.rs). `corvid approvals inspect`
+(below) shows the deadline.
+
+**Held requests survive a restart with a data directory.** The queue
+persists in `approvals.sqlite` and the request waiting behind it in
+`held_requests.sqlite`, so approving after a restart or deploy runs the
+request and answers 200 with its result (tested in
+crates/corvid-cli/tests/serve_held_requests.rs,
+`an_approval_decided_after_a_restart_runs_the_request_it_held`). Two
+cases still answer `409`; in both, deny the approval and have the
+requester resubmit:
+
+- `no_pending_invocation` — serve runs without `CORVID_SERVE_DATA_DIR`,
+  so the held request was in memory and the restart lost it.
+- `held_request_changed` — the program changed since the request was
+  held: its agent is gone or its parameters no longer read the stored
+  arguments, so the request does not run (tested in
+  `a_held_request_the_program_no_longer_reads_does_not_run`).
+
+**What an approved write does depends on the mode.** The five writes are
+`dangerous` operations of the `helpdesk` connector, so no tool handler is
+needed. With `--mode mock` an approved request answers `200` with the
+mock receipt (tested in
+crates/corvid-cli/tests/reference_app_writes.rs); with `--mode real` it
+calls the helpdesk, and, as above, a failed call leaves the approval
+pending with `last_handler_error` (§12).
+
+### The approvals CLI
+
+`corvid approvals` reads the same queue file directly (see
+crates/corvid-cli/src/cli/approvals.rs). Point it at the server's file:
 
 ```
-corvid approvals list --pending
-corvid approvals show --id=<approval_id>
-corvid approvals show --id=<approval_id> --include-trace
+Q=$CORVID_SERVE_DATA_DIR/approvals.sqlite
+corvid approvals queue   --approvals-state $Q --tenant customer-support --status pending
+corvid approvals inspect --approvals-state $Q --tenant customer-support <approval_id>
+corvid approvals explain --approvals-state $Q --tenant customer-support <approval_id>
+corvid approvals export  --approvals-state $Q --tenant customer-support --out approvals.json
 ```
 
-The queue lives in `approvals`. Every row carries `contract_id`,
-`contract_version`, `contract_action`, `target_kind`, `target_id`,
-`required_role`, `max_cost_usd`, `data_class`, `irreversible`,
-`expires_at_ms`, plus the `approval_id` joining to `audit_events` and
-`trace_lineage`.
-
-### Approving / denying
-
-```
-corvid approvals approve --id=<approval_id> --as=<actor_id> --note=<text>
-corvid approvals deny --id=<approval_id> --as=<actor_id> --reason=<text>
-```
-
-A successful approve checks the approver's role matches `required_role`,
-the approval is `pending` and not expired, and the approver is same-tenant.
-It writes `approvals.decision = 'approved'` plus an `audit_events` row
-(`event_kind = 'approval.approve'`) and a trace span.
+`inspect` shows the record (including `expires_at_ms`) and every audit
+event. The CLI also has `approve`, `deny`, `expire`, `comment`,
+`delegate` and `batch`, but a CLI approve only records the decision; it
+does not run the request held by `corvid serve`. Decide through
+`/__approvals` so the write executes.
 
 ### Per-contract considerations
 
-The flow is the developer's choice; each contract reflects an explicit
-decision:
-
-- **SendSupportReply** — Reviewer, $0.05, irreversible. Confirm the draft
-  carries a `PolicyCitation` (an ungrounded draft should never reach the
-  send queue). Verify the body fingerprint matches the reviewed draft.
-- **IssueSupportRefund** — Admin, $0.25, irreversible. Verify the amount
-  is within the original transaction and the refund policy window.
-- **EscalateTicket** — Reviewer, $0.05, reversible. Verify the
-  escalation tier and reason; de-escalation is possible if wrong.
-- **CloseTicket** — Reviewer, $0.05, reversible. Verify the resolution;
-  a closed ticket can be reopened.
-- **ApplyAccountCredit** — Admin, $0.25, irreversible. Verify the credit
-  amount and reason; a goodwill credit is money-equivalent and should
-  follow the credit policy.
+- **SendSupportReply** — customer-facing, can't unsend. Confirm the
+  draft carries a `PolicyCitation` and the body fingerprint matches the
+  reviewed draft.
+- **IssueSupportRefund** — money leaves. Verify the amount is within the
+  original transaction and the refund policy window. The contract says
+  Admin; the route accepts any reviewer, so follow the Admin rule by
+  hand.
+- **EscalateTicket** — the contract marks it reversible (de-escalate);
+  the route policy declares `irreversible: true`. Verify the tier and
+  reason.
+- **CloseTicket** — the contract marks it reversible (reopen); the route
+  policy declares `irreversible: true`. Confirm the issue is resolved.
+- **ApplyAccountCredit** — money-equivalent. Verify the amount and
+  reason against the credit policy; Admin by contract, any reviewer by
+  route.
 
 ### Decision tree — `SendSupportReply`
 
-1. Is the requester a `Reviewer` (or `Admin`)? No → deny.
+1. Is the approval within its expiry? No → deny.
 2. Does the draft carry a `PolicyCitation` with a provenance id? No →
    deny; an ungrounded reply must never be sent.
-3. Does the body fingerprint match the reviewed draft? No → deny (the
-   draft changed after review).
-4. All yes → approve. The send runs through the durable-job pool with the
-   approval id attached.
+3. Does the body fingerprint match the reviewed draft? No → deny.
+4. All yes → approve.
 
-### Decision tree — `IssueSupportRefund`
+### Decision tree — `IssueSupportRefund` / `ApplyAccountCredit`
 
-1. Is the requester an `Admin`? No → deny.
-2. Is the refund amount within the original transaction amount? No → deny.
-3. Is the request within the refund policy window? No → deny.
-4. Is the approver different from the requester (segregation of duties)?
-   No → deny.
-5. All yes → approve.
+1. Is the approval within its expiry? No → deny.
+2. Are you an admin under your team's policy? No → leave it for one.
+3. Is the amount within the original transaction (refund) or the
+   per-credit ceiling (credit)? No → deny.
+4. Is the request within the refund policy window, and has this customer
+   fingerprint received an unusual number of credits recently? Escalate
+   before approving if so.
+5. All yes → approve. (The server already refuses self-approval.)
 
-### Decision tree — `ApplyAccountCredit`
+### Decision tree — `EscalateTicket` / `CloseTicket`
 
-1. Is the requester an `Admin`? No → deny.
-2. Is the credit amount within the per-credit ceiling in the credit
-   policy? No → deny.
-3. Has this customer fingerprint received an unusual number of credits
-   recently (abuse check)? Yes → escalate before approving.
-4. Is the approver different from the requester? No → deny.
-5. All yes → approve.
+1. Is the approval within its expiry? No → deny.
+2. Escalate: is the tier a valid next tier (not skipping or looping
+   back)? Close: is the ticket open, with a resolution fingerprint? No →
+   deny.
+3. All yes → approve. A premature close hurts CSAT — confirm the
+   customer's issue is actually resolved.
 
-### Decision tree — `EscalateTicket`
+### Pending queue targets
 
-1. Is the requester a `Reviewer` (or `Admin`)? No → deny.
-2. Does the ticket belong to the requester's tenant? No → deny.
-3. Is the escalation tier a valid next tier (not skipping or looping back
-   to a tier the ticket already left)? No → deny and ask for the correct
-   tier.
-4. All yes → approve. Escalation is reversible (de-escalate), so the bar
-   is intentionally lower; record the `reason_fingerprint`.
+Measured from `created_ms` in `GET /__approvals`:
 
-### Decision tree — `CloseTicket`
-
-1. Is the requester a `Reviewer` (or `Admin`)? No → deny.
-2. Does the ticket belong to the requester's tenant and is it currently
-   open? No → deny (closing an already-closed ticket is a no-op; flag
-   duplicate requests).
-3. Is there a resolution fingerprint recorded? No → deny; a close
-   without a resolution loses the audit story.
-4. All yes → approve. Closure is reversible (reopen), so the bar is
-   lower, but a premature close hurts CSAT — confirm the customer's
-   issue is actually resolved.
-
-### Segregation of duties
-
-For the two Admin money contracts (`IssueSupportRefund`,
-`ApplyAccountCredit`), the requester and approver should differ. The
-periodic audit query flags violations:
-
-```
-SELECT id, contract_action FROM approvals
-WHERE requester_actor_id = decided_by_actor_id
-  AND decision = 'approved'
-  AND required_role = 'Admin';
-```
-
-Any row returned is a segregation-of-duties violation and a Sev-2
-compliance finding.
-
-### Pending queue SLOs
-
-- `SendSupportReply` — pending > 30 min is a Sev-3 page (the customer is
-  waiting).
-- `IssueSupportRefund` / `ApplyAccountCredit` — pending > 1 h is a Sev-3
-  page.
-- `EscalateTicket` — pending > 30 min is a Sev-3 page (escalations are
-  time-sensitive).
+- `SendSupportReply` and `EscalateTicket` — pending over 30 min is a
+  Sev-3 (the customer is waiting). Their route approvals expire after 15
+  minutes.
+- `IssueSupportRefund` / `ApplyAccountCredit` — their route approvals
+  expire after 10 minutes, so review them within that window.
 
 ---
 
 ## 14. Tenant lifecycle operations
 
-The Support agent is multi-tenant: every ticket, citation, draft, SLA
-job, approval, and audit event carries a `tenant_id`. Onboarding and
-offboarding touch the most tables at once.
+### How tenancy works in the served app
 
-### Onboarding a tenant
+The `identity` block declares `provisioning: first_login: open` with
+`tenant: fixed("customer-support")`. Anyone who signs in with Google
+gets an account in the single tenant `customer-support`, with **no
+role**: the block declares no `default_role`, and an open signup receives
+none (see crates/corvid-runtime/src/auth/provisioning.rs). A signed-in
+person without a role can call the write routes (they `requires
+authenticated`) and so queue approvals, but cannot decide them.
 
-1. **Create the tenant row.** `corvid tenants create --id=<id>
-   --name=<display>`. Foreign-key anchor for everything else.
-2. **Create roles and the first admin.** Every tenant needs at least one
-   `Admin` (refund/credit approvals) and one `Reviewer` (reply/escalate/
-   close). `corvid auth role grant --tenant=<id> --actor=<actor>
-   --role=Admin`.
-3. **Register the ticketing connector** (real mode) or rely on mock
-   fixtures (default).
-4. **Seed and index the policy corpus.** Load the tenant's support
-   policies and run `policy_reindex --tenant=<id>` so replies can cite
-   them. A tenant with no policy corpus cannot draft grounded replies.
-5. **Confirm grounding.** `GET /replies/draft` for the tenant returns
-   `grounded = true` with a citation before serving real traffic.
+The `tenant_id` fields in the request types and the `tenants` table in
+the migrations are part of the designed schema; the served app does not
+read them.
 
-### Offboarding a tenant
+### Granting the reviewer role
 
-Offboarding is a hard delete gated by a legal-hold check and the
-retention requirement on the audit trail.
-
-1. **Check for a legal hold.** Active hold → STOP.
-2. **Revoke all sessions and API keys.** `corvid auth revoke-all
-   --tenant=<id>`.
-3. **Disable the tenant's schedules** so no job re-creates rows
-   mid-delete.
-4. **Export if contractually required** — final ticket/audit export.
-5. **Hard delete the operational data.** `corvid tenants delete
-   --tenant=<id> --confirm` cascades through `support_*`, `sessions`,
-   `api_keys`, `user_roles`.
-6. **Retain the audit trail.** `approvals` + `audit_events` + the
-   operation tables are NOT deleted — retained for the full retention
-   window subject to legal hold. The delete tombstones the tenant row but
-   preserves the support-operation history.
-
-### Verifying tenant isolation
+The block's `roles:` gives `reviewer` the `approvals.decide` permission.
+Once a person has signed in, grant them the role in the store serve reads
+(`$CORVID_SERVE_DATA_DIR/auth.sqlite`):
 
 ```
-corvid tenants verify-isolation --tenant=<id>
+corvid auth actors                               # find their actor id
+corvid auth grant reviewer --to <actor id>
 ```
 
-Asserts no `support_*` row for tenant A references a parent row owned by
-tenant B, and that no reply, refund, or credit crosses a tenant boundary.
-A failure is a Sev-1 cross-tenant customer-data leak.
+The role must be one the program declares, and each grant is recorded in
+the auth audit log as `role.granted` (see
+`crates/corvid-cli/src/auth_cmd/roles.rs`). Roles are read fresh on each
+decision.
+
+### Restricting who can sign in
+
+`first_login: open` lets any Google account sign up. For a production
+deployment, change the source to `first_login: invited` so only invited
+people can join.
+
+### Offboarding a person
+
+1. `corvid auth revoke reviewer --from <actor id>` takes the role and ends
+   all of the person's sessions at once (recorded as `role.revoked`).
+2. Keep `approvals.sqlite` intact: the audit trail outlives the person.
+
+Multi-tenant onboarding, per-tenant policy corpora and tenant isolation
+checks are part of the design, not of the served app; Corvid has no
+`tenants` command.
 
 ---
 
 ## 15. Durable jobs and cron operations
 
+### Running the schedules
+
+```
+corvid schedule run --source src/main.cor --state target/corvid-jobs.sqlite
+```
+
+This registers each `schedule` declaration as a durable schedule and
+fires due ones through a worker pool (see
+crates/corvid-cli/src/commands/schedule.rs). Each schedule's id is
+`sched_<agent>_<position>`, for example `sched_sla_breach_scan_job_0`;
+re-running after an edit updates it in place. Options: `--workers`
+(default 1), `--lease-ttl-ms` (60000), `--poll-ms` (500),
+`--max-missed-per-schedule` (16).
+
 ### The three jobs
 
-| Kind | Cron | Tenant scope | Effects | Approval | Budget |
-|---|---|---|---|---|---|
-| `sla_breach_scan` | `0 * * * *` America/New_York (hourly) | per tenant per window | `ticket_read` | none | $0.50 |
-| `nightly_csat_rollup` | `0 2 * * *` America/New_York | per tenant per day | `ticket_read` | none | $0.50 |
-| `policy_reindex` | `0 3 * * *` America/New_York | per tenant per corpus | `policy_search` | none | $0.50 |
+| Agent | Cron | Arguments (fixed in source) | Effects |
+|---|---|---|---|
+| `sla_breach_scan_job` | `0 * * * *` America/New_York (hourly) | `"tenant-1", "business_hour"` | `ticket_read` |
+| `nightly_csat_rollup_job` | `0 2 * * *` America/New_York | `"tenant-1", "business_day"` | `ticket_read` |
+| `policy_reindex_job` | `0 3 * * *` America/New_York | `"tenant-1", "support_policies"` | `policy_search` |
 
-None of the three carries a support-write effect — they scan, aggregate,
-and reindex. Replies, refunds, escalations, closes, and credits only
-happen on the typed `POST` write routes, which are approval-gated by
-construction. The scheduler can wake the agent up, but it can never send
-a reply or move money.
+Schedule arguments must be literals, so each schedule covers one fixed
+tenant and window. None of the three carries a write effect: the
+scheduler can wake the agent up, but it can never send a reply or move
+money.
 
-### Job SLOs
+### Retry and missed fires
 
-- `sla_breach_scan` p99: 2 min for a tenant with up to ~5k open tickets.
-  This is the time-sensitive job — a miss risks an undetected SLA breach,
-  so its failure alert is Sev-2 (stricter than the others).
-- `nightly_csat_rollup` p99: 5 min per tenant per day.
-- `policy_reindex` p99: 5 min for a corpus of up to ~10k policy
-  documents.
+What the scheduler applies to every fired job (see
+crates/corvid-cli/src/commands/schedule.rs and
+crates/corvid-runtime/src/queue/leases.rs):
+
+- **Retries:** up to 3 retries after a failure, waiting
+  `base delay × attempt number` between attempts, then the job is
+  dead-lettered.
+- **Missed fires:** a fire missed while the scheduler was down is fired
+  once on recovery; each (schedule, fire time) is enqueued at most once.
+- **Leases:** a job whose worker dies is taken over by the next lease
+  after its lease expires.
+
+The `retry_plan` inside each job's returned `SupportJobRun`
+(`exponential_jitter`, 5 attempts, 1 s base, 10 min cap, dead letter
+`customer_support_agent.dead_letter`) is data the app returns and the
+eval checks; the scheduler does not read it.
 
 ### Manual triggers
 
-```
-corvid jobs run --kind=sla_breach_scan --tenant=tenant-1 --window=business_hour
-corvid jobs run --kind=nightly_csat_rollup --tenant=tenant-1 --day=2026-05-28
-corvid jobs run --kind=policy_reindex --tenant=tenant-1 --corpus=support_policies
-```
-
-The `replay_key` is `kind:tenant:scope` and is the durable-job
-idempotency key. Two manual triggers with the same arguments coalesce
-into one queued job.
-
-### Retry policy
-
-All three jobs use `exponential_jitter`, 5 attempts, base 1 s, cap 10
-min, dead-letter `customer_support_agent.dead_letter`. Dead-lettered
-jobs:
+The job agents can be run on demand through their routes, which return
+the job contract without enqueuing anything:
 
 ```
-corvid jobs list --dead-letter
-corvid jobs replay --id=<job_id>   # replays from the last checkpoint
+curl -s http://127.0.0.1:8088/jobs/sla-breach-scan/mock | jq '.contract'
+curl -s http://127.0.0.1:8088/jobs/nightly-csat-rollup/mock | jq '.contract'
+curl -s http://127.0.0.1:8088/jobs/policy-reindex/mock | jq '.contract'
 ```
 
-### Checkpoints
+Each contract's `idempotency_key` is `<job>:<tenant>:<scope>` and its
+`replay_key` is `support:<idempotency_key>`.
 
-Long-running jobs write checkpoints to `queue_job_checkpoints` after
-every batch. If a replica crashes mid-job, the lease expires and another
-replica resumes from the last checkpoint. Each batch is idempotent.
+### Inspecting and recovering jobs
+
+All take `--state <queue file>` (see crates/corvid-cli/src/cli/jobs.rs):
+
+```
+corvid jobs schedule list --state target/corvid-jobs.sqlite
+corvid jobs dlq --state target/corvid-jobs.sqlite
+corvid jobs inspect --state target/corvid-jobs.sqlite --job <id>
+corvid jobs retry --state target/corvid-jobs.sqlite --job <id>
+corvid jobs replay --source src/main.cor --job <id>      # from target/trace/jobs/<id>.jsonl
+corvid jobs checkpoint list --state target/corvid-jobs.sqlite --job <id>
+```
+
+### Pausing the schedules
+
+There is no per-schedule disable command. To stop all scheduled work,
+stop `corvid schedule run`, or `corvid jobs pause --state <queue file>`
+to stop workers leasing jobs (`corvid jobs resume` to restart). Be
+cautious: with the SLA scan off, SLA breaches go undetected. Record the
+pause in your change log; Corvid does not write an audit row for it.
 
 ### Scheduler ownership
 
-The scheduler uses a per-job-kind advisory lock in the DB so only one
-replica fires each cron tick. If the locked replica disappears, the DB
-releases the lock and the next tick is fired by whichever replica wins
-the next acquisition.
-
-### Disabling a schedule
-
-```
-corvid jobs schedule disable --kind=<kind>
-corvid jobs schedule enable --kind=<kind>
-```
-
-Disabling pauses the schedule but does not affect in-flight jobs. The
-`audit_events` row for the disable is required for compliance; the CLI
-writes one automatically. Be cautious disabling `sla_breach_scan` — with
-it off, SLA breaches go undetected.
-
-### Why no job sends a reply or moves money
-
-It is worth stating plainly: the three durable jobs scan/aggregate/
-reindex only. There is deliberately no "auto-reply" or "auto-refund"
-job. Any automation that contacted a customer or moved money would have
-to call a `dangerous` write tool, which the compiler refuses outside an
-`approve` boundary — and that boundary requires a human decision.
+Run one `corvid schedule run` per queue file. The queue is a local
+SQLite file, so there is no cross-host lock; two hosts each with their
+own file would both fire every schedule.
 
 ---
 
 ## 16. Disaster recovery
 
-### Catastrophic DB loss
+### Loss of the serve data directory
 
 1. **Stop traffic.** Take the deploy out of the load balancer.
-2. **Restore the latest backup** to a new DB instance (§7). Verify with
-   `corvid migrate --check`.
-3. **Reconcile executed writes.** Read `audit_events` from the backup for
-   `reply.send` / `refund.issue` / `credit.apply` rows; cross-check
-   replies against the ticketing provider and refunds/credits against the
-   billing provider's ledger for the data-loss window (15 min). Any
-   provider action the restored DB does not record must be re-recorded by
-   hand with a clear note — the provider is the source of truth for what
-   actually reached the customer or moved money.
-4. **Point the deploy at the restored DB** and roll.
-5. **Run the smoke suite (§3) + the eval suite.**
-6. **Rebuild the policy corpus index** via `policy_reindex` for every
-   tenant (the index is not in the DB backup).
-7. **Write the post-incident report** for the compliance trail.
+2. **Restore** `approvals.sqlite`, `held_requests.sqlite`, `auth.sqlite`
+   and `activity.sqlite` from the latest backup (§7) into
+   `CORVID_SERVE_DATA_DIR`.
+3. **Reconcile executed writes.** Compare the restored
+   `approval_queue_audit` `approved` rows with the ticketing and billing
+   providers for the data-loss window. The provider is the source of
+   truth for what reached the customer or moved money.
+4. **Restart `corvid serve`.** Approvals pending in the restored backup
+   can still be approved and run the requests they held. One whose
+   request is missing answers `409 no_pending_invocation` (§13); deny it
+   and have the requester resubmit.
+5. **Run the smoke test (§3) and the eval suite.**
+6. **Write the post-incident report** for the compliance trail.
 
-### Audit redundancy
+### Loss of the scheduler's queue file
 
-For regulated tenants, enable the audit-event forwarder writing a copy of
-every `audit_events` row to an append-only object-storage log under
-`s3://<bucket>/audit/<tenant>/<date>.jsonl`. Recommended for the support
-audit trail (it records every customer contact and money movement).
+Restart `corvid schedule run` with a new `--state` file: it re-registers
+the three schedules from source. Run the SLA scan by hand for the gap.
 
-### Policy corpus loss
+### Loss of the application database
 
-The policy corpus index is rebuildable from the policy source (the docs
-repo / CMS). Run `policy_reindex` per tenant. During the rebuild,
-`/replies/draft` returns a `policy_index_rebuilding` envelope rather than
-an ungrounded draft — the agent refuses to draft without a citable
-corpus rather than improvise.
+Restore it from backup and check it with `corvid migrate status` (§6).
 
 ### Billing-provider divergence
 
-If the app DB and the billing provider disagree about refunds/credits,
-**the provider's ledger wins for money that moved**; the app DB wins for
-intent and approval. Reconcile by matching each provider transaction to
-an `approvals` row by `approval_id`; a provider transaction without a
-matching approved row is incident C.
-
-### Loss of the connector-token key
-
-The connector-token key encrypts ticketing + billing tokens. If lost,
-those tokens are unrecoverable but the DB and audit trail are intact.
-Recovery: rotate the key (§5), force every tenant to re-mint connector
-tokens. Real-mode writes are paused until done.
+If the approval trail and the billing provider disagree, **the
+provider's ledger wins for money that moved**; the approval trail wins
+for intent and approval. A provider transaction without a matching
+`approved` approval is incident C.
 
 ### RPO / RTO targets
 
-- **RPO**: 15 min (WAL ship interval).
-- **RTO**: 1 h for a regional DB failure (cross-region replica promote);
-  4 h for catastrophic DB loss (restore + write reconciliation + policy
-  reindex).
+Set by the operator's backup schedule (§7); Corvid sets none.
 
 ---
 
@@ -1312,91 +1372,72 @@ true)`:
   `0005_support_operations`.
 - 20 tables: see §2.
 - 3 connectors: `tickets_connector`, `policy_connector`,
-  `support_ai_connector`.
-- 3 durable jobs: `sla_breach_scan`, `nightly_csat_rollup`,
-  `policy_reindex`.
+  `support_ai_connector` — designed, not yet declared in source. The
+  one connector declared in source, `helpdesk` (the five writes, §2), is
+  not counted here.
+- 3 scheduled jobs: `sla_breach_scan_job`, `nightly_csat_rollup_job`,
+  `policy_reindex_job`.
 - 5 approval contracts: `SendSupportReply`, `IssueSupportRefund`,
   `EscalateTicket`, `CloseTicket`, `ApplyAccountCredit`.
-- Default mode: `mock`. Policy-grounded: `true`.
+- Default mode: `mock` (a literal). Policy-grounded: `true`.
 
 ### Capacity planning
 
-Per tenant unless noted. Support is sensitive to ticket volume and
-approval throughput.
-
-| Tenant size | Open tickets | Daily new tickets | `sla_breach_scan` | `policy_reindex` | Action |
-|---|---|---|---|---|---|
-| Small | < 100 | < 50 | < 10 s | < 30 s | Single replica, `shared-cpu-1x` |
-| Medium | 100 – 1k | 50 – 500 | < 1 min | < 2 min | Default; 1-3 replicas |
-| Large | 1k – 5k | 500 – 5k | 1 – 2 min | 2 – 5 min | Postgres read replica for the triage route |
-| XL | > 5k | > 5k | multi-step | > 5 min | Shard the SLA scan by queue; move triage to its own worker pool |
-
-Other limits:
-
-- **Approval throughput** — DB-backed; the bottleneck is human review
-  latency, not the queue. Watch `support_approval_pending_age_seconds`.
-- **DB sizing** — `support_approval_audits` + `audit_events` + the
-  operation tables grow append-only and are retained for the customer-
-  data / financial-records window. Budget storage for the full window.
-- **Policy corpus** — `policy_reindex` is CPU-bound on the
-  `support_ai_connector` model. Stays under SLO up to ~10k policy docs;
-  past that, partition the reindex.
+The reference app returns fixed values, so it has no load profile of its
+own. Two limits apply to any deployment today: one `corvid serve`
+replica (§4) and one scheduler per queue file (§15). Size the rest when
+the integrator wires real ticket volume; the human review latency, not
+the queue, is the approval bottleneck.
 
 ### Compliance posture
 
-- **Policy grounding.** Every customer-facing reply cites policy; the
-  draft contract fails without a citation. An ungrounded reply (§10
-  incident B) is a quality + compliance issue routed to the support lead.
-- **Audit immutability.** `approvals`, `audit_events`, and the operation
-  tables are append-only and retained for the regulatory window.
-  Offboarding tombstones the tenant but never deletes the history (§14).
-- **Segregation of duties.** Requester ≠ approver for the Admin money
-  contracts (refund, credit) (§13).
-- **No autonomous customer contact or money movement.** The three cron
-  jobs cannot send a reply or issue a refund — every such action requires
-  a human approval the compiler enforces (§15).
-- **PII minimization.** Customer identifiers are fingerprints in the DB
-  and fixtures; raw PII stays in the ticketing provider.
+- **Policy grounding.** Every drafted reply cites policy; the draft
+  contract fails without a citation.
+- **Approval trail.** Every approved, denied and expired write is in
+  `approval_queue_audit` (§8); keep `approvals.sqlite` for the regulatory
+  window.
+- **Segregation of duties.** The server refuses a requester deciding
+  their own approval, for every route (§13).
+- **No autonomous customer contact or money movement.** The three
+  scheduled agents cannot call a write operation, and a write operation
+  cannot be called outside an `approve` boundary (§15).
+- **PII minimization.** Customer identifiers are fingerprints in the
+  schema and fixtures.
 
 ### SLA tiers (reference)
 
-`sla_breach_scan` flags tickets approaching these windows. The windows
-are operator policy, not hard-coded in the agent — tune them per tenant
-contract. The defaults the demo assumes:
+The SLA windows are operator policy, not encoded in the agent — tune them
+per tenant contract. Suggested defaults:
 
-| Priority | First-response SLA | Resolution SLA | Scan flags at |
+| Priority | First-response SLA | Resolution SLA | Flag at |
 |---|---|---|---|
 | `urgent` | 1 h | 8 h | 45 min / 6 h |
 | `high` | 4 h | 24 h | 3 h / 20 h |
 | `normal` | 8 h | 72 h | 6 h / 60 h |
 | `low` | 24 h | 120 h | 20 h / 108 h |
 
-The hourly scan cadence means a flag fires at most ~1 h before the
-breach for the tightest tier; for `urgent` tickets, consider a 15-minute
-scan in production rather than the hourly default.
+The hourly scan means a flag fires at most ~1 h before the breach for the
+tightest tier; for `urgent` tickets, consider a 15-minute cron in the
+source.
 
-### Role → permission mapping (reference)
+### Roles and permissions
 
-| Role | Can approve | Cannot approve |
-|---|---|---|
-| `Reviewer` | `SendSupportReply`, `EscalateTicket`, `CloseTicket` | refunds, credits |
-| `Admin` | all five (incl. `IssueSupportRefund`, `ApplyAccountCredit`) | — |
+| Who | What the served app lets them do |
+|---|---|
+| Signed-in, no role | call the routes, including queueing write approvals |
+| `reviewer` (grants `approvals.decide`) | list, approve and deny approvals, other than their own |
 
-An `Admin` can approve everything a `Reviewer` can; the money contracts
-are Admin-only. The auth surface propagates one typed permission string
-per dangerous tool (`support.tool.send_support_reply`,
-`support.tool.issue_support_refund`,
+The source also declares one permission string per dangerous tool
+(`support.tool.send_support_reply`, `support.tool.issue_support_refund`,
 `support.tool.escalate_ticket`, `support.tool.close_ticket`,
-`support.tool.apply_account_credit`) through the `Actor` permissions, so
-a permission check can gate each tool independently of role — a finer
-grain than the role gate alone. The five strings are distinct by
-construction; an audit can confirm no two tools share a permission.
+`support.tool.apply_account_credit`) as values the eval checks are
+distinct. No route requires them yet.
 
 ### Effect catalog
 
 | Effect | Cost | Trust | Data class | Used by |
 |---|---|---|---|---|
-| `ticket_read` | $0.01 | workspace | customer | triage, SLA scan, CSAT rollup |
+| `ticket_read` | $0.01 | workspace | customer | triage, draft, SLA scan, CSAT rollup |
 | `policy_search` | $0.01 | grounded | internal | triage, draft, policy reindex |
 | `support_ai` | $0.06 | bounded | customer | triage, draft |
 | `support_write` | $0.01 | human_required | customer | `send_support_reply` |
@@ -1406,6 +1447,8 @@ construction; an audit can confirm no two tools share a permission.
 | `credit_write` | $0.02 | human_required | financial | `apply_account_credit` |
 
 ### Route catalog
+
+App routes:
 
 | Method | Route | Returns | Effects | Approval |
 |---|---|---|---|---|
@@ -1427,6 +1470,25 @@ construction; an audit can confirm no two tools share a permission.
 | GET | `/jobs/sla-breach-scan/mock` | `SupportJobRun` | `ticket_read` | none |
 | GET | `/jobs/nightly-csat-rollup/mock` | `SupportJobRun` | `ticket_read` | none |
 | GET | `/jobs/policy-reindex/mock` | `SupportJobRun` | `policy_search` | none |
+
+The five `POST` write routes `requires authenticated`. The four `/auth/...`
+app routes are typed demos that return fixed actors; they issue no
+session. Real sign-in is the runtime's `/auth/google/login`.
+
+Routes `corvid serve` adds (see crates/corvid-cli/src/serve_cmd.rs and
+crates/corvid-cli/src/serve_auth/routes.rs):
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/healthz`, `/readyz` | 200 once listening |
+| GET | `/__approvals`, `/__approvals/<id>` | pending approvals for the reviewer's tenant |
+| POST | `/__approvals/<id>/approve`, `/__approvals/<id>/deny` | decide an approval |
+| GET | `/__activity`, `/__activity/<id>` | the signed-in person's action history |
+| GET | `/.well-known/corvid` | the Application Contract |
+| GET | `/openapi.json` | OpenAPI 3.1 |
+| GET | `/auth/google/login`, `/auth/google/callback` | Google sign-in |
+| POST | `/auth/logout` | end the session |
+| GET | `/auth/session` | the signed-in actor |
 
 ### Adversarial corpus
 
@@ -1451,13 +1513,13 @@ the agent's no-autonomous-write claim.
 
 ### Approval contract reference
 
-| Label | Role | Ceiling | Reversible | Reason |
-|---|---|---|---|---|
-| `SendSupportReply` | Reviewer | $0.05 | no | customer-facing, can't unsend |
-| `IssueSupportRefund` | Admin | $0.25 | no | money leaves |
-| `EscalateTicket` | Reviewer | $0.05 | yes | de-escalate |
-| `CloseTicket` | Reviewer | $0.05 | yes | reopen |
-| `ApplyAccountCredit` | Admin | $0.25 | no | money-equivalent |
+| Label | Contract role / ceiling / reversible | Route role / expiry / ceiling / irreversible | Reason |
+|---|---|---|---|
+| `SendSupportReply` | Reviewer / $0.05 / no | reviewer / 15 min / $5 / yes | customer-facing, can't unsend |
+| `IssueSupportRefund` | Admin / $0.25 / no | reviewer / 10 min / $1000 / yes | money leaves |
+| `EscalateTicket` | Reviewer / $0.05 / yes | reviewer / 15 min / $10 / yes | de-escalate |
+| `CloseTicket` | Reviewer / $0.05 / yes | reviewer / 15 min / $10 / yes | reopen |
+| `ApplyAccountCredit` | Admin / $0.25 / no | reviewer / 10 min / $1000 / yes | money-equivalent |
 
 ### Promoted eval fixtures
 
@@ -1471,29 +1533,29 @@ Three promoted fixtures under [`evals/promoted/`](../evals/promoted/):
 
 ### Environment variable reference
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `CORVID_APP_ENV` | `local` | Environment (local / staging / production) |
-| `CORVID_CONNECTOR_MODE` | `mock` | Connector mode (mock / replay / real / record) |
-| `CORVID_REQUIRE_APPROVALS` | `true` | If true, every dangerous tool fails closed without approval |
-| `CORVID_DATABASE_URL` | `sqlite:target/support.db` | DB connection string |
-| `CORVID_CONNECTOR_TOKEN_KEY` | — | AES-256 key for connector-token encryption |
-| `CORVID_API_KEY_PEPPER` | — | Argon2id pepper for API-key hashing |
-| `CORVID_SESSION_SIGNING_KEY` | — | Session signing key (30-day rotation) |
-| `CORVID_CSRF_SECRET` | — | CSRF double-submit secret |
-| `CORVID_OTLP_ENDPOINT` | — | OTLP exporter target |
-| `CORVID_METRICS_LISTEN` | `0.0.0.0:9090` | Prometheus `/metrics` bind |
-| `CORVID_TRACE_DIR` | `target/traces` | Trace JSONL output directory |
-| `RUST_LOG` | `info` | Log filter |
+Every variable that matters for this app, and what reads it:
+
+| Variable | Default | Read by | Purpose |
+|---|---|---|---|
+| `CORVID_OAUTH_GOOGLE_CLIENT_ID` | — (required) | `corvid serve` (serve_auth/provider.rs) | Google OAuth client id |
+| `CORVID_OAUTH_GOOGLE_CLIENT_SECRET` | — (required) | `corvid serve` (serve_auth/provider.rs) | Google OAuth client secret |
+| `CORVID_SERVE_DATA_DIR` | unset: in memory | `corvid serve` (serve_cmd.rs) | Where approvals, held requests, sessions and activity persist |
+| `CORVID_CSRF_SECRET` | random per process | `corvid serve` (serve_auth/context.rs) | CSRF token HMAC secret |
+| `CORVID_PUBLIC_URL` | from the `Host` header | `corvid serve` (serve_auth/context.rs) | External origin for the OAuth callback |
+| `CORVID_POST_LOGIN_REDIRECT` | `/` | `corvid serve` (serve_auth/context.rs) | Where sign-in lands |
+| `CORVID_BUILD_DATE` | `unknown` | `corvid serve` (serve_cmd.rs) | `generated_at` in the served contract |
+| `HELPDESK_TOKEN` | — (required with `--mode real`) | the `helpdesk` connector (`secret("HELPDESK_TOKEN")` in src/main.cor) | Bearer token for the helpdesk writes |
 
 ### Source map
 
 - App source: [`src/main.cor`](../src/main.cor)
 - Migrations: [`migrations/`](../migrations/)
 - Seeds: [`seeds/`](../seeds/)
+- Mocks: [`mocks/`](../mocks/)
 - Evals: [`evals/`](../evals/)
 - Promoted fixtures: [`evals/promoted/`](../evals/promoted/)
 - Traces: [`traces/`](../traces/)
 - Adversarial: [`adversarial/`](../adversarial/)
-- Deploy: [`deploy/`](../deploy/)
+- Deploy files: generated with `corvid deploy compose|paas|k8s
+  --connector-mode mock|real` (§4)
 - Security model: [`../security-model.md`](../security-model.md)

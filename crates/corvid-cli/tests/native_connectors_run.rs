@@ -134,3 +134,68 @@ fn corvid_run_native_refuses_a_host_outside_the_project_policy() {
     assert!(!output.status.success());
     assert!(stderr.contains("api.payments.example"), "the refusal names the host: {stderr}");
 }
+
+/// User credentials C4: an operation's own `auth: bearer(token)`, a
+/// `Secret` the program holds, is sent natively as it is on the
+/// interpreter, in place of the connector's key, and the run stays native.
+#[test]
+fn corvid_run_native_sends_an_operations_own_bearer_token() {
+    const SOURCE: &str = r#"
+import "std:secrets" use secret
+
+effect http_write:
+    cost: 1.0
+
+type NewCharge:
+    amount: Int
+
+type Charge:
+    id: String
+
+connector payments:
+    base_url: "http://api.payments.example"
+    timeout: 10s
+    redirects: never
+    published: no
+    auth: bearer(secret("CORVID_TEST_APP_KEY"))
+    modes: [real]
+    operation charge(new: NewCharge, token: Secret) -> Charge uses http_write:
+        POST "/v1/charges" body new
+        auth: bearer(token)
+
+agent main() -> String:
+    return match secret("CORVID_TEST_PERSON_TOKEN"):
+        Ok(token) -> charge(NewCharge(500), token).id
+        Err(problem) -> problem
+"#;
+    let staticlib = current_runtime_staticlib();
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(project.path().join("src")).unwrap();
+    std::fs::write(project.path().join("src/main.cor"), SOURCE).unwrap();
+    std::fs::write(project.path().join("corvid.toml"), "[http]\nallow = [\"api.payments.example\"]\n").unwrap();
+    let (proxy, provider) = provider();
+
+    let output = Command::new(corvid_bin())
+        .current_dir(project.path())
+        .args(["run", "src/main.cor", "--target", "native", "--mode", "real"])
+        .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", &staticlib)
+        .env("CORVID_TEST_APP_KEY", "app-key-not-sent")
+        .env("CORVID_TEST_PERSON_TOKEN", "person-token-7")
+        .env("HTTP_PROXY", &proxy)
+        .env("http_proxy", &proxy)
+        .env("NO_PROXY", "")
+        .env("no_proxy", "")
+        .env_remove("CORVID_HTTP_ALLOW")
+        .env_remove("CORVID_CONNECTOR_MODE")
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(stdout.trim(), "ch_native", "stderr: {stderr}");
+    assert!(!stderr.contains("running via interpreter"), "the program ran natively: {stderr}");
+    let request = provider.join().unwrap().to_ascii_lowercase();
+    assert!(request.contains("authorization: bearer person-token-7"), "the operation's own token: {request}");
+    assert!(!request.contains("app-key-not-sent"), "not the connector's key: {request}");
+}

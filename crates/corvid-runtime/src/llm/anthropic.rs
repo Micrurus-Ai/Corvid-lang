@@ -29,9 +29,9 @@ pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 
 pub struct AnthropicAdapter {
-    api_key: String,
-    base_url: String,
-    client: reqwest::Client,
+    pub(super) api_key: String,
+    pub(super) base_url: String,
+    pub(super) client: reqwest::Client,
 }
 
 impl AnthropicAdapter {
@@ -73,32 +73,29 @@ impl LlmAdapter for AnthropicAdapter {
         handles_model(model)
     }
 
+    /// The answer as it streams, with its usage on the last chunk. A typed
+    /// stream's items arrive as the tool input is written
+    /// (`input_json_delta`), passed on through the item relay (typed prompt
+    /// streams TS-3); any other structured answer is read whole.
     fn stream<'a>(
         &'a self,
         req: &'a LlmRequestRef<'a>,
     ) -> BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
         use futures::StreamExt;
         Box::pin(async move {
-            // Structured output streams poorly (tool_use blocks
-            // arrive as partial JSON); fall back to a single-chunk
-            // whole call.
-            if req.output_schema.is_some() {
+            let items = req.output_schema.and_then(super::item_relay::item_schema).is_some();
+            if req.output_schema.is_some() && !items {
                 let resp = self.call(req).await?;
                 let text = match resp.value {
                     Value::String(s) => s,
                     other => other.to_string(),
                 };
                 return Ok(Box::pin(futures::stream::once(async move {
-                    Ok(crate::llm::LlmStreamChunk {
-                        delta: text,
-                        done: true,
-                        usage: None,
-                        confidence: None,
-                    })
+                    Ok(crate::llm::LlmStreamChunk { delta: text, done: true, usage: Some(resp.usage), confidence: None })
                 })) as crate::llm::LlmChunkStream);
             }
             let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
-            let mut body = build_request_body(req);
+            let mut body = build_request_body(req)?;
             body["stream"] = json!(true);
             let resp = self
                 .client
@@ -121,36 +118,50 @@ impl LlmAdapter for AnthropicAdapter {
                     message: format!("HTTP {status}: {body_text}"),
                 });
             }
-            let lines = super::sse::response_lines(resp, "anthropic");
-            let chunks = lines.filter_map(|line| async move {
-                let line = match line {
-                    Ok(l) => l,
-                    Err(e) => return Some(Err(e)),
-                };
-                let data = super::sse::sse_data(&line)?;
-                let json: Value = serde_json::from_str(data.trim()).ok()?;
-                match json["type"].as_str() {
-                    Some("content_block_delta") => {
-                        let delta = json["delta"]["text"].as_str()?.to_string();
-                        Some(Ok(crate::llm::LlmStreamChunk { delta, done: false, usage: None, confidence: None }))
+            let fail = |message: String| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message };
+            let raw: crate::llm::LlmChunkStream = Box::pin(async_stream::try_stream! {
+                let lines = super::sse::response_lines(resp, "anthropic");
+                futures::pin_mut!(lines);
+                // Prompt tokens arrive at the start, answer tokens near the end.
+                let mut usage = crate::llm::TokenUsage::default();
+                while let Some(line) = lines.next().await {
+                    let line = line?;
+                    let Some(data) = super::sse::sse_data(&line) else { continue };
+                    let Ok(event) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                    match event["type"].as_str() {
+                        Some("message_start") => usage = extract_usage(&event["message"]),
+                        Some("content_block_delta") => {
+                            let delta = &event["delta"];
+                            let text = delta["text"].as_str().or_else(|| delta["partial_json"].as_str()).unwrap_or_default();
+                            if !text.is_empty() {
+                                yield crate::llm::LlmStreamChunk { delta: text.to_string(), done: false, usage: None, confidence: None };
+                            }
+                        }
+                        Some("message_delta") => {
+                            if let Some(answered) = event["usage"]["output_tokens"].as_u64() {
+                                usage.completion_tokens = answered as u32;
+                                usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
+                            }
+                        }
+                        Some("message_stop") => {
+                            yield crate::llm::LlmStreamChunk { delta: String::new(), done: true, usage: Some(usage.clone()), confidence: None };
+                            return;
+                        }
+                        Some("error") => {
+                            Err(fail(event["error"]["message"].as_str().unwrap_or("provider stream error").to_string()))?;
+                        }
+                        _ => {}
                     }
-                    Some("message_stop") => Some(Ok(crate::llm::LlmStreamChunk {
-                        delta: String::new(),
-                        done: true,
-                        usage: None,
-                        confidence: None,
-                    })),
-                    Some("error") => Some(Err(RuntimeError::AdapterFailed {
-                        adapter: "anthropic".into(),
-                        message: json["error"]["message"]
-                            .as_str()
-                            .unwrap_or("provider stream error")
-                            .to_string(),
-                    })),
-                    _ => None,
                 }
+                Err(fail("the provider's stream ended before `message_stop`".to_string()))?;
             });
-            Ok(Box::pin(chunks) as crate::llm::LlmChunkStream)
+            if items {
+                // The tool input is Corvid's schema with an object root,
+                // which `{"items": [...]}` already is, so each item is read
+                // as written.
+                return Ok(super::item_relay::relay_items(raw, Box::new(Ok), "anthropic"));
+            }
+            Ok(raw)
         })
     }
 
@@ -160,7 +171,7 @@ impl LlmAdapter for AnthropicAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
             let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
-            let body = build_request_body(req);
+            let body = build_request_body(req)?;
             let resp = self
                 .client
                 .post(&url)
@@ -194,17 +205,39 @@ impl LlmAdapter for AnthropicAdapter {
                     message: format!("response body is not JSON: {e} (body: {body_text})"),
                 }
             })?;
-            let mut response = extract_response(&parsed, req.output_schema.is_some())?;
-            if let Some(schema) = &req.output_schema {
-                response.value = super::object_root::answer_within(schema, response.value)
-                    .map_err(|message| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message })?;
-            }
-            Ok(response)
+            answer_from_message(req, &parsed)
         })
+    }
+
+    fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
+        Some(self)
+    }
+
+    /// Function calling, live and through Message Batches alike
+    /// (`anthropic_tools`).
+    fn supports_tool_turns(&self) -> bool {
+        true
     }
 }
 
-fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
+/// A message's answer to `req`, read through the request's schema: one
+/// reading for an ordinary call and a batch's answer alike.
+pub(super) fn answer_from_message(req: &LlmRequestRef<'_>, parsed: &Value) -> Result<LlmResponse, RuntimeError> {
+    // A function-calling turn that asks for calls answers with them.
+    if req.tool_turn.is_some() {
+        if let Some(message) = super::anthropic_tools::tool_call_message(parsed) {
+            return Ok(LlmResponse::new(message, extract_usage(parsed)));
+        }
+    }
+    let mut response = extract_response(parsed, req.output_schema.is_some())?;
+    if let Some(schema) = &req.output_schema {
+        response.value = super::object_root::answer_within(schema, response.value)
+            .map_err(|message| RuntimeError::AdapterFailed { adapter: "anthropic".into(), message })?;
+    }
+    Ok(response)
+}
+
+pub(super) fn build_request_body(req: &LlmRequestRef<'_>) -> Result<Value, RuntimeError> {
     // Multi-message form (46b): system messages become Anthropic's
     // top-level `system` string (concatenated if several); user and
     // assistant messages become the messages array.
@@ -262,8 +295,18 @@ fn build_request_body(req: &LlmRequestRef<'_>) -> Value {
         ]);
         body["tool_choice"] = json!({ "type": "tool", "name": tool_name });
     }
+    // A function-calling turn: its functions as tools, and the turns so far
+    // after the prompt's own messages (`anthropic_tools`).
+    if let Some(turn) = req.tool_turn {
+        body["tools"] = super::anthropic_tools::tools(turn);
+        if turn.final_answer_only {
+            body["tool_choice"] = json!({ "type": "none" });
+        }
+        let history = super::anthropic_tools::history(turn)?;
+        body["messages"].as_array_mut().expect("the messages array").extend(history);
+    }
 
-    body
+    Ok(body)
 }
 
 fn extract_response(parsed: &Value, expect_structured: bool) -> Result<LlmResponse, RuntimeError> {
@@ -397,6 +440,7 @@ mod tests {
     fn request(rendered: &str, messages: Vec<crate::llm::LlmMessage>, cache_point: Option<crate::llm::CachePoint>) -> LlmRequest {
         LlmRequest {
             cache_point,
+            declared_in: None,
             prompt: "brief".into(),
             model: "claude-haiku-4-5".into(),
             rendered: rendered.into(),
@@ -419,12 +463,12 @@ mod tests {
         let ephemeral = json!({"type": "ephemeral"});
         let body = build_request_body(
             &request("", vec![message("system", "Long rules."), message("user", "Q?")], Some(crate::llm::CachePoint::AfterSystem)).as_ref(),
-        );
+        ).unwrap();
         assert_eq!(body["system"], json!([{"type": "text", "text": "Long rules.", "cache_control": ephemeral}]));
 
         let body = build_request_body(
             &request("Rules: be brief. Notes: milk", vec![], Some(crate::llm::CachePoint::AfterPrefix { bytes: "Rules: be brief. Notes: ".len() })).as_ref(),
-        );
+        ).unwrap();
         assert_eq!(
             body["messages"][0]["content"],
             json!([
@@ -433,7 +477,7 @@ mod tests {
             ])
         );
 
-        let body = build_request_body(&request("Rules. milk", vec![], None).as_ref());
+        let body = build_request_body(&request("Rules. milk", vec![], None).as_ref()).unwrap();
         assert_eq!(body["messages"][0]["content"], "Rules. milk", "no declaration, no marking");
     }
 
@@ -450,6 +494,7 @@ mod tests {
     fn body_includes_tools_when_schema_present() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "decide".into(),
             model: "claude-opus-4-6".into(),
             rendered: "decide pls".into(),
@@ -462,7 +507,7 @@ mod tests {
                 "required": ["x"],
             })),
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert_eq!(body["model"], "claude-opus-4-6");
         assert_eq!(body["messages"][0]["content"], "decide pls");
         assert_eq!(body["tools"][0]["name"], "respond_with_decide");
@@ -476,6 +521,7 @@ mod tests {
         // string; user/assistant stay in the messages array.
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "ask".into(),
             model: "claude-opus-4-6".into(),
             rendered: "[system] Be terse.
@@ -496,7 +542,7 @@ mod tests {
                 },
             ],
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert_eq!(body["system"], json!("Be terse."));
         assert_eq!(body["messages"], json!([{"role": "user", "content": "hi"}]));
     }
@@ -507,6 +553,7 @@ mod tests {
         // replaces the adapter default.
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),
@@ -519,7 +566,7 @@ mod tests {
             },
             messages: Vec::new(),
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert_eq!(body["temperature"], json!(0.2));
         assert_eq!(body["top_p"], json!(0.9));
         assert_eq!(body["max_tokens"], json!(512));
@@ -529,6 +576,7 @@ mod tests {
     fn body_omits_sampling_when_default() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),
@@ -537,7 +585,7 @@ mod tests {
             sampling: Default::default(),
             messages: Vec::new(),
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert!(body.get("temperature").is_none());
         assert!(body.get("top_p").is_none());
         assert_eq!(body["max_tokens"], json!(u64::from(DEFAULT_MAX_TOKENS)));
@@ -547,6 +595,7 @@ mod tests {
     fn body_omits_tools_when_no_schema() {
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "chat".into(),
             model: "claude-opus-4-6".into(),
             rendered: "say hi".into(),
@@ -555,7 +604,7 @@ mod tests {
             messages: Vec::new(),
             output_schema: None,
         };
-        let body = build_request_body(&req.as_ref());
+        let body = build_request_body(&req.as_ref()).unwrap();
         assert!(body.get("tools").is_none());
         assert!(body.get("tool_choice").is_none());
     }

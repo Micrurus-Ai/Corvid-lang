@@ -37,35 +37,69 @@ pub struct ModelDeclaration {
     pub quality: Option<String>,
     /// What a million tokens cost on it, in dollars.
     pub price: Option<DeclaredPrice>,
+    /// What it declares for capability routing (declared model routing
+    /// DM-1).
+    #[serde(default)]
+    pub routing: DeclaredRouting,
+    /// The longest prompt it takes, in tokens, when declared.
+    #[serde(default)]
+    pub context_window: Option<u64>,
 }
 
-/// A declared price per million tokens.
+/// A declared model's routing fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclaredRouting {
+    pub capability: Option<String>,
+    pub output_format: Option<String>,
+    pub privacy_tier: Option<String>,
+    pub jurisdiction: Option<String>,
+    pub latency_tier: Option<String>,
+}
+
+/// A declared price per million tokens, exact as the source writes it
+/// (exact money XM-1). Written as JSON numbers where they read back
+/// exactly, and as decimal text otherwise (`corvid_decimal::json_number`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DeclaredPrice {
-    pub input_per_million: f64,
-    pub output_per_million: f64,
+    #[serde(with = "corvid_decimal::json_number")]
+    pub input_per_million: corvid_decimal::Decimal,
+    #[serde(with = "corvid_decimal::json_number")]
+    pub output_per_million: corvid_decimal::Decimal,
     /// A million prompt tokens read from the provider's cache (AI breadth
     /// B6c); `None` prices a read at the input price.
-    #[serde(default)]
-    pub cache_read_per_million: Option<f64>,
+    #[serde(default, with = "corvid_decimal::json_number::option")]
+    pub cache_read_per_million: Option<corvid_decimal::Decimal>,
     /// A million prompt tokens written to the provider's cache.
-    #[serde(default)]
-    pub cache_write_per_million: Option<f64>,
+    #[serde(default, with = "corvid_decimal::json_number::option")]
+    pub cache_write_per_million: Option<corvid_decimal::Decimal>,
+    /// A million prompt and completion tokens through the provider's batch
+    /// API (batch requests BR-3).
+    #[serde(default, with = "corvid_decimal::json_number::option_pair")]
+    pub batch_per_million: Option<(corvid_decimal::Decimal, corvid_decimal::Decimal)>,
 }
 
 impl DeclaredPrice {
+    /// The input price per token, as a number: what capability routing
+    /// ranks candidates by. Charges use [`Self::prices`], exactly.
     pub fn per_token_in(&self) -> f64 {
-        self.input_per_million / corvid_ast::TOKENS_PER_PRICE
+        self.input_per_million.to_float() / corvid_ast::TOKENS_PER_PRICE
     }
 
+    /// The output price per token, as a number, for ranking.
     pub fn per_token_out(&self) -> f64 {
-        self.output_per_million / corvid_ast::TOKENS_PER_PRICE
+        self.output_per_million.to_float() / corvid_ast::TOKENS_PER_PRICE
     }
 
     /// The declared prices, for [`crate::CallPrices::cost`]: exactly the
-    /// amounts written. `None` when one is not a finite number.
+    /// amounts written.
     pub fn prices(&self) -> Option<crate::CallPrices> {
-        crate::CallPrices::per_million(self.input_per_million, self.output_per_million, self.cache_read_per_million, self.cache_write_per_million)
+        Some(crate::CallPrices {
+            input_per_million: self.input_per_million,
+            output_per_million: self.output_per_million,
+            cache_read_per_million: self.cache_read_per_million,
+            cache_write_per_million: self.cache_write_per_million,
+            batch_per_million: self.batch_per_million,
+        })
     }
 }
 
@@ -82,11 +116,20 @@ impl ModelDeclaration {
             draws: model.draws.clone(),
             size: model.size.clone(),
             quality: model.quality.clone(),
+            routing: DeclaredRouting {
+                capability: model.routing.capability.clone(),
+                output_format: model.routing.output_format.clone(),
+                privacy_tier: model.routing.privacy_tier.clone(),
+                jurisdiction: model.routing.jurisdiction.clone(),
+                latency_tier: model.routing.latency_tier.clone(),
+            },
+            context_window: model.context_window,
             price: model.price.map(|price| DeclaredPrice {
                 input_per_million: price.input_per_million,
                 output_per_million: price.output_per_million,
                 cache_read_per_million: price.cache_read_per_million,
                 cache_write_per_million: price.cache_write_per_million,
+                batch_per_million: price.batch_per_million,
             }),
         }
     }
@@ -132,11 +175,14 @@ mod tests {
             draws: None,
             size: None,
             quality: None,
+            routing: Default::default(),
+            context_window: None,
             price: Some(DeclaredPrice {
-                input_per_million: 0.15,
-                output_per_million: 0.6,
-                cache_read_per_million: Some(0.075),
+                input_per_million: amount("0.15"),
+                output_per_million: amount("0.6"),
+                cache_read_per_million: Some(amount("0.075")),
                 cache_write_per_million: None,
+                batch_per_million: None,
             }),
         }];
         let text = serde_json::to_string(&declarations).unwrap();
@@ -145,8 +191,28 @@ mod tests {
 
     #[test]
     fn a_price_per_million_is_a_price_per_token() {
-        let price = DeclaredPrice { input_per_million: 3.0, output_per_million: 15.0, cache_read_per_million: None, cache_write_per_million: None };
+        let price = DeclaredPrice { input_per_million: amount("3"), output_per_million: amount("15"), cache_read_per_million: None, cache_write_per_million: None, batch_per_million: None };
         assert!((price.per_token_in() - 0.000003).abs() < 1e-15);
         assert!((price.per_token_out() - 0.000015).abs() < 1e-15);
+    }
+
+    fn amount(text: &str) -> corvid_decimal::Decimal {
+        corvid_decimal::Decimal::parse(text).unwrap()
+    }
+
+    /// A declared price travels to a native binary as JSON and back
+    /// exactly, an amount no number holds as decimal text (XM-1).
+    #[test]
+    fn a_declared_price_travels_exactly() {
+        let price = DeclaredPrice {
+            input_per_million: amount("0.15"),
+            output_per_million: amount("0.1234567890123456789012345678"),
+            cache_read_per_million: None,
+            cache_write_per_million: None,
+            batch_per_million: Some((amount("0.075"), amount("0.3"))),
+        };
+        let text = serde_json::to_string(&price).unwrap();
+        assert!(text.contains(r#""input_per_million":0.15"#) && text.contains(r#""0.1234567890123456789012345678""#), "{text}");
+        assert_eq!(serde_json::from_str::<DeclaredPrice>(&text).unwrap(), price);
     }
 }

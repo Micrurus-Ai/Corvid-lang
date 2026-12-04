@@ -6,6 +6,8 @@ use corvid_runtime::approver_bridge::{
 };
 
 pub fn verify_approver_source(path: &Path, max_budget_usd_per_call: Option<f64>) -> Result<(), String> {
+    // An approver runs on the interpreter, as in a host's library.
+    corvid_vm::approver_engine::install();
     register_approver_from_source(path, max_budget_usd_per_call.unwrap_or(0.0))
         .map_err(|err| err.message)?;
     clear_registered_approver();
@@ -18,6 +20,7 @@ pub fn simulate_approver(
     args_json: &str,
     max_budget_usd_per_call: Option<f64>,
 ) -> Result<SimulatedApproverDecision, String> {
+    corvid_vm::approver_engine::install();
     simulate_approver_source(
         path,
         site_label,

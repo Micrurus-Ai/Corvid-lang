@@ -54,11 +54,7 @@ impl ShipPlan {
     /// with `env` as the shell's environment.
     pub fn read(app: &Path, connector_mode: Option<ConnectorMode>, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
         let app = app.canonicalize().with_context(|| format!("app directory `{}`", app.display()))?;
-        let app_name = app
-            .file_name()
-            .and_then(|name| name.to_str())
-            .context("app path must end in a valid directory name")?
-            .to_string();
+        let app_name = crate::deploy_cmd::app_name_of(&app)?;
         let source_path = app.join("src").join("main.cor");
         let source = std::fs::read_to_string(&source_path)
             .with_context(|| format!("read app source `{}`", source_path.display()))?;

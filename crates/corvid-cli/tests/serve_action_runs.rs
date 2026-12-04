@@ -7,17 +7,17 @@
 //! which holds the prompt that mentions "held" until the test releases it and
 //! fails the one that mentions "fail", and counts every call.
 
+mod serve_support;
+
 use axum::{extract::State, routing::post, Json, Router};
+use serve_support::{request, with, Progress, CSRF_SECRET};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
 const APP: &str = r#"identity users:
     provider google
@@ -89,69 +89,27 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
     let src = dir.path().join("main.cor");
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
-    let ana = seed_actor(&data, "ana");
-    let bo = seed_actor(&data, "bo");
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let bo = serve_support::seed_actor(&data, "bo", "editor");
     std::fs::write(&src, APP).unwrap();
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .arg("serve")
-        .arg(&src)
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", &data)
-        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .env("CORVID_MODEL", model)
-        .env_remove("CORVID_TEST_MOCK_LLM")
-        .current_dir(dir.path())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .arg("serve")
+            .arg(&src)
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_SERVE_DATA_DIR", &data)
+            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_MODEL", model)
+            .env_remove("CORVID_TEST_MOCK_LLM")
+            .current_dir(dir.path()),
+    );
     let served = Served { child, port, data, _dir: dir };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while blocking(served.port, move |port| request(port, "GET", "/healthz", "", &[])).await.is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
     (provider, served, ana, bo)
 }
 
-fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {
-    use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
-    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
-    auth.upsert_actor(AuthActor {
-        id: actor.into(),
-        tenant_id: "public".into(),
-        display_name: actor.into(),
-        actor_kind: "user".into(),
-        auth_method: "oauth".into(),
-        assurance_level: "aal1".into(),
-        role_fingerprint: String::new(),
-        permission_fingerprint: String::new(),
-        created_ms: 0,
-        updated_ms: 0,
-    })
-    .unwrap();
-    auth.grant_actor_role(actor, "editor", 1).unwrap();
-    let token = format!("token-{actor}");
-    let binding = format!("csrf-{actor}");
-    auth.create_session(SessionCreate {
-        id: format!("session-{actor}"),
-        actor_id: actor.into(),
-        tenant_id: "public".into(),
-        raw_token: token.clone(),
-        issued_ms: 1,
-        expires_ms: 9_000_000_000_000,
-        csrf_binding_id: binding.clone(),
-    })
-    .unwrap();
-    let csrf = mint_csrf_token(&binding, CSRF_SECRET.as_bytes()).unwrap();
-    vec![
-        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
-        ("X-CSRF-Token".to_string(), csrf),
-    ]
-}
 
 /// Run blocking socket work off the async test thread, so the fake provider
 /// keeps answering.
@@ -159,90 +117,7 @@ async fn blocking<T: Send + 'static>(port: u16, work: impl FnOnce(u16) -> T + Se
     tokio::task::spawn_blocking(move || work(port)).await.unwrap()
 }
 
-/// One request; answers its status, its headers (lowercased names) and its
-/// body as JSON.
-fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Vec<(String, String)>, Value)> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    write!(stream, "{head}\r\n{body}").ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    let (top, rest) = raw.split_once("\r\n\r\n")?;
-    let mut lines = top.lines();
-    let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let names = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string())).collect();
-    Some((status, names, serde_json::from_str(rest).unwrap_or(Value::String(rest.to_string()))))
-}
 
-/// A live `GET /runs/<run>/progress`, read one event at a time.
-struct Progress {
-    lines: BufReader<TcpStream>,
-}
-
-impl Progress {
-    fn open(port: u16, path: &str, headers: &[(String, String)]) -> (u16, Self) {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        let mut head = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n");
-        for (name, value) in headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        write!(stream, "{head}\r\n").unwrap();
-        let mut lines = BufReader::new(stream);
-        let mut status_line = String::new();
-        lines.read_line(&mut status_line).unwrap();
-        let status = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
-        loop {
-            let mut line = String::new();
-            lines.read_line(&mut line).unwrap();
-            if line.trim().is_empty() {
-                break;
-            }
-        }
-        (status, Self { lines })
-    }
-
-    /// The next `progress` event's ID and data, or `None` once the stream
-    /// ends. Chunked framing lines are skipped.
-    fn next(&mut self) -> Option<(u64, Value)> {
-        let (mut id, mut data) = (None, None);
-        loop {
-            let mut line = String::new();
-            if self.lines.read_line(&mut line).ok()? == 0 {
-                return None;
-            }
-            let line = line.trim_end();
-            if let Some(value) = line.strip_prefix("id:") {
-                id = value.trim().parse().ok();
-            } else if let Some(value) = line.strip_prefix("data:") {
-                data = serde_json::from_str(value.trim()).ok();
-            } else if line.is_empty() {
-                if let (Some(id), Some(data)) = (id, data.take()) {
-                    return Some((id, data));
-                }
-            } else if line == "0" {
-                return None;
-            }
-        }
-    }
-
-    /// Events until one satisfies `until`, which is answered.
-    fn until(&mut self, until: impl Fn(&Value) -> bool) -> Value {
-        loop {
-            let (_, data) = self.next().expect("the stream reaches the expected snapshot");
-            if until(&data) {
-                return data;
-            }
-        }
-    }
-}
 
 fn counts(snapshot: &Value) -> (u64, u64, u64, u64, u64, bool) {
     let group = &snapshot["groups"][0];
@@ -250,11 +125,6 @@ fn counts(snapshot: &Value) -> (u64, u64, u64, u64, u64, bool) {
     (n("total"), n("running"), n("completed"), n("errored"), n("cancelled"), group["closed"].as_bool().unwrap())
 }
 
-fn with(headers: &[(String, String)], extra: (&str, &str)) -> Vec<(String, String)> {
-    let mut all = headers.to_vec();
-    all.push((extra.0.to_string(), extra.1.to_string()));
-    all
-}
 
 /// Start `action` with `body` for `headers` and answer the receipt.
 async fn start(served: &Served, action: &str, body: Value, headers: &[(String, String)]) -> Value {
@@ -392,4 +262,46 @@ async fn a_caller_who_does_not_opt_in_gets_the_result_as_before() {
     provider.release.notify_one();
     let (status, _, body) = blocking(served.port, move |port| request(port, "POST", "/actions/summarize", "{}", &ana)).await.unwrap();
     assert_eq!((status, body), (200, json!("ok ok")));
+}
+
+/// Cancel a run CR-1: the person who started a fan-out cancels it while an
+/// item is held. The held item finishes, as nothing in flight is
+/// interrupted; the items not yet started never start; the run ends
+/// `cancelled` with its counts kept. Cancelling again changes nothing, and
+/// another person cannot cancel it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_starter_cancels_a_run_and_only_the_item_in_flight_finishes() {
+    let (provider, served, ana, bo) = serve().await;
+    let receipt = start(&served, "summarize_each", json!({"items": ["held", "two", "three"]}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    let path = receipt["progress"].as_str().unwrap().to_string();
+    let (watch_path, headers) = (path.clone(), ana.clone());
+    let mut feed = blocking(served.port, move |port| {
+        let (_, mut feed) = Progress::open(port, &watch_path, &headers);
+        feed.until(|snapshot| snapshot["groups"][0]["running"] == 1);
+        feed
+    })
+    .await;
+
+    let cancel_path = format!("/runs/{run}/cancel");
+    let (others, path_bo) = (bo.clone(), cancel_path.clone());
+    let (status, _, _) = blocking(served.port, move |port| request(port, "POST", &path_bo, "", &others)).await.unwrap();
+    assert_eq!(status, 404, "another person cannot cancel the run, nor learn it exists");
+    let (headers, path_ana) = (ana.clone(), cancel_path.clone());
+    let (status, _, cancelling) = blocking(served.port, move |port| request(port, "POST", &path_ana, "", &headers)).await.unwrap();
+    assert_eq!(status, 202, "{cancelling}");
+    assert_eq!(cancelling["state"], "running", "the held item is still in flight: {cancelling}");
+
+    provider.release.notify_one();
+    let last = blocking(served.port, move |_| feed.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "cancelled", "{last}");
+    assert_eq!(counts(&last), (3, 0, 1, 0, 2, true), "the held item completed and the rest were cancelled: {last}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1, "the cancelled items never called the model");
+
+    let headers = ana.clone();
+    let (status, _, again) = blocking(served.port, move |port| request(port, "POST", &cancel_path, "", &headers)).await.unwrap();
+    assert_eq!(status, 200, "cancelling an ended run answers its final status: {again}");
+    assert_eq!(again["state"], "cancelled");
+    assert_eq!(again["result"]["status"], 499, "{again}");
+    assert_eq!(again["result"]["body"]["error"], "cancelled", "{again}");
 }

@@ -385,6 +385,7 @@ impl<'a> Lowerer<'a> {
         let mut models = Vec::new();
         let mut connectors = Vec::new();
         let mut actions = Vec::new();
+        let mut traces = None;
 
         for decl in &file.decls {
             let Decl::Import(import) = decl else { continue };
@@ -426,8 +427,23 @@ impl<'a> Lowerer<'a> {
                 // operation (IrExprKind::TableOp).
                 Decl::Table(t) => types.push(self.lower_type(&t.record)),
                 Decl::Database(_) => {}
-                // Read by `corvid serve` from the source, as `identity` is.
-                Decl::Traces(_) => {}
+                // Followed by `corvid serve` and a compiled binary (L5).
+                // An incomplete block is a checker error, so a checked
+                // program always has both its location and its keep.
+                Decl::Traces(declared) => {
+                    traces = Some(match &declared.recording {
+                        None => crate::types::IrTraces::Off,
+                        Some(recording) => match (&recording.location, &recording.keep) {
+                            (Some(location), Some((count, unit, _))) => crate::types::IrTraces::Record {
+                                location: location.clone(),
+                                keep_seconds: corvid_types::traces::keep_seconds(count, unit).unwrap_or(0),
+                                export: recording.export.as_ref().map(|export| export.endpoint_env.clone()),
+                                export_auth: recording.export.as_ref().and_then(|export| export.auth.as_ref()).map(lower_connector_auth),
+                            },
+                            _ => crate::types::IrTraces::Off,
+                        },
+                    });
+                }
                 Decl::Tool(t) => tools.push(self.lower_tool(t)),
                 Decl::Prompt(p) => prompts.push(self.lower_prompt(p)),
                 Decl::Agent(a) => {
@@ -439,6 +455,7 @@ impl<'a> Lowerer<'a> {
                             policy: crate::types::IrRoutePolicy::from_ast(&spec.policy),
                             approval: spec.approval.clone(),
                             assistants: spec.assistants.clone(),
+                            runs_at_once: spec.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
                             span: spec.span,
                         });
                     }
@@ -474,9 +491,8 @@ impl<'a> Lowerer<'a> {
                     };
                     let cost = |key: &str| {
                         m.fields.iter().find_map(|f| match &f.value {
-                            // The IR carries the amount as a number; the runtime reads it back
-                            // exactly, since it is the shortest float of an exact amount.
-                            corvid_ast::DimensionValue::Cost(amount) if f.name.name == key => Some(amount.to_float()),
+                            // Exact, as written (exact money XM-1).
+                            corvid_ast::DimensionValue::Cost(amount) if f.name.name == key => Some(*amount),
                             _ => None,
                         })
                     };
@@ -487,6 +503,8 @@ impl<'a> Lowerer<'a> {
                                 output_per_million,
                                 cache_read_per_million: cost(corvid_ast::MODEL_CACHE_READ_PRICE_FIELD),
                                 cache_write_per_million: cost(corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD),
+                                batch_per_million: cost(corvid_ast::MODEL_BATCH_INPUT_PRICE_FIELD)
+                                    .zip(cost(corvid_ast::MODEL_BATCH_OUTPUT_PRICE_FIELD)),
                             })
                         }
                         _ => None,
@@ -506,6 +524,13 @@ impl<'a> Lowerer<'a> {
                         size: name_of("size"),
                         quality: name_of("quality"),
                         transcribes: m.fields.iter().any(|f| f.name.name == "transcribes" && matches!(f.value, corvid_ast::DimensionValue::Bool(true))),
+                        routing: crate::types::IrModelRouting {
+                            capability: name_of("capability"),
+                            output_format: name_of("output_format"),
+                            privacy_tier: name_of("privacy_tier"),
+                            jurisdiction: name_of("jurisdiction"),
+                            latency_tier: name_of("latency_tier"),
+                        },
                         price,
                         span: m.span,
                     });
@@ -592,6 +617,7 @@ impl<'a> Lowerer<'a> {
             models,
             connectors,
             actions,
+            traces,
         }
     }
 
@@ -704,7 +730,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let effect_refs: Vec<&str> = effect_names.iter().map(|n| n.as_str()).collect();
         let profile = self.effect_registry.compose(&effect_refs);
-        let effect_cost = numeric_profile_dimension(&profile, "cost");
+        let effect_cost = cost_profile_dimension(&profile);
         let effect_reversible = profile_is_reversible(&profile);
         IrTool {
             // The connector's `circuit_breaker: N` becomes the
@@ -737,6 +763,9 @@ impl<'a> Lowerer<'a> {
             id: self.remap_def_id(id),
             name: s.name.name.clone(),
             routes: s.routes.iter().map(|r| self.lower_route(r)).collect(),
+            // Checked by the checker, so a lowered retention reads.
+            runs_kept_ms: s.runs_kept.as_ref().and_then(|retention| corvid_types::run_retention::kept_millis(retention).ok()),
+            runs_at_once: s.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
             span: s.span,
         }
     }
@@ -1077,7 +1106,7 @@ impl<'a> Lowerer<'a> {
         // for effect-aware `parallel` scheduling (slice 52d-1).
         let effect_refs: Vec<&str> = effect_names.iter().map(|n| n.as_str()).collect();
         let profile = self.effect_registry.compose(&effect_refs);
-        let effect_cost = numeric_profile_dimension(&profile, "cost");
+        let effect_cost = cost_profile_dimension(&profile);
         let effect_reversible = profile_is_reversible(&profile);
         IrTool {
             python: None,
@@ -1220,7 +1249,7 @@ impl<'a> Lowerer<'a> {
                 .collect(),
             history_param,
             effect_names,
-            effect_cost: numeric_profile_dimension(&profile, "cost"),
+            effect_cost: cost_profile_dimension(&profile),
             effect_confidence: confidence_profile_dimension(&profile),
             produces_grounded,
             cites_strictly_param,
@@ -1229,6 +1258,7 @@ impl<'a> Lowerer<'a> {
             top_p: p.stream.top_p,
             repair_attempts: p.stream.repair,
             provider_cache: p.stream.provider_cache.is_some(),
+            batch: p.stream.batch.is_some(),
             judged_guard: p
                 .stream
                 .judged
@@ -1824,6 +1854,7 @@ impl<'a> Lowerer<'a> {
                 backoff,
                 timeout_ms,
                 fallback,
+                failure,
                 ..
             } => IrExprKind::TryRetry {
                 body: Box::new(self.lower_expr(body)),
@@ -1831,6 +1862,10 @@ impl<'a> Lowerer<'a> {
                 backoff: *backoff,
                 timeout_ms: *timeout_ms,
                 fallback: fallback.as_ref().map(|f| Box::new(self.lower_expr(f))),
+                failure: failure.as_ref().and_then(|name| match self.bindings.get(&name.span) {
+                    Some(Binding::Local(local)) => Some(*local),
+                    _ => None,
+                }),
             },
             Expr::Replay {
                 trace,
@@ -1987,6 +2022,12 @@ impl<'a> Lowerer<'a> {
                         args: Vec::new(),
                     }
                 }
+                Some(Binding::BuiltIn(BuiltIn::FailureCase(kind))) => IrPattern::Variant {
+                    owner: corvid_types::FAILURE_KIND_TYPE_ID,
+                    variant_index: kind.index() as _,
+                    variant_name: kind.name().to_string(),
+                    args: Vec::new(),
+                },
                 Some(Binding::BuiltIn(b)) => match conflict_case(*b) {
                     Some(case) => conflict_pattern(case, Vec::new()),
                     None => IrPattern::None_,
@@ -2517,6 +2558,7 @@ impl<'a> Lowerer<'a> {
                             }
                         }
                         DeclKind::Prompt => IrCallKind::Prompt {
+                            route_arm: None,
                             def_id: lowered_def_id,
                         },
                         // A `fn` call (45r) lowers as an agent
@@ -2561,7 +2603,22 @@ impl<'a> Lowerer<'a> {
                 ),
                 _ => (IrCallKind::Unknown, name.name.clone()),
             },
-            _ => (IrCallKind::Unknown, "<indirect>".to_string()),
+            // Any other callee is a function value (`fs[0](x)`): it is
+            // lowered as the first argument, then applied to the rest.
+            other => {
+                // The checker accepted the call, so the callee is a
+                // function; an index or field read may carry no recorded
+                // type, and the interpreter checks the value it applies.
+                let callee = self.lower_expr(other);
+                if !matches!(callee.ty, Type::Function { .. } | Type::Unknown) {
+                    (IrCallKind::Unknown, "<indirect>".to_string())
+                } else {
+                    let signature = callee.ty.clone();
+                    let mut lowered = vec![callee];
+                    lowered.extend(args.iter().map(|a| self.lower_expr(a)));
+                    return IrExprKind::Call { kind: IrCallKind::ClosureValue { signature }, callee_name: "<function value>".to_string(), args: lowered };
+                }
+            }
         };
         let mut lowered: Vec<IrExpr> = args.iter().map(|a| self.lower_expr(a)).collect();
         // A table row built without its trailing `revision` has never
@@ -2603,7 +2660,7 @@ impl<'a> Lowerer<'a> {
                 // declared effect once `define_tool` lowers it.
                 effect: Effect::Safe,
             },
-            corvid_resolve::resolver::MethodKind::Prompt => IrCallKind::Prompt { def_id },
+            corvid_resolve::resolver::MethodKind::Prompt => IrCallKind::Prompt { def_id, route_arm: None },
             corvid_resolve::resolver::MethodKind::Agent => IrCallKind::Agent { def_id },
         };
         // Receiver becomes the first argument.
@@ -2918,7 +2975,7 @@ impl<'a> Lowerer<'a> {
                 def_id,
                 effect: Effect::Safe,
             },
-            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id },
+            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id, route_arm: None },
             ImportedCallKind::Agent => IrCallKind::Agent { def_id },
         };
         Some(IrExprKind::Call {
@@ -2965,7 +3022,7 @@ impl<'a> Lowerer<'a> {
                 def_id,
                 effect: Effect::Safe,
             },
-            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id },
+            ImportedCallKind::Prompt => IrCallKind::Prompt { def_id, route_arm: None },
             ImportedCallKind::Agent => IrCallKind::Agent { def_id },
         };
         Some(IrExprKind::Call {
@@ -3009,7 +3066,7 @@ fn upload_format_tag(ty: &TypeRef) -> Option<String> {
 /// Lower a connector's `auth:` clause (slice 52g-3). Only the secret
 /// reference NAMES are carried — never a literal value — so a trace can
 /// name which secret was used without ever revealing it.
-fn lower_connector_auth(auth: &ConnectorAuth) -> IrConnectorAuth {
+pub fn lower_connector_auth(auth: &ConnectorAuth) -> IrConnectorAuth {
     match auth {
         ConnectorAuth::Bearer(secret) => IrConnectorAuth::Bearer {
             secret: secret.name.clone(),
@@ -3025,11 +3082,11 @@ fn lower_connector_auth(auth: &ConnectorAuth) -> IrConnectorAuth {
     }
 }
 
-fn numeric_profile_dimension(profile: &corvid_types::effects::ComposedProfile, dim: &str) -> f64 {
-    match profile.dimensions.get(dim) {
-        Some(corvid_ast::DimensionValue::Cost(value)) => value.to_float(),
-        Some(corvid_ast::DimensionValue::Number(value)) => *value,
-        _ => 0.0,
+/// A composed profile's worst-case cost, exact (exact money XM-1).
+fn cost_profile_dimension(profile: &corvid_types::effects::ComposedProfile) -> corvid_decimal::Decimal {
+    match profile.dimensions.get("cost") {
+        Some(corvid_ast::DimensionValue::Cost(value)) => *value,
+        _ => corvid_decimal::Decimal::ZERO,
     }
 }
 
@@ -3051,14 +3108,13 @@ fn profile_is_reversible(profile: &corvid_types::effects::ComposedProfile) -> bo
     )
 }
 
-fn agent_cost_budget(agent: &AgentDecl) -> Option<f64> {
+fn agent_cost_budget(agent: &AgentDecl) -> Option<corvid_decimal::Decimal> {
     agent
         .constraints
         .iter()
         .filter(|constraint| canonical_dimension_name(&constraint.dimension.name) == "cost")
         .filter_map(numeric_constraint_value)
         .min()
-        .map(|budget| budget.to_float())
 }
 
 fn is_wrapping_int_binop(op: BinaryOp, ty: Option<&Type>) -> bool {
@@ -3098,7 +3154,9 @@ pub fn param_is_history(p: &Param) -> bool {
 }
 
 /// A `database` block as table operations and `atomic:` blocks run it.
-fn ir_database(database: &corvid_ast::DatabaseDecl) -> Option<crate::types::IrDatabase> {
+/// A `database` block as table operations reach it. `None` when a
+/// required setting is missing, which the checker has already reported.
+pub fn ir_database(database: &corvid_ast::DatabaseDecl) -> Option<crate::types::IrDatabase> {
     Some(crate::types::IrDatabase {
         name: database.name.name.clone(),
         engine: database.engine.as_ref()?.name.clone(),
@@ -3106,5 +3164,6 @@ fn ir_database(database: &corvid_ast::DatabaseDecl) -> Option<crate::types::IrDa
         tls: database.tls.as_ref().map(|tls| tls.name.clone()),
         connections: database.connections.and_then(|(count, _)| u32::try_from(count).ok()),
         encryption_key_secret: database.encryption.as_ref().map(|encryption| encryption.secret.clone()),
+        encryption_previous_secret: database.encryption.as_ref().and_then(|encryption| encryption.previous.clone()),
     })
 }

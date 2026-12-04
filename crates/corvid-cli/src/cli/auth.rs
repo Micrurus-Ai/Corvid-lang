@@ -7,15 +7,82 @@ pub enum AuthCommand {
     /// OAuth state) and the approval queue store. Idempotent —
     /// safe to re-run on every deploy.
     Migrate {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
-        #[arg(long, value_name = "PATH", default_value = "target/approvals.db")]
-        approvals_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
+        /// The approval queue file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        approvals_state: Option<PathBuf>,
     },
     /// Manage API keys for service actors.
     Keys {
         #[command(subcommand)]
         command: AuthKeysCommand,
+    },
+    /// List the actors who have signed in, with their roles: the ids
+    /// `grant` and `revoke` name.
+    Actors {
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Give an actor a role the program declares, in the auth store
+    /// `corvid serve` reads: `corvid auth grant reviewer --to <actor>`.
+    Grant {
+        /// A role the program's `identity` block declares.
+        role: String,
+        /// The actor's id, as `corvid auth actors` lists it.
+        #[arg(long, value_name = "ACTOR")]
+        to: String,
+        /// The program whose roles to check against; defaults to
+        /// `src/main.cor`.
+        #[arg(long, value_name = "FILE")]
+        program: Option<PathBuf>,
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Invite a person to an app that admits only invited people
+    /// (`first_login: invited`): `corvid auth invite ada@example.com
+    /// --role reviewer --expires-in 7d`. Their first sign-in with that
+    /// email redeems it and gives them the role.
+    Invite {
+        /// The email the person signs in with.
+        email: String,
+        /// A role the program's `identity` block declares.
+        #[arg(long, value_name = "ROLE")]
+        role: String,
+        /// How long the invitation stays open: `7d`, `12h` or `never`.
+        #[arg(long, value_name = "DURATION")]
+        expires_in: String,
+        /// The tenant to join, when the program takes it from the
+        /// invitation (`tenant: from_invitation`).
+        #[arg(long, value_name = "TENANT")]
+        tenant: Option<String>,
+        /// The program to check against; defaults to `src/main.cor`.
+        #[arg(long, value_name = "FILE")]
+        program: Option<PathBuf>,
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Take a role from an actor and end their sessions, so the change
+    /// applies at once: `corvid auth revoke reviewer --from <actor>`.
+    Revoke {
+        /// A role the program's `identity` block declares.
+        role: String,
+        /// The actor's id, as `corvid auth actors` lists it.
+        #[arg(long, value_name = "ACTOR")]
+        from: String,
+        /// The program whose roles to check against; defaults to
+        /// `src/main.cor`.
+        #[arg(long, value_name = "FILE")]
+        program: Option<PathBuf>,
+        /// The serve data directory; defaults to `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
     },
 }
 
@@ -26,8 +93,10 @@ pub enum AuthKeysCommand {
     /// in the deploy pipeline) and stored only as an Argon2id
     /// hash. The raw value is echoed back in the output once.
     Issue {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
         #[arg(long)]
         key_id: String,
         #[arg(long)]
@@ -47,16 +116,20 @@ pub enum AuthKeysCommand {
     },
     /// Revoke a previously-issued API key. Idempotent.
     Revoke {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
         #[arg(long)]
         key_id: String,
     },
     /// Rotate an API key: revoke the old key, create a new key
     /// with the same scope fingerprint for the same service actor.
     Rotate {
-        #[arg(long, value_name = "PATH", default_value = "target/auth.db")]
-        auth_state: PathBuf,
+        /// The auth store file; defaults to the one `corvid serve` keeps in
+        /// `CORVID_SERVE_DATA_DIR`.
+        #[arg(long, value_name = "PATH")]
+        auth_state: Option<PathBuf>,
         #[arg(long)]
         key_id: String,
         #[arg(long)]

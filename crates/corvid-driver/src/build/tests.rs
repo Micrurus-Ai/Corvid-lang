@@ -204,7 +204,9 @@ effect send_email:
 agent daily_brief(user_id: String) -> String uses send_email:
     return user_id
 
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief("u1") uses send_email
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief("u1") uses send_email:
+    missed: run once
+    retries: 3
 "#,
         );
         let descriptor =
@@ -227,7 +229,9 @@ effect send_email:
 agent daily_brief(user_id: String) -> String uses send_email:
     return user_id
 
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief("u1") uses send_email
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief("u1") uses send_email:
+    missed: run once
+    retries: 3
 "#,
         );
         let ids = corvid_guarantees::SIGNED_CDYLIB_CLAIM_GUARANTEE_IDS

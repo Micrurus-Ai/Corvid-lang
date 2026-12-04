@@ -1154,6 +1154,7 @@ impl<'a> Checker<'a> {
                         method: method_name.name.clone(),
                         suggestion: crate::builtin_methods::closest_builtin_method(&other, &method_name.name)
                             .map(str::to_string),
+                        field_holds_function: false,
                     },
                     method_name.span,
                 ));
@@ -1174,9 +1175,21 @@ impl<'a> Checker<'a> {
             Some(m) => m.clone(),
             None => {
                 let type_name = self.symbols.get(recv_def_id).name.clone();
+                // A field that holds a function is called as a value, so
+                // the hint says how, rather than naming no method.
+                let field_ty = self
+                    .types_by_id
+                    .get(&recv_def_id)
+                    .copied()
+                    .and_then(|decl| decl.fields.iter().find(|f| f.name.name == method_name.name))
+                    .map(|f| &f.ty);
+                let holds_function = field_ty.is_some_and(|ty| matches!(self.type_ref_to_type(ty), Type::Function { .. }));
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::NotCallable {
-                        got: format!("no method `{}` on type `{type_name}`", method_name.name),
+                    TypeErrorKind::UnknownMethod {
+                        receiver: type_name,
+                        method: method_name.name.clone(),
+                        suggestion: None,
+                        field_holds_function: holds_function,
                     },
                     method_name.span,
                 ));

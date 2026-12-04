@@ -69,11 +69,26 @@ impl<'ir> Interpreter<'ir> {
                     .collect::<Result<Vec<_>, String>>()
                     .map_err(fail)?;
                 match self.runtime.table_get(&target, key).await.map_err(runtime_error)? {
-                    Some(row) => Value::OptionSome(BoxedValue::new(self.row_value(record, table, row).map_err(fail)?)),
+                    Some(row) => {
+                        let row = self.row_value(record, table, row).map_err(fail)?;
+                        let read = if op.yields_grounded_row(table.grounded) {
+                            self.grounded_by_its_row(record, table, row, corvid_runtime::now_ms()).map_err(fail)?
+                        } else {
+                            row
+                        };
+                        Value::OptionSome(BoxedValue::new(read))
+                    }
                     None => Value::OptionNone,
                 }
             }
             TableOp::Insert | TableOp::Save | TableOp::Delete => {
+                // A write takes a grounded row where it takes a row: the
+                // row's source is that very row, so nothing is laundered
+                // (grounded reads GR-2).
+                let arg = match arg {
+                    Value::Grounded(grounded) => grounded.inner.get(),
+                    plain => plain,
+                };
                 let row = self.value_row(record, table, &arg).map_err(fail)?;
                 // How live subscriptions identify the row (B14), so the
                 // commit can name it and the revision it reached.
@@ -175,8 +190,34 @@ impl<'ir> Interpreter<'ir> {
             .table_query(&target, &query)
             .await
             .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-        let items = rows.into_iter().map(|row| self.row_value(record, table, row)).collect::<Result<Vec<_>, _>>().map_err(fail)?;
+        let read_at = corvid_runtime::now_ms();
+        let items = rows
+            .into_iter()
+            .map(|row| {
+                let row = self.row_value(record, table, row)?;
+                // Every row read from a `grounded` table carries its row
+                // as a source (grounded reads GR-2).
+                if table.grounded {
+                    self.grounded_by_its_row(record, table, row, read_at)
+                } else {
+                    Ok(row)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(fail)?;
         Ok(Value::List(crate::value::ListValue::new(items)))
+    }
+
+    /// The source a row of a `grounded` table is: the table and the row's
+    /// key, as pages and the live feed name it (embeddings E4c-1).
+    fn row_source(&self, record: &IrType, table: &IrTable, row: &Value) -> Result<String, String> {
+        Ok(format!("{}{}", table.name, self.live_key(record, table, row)?))
+    }
+
+    /// `row`, read from a `grounded` table, grounded by itself.
+    fn grounded_by_its_row(&self, record: &IrType, table: &IrTable, row: Value, read_at: u64) -> Result<Value, String> {
+        let source = self.row_source(record, table, &row)?;
+        Ok(Value::Grounded(crate::value::GroundedValue::new(row, crate::ProvenanceChain::with_retrieval(&source, read_at))))
     }
 
     /// `nearest` (embeddings E2c): every row the `where` keeps, read in key
@@ -268,11 +309,7 @@ impl<'ir> Interpreter<'ir> {
                 // A `grounded` table holds retrieved knowledge (embeddings
                 // E4c-1): each result's source is its row, named by the
                 // table and the key as pages and the live feed name it.
-                let source = if table.grounded {
-                    Some(format!("{}{}", table.name, self.live_key(record, table, &item).map_err(fail)?))
-                } else {
-                    None
-                };
+                let source = if table.grounded { Some(self.row_source(record, table, &item).map_err(fail)?) } else { None };
                 let result = Value::Struct(StructValue::new(
                     corvid_types::RANKED_TYPE_ID,
                     "Ranked",
@@ -337,7 +374,7 @@ impl<'ir> Interpreter<'ir> {
         let zero = || match untainted(&column_ty) {
             Type::Decimal => Ok(Value::Decimal(corvid_decimal::Decimal::parse("0").map_err(|e| fail(e.to_string()))?)),
             Type::Duration => Ok(Value::Duration(corvid_time::Duration::from_nanoseconds(0).map_err(|e| fail(e.to_string()))?)),
-            other => Err(fail(format!("`{name}` cannot add a `{}` column", other.display_name()))),
+            other => Err(fail(format!("`{name}` cannot add a `{}` column", self.ir.type_name(other)))),
         };
         let integer_total = matches!(untainted(&column_ty), Type::Int);
         match aggregate.op {
@@ -385,6 +422,7 @@ impl<'ir> Interpreter<'ir> {
                 let key = column()?;
                 let query = TableQuery { filter, order: None, descending: false, take: None, nearest: None };
                 let rows = self.runtime.table_query(&target, &query).await.map_err(runtime_error)?;
+                let read_at = corvid_runtime::now_ms();
                 let mut entries = Vec::with_capacity(rows.len());
                 for row in rows {
                     let value = self.row_value(record, table, row).map_err(fail)?;
@@ -392,6 +430,11 @@ impl<'ir> Interpreter<'ir> {
                         return Err(fail(format!("a `{}` row is not a record", table.name)));
                     };
                     let held = fields.get_field(&key).ok_or_else(|| fail(format!("a `{}` row has no `{key}`", table.name)))?;
+                    let value = if table.grounded && aggregate.op.returns_rows() {
+                        self.grounded_by_its_row(record, table, value, read_at).map_err(fail)?
+                    } else {
+                        value
+                    };
                     entries.push((held, value));
                 }
                 Ok(Value::Map(crate::value::MapValue::new(entries)))
@@ -688,7 +731,7 @@ impl<'ir> Interpreter<'ir> {
                     .ok_or_else(|| format!("a `{}` row has no `{}`", record.name, field.name))?;
                 match &sealing {
                     Some((key, row_key)) if corvid_runtime::tables::is_sealed_column(&field.ty) => {
-                        seal_column(key, &field_value, &sealed_context(table, &field.name, row_key))
+                        seal_column(key.current(), &field_value, &sealed_context(table, &field.name, row_key))
                             .map_err(|reason| format!("column `{}` of table `{}`: {reason}", field.name, record.name))
                     }
                     _ => self.to_column(&field_value, &field.ty),
@@ -700,14 +743,16 @@ impl<'ir> Interpreter<'ir> {
     /// The data key of a table with `Secret` columns, or `None` when it
     /// has none. The checker allows such columns only under a declared
     /// key, so a missing one here is the secret store's.
-    fn sealing_key(&self, record: &IrType, table: &IrTable) -> Result<Option<Arc<corvid_crypto::DataKey>>, String> {
+    fn sealing_key(&self, record: &IrType, table: &IrTable) -> Result<Option<Arc<corvid_crypto::Keyring>>, String> {
         if !record.fields.iter().any(|field| corvid_runtime::tables::is_sealed_column(&field.ty)) {
             return Ok(None);
         }
         let Some(secret) = &table.database.encryption_key_secret else {
             return Err(format!("table `{}` has `Secret` columns, but its database declares no data key", table.name));
         };
-        self.runtime.data_key(&table.database.name, secret).map(Some)
+        self.runtime
+            .data_keyring(&table.database.name, secret, table.database.encryption_previous_secret.as_deref())
+            .map(|ring| Some(Arc::new(ring)))
     }
 
     /// A stored row as a record value.
@@ -814,14 +859,14 @@ impl<'ir> Interpreter<'ir> {
             // Embeddings E2b — the vector, with its model's identity.
             (ColumnKind::Embedding { .. }, Value::Tensor(tensor)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the column holds {}", ty.display_name()));
+                    return Err(format!("an embedding where the column holds {}", self.ir.type_name(ty)));
                 };
                 let corvid_models::TensorData::Float32(values) = &tensor.data else {
                     return Err(format!("a `{}` embedding holds numbers that are not 32-bit floats", of.model));
                 };
                 DbValue::Bytes(corvid_runtime::embedding_column::encode(&self.embedding_identity(&of.model)?, values)?)
             }
-            (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), ty.display_name())),
+            (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), self.ir.type_name(ty))),
         })
     }
 
@@ -834,7 +879,7 @@ impl<'ir> Interpreter<'ir> {
         }
         if kind == ColumnKind::Json {
             let DbValue::Text(json) = column else {
-                return Err(format!("the database holds {column:?} where JSON text for {} belongs", ty.display_name()));
+                return Err(format!("the database holds {column:?} where JSON text for {} belongs", self.ir.type_name(ty)));
             };
             return decode_public_json_text(&json, ty, &self.types_by_id, UnknownFields::Ignore).map_err(|e| e.message());
         }
@@ -852,7 +897,7 @@ impl<'ir> Interpreter<'ir> {
             // checked when the table was first used (embeddings E3b).
             (ColumnKind::Embedding { dimension }, DbValue::Text(text)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
                 let values = corvid_runtime::embedding_column::parse_vector_text(&text, &of.model, dimension)?;
                 let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
@@ -860,14 +905,14 @@ impl<'ir> Interpreter<'ir> {
             }
             (ColumnKind::Embedding { dimension }, DbValue::Bytes(bytes)) => {
                 let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", ty.display_name()));
+                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
                 let values = corvid_runtime::embedding_column::decode(&bytes, &of.model, &self.embedding_identity(&of.model)?, dimension)?;
                 let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
                 Value::Tensor(Arc::new(tensor))
             }
             (_, column) => {
-                return Err(format!("the database holds {column:?} where the declaration says {}", ty.display_name()))
+                return Err(format!("the database holds {column:?} where the declaration says {}", self.ir.type_name(ty)))
             }
         };
         Ok(if nullable { Value::OptionSome(BoxedValue::new(scalar)) } else { scalar })
@@ -902,7 +947,7 @@ fn seal_secret(key: &corvid_crypto::DataKey, secret: &corvid_crypto::Secret, con
 }
 
 /// A sealed column opened for its row, as the `Secret` it holds.
-fn open_column(key: &corvid_crypto::DataKey, column: DbValue, ty: &Type, context: &[u8]) -> Result<Value, String> {
+fn open_column(key: &corvid_crypto::Keyring, column: DbValue, ty: &Type, context: &[u8]) -> Result<Value, String> {
     let nullable = matches!(untainted(ty), Type::Option(_));
     let sealed = match column {
         DbValue::Null if nullable => return Ok(Value::OptionNone),

@@ -7,8 +7,8 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
             approvals_state,
         } => {
             let out = auth_cmd::run_auth_migrate(auth_cmd::AuthMigrateArgs {
-                auth_state,
-                approvals_state,
+                auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
+                approvals_state: auth_cmd::store::store_path(approvals_state.as_deref(), auth_cmd::store::Store::Approvals)?,
             })?;
             println!(
                 "{}",
@@ -19,6 +19,57 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                     "approvals_initialised": out.approvals_initialised,
                 }))?
             );
+            Ok(0)
+        }
+        AuthCommand::Actors { data_dir } => {
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let actors = auth_cmd::roles::run_actors(&dir)?;
+            if actors.is_empty() {
+                println!("no one has signed in yet");
+            } else {
+                println!("{:<40} {:<16} {:<24} roles", "actor", "tenant", "name");
+                for actor in actors {
+                    let roles = if actor.roles.is_empty() { "-".to_string() } else { actor.roles.join(", ") };
+                    println!("{:<40} {:<16} {:<24} {roles}", actor.id, actor.tenant, actor.name);
+                }
+            }
+            Ok(0)
+        }
+        AuthCommand::Grant { role, to, program, data_dir } => {
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let program = crate::project_source::resolve_project_source(program)?;
+            let change = auth_cmd::roles::run_grant(&dir, &program, &role, &to)?;
+            if change.changed {
+                println!("granted `{}` to {} ({})", change.role, change.name, change.actor);
+            } else {
+                println!("{} ({}) already holds `{}`", change.name, change.actor, change.role);
+            }
+            Ok(0)
+        }
+        AuthCommand::Invite { email, role, expires_in, tenant, program, data_dir } => {
+            let lifetime = auth_cmd::invite::Lifetime::parse(&expires_in)?;
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let program = crate::project_source::resolve_project_source(program)?;
+            let invited = auth_cmd::invite::run_invite(&dir, &program, &email, &role, tenant.as_deref(), lifetime)?;
+            let until = match invited.expires_ms {
+                Some(ms) => format!("until {ms} (ms since the epoch)"),
+                None => "with no expiry".to_string(),
+            };
+            println!(
+                "invited {} as `{}` in tenant `{}`, {until}; their first sign-in redeems it ({})",
+                invited.email, invited.role, invited.tenant, invited.id
+            );
+            Ok(0)
+        }
+        AuthCommand::Revoke { role, from, program, data_dir } => {
+            let dir = auth_cmd::roles::data_dir(data_dir.as_deref())?;
+            let program = crate::project_source::resolve_project_source(program)?;
+            let change = auth_cmd::roles::run_revoke(&dir, &program, &role, &from)?;
+            if change.changed {
+                println!("revoked `{}` from {} ({}); their sessions are ended", change.role, change.name, change.actor);
+            } else {
+                println!("{} ({}) did not hold `{}`; their sessions are ended", change.name, change.actor, change.role);
+            }
             Ok(0)
         }
         AuthCommand::Keys { command } => match command {
@@ -33,7 +84,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                 expires_at_ms,
             } => {
                 let out = auth_cmd::run_auth_key_issue(auth_cmd::AuthKeyIssueArgs {
-                    auth_state,
+                    auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
                     key_id,
                     service_actor_id: service_actor,
                     tenant_id: tenant,
@@ -58,7 +109,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
             }
             AuthKeysCommand::Revoke { auth_state, key_id } => {
                 let out = auth_cmd::run_auth_key_revoke(auth_cmd::AuthKeyRevokeArgs {
-                    auth_state,
+                    auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
                     key_id,
                 })?;
                 println!(
@@ -80,7 +131,7 @@ pub(crate) fn cmd_auth(command: AuthCommand) -> Result<u8> {
                 expires_at_ms,
             } => {
                 let out = auth_cmd::run_auth_key_rotate(auth_cmd::AuthKeyRotateArgs {
-                    auth_state,
+                    auth_state: auth_cmd::store::store_path(auth_state.as_deref(), auth_cmd::store::Store::Auth)?,
                     key_id,
                     service_actor_id: service_actor,
                     tenant_id: tenant,

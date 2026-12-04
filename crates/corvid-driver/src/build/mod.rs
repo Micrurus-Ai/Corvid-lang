@@ -16,6 +16,8 @@ use corvid_syntax::{lex, parse_file};
 use corvid_types::{Checked, CorvidConfig, EffectRegistry};
 use std::path::{Path, PathBuf};
 
+mod models_beside;
+pub(crate) use models_beside::place_models_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
@@ -104,6 +106,11 @@ fn build_native_entry(
             let produced =
                 corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
                     .map_err(|e| anyhow::anyhow!("native codegen failed: {e}"))?;
+            carry_config_beside(source_path, &produced)?;
+            // The models it imports travel beside it too (NL-2b).
+            for placed in place_models_beside(source_path, &ir, &produced)? {
+                eprintln!("placed model `{}` beside the binary", placed.display());
+            }
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),
@@ -362,15 +369,15 @@ pub fn build_wasm_with_component_locations(
                     Some(module) => (module.path.as_path(), module.source.as_str()),
                     None => (entry.as_path(), source.as_str()),
                 };
-                let before = text.get(..span.start)?;
                 let path = path.strip_prefix(project).unwrap_or_else(|_| Path::new(path.file_name().unwrap_or_default()));
-                let line = 1 + before.bytes().filter(|b| *b == b'\n').count();
+                // The one line-and-column reading: an offset inside a
+                // character of a non-ASCII line no longer loses the location.
+                let (line, column) = corvid_ast::line_column(text, span.start);
                 if !imported.contains_key(&id) {
                     if let Some(location) = line.checked_sub(first_component_line).and_then(|i| component_locations.get(i)) {
                         return Some(location.clone());
                     }
                 }
-                let column = 1 + before.rsplit('\n').next()?.chars().count();
                 Some(format!("{}:{line}:{column}", path.to_string_lossy().replace('\\', "/")))
             };
             let artifacts = corvid_codegen_wasm::emit_wasm_with_locations(&frontend.ir, &stem, &locate)
@@ -593,3 +600,51 @@ pub fn wasm_output_dir_for(source_path: &Path) -> PathBuf {
     parent.join("target").join("wasm")
 }
 
+
+/// Put the project's `corvid.toml` beside a native binary, the one place
+/// the binary reads its configuration (config location CL-2), so a built
+/// program charges the prices it was built with wherever it is started. A
+/// project without one leaves no file there, so an earlier build's copy is
+/// never read after the project dropped it.
+fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> {
+    let Some(dir) = binary.parent() else { return Ok(()) };
+    let beside = dir.join("corvid.toml");
+    match crate::config_loader::load_corvid_config_with_path_for(source_path) {
+        Some((project_file, _)) => {
+            std::fs::copy(&project_file, &beside).map_err(|error| {
+                anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())
+            })?;
+        }
+        None if beside.exists() => {
+            std::fs::remove_file(&beside).map_err(|error| {
+                anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())
+            })?;
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod carried_config_tests {
+    use super::carry_config_beside;
+
+    #[test]
+    fn the_projects_config_travels_beside_the_binary_and_a_dropped_one_is_removed() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join("src")).unwrap();
+        let source = project.path().join("src").join("main.cor");
+        std::fs::write(&source, "agent main() -> Int:\n    return 1\n").unwrap();
+        std::fs::write(project.path().join("corvid.toml"), "[llm]\n").unwrap();
+        let bin = project.path().join("target").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let binary = bin.join("main");
+
+        carry_config_beside(&source, &binary).unwrap();
+        assert_eq!(std::fs::read_to_string(bin.join("corvid.toml")).unwrap(), "[llm]\n");
+
+        std::fs::remove_file(project.path().join("corvid.toml")).unwrap();
+        carry_config_beside(&source, &binary).unwrap();
+        assert!(!bin.join("corvid.toml").exists(), "a dropped project config leaves no stale copy");
+    }
+}

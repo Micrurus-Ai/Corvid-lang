@@ -46,7 +46,7 @@ pub fn build_observe_list(trace_dir: &Path) -> Result<ObserveListReport> {
             .cmp(&left.started_ms)
             .then_with(|| left.trace_id.cmp(&right.trace_id))
     });
-    let total_cost_usd = runs.iter().map(|run| run.cost_usd).sum();
+    let total_cost_usd = corvid_runtime::lineage::total_spend(runs.iter().map(|run| run.cost_usd));
     let total_failures = runs.iter().map(|run| run.failure_count).sum();
     let total_denials = runs.iter().map(|run| run.approval_denied_count).sum();
     Ok(ObserveListReport {
@@ -61,10 +61,10 @@ pub fn build_observe_list(trace_dir: &Path) -> Result<ObserveListReport> {
 pub fn render_observe_list(report: &ObserveListReport) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "observe traces: {} | runs={} cost=${:.6} failures={} denials={}\n",
+        "observe traces: {} | runs={} cost={} failures={} denials={}\n",
         report.trace_dir.display(),
         report.runs.len(),
-        report.total_cost_usd,
+        super::money(report.total_cost_usd),
         report.total_failures,
         report.total_denials
     ));
@@ -78,12 +78,12 @@ pub fn render_observe_list(report: &ObserveListReport) -> String {
     );
     for run in &report.runs {
         out.push_str(&format!(
-            "{} | {} | {} | {} | {:.6} | {} | {} | {}:{}:{} | {}:{}ms\n",
+            "{} | {} | {} | {} | {} | {} | {} | {}:{}:{} | {}:{}ms\n",
             run.trace_id,
             run.root_name,
             run.event_count,
             run.duration_ms,
-            run.cost_usd,
+            super::money(run.cost_usd),
             run.tokens,
             run.failure_count,
             run.approval_count,
@@ -151,11 +151,7 @@ pub(super) fn summarize_run(path: PathBuf, events: &[LineageEvent]) -> ObservedR
         approval_count,
         approval_denied_count,
         approval_pending_count,
-        cost_usd: events
-            .iter()
-            .map(|event| event.cost_usd)
-            .filter(|cost| cost.is_finite() && *cost > 0.0)
-            .sum(),
+        cost_usd: corvid_runtime::lineage::total_spend(events.iter().map(|event| event.cost_usd)),
         tokens: events
             .iter()
             .map(|event| event.tokens_in + event.tokens_out)

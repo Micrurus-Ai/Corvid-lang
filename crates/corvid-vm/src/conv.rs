@@ -137,7 +137,7 @@ fn to_json(v: &Value) -> serde_json::Value {
             "delivered": token.delivered.iter().map(|chunk| {
                 serde_json::json!({
                     "value": to_json(&chunk.value),
-                    "cost": chunk.cost,
+                    "cost": serde_json::to_value(ChunkCost(chunk.cost)).unwrap_or_default(),
                     "confidence": chunk.confidence,
                     "tokens": chunk.tokens,
                 })
@@ -581,6 +581,8 @@ fn type_label(t: &Type) -> String {
         Type::JsonValue => "JsonValue".into(),
         Type::JsonBuilder => "JsonBuilder".into(),
         Type::JsonError => "JsonError".into(),
+        Type::Failure => "Failure".into(),
+        Type::FailureKind => "FailureKind".into(),
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
         Type::TextChunk => "TextChunk".into(),
@@ -655,6 +657,11 @@ fn resume_token_from_json(
     }))
 }
 
+/// A delivered chunk's cost in a resume token: a JSON number when it reads
+/// back exactly, decimal text otherwise (`corvid_decimal::json_number`).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ChunkCost(#[serde(with = "corvid_decimal::json_number")] corvid_decimal::Decimal);
+
 fn resume_chunk_from_json(
     raw: &serde_json::Value,
     inner_ty: &Type,
@@ -673,7 +680,14 @@ fn resume_chunk_from_json(
     let value = json_to_value(value_raw, inner_ty, types_by_id)?;
     Ok(StreamChunk {
         value,
-        cost: map.get("cost").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        // A number from a token written before exact money, or decimal
+        // text for an amount no number holds (exact money XM-1).
+        cost: match map.get("cost") {
+            None | Some(serde_json::Value::Null) => corvid_decimal::Decimal::ZERO,
+            Some(cost) => serde_json::from_value::<ChunkCost>(cost.clone())
+                .map_err(|error| ConvError::TypeMismatch { expected: "a chunk's cost, as an amount".into(), got: error.to_string() })?
+                .0,
+        },
         confidence: map
             .get("confidence")
             .and_then(|v| v.as_f64())
@@ -787,6 +801,12 @@ pub fn refinement_breach(field: &corvid_ir::IrField, value: &Value) -> Option<St
 /// [`refinement_breach`] for any refinement, a parameter's included: the
 /// value as shown in a message when `refinement` refuses it.
 pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) -> Option<String> {
+    // A list is shown by its length: its items may be large, and the
+    // length is what the refinement measures.
+    if let Value::List(list) = value {
+        let length = list.len() as u64;
+        return (!refinement.admits_length(length)).then(|| format!("a list of {length} items"));
+    }
     let admitted = match value {
         Value::Int(n) => refinement.admits_int(*n),
         Value::String(s) => refinement.admits_text(s),

@@ -19,6 +19,7 @@ use corvid_resolve::Binding;
 impl<'a> Checker<'a> {
     pub(super) fn check_prompt(&mut self, p: &PromptDecl) {
         self.check_prompt_history(p);
+        self.check_placeholder_typos(p);
         let return_ty = self.type_ref_to_type(&p.return_ty);
         if p.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. }))
             && !matches!(return_ty, Type::String | Type::Unknown)
@@ -54,6 +55,10 @@ impl<'a> Checker<'a> {
                     "confidence.min_threshold",
                 ));
             }
+        }
+
+        if let Some(span) = p.stream.batch {
+            self.check_batch(p, &return_ty, span);
         }
 
         if let Some(span) = p.stream.provider_cache {
@@ -578,6 +583,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `with batch` sends each request to a provider's batch API and takes
+    /// its answer hours later. A prompt that calls functions sends each
+    /// model turn as its own batch (batch requests BR-6); one that streams,
+    /// or asks several models in turn, cannot be batched.
+    fn check_batch(&mut self, p: &PromptDecl, return_ty: &Type, span: corvid_ast::Span) {
+        let reason = if matches!(return_ty, Type::Stream(_)) {
+            Some("it streams its answer, and a batch answers whole, hours later".to_string())
+        } else if p.progressive.is_some() {
+            Some("`progressive` asks one model after another, each waiting on the last".to_string())
+        } else if p.ensemble.is_some() {
+            Some("`ensemble` asks several models for one answer".to_string())
+        } else if p.adversarial.is_some() {
+            Some("`adversarial` asks three models in turn".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.errors.push(TypeError::new(TypeErrorKind::BatchPromptUnusable { prompt: p.name.name.clone(), reason }, span));
+        }
+    }
+
     /// `with provider_cache` needs fixed text for the provider to cache:
     /// the prompt's system messages, or its template's text before the
     /// first placeholder, as the runtime's cache point reads them.
@@ -601,6 +627,15 @@ impl<'a> Checker<'a> {
     /// fit the model's context, are checked by the driver after lowering,
     /// where the schema is built (`LocalPrompt`).
     fn check_local_language_prompt(&mut self, prompt: &PromptDecl, model: &Ident) {
+        if let Some(span) = prompt.stream.batch {
+            self.errors.push(TypeError::new(
+                TypeErrorKind::BatchPromptUnusable {
+                    prompt: prompt.name.name.clone(),
+                    reason: format!("it is routed to the local model `{}`, which runs in this process and has no batch API", model.name),
+                },
+                span,
+            ));
+        }
         if let Some(span) = prompt.stream.provider_cache {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ProviderCacheUnusable {
@@ -742,6 +777,32 @@ impl<'a> Checker<'a> {
 
 /// The prompt's parameter names, in order, as
 /// `corvid_ast::prompt_template` reads a template against them.
+impl Checker<'_> {
+    /// A brace that is a near miss of a parameter's name is a typo the
+    /// model would be sent as text (prompt placeholder typos PT-1), in the
+    /// single template and in every role block.
+    fn check_placeholder_typos(&mut self, prompt: &PromptDecl) {
+        let names = param_names(prompt);
+        let templates: Vec<(&str, corvid_ast::Span)> = if prompt.messages.is_empty() {
+            vec![(prompt.template.as_str(), prompt.template_span)]
+        } else {
+            prompt.messages.iter().map(|message| (message.template.as_str(), message.span)).collect()
+        };
+        for (template, span) in templates {
+            for miss in corvid_ast::prompt_template::near_miss_placeholders(template, &names) {
+                self.errors.push(TypeError::new(
+                    TypeErrorKind::PromptPlaceholderTypo {
+                        prompt: prompt.name.name.clone(),
+                        written: miss.written,
+                        param: names[miss.param].to_string(),
+                    },
+                    span,
+                ));
+            }
+        }
+    }
+}
+
 fn param_names(prompt: &PromptDecl) -> Vec<&str> {
     prompt.params.iter().map(|param| param.name.name.as_str()).collect()
 }
