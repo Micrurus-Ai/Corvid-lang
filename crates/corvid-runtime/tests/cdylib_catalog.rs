@@ -1386,3 +1386,59 @@ agent shout(i: Int) -> String:
         std::mem::forget(lib);
     }
 }
+
+/// Library failures LF-3c: a Float outside Int range converted to an Int
+/// inside a library call returns `CORVID_CALL_RUNTIME_ERROR`, and the
+/// next call works.
+#[test]
+fn a_float_outside_int_range_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent whole(x: Float) -> Int:
+    return (x * 1000.0).round() + 1
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |args: &str| {
+            let agent = CString::new("whole").unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call("[1e300]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError);
+        assert!(text.as_deref().unwrap_or("").contains("within Int range"), "{text:?}");
+        assert_eq!(call("[1.5]"), (CorvidCallStatus::Ok, Some("1501".to_string())), "the host is still running");
+        std::mem::forget(lib);
+    }
+}
