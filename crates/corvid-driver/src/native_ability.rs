@@ -28,9 +28,9 @@ pub enum NotNativeReason {
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
-    /// A builtin method on a grounded value, or given a grounded argument
-    /// (grounded methods GM-1): its result carries their sources, which
-    /// native code does not attach yet (GM-2).
+    /// A builtin method on a grounded number or boolean, or given one
+    /// (grounded methods GM-2): native code holds it as a bare value whose
+    /// sources cannot be found from it (GM-4).
     GroundedMethod,
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
@@ -191,7 +191,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::GroundedMethod => write!(
                 f,
-                "program calls a built-in method on a grounded value - its result keeps the value's sources, which runs on the interpreter until native code attaches them (grounded methods GM-2)"
+                "program calls a built-in method on a grounded number or boolean - its result keeps the value's sources, which native code cannot find from a bare number, so it runs on the interpreter until grounded numbers carry their sources natively (grounded methods GM-4)"
             ),
             Self::Destructure => write!(
                 f,
@@ -511,12 +511,15 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         // `Page<Item>` responses are interpreter-only in 52c-2.
         IrExprKind::PageNew { .. } => Err(NotNativeReason::PageResponse),
         IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
-        // The checker typed this call as grounded by its receiver or an
-        // argument (grounded methods GM-1). Native code would run it and
-        // lose those sources, so it is refused, never degraded.
+        // A builtin method grounded by its receiver or an argument runs
+        // natively with their sources attached to its result (grounded
+        // methods GM-2), when each grounded operand is a heap value. A
+        // grounded number is a bare number natively, whose sources cannot
+        // be found from it, so a method on one is refused, never run with
+        // another value's sources.
         IrExprKind::BuiltinMethod { receiver, args, .. }
-            if matches!(expr.ty, Type::Grounded(_))
-                && std::iter::once(&**receiver).chain(args).any(|operand| matches!(operand.ty, Type::Grounded(_))) =>
+            if corvid_codegen_cl::grounded_method_call(&expr.ty, receiver, args)
+                && std::iter::once(&**receiver).chain(args).any(|operand| corvid_codegen_cl::grounded_scalar(&operand.ty)) =>
         {
             Err(NotNativeReason::GroundedMethod)
         }

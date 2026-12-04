@@ -107,6 +107,84 @@ pub(super) fn record_field<'a>(runtime: &'a RuntimeFuncs, ty: &Type, name: &str,
         .ok_or_else(|| CodegenError::cranelift(format!("missing native layout for field `{name}`"), span))
 }
 
+/// A builtin method grounded by its receiver or an argument (grounded
+/// methods GM-2). Each grounded operand is a local the expansion bound, so
+/// its pointer is read here without taking a reference, while the local is
+/// still alive, and its sources are gathered. The call then runs exactly as
+/// it would on plain values, through the lowering its kind already has, and
+/// the gathered sources are attached to its result.
+#[allow(clippy::too_many_arguments)]
+fn lower_grounded_method(
+    builder: &mut FunctionBuilder,
+    expr: &IrExpr,
+    kind: corvid_types::BuiltinMethodKind,
+    receiver: &IrExpr,
+    args: &[IrExpr],
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
+    let plain = |ty: &Type| match ty {
+        Type::Grounded(inner) => (**inner).clone(),
+        other => other.clone(),
+    };
+    let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+    builder.ins().call(begin, &[]);
+    for operand in std::iter::once(receiver).chain(args) {
+        if !matches!(operand.ty, Type::Grounded(_)) {
+            continue;
+        }
+        if crate::grounded_scalar(&operand.ty) {
+            return Err(CodegenError::not_supported(
+                "a built-in method on a grounded number is not yet supported by native code: its sources cannot be found from the number",
+                operand.span,
+            ));
+        }
+        let IrExprKind::Local { local_id, name } = &operand.kind else {
+            return Err(CodegenError::not_supported(
+                "a built-in method on a grounded value that is not bound to a name is not yet supported by native code",
+                operand.span,
+            ));
+        };
+        let (var, _) = env.get(local_id).ok_or_else(|| {
+            CodegenError::cranelift(format!("no variable for local `{name}` — compiler bug"), operand.span)
+        })?;
+        // A borrowed read: no reference is taken, and the call below is
+        // what consumes the local.
+        let pointer = builder.use_var(*var);
+        let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+        builder.ins().call(add, &[pointer]);
+    }
+    // The same call on plain values, so every method kind's own lowering
+    // sees what it sees for an ungrounded call.
+    let unwrapped = |operand: &IrExpr| IrExpr { kind: operand.kind.clone(), ty: plain(&operand.ty), span: operand.span };
+    let call = IrExpr {
+        kind: IrExprKind::BuiltinMethod {
+            kind,
+            receiver: Box::new(unwrapped(receiver)),
+            args: args.iter().map(unwrapped).collect(),
+        },
+        ty: plain(&expr.ty),
+        span: expr.span,
+    };
+    let result = lower_expr(builder, &call, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+    let (value, attested_as) = if call.ty == Type::String {
+        (result, 2)
+    } else if is_refcounted_type(&call.ty) {
+        (result, 1)
+    } else {
+        // A number or boolean: its value is not passed.
+        (builder.ins().iconst(cranelift_codegen::ir::types::I64, 0), 0)
+    };
+    let attested_as = builder.ins().iconst(cranelift_codegen::ir::types::I64, attested_as);
+    let attach = module.declare_func_in_func(runtime.grounded_sources_attach, builder.func);
+    builder.ins().call(attach, &[value, attested_as]);
+    Ok(result)
+}
+
 pub(super) fn lower_expr(
     builder: &mut FunctionBuilder,
     expr: &IrExpr,
@@ -117,6 +195,13 @@ pub(super) fn lower_expr(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
+    if let IrExprKind::BuiltinMethod { kind, receiver, args } = &expr.kind {
+        if crate::grounded_method_call(&expr.ty, receiver, args) {
+            return lower_grounded_method(
+                builder, expr, *kind, receiver, args, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            );
+        }
+    }
     if let Some((receiver, index)) = crate::native_string_map_lookup(expr) {
         let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
         let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;

@@ -166,9 +166,12 @@ agent heading(id: String) -> Grounded<String>:
   `text.replace("NAME", doc.title)` the result carries `doc`'s sources.
 - `unwrap_discarding_sources()` is the one method that removes them.
 
-**Narrowed for now:** native code refuses such a call by name, so a
-program that makes one runs on the interpreter; native support is next
-(grounded methods GM-2).
+Native code runs these calls too, with the sources attached to the
+result. **Narrowed for now:** in native code a method on a grounded number
+or boolean, such as `count.to_string()` on a `Grounded<Int>`, is refused by
+name, because a native grounded number is a bare number whose sources
+cannot be found from it; such a program runs on the interpreter until
+grounded numbers carry their sources natively (grounded methods GM-4).
 
 ## Matching a grounded value
 

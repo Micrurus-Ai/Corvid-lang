@@ -299,18 +299,50 @@ pub const GROUNDED_FIELD_STRING: i64 = 2;
 /// descriptor, as the field slot holds.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_grounded_field_of(field: i64, record: i64, kind: i64) -> i64 {
-    let attestation = grounded_handles::attestation_for_pointer(record as usize)
-        .unwrap_or_else(|| grounded_handles::make_attestation(crate::provenance::ProvenanceChain::new(), 1.0));
+    // One source, through the same gathering a method's result uses, so
+    // there is one rule for what a value grounded by others carries.
+    corvid_grounded_sources_begin();
+    corvid_grounded_sources_add(record);
+    corvid_grounded_sources_attach(field, kind)
+}
+
+/// Start gathering the sources of a value grounded by other values: the
+/// result of a builtin method called on a grounded value or given a
+/// grounded argument (grounded methods GM-2).
+#[no_mangle]
+pub extern "C" fn corvid_grounded_sources_begin() {
+    grounded_handles::begin_gathering_sources();
+}
+
+/// Add the sources of the grounded heap value at `operand` (a string
+/// descriptor or another heap object). One without an attestation adds
+/// nothing.
+#[no_mangle]
+pub extern "C" fn corvid_grounded_sources_add(operand: i64) {
+    grounded_handles::gather_sources_of(operand as usize);
+}
+
+/// Attach the gathered sources, merged, to `value`: by pointer for a heap
+/// object (`GROUNDED_FIELD_POINTER`) or a string (`GROUNDED_FIELD_STRING`),
+/// or as the last scalar attestation for a number or boolean, whose value
+/// itself is not passed. Answers `value` unchanged.
+///
+/// # Safety
+/// For `GROUNDED_FIELD_STRING`, `value` must be a live native string
+/// descriptor.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_grounded_sources_attach(value: i64, kind: i64) -> i64 {
+    let attestation = grounded_handles::gathered_sources();
     match kind {
         GROUNDED_FIELD_STRING => {
-            // The codegen passes the string field's descriptor word.
-            attach_string_attestation(CorvidString::from_descriptor_word(field as usize), attestation);
+            // The codegen passes the string's descriptor word.
+            attach_string_attestation(CorvidString::from_descriptor_word(value as usize), attestation);
         }
-        GROUNDED_FIELD_POINTER => grounded_handles::attach_pointer_attestation(field as usize, attestation),
+        GROUNDED_FIELD_POINTER => grounded_handles::attach_pointer_attestation(value as usize, attestation),
         // A number or boolean.
         _ => grounded_handles::set_last_scalar_attestation(attestation),
     }
-    field
+    value
 }
 
 #[no_mangle]
@@ -340,6 +372,35 @@ mod tests {
         set_last_scalar_attestation,
     };
     use crate::provenance::ProvenanceChain;
+
+    /// GM-2: a value grounded by several others carries every source once,
+    /// in the order gathered, at the least confidence; a gathering started
+    /// inside another does not disturb it.
+    #[test]
+    fn gathered_sources_merge_in_order_and_nest() {
+        use crate::grounded_handles::{attach_pointer_attestation, attestation_for_pointer};
+        let source = |name: &str, confidence: f64| make_attestation(ProvenanceChain::with_retrieval(name, 1), confidence);
+        attach_pointer_attestation(0x1000, source("catalog", 0.9));
+        attach_pointer_attestation(0x2000, source("inventory", 0.6));
+        corvid_grounded_sources_begin();
+        corvid_grounded_sources_add(0x1000);
+        // A call made meanwhile gathers its own.
+        corvid_grounded_sources_begin();
+        corvid_grounded_sources_add(0x2000);
+        // SAFETY: a pointer-kind attach reads no string.
+        unsafe { corvid_grounded_sources_attach(0x3000, GROUNDED_FIELD_POINTER) };
+        corvid_grounded_sources_add(0x2000);
+        corvid_grounded_sources_add(0x4000); // no attestation: adds nothing
+        unsafe { corvid_grounded_sources_attach(0x5000, GROUNDED_FIELD_POINTER) };
+        let inner = attestation_for_pointer(0x3000).expect("the inner value is attested");
+        assert_eq!(inner.source_names(), vec!["inventory"]);
+        let outer = attestation_for_pointer(0x5000).expect("the outer value is attested");
+        assert_eq!(outer.source_names(), vec!["catalog", "inventory"]);
+        assert!((outer.confidence - 0.6).abs() < 1e-9, "the least confidence: {}", outer.confidence);
+        // One source, as a field read gathers it.
+        unsafe { corvid_grounded_field_of(0x6000, 0x1000, GROUNDED_FIELD_POINTER) };
+        assert_eq!(attestation_for_pointer(0x6000).unwrap().source_names(), vec!["catalog"]);
+    }
 
     #[test]
     fn derived_handle_reports_nested_retrievals_in_operand_order() {
