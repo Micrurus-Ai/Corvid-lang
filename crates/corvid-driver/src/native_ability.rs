@@ -643,17 +643,6 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                         clause: corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt).expect("checked above").to_string(),
                     });
                 }
-                // A route guard that can fail (it calls a tool or a prompt)
-                // is called before the expansion's own hoisting could test
-                // it, so it waits for GR-2 (native prompt routes).
-                IrCallKind::Prompt { def_id, .. }
-                    if context.outages.routes.get(def_id).is_some_and(|arms| {
-                        arms.iter().flatten().any(|(guard, _)| context.outages.fallible.contains(guard))
-                    }) =>
-                {
-                    let prompt = context.prompts.iter().find(|prompt| prompt.id == *def_id).map(|p| p.name.clone()).unwrap_or_default();
-                    return Err(NotNativeReason::PromptClauseNotNative { prompt, clause: "a `route:` guard that can fail (it calls a tool or a prompt)".to_string() });
-                }
                 IrCallKind::Prompt { .. } => {
                     // Prompt calls compile and run natively: arguments and
                     // replies cross in the public JSON form through the
