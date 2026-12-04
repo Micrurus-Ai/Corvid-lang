@@ -86,6 +86,11 @@ pub(super) fn define_extern_c_wrapper(
         builder.switch_to_block(entry);
         builder.seal_block(entry);
 
+        // One call at a time: a host may call from many threads, and the
+        // native heap is single-threaded (library failures LF-0).
+        let enter_ref = module.declare_func_in_func(runtime.library_enter, builder.func);
+        builder.ins().call(enter_ref, &[]);
+
         // A library's runtime starts at its first call, so each exported
         // agent installs the model declarations first; only the first counts.
         if let Some(declarations) = &runtime.model_declarations {
@@ -93,17 +98,30 @@ pub(super) fn define_extern_c_wrapper(
             let register_ref = module.declare_func_in_func(runtime.register_models, builder.func);
             builder.ins().call(register_ref, &[text]);
         }
+        // So is the `traces:` declaration, which says where its runs are
+        // recorded (L5).
+        if let Some(declaration) = &runtime.traces_declaration {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, declaration, agent.span)?;
+            let register_ref = module.declare_func_in_func(runtime.register_traces, builder.func);
+            builder.ins().call(register_ref, &[text]);
+        }
         let embed_init_ref = module.declare_func_in_func(runtime.runtime_embed_init, builder.func);
         builder.ins().call(embed_init_ref, &[]);
         let begin_observation_ref =
             module.declare_func_in_func(runtime.begin_direct_observation, builder.func);
-        let cost_bound = agent.cost_budget.unwrap_or(f64::NAN);
-        let bound_value = if cost_bound.is_finite() {
-            builder.ins().f64const(cost_bound)
-        } else {
-            builder.ins().f64const(f64::NAN)
-        };
-        builder.ins().call(begin_observation_ref, &[bound_value]);
+        // An agent with a `@budget` passes it as its exact decimal text, a
+        // string literal (exact money XM-2); one without passes no bound.
+        match agent.cost_budget {
+            Some(budget) => {
+                let begin_budgeted = module.declare_func_in_func(runtime.begin_direct_observation_budgeted, builder.func);
+                let text = super::prompt::emit_string_const(&mut builder, module, runtime, &budget.canonical_text(), agent.span)?;
+                builder.ins().call(begin_budgeted, &[text]);
+            }
+            None => {
+                let no_bound = builder.ins().f64const(f64::NAN);
+                builder.ins().call(begin_observation_ref, &[no_bound]);
+            }
+        }
 
         let mut call_args = Vec::with_capacity(agent.params.len());
         let mut converted_string_params = Vec::new();
@@ -140,9 +158,9 @@ pub(super) fn define_extern_c_wrapper(
 
         let inner_ref = module.declare_func_in_func(inner_func_id, builder.func);
         let call = builder.ins().call(inner_ref, &call_args);
-        // An outage nothing in the program caught stops the host's call,
-        // as native code always stopped at the failing call.
-        if runtime.outage_plan.catches {
+        if runtime.outage_plan.catches && !runtime.outage_plan.library {
+            // An outage nothing in the program caught stops the program,
+            // as native code always stopped at the failing call.
             let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
             builder.ins().call(stop, &[]);
         }
@@ -157,6 +175,35 @@ pub(super) fn define_extern_c_wrapper(
             .ins()
             .call(finish_observation_ref, &[observation_handle_ptr]);
 
+        if runtime.outage_plan.library {
+            // A failure the agent unwound with is the host's call status
+            // (library failures LF-1): its result is zero bits, so return
+            // zero without converting it; the catalog maps the failure.
+            let failed_ref = module.declare_func_in_func(runtime.library_failed, builder.func);
+            let failed_call = builder.ins().call(failed_ref, &[]);
+            let failed = builder.inst_results(failed_call)[0];
+            let failed_block = builder.create_block();
+            let finished_block = builder.create_block();
+            builder.ins().brif(failed, failed_block, &[], finished_block, &[]);
+            builder.switch_to_block(failed_block);
+            builder.seal_block(failed_block);
+            emit_library_leave(&mut builder, module, runtime);
+            match &agent.return_ty {
+                Type::Nothing => {
+                    builder.ins().return_(&[]);
+                }
+                ty => {
+                    let zero = match extern_c_abi_type(ty, agent.span)? {
+                        F64 => builder.ins().f64const(0.0),
+                        other => builder.ins().iconst(other, 0),
+                    };
+                    builder.ins().return_(&[zero]);
+                }
+            }
+            builder.switch_to_block(finished_block);
+            builder.seal_block(finished_block);
+        }
+
         match &agent.return_ty {
             Type::Nothing => {
                 if !results.is_empty() {
@@ -169,6 +216,7 @@ pub(super) fn define_extern_c_wrapper(
                         agent.span,
                     ));
                 }
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[]);
             }
             Type::String => {
@@ -186,6 +234,7 @@ pub(super) fn define_extern_c_wrapper(
                     module.declare_func_in_func(runtime.string_into_cstr, builder.func);
                 let converted = builder.ins().call(into_cstr_ref, &[result]);
                 let converted_value = builder.inst_results(converted)[0];
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[converted_value]);
             }
             Type::Grounded(inner) if matches!(&**inner, Type::String) => {
@@ -208,6 +257,7 @@ pub(super) fn define_extern_c_wrapper(
                     module.declare_func_in_func(runtime.string_into_cstr, builder.func);
                 let converted = builder.ins().call(into_cstr_ref, &[result]);
                 let converted_value = builder.inst_results(converted)[0];
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[converted_value]);
             }
             Type::Grounded(_) => {
@@ -226,6 +276,7 @@ pub(super) fn define_extern_c_wrapper(
                 let capture_call = builder.ins().call(capture_ref, &[]);
                 let handle = builder.inst_results(capture_call)[0];
                 emit_grounded_handle_store(&mut builder, grounded_handle_ptr, handle);
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[result]);
             }
             // A record result leaves as an owned `const char*` holding its
@@ -251,6 +302,7 @@ pub(super) fn define_extern_c_wrapper(
                 let cstr = builder.inst_results(into_cstr_call)[0];
 
                 emit_release(&mut builder, module, runtime, result);
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[cstr]);
             }
             _ => {
@@ -264,6 +316,7 @@ pub(super) fn define_extern_c_wrapper(
                         agent.span,
                     )
                 })?;
+                emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[result]);
             }
         }
@@ -280,6 +333,13 @@ pub(super) fn define_extern_c_wrapper(
         &format!("extern-c wrapper `{}`", agent.name),
     )?;
     Ok(())
+}
+
+/// Let the next call into the library in, just before an exported
+/// agent's wrapper returns, after its result is converted.
+fn emit_library_leave(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    let leave_ref = module.declare_func_in_func(runtime.library_leave, builder.func);
+    builder.ins().call(leave_ref, &[]);
 }
 
 pub(super) fn reject_unsupported_types(agent: &IrAgent) -> Result<(), CodegenError> {
@@ -376,8 +436,11 @@ fn emit_grounded_handle_store(
 /// `CodegenError::NotSupported` with a descriptive feature boundary.
 pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenError> {
     match ty {
-        Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
-        Type::TextChunk => Err(CodegenError::not_supported(crate::NATIVE_TEXT_CHUNK_REQUIREMENTS, span)),
+        // Native local models NL-1 — a tensor is a pointer to the
+        // runtime's object.
+        // NL-3b — an embedding is held as the runtime's tensor object.
+        Type::Tensor { .. } | Type::Embedding(_) => Ok(I64),
+        Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         Type::Map(_, _) if crate::native_string_map(ty) => Ok(I64),
         Type::Map(_, _) => Err(CodegenError::not_supported(
             crate::NATIVE_MAP_REQUIREMENTS,
@@ -459,8 +522,12 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             "`RegexMatch` reached lowering before `compile_to_object` rewrote it as its record",
             span,
         )),
-        Type::Failure | Type::FailureKind => Err(CodegenError::not_supported(
-            "a caught `Failure` has no native form yet (failure values FV-2); the tier picker runs a program that reads one on the interpreter",
+        Type::TextChunk => Err(CodegenError::cranelift(
+            "internal compiler error: a `TextChunk` reached native lowering; `compile_to_object` represents it as a record first",
+            span,
+        )),
+        Type::Failure | Type::FailureKind => Err(CodegenError::cranelift(
+            "internal compiler error: a `Failure` reached native lowering; `compile_to_object` represents it as a record first",
             span,
         )),
         // B06, B04 — a native `Decimal`, time, currency, locale or
@@ -524,6 +591,17 @@ pub(super) fn define_agent(
         runtime.next_variable.set(0);
         let mut scope_stack: Vec<Vec<(LocalId, Variable)>> = vec![Vec::new()];
         let mut loop_stack: Vec<LoopCtx> = Vec::new();
+
+        // The agent's trace frame (native agent nesting NN-1): entered here,
+        // left by each return of its body. An arm the compiler lifted into
+        // an agent is part of its block and has none.
+        let framed = !crate::outage_lift::is_lifted_arm(&agent.name);
+        if framed {
+            let name = super::prompt::emit_string_const(&mut builder, module, runtime, &agent.name, agent.span)?;
+            let enter = module.declare_func_in_func(runtime.agent_enter, builder.func);
+            builder.ins().call(enter, &[name]);
+        }
+        let outer_body = runtime.in_agent_body.replace(framed);
 
         for (i, p) in agent.params.iter().enumerate() {
             let block_arg = builder.block_params(entry)[i];
@@ -602,6 +680,7 @@ pub(super) fn define_agent(
             }
             BlockOutcome::Terminated => {}
         }
+        runtime.in_agent_body.set(outer_body);
 
         builder.finalize();
     }

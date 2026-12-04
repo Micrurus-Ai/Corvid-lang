@@ -158,22 +158,34 @@ table_field       ::= 'key'? IDENT ':' type_ref ('searched' 'approximately')? ('
 table_retired     ::= 'retired' IDENT (',' IDENT)* NEWLINE
 table_unique      ::= 'unique' IDENT (',' IDENT)* NEWLINE
 # Lineage L3: a program with a `server` block declares whether its
-# requests are recorded, once, at the top level. `traces` is contextual.
+# requests are recorded, once, at the top level, across every file it
+# loads (a module it imports that declares one too is refused, E0723).
+# `traces` is contextual.
 # The block form records each request as its own run under `location:`,
 # deleted after `keep:` (1 to 8784 hours; both required, no default).
+# Lineage L4: `export: otlp(env("NAME"))` sends each finished run's
+# redacted lineage to the OTLP/HTTP collector whose base address the
+# variable holds; leaving it out exports nothing. The address always comes
+# from the environment.
+# Collector credentials CC-1: `, auth:` takes a connector's credential
+# forms (`connector_auth`), each value a named secret read from the secret
+# store at startup; leaving it out sends no credential.
 traces_decl       ::= 'traces' ':' 'none' NEWLINE
                     | 'traces' ':' INDENT traces_item+ DEDENT
 traces_item       ::= 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'keep' ':' INT IDENT NEWLINE
+                    | 'export' ':' 'otlp' '(' 'env' '(' STRING ')' [',' 'auth' ':' connector_auth] ')' NEWLINE
 database_decl     ::= 'database' IDENT ':' INDENT database_setting+ DEDENT
 database_setting  ::= 'engine' ':' IDENT NEWLINE
                     | 'location' ':' (STRING | 'env' '(' STRING ')') NEWLINE
                     | 'tls' ':' IDENT NEWLINE                       # `required` or `disabled`; Postgres only
                     | 'connections' ':' INT NEWLINE                 # 1 to 1000; Postgres only
-                    | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' ')' NEWLINE
+                    | 'encryption' ':' 'key' '(' 'secret' '(' STRING ')' [',' 'previous' ':' 'secret' '(' STRING ')'] ')' NEWLINE
 # Encryption at rest (K2): the database's data key, read from the secret
 # store by name. A `Secret` or `Option<Secret>` column is allowed only
 # under it, and is stored sealed to its table, column and row.
+# While rotating (K4), `previous:` names the key being replaced: rows
+# sealed under it still open, and every write seals under the current key.
 ```
 
 ## Type references
@@ -289,8 +301,8 @@ sequence) and cost-accounted (failed attempts still cost). `with provider_cache`
 messages or the template before its first placeholder, in its prompt cache; a
 prompt with no such text, or one routed to a local model, is `E0248`. `with batch`
 (batch requests BR-3) sends the prompt to the provider's batch API from a durable
-job, which waits for the answer; a prompt that streams, calls functions, makes
-several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
+job, which waits for the answer, one batch per model turn when the prompt calls
+functions (BR-6); a prompt that streams, makes several model calls per call (`progressive`, `ensemble`, `adversarial`), or is
 routed to a local model is `E0260`. Precedence at dispatch is
 prompt override > model declaration field > provider default; the
 resolved values are recorded in the trace's `llm_call` event.
@@ -468,8 +480,14 @@ http_method       ::= 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OP
 route_path        ::= '"' (PATH_TEXT | path_placeholder)* '"'
 path_placeholder  ::= '{' IDENT (':' IDENT)? '}'
 
+# Schedule policy SP-1: what happens to a missed run and a failed one is
+# declared, each line once; a schedule without both is E0283. `missed`,
+# `retries`, `skip`, `run`, `once`, `each`, `up` and `to` are contextual.
 schedule_decl     ::= 'schedule' STRING_LITERAL 'zone' STRING_LITERAL
-                      '->' IDENT '(' arg_list? ')' uses_clause? NEWLINE
+                      '->' IDENT '(' arg_list? ')' uses_clause? ':' NEWLINE
+                      INDENT schedule_policy+ DEDENT
+schedule_policy   ::= 'missed' ':' ('skip' | 'run' 'once' | 'run' 'each' ',' 'up' 'to' INT) NEWLINE
+                    | 'retries' ':' INT NEWLINE
 ```
 
 ## Identity declarations

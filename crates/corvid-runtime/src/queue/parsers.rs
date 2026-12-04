@@ -63,6 +63,7 @@ pub(super) fn read_schedule_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Que
         last_fire_ms: row.get::<_, Option<i64>>(11)?.map(|value| value as u64),
         created_ms: row.get::<_, i64>(12)? as u64,
         updated_ms: row.get::<_, i64>(13)? as u64,
+        max_missed: row.get::<_, Option<i64>>(14)?.map(|value| value as u64),
     })
 }
 

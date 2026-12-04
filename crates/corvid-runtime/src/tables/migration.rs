@@ -183,10 +183,9 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                     statements.push(definition);
                 }
             }
+            // An embedding column's model is recorded in the history's
+            // record table (`plan_embedding_records`), never its comment.
             statements.push(format!("ALTER TABLE {table_name} ADD COLUMN {} {};", quote(name), table.engine.column_type(*kind)));
-            if let Some((_, identity)) = table.embedding_models.iter().find(|(column, _)| column == name) {
-                statements.extend(table.engine.embedding_model_comment(&table.name, name, identity));
-            }
         }
         for name in &retired {
             statements.push(format!("ALTER TABLE {table_name} DROP COLUMN {};", quote(name)));
@@ -369,9 +368,11 @@ mod tests {
     }
 
     /// Adding an embedding column on Postgres (embeddings E3b) begins with
-    /// the pgvector extension and records the column's model in its comment.
+    /// the pgvector extension and adds the column alone: its model is
+    /// recorded in the history's record table by `plan_embedding_records`,
+    /// never in a column comment (embedding models MI-2).
     #[test]
-    fn adding_an_embedding_column_on_postgres_records_its_model() {
+    fn adding_an_embedding_column_on_postgres_writes_no_comment() {
         let embedding = Type::Option(Box::new(Type::Embedding(corvid_types::EmbeddingOf { model: "m".into(), dimension: 3, identity: "m".into() })));
         let mut wider = table(vec![("id", Type::Int), ("meaning", embedding), ("revision", Type::Int)], &[], &[]);
         wider.engine = super::super::TableEngine::Postgres { tls: false, connections: 1 };
@@ -383,7 +384,6 @@ mod tests {
             vec![
                 "CREATE EXTENSION IF NOT EXISTS vector;".to_string(),
                 "ALTER TABLE \"Shelf\" ADD COLUMN \"meaning\" vector(3);".to_string(),
-                "COMMENT ON COLUMN \"Shelf\".\"meaning\" IS 'corvid embedding abc';".to_string(),
             ]
         );
     }

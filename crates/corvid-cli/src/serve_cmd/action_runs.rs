@@ -50,6 +50,15 @@ use super::{EnforcedRouteActor, HttpMethod, ServeState};
 /// (`ContractActionProgress::served`); a test holds the two together.
 pub(super) const STATUS_ROUTE: &str = "/runs/:run";
 pub(super) const PROGRESS_ROUTE: &str = "/runs/:run/progress";
+pub(super) const CANCEL_ROUTE: &str = "/runs/:run/cancel";
+
+/// What a cancelled run answers in its status read (cancel a run CR-1).
+pub(super) fn cancelled_result() -> serde_json::Value {
+    serde_json::json!({ "error": "cancelled", "detail": "the person who started this run cancelled it" })
+}
+
+/// The HTTP status a cancelled run's result carries.
+pub(super) const CANCELLED_STATUS: u16 = 499;
 
 pub(super) const FINISHED_RUN_RETENTION_MS: u64 = 15 * 60 * 1000;
 
@@ -151,6 +160,13 @@ pub(super) fn start(
         let status = response.status().as_u16();
         let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
         let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+        // A run asked to stop that did not finish first ends cancelled (cancel
+        // a run CR-1); one that finished first keeps its result.
+        let (status, body, ended) = if progress.cancel_requested() && ended != corvid_runtime::run_progress::RunState::Succeeded {
+            (CANCELLED_STATUS, cancelled_result(), corvid_runtime::run_progress::RunState::Cancelled)
+        } else {
+            (status, body, ended)
+        };
         *run.result.lock().unwrap() = Some(RunResult { status, body, ended_ms: super::epoch_ms() });
         // The final snapshot goes out after the result is stored, so a
         // subscriber told the run ended reads its result at once.
@@ -187,10 +203,18 @@ pub(super) async fn status(State(state): State<Arc<ServeState>>, Path(run): Path
             };
         }
     }
-    let run = match authorized_run(&state, &run, &headers) {
+    let run = match authorized_run(&state, &run, &headers, HttpMethod::Get) {
         Ok(run) => run,
         Err(refused) => return refused,
     };
+    let mut response = Json(run_status(&run)).into_response();
+    private(response.headers_mut());
+    response
+}
+
+/// What a status read answers for `run`: its snapshot, its action, and its
+/// result once it ended.
+fn run_status(run: &ActionRun) -> serde_json::Value {
     let snapshot = run.progress.snapshot();
     let result = run.result.lock().unwrap().clone();
     let mut body = serde_json::to_value(&snapshot).unwrap_or_default();
@@ -200,7 +224,33 @@ pub(super) async fn status(State(state): State<Arc<ServeState>>, Path(run): Path
     if let Some(object) = body.as_object_mut() {
         object.insert("action".into(), serde_json::Value::String(run.action.name.clone()));
     }
-    let mut response = Json(body).into_response();
+    body
+}
+
+/// `POST /runs/<run>/cancel` (cancel a run CR-1): stop a run, allowed to
+/// exactly who may read it, a session's request carrying its CSRF token.
+/// A run still going answers `202` with its status while it stops at its
+/// next call; one that already ended answers `200` with its final status,
+/// unchanged. Cancelling twice is harmless, and nothing that ran is undone.
+pub(super) async fn cancel(State(state): State<Arc<ServeState>>, Path(run): Path<String>, headers: HeaderMap) -> Response {
+    if !state.action_runs.lock().unwrap().contains_key(&run) {
+        if let Some(found) = super::durable_runs::reachable(&state, &run, &headers, HttpMethod::Post) {
+            return match found {
+                Ok((runs, durable)) => super::durable_runs::cancel(&runs, &durable),
+                Err(refused) => refused,
+            };
+        }
+    }
+    let run = match authorized_run(&state, &run, &headers, HttpMethod::Post) {
+        Ok(run) => run,
+        Err(refused) => return refused,
+    };
+    let ended = run.result.lock().unwrap().is_some();
+    if !ended {
+        run.progress.request_cancel();
+    }
+    let status = if ended { StatusCode::OK } else { StatusCode::ACCEPTED };
+    let mut response = (status, Json(run_status(&run))).into_response();
     private(response.headers_mut());
     response
 }
@@ -216,7 +266,7 @@ pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Pa
             };
         }
     }
-    let run = match authorized_run(&state, &run, &headers) {
+    let run = match authorized_run(&state, &run, &headers, HttpMethod::Get) {
         Ok(run) => run,
         Err(refused) => return refused,
     };
@@ -239,7 +289,7 @@ pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Pa
             }
             // Access is checked before every delivery and once a second
             // while idle: a revoked session or role ends the stream.
-            if authorized_run(&feed.state, &feed.run.id, &feed.headers).is_err() {
+            if authorized_run(&feed.state, &feed.run.id, &feed.headers, HttpMethod::Get).is_err() {
                 return None;
             }
             let snapshot = feed.updates.borrow_and_update().clone();
@@ -268,10 +318,10 @@ pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Pa
 /// for them now, checked afresh through their session or their assistant
 /// grant, and they are the person in the tenant who started it. Every other
 /// case answers `404`, so a run's existence is not revealed to anyone else.
-fn authorized_run(state: &Arc<ServeState>, id: &str, headers: &HeaderMap) -> Result<Arc<ActionRun>, Response> {
+fn authorized_run(state: &Arc<ServeState>, id: &str, headers: &HeaderMap, method: HttpMethod) -> Result<Arc<ActionRun>, Response> {
     let not_found = || refusal(StatusCode::NOT_FOUND, "unknown_run", "no run with this ID is readable by this caller".to_string());
     let run = state.action_runs.lock().unwrap().get(id).cloned().ok_or_else(not_found)?;
-    reader_is_starter(state, &run.action, &run.actor_id, &run.tenant_id, headers)?;
+    caller_is_starter(state, &run.action, &run.actor_id, &run.tenant_id, headers, method)?;
     Ok(run)
 }
 
@@ -280,19 +330,22 @@ fn authorized_run(state: &Arc<ServeState>, id: &str, headers: &HeaderMap) -> Res
 /// session or an assistant grant that covers the action, and they are that
 /// person in that tenant. Anyone else gets `404`, so a run's existence is
 /// never revealed. The one rule for transient and durable runs alike.
-pub(super) fn reader_is_starter(
+/// For a request of `method`: a session's POST, such as a cancel (cancel a
+/// run CR-1), carries its CSRF token as every session POST does.
+pub(super) fn caller_is_starter(
     state: &Arc<ServeState>,
     action: &ActionEndpoint,
     actor_id: &str,
     tenant_id: &str,
     headers: &HeaderMap,
+    method: HttpMethod,
 ) -> Result<(), Response> {
     let not_found = || refusal(StatusCode::NOT_FOUND, "unknown_run", "no run with this ID is readable by this caller".to_string());
     let enforced = match super::enforce_grant(state, &action.policy, &action.path, headers) {
         Some(Ok((enforced, grant))) if grant.mode_for(&action.name).is_some() => enforced,
         Some(Ok(_)) => return Err(not_found()),
         Some(Err(refused)) => return Err(refused),
-        None => super::enforce_route_policy(state, &action.policy, HttpMethod::Get, &action.path, headers)?,
+        None => super::enforce_route_policy(state, &action.policy, method, &action.path, headers)?,
     };
     if enforced.actor.id != actor_id || enforced.actor.tenant_id != tenant_id {
         return Err(not_found());
@@ -301,9 +354,10 @@ pub(super) fn reader_is_starter(
 }
 
 /// The final state of a run from its action's outcome: a declared error
-/// result or a failure is `failed`, anything else `succeeded`. Serve has no
-/// way to cancel a whole run yet, so it never ends `cancelled`; a branch
-/// cancelled by a sibling's failure is counted in its group.
+/// result or a failure is `failed`, anything else `succeeded`. A run its
+/// person cancelled ends `cancelled` through the cancel route instead
+/// (CR-1); a branch cancelled by a sibling's failure is counted in its
+/// group.
 pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
     match outcome {
         Ok(Value::ResultErr(_)) | Err(_) => RunState::Failed,
@@ -332,6 +386,7 @@ mod tests {
         assert_eq!(served.prefer, "respond-async");
         assert_eq!(served.status.replace("{run}", ":run"), STATUS_ROUTE);
         assert_eq!(served.stream.replace("{run}", ":run"), PROGRESS_ROUTE);
+        assert_eq!(served.cancel.replace("{run}", ":run"), CANCEL_ROUTE);
     }
 
     #[test]

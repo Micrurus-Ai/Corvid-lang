@@ -35,7 +35,7 @@ impl ExportSink for OtelExporter {
                 "corvid.agent": outcome.agent,
                 "corvid.trace_path": outcome.trace_path,
                 "corvid.trust_tier": format!("{:?}", outcome.shadow_dimensions.trust_tier),
-                "corvid.budget.declared": outcome.shadow_dimensions.budget_declared,
+                "corvid.budget.declared": outcome.shadow_dimensions.budget_declared.map(corvid_runtime::lineage::amount_json),
                 "corvid.latency_ms": outcome.shadow_dimensions.latency_ms,
                 "corvid.alerts": alerts,
             }),

@@ -128,6 +128,24 @@ pub struct ActivityStore {
     conn: Mutex<Connection>,
 }
 
+/// The columns a waiting request is read from, in [`waiting_row`]'s order.
+const WAITING_COLUMNS: &str = "id, action, tenant_id, actor_id, inputs, expires_ms, activity, delegation";
+
+/// A waiting request read from a row of [`WAITING_COLUMNS`].
+fn waiting_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WaitingConfirmation> {
+    let inputs: String = row.get(4)?;
+    Ok(WaitingConfirmation {
+        id: row.get(0)?,
+        action: row.get(1)?,
+        tenant_id: row.get(2)?,
+        actor_id: row.get(3)?,
+        inputs: serde_json::from_str(&inputs).unwrap_or(serde_json::Value::Null),
+        expires_ms: row.get::<_, i64>(5)? as u64,
+        activity: row.get(6)?,
+        delegation: row.get(7)?,
+    })
+}
+
 impl ActivityStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RuntimeError> {
         let conn = Connection::open(path.as_ref()).map_err(store_error)?;
@@ -166,7 +184,8 @@ impl ActivityStore {
                 expires_ms integer not null,
                 activity text,
                 delegation text
-             );",
+             );
+             create index if not exists waiting_confirmation_delegation on waiting_confirmation (delegation);",
         )
         .map_err(store_error)?;
         // The rows a reversible change wrote (AA-2), kept apart from what a
@@ -258,25 +277,28 @@ impl ActivityStore {
     /// The waiting request `id`, still waiting.
     pub fn waiting_confirmation(&self, id: &str) -> Result<Option<WaitingConfirmation>, RuntimeError> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "select id, action, tenant_id, actor_id, inputs, expires_ms, activity, delegation from waiting_confirmation where id = ?1",
-            params![id],
-            |row| {
-                let inputs: String = row.get(4)?;
-                Ok(WaitingConfirmation {
-                    id: row.get(0)?,
-                    action: row.get(1)?,
-                    tenant_id: row.get(2)?,
-                    actor_id: row.get(3)?,
-                    inputs: serde_json::from_str(&inputs).unwrap_or(serde_json::Value::Null),
-                    expires_ms: row.get::<_, i64>(5)? as u64,
-                    activity: row.get(6)?,
-                    delegation: row.get(7)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(store_error)
+        conn.query_row(&format!("select {WAITING_COLUMNS} from waiting_confirmation where id = ?1"), params![id], waiting_row)
+            .optional()
+            .map_err(store_error)
+    }
+
+    /// End every request still waiting under `delegation`, because its
+    /// person revoked it (assistant authority B11-4), and return them so
+    /// each is recorded as revoked. Nothing made under a revoked grant is
+    /// left pending.
+    pub fn end_confirmations_under(&self, delegation: &str) -> Result<Vec<WaitingConfirmation>, RuntimeError> {
+        let mut conn = self.conn.lock().unwrap();
+        let transaction = conn.transaction().map_err(store_error)?;
+        let ended = {
+            let mut select = transaction
+                .prepare(&format!("select {WAITING_COLUMNS} from waiting_confirmation where delegation = ?1"))
+                .map_err(store_error)?;
+            let rows = select.query_map(params![delegation], waiting_row).map_err(store_error)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(store_error)?
+        };
+        transaction.execute("delete from waiting_confirmation where delegation = ?1", params![delegation]).map_err(store_error)?;
+        transaction.commit().map_err(store_error)?;
+        Ok(ended)
     }
 
     /// The request is decided: it waits no more. `true` when this call
@@ -442,6 +464,34 @@ mod tests {
         assert!(reopened.end_confirmation("c1").unwrap());
         assert!(!reopened.end_confirmation("c1").unwrap(), "a decision ends it once");
         assert_eq!(reopened.waiting_confirmation("c1").unwrap(), None);
+    }
+
+    /// B11-4: revoking a grant ends every request waiting under it, and no
+    /// other.
+    #[test]
+    fn ending_a_grants_requests_leaves_the_others_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ActivityStore::open(dir.path().join("activity.sqlite")).unwrap();
+        let waiting = |id: &str, delegation: Option<&str>| WaitingConfirmation {
+            id: id.into(),
+            action: "move_card".into(),
+            tenant_id: "public".into(),
+            actor_id: "ana".into(),
+            inputs: serde_json::json!({"card": 7}),
+            expires_ms: 99,
+            activity: None,
+            delegation: delegation.map(Into::into),
+        };
+        for (id, delegation) in [("c1", Some("d1")), ("c2", Some("d1")), ("c3", Some("d2")), ("c4", None)] {
+            store.hold_confirmation(&waiting(id, delegation)).unwrap();
+        }
+        let mut ended: Vec<String> = store.end_confirmations_under("d1").unwrap().into_iter().map(|w| w.id).collect();
+        ended.sort();
+        assert_eq!(ended, ["c1", "c2"]);
+        assert_eq!(store.waiting_confirmation("c1").unwrap(), None);
+        assert!(store.waiting_confirmation("c3").unwrap().is_some(), "another grant's request still waits");
+        assert!(store.waiting_confirmation("c4").unwrap().is_some(), "the person's own request still waits");
+        assert!(store.end_confirmations_under("d1").unwrap().is_empty(), "ended once");
     }
 
     #[test]

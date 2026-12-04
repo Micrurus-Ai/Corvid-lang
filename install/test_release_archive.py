@@ -169,7 +169,7 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     windows = os.name == "nt"
     cli = root / "bin" / ("corvid.exe" if windows else "corvid")
     lsp = root / "bin" / ("corvid-lsp.exe" if windows else "corvid-lsp")
-    runtime = root / "lib" / ("corvid_runtime.lib" if windows else "libcorvid_runtime.a")
+    runtime = root / "lib" / ("corvid_native_runtime.lib" if windows else "libcorvid_native_runtime.a")
     # Python on demand: the plugin the runtime opens on the first Python call.
     python_plugin = root / "lib" / ("corvid_python.dll" if windows else
                                     "libcorvid_python.dylib" if sys.platform == "darwin" else "libcorvid_python.so")

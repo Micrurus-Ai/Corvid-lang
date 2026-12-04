@@ -27,6 +27,9 @@ pub(super) fn emit_swift(contract: &ApplicationContract) -> String {
     out.push_str(&record("JsonError", &json_error));
     if super::mentions_tensor(contract) {
         out.push_str(TENSOR);
+        for shape in super::unwritable::tensor_shapes(contract) {
+            out.push_str(&shape_model(&shape));
+        }
     }
     for ty in &contract.types {
         if ty.variants.is_empty() {
@@ -257,7 +260,7 @@ fn swift_type(ty: &TypeName) -> String {
         ("Ranked", 1) => format!("CorvidRanked<{}>", swift_type(ty.arg(0))),
         ("Conflict", 1) => format!("CorvidConflict<{}>", swift_type(ty.arg(0))),
         ("Upload", 1) => "Data".into(),
-        ("Tensor", 2) => format!("CorvidTensor<Corvid{}>", ty.arg(0).head),
+        ("Tensor", 2) => format!("CorvidTensor<Corvid{}, {}>", ty.arg(0).head, shape_type(&ty.arg(1).shape_text())),
         ("Map", 2) if ty.arg(0).head == "String" => format!("[String: {}]", swift_type(ty.arg(1))),
         ("Map", 2) => format!("CorvidPairs<{}, {}>", swift_type(ty.arg(0)), swift_type(ty.arg(1))),
         ("Result", 2) => format!("CorvidResult<{}, {}>", swift_type(ty.arg(0)), swift_type(ty.arg(1))),
@@ -281,22 +284,75 @@ fn ident(name: &str) -> String {
     }
 }
 
-/// A tensor, `{"element", "shape", "data"}`, one type per element: `Int64`
-/// data is exact decimal text, as on the wire, and a tensor of another
-/// element fails to decode. Written only when the contract holds one.
+/// The Swift type for a tensor shape (`[batch, 8]` is
+/// `CorvidShape_batch_x_8`), one per distinct shape: each size as written,
+/// with an underscore in a name doubled, joined by `_x_`, so two shapes
+/// never share a type.
+fn shape_type(shape_text: &str) -> String {
+    let sizes: Vec<String> = shape_text
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .map(str::trim)
+        .filter(|size| !size.is_empty())
+        .map(|size| size.replace('_', "__"))
+        .collect();
+    format!("CorvidShape_{}", sizes.join("_x_"))
+}
+
+/// The type for one tensor shape: its sizes, `nil` for a named one, which
+/// any size meets, and its text for errors.
+fn shape_model(shape_text: &str) -> String {
+    let sizes = super::type_name::TypeName { head: shape_text.to_string(), args: Vec::new() }
+        .shape_dims()
+        .into_iter()
+        .map(|size| size.map_or_else(|| "nil".to_string(), |size| size.to_string()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "public enum {}: CorvidTensorShape {{ public static let sizes: [Int?] = [{sizes}]; public static let text = {shape_text:?} }}\n\n",
+        shape_type(shape_text)
+    )
+}
+
+/// A tensor, `{"element", "shape", "data"}`, one type per element and
+/// shape: decoding refuses another element, a shape that does not meet the
+/// declared sizes, a count that is not the shape's, and `Int64` data that
+/// is not exact decimal text in range, as the Python and Kotlin SDKs do.
+/// Written only when the contract holds one.
 const TENSOR: &str = r#"public protocol CorvidTensorElement {
     associatedtype Item: Codable
     static var name: String { get }
+    static var expected: String { get }
+    static func accepts(_ item: Item) -> Bool
 }
 
-public enum CorvidFloat32: CorvidTensorElement { public typealias Item = Double; public static let name = "Float32" }
-public enum CorvidFloat64: CorvidTensorElement { public typealias Item = Double; public static let name = "Float64" }
-public enum CorvidInt32: CorvidTensorElement { public typealias Item = Int32; public static let name = "Int32" }
-public enum CorvidInt64: CorvidTensorElement { public typealias Item = String; public static let name = "Int64" }
-public enum CorvidBool: CorvidTensorElement { public typealias Item = Bool; public static let name = "Bool" }
+extension CorvidTensorElement {
+    public static func accepts(_ item: Item) -> Bool { true }
+}
+
+/// A tensor's declared shape: a fixed size, or `nil` for a named one.
+public protocol CorvidTensorShape {
+    static var sizes: [Int?] { get }
+    static var text: String { get }
+}
+
+public enum CorvidFloat32: CorvidTensorElement { public typealias Item = Double; public static let name = "Float32"; public static let expected = "a number" }
+public enum CorvidFloat64: CorvidTensorElement { public typealias Item = Double; public static let name = "Float64"; public static let expected = "a number" }
+public enum CorvidInt32: CorvidTensorElement { public typealias Item = Int32; public static let name = "Int32"; public static let expected = "a whole number" }
+public enum CorvidBool: CorvidTensorElement { public typealias Item = Bool; public static let name = "Bool"; public static let expected = "a boolean" }
+public enum CorvidInt64: CorvidTensorElement {
+    public typealias Item = String
+    public static let name = "Int64"
+    public static let expected = "an Int64 as decimal text"
+    public static func accepts(_ item: String) -> Bool {
+        let digits = item.hasPrefix("-") ? item.dropFirst() : Substring(item)
+        return !digits.isEmpty && digits.allSatisfy { ("0"..."9").contains($0) } && Int64(item) != nil
+    }
+}
 
 /// A Corvid tensor: its shape and its elements in order.
-public struct CorvidTensor<Element: CorvidTensorElement>: Codable {
+public struct CorvidTensor<Element: CorvidTensorElement, Shape: CorvidTensorShape>: Codable {
     public var shape: [Int]
     public var data: [Element.Item]
 
@@ -313,10 +369,29 @@ public struct CorvidTensor<Element: CorvidTensorElement>: Codable {
         let c = try decoder.container(keyedBy: Keys.self)
         let element = try c.decode(String.self, forKey: .element)
         guard element == Element.name else {
-            throw DecodingError.dataCorruptedError(forKey: .element, in: c, debugDescription: "expected a `\(Element.name)` tensor, found `\(element)`")
+            throw DecodingError.dataCorruptedError(forKey: .element, in: c, debugDescription: "expected `\(Element.name)`, found `\(element)`")
         }
-        self.shape = try c.decode([Int].self, forKey: .shape)
-        self.data = try c.decode([Element.Item].self, forKey: .data)
+        let shape = try c.decode([Int].self, forKey: .shape)
+        guard shape.count == Shape.sizes.count, shape.allSatisfy({ $0 >= 0 }), zip(Shape.sizes, shape).allSatisfy({ $0.0 == nil || $0.0 == $0.1 }) else {
+            throw DecodingError.dataCorruptedError(forKey: .shape, in: c, debugDescription: "expected a shape \(Shape.text), found \(shape)")
+        }
+        var count = 1
+        for size in shape {
+            let (product, overflow) = count.multipliedReportingOverflow(by: size)
+            guard !overflow else {
+                throw DecodingError.dataCorruptedError(forKey: .shape, in: c, debugDescription: "the shape \(shape) holds more elements than fit in an Int")
+            }
+            count = product
+        }
+        let data = try c.decode([Element.Item].self, forKey: .data)
+        guard data.count == count else {
+            throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "expected \(count) elements, found \(data.count)")
+        }
+        if let index = data.firstIndex(where: { !Element.accepts($0) }) {
+            throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "at `data[\(index)]`: expected \(Element.expected), found \(data[index])")
+        }
+        self.shape = shape
+        self.data = data
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -478,6 +553,21 @@ public indirect enum CorvidJSONValue: Codable {
 mod tests {
     use super::*;
     use crate::sdk_gen::tests::{contract_for, SRC};
+
+    /// Each shape has its own type, named for its sizes, and two shapes
+    /// never share one, even when their names hold underscores.
+    #[test]
+    fn a_tensor_shape_names_its_own_type() {
+        assert_eq!(shape_type("[batch, 8]"), "CorvidShape_batch_x_8");
+        assert_eq!(shape_type("[batch,8]"), shape_type("[batch, 8]"));
+        assert_ne!(shape_type("[a_, b]"), shape_type("[a, _b]"));
+        assert_ne!(shape_type("[a_x_b]"), shape_type("[a, b]"));
+        assert_eq!(swift_type(&TypeName::parse("List<Tensor<Int64, [n]>>")), "[CorvidTensor<CorvidInt64, CorvidShape_n>]");
+        assert_eq!(
+            shape_model("[batch, 8]"),
+            "public enum CorvidShape_batch_x_8: CorvidTensorShape { public static let sizes: [Int?] = [nil, 8]; public static let text = \"[batch, 8]\" }\n\n"
+        );
+    }
 
     #[test]
     fn swift_models_map_records_and_enums_with_wire_codable() {

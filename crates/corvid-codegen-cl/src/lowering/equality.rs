@@ -64,6 +64,9 @@ impl LayoutTable<'_, '_> {
             // Native dispatch N3 — a secret compares in constant time in
             // the runtime, which alone reads the object.
             Type::Secret => (Layout::Secret, vec![]),
+            // Native local models NL-1 — a tensor compares by element
+            // type, shape and elements in the runtime.
+            Type::Tensor { .. } | Type::Embedding(_) => (Layout::Tensor, vec![]),
             Type::List(item) => (Layout::List, vec![item.as_ref().clone()]),
             Type::Option(item) => (
                 if option_uses_wrapper(ty) {
@@ -107,6 +110,9 @@ pub fn uses_structural_equality(op: BinaryOp, ty: &Type) -> bool {
                 | Type::Map(_, _)
                 | Type::Option(_)
                 | Type::Result(_, _)
+                // Native local models NL-1 — compared by the runtime.
+                | Type::Tensor { .. }
+                | Type::Embedding(_)
         )
 }
 
@@ -126,6 +132,10 @@ pub(super) fn comparison_type(left: &Type, right: &Type) -> Option<Type> {
         {
             Type::Struct(*b)
         }
+        // Native local models NL-1 — tensors of one element type compare
+        // whatever their written shapes (`[n, 2]` against `[2, 2]`); the
+        // runtime compares the shapes they hold.
+        (Type::Tensor { element: a, .. }, Type::Tensor { element: b, .. }) if a == b => left.clone(),
         (Type::List(a), Type::List(b)) => Type::List(Box::new(comparison_type(a, b)?)),
         (Type::Option(a), Type::Option(b)) => Type::Option(Box::new(comparison_type(a, b)?)),
         (Type::Map(k, v), Type::Map(l, w)) => Type::Map(

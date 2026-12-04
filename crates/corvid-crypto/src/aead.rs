@@ -42,7 +42,7 @@ impl std::fmt::Display for SealError {
         match self {
             Self::BadKey(why) => write!(f, "the data key is not usable: {why}"),
             Self::Malformed => write!(f, "the stored value is not a sealed Corvid value"),
-            Self::OtherKey(id) => write!(f, "the stored value was sealed under key `{id}`, which this program does not have"),
+            Self::OtherKey(id) => write!(f, "the stored value was sealed under key `{id}`, which this program does not have; while rotating, declare the old key as `previous:`"),
             Self::Tampered => write!(f, "the stored value does not open: it was changed, or it belongs to another row or column"),
             Self::Entropy(why) => write!(f, "{why}"),
         }
@@ -149,9 +149,70 @@ impl DataKey {
     }
 }
 
+/// A database's keys while it rotates (encryption at rest K4): the
+/// current key, which seals every write, and the key it replaces, which
+/// still opens rows sealed before. Each value names its key by id, so a
+/// read picks the key without trying both.
+#[derive(Debug)]
+pub struct Keyring {
+    current: std::sync::Arc<DataKey>,
+    previous: Option<std::sync::Arc<DataKey>>,
+}
+
+impl Keyring {
+    pub fn new(current: std::sync::Arc<DataKey>, previous: Option<std::sync::Arc<DataKey>>) -> Self {
+        Self { current, previous }
+    }
+
+    /// The key every write seals with.
+    pub fn current(&self) -> &DataKey {
+        &self.current
+    }
+
+    /// Open a value sealed under either key. A value under a key the ring
+    /// does not hold is refused, naming that key's id.
+    pub fn open(&self, sealed: &str, context: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
+        let id = DataKey::sealed_key_id(sealed)?;
+        match &self.previous {
+            Some(previous) if id == previous.id() => previous.open(sealed, context),
+            _ => self.current.open(sealed, context),
+        }
+    }
+
+    /// The id of the key being rotated away from, if there is one. Every
+    /// value it sealed starts `corvid:v1:<id>:`, which is how a rekey finds
+    /// the rows still under it.
+    pub fn previous_id(&self) -> Option<&str> {
+        self.previous.as_deref().map(DataKey::id)
+    }
+
+    /// Whether `sealed` is under the previous key, so a rekey would seal it
+    /// again under the current one.
+    pub fn is_under_previous(&self, sealed: &str) -> bool {
+        matches!((&self.previous, DataKey::sealed_key_id(sealed)), (Some(previous), Ok(id)) if id == previous.id())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// K4: a ring opens values under either key, seals under the current
+    /// one, and refuses a value under a key it does not hold, naming it.
+    #[test]
+    fn a_keyring_opens_both_keys_and_seals_with_the_current_one() {
+        let key = |text: String| std::sync::Arc::new(DataKey::from_base64(&text).unwrap());
+        let (old, new, other) = (key(DataKey::generate_base64().unwrap()), key(DataKey::generate_base64().unwrap()), key(DataKey::generate_base64().unwrap()));
+        let ring = Keyring::new(new.clone(), Some(old.clone()));
+        let under_old = old.seal(b"sk_live_1", b"place").unwrap();
+        assert_eq!(&ring.open(&under_old, b"place").unwrap()[..], b"sk_live_1");
+        assert!(ring.is_under_previous(&under_old));
+        let resealed = ring.current().seal(b"sk_live_1", b"place").unwrap();
+        assert_eq!(DataKey::sealed_key_id(&resealed).unwrap(), new.id());
+        assert!(!ring.is_under_previous(&resealed));
+        let under_other = other.seal(b"x", b"place").unwrap();
+        assert_eq!(ring.open(&under_other, b"place").unwrap_err(), SealError::OtherKey(other.id().to_string()));
+    }
 
     fn key(byte: u8) -> DataKey {
         DataKey::from_bytes([byte; DATA_KEY_BYTES])

@@ -662,6 +662,7 @@ mod tests {
             identities: vec![],
             connectors: vec![],
             models: Vec::new(),
+            schedules: Vec::new(),
             actions: vec![],
             connector_wire: Default::default(),
         }

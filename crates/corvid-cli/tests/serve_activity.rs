@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use serve_support::CSRF_SECRET;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::time::{Duration, Instant};
 
 
 const BOARD: &str = r#"identity users:
@@ -47,27 +46,19 @@ impl Drop for Served {
 }
 
 fn start(dir: &Path) -> Served {
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .arg("serve")
-        .arg(dir.join("main.cor"))
-        .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
-        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .current_dir(dir)
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let served = Served { child, port };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while request(served.port, "GET", "/healthz", "", &[]).is_none() {
-        assert!(Instant::now() < deadline, "server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    served
+    let (child, port) = serve_support::serve_on_its_own_port(
+        Command::new(env!("CARGO_BIN_EXE_corvid"))
+            .arg("serve")
+            .arg(dir.join("main.cor"))
+            .arg("--listen")
+            .arg("127.0.0.1:0")
+            .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
+            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .current_dir(dir),
+    );
+    Served { child, port }
 }
 
 
@@ -211,10 +202,11 @@ fn a_waiting_request_survives_a_restart_and_can_still_be_confirmed() {
     assert_eq!(entry["requested_by"]["label"], "Desk assistant");
 }
 
-/// B11-4: a request made under a grant the person revoked before deciding
-/// is not confirmed: `410`, nothing runs, and the history says revoked.
+/// B11-4: revoking a grant ends every request made under it at once: the
+/// history says revoked before anyone decides, nothing runs, and the
+/// confirm link answers as for any decided request.
 #[test]
-fn a_request_under_a_revoked_grant_is_refused_and_recorded() {
+fn revoking_a_grant_ends_the_requests_made_under_it() {
     let (dir, data) = project();
     let ana = seed_actor(&data, "ana");
     let served = start(dir.path());
@@ -223,14 +215,12 @@ fn a_request_under_a_revoked_grant_is_refused_and_recorded() {
     let (status, _) = call(&served, "DELETE", &format!("/__delegations/{grant_id}"), json!(null), &ana);
     assert_eq!(status, 204);
 
-    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
-    assert_eq!((status, answer["error"].as_str()), (410, Some("grant_revoked")), "{answer}");
     let (_, history) = call(&served, "GET", "/__activity", json!(null), &ana);
     let entry = &history["activity"][0];
-    assert_eq!(entry["confirmation"]["status"], "revoked", "{entry}");
+    assert_eq!(entry["confirmation"]["status"], "revoked", "ended when the grant was revoked: {entry}");
     assert_eq!(entry["execution"]["status"], "refused", "nothing ran: {entry}");
-    let (status, _) = call(&served, "POST", &confirm, json!({}), &ana);
-    assert_eq!(status, 404, "a decided request is gone");
+    let (status, answer) = call(&served, "POST", &confirm, json!({}), &ana);
+    assert_eq!(status, 404, "a decided request is gone: {answer}");
 }
 
 fn seed_actor(data: &Path, actor: &str) -> Vec<(String, String)> {

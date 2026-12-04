@@ -25,6 +25,14 @@ error: library targets (cdylib / staticlib) need at least one
 There's nothing to export, so there's no point producing the
 library.
 
+## Calling from many threads
+
+A host may call a library from any number of threads. The library serves one call at a time: each exported agent and `corvid_call_agent` waits until no other thread is inside, then runs. The native heap is single-threaded, so calls never overlap inside it. A tool or callback the library calls may call back into the library on the same thread; that call goes straight in. Calls from other threads are not parallel today; they queue.
+
+A failure inside a call made through `corvid_call_agent` comes back as the call's status, and the host keeps running: an `approve` the approver or host refuses inside the agent returns `CORVID_CALL_APPROVAL_REQUIRED` with the approval's label and the arguments it was asked with, a spent `@budget` returns `CORVID_CALL_BUDGET_EXCEEDED`, and a tool, prompt or other runtime failure returns `CORVID_CALL_RUNTIME_ERROR` with `{"error": "<message>"}`.
+
+Integer overflow, division by zero and a list read out of bounds inside such a call return `CORVID_CALL_RUNTIME_ERROR` too, naming the failure. Not yet: a list assignment out of bounds, a failed refinement, an unmatched value, a Decimal or time error, and arithmetic inside a lambda or a `match` arm still end the host process, and so does any failure when the host calls an exported agent's symbol directly rather than through `corvid_call_agent`. These are planned in [a library never takes its host down](../proposals/library-failures-return.md).
+
 ## Accepted boundary types (v1.0)
 
 | Position | Accepted types |

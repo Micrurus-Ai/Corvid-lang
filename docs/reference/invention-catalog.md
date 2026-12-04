@@ -389,7 +389,7 @@ Spec: [search by meaning](./tables.md#search-by-meaning) and [the design](../pro
 Tour: `corvid tour --topic embeddings`
 Roadmap: [Embedding types with model identity](../proposals/embedding-types.md)
 Proof: [local_embeddings](../../crates/corvid-driver/tests/local_embeddings.rs) + [tables_grounded](../../crates/corvid-driver/tests/tables_grounded.rs) + [embedding_types](../../crates/corvid-driver/tests/embedding_types.rs) + [embedding_calls](../../crates/corvid-driver/tests/embedding_calls.rs) + [tables_embedding_columns](../../crates/corvid-driver/tests/tables_embedding_columns.rs) + [tables_nearest](../../crates/corvid-driver/tests/tables_nearest.rs) + [ranked_type](../../crates/corvid-driver/tests/ranked_type.rs) + [text_chunks](../../crates/corvid-driver/tests/text_chunks.rs)
-Non-scope: The interpreter only, for now: native builds refuse embedding tables, `Ranked` and `TextChunk` by name. A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
+Non-scope: The interpreter only, for now: native builds refuse embedding tables and `Ranked` by name (`TextChunk` and `chunks` run natively since 2026-12-03). A live view of a search is refused until its design is reviewed. No model is bundled or downloaded.
 
 #### Transcripts That Cannot Give Orders
 
@@ -471,14 +471,78 @@ agent sort_overnight(tickets: List<String>) -> Int:
 - **Nothing runs twice.** Every model and tool call in a durable job is journaled. A job that runs again, after a wait, a failure or an approval, is served each recorded result instead of calling again, streamed answers included.
 - **A batch is never paid for twice.** The intent is recorded before anything is sent. A job that stopped after submitting finds its batch by its custom id, on OpenAI by the batch's metadata. On Anthropic, whose batches cannot be searched that way, it is refused by name, naming the request to look for. A submission the provider clearly refused is simply sent again.
 - **The batch price, everywhere.** `batch_input_cost_per_million` and `batch_output_cost_per_million` price the call for `@budget`, the usage record and the contract's published cost bound. Without them, the ordinary price, which can only over-count.
-- **Refused, never degraded.** Outside a durable job, to a provider with no batch API, on a prompt that streams or calls functions (`E0260`), or in a native build, the prompt is refused by name. It is never sent as an ordinary call at the ordinary price.
+- **Refused, never degraded.** Outside a durable job, to a provider with no batch API, on a prompt that streams (`E0260`), or in a native build, the prompt is refused by name. It is never sent as an ordinary call at the ordinary price.
 - **A receipt across the tiers.** An action that can reach a batch prompt is marked `durable` in the contract. `corvid serve` answers it with a run receipt and keeps the run on disk. It runs the action as the person who started it, checking their access before every run, and streams `queued`, `waiting` (with the provider's counts and the next check) and the result, whose expiry the program declares (`runs kept: 168 hours`), as it declares how many runs work at once (`runs at once: 4`). An assistant gets the same receipt through its grant.
 
 Spec: [batch requests](../book/11-prompts.md#batch-requests), [the job journal](../book/10-agents.md), [durable action runs](../proposals/durable-action-runs.md)
 Tour: `corvid tour --topic batch-requests`
 Roadmap: [batch requests](../proposals/batch-requests.md)
 Proof: [batch_prompts](../../crates/corvid-driver/tests/batch_prompts.rs) + [openai_batch](../../crates/corvid-driver/tests/openai_batch.rs) + [anthropic_batch](../../crates/corvid-driver/tests/anthropic_batch.rs) + [job_journal](../../crates/corvid-driver/tests/job_journal.rs) + [contract_cost](../../crates/corvid-driver/tests/contract_cost.rs) + [serve_durable_runs](../../crates/corvid-cli/tests/serve_durable_runs.rs)
-Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; a batch prompt that calls functions, grouping calls into one provider batch, and Gemini's batch mode are later steps; serve's worker takes one durable run at a time.
+Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; grouping calls into one provider batch, and Gemini's batch mode are later steps; how many durable runs work at once is one count for the program (`runs at once:`), with a count per action proposed.
+
+#### Every Kind of Model, One Declaration
+
+An application that writes, speaks, draws and ranks usually wires four SDKs with four ways to count cost, retry and log. In Corvid each is a `model` with a provider and a price, and every call is typed, costed, traced and replayed the same way:
+
+```corvid
+effect speech_call:
+    cost: $0.015
+
+effect image_call:
+    cost: $0.04
+
+model narrator:
+    provider: openai
+    name: "gpt-4o-mini-tts"
+    speaks: mp3
+    voice: "alloy"
+    effects: speech_call
+
+model painter:
+    provider: openai
+    name: "gpt-image-1"
+    draws: png
+    size: "1024x1024"
+    quality: low
+    effects: image_call
+
+model writer:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1.00
+    output_cost_per_million: $5.00
+    cache_read_cost_per_million: $0.10
+    cache_write_cost_per_million: $1.25
+
+type Illustrated:
+    caption: String
+    picture: Bytes
+    narration: Bytes
+
+prompt caption(idea: String) -> String:
+    route:
+        _ -> writer
+    with provider_cache
+    system: "You write one-line captions in the house style: plain words, no exclamation marks."
+    user: "Caption this: {idea}"
+
+@budget($0.10)
+agent illustrate(idea: String) -> Illustrated:
+    line = caption(idea)
+    return Illustrated(line, painter.draw(idea), narrator.speak(line))
+```
+
+- **The format and voice are declared.** `speaks:` and `voice:`, `draws:`, `size:` and `quality:` are the source's, never the provider's defaults, and each answer is checked against them before the program sees it: audio in another format, or a link instead of an image, fails the call by name.
+- **Cached prompts priced honestly.** `with provider_cache` lets Anthropic keep the prompt's fixed text; cache reads and writes are priced on their own, and a cached prompt to a model without a write price is refused (`E0254`), so a budget never under-counts.
+- **One budget across every kind.** `@budget($0.10)` adds the worst case of the caption, the picture and the narration at compile time.
+- **Replay without a provider.** The trace keeps each answer's hash and media type, and a replay gives back the recorded audio and image, in a native build too.
+- **Rankings and transcripts too.** `ranker.rerank(question, found, fn (c) -> c.text)` ranks search results with a local cross-encoder, keeping their sources, and a hosted transcription answers the same `Stream<Segment>` as a local Whisper model.
+
+Spec: [speaking](./local-models.md#speaking-with-a-hosted-model), [drawing](./local-models.md#drawing-with-a-hosted-model), [reranking](./local-models.md#reranking-search-results), [provider caching](../proposals/ai-breadth.md)
+Tour: `corvid tour --topic every-kind-of-model`
+Roadmap: [AI breadth](../proposals/ai-breadth.md)
+Proof: [speech_synthesis](../../crates/corvid-driver/tests/speech_synthesis.rs) + [image_generation](../../crates/corvid-driver/tests/image_generation.rs) + [provider_cache](../../crates/corvid-driver/tests/provider_cache.rs) + [hosted_transcription](../../crates/corvid-driver/tests/hosted_transcription.rs) + [reranker_imports](../../crates/corvid-driver/tests/reranker_imports.rs)
+Non-scope: hosted rerankers wait on accounts the owner chooses; hosted transcription answers one OpenAI response whole; native builds speak and draw but refuse hosted transcription and reranking by name, and WebAssembly builds refuse all of them.
 
 #### Replay And Receipts
 
@@ -1312,7 +1376,8 @@ definition, so there is no separate agent API:
 - **Grants.** `delegation: up_to 8 hours` caps how long a grant lasts.
   Each grant is checked at every call against what the person may do at
   that moment, so it never exceeds their authority, and revoking it
-  stops it at once.
+  stops it at once, ending any request it made that still waits for the
+  person.
 
 ```corvid
 action move_card(move: MoveCard, by: Caller) -> Moved requires permission("board.edit"):

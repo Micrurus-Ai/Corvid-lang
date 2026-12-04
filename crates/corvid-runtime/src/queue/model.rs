@@ -109,6 +109,11 @@ pub struct QueueScheduleManifest {
     pub effect_summary: Option<String>,
     pub replay_key_prefix: Option<String>,
     pub missed_policy: ScheduleMissedPolicy,
+    /// For `EnqueueAllBounded`, the most missed runs this schedule fires
+    /// after an outage, the most recent of them (`missed: run each, up to
+    /// N`, schedule policy SP-1); older ones are skipped. `None` leaves
+    /// only the recovery's own cap.
+    pub max_missed: Option<u64>,
     pub last_checked_ms: u64,
     pub last_fire_ms: Option<u64>,
     pub created_ms: u64,

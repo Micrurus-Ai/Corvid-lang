@@ -106,7 +106,9 @@ public @replayable
 agent daily_brief() -> String uses email:
     return "ok"
 
-schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email
+schedule "0 8 * * *" zone "America/New_York" -> daily_brief() uses email:
+    missed: run once
+    retries: 3
 "#,
     )
     .expect("write main");

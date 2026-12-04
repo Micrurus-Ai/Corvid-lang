@@ -130,6 +130,43 @@ pub unsafe extern "C" fn corvid_string_find_all_regex(
     unsafe { super::typed_json::native_value_from_json(&serde_json::Value::Array(found), plan, plan_len, typeinfos) }
 }
 
+/// `text.chunks(size) -> List<TextChunk>` (embeddings E4b): the text cut by
+/// the chunker the interpreter and `rag_ingest` use, each piece a record
+/// with the fields `corvid_types::text_chunk_fields` names, built as the
+/// native value of the plan's root type. A size below 1 stops the program
+/// with the interpreter's message.
+///
+/// # Safety
+/// `value` must remain live for the duration of the call; `plan`,
+/// `plan_len` and `typeinfos` describe `List<TextChunk>`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_string_chunks(
+    value: CorvidString,
+    size: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const std::ffi::c_void,
+) -> i64 {
+    let text = unsafe { borrow_corvid_string(&value) };
+    let pieces: Vec<serde_json::Value> = checked(crate::rag::text_chunks(text, size))
+        .into_iter()
+        .map(|piece| {
+            let mut text = Some(piece.text);
+            let fields = corvid_types::text_chunk_fields().map(|(name, _)| {
+                let value = match name {
+                    "text" => serde_json::Value::from(text.take().unwrap_or_default()),
+                    "start" => serde_json::Value::from(piece.start_char),
+                    "end" => serde_json::Value::from(piece.end_char),
+                    other => unreachable!("TextChunk field `{other}` has no runtime value"),
+                };
+                (name.to_string(), value)
+            });
+            serde_json::Value::Object(fields.into_iter().collect())
+        })
+        .collect();
+    unsafe { super::typed_json::native_value_from_json(&serde_json::Value::Array(pieces), plan, plan_len, typeinfos) }
+}
+
 /// `replace_regex` with a literal template the checker validated.
 ///
 /// # Safety

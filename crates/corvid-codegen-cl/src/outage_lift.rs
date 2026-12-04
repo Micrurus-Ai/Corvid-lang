@@ -77,10 +77,10 @@ pub fn lift_parallel_arms(ir: &IrFile) -> Option<IrFile> {
 /// never one of them. Some ids sit at the top of the range as markers
 /// (a built-in type's), so lifted ids are taken downward from there,
 /// skipping each one in use, rather than counted up past the largest.
-fn used_ids(ir: &IrFile) -> HashSet<u32> {
+pub(crate) fn used_ids(ir: &IrFile) -> HashSet<u32> {
     let mut used = HashSet::new();
     corvid_ir::for_each_expr(ir, &mut |_, e| {
-        if let IrExprKind::Call { kind: IrCallKind::Agent { def_id } | IrCallKind::Tool { def_id, .. } | IrCallKind::Prompt { def_id }, .. } = &e.kind {
+        if let IrExprKind::Call { kind: IrCallKind::Agent { def_id } | IrCallKind::Tool { def_id, .. } | IrCallKind::Prompt { def_id, .. }, .. } = &e.kind {
             used.insert(def_id.0);
         }
     });
@@ -232,7 +232,7 @@ impl Lifter<'_> {
         }
         let id = DefId(self.next_id);
         self.used.insert(self.next_id);
-        let name = format!("__corvid_{}_arm_{}", owner.name, id.0);
+        let name = lifted_arm_name(&owner.name, id.0);
         let span = body.span;
         let params: Vec<IrParam> = free
             .iter()
@@ -303,4 +303,17 @@ fn pattern_binds(pattern: &IrPattern, out: &mut HashSet<LocalId>) {
     let mut ids = Vec::new();
     pattern.bound_locals(&mut ids);
     out.extend(ids);
+}
+
+/// The name of the agent an arm of `owner` is lifted into.
+fn lifted_arm_name(owner: &str, id: u32) -> String {
+    format!("__corvid_{owner}_arm_{id}")
+}
+
+/// Whether `agent` is an arm the compiler lifted into an agent of its own,
+/// rather than one the program declares. A lifted arm is part of its
+/// `parallel:` block, so a run's trace records no frame for it, as the
+/// interpreter, which lifts nothing, records none (native agent nesting).
+pub(crate) fn is_lifted_arm(agent: &str) -> bool {
+    agent.starts_with("__corvid_") && agent.rsplit_once("_arm_").is_some_and(|(_, id)| id.parse::<u32>().is_ok())
 }

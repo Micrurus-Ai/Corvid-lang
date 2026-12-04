@@ -31,9 +31,20 @@ pub unsafe extern "C" fn corvid_approve_sync(
     let state = bridge();
     let runtime = state.corvid_runtime();
     let label_for_call = label.clone();
+    let asked = args.clone();
     let result = super::wait(&state.tokio_handle(), async move { runtime.approval_gate(&label_for_call, args).await });
     match result {
         Ok(()) => true,
+        // Inside a call a library's host made, the refusal is held and the
+        // agent unwinds to the host, which reads it as
+        // `CORVID_CALL_APPROVAL_REQUIRED` (library failures LF-1).
+        Err(e) if super::library_lock::in_catalog_call() => {
+            super::outage::fail_stop(
+                format!("corvid: approval `{label}` failed: {e}"),
+                super::outage::LibraryStop::ApprovalDenied { label: label.clone(), args: asked },
+            );
+            false
+        }
         Err(e) => {
             panic_if_replay_runtime_error(
                 &format!("corvid_approve_sync: approval `{label}` failed"),

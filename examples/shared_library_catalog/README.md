@@ -63,6 +63,12 @@ happy-path symbol:
   `CORVID_CALL_APPROVAL_REQUIRED` and the trace records
   `decider:"fail-closed-default"`
 
+An approver loaded with `corvid_register_approver_from_source` runs on the
+interpreter every Corvid program runs on, built into the library, so it can
+use the whole language: methods, loops, `match`, durations. `corvid approver
+simulate` runs it on the same interpreter, so a simulated decision is the
+decision the host gets.
+
 The runtime overlay from `22-E-follow-catalog-visibility` means the active
 approver also appears in `corvid_list_agents` as `__corvid_approver`, so the
 host can inspect governance the same way it inspects user-defined agents.

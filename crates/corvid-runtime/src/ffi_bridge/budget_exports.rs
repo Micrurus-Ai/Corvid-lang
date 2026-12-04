@@ -20,6 +20,29 @@ pub extern "C" fn corvid_budget_scope_begin(bound: f64) {
     crate::observation_handles::begin_budget_scope(bound);
 }
 
+/// Opens the scope of a call to an agent whose `@budget` is `bound`, the
+/// amount as the compiler wrote it into the binary: exact decimal text,
+/// never a float (exact money XM-2). Text that is not an amount can only
+/// come from a compiler bug, and it stops the program with that reason;
+/// it never becomes $0 or no budget.
+///
+/// # Safety
+/// `bound` must be a live Corvid string, as a compiled literal is.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_budget_scope_begin_text(bound: crate::abi::CorvidString) {
+    crate::observation_handles::begin_budget_scope_exact(unsafe { compiled_amount(&bound) });
+}
+
+/// A compiled `@budget`'s text as the exact amount it is.
+///
+/// # Safety
+/// `text` must be a live Corvid string.
+pub(crate) unsafe fn compiled_amount(text: &crate::abi::CorvidString) -> corvid_decimal::Decimal {
+    let text = unsafe { super::borrow_corvid_string(text) };
+    corvid_decimal::Decimal::parse(text)
+        .unwrap_or_else(|error| panic!("a compiled `@budget` amount `{text}` is not an amount ({error}); this is a compiler bug"))
+}
+
 /// Closes the innermost call's budget scope.
 #[no_mangle]
 pub extern "C" fn corvid_budget_scope_end() {

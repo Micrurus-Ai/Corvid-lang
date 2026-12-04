@@ -10,7 +10,7 @@ struct AgentDimensionHistory {
     runs: usize,
     trust_drops: usize,
     latencies_ms: Vec<u64>,
-    cumulative_cost: f64,
+    cumulative_cost: corvid_decimal::Decimal,
     first_ts_ms: Option<u64>,
     last_ts_ms: Option<u64>,
 }
@@ -35,7 +35,7 @@ impl DimensionAlertEngine {
             .entry(outcome.agent.clone())
             .or_default();
         history.runs += 1;
-        history.cumulative_cost += outcome.shadow_dimensions.cost;
+        history.cumulative_cost = corvid_runtime::lineage::total_spend([history.cumulative_cost, outcome.shadow_dimensions.cost]);
         history.latencies_ms.push(outcome.shadow_dimensions.latency_ms);
 
         let observed_ts_ms = outcome
@@ -103,19 +103,21 @@ impl DimensionAlertEngine {
                         summary: "shadow replay exceeded declared budget".into(),
                         payload: json!({
                             "dimension": "budget",
-                            "recorded_value": budget,
-                            "shadow_value": outcome.shadow_dimensions.cost,
-                            "threshold": budget,
-                            "delta": outcome.shadow_dimensions.cost - budget,
+                            "recorded_value": corvid_runtime::lineage::amount_json(budget),
+                            "shadow_value": corvid_runtime::lineage::amount_json(outcome.shadow_dimensions.cost),
+                            "threshold": corvid_runtime::lineage::amount_json(budget),
+                            "delta": corvid_runtime::lineage::amount_json(outcome.shadow_dimensions.cost.checked_sub(&budget).unwrap_or_default()),
                         }),
                     });
                 }
 
                 if let (Some(first), Some(last)) = (history.first_ts_ms, history.last_ts_ms) {
                     let days = ((last.saturating_sub(first)) as f64 / 86_400_000.0).max(1.0);
-                    let burn_per_day = history.cumulative_cost / days;
+                    // A forecast: a number, converted from the exact
+                    // amounts at this edge.
+                    let burn_per_day = history.cumulative_cost.to_float() / days;
                     if burn_per_day > 0.0 {
-                        let runway_days = budget / burn_per_day;
+                        let runway_days = budget.to_float() / burn_per_day;
                         if runway_days < config.budget.burn_rate_alert_days_runway as f64 {
                             alerts.push(Alert {
                                 ts_ms: now_ms(),
@@ -126,7 +128,7 @@ impl DimensionAlertEngine {
                                 summary: "projected burn rate leaves insufficient budget runway".into(),
                                 payload: json!({
                                     "dimension": "budget",
-                                    "recorded_value": budget,
+                                    "recorded_value": corvid_runtime::lineage::amount_json(budget),
                                     "shadow_value": burn_per_day,
                                     "threshold": config.budget.burn_rate_alert_days_runway,
                                     "delta": runway_days,

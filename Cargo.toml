@@ -26,6 +26,7 @@ members = [
     "crates/corvid-codegen-wasm",
     "crates/corvid-runtime-core",
     "crates/corvid-runtime",
+    "crates/corvid-native-runtime",
     "crates/corvid-python",
     "crates/corvid-connector-runtime",
     "crates/corvid-macros",
@@ -108,6 +109,7 @@ corvid-codegen-cl = { path = "crates/corvid-codegen-cl" }
 corvid-codegen-wasm = { path = "crates/corvid-codegen-wasm" }
 corvid-runtime-core = { path = "crates/corvid-runtime-core" }
 corvid-runtime  = { path = "crates/corvid-runtime" }
+corvid-native-runtime = { path = "crates/corvid-native-runtime" }
 corvid-connector-runtime = { path = "crates/corvid-connector-runtime" }
 corvid-macros   = { path = "crates/corvid-macros" }
 corvid-test-tools = { path = "crates/corvid-test-tools" }

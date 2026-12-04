@@ -11,25 +11,24 @@ use serde_json::{json, Value};
 use serve_support::{request, seed_actor_with, CSRF_SECRET};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 fn app_source(app: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/backend").join(app).join("src/main.cor")
 }
 
-fn serve_command(source: &Path, data: &Path, port: u16) -> Command {
+/// `corvid serve` on a port it binds itself.
+fn serve_command(source: &Path, data: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
     command
         .arg("serve")
         .arg(source)
         .arg("--listen")
-        .arg(format!("127.0.0.1:{port}"))
+        .arg("127.0.0.1:0")
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
-        .env_remove("HELPDESK_TOKEN")
-        .stdout(Stdio::null());
+        .env_remove("HELPDESK_TOKEN");
     command
 }
 
@@ -42,10 +41,6 @@ impl Drop for Served {
     }
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
-}
-
 /// Serve `app` in mock mode, send its write `path` as one person, approve
 /// it as a reviewer, and return the reviewer's reply.
 fn approve_in_mock_mode(app: &str, path: &str, body: &Value) -> Value {
@@ -54,13 +49,8 @@ fn approve_in_mock_mode(app: &str, path: &str, body: &Value) -> Value {
     std::fs::create_dir_all(&data).unwrap();
     let requester = seed_actor_with(&data, "requester-1", None);
     let reviewer = seed_actor_with(&data, "reviewer-1", Some("reviewer"));
-    let port = free_port();
-    let _served = Served(serve_command(&app_source(app), &data, port).arg("--mode").arg("mock").spawn().unwrap());
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while request(port, "GET", "/healthz", "", &[]).is_none() {
-        assert!(Instant::now() < deadline, "{app}: server did not start");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let (child, port) = serve_support::serve_on_its_own_port(serve_command(&app_source(app), &data).arg("--mode").arg("mock"));
+    let _served = Served(child);
     let (status, _, queued) = request(port, "POST", path, &body.to_string(), &requester).unwrap();
     assert_eq!(status, 202, "{app}: the write waits for a reviewer: {queued}");
     let id = queued["approval_id"].as_str().expect("an approval id").to_string();
@@ -131,7 +121,7 @@ fn serve_refuses_a_reference_app_whose_write_mode_is_not_named() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
-    let out = serve_command(&app_source("customer_support_agent"), &data, free_port())
+    let out = serve_command(&app_source("customer_support_agent"), &data)
         .stderr(Stdio::piped())
         .output()
         .unwrap();

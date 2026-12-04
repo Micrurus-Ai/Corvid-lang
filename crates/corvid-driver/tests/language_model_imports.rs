@@ -342,18 +342,45 @@ async fn an_imported_module_routes_its_prompts_to_its_own_language_model() {
     assert!(!opened(&replay_ir).weights_read(), "a replay answers without reading the weights");
 }
 
-/// A prompt routes to a language model by its name, one name across the
-/// program, so two files importing a language model under one name is a
-/// compile error naming both.
-#[test]
-fn two_files_giving_a_language_model_one_name_is_a_compile_error() {
-    let main = format!("{HEADER}import \"./lib/notes\" use summary\n\nagent main() -> String:\n    return summary(\"hello\")\n");
-    let (_dir, path) = with_module(&main, MODULE, &TinyGguf { context_length: 1024, ..TinyGguf::default() });
-    let found = errors(&main, &path);
-    assert!(
-        found.iter().any(|e| e.starts_with("[E0339]") && e.contains("`local_chat` is also imported by") && e.contains("main.cor")),
-        "{found:#?}"
+/// Two files may each import a language model as `local_chat`: each
+/// file's prompts are answered by its own, so a module's team names its
+/// models without knowing the rest of the program's. Both calls are traced
+/// under the alias alone.
+#[tokio::test]
+async fn two_files_may_each_import_a_language_model_under_one_name() {
+    let module = MODULE.replace("../models/tiny.gguf", "../models/notes.gguf");
+    let main = format!(
+        "{HEADER}{SUMMARIZE}import \"./lib/notes\" use summary\n\nagent module_only() -> String:\n    return summary(\"hello\")\n\nagent own_only() -> String:\n    return summarize(\"hello\")\n"
     );
+    let gguf = TinyGguf { context_length: 40, ..TinyGguf::default() };
+    let (dir, path) = with_module(&main, &module, &gguf);
+    std::fs::write(dir.path().join("models").join("notes.gguf"), gguf.write()).unwrap();
+    assert_eq!(errors(&main, &path), Vec::<String>::new());
+
+    // The model each file imported, told apart by the file that imports it.
+    let model_of = |ir: &corvid_ir::IrFile, module: bool| {
+        ir.imports
+            .iter()
+            .find_map(|import| match (&import.model, import.declared_in.is_some() == module) {
+                (Some(LoadedModel::Language(file)), true) => Some(file.clone()),
+                _ => None,
+            })
+            .expect("each file's model was opened")
+    };
+    for (agent, module_answers) in [("module_only", true), ("own_only", false)] {
+        let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+        let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+        run_ir_with_runtime(&ir, Some(agent), vec![], &runtime).await.expect("runs");
+        let trace = runtime.tracer().path().to_path_buf();
+        drop(runtime);
+        assert_eq!(model_of(&ir, true).weights_read(), module_answers, "{agent}: the module's prompt reaches the module's model");
+        assert_eq!(model_of(&ir, false).weights_read(), !module_answers, "{agent}: the program's prompt reaches its own model");
+        let events = read_events_from_path(&trace).unwrap();
+        assert!(
+            events.iter().any(|e| matches!(e, TraceEvent::LlmCall { model: Some(model), .. } if model == "local_chat")),
+            "{agent}: traced under the alias alone"
+        );
+    }
 }
 
 /// A module's prompt is checked against the module's own model: one whose
@@ -440,4 +467,25 @@ async fn max_tokens_bounds_a_string_prompts_answer() {
         corvid_vm::Value::String(text) => assert_eq!(text.as_ref(), bounded.text.as_str()),
         other => panic!("{other:?}"),
     }
+}
+
+/// Native local models NL-4: a native build answers a prompt routed to the
+/// GGUF model the program imports, placed beside the binary and registered
+/// at startup, with the interpreter's own answer.
+#[tokio::test]
+async fn a_native_build_answers_a_routed_prompt_with_the_local_model() {
+    let main = format!("{HEADER}{SUMMARIZE}agent main() -> String:\n    return summarize(\"hello\")\n");
+    let (_dir, path) = project(&main, &TinyGguf { context_length: 40, ..TinyGguf::default() });
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let binary = built.output_path.expect("a binary");
+    assert!(binary.parent().unwrap().join("models").join("tiny.gguf").exists(), "the model is placed beside the binary");
+    let output = std::process::Command::new(&binary).output().expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    let corvid_vm::Value::String(expected) = &interpreted else { panic!("text") };
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end_matches(['\r', '\n']), expected.as_ref());
 }

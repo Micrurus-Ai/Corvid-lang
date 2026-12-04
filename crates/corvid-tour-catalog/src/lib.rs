@@ -1366,6 +1366,63 @@ prompt judge(text: String) -> Review:
         try_this: None,
     },
     TourTopic {
+        name: "every-kind-of-model",
+        title: "Every Kind of Model, One Declaration",
+        category: "AI-native ergonomics",
+        pitch: "Text, speech, pictures, rankings and embeddings are all a `model` with a provider and a price, and every call to one is typed, costed, traced and replayed the same way. `narrator.speak(line)` answers audio held to the declared `speaks: mp3` and `voice:`, never a format or voice the provider picks; `painter.draw(idea)` answers an image held to `draws: png`, `size:` and `quality:`, the settings that set its price; `with provider_cache` lets Anthropic keep a prompt's fixed text, with cache reads and writes priced on their own, so a budget never under-counts a cached prompt's first call. `@budget($0.10)` adds every call's worst case at compile time, across all three kinds. A replay gives back the recorded audio and image without calling a provider. This demo declares the three models and one agent; run it with OpenAI and Anthropic keys.",
+        spec: "docs/reference/local-models.md#speaking-with-a-hosted-model",
+        roadmap: "docs/proposals/ai-breadth.md",
+        test: "crates/corvid-driver/tests/speech_synthesis.rs + crates/corvid-driver/tests/image_generation.rs + crates/corvid-driver/tests/provider_cache.rs + crates/corvid-driver/tests/hosted_transcription.rs + crates/corvid-driver/tests/reranker_imports.rs",
+        non_scope: "Hosted rerankers (Cohere, Voyage, Jina) wait on accounts the owner chooses; hosted transcription answers one OpenAI response whole; native builds speak and draw but refuse hosted transcription and reranking by name, and WebAssembly builds refuse all of them.",
+        source: r#"effect speech_call:
+    cost: $0.015
+
+effect image_call:
+    cost: $0.04
+
+model narrator:
+    provider: openai
+    name: "gpt-4o-mini-tts"
+    speaks: mp3
+    voice: "alloy"
+    effects: speech_call
+
+model painter:
+    provider: openai
+    name: "gpt-image-1"
+    draws: png
+    size: "1024x1024"
+    quality: low
+    effects: image_call
+
+model writer:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1.00
+    output_cost_per_million: $5.00
+    cache_read_cost_per_million: $0.10
+    cache_write_cost_per_million: $1.25
+
+type Illustrated:
+    caption: String
+    picture: Bytes
+    narration: Bytes
+
+prompt caption(idea: String) -> String:
+    route:
+        _ -> writer
+    with provider_cache
+    system: "You write one-line captions in the house style: plain words, no exclamation marks."
+    user: "Caption this: {idea}"
+
+@budget($0.10)
+agent illustrate(idea: String) -> Illustrated:
+    line = caption(idea)
+    return Illustrated(line, painter.draw(idea), narrator.speak(line))
+"#,
+        try_this: None,
+    },
+    TourTopic {
         name: "batch-requests",
         title: "Overnight AI Work, Paid For Once",
         category: "AI-native ergonomics",

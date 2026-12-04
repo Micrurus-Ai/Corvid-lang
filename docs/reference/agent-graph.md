@@ -135,13 +135,14 @@ A **route** has these fields:
 
 An agent a route calls is drawn under the route, not as an entry of its own, unless it is public or an action.
 
-A **schedule** is work the program starts with no caller. The agent it runs is an entry, drawn once there, so `schedules` names it rather than drawing it again. Text prints `schedule 0 8 * * * America/New_York -> daily_brief (brief.cor:10)`, and Mermaid draws the schedule with an edge to the agent.
+A **schedule** is work the program starts with no caller. The agent it runs is an entry, drawn once there, so `schedules` names it rather than drawing it again. Text prints `schedule 0 8 * * * America/New_York -> daily_brief (missed: run once, retries: 3) (brief.cor:10)`, and Mermaid draws the schedule, with its policy on a second line, and an edge to the agent.
 
 | Field | Meaning |
 | --- | --- |
 | `id` | `schedule:<agent>`, with `#2` for a second schedule of the same agent. |
 | `cron`, `zone` | As declared; the cron is read in the IANA time zone `zone`. |
 | `runs` | The entry it runs. |
+| `missed`, `retries` | What happens to a missed run (`skip`, `run once`, `run each, up to N`) and how many times a failed run is retried, as the schedule declares them. |
 | `location` | Where the schedule is declared. |
 
 An **action** entry also has `action`:

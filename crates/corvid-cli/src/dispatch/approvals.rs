@@ -253,7 +253,7 @@ pub(crate) fn cmd_approvals(command: ApprovalsCommand) -> Result<u8> {
                     "risk_level": report.reviewer_facts.risk_level,
                     "data_class": report.reviewer_facts.data_class,
                     "irreversible": report.reviewer_facts.irreversible,
-                    "max_cost_usd": report.reviewer_facts.max_cost_usd,
+                    "max_cost_usd": corvid_runtime::lineage::amount_json(report.reviewer_facts.max_cost_usd),
                     "expires_at_ms": report.reviewer_facts.expires_at_ms,
                     "created_at_ms": report.reviewer_facts.created_at_ms,
                     "trace_id": report.reviewer_facts.trace_id,

@@ -76,6 +76,7 @@ async fn replay_quarantines_llm_registry_direct_calls() {
 
     let req = LlmRequestRef {
         cache_point: None,
+        declared_in: None,
         tool_turn: None,
         prompt: "p",
         model: "mock-1",
@@ -230,6 +231,7 @@ async fn differential_replay_does_not_quarantine_llm_registry() {
 
     let req = LlmRequestRef {
         cache_point: None,
+        declared_in: None,
         tool_turn: None,
         prompt: "p",
         model: "mock-1",

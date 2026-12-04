@@ -3,7 +3,9 @@
 //! A served program keeps what people sent it on disk when it records
 //! its runs: a privacy and a cost choice. So a file with a `server`
 //! block must declare `traces:`, and leaving it out is a compile error
-//! that offers `traces: none`. A program declares it once.
+//! that offers `traces: none`. A program declares it once, across every
+//! file it loads: a module the program imports that declares `traces:`
+//! too is refused, since only the program's own declaration is read.
 //!
 //! A block that records requests says where (`location:`) and how long
 //! (`keep:`, read by `crate::traces::keep_seconds`, the rule `corvid
@@ -42,6 +44,25 @@ impl<'a> Checker<'a> {
         for extra in declared.iter().skip(1) {
             invalid("`traces:` is declared twice; a program declares it once".into(), extra.span);
         }
+        // The whole loaded program declares it once: an imported module's
+        // `traces:` would never be read beside this one.
+        if let (Some(first), Some(modules)) = (declared.first(), self.module_resolution) {
+            let mut also: Vec<String> = modules
+                .all_modules
+                .values()
+                .filter(|module| module.file.decls.iter().any(|decl| matches!(decl, Decl::Traces(_))))
+                .map(|module| module.path.display().to_string())
+                .collect();
+            also.sort();
+            for path in also {
+                invalid(
+                    format!(
+                        "`traces:` is declared here and again in the imported module `{path}`; a program declares it once, so remove the module's, which this program never reads"
+                    ),
+                    first.span,
+                );
+            }
+        }
         for traces in &declared {
             let Some(recording) = &traces.recording else { continue };
             // Where the traces go and how long they stay are both
@@ -61,6 +82,13 @@ impl<'a> Checker<'a> {
                     if let Err(problem) = crate::traces::keep_seconds(count, unit) {
                         invalid(problem, *span);
                     }
+                }
+            }
+            // The collector's credential, checked as a connector's is
+            // (collector credentials CC-1).
+            if let Some(auth) = recording.export.as_ref().and_then(|export| export.auth.as_ref()) {
+                for problem in super::decl::connector_auth_problems(auth) {
+                    invalid(problem.to_string(), recording.export.as_ref().map_or(recording.span, |export| export.span));
                 }
             }
         }

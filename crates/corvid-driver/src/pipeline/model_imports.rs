@@ -8,7 +8,7 @@
 
 use crate::diagnostic::Diagnostic;
 use corvid_ast::{Decl, File, ImportSource};
-use corvid_models::{ExecutionProvider, GgufFile, ModelBackend, ModelError, ModelFile, ModelFormat, TokenizerFile, WhisperModel};
+use corvid_models::{ExecutionProvider, GgufFile, ModelBackend, ModelError, ModelFile, ModelFormat};
 use corvid_types::{CorvidConfig, LoadedModel, ModelTable};
 use std::path::Path;
 use std::sync::Arc;
@@ -40,38 +40,24 @@ pub(crate) fn load_model_imports(file: &File, source_path: &Path, config: Option
             message: error.to_string(),
             code: "E0339",
         };
-        let opened = match ModelFormat::of(&path) {
-            Some(ModelFormat::Tokenizer) => {
-                TokenizerFile::open(&path, &import.module).map(|tokenizer| LoadedModel::Tokenizer(Arc::new(tokenizer)))
-            }
-            Some(ModelFormat::Gguf) => GgufFile::open(&path, &import.module).and_then(|model| {
-                match backends.and_then(|backends| backends.get(&alias.name)).map(String::as_str) {
-                    None | Some("candle") => Ok(LoadedModel::Language(Arc::new(model))),
-                    Some("llama-cpp") => model.on_llama_cpp().map(|model| LoadedModel::Language(Arc::new(model))),
-                    Some(other) => Err(ModelError::WrongKind {
-                        path: import.module.clone(),
-                        reason: format!(
-                            "`[models.backends] {} = \"{other}\"` names no backend for a GGUF model; it runs on `candle` (the default) or `llama-cpp`",
-                            alias.name
-                        ),
-                    }),
-                }
+        // The format's default engine through the one opener a native
+        // program uses too (`LoadedModel::open`); a backend `corvid.toml`
+        // chooses is applied here, on top of it.
+        let chosen = backends.and_then(|backends| backends.get(&alias.name));
+        let opened = match (ModelFormat::of(&path), chosen.map(String::as_str)) {
+            (Some(ModelFormat::Gguf), Some(chosen)) if chosen != "candle" => GgufFile::open(&path, &import.module).and_then(|model| match chosen {
+                "llama-cpp" => model.on_llama_cpp().map(|model| LoadedModel::Language(Arc::new(model))),
+                other => Err(ModelError::WrongKind {
+                    path: import.module.clone(),
+                    reason: format!(
+                        "`[models.backends] {} = \"{other}\"` names no backend for a GGUF model; it runs on `candle` (the default) or `llama-cpp`",
+                        alias.name
+                    ),
+                }),
             }),
-            Some(ModelFormat::Whisper) => {
-                WhisperModel::open(&path, &import.module).map(|model| LoadedModel::Speech(Arc::new(model)))
-            }
-            Some(ModelFormat::SentenceEncoder) => {
-                corvid_models::SentenceEncoder::open(&path, &import.module).map(|model| LoadedModel::Embedder(Arc::new(model)))
-            }
-            Some(ModelFormat::Reranker) => {
-                corvid_models::RerankerModel::open(&path, &import.module).map(|model| LoadedModel::Reranker(Arc::new(model)))
-            }
-            _ => ModelFile::open(&path, &import.module).and_then(|model| {
-                match backends.and_then(|backends| backends.get(&alias.name)) {
-                    None => Ok(LoadedModel::Tensors(Arc::new(model))),
-                    Some(chosen) => on_backend(model, &alias.name, chosen, config).map(|model| LoadedModel::Tensors(Arc::new(model))),
-                }
-            }),
+            (None | Some(ModelFormat::Onnx), Some(chosen)) => ModelFile::open(&path, &import.module)
+                .and_then(|model| on_backend(model, &alias.name, chosen, config).map(|model| LoadedModel::Tensors(Arc::new(model)))),
+            _ => LoadedModel::open(&path, &import.module),
         };
         let loaded = match opened {
             Ok(loaded) => loaded,

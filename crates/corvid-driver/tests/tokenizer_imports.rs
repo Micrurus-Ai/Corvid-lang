@@ -101,3 +101,22 @@ fn a_budget_charges_each_tokenizer_operation() {
     let found = errors(&main, &path);
     assert!(found.iter().any(|e| e.starts_with("[E0250]")), "two operations at $0.01 exceed $0.015: {found:#?}");
 }
+
+/// Native local models NL-3a: a native build encodes, counts and decodes
+/// with the tokenizer the program imports, as the interpreter does, and a
+/// tokenizer feeding a model runs natively too.
+#[test]
+fn a_native_build_encodes_counts_and_decodes() {
+    let main = format!(
+        "{HEADER}agent main() -> String:\n    ids = tok.encode(\"hello corvid world\")\n    \
+         return ids.to_list().to_json() + \"|\" + tok.count(\"hello world\").to_string() + \"|\" + tok.decode(ids)\n"
+    );
+    let (_dir, path) = project(&main);
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let binary = built.output_path.expect("a binary");
+    assert!(binary.parent().unwrap().join("models").join("tokenizer.json").exists(), "the tokenizer is placed beside the binary");
+    let output = std::process::Command::new(&binary).output().expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[1,3,2]|2|hello corvid world");
+}

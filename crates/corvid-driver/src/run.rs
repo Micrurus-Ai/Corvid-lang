@@ -15,7 +15,7 @@ use super::{
 };
 use corvid_ir::IrFile;
 use corvid_runtime::{
-    load_dotenv_walking, EnvVarMockAdapter, HttpEgressPolicy, IoToolPolicy,
+    load_dotenv_walking, HttpEgressPolicy, IoToolPolicy,
     RedactionSet, Runtime, StdinApprover, Tracer,
 };
 use corvid_vm::{InterpError, Value};
@@ -187,12 +187,6 @@ pub fn run_with_target(
     // A connector's mock is a Corvid expression the interpreter evaluates.
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode);
-    }
-    // B21: recorded answers are served by the interpreter's model adapter;
-    // native code would ask a provider instead, against the project's
-    // choice, so it runs on the interpreter (or `--target native` refuses).
-    if scan.is_ok() && !ir.prompts.is_empty() && load_recorded_answers(path).ok().flatten().is_some() {
-        scan = Err(crate::native_ability::NotNativeReason::RecordedAnswersNotNative);
     }
 
     match target {
@@ -593,6 +587,24 @@ fn run_via_native_tier(
         }
     }
     let binary = build_or_get_cached_native(path, source, ir, tools_lib)?.path;
+    // Before every run, cached or not: the cache directory is shared, so
+    // the binary's models are placed beside it again (NL-2b).
+    crate::build::place_models_beside(path, ir, &binary)?;
+    // The project's recorded answers, when it chose them (first run offline
+    // F3b): the binary answers from them as the interpreter does.
+    if load_recorded_answers(path).map_err(anyhow::Error::msg)?.is_some() {
+        connector_env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(path).display().to_string()));
+    }
+    // `corvid run` is a development command, so it records the run under
+    // the project's `target/trace`, as it does on the interpreter. A
+    // compiled binary run on its own follows the program's `traces:`
+    // instead (lineage L5); an operator's own `CORVID_TRACE_PATH` wins.
+    if std::env::var_os("CORVID_TRACE_PATH").is_none() {
+        let trace_dir = trace_dir_for(path);
+        std::fs::create_dir_all(&trace_dir).map_err(|e| anyhow::anyhow!("create `{}`: {e}", trace_dir.display()))?;
+        let trace_path = trace_dir.join(format!("{}.jsonl", corvid_runtime::fresh_run_id()));
+        connector_env.push(("CORVID_TRACE_PATH", trace_path.display().to_string()));
+    }
     // Slice 33Q17a: forward CLI positional args verbatim. The
     // codegen-emitted `main` decodes argv per parameter type, so the
     // shape is the same as a normal C-style `prog arg1 arg2 ...` —
@@ -768,7 +780,7 @@ agent main() -> String:
         // wrapped by anyhow context as it bubbles up from
         // `run_via_native_tier`.
         let err = anyhow::anyhow!(
-            "build native binary: link failed: corvid-runtime staticlib missing at `/dev/null/corvid_runtime.lib`. To fix this, ..."
+            "build native binary: link failed: corvid-runtime staticlib missing at `/dev/null/corvid_native_runtime.lib`. To fix this, ..."
         );
         assert!(
             is_missing_staticlib_error(&err),
@@ -1319,22 +1331,9 @@ pub fn apply_env_llm_wiring(builder: corvid_runtime::RuntimeBuilder) -> corvid_r
 /// - the providers whose keys are set, an OpenAI-compatible endpoint, and
 ///   a local Ollama.
 pub fn apply_model_wiring(
-    mut builder: corvid_runtime::RuntimeBuilder,
+    builder: corvid_runtime::RuntimeBuilder,
     answers: Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>,
 ) -> corvid_runtime::RuntimeBuilder {
-    if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
-        builder = builder.llm(std::sync::Arc::new(EnvVarMockAdapter::from_env()));
-    }
-    if let Some(answers) = answers {
-        // No model has to be named: the recorded answers are the model,
-        // and the trace records them as such, never as a provider's.
-        builder = builder.llm(answers).default_model(corvid_runtime::llm::recorded::RECORDED_ANSWERS);
-    }
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        builder = builder.default_model(&model);
-    }
-    builder = builder.env_mock_tools_from_env();
-    // Every provider, from the one table native code wires from too
-    // (which is how Gemini reached the interpreter).
-    corvid_runtime::llm::providers::with_providers_from_env(builder)
+    // The one wiring native code takes too (first run offline F3b).
+    corvid_runtime::llm::providers::with_model_wiring(builder.env_mock_tools_from_env(), answers)
 }

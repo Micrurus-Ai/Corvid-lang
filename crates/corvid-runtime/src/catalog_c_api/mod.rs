@@ -8,10 +8,10 @@ mod tool_bridge;
 pub use approval_bridge::{
     corvid_approval_predicate_json, corvid_clear_approver, corvid_evaluate_approval_predicate,
     corvid_mark_preapproved_request, corvid_record_host_event, corvid_register_approver,
-    corvid_register_approver_from_source, CorvidHostEventStatus,
+    register_approver_from_source_c, CorvidHostEventStatus,
 };
 pub(crate) use approval_bridge::{
-    decide_registered_approval, mark_preapproved_request, request_host_approval,
+    decide_registered_approval, forget_preapproved_request, mark_preapproved_request, request_host_approval,
     take_last_approval_detail, ApprovalRequestOutcome,
 };
 pub use catalog_exports::{

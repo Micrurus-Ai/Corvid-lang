@@ -8,7 +8,9 @@ pub struct LineageDriftSummary {
     pub trace_count: u64,
     pub event_count: u64,
     pub schema_violation_count: u64,
-    pub total_cost_usd: f64,
+    /// Exact (exact money XM-3).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub total_cost_usd: corvid_decimal::Decimal,
     pub total_latency_ms: u64,
     pub denial_count: u64,
     pub tool_error_count: u64,
@@ -20,7 +22,9 @@ pub struct LineageDriftSummary {
 pub struct LineageDriftReport {
     pub baseline: LineageDriftSummary,
     pub candidate: LineageDriftSummary,
-    pub cost_delta_usd: f64,
+    /// Exact; negative when the candidate spent less.
+    #[serde(with = "corvid_decimal::json_number")]
+    pub cost_delta_usd: corvid_decimal::Decimal,
     pub latency_delta_ms: i128,
     pub denial_delta: i128,
     pub tool_error_delta: i128,
@@ -47,11 +51,7 @@ pub fn summarize_lineage_drift_metrics(events: &[LineageEvent]) -> LineageDriftS
             .iter()
             .filter(|event| event.schema != LINEAGE_SCHEMA)
             .count() as u64,
-        total_cost_usd: events
-            .iter()
-            .map(|event| event.cost_usd)
-            .filter(|cost| cost.is_finite() && *cost > 0.0)
-            .sum(),
+        total_cost_usd: crate::lineage::total_spend(events.iter().map(|event| event.cost_usd)),
         total_latency_ms: events.iter().map(|event| event.latency_ms).sum(),
         denial_count: events
             .iter()
@@ -79,7 +79,7 @@ pub fn compute_lineage_drift_report(
     let baseline = summarize_lineage_drift_metrics(baseline_events);
     let candidate = summarize_lineage_drift_metrics(candidate_events);
     LineageDriftReport {
-        cost_delta_usd: candidate.total_cost_usd - baseline.total_cost_usd,
+        cost_delta_usd: candidate.total_cost_usd.checked_sub(&baseline.total_cost_usd).unwrap_or(corvid_decimal::Decimal::ZERO),
         latency_delta_ms: candidate.total_latency_ms as i128 - baseline.total_latency_ms as i128,
         denial_delta: candidate.denial_count as i128 - baseline.denial_count as i128,
         tool_error_delta: candidate.tool_error_count as i128 - baseline.tool_error_count as i128,
@@ -99,7 +99,7 @@ mod tests {
     fn drift_metrics_cover_schema_confidence_cost_latency_denials_and_tool_errors() {
         let mut baseline_route = LineageEvent::root("trace-a", LineageKind::Route, "POST /send", 1)
             .finish(LineageStatus::Ok, 11);
-        baseline_route.cost_usd = 0.01;
+        baseline_route.cost_usd = corvid_decimal::Decimal::parse("0.01").unwrap();
         baseline_route.confidence = 0.90;
         let mut baseline_tool =
             LineageEvent::child(&baseline_route, LineageKind::Tool, "send_email", 0, 2)
@@ -109,7 +109,7 @@ mod tests {
         let mut candidate_route =
             LineageEvent::root("trace-b", LineageKind::Route, "POST /send", 1)
                 .finish(LineageStatus::Denied, 21);
-        candidate_route.cost_usd = 0.05;
+        candidate_route.cost_usd = corvid_decimal::Decimal::parse("0.05").unwrap();
         candidate_route.confidence = 0.50;
         let mut candidate_tool =
             LineageEvent::child(&candidate_route, LineageKind::Tool, "send_email", 0, 2)
@@ -122,7 +122,7 @@ mod tests {
             &[candidate_route, candidate_tool],
         );
 
-        assert!((report.cost_delta_usd - 0.04).abs() < f64::EPSILON);
+        assert_eq!(report.cost_delta_usd, corvid_decimal::Decimal::parse("0.04").unwrap());
         assert_eq!(report.latency_delta_ms, 22);
         assert_eq!(report.denial_delta, 1);
         assert_eq!(report.tool_error_delta, 1);

@@ -68,6 +68,36 @@ const RULES: &[RewriteRule] = &[
     },
 ];
 
+/// A `schedule` written before schedule policy SP-1 gets the policy it has
+/// always run with, so upgrading changes no running schedule.
+const SCHEDULE_POLICY: RewriteRule = RewriteRule {
+    id: "syntax.schedule_policy",
+    kind: "syntax",
+    from: "schedule",
+    to: Some(":\n    missed: run once\n    retries: 3"),
+    message: "A schedule declares what happens to a missed run and a failed one; this writes the behavior it had, `missed: run once` and `retries: 3`. Review both.",
+};
+const SCHEDULE_POLICY_CRLF: &str = ":\r\n    missed: run once\r\n    retries: 3";
+
+/// Where each `schedule` declaration without a policy block ends: just
+/// after its line's last token, so a trailing comment stays after it.
+fn schedules_without_policy(tokens: &[corvid_syntax::Token]) -> Vec<usize> {
+    use corvid_syntax::TokKind;
+    let mut ends = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let at_line_start = index == 0 || matches!(tokens[index - 1].kind, TokKind::Newline | TokKind::Indent | TokKind::Dedent);
+        if token.kind != TokKind::KwSchedule || !at_line_start {
+            continue;
+        }
+        let Some(newline) = tokens[index..].iter().position(|t| matches!(t.kind, TokKind::Newline | TokKind::Eof)) else { continue };
+        let last = &tokens[index + newline - 1];
+        if last.kind != TokKind::Colon {
+            ends.push(last.span.end);
+        }
+    }
+    ends
+}
+
 pub fn run_check(
     root: &Path,
     json: bool,
@@ -307,13 +337,21 @@ fn migrate_files(root: &Path, apply: bool) -> Result<Vec<UpgradeFinding>> {
             fs::read_to_string(&path).with_context(|| format!("read `{}`", path.display()))?;
         let mut edits = Vec::new();
         let mut starts = Vec::new();
-        if is_source && (original.contains("pub extern") || original.contains("std.")) {
+        if is_source && (original.contains("pub extern") || original.contains("std.") || original.contains("schedule")) {
             let tokens = corvid_syntax::lex(&original).map_err(|_| {
                 anyhow::anyhow!(
                     "cannot identify migration sites in `{}`; fix lexical errors first",
                     path.display()
                 )
             })?;
+            let schedules = schedules_without_policy(&tokens);
+            if !schedules.is_empty() {
+                let policy = if original.contains("\r\n") { SCHEDULE_POLICY_CRLF } else { SCHEDULE_POLICY.to.expect("a replacement") };
+                for end in &schedules {
+                    edits.push((*end..*end, policy));
+                }
+                findings.push(finding_for(&path, &SCHEDULE_POLICY, schedules.len()));
+            }
             for (index, token) in tokens.iter().enumerate() {
                 let declaration = token.kind == TokKind::KwPub;
                 let std_name = matches!(&token.kind, TokKind::Ident(name) if name == "std");
@@ -811,6 +849,30 @@ pub fn render_assist_markdown(report: &AssistReport) -> String {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    /// Schedule policy SP-1: `corvid upgrade apply` gives a schedule written
+    /// before the policy lines the behavior it had, leaves one that has a
+    /// policy alone, keeps a trailing comment, and keeps the file's line
+    /// endings.
+    #[test]
+    fn upgrade_writes_todays_schedule_policy_into_old_schedules() {
+        let dir = tempdir().unwrap();
+        let old = "agent nightly() -> Int:\n    return 1\n\nschedule \"0 2 * * *\" zone \"UTC\" -> nightly()  # every night\n\nschedule \"0 3 * * *\" zone \"UTC\" -> nightly():\n    missed: skip\n    retries: 0\n";
+        let unix = dir.path().join("unix.cor");
+        let windows = dir.path().join("windows.cor");
+        fs::write(&unix, old).unwrap();
+        fs::write(&windows, old.replace('\n', "\r\n")).unwrap();
+        let findings = migrate_files(dir.path(), true).unwrap();
+        assert_eq!(findings.iter().filter(|f| f.rule_id == "syntax.schedule_policy").map(|f| f.occurrences).sum::<usize>(), 2, "one schedule per file");
+        let upgraded = fs::read_to_string(&unix).unwrap();
+        assert!(
+            upgraded.contains("-> nightly():\n    missed: run once\n    retries: 3  # every night\n"),
+            "{upgraded}"
+        );
+        assert!(upgraded.contains("-> nightly():\n    missed: skip\n    retries: 0\n"), "a declared policy is kept: {upgraded}");
+        assert_eq!(fs::read_to_string(&windows).unwrap(), upgraded.replace('\n', "\r\n"), "CRLF kept");
+        assert!(migrate_files(dir.path(), true).unwrap().iter().all(|f| f.rule_id != "syntax.schedule_policy"), "applying twice changes nothing");
+    }
 
     fn write_manifest(dir: &Path, name: &str, rows: &[(&str, &str)]) -> PathBuf {
         let path = dir.join(name);

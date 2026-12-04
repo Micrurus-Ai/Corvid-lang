@@ -1,22 +1,22 @@
 use corvid_abi::{emit_abi, AbiAgent, EmitOptions, TypeDescription};
-use corvid_ast::{AgentDecl, BinaryOp, Decl, Expr, ExternAbi, File, Literal, Stmt, UnaryOp};
+use corvid_ast::{Decl, ExternAbi};
 use corvid_ir::lower;
 use corvid_resolve::resolve;
 use corvid_syntax::{lex, parse_file};
 use corvid_types::{typecheck_with_config, CorvidConfig, EffectRegistry};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::ffi::{c_char, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 mod compile;
+mod engine;
 mod simulate;
 mod state;
 
 use compile::{compile_approver_source, validate_approver_safety};
-use simulate::MiniApproverProgram;
+pub use engine::{install_approver_engine, ApproverEngine, ApproverVerdict};
 pub use simulate::{simulate_approver_source, SimulatedApproverDecision};
 pub(crate) use state::registered_approver_overlay;
 use state::RegisteredApprover;
@@ -24,6 +24,7 @@ pub use state::{
     clear_registered_approver, evaluate_registered_approver, register_approver_from_source,
 };
 
+/// The agent that decides every approval with no agent of its own.
 const APPROVER_AGENT_NAME: &str = "approve_site";
 const APPROVER_PRELUDE: &str = r#"
 type ApprovalSite:
@@ -37,7 +38,7 @@ type ApprovalArgs:
 
 type ApprovalContext:
     trace_run_id: String
-    budget_remaining_usd: Float
+    budget_left: Option<Decimal>
 
 type ApprovalDecision:
     accepted: Bool
@@ -54,6 +55,8 @@ pub enum CorvidApproverLoadStatus {
     BadSignature = 4,
     Unsafe = 5,
     OverBudget = 6,
+    /// The build holds no evaluator for an approver loaded from source.
+    NoEvaluator = 7,
 }
 
 #[repr(C)]
@@ -93,7 +96,9 @@ pub struct ApprovalSiteInput {
     pub agent_context: String,
     pub declared_at_file: String,
     pub declared_at_line: i64,
-    pub budget_remaining_usd: f64,
+    /// What the call may still spend, exact; `None` when it has no budget
+    /// (approvers OA-2).
+    pub budget_left: Option<corvid_decimal::Decimal>,
     pub trace_run_id: String,
 }
 
@@ -104,7 +109,7 @@ impl ApprovalSiteInput {
             agent_context: String::new(),
             declared_at_file: String::new(),
             declared_at_line: 0,
-            budget_remaining_usd: f64::NAN,
+            budget_left: None,
             trace_run_id: String::new(),
         }
     }

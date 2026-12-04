@@ -69,7 +69,8 @@ pub struct ApprovalQueuePolicy {
     pub risk_level: String,
     pub data_class: String,
     pub expires_in_ms: u64,
-    pub max_cost_usd: f64,
+    /// Exact (exact money XM-3b).
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub irreversible: bool,
 }
 /// Approver that turns every `approve` boundary into a pending queue
@@ -175,7 +176,7 @@ mod tests {
             risk_level: "high".into(),
             data_class: "customer_message".into(),
             expires_in_ms: 60_000,
-            max_cost_usd: 2.5,
+            max_cost_usd: corvid_decimal::Decimal::parse("2.5").unwrap(),
             irreversible: true,
         }
     }
@@ -212,7 +213,7 @@ mod tests {
                 assert_eq!(record.required_role, "reviewer");
                 assert_eq!(record.risk_level, "high");
                 assert_eq!(record.data_class, "customer_message");
-                assert_eq!(record.max_cost_usd, 2.5);
+                assert_eq!(record.max_cost_usd, corvid_decimal::Decimal::parse("2.5").unwrap());
                 assert!(record.irreversible);
                 assert_eq!(record.target_id, "POST /messages");
                 let lifetime_ms = record.expires_ms.saturating_sub(record.created_ms);

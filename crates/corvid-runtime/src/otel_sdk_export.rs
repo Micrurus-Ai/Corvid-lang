@@ -234,62 +234,23 @@ fn span_kind_for_event(event: &LineageEvent) -> SpanKind {
     }
 }
 
-/// Build the OTel attribute set for a lineage event. The
-/// `corvid.*` attributes are the named contract from the Phase 40
-/// phase-done checklist:
-///
-///   corvid.guarantee_id   (when non-empty)
-///   corvid.cost_usd       (when non-zero)
-///   corvid.approval_id    (when non-empty)
-///   corvid.replay_key     (when non-empty)
-///
-/// Plus standard OTel keys for status + duration. Empty-string
-/// fields on `LineageEvent` are the "not set" marker; we omit
-/// them rather than emitting empty attributes so an audit-log
-/// consumer's pivot-on-key-presence query gives the right
+/// Build the OTel attribute set for a lineage event: the one list both
+/// exporters render (`otel_schema::span_attributes`), each value in its
+/// OpenTelemetry type. It carries the named contract from the Phase 40
+/// checklist (`corvid.guarantee_id`, `corvid.cost_usd`,
+/// `corvid.approval_id`, `corvid.replay_key`), each left out when not set,
+/// so an audit-log consumer's pivot-on-key-presence query gives the right
 /// answer.
 pub fn corvid_span_attributes(event: &LineageEvent) -> Vec<KeyValue> {
-    let mut attrs = Vec::new();
-    attrs.push(KeyValue::new("corvid.kind", event.kind.as_str()));
-    attrs.push(KeyValue::new("corvid.name", event.name.clone()));
-    attrs.push(KeyValue::new("corvid.status", event.status.as_str()));
-    attrs.push(KeyValue::new("corvid.trace_id", event.trace_id.clone()));
-    attrs.push(KeyValue::new("corvid.span_id", event.span_id.clone()));
-    if !event.parent_span_id.is_empty() {
-        attrs.push(KeyValue::new(
-            "corvid.parent_span_id",
-            event.parent_span_id.clone(),
-        ));
-    }
-    if !event.guarantee_id.is_empty() {
-        attrs.push(KeyValue::new(
-            "corvid.guarantee_id",
-            event.guarantee_id.clone(),
-        ));
-    }
-    if !event.approval_id.is_empty() {
-        attrs.push(KeyValue::new("corvid.approval_id", event.approval_id.clone()));
-    }
-    if !event.replay_key.is_empty() {
-        attrs.push(KeyValue::new("corvid.replay_key", event.replay_key.clone()));
-    }
-    if event.cost_usd != 0.0 {
-        attrs.push(KeyValue::new("corvid.cost_usd", event.cost_usd));
-    }
-    if !event.effect_ids.is_empty() {
-        attrs.push(KeyValue::new(
-            "corvid.effects",
-            event.effect_ids.join(","),
-        ));
-    }
-    attrs.push(KeyValue::new(
-        "corvid.duration_ms",
-        event.latency_ms as i64,
-    ));
-    for (key, value) in crate::otel_schema::db_timing_attributes(event) {
-        attrs.push(KeyValue::new(key, i64::try_from(value).unwrap_or(i64::MAX)));
-    }
-    attrs
+    use crate::otel_schema::OtelAttributeValue;
+    crate::otel_schema::span_attributes(event)
+        .into_iter()
+        .map(|(key, value)| match value {
+            OtelAttributeValue::Text(text) => KeyValue::new(key, text),
+            OtelAttributeValue::Int(value) => KeyValue::new(key, i64::try_from(value).unwrap_or(i64::MAX)),
+            OtelAttributeValue::Float(value) => KeyValue::new(key, value),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -322,7 +283,7 @@ mod tests {
             approval_id: String::new(),
             effect_ids: vec!["network.read".to_string()],
             data_classes: vec!["public".to_string()],
-            cost_usd: cost.unwrap_or(0.0),
+            cost_usd: cost.map(|cost| corvid_decimal::Decimal::from_float(cost).unwrap()).unwrap_or(corvid_decimal::Decimal::ZERO),
             cost_known: true,
             tokens_in: 0,
             tokens_out: 0,
@@ -364,7 +325,8 @@ mod tests {
             "corvid.guarantee_id",
             "corvid.replay_key",
             "corvid.cost_usd",
-            "corvid.duration_ms",
+            "corvid.latency_ms",
+            "corvid.effect_ids",
         ] {
             assert!(
                 names.iter().any(|n| n == required),
@@ -384,6 +346,24 @@ mod tests {
             by_name("corvid.guarantee_id").unwrap(),
             "connector.scope_minimum_enforced"
         );
+    }
+
+    /// Both exporters send the same attribute keys for a span: the SDK
+    /// export and the JSON export render one list
+    /// (`otel_schema::span_attributes`), so a collector sees the same
+    /// keys whichever exporter ran.
+    #[test]
+    fn both_exporters_send_the_same_attribute_keys() {
+        let mut event = fake_event("search", Some("connector.scope_minimum_enforced"), Some(0.25));
+        event.kind = crate::lineage::LineageKind::ParallelBranch;
+        event.confidence = 0.5;
+        let sdk: Vec<String> = corvid_span_attributes(&event).iter().map(|kv| kv.key.as_str().to_string()).collect();
+        let json: Vec<String> = crate::otel_schema::lineage_to_otel_span(&event).attributes.into_iter().map(|(key, _)| key).collect();
+        assert_eq!(sdk, json);
+        let kind = corvid_span_attributes(&event).into_iter().find(|kv| kv.key.as_str() == "corvid.kind").unwrap();
+        assert_eq!(kind.value.to_string(), "parallel_branch", "one spelling of a kind on both exporters");
+        let cost = corvid_span_attributes(&event).into_iter().find(|kv| kv.key.as_str() == "corvid.cost_usd").unwrap();
+        assert_eq!(cost.value.to_string(), "0.25", "every digit, as text");
     }
 
     /// Slice 40J positive: when the event has no

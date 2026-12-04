@@ -171,3 +171,41 @@ agent main() -> String:
     );
     assert_eq!(out, "ann@.example 5-17 ann none | no match | 7;42;1000; | 0");
 }
+
+/// `text.chunks(size)` builds `TextChunk` records in native code (embeddings
+/// E4b): the runtime chunker's pieces, with their text and character
+/// offsets, the same on both tiers, sent as JSON alike, with every chunk
+/// released.
+#[test]
+fn chunks_are_cut_alike_on_both_tiers() {
+    let text = "Corvid types every effect. Replay is deterministic. Budgets are checked before the program runs.";
+    let out = assert_parity_text(&format!(
+        r#"
+agent main() -> String:
+    out = ""
+    for piece in "{text}".chunks(30):
+        out = out + piece.start.to_string() + "-" + piece.end.to_string() + ":" + piece.text + "|"
+    return out + " " + "One. Two.".chunks(100)[0].to_json() + " " + "".chunks(10).length().to_string()
+"#
+    ));
+    let expected: String = corvid_runtime::rag::chunk_text(text, 30)
+        .unwrap()
+        .into_iter()
+        .map(|chunk| format!("{}-{}:{}|", chunk.start_char, chunk.end_char, chunk.text))
+        .collect();
+    assert_eq!(out, format!("{expected} {{\"end\":9,\"start\":0,\"text\":\"One. Two.\"}} 0"));
+}
+
+/// A chunk size below 1 stops a compiled program with the interpreter's
+/// message, from the one check both tiers call.
+#[test]
+fn a_chunk_size_below_one_stops_the_binary_by_name() {
+    let ir = ir_of("agent main() -> Int:\n    return \"abc\".chunks(0).length()\n");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let produced = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let output = crate::native_command(produced).output().expect("run");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("`chunks` needs a chunk size of at least 1 character, got 0"), "{stderr}");
+}

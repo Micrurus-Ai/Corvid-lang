@@ -27,6 +27,7 @@ mod connector;
 mod identity;
 mod import;
 mod model;
+mod schedule;
 mod server_route;
 mod store;
 mod table;
@@ -388,37 +389,8 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(DimensionValue::Bool(false))
             }
-            TokKind::Dollar => {
-                self.bump();
-                match self.peek().clone() {
-                    TokKind::Int(n) => {
-                        self.bump();
-                        Ok(DimensionValue::Cost(corvid_decimal::Decimal::from_int(n)))
-                    }
-                    // Read from the written digits, so `$0.15` is exactly
-                    // 0.15 (exact money EM-3), never the nearest float.
-                    TokKind::Float { text, .. } => match corvid_decimal::Decimal::parse(&text) {
-                        Ok(amount) => {
-                            self.bump();
-                            Ok(DimensionValue::Cost(amount))
-                        }
-                        Err(error) => Err(ParseError {
-                            kind: ParseErrorKind::UnexpectedToken {
-                                got: format!("`${text}` ({error})"),
-                                expected: "a dollar amount of at most 38 digits, 28 of them after the point".into(),
-                            },
-                            span: self.peek_span(),
-                        }),
-                    },
-                    other => Err(ParseError {
-                        kind: ParseErrorKind::UnexpectedToken {
-                            got: describe_token(&other),
-                            expected: "a numeric cost literal after `$`".into(),
-                        },
-                        span: self.peek_span(),
-                    }),
-                }
-            }
+            // The one cost literal reader, from the written digits.
+            TokKind::Dollar => self.parse_cost_literal().map(DimensionValue::Cost),
             TokKind::Int(n) => {
                 self.bump();
                 Ok(DimensionValue::Number(

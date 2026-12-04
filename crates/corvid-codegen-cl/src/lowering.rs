@@ -68,6 +68,10 @@ pub fn lower_file(
     // A `parallel:` arm becomes one call of an agent with the locals it
     // reads, so native code runs every arm through one entry signature
     // (native parallel arms NP-3c).
+    // Each guard of a prompt's route becomes an agent the expansion calls
+    // before the prompt (native prompt routes GR-1).
+    let routes_lifted = crate::route_lift::lift_prompt_routes(ir);
+    let ir = routes_lifted.as_ref().unwrap_or(ir);
     let parallel_lifted = crate::outage_lift::lift_parallel_arms(ir);
     let ir = parallel_lifted.as_ref().unwrap_or(ir);
     let lifted = crate::outage_lift::lift_failing_arms(ir);
@@ -98,6 +102,7 @@ pub fn lower_file(
     for ty in &ir.types {
         runtime.ir_types.insert(ty.id, ty.clone());
     }
+    runtime.ir_models = ir.models.clone();
 
     // Same pattern for tool declarations so the Cranelift
     // `IrCallKind::Tool` lowering can look up param + return types and
@@ -127,6 +132,8 @@ pub fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
+    runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
+    runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
     for agent in &ir.agents {
         if let Some(budget) = agent.cost_budget {
             runtime.agent_budgets.insert(agent.id, budget);
@@ -288,7 +295,13 @@ pub fn lower_file(
 
     // Which calls can raise an outage, for the expansion below and the
     // call lowerings (recoverable failures TE-3).
-    runtime.outage_plan = crate::outage_plan::OutagePlan::for_file(ir);
+    // A library's host reads a failure as the call's status, so an
+    // `approve` can fail there (library failures LF-1).
+    runtime.outage_plan = if tools_via_registry {
+        crate::outage_plan::OutagePlan::for_library(ir)
+    } else {
+        crate::outage_plan::OutagePlan::for_file(ir)
+    };
     // Each `parallel:` block's arms, worst cases and reversibility.
     runtime.parallel_plans = parallel::group_plans(ir);
 

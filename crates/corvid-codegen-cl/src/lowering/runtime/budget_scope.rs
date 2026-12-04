@@ -6,11 +6,20 @@
 
 use super::*;
 
-/// Opens the budget scope of a call to an agent whose budget is `bound`.
-pub fn emit_budget_scope_begin(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs, bound: f64) {
+/// Opens the budget scope of a call to an agent whose budget is `bound`,
+/// passed as its exact decimal text, a string literal in the binary's
+/// read-only data (exact money XM-2).
+pub fn emit_budget_scope_begin(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    bound: corvid_decimal::Decimal,
+    span: Span,
+) -> Result<(), CodegenError> {
     let begin = module.declare_func_in_func(runtime.budget_scope_begin, builder.func);
-    let bound = builder.ins().f64const(bound);
+    let bound = crate::lowering::prompt::emit_string_const(builder, module, runtime, &bound.canonical_text(), span)?;
     builder.ins().call(begin, &[bound]);
+    Ok(())
 }
 
 /// Closes the innermost call's budget scope.

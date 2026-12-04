@@ -567,7 +567,10 @@ mod tests {
     }
 
     unsafe extern "C" fn fails(_env: *const i64, out: *mut i64) {
-        super::super::outage::fail("corvid: `lookup`: the service is down".to_string(), true);
+        super::super::outage::fail(
+            "corvid: `lookup`: the service is down".to_string(),
+            Some(super::super::outage::Caught::new(corvid_ast::FailureKind::Tool, "lookup", "the service is down")),
+        );
         unsafe { out.write(0) };
     }
 

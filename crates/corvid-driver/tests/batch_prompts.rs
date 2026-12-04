@@ -222,3 +222,117 @@ fn batch_prices_come_as_a_pair() {
     );
     assert!(found.iter().any(|e| e.contains("batch_output_cost_per_million")), "{found:#?}");
 }
+
+/// A provider whose batch API answers a function-calling prompt: its first
+/// turn asks for `lookup("7")`, the turn after answers with text. Each
+/// turn is submitted as its own batch (batch requests BR-6).
+#[derive(Default)]
+struct FunctionTurns {
+    custom_ids: Mutex<Vec<String>>,
+    /// What the function returned, as the second turn received it.
+    function_results: Mutex<Vec<String>>,
+}
+
+impl LlmAdapter for FunctionTurns {
+    fn name(&self) -> &str {
+        "function-turns"
+    }
+    fn handles(&self, model: &str) -> bool {
+        model == "gpt"
+    }
+    fn supports_tool_turns(&self) -> bool {
+        true
+    }
+    fn call<'a>(&'a self, _req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
+        Box::pin(async { panic!("a batch prompt's turn is never sent as an ordinary call") })
+    }
+    fn batch(&self) -> Option<&dyn BatchApi> {
+        Some(self)
+    }
+}
+
+impl BatchApi for FunctionTurns {
+    fn submit<'a>(&'a self, _req: &'a LlmRequestRef<'a>, custom_id: &'a str) -> BoxFuture<'a, Result<String, RuntimeError>> {
+        Box::pin(async move {
+            self.custom_ids.lock().unwrap().push(custom_id.to_string());
+            Ok(format!("batch_{custom_id}"))
+        })
+    }
+    fn find<'a>(&'a self, _custom_id: &'a str) -> BoxFuture<'a, Result<Option<String>, RuntimeError>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn check<'a>(&'a self, req: &'a LlmRequestRef<'a>, _batch_id: &'a str, _custom_id: &'a str) -> BoxFuture<'a, Result<BatchState, RuntimeError>> {
+        Box::pin(async move {
+            let usage = TokenUsage { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, cache_read_tokens: 0, cache_write_tokens: 0 };
+            let history = req.tool_turn.map_or(0, |turn| turn.history.len());
+            let answer = if history == 0 {
+                json!({ "role": "assistant", "tool_calls": [{ "id": "call_1", "type": "function", "function": { "name": "lookup", "arguments": "{\"order\":\"7\"}" } }] })
+            } else {
+                let result = req.tool_turn.unwrap().history.last().unwrap()["content"].as_str().unwrap_or("").to_string();
+                self.function_results.lock().unwrap().push(result.clone());
+                json!(format!("shipping: {result}"))
+            };
+            Ok(BatchState::Answered(LlmResponse::new(answer, usage)))
+        })
+    }
+}
+
+const FUNCTION_PROGRAM: &str = "prompt triage(text: String, lookup: (String) -> String) -> String:\n    with batch\n    \"Triage {text}\"\n\n\
+                                agent main() -> String:\n    return triage(\"order 7 never came\", fn (order) -> \"shipped yesterday\")\n";
+
+/// Batch requests BR-6: a `with batch` prompt that calls functions sends
+/// each model turn as its own batch from a durable job, waits between them,
+/// runs the function when its turn's answer asks for it, and answers once
+/// the last turn does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_prompt_that_calls_functions_sends_each_turn_as_its_own_batch() {
+    let ir = Arc::new(corvid_driver::compile_to_ir(FUNCTION_PROGRAM).unwrap_or_else(|d| panic!("{d:#?}")));
+    let turns = Arc::new(FunctionTurns::default());
+    let queue = Arc::new(DurableQueueRuntime::open_in_memory().unwrap());
+    let job = queue.enqueue("main", json!([]), 3, 0.0, None, None).unwrap();
+    let executor = Arc::new(corvid_vm::DefaultJobRuntimeExecutor::new(ir).with_durable_queue(queue.clone()));
+    let mut at = corvid_runtime::now_ms();
+    let mut outcomes = Vec::new();
+    for worker in ["first", "second", "third", "fourth"] {
+        let leased = queue.lease_next_at(worker, 60_000, at).unwrap().expect("the job is leased");
+        let runtime = corvid_runtime::Runtime::builder().llm(turns.clone()).default_model("gpt").build();
+        let executor = executor.clone();
+        let outcome = tokio::task::spawn_blocking(move || corvid_vm::JobRuntimeExecutor::execute(executor.as_ref(), &runtime, &leased))
+            .await
+            .unwrap()
+            .unwrap();
+        match outcome {
+            JobOutcome::Wait { until_ms, reason } => {
+                queue.wait_leased(&job.id, worker, until_ms, reason).unwrap();
+                at = until_ms + 1;
+                outcomes.push("wait");
+            }
+            JobOutcome::Success { .. } => {
+                outcomes.push("done");
+                break;
+            }
+            other => panic!("unexpected outcome {other:?}"),
+        }
+    }
+    assert_eq!(outcomes, ["wait", "wait", "done"], "one wait per turn");
+    let ids = turns.custom_ids.lock().unwrap().clone();
+    assert_eq!(ids.len(), 2, "one batch per turn: {ids:?}");
+    assert_ne!(ids[0], ids[1], "each turn has its own custom id");
+    let results = turns.function_results.lock().unwrap().clone();
+    assert_eq!(results.len(), 1, "the second turn is checked once: {results:?}");
+    assert!(results[0].contains("shipped yesterday"), "the second turn carries the function's result: {results:?}");
+}
+
+/// A provider that cannot answer with function calls is refused by name,
+/// never sent the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_prompt_that_calls_functions_needs_a_provider_that_answers_with_them() {
+    let ir = corvid_driver::compile_to_ir(FUNCTION_PROGRAM).unwrap_or_else(|d| panic!("{d:#?}"));
+    let batches = Arc::new(TestBatches::default());
+    let queue = Arc::new(DurableQueueRuntime::open_in_memory().unwrap());
+    let job = queue.enqueue("main", json!([]), 3, 0.0, None, None).unwrap();
+    let runtime = corvid_runtime::Runtime::builder().llm(batches.clone()).default_model("gpt").build().with_durable_job(queue, job.id);
+    let message = format!("{}", run_ir_with_runtime(&ir, None, vec![], &runtime).await.unwrap_err());
+    assert!(message.contains("cannot answer with function calls"), "{message}");
+    assert_eq!(batches.submitted.load(Ordering::SeqCst), 0, "nothing was sent");
+}

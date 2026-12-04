@@ -48,6 +48,24 @@ pub struct IrFile {
     /// `IrAgent` in `agents` of the same name, so Corvid code calls it
     /// as any agent.
     pub actions: Vec<IrAction>,
+    /// The program's `traces:` declaration (lineage L3, L5): whether its
+    /// runs are recorded, where and for how long. `None` when the program
+    /// declares none. `corvid serve` and a compiled binary both follow it.
+    pub traces: Option<IrTraces>,
+}
+
+/// A `traces:` declaration as a run follows it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IrTraces {
+    /// `traces: none`: nothing is recorded.
+    Off,
+    /// A `traces:` block: each run is recorded under `location`, and a
+    /// trace older than `keep_seconds` is deleted.
+    /// `export` names the variable holding the collector each finished
+    /// run is sent to (lineage L4), when the block declares one.
+    /// `export_auth` is the collector's credential, by secret name only
+    /// (collector credentials CC-1).
+    Record { location: corvid_ast::DatabaseLocation, keep_seconds: u64, export: Option<String>, export_auth: Option<IrConnectorAuth> },
 }
 
 /// An `action` (B10): the agent `name`, callable from outside the program
@@ -434,8 +452,9 @@ pub struct IrTool {
     /// effect row), pre-computed at lower time from the effect registry
     /// (slice 52d-1). Used by effect-aware `parallel` scheduling to
     /// compute a block's combined cost without consulting the registry
-    /// at runtime. Mirrors `produces_grounded`.
-    pub effect_cost: f64,
+    /// at runtime. Mirrors `produces_grounded`. Exact, as written
+    /// (exact money XM-1).
+    pub effect_cost: corvid_decimal::Decimal,
     /// True unless the tool's composed effect row is `reversible:
     /// false` (slice 52d-1). Composed via `LeastReversible` — one
     /// irreversible effect makes the tool irreversible. The
@@ -517,18 +536,19 @@ pub struct IrModelRouting {
     pub latency_tier: Option<String>,
 }
 
-/// What a million tokens cost on a model, in dollars, as providers publish it.
+/// What a million tokens cost on a model, in dollars, as providers publish
+/// it: exact amounts, as the source writes them (exact money XM-1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IrModelPrice {
-    pub input_per_million: f64,
-    pub output_per_million: f64,
+    pub input_per_million: corvid_decimal::Decimal,
+    pub output_per_million: corvid_decimal::Decimal,
     /// A million prompt tokens read from the provider's cache (AI breadth B6c).
-    pub cache_read_per_million: Option<f64>,
+    pub cache_read_per_million: Option<corvid_decimal::Decimal>,
     /// A million prompt tokens written to the provider's cache.
-    pub cache_write_per_million: Option<f64>,
+    pub cache_write_per_million: Option<corvid_decimal::Decimal>,
     /// A million prompt and completion tokens through the provider's batch
     /// API (batch requests BR-3), declared together or not at all.
-    pub batch_per_million: Option<(f64, f64)>,
+    pub batch_per_million: Option<(corvid_decimal::Decimal, corvid_decimal::Decimal)>,
 }
 
 #[derive(Debug, Clone)]
@@ -550,7 +570,8 @@ pub struct IrPrompt {
     /// declaration's system blocks and before the current turn.
     pub history_param: Option<usize>,
     pub effect_names: Vec<String>,
-    pub effect_cost: f64,
+    /// The prompt's composed worst-case cost, exact (exact money XM-1).
+    pub effect_cost: corvid_decimal::Decimal,
     pub effect_confidence: f64,
     /// Provenance Propagation (slice 7b): true when any of this
     /// prompt's declared effects carries `data: grounded`. The
@@ -722,7 +743,8 @@ pub struct IrAgent {
     pub extern_abi: Option<IrExternAbi>,
     pub params: Vec<IrParam>,
     pub return_ty: Type,
-    pub cost_budget: Option<f64>,
+    /// `@budget($...)`, exact as written (exact money XM-1).
+    pub cost_budget: Option<corvid_decimal::Decimal>,
     pub wrapping_arithmetic: bool,
     /// True when the source carries `@replayable` or `@deterministic`
     /// (`@deterministic` implies `@replayable`). Lowered from
@@ -833,7 +855,8 @@ pub enum IrEvalAssert {
     },
     Cost {
         op: BinaryOp,
-        bound: f64,
+        /// Exact (exact money XM-3b).
+        bound: corvid_decimal::Decimal,
         span: Span,
     },
     Similar {
@@ -1155,6 +1178,9 @@ pub enum IrOutage {
     /// depth at its start may catch: any outage but a timeout of a
     /// deadline set outside that `try`.
     PendingFor(Box<IrExpr>),
+    /// The `Failure` record of the outage a `try ... else failure -> ...`
+    /// is taking, read before the slot is cleared (failure values FV-2).
+    Failure,
 }
 
 #[derive(Debug, Clone)]
@@ -1564,6 +1590,9 @@ pub struct IrDatabase {
     /// key(secret("NAME"))` (encryption at rest K2). Its `Secret` columns
     /// are sealed with it.
     pub encryption_key_secret: Option<String>,
+    /// The secret naming the key being rotated away from, from
+    /// `previous: secret("NAME")` (K4). It still opens rows sealed under it.
+    pub encryption_previous_secret: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1679,6 +1708,10 @@ pub enum IrCallKind {
     /// Prompt call. Codegen routes through the LLM runtime.
     Prompt {
         def_id: DefId,
+        /// The local holding the route arm that chose this call's model
+        /// (-1 when no arm held), set only by native code's rewrite of a
+        /// prompt whose route has guards (native prompt routes GR-1).
+        route_arm: Option<LocalId>,
     },
     /// Agent call — recursion or composition.
     Agent {
@@ -1705,6 +1738,13 @@ pub enum IrCallKind {
     /// the environment and applies the closure.
     ClosureLocal {
         local_id: LocalId,
+        signature: Type,
+    },
+    /// Call of a function value that is not a name: `fs[0](x)`,
+    /// `handlers.welcome(x)`, `make()(x)`. The callee expression is the
+    /// call's first argument, so every walk over a call's arguments sees
+    /// it; the interpreter evaluates it and applies the closure to the rest.
+    ClosureValue {
         signature: Type,
     },
     /// A call to an imported model file (B51), by the name the program

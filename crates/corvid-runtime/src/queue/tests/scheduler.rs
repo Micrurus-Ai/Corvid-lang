@@ -67,6 +67,7 @@ fn durable_scheduler_recovers_latest_missed_fire_after_restart() {
             effect_summary: Some("llm+email".to_string()),
             replay_key_prefix: Some("schedule:daily_brief".to_string()),
             missed_policy: ScheduleMissedPolicy::FireOnceOnRecovery,
+            max_missed: None,
             last_checked_ms: start,
             last_fire_ms: None,
             created_ms: start,
@@ -124,6 +125,7 @@ fn durable_scheduler_enqueues_all_bounded_and_skips_by_policy() {
                 effect_summary: None,
                 replay_key_prefix: Some(format!("schedule:{id}")),
                 missed_policy: policy,
+                max_missed: None,
                 last_checked_ms: start,
                 last_fire_ms: None,
                 created_ms: start,
@@ -139,6 +141,50 @@ fn durable_scheduler_enqueues_all_bounded_and_skips_by_policy() {
     let jobs = queue.list().unwrap();
     assert_eq!(jobs.len(), 2);
     assert!(jobs.iter().all(|job| job.task == "all_task"));
+}
+
+/// `missed: run each, up to N` (schedule policy SP-1): after an outage the
+/// most recent N missed runs fire and the older ones are skipped, and the
+/// schedule's own bound is kept across restarts of the queue, so a later
+/// recovery does not fire the skipped ones.
+#[test]
+fn run_each_up_to_n_fires_the_most_recent_and_skips_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("jobs.sqlite");
+    let start = Utc.with_ymd_and_hms(2026, 4, 29, 8, 0, 0).single().unwrap().timestamp_millis() as u64;
+    let now = Utc.with_ymd_and_hms(2026, 4, 29, 8, 10, 30).single().unwrap().timestamp_millis() as u64;
+    {
+        let queue = DurableQueueRuntime::open(&path).unwrap();
+        queue
+            .upsert_schedule(QueueScheduleManifest {
+                id: "rollup".to_string(),
+                cron: "* * * * *".to_string(),
+                zone: "UTC".to_string(),
+                task: "rollup_task".to_string(),
+                payload: serde_json::json!({}),
+                max_retries: 2,
+                budget_usd: 0.0,
+                effect_summary: None,
+                replay_key_prefix: Some("schedule:rollup".to_string()),
+                missed_policy: ScheduleMissedPolicy::EnqueueAllBounded,
+                max_missed: Some(3),
+                last_checked_ms: start,
+                last_fire_ms: None,
+                created_ms: start,
+                updated_ms: start,
+            })
+            .unwrap();
+    }
+    let queue = DurableQueueRuntime::open(&path).unwrap();
+    assert_eq!(queue.get_schedule("rollup").unwrap().unwrap().max_missed, Some(3), "the bound is stored");
+    let report = queue.recover_schedules_at(now, 1000).unwrap();
+    assert_eq!(report.enqueued, 3, "the most recent three of ten missed runs");
+    assert_eq!(report.skipped, 7, "the older seven are skipped and reported");
+    let enqueued: Vec<u64> = report.recoveries.iter().filter(|r| r.action == "enqueued").map(|r| r.fire_ms).collect();
+    let skipped_latest = report.recoveries.iter().filter(|r| r.action == "skipped").map(|r| r.fire_ms).max().unwrap();
+    assert!(enqueued.iter().all(|fire| *fire > skipped_latest), "the enqueued runs are the most recent");
+    let again = queue.recover_schedules_at(now + 1, 1000).unwrap();
+    assert_eq!((again.enqueued, again.skipped), (0, 0), "nothing missed is fired later");
 }
 
 #[test]
@@ -217,6 +263,7 @@ fn personal_executive_agent_jobs_survive_restart_without_duplicate_ai_spend() {
                     effect_summary: Some(effects.to_string()),
                     replay_key_prefix: Some(format!("schedule:personal_executive_agent:{id}")),
                     missed_policy: ScheduleMissedPolicy::FireOnceOnRecovery,
+                    max_missed: None,
                     last_checked_ms: start,
                     last_fire_ms: None,
                     created_ms: start,

@@ -693,6 +693,7 @@ pub(crate) fn cmd_jobs_schedule_add(
         effect_summary,
         replay_key_prefix,
         missed_policy: missed_policy.into(),
+        max_missed: None,
         last_checked_ms: now,
         last_fire_ms: None,
         created_ms: now,

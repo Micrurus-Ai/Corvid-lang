@@ -38,6 +38,10 @@ const HOST_MODULE: &str = "corvid:host";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostImportKind {
     Prompt,
+    /// A `with batch` prompt (batch requests BR-5b): the host runs it
+    /// through a provider's batch API, so it is imported apart from
+    /// ordinary prompts and never answered by an ordinary prompt function.
+    BatchPrompt,
     Tool,
     Approval,
 }
@@ -46,6 +50,7 @@ impl HostImportKind {
     pub(crate) fn namespace(self) -> &'static str {
         match self {
             HostImportKind::Prompt => "prompts",
+            HostImportKind::BatchPrompt => "batchPrompts",
             HostImportKind::Tool => "tools",
             HostImportKind::Approval => "approvals",
         }
@@ -54,6 +59,7 @@ impl HostImportKind {
     pub(crate) fn label(self) -> &'static str {
         match self {
             HostImportKind::Prompt => "prompt",
+            HostImportKind::BatchPrompt => "batch prompt",
             HostImportKind::Tool => "tool",
             HostImportKind::Approval => "approval",
         }
@@ -74,6 +80,8 @@ struct HostImportPlan {
     tool_indices: HashMap<DefId, u32>,
     prompt_indices: HashMap<DefId, u32>,
     approval_indices: HashMap<String, u32>,
+    /// The program's declarations, to name a record in a refusal.
+    types: Vec<corvid_ir::IrType>,
 }
 
 pub fn emit_wasm_artifacts(
@@ -125,7 +133,7 @@ fn emit_module(ir: &IrFile, module_name: &str, locate: Option<&Locate<'_>>)
     let scalar_agents = ir
         .agents
         .iter()
-        .map(validate_agent)
+        .map(|agent| validate_agent(ir, agent))
         .collect::<Result<Vec<_>, _>>()?;
     let host_plan = collect_host_imports(ir, &scalar_agents)?;
 
@@ -262,7 +270,7 @@ fn emit_module(ir: &IrFile, module_name: &str, locate: Option<&Locate<'_>>)
     )
 }
 
-fn validate_agent(agent: &IrAgent) -> Result<&IrAgent, WasmCodegenError> {
+fn validate_agent<'a>(ir: &IrFile, agent: &'a IrAgent) -> Result<&'a IrAgent, WasmCodegenError> {
     if agent.extern_abi.is_some() {
         // Slice 33Q17d: point readers at the doc page that owns the
         // cdylib-only contract. Pre-33Q17d the message named the
@@ -285,7 +293,7 @@ fn validate_agent(agent: &IrAgent) -> Result<&IrAgent, WasmCodegenError> {
                 "wasm target supports Int, Float, Bool, Nothing, and String agent parameters; agent `{}` parameter `{}` has `{}`",
                 agent.name,
                 param.name,
-                param.ty.display_name()
+                ir.type_name(&param.ty)
             ))
         })?;
     }
@@ -293,7 +301,7 @@ fn validate_agent(agent: &IrAgent) -> Result<&IrAgent, WasmCodegenError> {
         WasmCodegenError::unsupported(format!(
             "wasm target supports Int, Float, Bool, Nothing, and String agent returns; agent `{}` returns `{}`",
             agent.name,
-            agent.return_ty.display_name()
+            ir.type_name(&agent.return_ty)
         ))
     })?;
     Ok(agent)
@@ -318,6 +326,7 @@ fn collect_host_imports(
         tool_indices: HashMap::new(),
         prompt_indices: HashMap::new(),
         approval_indices: HashMap::new(),
+        types: ir.types.clone(),
     };
     for agent in agents {
         collect_block_imports(&agent.body, &tools, &prompts, &mut plan, &agent.name)?;
@@ -500,7 +509,7 @@ fn collect_block_imports(
                     wasm_val_type(&arg.ty).map_err(|_| {
                         WasmCodegenError::unsupported(format!(
                             "wasm approval `{label}` in agent `{agent_name}` has unsupported argument type `{}`",
-                            arg.ty.display_name()
+                            corvid_ir::type_name_among(&plan.types, &arg.ty)
                         ))
                     })?;
                 }
@@ -584,7 +593,7 @@ fn collect_expr_imports(
                 IrCallKind::EnumConstructor { .. } => Err(WasmCodegenError::unsupported(
                     "sum-type variants run on the interpreter only".to_string(),
                 )),
-                IrCallKind::ClosureLocal { .. } => Err(WasmCodegenError::unsupported(
+                IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => Err(WasmCodegenError::unsupported(
                     "closure calls run on the interpreter only".to_string(),
                 )),
                 IrCallKind::Agent { .. } => Ok(()),
@@ -599,7 +608,7 @@ fn collect_expr_imports(
                     })?;
                     add_tool_import(plan, tool)
                 }
-                IrCallKind::Prompt { def_id } => {
+                IrCallKind::Prompt { def_id, .. } => {
                     let prompt = prompts.get(def_id).ok_or_else(|| {
                         WasmCodegenError::unsupported(format!(
                             "wasm target could not resolve prompt import `{callee_name}`"
@@ -684,9 +693,9 @@ fn add_tool_import(plan: &mut HostImportPlan, tool: &IrTool) -> Result<(), WasmC
         params: tool
             .params
             .iter()
-            .map(|param| validate_import_param(&tool.name, &param.name, &param.ty))
+            .map(|param| validate_import_param(&plan.types, &tool.name, &param.name, &param.ty))
             .collect::<Result<Vec<_>, _>>()?,
-        return_ty: validate_import_return(&tool.name, &tool.return_ty)?,
+        return_ty: validate_import_return(&plan.types, &tool.name, &tool.return_ty)?,
     };
     let index = plan.imports.len() as u32;
     plan.tool_indices.insert(tool.id, index);
@@ -698,24 +707,24 @@ fn add_prompt_import(plan: &mut HostImportPlan, prompt: &IrPrompt) -> Result<(),
     if plan.prompt_indices.contains_key(&prompt.id) {
         return Ok(());
     }
-    // `with batch` runs in the interpreter's durable jobs for now (batch
-    // requests BR-3); refused here, never sent as an ordinary call.
-    if prompt.batch {
-        return Err(WasmCodegenError::unsupported(format!(
-            "prompt `{}` is sent `with batch`, which runs on the interpreter tier for now",
-            prompt.name
-        )));
-    }
+    // `with batch` (batch requests BR-5b): a page cannot wait hours, so the
+    // host runs the batch, from its own namespace; a host without it fails
+    // the call by name, never answering it as an ordinary prompt.
+    let (kind, import_name) = if prompt.batch {
+        (HostImportKind::BatchPrompt, format!("batch_prompt.{}", prompt.name))
+    } else {
+        (HostImportKind::Prompt, format!("prompt.{}", prompt.name))
+    };
     let import = WasmHostImport {
-        kind: HostImportKind::Prompt,
+        kind,
         source_name: prompt.name.clone(),
-        import_name: format!("prompt.{}", prompt.name),
+        import_name,
         params: prompt
             .params
             .iter()
-            .map(|param| validate_import_param(&prompt.name, &param.name, &param.ty))
+            .map(|param| validate_import_param(&plan.types, &prompt.name, &param.name, &param.ty))
             .collect::<Result<Vec<_>, _>>()?,
-        return_ty: validate_import_return(&prompt.name, &prompt.return_ty)?,
+        return_ty: validate_import_return(&plan.types, &prompt.name, &prompt.return_ty)?,
     };
     let index = plan.imports.len() as u32;
     plan.prompt_indices.insert(prompt.id, index);
@@ -738,7 +747,7 @@ fn add_approval_import(
         params: args
             .iter()
             .enumerate()
-            .map(|(idx, arg)| validate_import_param(label, &format!("arg{}", idx + 1), &arg.ty))
+            .map(|(idx, arg)| validate_import_param(&plan.types, label, &format!("arg{}", idx + 1), &arg.ty))
             .collect::<Result<Vec<_>, _>>()?,
         return_ty: Type::Bool,
     };
@@ -749,6 +758,7 @@ fn add_approval_import(
 }
 
 fn validate_import_param(
+    types: &[corvid_ir::IrType],
     owner: &str,
     name: &str,
     ty: &Type,
@@ -756,17 +766,17 @@ fn validate_import_param(
     wasm_val_type(ty).map_err(|_| {
         WasmCodegenError::unsupported(format!(
             "wasm host import `{owner}` parameter `{name}` has unsupported type `{}`",
-            ty.display_name()
+            corvid_ir::type_name_among(types, ty)
         ))
     })?;
     Ok((name.to_string(), ty.clone()))
 }
 
-fn validate_import_return(owner: &str, ty: &Type) -> Result<Type, WasmCodegenError> {
+fn validate_import_return(types: &[corvid_ir::IrType], owner: &str, ty: &Type) -> Result<Type, WasmCodegenError> {
     wasm_result_types(ty).map_err(|_| {
         WasmCodegenError::unsupported(format!(
             "wasm host import `{owner}` returns unsupported type `{}`",
-            ty.display_name()
+            corvid_ir::type_name_among(types, ty)
         ))
     })?;
     Ok(ty.clone())
@@ -1213,7 +1223,7 @@ fn emit_expr(
                     "sum-type variants run on the interpreter only".to_string(),
                 ));
             }
-            IrCallKind::ClosureLocal { .. } => {
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                 return Err(WasmCodegenError::unsupported(
                     "closure calls run on the interpreter only".to_string(),
                 ));
@@ -1240,7 +1250,7 @@ fn emit_expr(
                 })?;
                 function.instruction(&Instruction::Call(index));
             }
-            IrCallKind::Prompt { def_id } => {
+            IrCallKind::Prompt { def_id, .. } => {
                 for arg in args {
                     emit_expr(arg, function, locals, agent_indices, host_plan, string_pool, sites)?;
                 }
@@ -1447,6 +1457,38 @@ mod tests {
         lower(&file, &resolved, &checked)
     }
 
+    /// A refusal names a record as the program declares it, never as
+    /// `struct`: in an agent's parameter, its return, and a tool's.
+    #[test]
+    fn a_refusal_names_a_record_by_its_declared_name() {
+        let ir = lower_src(
+            r#"
+type Note:
+    text: String
+
+agent keep(n: Note) -> Int:
+    return 1
+"#,
+        );
+        let err = emit_wasm_artifacts(&ir, "notes").expect_err("a record parameter").to_string();
+        assert!(err.contains("has `Note`"), "{err}");
+
+        let ir = lower_src(
+            r#"
+type Note:
+    text: String
+
+tool fetch_note(id: Int) -> Note
+
+agent read(id: Int) -> Int:
+    note = fetch_note(id)
+    return 1
+"#,
+        );
+        let err = emit_wasm_artifacts(&ir, "notes").expect_err("a record from a tool").to_string();
+        assert!(err.contains("`Note`") && !err.contains("struct"), "{err}");
+    }
+
     #[test]
     fn emits_valid_wasm_for_scalar_agent() {
         let ir = lower_src(
@@ -1490,6 +1532,35 @@ agent main() -> Int:
         assert!(artifacts.js_loader.contains("createIndexedDbStoreHost"));
         assert!(artifacts.ts_types.contains("CorvidWasmStoreHost"));
         assert!(artifacts.manifest_json.contains("\"kind\": \"prompt\""));
+    }
+
+    /// A `with batch` prompt (batch requests BR-5b) imports from the host's
+    /// `batchPrompts`, typed and named apart from ordinary prompts, so a
+    /// host without it fails the call by name rather than answering it as
+    /// an ordinary prompt at the ordinary price.
+    #[test]
+    fn emits_a_batch_prompt_as_its_own_host_import() {
+        let ir = lower_src(
+            r#"
+prompt overnight() -> Int:
+    with batch
+    """Return 42."""
+
+prompt answer() -> Int:
+    """Return 7."""
+
+agent main() -> Int:
+    return overnight() + answer()
+"#,
+        );
+        let artifacts = emit_wasm_artifacts(&ir, "batched").expect("a batch prompt compiles to wasm");
+        wasmparser::Validator::new().validate_all(&artifacts.wasm).expect("valid wasm");
+        assert!(artifacts.js_loader.contains("'batch_prompt.overnight'"), "{}", artifacts.js_loader);
+        assert!(artifacts.js_loader.contains("host.batchPrompts?.['overnight'] ?? (() => missing('batch prompt', 'overnight'))"), "{}", artifacts.js_loader);
+        assert!(!artifacts.js_loader.contains("host.prompts?.['overnight']"), "never answered by an ordinary prompt function");
+        assert!(artifacts.js_loader.contains("host.prompts?.['answer']"));
+        assert!(artifacts.ts_types.contains("batchPrompts?: {\n    'overnight': () => bigint;"), "{}", artifacts.ts_types);
+        assert!(artifacts.manifest_json.contains("\"kind\": \"batch prompt\""), "{}", artifacts.manifest_json);
     }
 
     #[test]

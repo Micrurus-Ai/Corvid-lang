@@ -14,7 +14,8 @@ use drift::drift_exit_code;
 pub struct ObserveListReport {
     pub trace_dir: PathBuf,
     pub runs: Vec<ObservedRun>,
-    pub total_cost_usd: f64,
+    /// Exact (exact money XM-3).
+    pub total_cost_usd: corvid_decimal::Decimal,
     pub total_failures: u64,
     pub total_denials: u64,
 }
@@ -32,7 +33,8 @@ pub struct ObservedRun {
     pub approval_count: u64,
     pub approval_denied_count: u64,
     pub approval_pending_count: u64,
-    pub cost_usd: f64,
+    /// Exact (exact money XM-3).
+    pub cost_usd: corvid_decimal::Decimal,
     pub tokens: u64,
     pub hot_spot: String,
     pub hot_spot_latency_ms: u64,
@@ -105,14 +107,6 @@ pub(super) use crate::lineage_input::{
 };
 
 
-pub(super) fn finite_cost(value: f64) -> f64 {
-    if value.is_finite() && value > 0.0 {
-        value
-    } else {
-        0.0
-    }
-}
-
 pub(super) fn display_optional(value: &str) -> &str {
     if value.is_empty() {
         "-"
@@ -142,10 +136,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut route = LineageEvent::root("trace-1", LineageKind::Route, "POST /send", 10)
             .finish(LineageStatus::Ok, 100);
-        route.cost_usd = 0.01;
+        route.cost_usd = corvid_decimal::Decimal::parse("0.01").unwrap();
         let mut prompt = LineageEvent::child(&route, LineageKind::Prompt, "draft", 0, 20)
             .finish(LineageStatus::Ok, 70);
-        prompt.cost_usd = 0.04;
+        prompt.cost_usd = corvid_decimal::Decimal::parse("0.04").unwrap();
         prompt.tokens_in = 100;
         prompt.tokens_out = 20;
         let approval = LineageEvent::child(&route, LineageKind::Approval, "SendEmail", 1, 72)
@@ -168,7 +162,7 @@ mod tests {
         assert_eq!(run.tokens, 120);
         assert_eq!(run.hot_spot, "route:POST /send");
         assert_eq!(run.hot_spot_latency_ms, 90);
-        assert!((run.cost_usd - 0.05).abs() < f64::EPSILON);
+        assert_eq!(run.cost_usd, corvid_decimal::Decimal::parse("0.05").unwrap());
         assert!(render_observe_list(&report).contains("failures=1"));
     }
 
@@ -194,7 +188,7 @@ mod tests {
         tool.effect_ids = vec!["send_email".to_string()];
         tool.data_classes = vec!["private".to_string()];
         tool.approval_id = "approval-1".to_string();
-        tool.cost_usd = 0.02;
+        tool.cost_usd = corvid_decimal::Decimal::parse("0.02").unwrap();
         let mut approval = LineageEvent::child(&tool, LineageKind::Approval, "SendEmail", 0, 30)
             .finish(LineageStatus::Denied, 40);
         approval.guarantee_id = tool.guarantee_id.clone();
@@ -228,18 +222,18 @@ mod tests {
     fn drift_report_is_stable_text_and_ci_exit_code() {
         let mut baseline = LineageEvent::root("trace-1", LineageKind::Route, "POST /send", 1)
             .finish(LineageStatus::Ok, 10);
-        baseline.cost_usd = 0.01;
+        baseline.cost_usd = corvid_decimal::Decimal::parse("0.01").unwrap();
         baseline.confidence = 0.9;
         let mut candidate = LineageEvent::root("trace-2", LineageKind::Route, "POST /send", 1)
             .finish(LineageStatus::Denied, 30);
-        candidate.cost_usd = 0.04;
+        candidate.cost_usd = corvid_decimal::Decimal::parse("0.04").unwrap();
         candidate.confidence = 0.5;
 
         let report = compute_lineage_drift_report(&[baseline], &[candidate]);
         let rendered = render_drift_report(&report);
 
         assert!(rendered.contains("schema_violations:"));
-        assert!(rendered.contains("cost_usd: baseline=0.010000 candidate=0.040000"));
+        assert!(rendered.contains("cost_usd: baseline=$0.010 candidate=$0.040 delta=$0.030"), "{rendered}");
         assert!(rendered.contains("denials: baseline=0 candidate=1 delta=1"));
         assert!(rendered.contains("verdict: drift"));
         assert_eq!(drift_exit_code(&report), 1);
@@ -262,4 +256,10 @@ mod tests {
         assert_eq!(read_lineage_input(&baseline_dir).unwrap().len(), 1);
         assert_eq!(read_lineage_input(&candidate_dir).unwrap().len(), 1);
     }
+}
+
+/// A spend as `observe` shows it: every digit, at least three decimals,
+/// the format the compiler's cost reports use (exact money XM-3).
+pub(crate) fn money(amount: corvid_decimal::Decimal) -> String {
+    corvid_types::effects::format_numeric_dimension("cost", amount)
 }

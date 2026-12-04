@@ -280,6 +280,47 @@ use corvid_ast::{Backoff, BackpressurePolicy, BinaryOp, Expr, Literal, ToolDecl,
         }
     }
 
+    /// A `traces:` item decides something consequential, so a second one
+    /// is refused rather than silently replacing the first (lineage L4).
+    #[test]
+    fn a_repeated_traces_item_is_refused() {
+        for item in ["location: \"a\"", "keep: 1 hours", "export: otlp(env(\"A\"))"] {
+            let src = format!("traces:
+    location: \"t\"
+    keep: 2 hours
+    export: otlp(env(\"B\"))
+    {item}
+");
+            let tokens = crate::lex(&src).expect("lex");
+            let (_, errors) = crate::parse_file(&tokens);
+            assert!(errors.iter().any(|e| format!("{e:?}").contains("a second")), "{item}: {errors:?}");
+        }
+    }
+
+    /// Collector credentials CC-1: `auth:` inside `otlp(...)` takes each
+    /// connector form, by the connector rule; any other word is refused.
+    #[test]
+    fn an_export_takes_a_connector_credential() {
+        let export_of = |clause: &str| {
+            let src = format!("traces:\n    location: \"t\"\n    keep: 2 hours\n    export: otlp(env(\"E\"){clause})\n");
+            let tokens = crate::lex(&src).expect("lex");
+            let (file, errors) = crate::parse_file(&tokens);
+            (file, errors)
+        };
+        let auth_of = |clause: &str| {
+            let (file, errors) = export_of(clause);
+            assert!(errors.is_empty(), "{clause}: {errors:?}");
+            let corvid_ast::Decl::Traces(traces) = &file.decls[0] else { panic!("a traces declaration") };
+            traces.recording.as_ref().unwrap().export.as_ref().unwrap().auth.clone()
+        };
+        assert_eq!(auth_of(""), None);
+        assert!(matches!(auth_of(r#", auth: bearer(secret("T"))"#), Some(corvid_ast::ConnectorAuth::Bearer(_))));
+        assert!(matches!(auth_of(r#", auth: header("x-key", secret("K"))"#), Some(corvid_ast::ConnectorAuth::Header { ref name, .. }) if name == "x-key"));
+        assert!(matches!(auth_of(r#", auth: basic(secret("U"), secret("P"))"#), Some(corvid_ast::ConnectorAuth::Basic { .. })));
+        let (_, errors) = export_of(r#", headers: bearer(secret("T"))"#);
+        assert!(errors.iter().any(|e| format!("{e:?}").contains("`auth:`")), "{errors:?}");
+    }
+
     #[test]
     fn parses_a_fallback_that_names_the_failure() {
         match parse("try fetch_order(id) else failure -> describe(failure)") {
@@ -3436,7 +3477,7 @@ server payments:
         assert_eq!(approval.risk, "financial_transfer");
         assert_eq!(approval.data, "financial");
         assert_eq!(approval.expires_ms, 600_000);
-        assert_eq!(approval.max_cost_usd, 2_500.0);
+        assert_eq!(approval.max_cost_usd, corvid_decimal::Decimal::parse("2500.0").unwrap());
         assert!(approval.irreversible);
     }
 
@@ -3504,6 +3545,39 @@ schedule "0 8 * * *" zone "America/New_York" -> daily_brief(every_user()) uses s
         assert_eq!(schedule.target.name, "daily_brief");
         assert_eq!(schedule.args.len(), 1);
         assert_eq!(schedule.effect_row.effects[0].name.name, "send_email");
+        assert_eq!((schedule.missed, schedule.retries), (None, None), "the checker names what is missing");
+    }
+
+    #[test]
+    fn a_schedule_declares_what_happens_to_missed_and_failed_runs() {
+        let schedule_of = |policy: &str| {
+            let src = format!("schedule \"0 2 * * *\" zone \"UTC\" -> nightly(\"t\"):\n{policy}");
+            let tokens = lex(&src).expect("lex failed");
+            let (file, errors) = parse_file(&tokens);
+            let schedule = file.decls.iter().find_map(|decl| match decl {
+                Decl::Schedule(schedule) => Some(schedule.clone()),
+                _ => None,
+            });
+            (schedule, errors)
+        };
+        let (schedule, errors) = schedule_of("    missed: run each, up to 7\n    retries: 2\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        let schedule = schedule.expect("schedule");
+        assert_eq!(schedule.missed, Some(corvid_ast::MissedRuns::RunEach { up_to: 7 }));
+        assert_eq!(schedule.retries, Some(2));
+        let (schedule, _) = schedule_of("    retries: 0\n    missed: skip\n");
+        assert_eq!(schedule.expect("schedule").missed, Some(corvid_ast::MissedRuns::Skip));
+        let (schedule, _) = schedule_of("    missed: run once\n    retries: 3\n");
+        assert_eq!(schedule.expect("schedule").missed, Some(corvid_ast::MissedRuns::RunOnce));
+        for (bad, says) in [
+            ("    missed: run twice\n    retries: 1\n", "`skip`, `run once` or `run each, up to N`"),
+            ("    missed: run each, up to 0\n    retries: 1\n", "missed: skip"),
+            ("    missed: skip\n    missed: run once\n    retries: 1\n", "a second `missed:`"),
+            ("    retries: -1\n    missed: skip\n", "retried"),
+        ] {
+            let (_, errors) = schedule_of(bad);
+            assert!(errors.iter().any(|e| format!("{e:?}").contains(says)), "{bad}: {errors:?}");
+        }
     }
 
 #[test]

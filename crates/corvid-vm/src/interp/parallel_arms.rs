@@ -62,7 +62,7 @@ impl<'ir> Interpreter<'ir> {
         let plans: Vec<ArmPlan> = arms
             .iter()
             .zip(&per_arm)
-            .map(|(arm, profile)| ArmPlan { name: arm.name.clone(), cost: profile.cost, reversible: profile.reversible })
+            .map(|(arm, profile)| ArmPlan { name: arm.name.clone(), cost: profile.cost.to_float(), reversible: profile.reversible })
             .collect();
         let group = ArmGroup::schedule(self.runtime, form, limit, &plans, self.arm_gate.clone());
 

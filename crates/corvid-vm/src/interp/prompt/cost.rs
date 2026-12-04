@@ -20,14 +20,11 @@ impl<'ir> Interpreter<'ir> {
         model_name: &str,
     ) -> corvid_runtime::llm::SamplingParams {
         let model = self.ir.models.iter().find(|m| m.name == model_name);
+        let sampling = prompt.sampling(model);
         corvid_runtime::llm::SamplingParams {
-            temperature: prompt
-                .temperature
-                .or_else(|| model.and_then(|m| m.temperature)),
-            top_p: prompt.top_p.or_else(|| model.and_then(|m| m.top_p)),
-            max_tokens: prompt
-                .max_tokens
-                .or_else(|| model.and_then(|m| m.max_tokens)),
+            temperature: sampling.temperature,
+            top_p: sampling.top_p,
+            max_tokens: sampling.max_tokens,
         }
     }
 
@@ -71,38 +68,17 @@ impl<'ir> Interpreter<'ir> {
         stage_index: Option<usize>,
         span: Span,
     ) -> Result<String, InterpError> {
-        let selection = self
-            .runtime
-            .describe_named_model(model_name, prompt_tokens, completion_tokens)
-            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
-        if let Some(required) = required_output_format {
-            if selection.output_format_picked.as_deref() != Some(required) {
-                return Err(InterpError::new(
-                    InterpErrorKind::Runtime(
-                        corvid_runtime::RuntimeError::ModelOutputFormatMismatch {
-                            prompt: callee_name.to_string(),
-                            model: selection.model.clone(),
-                            required_output_format: required.to_string(),
-                            model_output_format: selection.output_format_picked.clone(),
-                        },
-                    ),
-                    span,
-                ));
-            }
-        }
-        self.emit_model_selected(
-            callee_name,
-            selection.model.clone(),
-            selection.version,
-            selection.capability_required,
-            selection.capability_picked,
-            required_output_format.map(ToString::to_string),
-            selection.output_format_picked,
-            selection.cost_estimate,
-            arm_index,
-            stage_index,
-        );
-        Ok(selection.model)
+        self.runtime
+            .select_named_model_recorded(
+                callee_name,
+                model_name,
+                required_output_format,
+                prompt_tokens,
+                completion_tokens,
+                arm_index,
+                stage_index,
+            )
+            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))
     }
 
     pub(super) async fn select_prompt_model(
@@ -213,7 +189,7 @@ impl<'ir> Interpreter<'ir> {
         if cost > super::super::Decimal::ZERO {
             Ok(cost)
         } else {
-            super::super::exact_amount(prompt.effect_cost, span)
+            Ok(prompt.effect_cost)
         }
     }
 
@@ -496,6 +472,7 @@ impl<'ir> Interpreter<'ir> {
         }
         let req = LlmRequest {
             cache_point: super::cache_point_for(prompt),
+            declared_in: prompt.declared_in.clone(),
             prompt: callee_name.to_string(),
             model: selected_model.clone().unwrap_or_default(),
             rendered: final_rendered,
@@ -510,9 +487,14 @@ impl<'ir> Interpreter<'ir> {
             req.model.clone()
         };
         self.require_price_under_budget(&actual_model, span)?;
+        // A cancelled run, or arm, makes no further model call (cancel a run
+        // CR-1). A model call undoes nothing, so it never crosses a gate.
+        if self.arm_gate.as_ref().is_some_and(|gate| gate.is_cancelled()) {
+            return Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span));
+        }
         let start = std::time::Instant::now();
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
-            self.call_with_functions(prompt, arg_values, &req, &actual_model, span).await?
+            self.call_with_functions(prompt, arg_values, &req, &actual_model, prompt.batch, span).await?
         } else if prompt.batch {
             // `with batch` (batch requests BR-3): the provider's batch API,
             // from a durable job, which waits for the answer.
@@ -615,6 +597,7 @@ impl<'ir> Interpreter<'ir> {
             let retry_rendered = corvid_runtime::prompt_repair_rendered(rendered, &failed_value, feedback);
             let retry_req = LlmRequest {
                 cache_point: super::cache_point_for(prompt),
+                declared_in: prompt.declared_in.clone(),
                 prompt: callee_name.to_string(),
                 model: actual_model.clone(),
                 rendered: retry_rendered.clone(),

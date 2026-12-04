@@ -46,6 +46,8 @@ mod entry;
 mod tool;
 #[path = "parity/prompt.rs"]
 mod prompt;
+#[path = "parity/batch_prompts.rs"]
+mod batch_prompts;
 #[path = "parity/method.rs"]
 mod method;
 #[path = "parity/weak.rs"]
@@ -64,6 +66,8 @@ mod decimal;
 mod time;
 #[path = "parity/currency.rs"]
 mod currency;
+#[path = "parity/traces.rs"]
+mod traces;
 #[path = "parity/crypto.rs"]
 mod crypto;
 #[path = "parity/parallel.rs"]
@@ -80,6 +84,8 @@ mod refinements;
 mod comparison_literals;
 #[path = "parity/outages.rs"]
 mod outages;
+#[path = "parity/tensors.rs"]
+mod tensors;
 
 /// Path to the `corvid-test-tools` staticlib. The parity harness links
 /// this into every compiled Corvid binary so `#[tool]`-declared mocks

@@ -1,8 +1,8 @@
-//! Locating the `corvid-runtime` staticlib a native build links, and
+//! Locating the `corvid-native-runtime` staticlib a native build links, and
 //! checking that it holds the runtime this compiler was built against.
 //!
 //! Every archive holding the runtime exports
-//! `corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL`, named after a
+//! `corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL`, named after a
 //! stamp of the runtime's sources. Before a link, the archive's symbol
 //! index is searched for this compiler's stamp. A stale archive in the
 //! development target directory is rebuilt; any other stale archive is
@@ -41,9 +41,9 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
         return Ok(path);
     }
     let runtime_lib_name = if compiler.is_like_msvc() {
-        "corvid_runtime.lib"
+        "corvid_native_runtime.lib"
     } else {
-        "libcorvid_runtime.a"
+        "libcorvid_native_runtime.a"
     };
     let dev_dir = crate::staticlib_discovery::guess_dev_target_profile_dir();
     // Fast path: the staticlib is already on disk in a location we
@@ -78,7 +78,7 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
         build_runtime_staticlib(&staticlib_dir, &runtime_staticlib_path)?;
         if !runtime_staticlib_path.exists() {
             return Err(CodegenError::link(format!(
-                "corvid-runtime staticlib missing at `{}` after auto-build.",
+                "corvid-native-runtime staticlib missing at `{}` after auto-build.",
                 runtime_staticlib_path.display()
             )));
         }
@@ -90,7 +90,7 @@ pub(crate) fn runtime_staticlib_path(compiler: &cc::Tool) -> Result<PathBuf, Cod
     }
     if !holds {
         return Err(CodegenError::link(format!(
-            "the corvid-runtime staticlib rebuilt at `{}` still holds a different runtime than this compiler was built with, so the compiler is older than this checkout's runtime sources. Rebuild the compiler too (`cargo build -p corvid-cli`).",
+            "the corvid-native-runtime staticlib rebuilt at `{}` still holds a different runtime than this compiler was built with, so the compiler is older than this checkout's runtime sources. Rebuild the compiler too (`cargo build -p corvid-cli`).",
             runtime_staticlib_path.display()
         )));
     }
@@ -111,9 +111,9 @@ const REBUILD_ATTEMPTS: usize = 3;
 /// moment it exists, and it is checked again before it is used.
 fn settled_copy(path: &Path) -> Result<PathBuf, CodegenError> {
     let Some(dir) = path.parent() else { return Ok(path.to_path_buf()) };
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("corvid_runtime");
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("corvid_native_runtime");
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, "a"));
-    let stamp = corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL.trim_start_matches("corvid_runtime_stamp_");
+    let stamp = corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL.trim_start_matches("corvid_runtime_stamp_");
     let settled = dir.join(format!("{stem}-{stamp}.{extension}"));
     if settled.exists() && holds_this_runtime(&settled)? {
         return Ok(settled);
@@ -165,7 +165,7 @@ fn stale_override_diagnostic(path: &Path) -> String {
 
 fn stale_archive_diagnostic(path: &Path, found_by: &str) -> String {
     format!(
-        "the corvid-runtime staticlib at `{}` (found through {found_by}) holds a different runtime than this compiler was built with, so linking it could miss or misuse a runtime export. Install the staticlib that ships with this compiler, or rebuild it from the same sources (`cargo build -p corvid-runtime`).",
+        "the corvid-native-runtime staticlib at `{}` (found through {found_by}) holds a different runtime than this compiler was built with, so linking it could miss or misuse a runtime export. Install the staticlib that ships with this compiler, or rebuild it from the same sources (`cargo build -p corvid-native-runtime`, with the model engines the compiler was built with).",
         path.display()
     )
 }
@@ -187,7 +187,7 @@ fn holds_this_runtime(path: &Path) -> Result<bool, CodegenError> {
             return Ok(holds);
         }
     }
-    let holds = archive_holds_symbol(path, corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL)
+    let holds = archive_holds_symbol(path, corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL)
         .map_err(|err| CodegenError::link(format!("read the symbol index of `{}`: {err}", path.display())))?;
     checked.insert(path.to_path_buf(), (identity.0, identity.1, holds));
     Ok(holds)
@@ -258,16 +258,16 @@ mod tests {
     #[test]
     fn a_checked_archive_is_linked_from_a_settled_copy() {
         let dir = tempfile::tempdir().unwrap();
-        let symbol = corvid_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL;
+        let symbol = corvid_native_runtime::runtime_stamp::RUNTIME_STAMP_SYMBOL;
         let index = format!("   {symbol} ");
-        let path = dir.path().join("libcorvid_runtime.a");
+        let path = dir.path().join("libcorvid_native_runtime.a");
         std::fs::write(&path, archive(&[("/", index.as_bytes()), ("stamp.o/", b"code")])).unwrap();
-        let older = dir.path().join("libcorvid_runtime-0000.a");
+        let older = dir.path().join("libcorvid_native_runtime-0000.a");
         std::fs::write(&older, b"an older runtime").unwrap();
 
         let settled = crate::runtime_staticlib::settled_copy(&path).unwrap();
         let stamp = symbol.trim_start_matches("corvid_runtime_stamp_");
-        assert_eq!(settled, dir.path().join(format!("libcorvid_runtime-{stamp}.a")));
+        assert_eq!(settled, dir.path().join(format!("libcorvid_native_runtime-{stamp}.a")));
         assert_eq!(std::fs::read(&settled).unwrap(), std::fs::read(&path).unwrap());
         assert!(!older.exists(), "a copy for another runtime is removed");
         assert_eq!(crate::runtime_staticlib::settled_copy(&path).unwrap(), settled, "the copy is reused");
@@ -279,6 +279,13 @@ mod tests {
     }
 }
 
+/// The `corvid-native-runtime` features the archive is rebuilt with: the
+/// ones the crate this compiler links was compiled with, so the rebuilt
+/// archive carries the stamp this compiler checks for.
+pub(crate) fn archive_features() -> &'static [&'static str] {
+    corvid_native_runtime::ENGINE_FEATURES
+}
+
 fn build_runtime_staticlib(
     staticlib_dir: &Path,
     runtime_staticlib_path: &Path,
@@ -287,22 +294,29 @@ fn build_runtime_staticlib(
     let workspace_root = manifest_dir
         .ancestors()
         .nth(2)
-        .ok_or_else(|| CodegenError::link("locate workspace root for corvid-runtime build"))?;
+        .ok_or_else(|| CodegenError::link("locate workspace root for the corvid-native-runtime build"))?;
     let profile = staticlib_dir
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     let mut cmd = Command::new("cargo");
-    cmd.arg("build").arg("-p").arg("corvid-runtime");
+    cmd.arg("build").arg("-p").arg("corvid-native-runtime");
     if profile.eq_ignore_ascii_case("release") {
         cmd.arg("--release");
     }
+    // The archive holds the model engines this compiler holds, so a native
+    // binary runs the models the interpreter runs; the archive's stamp
+    // covers them.
+    let engines = archive_features();
+    if !engines.is_empty() {
+        cmd.arg("--features").arg(engines.join(","));
+    }
     let output = cmd.current_dir(workspace_root).output().map_err(|err| {
-        CodegenError::link(format!("spawn `cargo build -p corvid-runtime`: {err}"))
+        CodegenError::link(format!("spawn `cargo build -p corvid-native-runtime`: {err}"))
     })?;
     if !output.status.success() {
         return Err(CodegenError::link(format!(
-            "auto-build of corvid-runtime staticlib for `{}` failed: {}{}",
+            "auto-build of the corvid-native-runtime staticlib for `{}` failed: {}{}",
             runtime_staticlib_path.display(),
             String::from_utf8_lossy(&output.stderr),
             String::from_utf8_lossy(&output.stdout),

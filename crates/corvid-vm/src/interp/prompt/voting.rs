@@ -50,7 +50,7 @@ impl<'ir> Interpreter<'ir> {
                     tokens: super::super::effect_compose::estimate_tokens(
                         &self.model_json(&value, &prompt.return_ty, span)?.to_string(),
                     ),
-                    cost: super::super::exact_amount(prompt.effect_cost, span)?,
+                    cost: prompt.effect_cost,
                     value,
                     cost_charged: false,
                 });
@@ -80,6 +80,7 @@ impl<'ir> Interpreter<'ir> {
                 selected_model.clone(),
                 LlmRequest {
                     cache_point: super::cache_point_for(prompt),
+                    declared_in: prompt.declared_in.clone(),
                     prompt: callee_name.to_string(),
                     model: selected_model.clone(),
                     rendered: rendered.clone(),
@@ -192,6 +193,7 @@ impl<'ir> Interpreter<'ir> {
                     .call_llm_cacheable(
                         LlmRequest {
                             cache_point: super::cache_point_for(prompt),
+                            declared_in: prompt.declared_in.clone(),
                             prompt: callee_name.to_string(),
                             model: selected_model.clone(),
                             rendered: rendered.clone(),

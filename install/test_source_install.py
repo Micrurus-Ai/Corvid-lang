@@ -23,11 +23,11 @@ def verify(work, through):
 
     git("init", "-q")
     (repo / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n')
-    for package in ("corvid-cli", "corvid-lsp", "corvid-runtime"):
+    for package in ("corvid-cli", "corvid-lsp", "corvid-native-runtime"):
         crate = repo / "crates" / package
         (crate / "src").mkdir(parents=True)
         manifest = f'[package]\nname="{package}"\nversion="1.0.0"\nedition="2021"\n'
-        if package == "corvid-runtime":
+        if package == "corvid-native-runtime":
             manifest += '[lib]\ncrate-type=["staticlib"]\n'
             (crate / "src/lib.rs").write_text("pub fn value() -> i32 { 1 }\n")
         else:
@@ -81,7 +81,7 @@ function Invoke-RestMethod {
         env["INSTALL_SCRIPT"] = str(scripts / "install.ps1")
         command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", wrapper]
         suffix = ".exe"
-        library = "corvid_runtime.lib"
+        library = "corvid_native_runtime.lib"
     else:
         mock = work / "mock"
         mock.mkdir()
@@ -102,7 +102,7 @@ case "$3" in */releases/latest) cp "$RELEASE_FIXTURE" "$2";; *) exit 1;; esac
         env["PATH"] = str(mock) + os.pathsep + env["PATH"]
         command = ["sh", scripts / "install.sh"]
         suffix = ""
-        library = "libcorvid_runtime.a"
+        library = "libcorvid_native_runtime.a"
     subprocess.run(command, cwd=work, env=env, check=True)
     for tool in ("corvid", "corvid-lsp"):
         output = subprocess.check_output([root / "bin" / (tool + suffix)], text=True)

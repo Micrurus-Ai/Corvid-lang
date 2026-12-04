@@ -162,3 +162,38 @@ impl Progress {
         }
     }
 }
+
+/// Start `command`, a `corvid serve` told `--listen 127.0.0.1:0`, and return
+/// it with the port the operating system gave it, read from the line serve
+/// prints once it listens. Choosing a free port first and handing it to the
+/// server leaves a gap in which another test, run in parallel, can take the
+/// same port, and then requests reach the other test's server; a port the
+/// server bound itself has no such gap.
+pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::process::Child, u16) {
+    use std::io::BufRead;
+    let mut child = command.stdout(std::process::Stdio::piped()).spawn().expect("start corvid serve");
+    let stdout = child.stdout.take().expect("serve's output");
+    let mut lines = std::io::BufReader::new(stdout).lines();
+    let port = loop {
+        match lines.next() {
+            Some(Ok(line)) => {
+                if let Some(address) = line.strip_prefix("corvid serve: listening on http://") {
+                    break address.rsplit(':').next().and_then(|port| port.trim().parse().ok()).expect("a port in serve's address");
+                }
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // A test that pipes serve's stderr hears why it stopped.
+                let mut stderr = String::new();
+                if let Some(mut pipe) = child.stderr.take() {
+                    let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+                }
+                panic!("corvid serve stopped before it listened: {}", stderr.trim_end());
+            }
+        }
+    };
+    // Keep reading what serve prints, so a full pipe never blocks it.
+    std::thread::spawn(move || lines.for_each(drop));
+    (child, port)
+}

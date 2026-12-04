@@ -99,11 +99,11 @@ pub fn build_frontier(opts: CostFrontierOptions<'_>) -> Result<CostFrontierRepor
                 let row = aggs.entry(model_label(model, version)).or_default();
                 row.eval_samples += 1;
                 row.quality_sum += quality;
-                if let Some(cost) = payload.get("cost_usd").and_then(|v| v.as_f64()) {
-                    if cost.is_finite() && cost >= 0.0 {
-                        row.calls += 1;
-                        row.total_cost += cost;
-                    }
+                // A number, or decimal text for an amount no number holds
+                // (exact money XM-3a): read by the one spend reader.
+                if let Some(cost) = payload.get("cost_usd").and_then(corvid_runtime::lineage::spend_from_json) {
+                    row.calls += 1;
+                    row.total_cost += cost.to_float();
                 }
             }
             _ => {}

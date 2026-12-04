@@ -126,3 +126,66 @@ fn an_embedding_model_is_typed_and_checked() {
     let over = format!("{HEADER}@budget($0.0005)\nagent f() -> Embedding<minilm>:\n    return minilm.embed(\"river\")\n");
     assert!(errors(&over, &path).iter().any(|e| e.contains("budget") && e.contains("minilm")), "@budget charges the import's effects: {:#?}", errors(&over, &path));
 }
+
+/// A local model folder a module imports is typed by the folder's identity
+/// where the module's signature is read too: the same folder imported in
+/// the main file under another name makes vectors of the same type, and
+/// another folder's are refused, naming both.
+#[test]
+fn a_folder_imported_in_a_module_keeps_its_identity_in_the_file_that_imports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    TinySentenceEncoder::default().write(&dir.path().join("models/minilm"));
+    TinySentenceEncoder { max_seq_length: 8, ..TinySentenceEncoder::default() }.write(&dir.path().join("models/other"));
+    std::fs::write(
+        dir.path().join("storage.cor"),
+        "import model \"models/minilm\" as minilm effects: local_inference\n\n\
+         effect local_inference:\n    cost: $0.001\n\n\
+         public agent meaning_of(text: String) -> Embedding<minilm>:\n    return minilm.embed(text)\n",
+    )
+    .unwrap();
+    let path = dir.path().join("main.cor");
+    let main_with = |folder: &str| {
+        format!(
+            "import \"./storage\" use meaning_of\n\
+             import model \"models/{folder}\" as encoder effects: local_inference\n\n\
+             effect local_inference:\n    cost: $0.001\n\n\
+             agent keep(text: String) -> Embedding<encoder>:\n    return meaning_of(text)\n"
+        )
+    };
+
+    let same = main_with("minilm");
+    std::fs::write(&path, &same).unwrap();
+    assert_eq!(errors(&same, &path), Vec::<String>::new(), "the same folder under another name is the same model");
+
+    let other = main_with("other");
+    std::fs::write(&path, &other).unwrap();
+    let found = errors(&other, &path);
+    assert!(
+        found.iter().any(|e| e.contains("Embedding<encoder>") && e.contains("Embedding<minilm>")),
+        "another folder's vectors are refused, naming both: {found:#?}"
+    );
+}
+
+/// Native local models NL-3b: a native build embeds with the local model
+/// folder the program imports, placed beside the binary, and its vectors,
+/// their values and `==` are the interpreter's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_native_build_embeds_with_a_local_model() {
+    let main = "import model \"models/minilm\" as minilm effects: local_inference\n\n\
+                effect local_inference:\n    cost: $0.001\n\n\
+                agent main() -> String:\n    river = minilm.embed(\"the river runs north\")\n    \
+                return river.values().to_json() + \"|\" + (minilm.embed(\"sea\") == minilm.embed(\"sea\")).to_string() + \"|\" + (river == minilm.embed(\"sea\")).to_string()\n";
+    let (_dir, path) = project(main);
+    let ir = compile_to_ir_with_config_at_path(main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let Value::String(interpreted) = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs") else { panic!("text") };
+
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let binary = built.output_path.expect("a binary");
+    assert!(binary.parent().unwrap().join("models").join("minilm").is_dir(), "the model folder is placed beside the binary");
+    let output = std::process::Command::new(&binary).output().expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), &*interpreted);
+    assert!(interpreted.ends_with("|true|false"), "{interpreted}");
+}

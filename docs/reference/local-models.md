@@ -51,6 +51,8 @@ A tensor is built by a constructor that names its element, so narrowing a `Float
 - `tensor.shape()` gives the sizes as `List<Int>`.
 - `tensor.to_list()` gives the elements in order, as `Float`, `Int` or `Bool`.
 
+**Native builds** hold tensors too. The constructors, `shape()`, `to_list()`, `==`, a record or list holding a tensor, its JSON form and a printed tensor result are the interpreter's code, run by the native runtime, so both tiers give the same answers and stop with the same messages. A tensor cannot be an entry agent's command-line argument on either tier; build it inside the program. Native builds do not call models yet (see below).
+
 In JSON, in traces and in the application contract, a tensor is `{"element", "shape", "data"}`. `Int64` elements are decimal strings, because a JavaScript reader's `JSON.parse` rounds an integer beyond 2^53. The contract describes a tensor's type as its element and ordered dimensions, a named dimension kept by name, so a form or a camera can check a tensor it prepared before sending it.
 
 ## Calling a model
@@ -80,6 +82,15 @@ agent boxes(image: Tensor<Float32, [1, 3, 640, 640]>) -> Tensor<Float32, [n, 4]>
 - an input that does not fit is refused by name.
 
 Each call is traced as `model_call` (the model's name, format and SHA-256, and its inputs) and `model_result` (its outputs and the measured latency). Replaying the trace serves the recorded outputs without building the model. A changed input, or a changed file that would answer the same, diverges instead of being served the old answer.
+
+### Calling a model natively
+
+A native build (`corvid build`, or `corvid run` choosing the native tier) calls a tensor model through the runtime's own model path, so its inputs are checked, its call is traced, and replay serves it exactly as on the interpreter.
+
+- **The binary carries its models beside it.** `corvid build` places each model the program imports at its path from the source, beside the binary: `target/bin/main` finds `models/scorer.onnx` at `target/bin/models/scorer.onnx`. The file is hard-linked when it can be, so large weights are not copied. The binary and its `models/` folder are what you deploy, and the binary runs from any working directory.
+- **Tokenizers too.** `tok.encode(text)`, `tok.decode(ids)` and `tok.count(text)` run natively, placed beside the binary and checked at startup as a model is.
+- **Several outputs are its `Outputs` record.** `detector.Outputs` is a native record with a field per output, so fields, function arguments, `==` and `to_json()` behave as on the interpreter.
+- **It refuses to start with the wrong file.** At startup the binary opens each model and checks its SHA-256 against the file it was compiled against. A missing file, or any other file, stops it before it runs, naming the model and the path.
 
 ## Using a tokenizer
 
@@ -138,6 +149,7 @@ A GGUF import is a model prompts route to, by the name it is imported as. It wor
 - **The trace says what answered:** each answer's `llm_result` records `engine` (`candle` or `llama-cpp`) and `device` (`cpu` or `metal`).
 - **GPU and CPU can answer differently.** Their arithmetic rounds differently, so even a greedy answer can change between them. A Mac whose GPU Metal cannot open, such as a virtual machine without one, answers on the CPU. A replay always gives back the recorded answer.
 - **Calling it is refused:** a language model is routed to, never called (`E0243`).
+- **Each file's models are its own.** A module that imports a GGUF model as `local_chat` routes its prompts to that model, even when another file of the program imports a different one as `local_chat`. Each is checked against its own file's model and answered by it, so a team names its models without knowing the rest of the program's. The trace names the alias alone, as for any model. (An embedding model is different: its name is part of the `Embedding<minilm>` type every module shares, so it is one name across the program.)
 
 ## Transcribing speech
 
@@ -226,7 +238,7 @@ route post "/notes/read" body Note -> audio mp3 requires authenticated:
 
 The route's format must be the model's: `speaks: wav` behind `-> audio mp3` is a compile error (`E0259`), and bytes of any other format are refused when the route answers, never sent. The application contract names the exact media type (`audio/mpeg`).
 
-Narrowed for now: OpenAI is the one provider, and native builds refuse `speak` by name.
+Narrowed for now: OpenAI is the one provider. Native builds speak too, through the same runtime call, traced and replayed alike.
 
 ### Drawing with a hosted model
 
@@ -253,7 +265,7 @@ agent picture(idea: String) -> Bytes:
 
 A route serves the image to a page as `-> image <format>`, raw with its media type, held to the model's `draws:` format as speech is.
 
-Narrowed for now: OpenAI is the one provider, one image per call, and native builds refuse `draw` by name.
+Narrowed for now: OpenAI is the one provider and one image per call. Native builds draw too, through the same runtime call, traced and replayed alike.
 
 ## Embedding with a local model
 
@@ -279,7 +291,7 @@ A sentence-transformers model makes embeddings in-process: no key, no bill, and 
 - **Everything after `embed` is an embedding's:** table columns, `nearest`, `searched approximately` on PostgreSQL, trace and replay (a replay serves the recorded vector without running the model), and `@budget` charging the import's effects.
 - **One name across the program.** Two modules may not import embedding models under the same name, since vectors are known by it (`E0339`).
 
-Narrowed for now: CPU only, through tract; native builds refuse `embed` on an import by name.
+Narrowed for now: CPU only, through tract. Native builds embed too, with the model folder placed beside the binary.
 
 ## Reranking search results
 
@@ -334,7 +346,6 @@ They are the `local-models` feature of `corvid-cli`. Releases turn it on. A `cor
 ## Not yet, refused by name
 
 - A model output whose name is not a plain Corvid name (`E0243`). Planned: a clause on the import that names it.
-- Two files importing a language model under the same name (`E0339`): a prompt routes to a language model by its name, one name across the program, so give each its own name. Planned: each module's routes resolve to its own models.
-- Calling a model from native code or WebAssembly. A program with one runs on the interpreter.
+- Some model calls in native code. Native builds call a tensor model that the program's own file imports, on the built-in engine, with one output or several (see "Calling a model natively" below). Native builds also encode, decode and count with a tokenizer, and `embed` with a hosted embedding model the program declares or a local one its own file imports. Native builds also `speak` and `draw` with a hosted model the program declares. Still on the interpreter, each refused by name: a model imported by another module, a model on a backend `corvid.toml` chooses, `rerank` (NL-3d), `transcribe`, local or hosted, which waits on native streams, and model calls from a native library. A prompt routed to a local GGUF model answers natively too, through an unconditional `route: _ -> model`. WebAssembly waits on where a browser app runs its models (B37). [Native local models](../proposals/native-local-models.md).
 
 [Proposal](../proposals/native-model-inference.md).

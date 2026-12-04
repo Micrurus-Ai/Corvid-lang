@@ -223,9 +223,8 @@ pub enum TypeErrorKind {
     /// a model whose declared format differs (routes with media MR-1).
     MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
     /// `with batch` on a prompt a batch API cannot answer: one that streams,
-    /// calls functions, makes several model calls per call (`progressive`,
-    /// `ensemble`, `adversarial`), or is routed to a local model (batch
-    /// requests BR-3).
+    /// makes several model calls per call (`progressive`, `ensemble`,
+    /// `adversarial`), or is routed to a local model (batch requests BR-3).
     BatchPromptUnusable { prompt: String, reason: String },
 
     /// A brace in a prompt's template that is a near miss of one of its
@@ -610,7 +609,9 @@ pub enum TypeErrorKind {
     DurationLiteralInvalid { message: String },
     /// A method call on a type that has no method of that name: neither a
     /// builtin method nor, for a record, one added with `extend`.
-    UnknownMethod { receiver: String, method: String, suggestion: Option<String> },
+    /// `field_holds_function`: the record has a field of that name holding
+    /// a function, which is called once bound to a name, not as a method.
+    UnknownMethod { receiver: String, method: String, suggestion: Option<String>, field_holds_function: bool },
     /// An integer literal where a `Float` is meant that no `Float` holds
     /// exactly (beyond 2^53), so reading it as one would round it.
     FloatLiteralInexact { literal: i64 },
@@ -695,6 +696,10 @@ pub enum TypeErrorKind {
     /// A served program's `traces:` declaration (lineage L3) is missing,
     /// declared twice, or asks for recording not built yet.
     TracesPolicyInvalid { problem: String },
+
+    /// A `schedule` that does not say what happens to a missed run or a
+    /// failed one (schedule policy SP-1). `missing` names each line.
+    SchedulePolicyRequired { target: String, missing: String },
 
     /// A connector `Response` outside the program that made the call.
     ResponseOutsideCaller { place: String },
@@ -971,6 +976,7 @@ impl TypeErrorKind {
             Self::RunsAtOnceInvalid { .. } => "E0731",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
+            Self::SchedulePolicyRequired { .. } => "E0283",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
             Self::RolloutPercentOutOfRange { .. } => "E0233",
@@ -1534,6 +1540,9 @@ impl TypeErrorKind {
                 format!("verified route `{path}`: {problem}")
             }
             Self::TracesPolicyInvalid { problem } => problem.clone(),
+            Self::SchedulePolicyRequired { target, missing } => format!(
+                "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
+            ),
             Self::RouteMethodAnsweredByServer { server, method, path } => {
                 format!("route `{method} {path}` in server `{server}` declares a method the server answers itself")
             }
@@ -2055,7 +2064,10 @@ impl TypeErrorKind {
             Self::FloatLiteralInexact { .. } => Some(
                 "a `Float` holds every whole number up to 9007199254740992 (2^53) exactly; write the nearest value you mean as a `Float` literal, or keep it an `Int`".into(),
             ),
-            Self::UnknownMethod { receiver, method, suggestion } => Some(match suggestion {
+            Self::UnknownMethod { receiver, method, suggestion, field_holds_function } => Some(match suggestion {
+                _ if *field_holds_function => format!(
+                    "`{method}` is a field holding a function, not a method: bind it first, `f = value.{method}`, then call `f(...)`"
+                ),
                 Some(suggestion) => format!("did you mean `{suggestion}`?"),
                 None if receiver.starts_with("Option<") => format!(
                     "an `Option` may hold nothing: take the value out first, with `value.unwrap_or(default).{method}()` or a `match`"
@@ -2092,6 +2104,9 @@ impl TypeErrorKind {
             )),
             Self::GetRouteBody { .. } => Some(
                 "move request data for GET into a `query Type` clause, or change the method to POST/PUT/PATCH".into(),
+            ),
+            Self::SchedulePolicyRequired { .. } => Some(
+                "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
             ),
             Self::TracesPolicyInvalid { .. } => Some(
                 "at the top level, record each request with a `traces:` block naming where and for how long (`traces:` then, indented, `location: env(\"TRACE_DIR\")` and `keep: 720 hours`), or record nothing with `traces: none`".into(),

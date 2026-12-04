@@ -86,6 +86,8 @@ pub fn native_list_append(receiver: &corvid_types::Type, item: &corvid_types::Ty
                 | Type::Locale
                 | Type::Bytes
                 | Type::Secret
+                | Type::Tensor { .. }
+                | Type::Embedding(_)
                 | Type::Struct(_)
                 | Type::List(_)
                 | Type::Result(_, _)

@@ -11,6 +11,7 @@
 
 pub mod anthropic;
 mod anthropic_batch;
+mod anthropic_tools;
 pub mod declared_model;
 pub mod gemini;
 pub mod local_model;
@@ -122,6 +123,11 @@ pub struct LlmRequest {
     /// Where the provider may cache the prompt (`with provider_cache`,
     /// AI breadth B6b); `None` asks for no caching.
     pub cache_point: Option<CachePoint>,
+    /// The module that declares the prompt, `None` for the program's own
+    /// file. A language model a module imports answers only that module's
+    /// prompts, so two modules may each import one as `local_chat`. Never
+    /// traced: a trace names the model by its alias alone.
+    pub declared_in: Option<std::path::PathBuf>,
 }
 
 /// The end of a prompt's fixed text, which a provider whose prompt cache
@@ -159,6 +165,7 @@ pub struct LlmRequestRef<'a> {
     pub sampling: SamplingParams,
     pub messages: &'a [LlmMessage],
     pub cache_point: Option<CachePoint>,
+    pub declared_in: Option<&'a std::path::Path>,
 }
 
 impl LlmRequest {
@@ -173,6 +180,7 @@ impl LlmRequest {
             sampling: self.sampling,
             messages: &self.messages,
             cache_point: self.cache_point,
+            declared_in: self.declared_in.as_deref(),
         }
     }
 }
@@ -332,6 +340,11 @@ pub trait LlmAdapter: Send + Sync {
     /// asks no model (B21). Providers do not.
     fn precedes_local_models(&self) -> bool { false }
 
+    /// For a language model a module imports: that module, `None` for the
+    /// program's own file. It answers only that module's prompts. `None`
+    /// here (the default) is an adapter every module's prompts reach.
+    fn imported_by(&self) -> Option<Option<&std::path::Path>> { None }
+
     /// The name of the provider adapter a call reaches through this one:
     /// its own, unless it forwards to a provider, as a declared model does.
     /// The runtime reads the provider's billing from it (model prices MP-2).
@@ -461,18 +474,27 @@ impl LlmRegistry {
         let adapter: Arc<dyn LlmAdapter> =
             if self.quarantined { Arc::new(QuarantinedLlmAdapter::wrap(adapter)) } else { adapter };
         let mut local = self.local.write().unwrap();
-        local.retain(|existing| existing.name() != adapter.name());
+        // Two modules may each import a model under one name; each is kept.
+        local.retain(|existing| existing.name() != adapter.name() || existing.imported_by() != adapter.imported_by());
         local.push(adapter);
     }
 
     /// The adapter that answers `model`: the first registered one that
     /// answers before local models, then a local model, then the rest in
     /// registration order.
-    fn adapter_for(&self, model: &str) -> Option<Arc<dyn LlmAdapter>> {
+    /// A language model a module imports answers only the prompts that
+    /// module declares (`declared_in`); a lookup without a prompt, such as
+    /// a price, finds the first local model of that name, and every local
+    /// model of one name has the same provider and adapter name.
+    fn adapter_for(&self, model: &str, declared_in: Option<Option<&std::path::Path>>) -> Option<Arc<dyn LlmAdapter>> {
         if let Some(adapter) = self.adapters.iter().find(|a| a.precedes_local_models() && a.handles(model)) {
             return Some(adapter.clone());
         }
-        if let Some(adapter) = self.local.read().unwrap().iter().find(|a| a.handles(model)) {
+        let serves = |a: &Arc<dyn LlmAdapter>| match (a.imported_by(), declared_in) {
+            (Some(importer), Some(prompt_module)) => importer == prompt_module,
+            _ => true,
+        };
+        if let Some(adapter) = self.local.read().unwrap().iter().find(|a| a.handles(model) && serves(a)) {
             return Some(adapter.clone());
         }
         self.adapters.iter().find(|a| !a.precedes_local_models() && a.handles(model)).cloned()
@@ -480,11 +502,11 @@ impl LlmRegistry {
 
     /// The adapter that answers `model`, for its batch API (batch requests
     /// BR-3).
-    pub fn adapter_for_model(&self, model: &str) -> Result<Arc<dyn LlmAdapter>, RuntimeError> {
-        if model.is_empty() {
+    pub fn adapter_for_model(&self, req: &LlmRequestRef<'_>) -> Result<Arc<dyn LlmAdapter>, RuntimeError> {
+        if req.model.is_empty() {
             return Err(RuntimeError::NoModelConfigured);
         }
-        self.adapter_for(model).ok_or_else(|| no_adapter_error(model))
+        self.adapter_for(req.model, Some(req.declared_in)).ok_or_else(|| no_adapter_error(req.model))
     }
 
     /// Dispatch `req` to the first adapter whose `handles` returns true.
@@ -504,7 +526,7 @@ impl LlmRegistry {
         } else {
             req.model
         };
-        let adapter = self.adapter_for(model).ok_or_else(|| no_adapter_error(model))?;
+        let adapter = self.adapter_for(model, Some(req.declared_in)).ok_or_else(|| no_adapter_error(model))?;
         adapter.stream(req).await
     }
 
@@ -517,7 +539,7 @@ impl LlmRegistry {
         } else {
             req.model
         };
-        let adapter = self.adapter_for(model).ok_or_else(|| no_adapter_error(model))?;
+        let adapter = self.adapter_for(model, Some(req.declared_in)).ok_or_else(|| no_adapter_error(model))?;
         let adapter_name = adapter.name().to_string();
         if req.tool_turn.is_some() && !adapter.supports_tool_turns() {
             return Err(RuntimeError::AdapterFailed {
@@ -549,11 +571,11 @@ impl LlmRegistry {
     /// The provider a call to `model` reaches, when Corvid calls one
     /// directly; `None` for a mock, a local model, or no adapter at all.
     pub fn serving_provider(&self, model: &str) -> Option<&'static providers::ModelProvider> {
-        self.adapter_for(model).and_then(|adapter| providers::provider_with_adapter(adapter.serving_adapter_name()))
+        self.adapter_for(model, None).and_then(|adapter| providers::provider_with_adapter(adapter.serving_adapter_name()))
     }
 
     pub fn adapter_name_for_model(&self, model: &str) -> Option<String> {
-        self.adapter_for(model).map(|adapter| adapter.name().to_string())
+        self.adapter_for(model, None).map(|adapter| adapter.name().to_string())
     }
 
     pub fn health(&self) -> Vec<ProviderHealth> {
@@ -604,6 +626,7 @@ mod tests {
         )));
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "decide_refund".into(),
             model: "mock-1".into(),
             rendered: "Decide whether to refund.".into(),
@@ -621,6 +644,7 @@ mod tests {
         let reg = LlmRegistry::new();
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "x".into(),
             model: "my-own-model".into(),
             rendered: "".into(),
@@ -683,6 +707,7 @@ mod tests {
         ));
         let missing = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "missing".into(),
             model: "mock-1".into(),
             rendered: "".into(),
@@ -700,6 +725,7 @@ mod tests {
 
         let ok = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "ok".into(),
             model: "mock-1".into(),
             rendered: "".into(),
@@ -731,6 +757,7 @@ mod tests {
         let reg = LlmRegistry::new();
         let req = LlmRequest {
             cache_point: None,
+            declared_in: None,
             prompt: "x".into(),
             model: String::new(),
             rendered: "".into(),

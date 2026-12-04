@@ -400,7 +400,9 @@ pub struct ApprovalSpec {
     pub risk: String,
     pub data: String,
     pub expires_ms: u64,
-    pub max_cost_usd: f64,
+    /// Exact, as written (exact money XM-3b).
+    #[serde(with = "corvid_decimal::json_number")]
+    pub max_cost_usd: corvid_decimal::Decimal,
     pub irreversible: bool,
     pub span: Span,
 }

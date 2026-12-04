@@ -94,6 +94,7 @@ mod tests {
     fn dummy_req<'a>() -> LlmRequestRef<'a> {
         LlmRequestRef {
             cache_point: None,
+            declared_in: None,
             tool_turn: None,
             prompt: "test_prompt",
             model: "mock-1",
@@ -181,6 +182,7 @@ mod tests {
         // model `late` exercises the late adapter directly.
         let req = LlmRequestRef {
             cache_point: None,
+            declared_in: None,
             tool_turn: None,
             prompt: "p",
             model: "late",

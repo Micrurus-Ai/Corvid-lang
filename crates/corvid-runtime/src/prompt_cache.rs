@@ -59,6 +59,7 @@ mod tests {
         let schema = json!({"type": "string"});
         let req = LlmRequestRef {
             cache_point: None,
+            declared_in: None,
             tool_turn: None,
             prompt: "answer",
             model: "mock",

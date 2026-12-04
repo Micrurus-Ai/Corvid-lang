@@ -418,7 +418,59 @@ pub struct ScheduleDecl {
     pub args: Vec<Expr>,
     #[serde(default)]
     pub effect_row: EffectRow,
+    /// `missed:` (schedule policy SP-1): what happens to the runs missed
+    /// while the scheduler was down. Required; a schedule without it is
+    /// `E0283`, since the source must choose.
+    #[serde(default)]
+    pub missed: Option<MissedRuns>,
+    /// `retries:` (SP-1): how many times a failed run is retried before it
+    /// is dead-lettered, `0` included. Required, as `missed:` is.
+    #[serde(default)]
+    pub retries: Option<u32>,
     pub span: Span,
+}
+
+/// What a schedule does with the runs it missed (schedule policy SP-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MissedRuns {
+    /// `missed: skip`: the missed runs never happen.
+    Skip,
+    /// `missed: run once`: one run stands for all that were missed.
+    RunOnce,
+    /// `missed: run each, up to N`: each missed run fires, the most recent
+    /// `up_to` of them, so a long outage never floods the queue.
+    RunEach { up_to: u32 },
+}
+
+/// Each schedule's id, in source order: `schedule:<agent>`, with `#2` for
+/// a second schedule of one agent. The one rule `corvid graph` and the
+/// application contract both name schedules by, so a page links a contract
+/// schedule to the same one in the graph.
+pub fn schedule_ids<'a>(schedules: impl IntoIterator<Item = &'a ScheduleDecl>) -> Vec<String> {
+    let mut per_agent: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    schedules
+        .into_iter()
+        .map(|schedule| {
+            let count = per_agent.entry(schedule.target.name.as_str()).or_insert(0);
+            *count += 1;
+            match *count {
+                1 => format!("schedule:{}", schedule.target.name),
+                n => format!("schedule:{}#{n}", schedule.target.name),
+            }
+        })
+        .collect()
+}
+
+impl MissedRuns {
+    /// The policy as the source writes it after `missed:`, the one wording
+    /// every reader shows (`corvid graph`, its document, the console).
+    pub fn describe(self) -> String {
+        match self {
+            Self::Skip => "skip".into(),
+            Self::RunOnce => "run once".into(),
+            Self::RunEach { up_to } => format!("run each, up to {up_to}"),
+        }
+    }
 }
 
 /// A backend server surface:
@@ -1732,6 +1784,28 @@ pub struct TraceRecording {
     /// `keep:`, how long a trace file is kept: the number and unit as
     /// written, with the span of the duration.
     pub keep: Option<(String, String, Span)>,
+    /// `export: otlp(env("NAME"))` (lineage L4): each finished run's
+    /// redacted lineage is sent to the OTLP/HTTP collector whose address
+    /// the variable holds. `None` exports nothing.
+    #[serde(default)]
+    pub export: Option<TraceExport>,
+    pub span: Span,
+}
+
+/// Where a `traces:` block sends each finished run's lineage: an
+/// OTLP/HTTP collector at the address an environment variable holds, so a
+/// deployment points it at its own collector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TraceExport {
+    /// The variable holding the collector's base URL, as
+    /// `OTEL_EXPORTER_OTLP_ENDPOINT` does by convention.
+    pub endpoint_env: String,
+    /// `auth: header("x-honeycomb-team", secret("KEY"))` and the other
+    /// connector forms (collector credentials CC-1): the credential sent
+    /// with each export, its value read from the secret store at startup.
+    /// `None` sends none, for a collector on the program's own network.
+    #[serde(default)]
+    pub auth: Option<ConnectorAuth>,
     pub span: Span,
 }
 
@@ -1740,6 +1814,10 @@ pub struct TraceRecording {
 pub struct DatabaseEncryption {
     /// The name the data key is read by from the secret store.
     pub secret: String,
+    /// `previous: secret("NAME")` (encryption at rest K4): the key being
+    /// rotated away from, which still opens rows sealed under it.
+    #[serde(default)]
+    pub previous: Option<String>,
     pub span: Span,
 }
 
@@ -2436,7 +2514,9 @@ pub enum EvalAssert {
     /// `assert cost < $0.50`
     Cost {
         op: BinaryOp,
-        bound: f64,
+        /// Exact, as written (exact money XM-3b).
+        #[serde(with = "corvid_decimal::json_number")]
+        bound: corvid_decimal::Decimal,
         span: Span,
     },
     /// `assert called <A> before <B>`

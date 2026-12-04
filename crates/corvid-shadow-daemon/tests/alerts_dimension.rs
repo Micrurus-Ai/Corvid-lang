@@ -18,7 +18,7 @@ fn trust_drop_emits_dimension_alert() {
 fn budget_overrun_emits_dimension_alert() {
     let mut engine = DimensionAlertEngine::new();
     let mut result = outcome("refund_bot");
-    result.shadow_dimensions.cost = 12.0;
+    result.shadow_dimensions.cost = corvid_decimal::Decimal::from_int(12);
     let alerts = engine.evaluate(&DimensionAlertConfig::default(), &result);
     assert!(alerts.iter().any(|alert| alert.summary.contains("exceeded declared budget")));
 }
@@ -27,7 +27,7 @@ fn budget_overrun_emits_dimension_alert() {
 fn budget_burn_rate_projection_fires_when_runway_below_threshold() {
     let mut engine = DimensionAlertEngine::new();
     let mut result = outcome("refund_bot");
-    result.shadow_dimensions.cost = 9.0;
+    result.shadow_dimensions.cost = corvid_decimal::Decimal::from_int(9);
     result.shadow_events[2] = corvid_runtime::TraceEvent::RunCompleted {
         ts_ms: 86_400_000,
         run_id: "run-recorded".into(),

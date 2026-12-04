@@ -1,0 +1,11 @@
+### A refused approval inside a library returns a status (LF-1)
+
+An `approve` refused inside an agent a host called through a library used to trap and end the host process. Only the check made before the agent runs answered gracefully. That check is asked with the approval's own arguments only when the approval passes the agent's by name, so an approval whose arguments are computed inside the agent could be refused only by trapping ([proposal](../docs/proposals/library-failures-return.md)).
+
+**Now:** inside a call made through `corvid_call_agent`, a failure is held in the pending slot that `try ... else` uses (TE-3) with its kind, `LibraryStop`: a refused approval with its label and arguments, a spent budget, or an error. Compiled code unwinds by its ordinary early returns, so every owned value is released. The outage plan of a library build counts an `approve` as something that can fail, the expansion tests the slot after it, and the approval no longer traps there. The exported agent's wrapper asks `corvid_library_failed` after the agent returns and returns zero bits without converting them. The catalog invoker maps the failure to `ApprovalRequired`, `BudgetExceeded` or `RuntimeError`.
+
+**Kept as it was:** a binary stops at the failure, with the same message. A host that calls an exported symbol directly has no status to read a failure from, so the failure stops there, as before (LF-2 adds a way to read it). Overflow, refinement and unmatched-value traps are LF-3.
+
+**Found on the way:** a `try` could have caught a held library failure, because the slot's test treated anything that was not a cancellation as an outage. It now catches only outages, so an approval refusal or a budget stop is never caught by `try`, as on the interpreter.
+
+**Proof:** `a_refusal_inside_the_agent_returns_approval_required_to_the_host` builds a library whose approval argument is computed inside the agent (`approve EchoString(value + "!")`). The approver allows the call before the agent runs and refuses the approval itself unless it is `vip!`. A guest's call returns `ApprovalRequired` naming `EchoString` and `["guest!"]`, and a `vip` call right after succeeds. `cdylib_catalog` (11), `cdylib_emission` (13), the runtime (641) and native codegen (63) unit tests pass.

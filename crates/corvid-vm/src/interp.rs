@@ -30,6 +30,7 @@ mod stmt;
 #[path = "interp/stream_ops.rs"]
 mod stream_ops;
 mod tables;
+mod rekey;
 mod undo;
 #[path = "interp/test_runner.rs"]
 mod test_runner;
@@ -59,6 +60,7 @@ pub use run_validate::{
     run_agent_with_env,
 };
 pub use tables::WrittenKeys;
+pub use rekey::{rekey_table, RekeyOutcome};
 pub use undo::{undo_changes, UndoOutcome};
 pub use test_runner::{
     run_all_tests, run_all_tests_with_options, run_test, SnapshotOptions, TestAssertionExecution,
@@ -134,15 +136,6 @@ fn add_spend(spent: Decimal, cost: Decimal, span: Span) -> Result<Decimal, Inter
     })
 }
 
-/// A dollar amount the IR still carries as a number (a `@budget`, a
-/// declared effect cost), read exactly: the shortest decimal that reads
-/// back as it, so `$0.10` is exactly 0.10.
-fn exact_amount(amount: f64, span: Span) -> Result<Decimal, InterpError> {
-    Decimal::from_float(amount).map_err(|error| {
-        InterpError::new(InterpErrorKind::Other(format!("the amount `{amount}` is not an exact dollar amount: {error}")), span)
-    })
-}
-
 struct Interpreter<'ir> {
     ir: &'ir IrFile,
     env: Env,
@@ -206,7 +199,7 @@ impl<'ir> Interpreter<'ir> {
         // them, by the name each is imported as (B51 N3).
         for import in &ir.imports {
             if let (Some(alias), Some(corvid_models::LoadedModel::Language(file))) = (&import.alias, &import.model) {
-                runtime.register_local_language_model(alias, file.clone());
+                runtime.register_local_language_model(alias, file.clone(), import.declared_in.as_deref());
             }
             // An imported embedding model answers `embed` by its name
             // (embeddings E5).
@@ -254,7 +247,9 @@ impl<'ir> Interpreter<'ir> {
             enclosing_budgets: Vec::new(),
             stream_cost_budget: None,
             stream_cost_used: Decimal::ZERO,
-            arm_gate: None,
+            // A watched run can be cancelled (cancel a run CR-1): its code
+            // runs inside the run's gate, which every call asks.
+            arm_gate: runtime.run_progress().map(|progress| progress.run_gate()),
             table_transaction: None,
             written_keys: None,
         }
@@ -267,11 +262,11 @@ impl<'ir> Interpreter<'ir> {
         self
     }
 
-    fn check_grounded_argument(param: &IrParam, value: &Value) -> Result<(), InterpError> {
+    fn check_grounded_argument(ir: &IrFile, param: &IrParam, value: &Value) -> Result<(), InterpError> {
         if matches!(param.ty, Type::Grounded(_)) && !matches!(value, Value::Grounded(_)) {
             return Err(InterpError::new(
                 InterpErrorKind::TypeMismatch {
-                    expected: param.ty.display_name(),
+                    expected: ir.type_name(&param.ty),
                     got: value.type_name(),
                 },
                 param.span,
@@ -320,7 +315,7 @@ impl<'ir> Interpreter<'ir> {
         }
         Self::check_refined_arguments(&agent.name, &agent.params, &args, agent.span)?;
         for (p, v) in agent.params.iter().zip(args) {
-            Self::check_grounded_argument(p, &v)?;
+            Self::check_grounded_argument(self.ir, p, &v)?;
             self.env.bind(p.local_id, v.clone());
             self.local_names.insert(p.local_id, p.name.clone());
             self.stream_locals.remove(&p.local_id);
@@ -648,7 +643,7 @@ impl<'ir> Interpreter<'ir> {
                         Err(problem) => match &on_failure {
                             Some(variant) => connector_json::failure_value(variant, &problem, &event_ty, &types_by_id)
                                 .map_err(|e| InterpError::new(InterpErrorKind::Marshal(format!("connector `{name}`: {e}")), span)),
-                            None => Err(InterpError::new(InterpErrorKind::UnusableReply(format!("connector `{name}`: {problem}")), span)),
+                            None => Err(InterpError::new(InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("connector", &name, &problem)), span)),
                         },
                     },
                     Err(e) => Err(InterpError::new(InterpErrorKind::Runtime(e), span)),
@@ -693,7 +688,7 @@ impl<'ir> Interpreter<'ir> {
                 Some(variant) => connector_json::failure_value(variant, &problem, result_decode_ty, &self.types_by_id)
                     .map_err(|e| InterpError::new(InterpErrorKind::Marshal(format!("connector `{callee_name}`: {e}")), span)),
                 None => Err(InterpError::new(
-                    InterpErrorKind::UnusableReply(format!("connector `{callee_name}`: {problem}")),
+                    InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("connector", callee_name, &problem)),
                     span,
                 )),
             },
@@ -987,7 +982,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let value = self
                     .runtime
-                    .ask_human(&prompt, target_ty.display_name())
+                    .ask_human(&prompt, self.ir.type_name(target_ty))
                     .await
                     .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), expr.span))?;
                 let value = json_to_value(value, target_ty, &self.types_by_id).map_err(|err| {
@@ -1294,10 +1289,10 @@ impl<'ir> Interpreter<'ir> {
                     let count = i64::try_from(items.len()).unwrap_or(i64::MAX);
                     // Exact, so a fan-out that fits to the cent is let through
                     // without a tolerance, and one a cent over is not.
-                    let worst = exact_amount(per_item, expr.span)?.checked_mul(&Decimal::from_int(count));
+                    let worst = per_item.checked_mul(&Decimal::from_int(count));
                     if worst.map_or(true, |worst| worst > remaining) {
                         return Err(InterpError::new(
-                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item, remaining: remaining.to_float() },
+                            InterpErrorKind::FanOutOverBudget { items: items.len(), per_item: per_item.to_float(), remaining: remaining.to_float() },
                             expr.span,
                         ));
                     }
@@ -2276,7 +2271,7 @@ impl<'ir> Interpreter<'ir> {
                     let result = outcome?;
                     tool_json::tool_result(result, result_decode_ty, &self.types_by_id).map_err(|e| {
                         InterpError::new(
-                            InterpErrorKind::UnusableReply(format!("tool `{callee_name}`: {e}")),
+                            InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("tool", callee_name, &e.to_string())),
                             span,
                         )
                     })?
@@ -2326,7 +2321,7 @@ impl<'ir> Interpreter<'ir> {
                     &self.types_by_id,
                 )))
             }
-            IrCallKind::Prompt { def_id } => {
+            IrCallKind::Prompt { def_id, .. } => {
                 self.dispatch_prompt_expr(*def_id, callee_name, &arg_values, span)
                     .await
             }
@@ -2615,6 +2610,20 @@ impl<'ir> Interpreter<'ir> {
                 let result = self.apply_closure(&closure, arg_values, span).await?;
                 Ok(ExprFlow::Value(result))
             }
+            // A function value that is not a name: its value is the first
+            // argument, already evaluated with the others.
+            IrCallKind::ClosureValue { .. } => {
+                let mut arg_values = arg_values;
+                let callee = if arg_values.is_empty() { Value::Nothing } else { arg_values.remove(0) };
+                let Value::Closure(closure) = callee else {
+                    return Err(InterpError::new(
+                        InterpErrorKind::DispatchFailed(format!("a call's callee is a `{}`, not a function", callee.type_name())),
+                        span,
+                    ));
+                };
+                let result = self.apply_closure(&closure, arg_values, span).await?;
+                Ok(ExprFlow::Value(result))
+            }
             IrCallKind::Unknown => {
                 let _ = result_ty;
                 Err(InterpError::new(
@@ -2665,6 +2674,7 @@ fn calls_outside(kind: &IrCallKind) -> bool {
         | IrCallKind::EnumConstructor { .. }
         | IrCallKind::StructConstructor { .. }
         | IrCallKind::ClosureLocal { .. }
+        | IrCallKind::ClosureValue { .. }
         | IrCallKind::Unknown => false,
     }
 }
@@ -2767,7 +2777,7 @@ async fn dispatch_stdlib_db_tool(
                     let ok_value =
                         json_to_value(json, ok_decode_ty, types_by_id).map_err(|e| {
                             InterpError::new(
-                                InterpErrorKind::UnusableReply(format!("tool `{callee_name}`: {e}")),
+                                InterpErrorKind::UnusableReply(corvid_public_json::unusable_answer("tool", callee_name, &e.to_string())),
                                 span,
                             )
                         })?;

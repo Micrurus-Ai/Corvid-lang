@@ -32,7 +32,7 @@ fn allocate_slots(
     element: &Type, capacity: ClValue, span: Span,
 ) -> Result<ClValue, CodegenError> {
     let info = runtime.list_typeinfos.get(element).ok_or_else(|| {
-        CodegenError::cranelift(format!("missing list element typeinfo for {}", element.display_name()), span)
+        CodegenError::cranelift(format!("missing list element typeinfo for {}", runtime.type_name(&element)), span)
     })?;
     let data = module.declare_data_in_func(*info, builder.func);
     let addr = builder.ins().symbol_value(I64, data);
@@ -48,6 +48,7 @@ pub(super) fn checked_list_slot(
     list: ClValue,
     index: ClValue,
 ) -> ClValue {
+    let held = runtime.arith_held.replace(false);
     let length = builder.ins().load(I64, MemFlags::trusted(), list, 0);
     // Negative signed indices also exceed the length as unsigned integers.
     let valid = builder.ins().icmp(IntCC::UnsignedLessThan, index, length);
@@ -56,6 +57,29 @@ pub(super) fn checked_list_slot(
     builder.ins().brif(valid, next, &[], trap, &[]);
     builder.switch_to_block(trap);
     builder.seal_block(trap);
+    if held {
+        // A read the expansion hoisted in a library (library failures
+        // LF-3b): hold the failure and read a zeroed stand-in slot, which
+        // the slot test after this statement unwinds past before use.
+        let failed = module.declare_func_in_func(runtime.library_index_failed, builder.func);
+        builder.ins().call(failed, &[index, length]);
+        let stand_in = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
+        let zero = builder.ins().iconst(I64, 0);
+        builder.ins().stack_store(zero, stand_in, 0);
+        let address = builder.ins().stack_addr(I64, stand_in, 0);
+        let join = builder.create_block();
+        builder.append_block_param(join, I64);
+        builder.ins().jump(join, &[address.into()]);
+        builder.switch_to_block(next);
+        builder.seal_block(next);
+        let offset = builder.ins().imul_imm(index, 8);
+        let buffer = builder.ins().load(I64, MemFlags::trusted(), list, 8);
+        let slot = builder.ins().iadd(buffer, offset);
+        builder.ins().jump(join, &[slot.into()]);
+        builder.switch_to_block(join);
+        builder.seal_block(join);
+        return builder.block_params(join)[0];
+    }
     let report = module.declare_func_in_func(runtime.list_bounds_error, builder.func);
     builder.ins().call(report, &[index, length]);
     builder.ins().trap(clir::TrapCode::unwrap_user(1));
@@ -345,6 +369,51 @@ pub(super) fn lower_expr(
             }
             Ok(found)
         }
+        // Native local models NL-1 — `Tensor.float32(values, shape)` and
+        // the other constructors, `shape()` and `to_list()`: the runtime
+        // builds and reads the tensor by the interpreter's rules, and stops
+        // the program with the interpreter's message when they are broken.
+        IrExprKind::BuiltinMethod { kind, receiver, args } if crate::tensor_methods::is_native_tensor_method(*kind) => {
+            use crate::tensor_methods::TensorOperation;
+            let operation = |operation: TensorOperation| {
+                runtime.tensor_operations.get(&operation).copied().ok_or_else(|| {
+                    CodegenError::cranelift(format!("the tensor operation {operation:?} was not declared"), expr.span)
+                })
+            };
+            let (subject, subject_borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            )?;
+            let result = if let Some(element) = kind.tensor_constructor_element() {
+                let (shape, shape_borrowed) = lower_container_maybe_borrowed(
+                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                )?;
+                let code = builder.ins().iconst(I64, crate::tensor_methods::element_code(element));
+                let func = module.declare_func_in_func(operation(TensorOperation::New)?, builder.func);
+                let call = builder.ins().call(func, &[code, subject, shape]);
+                let result = builder.inst_results(call)[0];
+                if !shape_borrowed {
+                    emit_release(builder, module, runtime, shape);
+                }
+                result
+            } else {
+                let Type::List(item) = &expr.ty else {
+                    return Err(CodegenError::cranelift(format!("`{kind:?}` must return a list"), expr.span));
+                };
+                let capacity = builder.ins().iconst(I64, 0);
+                let list = allocate_slots(builder, module, runtime, item, capacity, expr.span)?;
+                let op = match kind {
+                    corvid_types::BuiltinMethodKind::TensorShape => TensorOperation::Shape,
+                    _ => TensorOperation::ToList,
+                };
+                let func = module.declare_func_in_func(operation(op)?, builder.func);
+                let call = builder.ins().call(func, &[subject, list]);
+                builder.inst_results(call)[0]
+            };
+            if !subject_borrowed {
+                emit_release(builder, module, runtime, subject);
+            }
+            Ok(result)
+        }
         IrExprKind::BuiltinMethod { kind, receiver, args } if crate::is_native_bytes_method(*kind) => {
             // An HMAC keyed by a `Secret` calls the entry point that opens
             // the runtime's secret object (N3b).
@@ -401,6 +470,34 @@ pub(super) fn lower_expr(
             if !pattern_borrowed {
                 emit_release(builder, module, runtime, pattern);
             }
+            if !text_borrowed {
+                emit_release(builder, module, runtime, text);
+            }
+            Ok(value)
+        }
+        // `text.chunks(size)`: the runtime cuts the text and builds the
+        // `List<TextChunk>` from the decode plan of the result type
+        // (`TextChunk` is a record here, see `text_chunk_record`).
+        IrExprKind::BuiltinMethod { kind: kind @ corvid_types::BuiltinMethodKind::StringChunks, receiver, args } => {
+            let (text, text_borrowed) = lower_container_maybe_borrowed(
+                builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+            )?;
+            let size = lower_expr(builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            let method = runtime
+                .text_methods
+                .iter()
+                .find(|(declared, _)| declared == kind)
+                .map(|(_, id)| *id)
+                .ok_or_else(|| CodegenError::cranelift(format!("text method {kind:?} was not declared"), expr.span))?;
+            let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &expr.ty, expr.span)?;
+            let plan = module.declare_data_in_func(plan, builder.func);
+            let plan = builder.ins().symbol_value(I64, plan);
+            let plan_len = builder.ins().iconst(I64, plan_len);
+            let table = module.declare_data_in_func(table, builder.func);
+            let table = builder.ins().symbol_value(I64, table);
+            let func = module.declare_func_in_func(method, builder.func);
+            let call = builder.ins().call(func, &[text, size, plan, plan_len, table]);
+            let value = builder.inst_results(call)[0];
             if !text_borrowed {
                 emit_release(builder, module, runtime, text);
             }
@@ -809,7 +906,13 @@ pub(super) fn lower_expr(
             }
             let l = lower_expr(builder, left, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
             let r = lower_expr(builder, right, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+            // An integer operation the expansion hoisted in a library holds
+            // its failure instead of trapping (library failures LF-3).
+            if runtime.outage_plan.library && expr.ty == Type::Int {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
             let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;
+            runtime.arith_held.set(false);
             if is_refcounted_type(&left.ty) {
                 emit_release(builder, module, runtime, l);
             }
@@ -839,7 +942,12 @@ pub(super) fn lower_expr(
         }
         IrExprKind::UnOp { op, operand } => {
             let v = lower_expr(builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-            lower_unop(builder, *op, v, expr.span, module, runtime)
+            if runtime.outage_plan.library && expr.ty == Type::Int {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
+            let result = lower_unop(builder, *op, v, expr.span, module, runtime);
+            runtime.arith_held.set(false);
+            result
         }
         IrExprKind::WrappingUnOp { op, operand } => {
             let v = lower_expr(builder, operand, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
@@ -858,6 +966,106 @@ pub(super) fn lower_expr(
             )
         }
         IrExprKind::Call { kind, callee_name, args } => match kind {
+            // Native local models NL-2b: a model with one output, imported
+            // by the program's own file, called from an executable. The
+            // runtime runs it through the interpreter's path and returns
+            // its output tensor.
+            // NL-2c: a model with several outputs answers with its
+            // `Outputs` record, built by the runtime from the record's
+            // decode plan.
+            IrCallKind::Model { name, declared_in: None }
+                if (matches!(expr.ty, Type::Tensor { .. })
+                    || matches!(expr.ty, Type::Struct(id) if crate::model_outputs_record::is_model_outputs_record(id)))
+                    && !runtime.tools_via_registry =>
+            {
+                let outer_temporaries = runtime.return_temporaries.borrow().len();
+                let mut inputs = Vec::with_capacity(args.len());
+                for arg in args {
+                    let (value, borrowed) = lower_container_maybe_borrowed(
+                        builder, arg, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                    )?;
+                    if !borrowed {
+                        runtime.return_temporaries.borrow_mut().push(value);
+                    }
+                    inputs.push(value);
+                }
+                let slot = builder.create_sized_stack_slot(clir::StackSlotData::new(
+                    clir::StackSlotKind::ExplicitSlot,
+                    (8 * inputs.len().max(1)) as u32,
+                    3,
+                ));
+                for (index, value) in inputs.iter().enumerate() {
+                    builder.ins().stack_store(*value, slot, (8 * index) as i32);
+                }
+                let inputs_ptr = builder.ins().stack_addr(I64, slot, 0);
+                let count = builder.ins().iconst(I64, inputs.len() as i64);
+                let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
+                let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
+                let output = if matches!(expr.ty, Type::Tensor { .. }) {
+                    let call_ref = module.declare_func_in_func(runtime.model_call, builder.func);
+                    let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count]);
+                    builder.inst_results(call)[0]
+                } else {
+                    let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &expr.ty, expr.span)?;
+                    let plan = module.declare_data_in_func(plan, builder.func);
+                    let plan = builder.ins().symbol_value(I64, plan);
+                    let plan_len = builder.ins().iconst(I64, plan_len);
+                    let table = module.declare_data_in_func(table, builder.func);
+                    let table = builder.ins().symbol_value(I64, table);
+                    let call_ref = module.declare_func_in_func(runtime.model_call_record, builder.func);
+                    let call = builder.ins().call(call_ref, &[alias, declared_in, inputs_ptr, count, plan, plan_len, table]);
+                    builder.inst_results(call)[0]
+                };
+                for value in runtime.return_temporaries.borrow_mut().drain(outer_temporaries..).rev() {
+                    emit_release(builder, module, runtime, value);
+                }
+                Ok(output)
+            }
+            // NL-3a: `tok.encode(text)`, `tok.decode(ids)` and
+            // `tok.count(text)` on a tokenizer the program's own file
+            // imports, through the runtime's tokenizer path.
+            IrCallKind::Tokenizer { name, operation, declared_in: None } if !runtime.tools_via_registry => {
+                let (input, borrowed) = lower_container_maybe_borrowed(
+                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                )?;
+                let alias = super::prompt::emit_string_const(builder, module, runtime, name, expr.span)?;
+                let declared_in = super::prompt::emit_string_const(builder, module, runtime, "", expr.span)?;
+                let index = match operation {
+                    corvid_models::TokenizerOperation::Encode => 0,
+                    corvid_models::TokenizerOperation::Decode => 1,
+                    corvid_models::TokenizerOperation::Count => 2,
+                };
+                let call_ref = module.declare_func_in_func(runtime.tokenizer_calls[index], builder.func);
+                let call = builder.ins().call(call_ref, &[alias, declared_in, input]);
+                let output = builder.inst_results(call)[0];
+                if !borrowed {
+                    emit_release(builder, module, runtime, input);
+                }
+                Ok(output)
+            }
+            // NL-3b: `model.embed(text)` on a hosted model the program
+            // declares or a local one its own file imports, through the
+            // runtime's embedding path.
+            // NL-3c: hosted `speak` and `draw` take the same shape, a model
+            // name and one text, and answer `Bytes`.
+            IrCallKind::Embed { model } | IrCallKind::Speak { model } | IrCallKind::Draw { model } if !runtime.tools_via_registry => {
+                let (text, borrowed) = lower_container_maybe_borrowed(
+                    builder, &args[0], current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+                )?;
+                let name = super::prompt::emit_string_const(builder, module, runtime, model, expr.span)?;
+                let callee = match kind {
+                    IrCallKind::Speak { .. } => runtime.speak,
+                    IrCallKind::Draw { .. } => runtime.draw,
+                    _ => runtime.embed,
+                };
+                let call_ref = module.declare_func_in_func(callee, builder.func);
+                let call = builder.ins().call(call_ref, &[name, text]);
+                let vector = builder.inst_results(call)[0];
+                if !borrowed {
+                    emit_release(builder, module, runtime, text);
+                }
+                Ok(vector)
+            }
             IrCallKind::Model { .. } | IrCallKind::Tokenizer { .. } | IrCallKind::Transcribe { .. } | IrCallKind::Rerank { .. } | IrCallKind::Embed { .. } | IrCallKind::TranscribeHosted { .. } | IrCallKind::Speak { .. } | IrCallKind::Draw { .. } => {
                 Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, expr.span))
             }
@@ -873,7 +1081,7 @@ pub(super) fn lower_expr(
                 let call = builder.ins().call_indirect(sig, address, &operands);
                 Ok(builder.inst_results(call)[0])
             }
-            IrCallKind::ClosureLocal { .. } => {
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => {
                 return Err(CodegenError::not_supported(
                     "closure calls run on the interpreter only",
                     expr.span,
@@ -948,7 +1156,7 @@ pub(super) fn lower_expr(
                 }
                 let budget = runtime.agent_budgets.get(def_id).copied();
                 if let Some(bound) = budget {
-                    emit_budget_scope_begin(builder, module, runtime, bound);
+                    emit_budget_scope_begin(builder, module, runtime, bound, expr.span)?;
                 }
                 let call = builder.ins().call(callee_ref, &arg_vals);
                 if budget.is_some() {
@@ -1073,12 +1281,13 @@ pub(super) fn lower_expr(
             // A prompt's arguments and reply cross in the public JSON form
             // through the embedded plan (B1b), text-held scalars included;
             // `lower_prompt_call` refuses a type with no native JSON form.
-            IrCallKind::Prompt { def_id, .. } => {
+            IrCallKind::Prompt { def_id, route_arm } => {
                 lower_prompt_call(
                     builder,
                     module,
                     runtime,
                     *def_id,
+                    *route_arm,
                     callee_name,
                     args,
                     current_return_ty,
@@ -1189,7 +1398,13 @@ pub(super) fn lower_expr(
                 runtime,
             )?;
 
+            // A read the expansion hoisted in a library holds a bad index
+            // instead of trapping (library failures LF-3b).
+            if runtime.outage_plan.library && matches!(target.ty, Type::List(_)) {
+                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            }
             let elem_addr = checked_list_slot(builder, module, runtime, list_ptr, idx_val);
+            runtime.arith_held.set(false);
             let elem_val = builder.ins().load(
                 elem_cl_ty,
                 cranelift_codegen::ir::MemFlags::trusted(),
@@ -1536,9 +1751,10 @@ fn lower_outage(
             lower_expr(builder, inner, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
         }
         corvid_ir::IrOutage::Pending => {
-            let pending = module.declare_func_in_func(runtime.outage_pending, builder.func);
-            let call = builder.ins().call(pending, &[]);
-            let held = builder.inst_results(call)[0];
+            // One load of the runtime's flag, not a call (LF-3).
+            let flag = module.declare_data_in_func(runtime.outage_flag, builder.func);
+            let address = builder.ins().symbol_value(I64, flag);
+            let held = builder.ins().load(I8, clir::MemFlags::trusted(), address, 0);
             Ok(builder.ins().icmp_imm(IntCC::NotEqual, held, 0))
         }
         corvid_ir::IrOutage::Clear => {
@@ -1572,6 +1788,20 @@ fn lower_outage(
             let end = module.declare_func_in_func(runtime.deadline_end, builder.func);
             builder.ins().call(end, &[]);
             Ok(builder.ins().iconst(I64, 0))
+        }
+        // The runtime builds the `Failure` record from the held outage
+        // through the decode plan of the native record, as
+        // `find_regex` builds a `RegexMatch`.
+        corvid_ir::IrOutage::Failure => {
+            let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &expr.ty, expr.span)?;
+            let plan = module.declare_data_in_func(plan, builder.func);
+            let plan = builder.ins().symbol_value(I64, plan);
+            let plan_len = builder.ins().iconst(I64, plan_len);
+            let table = module.declare_data_in_func(table, builder.func);
+            let table = builder.ins().symbol_value(I64, table);
+            let failure = module.declare_func_in_func(runtime.outage_failure, builder.func);
+            let call = builder.ins().call(failure, &[plan, plan_len, table]);
+            Ok(builder.inst_results(call)[0])
         }
     }
 }
