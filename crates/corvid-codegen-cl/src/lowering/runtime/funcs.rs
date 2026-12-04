@@ -90,6 +90,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Secret` (native dispatch N3).
     pub secret_typeinfo: cranelift_module::DataId,
+    /// `corvid_outage_flag`: 1 while a failure is held. The test after a
+    /// call or operation that can fail loads it rather than calling the
+    /// runtime (library failures LF-3).
+    pub outage_flag: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
     pub tensor_typeinfo: cranelift_module::DataId,
     /// The runtime entry points native tensors use (NL-1).
@@ -237,6 +241,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Set while lowering the call inside an `IrOutage::Checked`, whose
     /// caller tests the slot itself.
     pub outage_checked: std::cell::Cell<bool>,
+    /// Set while lowering an integer operation the expansion hoisted in a
+    /// library build: its failure is held and unwinds instead of trapping
+    /// (library failures LF-3). An operation not hoisted still traps.
+    pub arith_held: std::cell::Cell<bool>,
+    /// `corvid_library_arithmetic_failed(kind)`.
+    pub library_arithmetic_failed: FuncId,
     pub literal_counter: std::cell::Cell<u64>,
     /// When true, codegen-level scattered
     /// `emit_retain` / `emit_release` sites are skipped because the

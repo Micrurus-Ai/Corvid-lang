@@ -1252,3 +1252,70 @@ agent approve_site(site: ApprovalSite, args: ApprovalArgs, ctx: ApprovalContext)
         std::mem::forget(lib);
     }
 }
+
+/// Library failures LF-3: an integer operation that fails inside a library
+/// call returns `CORVID_CALL_RUNTIME_ERROR` naming the failure, and the
+/// host keeps running: an overflow in `n * 1000000000000` and a division by
+/// zero. Before, each trapped and ended the host process.
+#[test]
+fn an_arithmetic_failure_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent scale(n: Int) -> Int:
+    total = n * 1000000000000 + 1
+    return total
+
+pub extern "c"
+agent ratio(a: Int, b: Int) -> Int:
+    return a / b + 1
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            let text = (!result.is_null()).then(|| load_string(result));
+            (status, text)
+        };
+        let (status, text) = call("scale", "[10000000000]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError);
+        assert!(text.as_deref().unwrap_or("").contains("integer overflow"), "{text:?}");
+        assert_eq!(call("scale", "[2]"), (CorvidCallStatus::Ok, Some("2000000000001".to_string())), "the host is still running");
+        let (status, text) = call("ratio", "[7, 0]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError);
+        assert!(text.as_deref().unwrap_or("").contains("division by zero"), "{text:?}");
+        assert_eq!(call("ratio", "[7, 2]"), (CorvidCallStatus::Ok, Some("4".to_string())));
+        std::mem::forget(lib);
+    }
+}

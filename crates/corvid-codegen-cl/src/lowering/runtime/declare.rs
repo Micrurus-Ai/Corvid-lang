@@ -309,6 +309,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let secret_typeinfo = module
         .declare_data("corvid_typeinfo_Secret", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Secret typeinfo: {e}"), Span::new(0, 0)))?;
+    let outage_flag = module
+        .declare_data("corvid_outage_flag", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare outage flag: {e}"), Span::new(0, 0)))?;
     // Native local models NL-1 — the runtime's `Tensor` object.
     let tensor_typeinfo = module
         .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
@@ -585,6 +588,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let library_failed_id = module
         .declare_function(LIBRARY_FAILED_SYMBOL, Linkage::Import, &library_failed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare library_failed: {e}"), Span::new(0, 0)))?;
+
+    let mut library_arithmetic_failed_sig = module.make_signature();
+    library_arithmetic_failed_sig.params.push(AbiParam::new(I64));
+    let library_arithmetic_failed_id = module
+        .declare_function(LIBRARY_ARITHMETIC_FAILED_SYMBOL, Linkage::Import, &library_arithmetic_failed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_arithmetic_failed: {e}"), Span::new(0, 0)))?;
 
     let mut string_into_cstr_sig = module.make_signature();
     string_into_cstr_sig.params.push(AbiParam::new(I64));
@@ -947,6 +956,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         weak_clear_self: weak_clear_self_id,
         string_typeinfo: string_typeinfo_id,
         secret_typeinfo,
+        outage_flag,
         tensor_typeinfo,
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
@@ -1024,6 +1034,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_pending_for: outage_pending_for_id,
         outage_plan: Default::default(),
         outage_checked: Default::default(),
+        arith_held: Default::default(),
+        library_arithmetic_failed: library_arithmetic_failed_id,
         literal_counter: std::cell::Cell::new(0),
         // The unified ownership pass is the default. It produces
         // refcount-correct code
