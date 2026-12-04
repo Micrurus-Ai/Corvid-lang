@@ -40,6 +40,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             .map_err(|error| CodegenError::cranelift(format!("declare {name}: {error}"), Span::new(0, 0)))
     };
     let list_map_int = declare("corvid_list_map_int", 4, true)?;
+    let grounded_field_of = declare("corvid_grounded_field_of", 3, true)?;
     let list_filter_int = declare("corvid_list_filter_int", 4, true)?;
     let list_fold_int = declare("corvid_list_fold_int", 5, true)?;
     let list_snapshot = declare("corvid_list_snapshot", 2, true)?;
@@ -939,6 +940,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         map_new, map_set, map_find, map_require_int, map_snapshot,
         string_concat: concat_id,
         grounded_string_concat,
+        grounded_field_of,
         string_eq: eq_id,
         string_cmp: cmp_id,
         string_to_upper,

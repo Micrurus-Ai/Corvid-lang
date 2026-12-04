@@ -63,6 +63,19 @@ impl TableOp {
         !matches!(self, Self::Get)
     }
 
+    /// Whether this operation on `table` yields a grounded row: `get` on a
+    /// table declared `grounded` (grounded reads GR-2). A write returns the
+    /// program's own row, which is not retrieved knowledge.
+    pub fn yields_grounded(self, table: &TableDecl) -> bool {
+        self.yields_grounded_row(table.grounded)
+    }
+
+    /// [`Self::yields_grounded`] from the table's `grounded` flag alone, as
+    /// the interpreter holds it.
+    pub fn yields_grounded_row(self, table_is_grounded: bool) -> bool {
+        table_is_grounded && matches!(self, Self::Get)
+    }
+
     /// The conflict cases a write to a table can return, and no others,
     /// so a `match` on its result is complete when it covers these. A
     /// save keeps its key, so another row can hold one of its values
@@ -135,12 +148,15 @@ pub struct TableQuery<'a, 'e> {
 }
 
 impl TableQuery<'_, '_> {
-    /// Whether the query's results are grounded: a `nearest` search of a
-    /// table declared `grounded` (embeddings E4c-1). The checker's result
-    /// type and its provenance analysis both ask this, so a search is a
+    /// Whether the query's rows are grounded: any read of a table declared
+    /// `grounded` that returns rows (embeddings E4c-1, grounded reads GR-2):
+    /// `where`, `all`, `nearest`, and `by_key`, which maps each key to its
+    /// row. A count, a sum, a least or greatest value and a list of keys
+    /// quote no row, so they stay plain. The checker's result type, its
+    /// provenance analysis and the interpreter all ask this, so a read is a
     /// source exactly when its type says it is.
     pub fn yields_grounded(&self) -> bool {
-        self.table.grounded && self.nearest.is_some() && self.aggregate.is_none()
+        self.table.grounded && self.aggregate.is_none_or(|(aggregate, _)| aggregate.returns_rows())
     }
 }
 
@@ -180,6 +196,12 @@ impl QueryAggregate {
             "by_key" => Self::ByKey,
             _ => return None,
         })
+    }
+
+    /// Whether the stage's result holds the query's rows themselves, as
+    /// `by_key` does, so a `grounded` table's rows stay grounded in it.
+    pub fn returns_rows(self) -> bool {
+        matches!(self, Self::ByKey)
     }
 
     pub fn name(self) -> &'static str {

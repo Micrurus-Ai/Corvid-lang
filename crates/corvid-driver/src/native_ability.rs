@@ -28,6 +28,10 @@ pub enum NotNativeReason {
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
+    /// A builtin method on a grounded value, or given a grounded argument
+    /// (grounded methods GM-1): its result carries their sources, which
+    /// native code does not attach yet (GM-2).
+    GroundedMethod,
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
     /// A struct built with named fields (`Decision { refund: true, amount }`);
@@ -184,6 +188,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::FanOut => write!(
                 f,
                 "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
+            ),
+            Self::GroundedMethod => write!(
+                f,
+                "program calls a built-in method on a grounded value - its result keeps the value's sources, which runs on the interpreter until native code attaches them (grounded methods GM-2)"
             ),
             Self::Destructure => write!(
                 f,
@@ -503,6 +511,15 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         // `Page<Item>` responses are interpreter-only in 52c-2.
         IrExprKind::PageNew { .. } => Err(NotNativeReason::PageResponse),
         IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
+        // The checker typed this call as grounded by its receiver or an
+        // argument (grounded methods GM-1). Native code would run it and
+        // lose those sources, so it is refused, never degraded.
+        IrExprKind::BuiltinMethod { receiver, args, .. }
+            if matches!(expr.ty, Type::Grounded(_))
+                && std::iter::once(&**receiver).chain(args).any(|operand| matches!(operand.ty, Type::Grounded(_))) =>
+        {
+            Err(NotNativeReason::GroundedMethod)
+        }
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast,
             receiver,

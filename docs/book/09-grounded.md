@@ -103,6 +103,102 @@ agent ask(question: String) -> Grounded<String>:
   answering with a `Grounded` value that has no sources. To answer anyway,
   check `docs.length()` first and answer through an ungrounded prompt.
 
+## Fields of a grounded record
+
+A field read from a grounded record is grounded by the record's sources.
+If `doc` is a `Grounded<Doc>`, then `doc.title` is a `Grounded<String>`
+carrying `doc`'s sources, so a prompt can cite the title strictly and the
+sources reach the answer:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+effect llm_call:
+    cost: $0.02
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+
+prompt describe(title: Grounded<String>) -> Grounded<String> uses llm_call:
+    cites title strictly
+    "Describe the document titled {title}"
+
+agent about(id: String) -> Grounded<String>:
+    doc = fetch(id)
+    return describe(doc.title)
+```
+
+In ordinary code a grounded field reads as a plain value, as any
+`Grounded<T>` does, so `log(doc.title)` simply works. An agent marked
+`@grounded_pure` must keep it grounded or drop the sources explicitly.
+
+## Methods on a grounded value
+
+A built-in method called on a grounded value is the method on the value
+inside, and its result is grounded by the same sources, as an operator's
+is. So retrieved text can be trimmed, cut or searched and still be cited:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+
+agent heading(id: String) -> Grounded<String>:
+    doc = fetch(id)
+    if doc.title.contains("draft"):
+        return doc.title.replace("draft", "").trim()
+    return doc.title.to_upper()
+```
+
+- `doc.title.to_upper()` is a `Grounded<String>`, `doc.title.length()` a
+  `Grounded<Int>`, and `doc.title.contains("draft")` a `Grounded<Bool>`,
+  which an `if` accepts.
+- A grounded argument grounds the result too: in
+  `text.replace("NAME", doc.title)` the result carries `doc`'s sources.
+- `unwrap_discarding_sources()` is the one method that removes them.
+
+**Narrowed for now:** native code refuses such a call by name, so a
+program that makes one runs on the interpreter; native support is next
+(grounded methods GM-2).
+
+## Matching a grounded value
+
+A `match` takes a grounded value apart by what is inside it, and each
+name a pattern binds is grounded by the same sources:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+type Doc:
+    title: String
+    pages: Int
+
+tool fetch(id: String) -> Grounded<Doc> uses retrieval
+
+agent number_in_title(id: String) -> Grounded<Int>:
+    return match fetch(id).title.parse_int():
+        Ok(n) -> n
+        Err(reason) -> fetch(id).pages
+```
+
+- `Ok(n)` binds `n` as a `Grounded<Int>`; a record pattern such as
+  `Doc { title, .. }` binds `title` as a `Grounded<String>`.
+- A name, `_` or `x @ ...` binds the whole grounded value as it is.
+- Every case must still be covered.
+- A `match` with one grounded arm and one plain arm is plain, which
+  drops the grounded arm's sources. Ordinary code may do that; an agent
+  marked `@grounded_pure` is refused it.
+
 ## What the compiler always refuses
 
 Passing an ungrounded value into a grounded slot:

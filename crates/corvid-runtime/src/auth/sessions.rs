@@ -186,6 +186,23 @@ impl SessionAuthRuntime {
         Ok(revoked)
     }
 
+    /// Whether `actor_id` still has a session that is neither revoked nor
+    /// expired: when the last one ends, sign-out forgets the tokens kept
+    /// for them (user credentials C3a).
+    pub fn has_live_session(&self, actor_id: &str, now_ms: u64) -> Result<bool, RuntimeError> {
+        let live: i64 = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "select count(*) from auth_sessions where actor_id = ?1 and revoked_ms is null and expires_ms > ?2",
+                params![actor_id, now_ms as i64],
+                |row| row.get(0),
+            )
+            .map_err(|err| RuntimeError::Other(format!("failed to count live sessions: {err}")))?;
+        Ok(live > 0)
+    }
+
     /// Resolve a login session from its cookie token alone. The tenant
     /// is read from the stored session (a cookie carries no independent
     /// tenant context), then the standard `resolve_session` checks

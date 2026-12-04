@@ -83,6 +83,9 @@ pub struct AuthContext {
     /// The providers declared with `keep_token:` (user credentials C2), by
     /// route name: sign-in keeps their access token, and no other.
     pub kept_providers: std::collections::HashSet<String>,
+    /// The kept providers declared `refreshed` (user credentials C3b):
+    /// sign-in keeps their refresh token too.
+    pub refreshed_providers: std::collections::HashSet<String>,
     /// Where sign-in keeps those tokens; `corvid serve` gives the same store
     /// to its runtime, which `by.token(...)` reads.
     pub caller_tokens: corvid_runtime::caller_tokens::CallerTokens,
@@ -205,6 +208,12 @@ impl AuthContext {
             // The checker refused a cap outside the bounds, by the same rule.
             delegation_cap_secs: identity.delegation.as_ref().and_then(|policy| corvid_types::delegation::cap_seconds(policy).ok()),
             kept_providers: identity.providers.iter().filter(|p| p.keep_token.is_some()).map(|p| p.kind.wire_name()).collect(),
+            refreshed_providers: identity
+                .providers
+                .iter()
+                .filter(|p| p.keep_token.as_ref().is_some_and(|keep| keep.refreshed))
+                .map(|p| p.kind.wire_name())
+                .collect(),
             caller_tokens: corvid_runtime::caller_tokens::CallerTokens::default(),
         })
     }
@@ -327,6 +336,10 @@ mod tests {
         fn fetch_userinfo(&self, _u: &str, _a: &str) -> Result<serde_json::Value, String> {
             Err("unused".to_string())
         }
+
+        fn refresh(&self, _c: &OAuthProviderConfig, _r: &str) -> Result<TokenResponse, crate::serve_auth::identity::RefreshFailure> {
+            Err(crate::serve_auth::identity::RefreshFailure::Unavailable("unused".to_string()))
+        }
     }
 
     fn identity(
@@ -351,6 +364,7 @@ mod tests {
             session,
             linking: None,
             delegation: None,
+            encryption: None,
             provisioning: Some(ProvisioningPolicy {
                 first_login,
                 tenant,

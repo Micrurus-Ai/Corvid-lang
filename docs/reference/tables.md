@@ -492,8 +492,9 @@ agent search(word: String, question: String) -> List<Ranked<Passage>>:
 #### A table of retrieved knowledge
 
 A table that holds retrieved knowledge says so with `grounded`, and
-each result of a `nearest` search of it is `Grounded`, with its row as
-the source:
+every row read from it is `Grounded`, with the row itself as the source:
+a `nearest` search, a `where` or `all` query, a `get`, and the rows of a
+`by_key` map:
 
 ```corvid
 table Chunk grounded:
@@ -508,6 +509,12 @@ agent closest(question: String) -> List<Grounded<Ranked<Chunk>>>:
 prompt answer(question: String, found: List<Grounded<Ranked<Chunk>>>) -> Grounded<String>:
     cites found strictly
     "Answer {question} from {found}"
+
+agent by_keyword(word: String) -> List<Grounded<Chunk>>:
+    return Chunk.where(fn (c) -> c.source == word).take(10)
+
+agent one(id: String) -> Option<Grounded<Chunk>>:
+    return Chunk.get(id)
 ```
 
 - Each source is the row, named by its table and key as a page names
@@ -520,13 +527,25 @@ prompt answer(question: String, found: List<Grounded<Ranked<Chunk>>>) -> Grounde
   results' text. An answer built from them is `Grounded`, carrying the
   rows it came from.
 - `grounded` is declared, never inferred: a table of the program's own
-  records is not retrieved knowledge. A table declared `grounded` with
-  no embedding column to search is `E0258`. With a database named, it
-  is `table Chunk grounded in library:`.
-- Only a `nearest` search grounds its results. `get`, `where` and the
-  writes return the rows themselves, for the program to maintain them;
-  a value without sources can never be cited, so nothing is claimed
-  that was not retrieved.
+  records is not retrieved knowledge. With a database named, it is
+  `table Chunk grounded in library:`. A grounded table needs no
+  embedding column: knowledge looked up by keyword alone is grounded
+  too.
+- A field of a grounded row is grounded by the row, so `row.text` can
+  be cited on its own, and a search by meaning and a keyword lookup
+  can be put together with the sources of both.
+- A count, a sum, a least or greatest value and a list of keys quote no
+  row, so they are plain values.
+- Code that maintains the table reads as before. In ordinary code a
+  grounded row or field is used as a plain one (`log(row.source)`,
+  `Chunk { source: new, ..row }`), and `insert`, `save` and `delete`
+  take a grounded row where they take a row, since the row is its own
+  source. They return the program's own row, which is plain. An agent
+  marked `@grounded_pure` must keep the sources or drop them
+  explicitly.
+- A route or action that returns such a read as `List<Grounded<Chunk>>`
+  sends each row as `{"value": {...}, "sources": [...]}`; declared as
+  `List<Chunk>`, it sends plain rows, as before.
 
 Narrowed for now:
 - **Exact unless `searched approximately` says otherwise.** Both engines
