@@ -224,7 +224,12 @@ def trial(cli, browser, root, renamed):
             newer = row()
             expect(entries.first).to_contain_text("You: " + label)
             change = entries.filter(has_text="to In progress, position 2").filter(has_text="You confirmed it")
-            expect(change).to_have_count(1)
+            try:
+                expect(change).to_have_count(1)
+            except AssertionError:
+                print("Activity panel:", activity.inner_text())
+                print("Server history:", json.dumps(request(url + "/__activity?limit=5", editor)[1])[:3000])
+                raise
             change.get_by_role("button", name="Undo").click()
             expect(said).to_have_text("Undo refused: the change was edited since. The newer edit was kept.")
             expect(change).to_contain_text("Undo refused: a newer edit was kept")
