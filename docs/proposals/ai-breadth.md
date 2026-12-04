@@ -87,7 +87,7 @@ agent briefing(call: Upload<Audio>) -> Bytes:
   - Equal scores keep the items' order; only the passage is cut to the model's length, never the query.
   - [ ] B4b. Hosted rerankers (Cohere, Voyage, Jina), when the owner adds an account.
 - [x] B5. Hybrid search on embedding columns. Done 2026-12-01 with no new syntax: a keyword `where` and `nearest` already compose as one query run by the database on both engines, and `rerank` (B4) reorders the result, so B5 is the proof (`a_keyword_condition_and_a_ranking_by_meaning_run_as_one_query`) and the documented pattern.
-- [ ] B6. `with provider_cache` (Anthropic, OpenAI).
+- [x] B6, done 2026-11-30 with B6a to B6c. `with provider_cache` (Anthropic, OpenAI).
   - [x] B6a. Every provider's prompt-cache reads and writes are recorded: `TokenUsage` and the usage ledger hold them, and the trace's `llm.usage` event carries them (OpenAI's `cached_tokens`, Anthropic's cache reads and writes, Gemini's `cachedContentTokenCount`). OpenAI and Gemini 2.5 cache long prompts on their own, so this is what was already happening, now visible. 2026-11-30.
   - [x] B6b. `with provider_cache`: the prompt's fixed text, its `system:` messages or the template before its first placeholder, is marked for Anthropic's cache (`CachePoint`); a prompt with no fixed text, or routed to a local model, is `E0248`. OpenAI and Gemini cache on their own, so their requests are unchanged. 2026-11-30.
   - [x] B6c. Cached prompt tokens at their own prices (2026-11-30). A cache write was priced as an ordinary prompt token, but Anthropic charges more for one (1.25 times the input price for its five-minute cache), so a budget under-counted a cached prompt's first call.
@@ -96,8 +96,8 @@ agent briefing(call: Upload<Audio>) -> Bytes:
     - A read with no declared price is charged the input price, which can only over-count, because no provider charges more for a cache read.
     - A write has no default. `with provider_cache` on a prompt that can reach a model priced without `cache_write_cost_per_million` is `E0254`. A price only `corvid.toml` gives is checked the same way before the request is sent, so nothing is charged below what it may cost.
     - Considered: pricing writes at the input price, as before, which under-counts Anthropic's writes; and a fixed multiple of the input price, which is a guess about a provider's prices that can become wrong.
-- [ ] B7. `with batch` on prompts called from durable agents.
-- [ ] B8. Docs, tour, invention entry.
+- [x] B7, done 2026-12-01 (batch requests BR-1 to BR-3). `with batch` on prompts called from durable agents.
+- [x] B8. Docs, tour, invention entry. Done 2026-12-01 for B7 ("Overnight AI Work, Paid For Once") and 2026-12-03 for B1 to B6 ("Every Kind of Model, One Declaration": `corvid tour --topic every-kind-of-model`, the README row, the catalog entry and its proof row).
 
 ## Not in scope
 

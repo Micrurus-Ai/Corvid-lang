@@ -478,7 +478,71 @@ Spec: [batch requests](../book/11-prompts.md#batch-requests), [the job journal](
 Tour: `corvid tour --topic batch-requests`
 Roadmap: [batch requests](../proposals/batch-requests.md)
 Proof: [batch_prompts](../../crates/corvid-driver/tests/batch_prompts.rs) + [openai_batch](../../crates/corvid-driver/tests/openai_batch.rs) + [anthropic_batch](../../crates/corvid-driver/tests/anthropic_batch.rs) + [job_journal](../../crates/corvid-driver/tests/job_journal.rs) + [contract_cost](../../crates/corvid-driver/tests/contract_cost.rs) + [serve_durable_runs](../../crates/corvid-cli/tests/serve_durable_runs.rs)
-Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; grouping calls into one provider batch, and Gemini's batch mode are later steps; serve's worker takes one durable run at a time.
+Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; grouping calls into one provider batch, and Gemini's batch mode are later steps; how many durable runs work at once is one count for the program (`runs at once:`), with a count per action proposed.
+
+#### Every Kind of Model, One Declaration
+
+An application that writes, speaks, draws and ranks usually wires four SDKs with four ways to count cost, retry and log. In Corvid each is a `model` with a provider and a price, and every call is typed, costed, traced and replayed the same way:
+
+```corvid
+effect speech_call:
+    cost: $0.015
+
+effect image_call:
+    cost: $0.04
+
+model narrator:
+    provider: openai
+    name: "gpt-4o-mini-tts"
+    speaks: mp3
+    voice: "alloy"
+    effects: speech_call
+
+model painter:
+    provider: openai
+    name: "gpt-image-1"
+    draws: png
+    size: "1024x1024"
+    quality: low
+    effects: image_call
+
+model writer:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1.00
+    output_cost_per_million: $5.00
+    cache_read_cost_per_million: $0.10
+    cache_write_cost_per_million: $1.25
+
+type Illustrated:
+    caption: String
+    picture: Bytes
+    narration: Bytes
+
+prompt caption(idea: String) -> String:
+    route:
+        _ -> writer
+    with provider_cache
+    system: "You write one-line captions in the house style: plain words, no exclamation marks."
+    user: "Caption this: {idea}"
+
+@budget($0.10)
+agent illustrate(idea: String) -> Illustrated:
+    line = caption(idea)
+    return Illustrated(line, painter.draw(idea), narrator.speak(line))
+```
+
+- **The format and voice are declared.** `speaks:` and `voice:`, `draws:`, `size:` and `quality:` are the source's, never the provider's defaults, and each answer is checked against them before the program sees it: audio in another format, or a link instead of an image, fails the call by name.
+- **Cached prompts priced honestly.** `with provider_cache` lets Anthropic keep the prompt's fixed text; cache reads and writes are priced on their own, and a cached prompt to a model without a write price is refused (`E0254`), so a budget never under-counts.
+- **One budget across every kind.** `@budget($0.10)` adds the worst case of the caption, the picture and the narration at compile time.
+- **Replay without a provider.** The trace keeps each answer's hash and media type, and a replay gives back the recorded audio and image, in a native build too.
+- **Rankings and transcripts too.** `ranker.rerank(question, found, fn (c) -> c.text)` ranks search results with a local cross-encoder, keeping their sources, and a hosted transcription answers the same `Stream<Segment>` as a local Whisper model.
+
+Spec: [speaking](./local-models.md#speaking-with-a-hosted-model), [drawing](./local-models.md#drawing-with-a-hosted-model), [reranking](./local-models.md#reranking-search-results), [provider caching](../proposals/ai-breadth.md)
+Tour: `corvid tour --topic every-kind-of-model`
+Roadmap: [AI breadth](../proposals/ai-breadth.md)
+Proof: [speech_synthesis](../../crates/corvid-driver/tests/speech_synthesis.rs) + [image_generation](../../crates/corvid-driver/tests/image_generation.rs) + [provider_cache](../../crates/corvid-driver/tests/provider_cache.rs) + [hosted_transcription](../../crates/corvid-driver/tests/hosted_transcription.rs) + [reranker_imports](../../crates/corvid-driver/tests/reranker_imports.rs)
+Non-scope: hosted rerankers wait on accounts the owner chooses; hosted transcription answers one OpenAI response whole; native builds speak and draw but refuse hosted transcription and reranking by name, and WebAssembly builds refuse all of them.
 
 #### Replay And Receipts
 
