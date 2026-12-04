@@ -1839,26 +1839,30 @@ agent load(id: String) -> String:
         }
     }
 
-    /// Grounded methods GM-1: a builtin method on a grounded value keeps
-    /// its sources, which native code does not attach yet, so the call is
-    /// refused by name and never run with the sources lost. The same
-    /// program without the method call is native-able.
+    /// Grounded methods GM-2: a builtin method on a grounded heap value
+    /// (a string here) runs natively, with its sources attached to the
+    /// result. One on a grounded number is refused by name, because a
+    /// native grounded number is a bare number whose sources cannot be
+    /// found from it; it is never run with another value's sources.
     #[test]
-    fn native_ability_rejects_a_builtin_method_on_a_grounded_value() {
+    fn native_ability_takes_a_method_on_a_grounded_string_and_refuses_one_on_a_grounded_number() {
         let program = |body: &str| {
             format!(
                 "prompt summarize(text: String) -> Grounded<String>:\n    \"\"\"Summarize {{text}}\"\"\"\n\nagent main(text: String) -> String:\n    summary = summarize(text)\n    return {body}\n"
             )
         };
-        let lifted = compile_to_ir(&program("summary.to_upper()")).expect("compile");
-        match native_ability(&lifted) {
+        for body in ["summary.to_upper()", "summary.trim().to_upper()", "summary.unwrap_discarding_sources()"] {
+            let ir = compile_to_ir(&program(body)).expect("compile");
+            assert!(native_ability(&ir).is_ok(), "{body}: {:?}", native_ability(&ir));
+        }
+        let number = "prompt count(text: String) -> Grounded<Int>:\n    \"\"\"Count {text}\"\"\"\n\nagent main(text: String) -> String:\n    n = count(text)\n    return n.to_string()\n";
+        let ir = compile_to_ir(number).expect("compile");
+        match native_ability(&ir) {
             Err(reason @ NotNativeReason::GroundedMethod) => {
-                assert!(reason.to_string().contains("built-in method on a grounded value"), "{reason}");
+                assert!(reason.to_string().contains("grounded number"), "{reason}");
             }
             other => panic!("expected GroundedMethod rejection, got {other:?}"),
         }
-        let plain = compile_to_ir(&program("summary.unwrap_discarding_sources()")).expect("compile");
-        assert!(native_ability(&plain).is_ok(), "{:?}", native_ability(&plain));
     }
 
     #[test]

@@ -41,6 +41,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     };
     let list_map_int = declare("corvid_list_map_int", 4, true)?;
     let grounded_field_of = declare("corvid_grounded_field_of", 3, true)?;
+    let grounded_sources_begin = declare("corvid_grounded_sources_begin", 0, false)?;
+    let grounded_sources_add = declare("corvid_grounded_sources_add", 1, false)?;
+    let grounded_sources_attach = declare("corvid_grounded_sources_attach", 2, true)?;
     let list_filter_int = declare("corvid_list_filter_int", 4, true)?;
     let list_fold_int = declare("corvid_list_fold_int", 5, true)?;
     let list_snapshot = declare("corvid_list_snapshot", 2, true)?;
@@ -941,6 +944,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         string_concat: concat_id,
         grounded_string_concat,
         grounded_field_of,
+        grounded_sources_begin,
+        grounded_sources_add,
+        grounded_sources_attach,
         string_eq: eq_id,
         string_cmp: cmp_id,
         string_to_upper,

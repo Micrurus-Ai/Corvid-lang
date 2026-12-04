@@ -307,6 +307,25 @@ fn span_zero() -> corvid_ast::Span {
     corvid_ast::Span::new(0, 0)
 }
 
+/// Whether a builtin method call is grounded by its receiver or an argument
+/// (grounded methods GM-1): the checker typed its result `Grounded` and one
+/// of its operands is. Native code runs such a call on the plain values and
+/// attaches the operands' sources to the result (GM-2).
+pub fn grounded_method_call(result: &corvid_types::Type, receiver: &corvid_ir::IrExpr, args: &[corvid_ir::IrExpr]) -> bool {
+    use corvid_types::Type;
+    matches!(result, Type::Grounded(_))
+        && std::iter::once(receiver).chain(args).any(|operand| matches!(operand.ty, Type::Grounded(_)))
+}
+
+/// Whether `ty` is a grounded number or boolean. Native code holds one as a
+/// bare value whose sources sit in one "most recent scalar" slot, so they
+/// cannot be found from the value: a method on one is refused natively
+/// (GM-2), never run with another value's sources.
+pub fn grounded_scalar(ty: &corvid_types::Type) -> bool {
+    use corvid_types::Type;
+    matches!(ty, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool | Type::Float))
+}
+
 /// Concatenating a grounded string needs ownership and provenance for the new value.
 pub fn requires_grounded_string_concat(
     op: corvid_ast::BinaryOp,

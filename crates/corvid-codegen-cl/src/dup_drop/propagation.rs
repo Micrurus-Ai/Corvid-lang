@@ -137,6 +137,9 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
         | ResultErr { inner }
         | WrappingUnOp { operand: inner, .. }
         | FieldAccess { target: inner, .. }
+        // Dropping a grounded value's sources evaluates the value and
+        // nothing else, so what it holds is expanded like any operand.
+        | UnwrapGrounded { value: inner }
         | TrustBoundary { inner } => expand_expr(inner, cx, next, output),
         BinOp {
             op: op @ (corvid_ast::BinaryOp::And | corvid_ast::BinaryOp::Or),
@@ -225,7 +228,29 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             cx, next, output,
         ),
         BuiltinMethod { receiver, args, .. } => {
-            expand_operands(std::iter::once(receiver.as_mut()).chain(args), cx, next, output);
+            expand_operands(std::iter::once(receiver.as_mut()).chain(args.iter_mut()), cx, next, output);
+            // Grounded methods GM-2: the lowering reads each grounded
+            // operand's sources from a local before the call consumes it.
+            // Every operand that is not already a local or a literal is
+            // bound, in order, so evaluation order is unchanged.
+            if crate::grounded_method_call(&expr.ty, receiver, args) {
+                for operand in std::iter::once(receiver.as_mut()).chain(args.iter_mut()) {
+                    if matches!(operand.kind, Local { .. } | Literal(_)) {
+                        continue;
+                    }
+                    let local_id = LocalId(*next);
+                    *next += 1;
+                    let name = "__corvid_grounded_operand".to_owned();
+                    let local = IrExpr { kind: Local { local_id, name: name.clone() }, ty: operand.ty.clone(), span: operand.span };
+                    output.push(IrStmt::Let {
+                        local_id,
+                        name,
+                        ty: operand.ty.clone(),
+                        span: operand.span,
+                        value: std::mem::replace(operand, local),
+                    });
+                }
+            }
             // A Float to Int conversion is hoisted and tested in a library
             // build (library failures LF-3c).
             if cx.outages.traps(expr) {
