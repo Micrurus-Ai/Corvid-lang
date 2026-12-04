@@ -9100,3 +9100,33 @@ agent leak(id: String) -> String:
     let c = check(&src);
     assert!(has_grounded_pure_laundering(&c), "the field's sources may not be dropped silently: {:?}", c.errors);
 }
+
+#[test]
+fn a_strict_agent_refuses_a_match_that_drops_a_grounded_arms_sources() {
+    // One arm is grounded and the other plain, so the `match` is plain:
+    // the grounded arm's sources are dropped there. A strict agent is
+    // refused it, in either arm order.
+    for arms in ["        true -> fetch(id).title\n        false -> \"none\"\n", "        false -> \"none\"\n        true -> fetch(id).title\n"] {
+        let src = format!(
+            "{GROUNDED_RECORD}
+@grounded_pure
+agent leak(id: String, known: Bool) -> String:
+    return match known:
+{arms}"
+        );
+        let c = check(&src);
+        assert!(has_grounded_pure_laundering(&c), "arms {arms:?}: {:?}", c.errors);
+    }
+    // Every arm grounded: the `match` stays grounded, and nothing is dropped.
+    let kept = format!(
+        "{GROUNDED_RECORD}
+@grounded_pure
+agent keep(id: String, other: String, first: Bool) -> Grounded<String>:
+    return match first:
+        true -> fetch(id).title
+        false -> fetch(other).title
+"
+    );
+    let c = check(&kept);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}

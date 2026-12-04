@@ -34,6 +34,7 @@ impl<'a> Checker<'a> {
         let scrut_ty = self.check_expr(scrutinee);
 
         let mut result_ty: Option<Type> = None;
+        let mut arm_types: Vec<(Span, Type)> = Vec::with_capacity(arms.len());
         for arm in arms {
             self.check_pattern(&arm.pattern, &scrut_ty);
             if let Some(guard) = &arm.guard {
@@ -50,6 +51,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let body_ty = self.check_expr_as(&arm.body, expected.or(result_ty.as_ref()));
+            arm_types.push((arm.body.span(), body_ty.clone()));
             result_ty = Some(match result_ty {
                 None => body_ty,
                 Some(prev) => {
@@ -78,7 +80,15 @@ impl<'a> Checker<'a> {
         }
 
         self.check_exhaustiveness(&scrut_ty, arms, span);
-        result_ty.unwrap_or(Type::Unknown)
+        let result_ty = result_ty.unwrap_or(Type::Unknown);
+        // An arm that is grounded where another is plain gives a plain
+        // result: that arm's sources are dropped there, so it is recorded
+        // as the coercion it is. Unrecorded, `@grounded_pure` would not see
+        // a `match` launder a grounded value.
+        for (arm_span, arm_ty) in arm_types {
+            self.record_if_grounded_coercion(&arm_ty, &result_ty, arm_span);
+        }
+        result_ty
     }
 
     /// Type one pattern against the scrutinee type, binding pattern
