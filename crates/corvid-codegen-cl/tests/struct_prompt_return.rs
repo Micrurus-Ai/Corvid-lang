@@ -449,8 +449,9 @@ agent main(amount: Int) -> Grounded<Int>:
 /// grounded number as the heap value it is, and reading one back gives the
 /// same value. The program stores grounded numbers in a list and a record,
 /// appends a computed one, indexes, iterates, takes the list's first item
-/// through another agent and matches the option. The collector runs at
-/// every allocation and the leak detector counts.
+/// through another agent and matches the option. An approval takes a
+/// grounded number (GM-4c-3). The collector runs at every allocation and
+/// the leak detector counts.
 #[test]
 fn native_grounded_numbers_are_stored_in_records_lists_and_options() {
     let _ = test_tools_lib_path();
@@ -477,6 +478,7 @@ agent main(amount: Int) -> Int:
     total = tally.seen + counts[2]
     for n in counts:
         total = total + n
+    approve Tallied(total)
     result = match pick(counts):
         Some(head) -> total + head
         None -> total
@@ -492,6 +494,8 @@ agent main(amount: Int) -> Int:
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "count": ["7", "30"] }).to_string())
         .env("CORVID_MODEL", "mock-1")
+        // The approval is shown the grounded total as its number (GM-4c-3).
+        .env("CORVID_APPROVE_AUTO", "1")
         .env("CORVID_GC_TRIGGER", "1")
         .env("CORVID_DEBUG_ALLOC", "1")
         .output()

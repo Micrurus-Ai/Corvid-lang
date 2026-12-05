@@ -573,7 +573,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             scan_expr(receiver, current_return_ty, context)
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. }
-            if corvid_codegen_cl::native_public_json_type(&receiver.ty, context.types) =>
+            if corvid_codegen_cl::native_json_encodable_type(&receiver.ty, context.types) =>
         {
             scan_expr(receiver, current_return_ty, context)
         }

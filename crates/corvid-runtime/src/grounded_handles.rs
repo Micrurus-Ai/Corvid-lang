@@ -99,13 +99,30 @@ pub fn begin_gathering_sources() {
     GATHERED_SOURCES.with(|frames| frames.borrow_mut().push(Vec::new()));
 }
 
-/// Add the sources of the heap object at `ptr`, if it has any, to the value
-/// whose sources are being gathered.
+/// Add the sources of the heap object at `ptr` to the value whose sources
+/// are being gathered. One with none, or a null pointer, which stands for a
+/// plain operand, adds an empty chain at full confidence, so each operand
+/// keeps its place for [`derive_gathered_sources`].
 pub fn gather_sources_of(ptr: usize) {
-    let Some(attestation) = attestation_for_pointer(ptr) else { return };
+    let attestation = attestation_for_pointer(ptr).unwrap_or_else(|| make_attestation(ProvenanceChain::new(), 1.0));
     GATHERED_SOURCES.with(|frames| {
         if let Some(frame) = frames.borrow_mut().last_mut() {
             frame.push(attestation);
+        }
+    });
+}
+
+/// Replace what has been gathered with the one attestation an operator's
+/// result carries: a `Derived` entry named `op` holding each operand's
+/// chain in operand order, at the least confidence, exactly as the
+/// interpreter mints it (`ProvenanceChain::derived`), so both tiers record
+/// the same provenance.
+pub fn derive_gathered_sources(op: &str) {
+    GATHERED_SOURCES.with(|frames| {
+        if let Some(frame) = frames.borrow_mut().last_mut() {
+            let confidence = frame.iter().fold(1.0_f64, |least, operand| least.min(operand.confidence));
+            let inputs = frame.iter().map(|operand| (*operand.provenance).clone()).collect();
+            *frame = vec![make_attestation(ProvenanceChain::derived(op, inputs, 0), confidence)];
         }
     });
 }

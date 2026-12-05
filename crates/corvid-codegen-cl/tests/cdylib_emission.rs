@@ -56,6 +56,7 @@ effect retrieval:
 
 tool count_a(n: Int) -> Grounded<Int> uses retrieval
 tool count_b(n: Int) -> Grounded<Int> uses retrieval
+tool seen(n: Grounded<Int>) -> Grounded<Int> uses retrieval
 
 pub extern "c"
 agent first_count(a: Int, b: Int) -> Grounded<Int>:
@@ -74,6 +75,12 @@ agent digits_of_first(a: Int, b: Int) -> Grounded<Int>:
     first = count_a(a)
     second = count_b(b)
     return first.to_string().length()
+
+pub extern "c"
+agent first_as_a_tool_sees_it(a: Int, b: Int) -> Grounded<Int>:
+    first = count_a(a)
+    second = count_b(b)
+    return seen(first)
 "#;
 
 struct FrontendBundle {
@@ -519,6 +526,21 @@ fn cdylib_grounded_number_return_carries_its_own_sources() {
             let name = CString::new(tool).unwrap();
             register_tool(name.as_ptr(), Some(first_arg), std::ptr::null_mut());
         }
+        // GM-4c-3: a tool whose parameter is a grounded number is given
+        // its JSON form, the number with its own sources. This one
+        // answers 1 when its argument is 7 from `count_a` and nothing
+        // from `count_b`, else 0.
+        unsafe extern "C" fn seen(args_json: *const c_char, args_len: usize, _user_data: *mut std::ffi::c_void) -> *mut c_char {
+            let text = String::from_utf8_lossy(std::slice::from_raw_parts(args_json as *const u8, args_len)).into_owned();
+            let argument: Option<serde_json::Value> = serde_json::from_str::<Vec<serde_json::Value>>(&text).ok().and_then(|mut all| all.pop());
+            let as_expected = argument.is_some_and(|argument| {
+                argument["value"] == 7
+                    && argument["sources"].as_array().is_some_and(|sources| sources.len() == 1 && sources[0]["name"] == "count_a")
+            });
+            CString::new(if as_expected { "1" } else { "0" }).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+        }
+        let seen_name = CString::new("seen").unwrap();
+        register_tool(seen_name.as_ptr(), Some(seen), std::ptr::null_mut());
         let mut counted = |agent: &[u8]| -> (i64, Vec<String>) {
             let call: libloading::Symbol<unsafe extern "C" fn(i64, i64, *mut u64, *mut u64) -> i64> =
                 lib.get(agent).expect("resolve the agent");
@@ -534,6 +556,7 @@ fn cdylib_grounded_number_return_carries_its_own_sources() {
         assert_eq!(counted(b"first_count"), (7, vec!["count_a".to_string()]), "the first number's own sources");
         assert_eq!(counted(b"both_counts"), (37, vec!["count_a".to_string(), "count_b".to_string()]), "both operands' sources");
         assert_eq!(counted(b"digits_of_first"), (1, vec!["count_a".to_string()]), "a method on the first number carries its sources");
+        assert_eq!(counted(b"first_as_a_tool_sees_it"), (1, vec!["seen".to_string()]), "a tool is given the number with its own sources");
     }
 }
 
