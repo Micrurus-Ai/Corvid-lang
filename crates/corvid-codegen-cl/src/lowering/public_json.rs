@@ -55,8 +55,12 @@ pub fn native_runtime_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::I
         native_public_json_type(&tool.return_ty, types)
     };
     // A parameter may hold a secret: the runtime call writes it as
-    // `<redacted>` in every record and reveals it only to the tool.
-    result_is_native && tool.params.iter().all(|p| native_form_with_secrets(&p.ty, types))
+    // `<redacted>` in every record and reveals it only to the tool. It is
+    // encoded only, so it may be a grounded value, written with its
+    // sources as the interpreter writes it (grounded methods GM-4c-3).
+    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
+    let sent = Decodable { types: &by_id, secrets: true, grounded: true };
+    result_is_native && tool.params.iter().all(|p| sent.check(&p.ty, &mut HashSet::new()))
 }
 
 struct Decodable<'a, 'types> {
