@@ -603,7 +603,8 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         | Type::ResumeToken(_) => true,
         Type::Map(_, _) => crate::native_string_map(ty),
         Type::Option(inner) => is_native_wide_option_type(ty) || is_refcounted_type_for(inner, question),
-        Type::Grounded(inner) => is_refcounted_type_for(inner, question),
+        // A grounded number is a heap value (grounded methods GM-4a).
+        Type::Grounded(inner) => crate::grounded_scalar(ty) || is_refcounted_type_for(inner, question),
         Type::Tainted(inner) => is_refcounted_type_for(inner, question),
         // Native code represents JsonError as a record of strings.
         Type::JsonError => question == NativeTypeQuestion::Program,

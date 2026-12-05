@@ -153,10 +153,7 @@ pub unsafe extern "C" fn corvid_grounded_attest_int(
     let source = read_corvid_string(source_name);
     let chain =
         crate::provenance::ProvenanceChain::with_retrieval(&source, crate::tracing::now_ms());
-    grounded_handles::set_last_scalar_attestation(grounded_handles::make_attestation(
-        chain, confidence,
-    ));
-    value
+    new_grounded_number(value, grounded_handles::make_attestation(chain, confidence))
 }
 
 #[no_mangle]
@@ -164,14 +161,11 @@ pub unsafe extern "C" fn corvid_grounded_attest_float(
     value: f64,
     source_name: CorvidString,
     confidence: f64,
-) -> f64 {
+) -> i64 {
     let source = read_corvid_string(source_name);
     let chain =
         crate::provenance::ProvenanceChain::with_retrieval(&source, crate::tracing::now_ms());
-    grounded_handles::set_last_scalar_attestation(grounded_handles::make_attestation(
-        chain, confidence,
-    ));
-    value
+    new_grounded_number(value.to_bits() as i64, grounded_handles::make_attestation(chain, confidence))
 }
 
 #[no_mangle]
@@ -179,24 +173,46 @@ pub unsafe extern "C" fn corvid_grounded_attest_bool(
     value: bool,
     source_name: CorvidString,
     confidence: f64,
-) -> bool {
+) -> i64 {
     let source = read_corvid_string(source_name);
     let chain =
         crate::provenance::ProvenanceChain::with_retrieval(&source, crate::tracing::now_ms());
-    grounded_handles::set_last_scalar_attestation(grounded_handles::make_attestation(
-        chain, confidence,
-    ));
-    value
+    new_grounded_number(i64::from(value), grounded_handles::make_attestation(chain, confidence))
 }
 
 extern "C" {
     fn corvid_init_grounded_string_cleanup(forget: extern "C" fn(*mut std::ffi::c_void));
     fn corvid_string_concat(left: CorvidString, right: CorvidString) -> CorvidString;
     fn corvid_track_grounded_string(value: CorvidString);
+    fn corvid_alloc_typed(payload_bytes: i64, typeinfo: *const std::ffi::c_void) -> *mut u8;
+    static corvid_typeinfo_GroundedNumber: u8;
 }
 
 extern "C" fn forget_grounded_pointer(payload: *mut std::ffi::c_void) {
     grounded_handles::forget_pointer_attestation(payload as usize);
+}
+
+/// Give the allocator the callback that forgets a freed value's sources,
+/// before the first grounded string or number that needs it exists.
+fn install_grounded_cleanup() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    // SAFETY: the callback is a plain function that lives for the program.
+    INSTALL.call_once(|| unsafe { corvid_init_grounded_string_cleanup(forget_grounded_pointer) });
+}
+
+/// A grounded number or boolean (grounded methods GM-4a): a new heap value
+/// with one reference, whose 8-byte payload holds `bits` (an `Int`, a
+/// `Float`'s bits, or 0 or 1 for a `Bool`), and whose sources are
+/// `attestation`, keyed by its pointer as a grounded string's are. The
+/// allocator forgets them when it frees the value. Compiled code reads the
+/// payload directly.
+fn new_grounded_number(bits: i64, attestation: std::sync::Arc<grounded_handles::GroundedAttestation>) -> i64 {
+    install_grounded_cleanup();
+    // SAFETY: the allocator returns a live 8-byte payload of this type.
+    let payload = unsafe { corvid_alloc_typed(8, std::ptr::addr_of!(corvid_typeinfo_GroundedNumber).cast()) };
+    unsafe { payload.cast::<i64>().write(bits) };
+    grounded_handles::attach_pointer_attestation(payload as usize, attestation);
+    payload as i64
 }
 
 #[no_mangle]
@@ -216,8 +232,7 @@ unsafe fn attach_string_attestation(
     value: CorvidString,
     attestation: std::sync::Arc<grounded_handles::GroundedAttestation>,
 ) {
-    static INIT_CLEANUP: std::sync::Once = std::sync::Once::new();
-    INIT_CLEANUP.call_once(|| corvid_init_grounded_string_cleanup(forget_grounded_pointer));
+    install_grounded_cleanup();
     corvid_track_grounded_string(value);
     grounded_handles::attach_pointer_attestation(value.descriptor_key(), attestation);
 }
@@ -282,33 +297,18 @@ pub unsafe extern "C" fn corvid_grounded_attest_struct(
     value
 }
 
-/// What `corvid_grounded_field_of` attests: a heap object keyed by its
-/// pointer, or a string descriptor; any other kind is a number or boolean,
-/// whose value itself is not passed.
+/// What `corvid_grounded_sources_attach` attests: a number or boolean,
+/// passed as its bits and answered as a new grounded number; a heap object
+/// keyed by its pointer; or a string descriptor.
+pub const GROUNDED_FIELD_NUMBER: i64 = 0;
 pub const GROUNDED_FIELD_POINTER: i64 = 1;
 pub const GROUNDED_FIELD_STRING: i64 = 2;
 
-/// A field read from a grounded record carries the record's sources
-/// (grounded reads GR-1). `record` is the record's heap pointer; its
-/// attestation, or an empty chain when it has none, is attached to the
-/// field: by pointer for a heap object or string, or as the last scalar
-/// attestation for a number or boolean. Answers `field` unchanged.
-///
-/// # Safety
-/// For `GROUNDED_FIELD_STRING`, `field` must be a live native string
-/// descriptor, as the field slot holds.
-#[no_mangle]
-pub unsafe extern "C" fn corvid_grounded_field_of(field: i64, record: i64, kind: i64) -> i64 {
-    // One source, through the same gathering a method's result uses, so
-    // there is one rule for what a value grounded by others carries.
-    corvid_grounded_sources_begin();
-    corvid_grounded_sources_add(record);
-    corvid_grounded_sources_attach(field, kind)
-}
-
 /// Start gathering the sources of a value grounded by other values: the
 /// result of a builtin method called on a grounded value or given a
-/// grounded argument (grounded methods GM-2).
+/// grounded argument (grounded methods GM-2), a field read from a grounded
+/// record, which carries the record's sources (grounded reads GR-1), and
+/// the result of an operator with a grounded operand (GM-4a).
 #[no_mangle]
 pub extern "C" fn corvid_grounded_sources_begin() {
     grounded_handles::begin_gathering_sources();
@@ -324,8 +324,9 @@ pub extern "C" fn corvid_grounded_sources_add(operand: i64) {
 
 /// Attach the gathered sources, merged, to `value`: by pointer for a heap
 /// object (`GROUNDED_FIELD_POINTER`) or a string (`GROUNDED_FIELD_STRING`),
-/// or as the last scalar attestation for a number or boolean, whose value
-/// itself is not passed. Answers `value` unchanged.
+/// which is answered unchanged. A number or boolean
+/// (`GROUNDED_FIELD_NUMBER`) is passed as its bits and answered as a new
+/// grounded number carrying the sources, with one reference.
 ///
 /// # Safety
 /// For `GROUNDED_FIELD_STRING`, `value` must be a live native string
@@ -339,15 +340,9 @@ pub unsafe extern "C" fn corvid_grounded_sources_attach(value: i64, kind: i64) -
             attach_string_attestation(CorvidString::from_descriptor_word(value as usize), attestation);
         }
         GROUNDED_FIELD_POINTER => grounded_handles::attach_pointer_attestation(value as usize, attestation),
-        // A number or boolean.
-        _ => grounded_handles::set_last_scalar_attestation(attestation),
+        _ => return new_grounded_number(value, attestation),
     }
     value
-}
-
-#[no_mangle]
-pub extern "C" fn corvid_grounded_capture_scalar_handle() -> u64 {
-    grounded_handles::register_handle_for_last_scalar()
 }
 
 #[no_mangle]
@@ -355,10 +350,11 @@ pub unsafe extern "C" fn corvid_grounded_capture_string_handle(value: CorvidStri
     grounded_handles::register_handle_for_pointer(value.descriptor_key())
 }
 
-/// Promote a struct's pointer-keyed attestation into the numeric
-/// handle store. Mirrors `corvid_grounded_capture_string_handle`
-/// — same map, same lookup, just keyed on the raw struct pointer
-/// rather than a string descriptor pointer.
+/// Promote a heap value's pointer-keyed attestation into the numeric
+/// handle store: a record's, or a grounded number's (GM-4a), which is how
+/// a library hands its host that number's own sources. Mirrors
+/// `corvid_grounded_capture_string_handle` — same map, same lookup, just
+/// keyed on the raw pointer rather than a string descriptor pointer.
 #[no_mangle]
 pub extern "C" fn corvid_grounded_capture_struct_handle(value: i64) -> u64 {
     grounded_handles::register_handle_for_pointer(value as usize)
@@ -367,10 +363,7 @@ pub extern "C" fn corvid_grounded_capture_struct_handle(value: i64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grounded_handles::{
-        make_attestation, register_handle_for_last_scalar, release_handle,
-        set_last_scalar_attestation,
-    };
+    use crate::grounded_handles::{attach_pointer_attestation, make_attestation, register_handle_for_pointer, release_handle};
     use crate::provenance::ProvenanceChain;
 
     /// GM-2: a value grounded by several others carries every source once,
@@ -378,7 +371,7 @@ mod tests {
     /// inside another does not disturb it.
     #[test]
     fn gathered_sources_merge_in_order_and_nest() {
-        use crate::grounded_handles::{attach_pointer_attestation, attestation_for_pointer};
+        use crate::grounded_handles::attestation_for_pointer;
         let source = |name: &str, confidence: f64| make_attestation(ProvenanceChain::with_retrieval(name, 1), confidence);
         attach_pointer_attestation(0x1000, source("catalog", 0.9));
         attach_pointer_attestation(0x2000, source("inventory", 0.6));
@@ -398,7 +391,9 @@ mod tests {
         assert_eq!(outer.source_names(), vec!["catalog", "inventory"]);
         assert!((outer.confidence - 0.6).abs() < 1e-9, "the least confidence: {}", outer.confidence);
         // One source, as a field read gathers it.
-        unsafe { corvid_grounded_field_of(0x6000, 0x1000, GROUNDED_FIELD_POINTER) };
+        corvid_grounded_sources_begin();
+        corvid_grounded_sources_add(0x1000);
+        unsafe { corvid_grounded_sources_attach(0x6000, GROUNDED_FIELD_POINTER) };
         assert_eq!(attestation_for_pointer(0x6000).unwrap().source_names(), vec!["catalog"]);
     }
 
@@ -412,8 +407,8 @@ mod tests {
         assert!(chain.has_retrieval());
         assert!(chain.has_source("inventory"));
         assert!(!chain.has_source("absent"));
-        set_last_scalar_attestation(make_attestation(chain, 0.75));
-        let handle = register_handle_for_last_scalar();
+        attach_pointer_attestation(0x7000, make_attestation(chain, 0.75));
+        let handle = register_handle_for_pointer(0x7000);
         let mut names = [std::ptr::null(); 2];
         // SAFETY: the output array has room for both pointers, which the bridge
         // keeps valid until the next transient-string call on this thread.

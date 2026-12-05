@@ -1,0 +1,203 @@
+//! Which uses of a grounded number native code compiles (grounded methods
+//! GM-4a).
+//!
+//! A `Grounded<Int>`, `Grounded<Float>` or `Grounded<Bool>` is a small
+//! heap value in native code, so its sources are found from its pointer
+//! like any other grounded value's. A plain number is a bare number. Code
+//! that took one for the other would read a pointer as a number, so every
+//! place a grounded number may appear is listed here, and a program that
+//! uses one anywhere else is refused by name: by the native-ability scan,
+//! which sends it to the interpreter, and by `compile_to_object`, so
+//! lowering never meets a use it does not handle.
+//!
+//! What is handled: a grounded number made by a tool, a prompt, an agent,
+//! an operator, a field read from a grounded record or a method on a
+//! grounded text, record or list; bound to a name, passed to an agent or
+//! a prompt, returned, used in an operator, or read where its sources are
+//! dropped.
+
+use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrPathSeg, IrStmt};
+use corvid_types::Type;
+
+/// Whether `ty` is a grounded number or boolean: in native code, a heap
+/// value holding the number, with its sources keyed by its pointer.
+pub fn grounded_scalar(ty: &Type) -> bool {
+    matches!(ty, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool | Type::Float))
+}
+
+/// Whether `ty` holds a grounded number inside another type, such as a
+/// list or an option of them.
+fn nests_grounded_number(ty: &Type) -> bool {
+    !grounded_scalar(ty) && ty.mentions(&grounded_scalar)
+}
+
+/// Whether `expr` is an operator whose result is a grounded number: one
+/// with a grounded operand, by the contagion law. The expansion binds its
+/// operands to names and the lowering gathers their sources, so both ask
+/// this.
+pub fn grounded_operator(expr: &IrExpr) -> bool {
+    grounded_scalar(&expr.ty)
+        && matches!(
+            expr.kind,
+            IrExprKind::BinOp { .. } | IrExprKind::WrappingBinOp { .. } | IrExprKind::UnOp { .. } | IrExprKind::WrappingUnOp { .. }
+        )
+}
+
+/// The first use of a grounded number in `ir` that native code does not
+/// compile yet, in words a build error can show; `None` when every use is
+/// one it handles.
+pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<String> {
+    for declared in &ir.types {
+        let fields = declared.fields.iter().chain(declared.variants.iter().flat_map(|variant| &variant.fields));
+        if fields.into_iter().any(|field| field.ty.mentions(&grounded_scalar)) {
+            return Some(format!("a grounded number in a field of `{}`", declared.name));
+        }
+    }
+    for tool in &ir.tools {
+        if tool.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
+            return Some(format!("a grounded number as a parameter of tool `{}`", tool.name));
+        }
+        if nests_grounded_number(&tool.return_ty) {
+            return Some(format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name));
+        }
+    }
+    for prompt in &ir.prompts {
+        if prompt.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&prompt.return_ty) {
+            return Some(format!("a grounded number inside another value in prompt `{}`", prompt.name));
+        }
+    }
+    for agent in &ir.agents {
+        if agent.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&agent.return_ty) {
+            return Some(format!("a grounded number inside another value in the signature of `{}`", agent.name));
+        }
+        if matches!(agent.extern_abi, Some(IrExternAbi::C)) && agent.params.iter().any(|param| grounded_scalar(&param.ty)) {
+            return Some(format!("a grounded number as a parameter of exported agent `{}`", agent.name));
+        }
+        let mut found = None;
+        corvid_ir::for_each_agent_expr(agent, &mut |expr| {
+            if found.is_none() {
+                found = unsupported_in_expr(expr);
+            }
+        });
+        if let Some(found) = found.or_else(|| unsupported_in_block(&agent.body)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn unsupported_in_block(block: &IrBlock) -> Option<String> {
+    block.stmts.iter().find_map(unsupported_in_stmt)
+}
+
+/// A statement binds, returns or discards a grounded number as it would
+/// any heap value. The statements that read their operand as a plain
+/// value are named here; the expressions inside them are judged by
+/// [`unsupported_in_expr`].
+fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
+    let condition = |cond: &IrExpr| {
+        grounded_scalar(&cond.ty).then(|| "a grounded boolean as a condition whose sources were not dropped".to_owned())
+    };
+    match stmt {
+        IrStmt::Let { ty, .. } if nests_grounded_number(ty) => Some(format!("a grounded number inside `{}`", ty.display_name())),
+        IrStmt::Let { .. } | IrStmt::Return { .. } | IrStmt::Expr { .. } | IrStmt::Destructure { .. } => None,
+        IrStmt::Yield { value, .. } => grounded_scalar(&value.ty).then(|| "a grounded number yielded to a stream".to_owned()),
+        IrStmt::If { cond, then_block, else_block, .. } => condition(cond)
+            .or_else(|| unsupported_in_block(then_block))
+            .or_else(|| else_block.as_ref().and_then(unsupported_in_block)),
+        IrStmt::While { cond, body, .. } => condition(cond).or_else(|| unsupported_in_block(body)),
+        IrStmt::For { body, .. } | IrStmt::Atomic { body, .. } => unsupported_in_block(body),
+        IrStmt::Parallel { arms, .. } => arms
+            .iter()
+            .any(|arm| grounded_scalar(&arm.call.ty))
+            .then(|| "a grounded number as the result of a `parallel` arm".to_owned()),
+        IrStmt::Approve { args, .. } => args
+            .iter()
+            .any(|arg| grounded_scalar(&arg.ty))
+            .then(|| "a grounded number as an `approve` argument".to_owned()),
+        IrStmt::Assign { root_ty, path, op, value, .. } => {
+            let indexed_by_one = path.iter().any(|seg| matches!(seg, IrPathSeg::Index(index) if grounded_scalar(&index.ty)));
+            // `total += n` on a grounded number is rebound as
+            // `total = total + n` (`scalar_compound`).
+            if op.is_some() && grounded_scalar(&value.ty) && !crate::native_scalar_compound(stmt) {
+                Some("a compound assignment (`+=`) of a grounded number to a plain one".to_owned())
+            } else if indexed_by_one || (!path.is_empty() && grounded_scalar(&value.ty)) {
+                Some("a grounded number stored inside another value".to_owned())
+            } else {
+                None
+            }
+        }
+        IrStmt::Break { .. } | IrStmt::Continue { .. } | IrStmt::Pass { .. } | IrStmt::Dup { .. } | IrStmt::Drop { .. } => None,
+    }
+}
+
+/// One expression: what it is made by when it is a grounded number, and
+/// how it uses each grounded number directly inside it.
+fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
+    if nests_grounded_number(&expr.ty) {
+        return Some(format!("a grounded number inside `{}`", expr.ty.display_name()));
+    }
+    let takes_one = |operands: &[&IrExpr]| operands.iter().any(|operand| grounded_scalar(&operand.ty));
+    // The operands whose sources an operator's result can carry: a
+    // grounded number, or a grounded text, which is the text itself.
+    let carried = |operands: &[&IrExpr]| {
+        operands.iter().all(|operand| match &operand.ty {
+            Type::Grounded(inner) => grounded_scalar(&operand.ty) || **inner == Type::String,
+            _ => true,
+        })
+    };
+    let other_operand = || Some("an operator whose result is a grounded number or boolean, on a grounded value other than a number, a boolean or a text".to_owned());
+    let mut held_by_another = false;
+    match &expr.kind {
+        // Where the sources are dropped: the number is read.
+        IrExprKind::UnwrapGrounded { .. } => {}
+        IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } => {
+            if takes_one(&[left, right]) && !grounded_scalar(&expr.ty) {
+                return Some("an operator on a grounded number whose result is not a number or boolean".to_owned());
+            }
+            if grounded_scalar(&expr.ty) && !carried(&[left, right]) {
+                return other_operand();
+            }
+        }
+        IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => {
+            if takes_one(&[operand]) && !grounded_scalar(&expr.ty) {
+                return Some("an operator on a grounded number whose result is not a number or boolean".to_owned());
+            }
+            if grounded_scalar(&expr.ty) && !carried(&[operand]) {
+                return other_operand();
+            }
+        }
+        // An agent takes the value itself; a prompt is shown the number.
+        IrExprKind::Call { kind: IrCallKind::Agent { .. } | IrCallKind::Prompt { .. }, .. } => {}
+        IrExprKind::Match { scrutinee, arms } => {
+            if grounded_scalar(&scrutinee.ty) {
+                return Some("a `match` on a grounded number".to_owned());
+            }
+            if arms.iter().any(|arm| arm.guard.as_ref().is_some_and(|guard| grounded_scalar(&guard.ty))) {
+                return Some("a grounded boolean as a condition whose sources were not dropped".to_owned());
+            }
+        }
+        IrExprKind::BuiltinMethod { receiver, args, .. } => {
+            if std::iter::once(&**receiver).chain(args).any(|operand| grounded_scalar(&operand.ty)) {
+                return Some("a built-in method on a grounded number or boolean, or given one (grounded methods GM-4b)".to_owned());
+            }
+        }
+        _ => corvid_ir::for_each_child_expr(expr, &mut |child| held_by_another |= grounded_scalar(&child.ty)),
+    }
+    if held_by_another {
+        return Some("a grounded number passed to or stored in something other than a name, an agent, a prompt or an operator".to_owned());
+    }
+    if !grounded_scalar(&expr.ty) {
+        return None;
+    }
+    let made_as_one = match &expr.kind {
+        IrExprKind::Local { .. } | IrExprKind::Match { .. } => true,
+        IrExprKind::Call { kind, .. } => {
+            matches!(kind, IrCallKind::Agent { .. } | IrCallKind::Tool { .. } | IrCallKind::Prompt { .. })
+        }
+        IrExprKind::BuiltinMethod { receiver, args, .. } => crate::grounded_method_call(&expr.ty, receiver, args),
+        IrExprKind::FieldAccess { target, .. } => matches!(target.ty, Type::Grounded(_)),
+        _ => grounded_operator(expr),
+    };
+    (!made_as_one).then(|| "a grounded number made by something other than a tool, a prompt, an agent, an operator, a field of a grounded record or a method on a grounded value".to_owned())
+}

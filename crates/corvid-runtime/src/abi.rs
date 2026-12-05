@@ -60,7 +60,6 @@ use crate::catalog_c_api::{
     corvid_grounded_attest_float as _corvid_grounded_attest_float_marker,
     corvid_grounded_attest_int as _corvid_grounded_attest_int_marker,
     corvid_grounded_attest_string as _corvid_grounded_attest_string_marker,
-    corvid_grounded_capture_scalar_handle as _corvid_grounded_capture_scalar_handle_marker,
     corvid_grounded_capture_string_handle as _corvid_grounded_capture_string_handle_marker,
     corvid_grounded_confidence as _corvid_grounded_confidence_marker,
     corvid_grounded_release as _corvid_grounded_release_marker,
@@ -142,12 +141,11 @@ fn _depends_on_ffi_bridge() {
     let _ = _corvid_grounded_attest_int_marker
         as unsafe extern "C" fn(i64, CorvidString, f64) -> i64;
     let _ = _corvid_grounded_attest_float_marker
-        as unsafe extern "C" fn(f64, CorvidString, f64) -> f64;
+        as unsafe extern "C" fn(f64, CorvidString, f64) -> i64;
     let _ = _corvid_grounded_attest_bool_marker
-        as unsafe extern "C" fn(bool, CorvidString, f64) -> bool;
+        as unsafe extern "C" fn(bool, CorvidString, f64) -> i64;
     let _ = _corvid_grounded_attest_string_marker
         as unsafe extern "C" fn(CorvidString, CorvidString, f64) -> CorvidString;
-    let _ = _corvid_grounded_capture_scalar_handle_marker as extern "C" fn() -> u64;
     let _ = _corvid_grounded_capture_string_handle_marker
         as unsafe extern "C" fn(CorvidString) -> u64;
     let _ = _corvid_register_approver_marker

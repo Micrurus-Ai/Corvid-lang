@@ -603,9 +603,11 @@ pub(crate) fn is_refcounted(ty: &Type) -> bool {
         Type::Option(inner) => {
             matches!(&**inner, Type::Int | Type::Bool | Type::Float) || is_refcounted(inner)
         }
-        // The string descriptor owns one reference independently of any
-        // host handle captured for its provenance.
-        Type::Grounded(inner) if **inner == Type::String => true,
+        // A grounded number is a heap value of its own (grounded methods
+        // GM-4a). Every other grounded value is the value itself, counted
+        // as its plain type is: a grounded record or list was not counted
+        // here before, so it was never released.
+        Type::Grounded(inner) => crate::grounded_scalar(ty) || is_refcounted(inner),
         _ => false,
     }
 }

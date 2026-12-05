@@ -28,6 +28,8 @@ pub use currency_methods::is_native_currency_method;
 pub mod decimal_methods;
 pub use decimal_methods::is_native_decimal_method;
 pub mod dup_drop;
+pub mod grounded_number;
+pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
@@ -103,6 +105,14 @@ pub fn compile_to_object(
                 ));
             }
         }
+    }
+    // A grounded number is a heap value, and only the uses listed in
+    // `grounded_number` are lowered as one (grounded methods GM-4a).
+    if let Some(found) = unsupported_grounded_number_use(ir) {
+        return Err(CodegenError::not_supported(
+            format!("{found}: native code does not carry a grounded number's sources there yet"),
+            span_zero(),
+        ));
     }
     // Run the ownership analysis pass before codegen.
     // Output is a transformed IrFile with borrow_sig populated on
@@ -315,15 +325,6 @@ pub fn grounded_method_call(result: &corvid_types::Type, receiver: &corvid_ir::I
     use corvid_types::Type;
     matches!(result, Type::Grounded(_))
         && std::iter::once(receiver).chain(args).any(|operand| matches!(operand.ty, Type::Grounded(_)))
-}
-
-/// Whether `ty` is a grounded number or boolean. Native code holds one as a
-/// bare value whose sources sit in one "most recent scalar" slot, so they
-/// cannot be found from the value: a method on one is refused natively
-/// (GM-2), never run with another value's sources.
-pub fn grounded_scalar(ty: &corvid_types::Type) -> bool {
-    use corvid_types::Type;
-    matches!(ty, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool | Type::Float))
 }
 
 /// Concatenating a grounded string needs ownership and provenance for the new value.

@@ -124,8 +124,6 @@ pub(in crate::lowering) const BEGIN_DIRECT_OBSERVATION_SYMBOL: &str =
     "corvid_begin_direct_observation";
 pub(in crate::lowering) const FINISH_DIRECT_OBSERVATION_SYMBOL: &str =
     "corvid_finish_direct_observation";
-pub(in crate::lowering) const GROUNDED_CAPTURE_SCALAR_HANDLE_SYMBOL: &str =
-    "corvid_grounded_capture_scalar_handle";
 pub(in crate::lowering) const GROUNDED_CAPTURE_STRING_HANDLE_SYMBOL: &str =
     "corvid_grounded_capture_string_handle";
 pub(in crate::lowering) const GROUNDED_ATTEST_INT_SYMBOL: &str = "corvid_grounded_attest_int";
