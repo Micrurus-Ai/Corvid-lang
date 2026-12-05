@@ -3460,11 +3460,14 @@ fn grounded_returns_require_a_source_on_every_reachable_path() {
 /// ones is not laundered by them.
 #[test]
 fn a_grounded_value_read_out_of_a_list_or_record_keeps_its_proven_source() {
-    let prefix = "effect retrieval:\n    data: grounded\n\ntool lookup(q: String) -> Grounded<Int> uses retrieval\ntool unverified() -> Grounded<Int>\n\ntype Tally:\n    label: String\n    seen: Grounded<Int>\n\ntype Pair:\n    first: Grounded<Int>\n    second: Grounded<Int>\n\nagent pick(q: String) -> Grounded<Int>:\n";
+    let prefix = "effect retrieval:\n    data: grounded\n\ntool lookup(q: String) -> Grounded<Int> uses retrieval\ntool unverified() -> Grounded<Int>\n\ntype Tally:\n    label: String\n    seen: Grounded<Int>\n\ntype Pair:\n    first: Grounded<Int>\n    second: Grounded<Int>\n\ntype Holder:\n    own: Grounded<Int>\n    inner: Tally\n\nagent pick(q: String) -> Grounded<Int>:\n";
     for body in [
         "    counts = [lookup(q), lookup(q)]\n    return counts[0]",
         "    tally = Tally(\"reports\", lookup(q))\n    return tally.seen",
         "    counts = [lookup(q)]\n    tally = Tally(\"reports\", counts[0])\n    return tally.seen + counts[0]",
+        // A plain field given a variable does not stand in the way: the
+        // declaration says `label` cannot hold a grounded value.
+        "    label = q + \"!\"\n    tally = Tally(label, lookup(q))\n    return tally.seen",
     ] {
         let checked = check(&format!("{prefix}{body}\n"));
         assert!(checked.errors.is_empty(), "{body}: {:?}", checked.errors);
@@ -3472,6 +3475,10 @@ fn a_grounded_value_read_out_of_a_list_or_record_keeps_its_proven_source() {
     for body in [
         "    counts = [lookup(q), unverified()]\n    return counts[1]",
         "    pair = Pair(lookup(q), unverified())\n    return pair.second",
+        // A plain field does not vouch for a grounded one.
+        "    label = q + \"!\"\n    tally = Tally(label, unverified())\n    return tally.seen",
+        // A field of a declared type that holds a grounded value is asked.
+        "    inner = Tally(\"x\", unverified())\n    outer = Holder(lookup(q), inner)\n    return outer.inner.seen",
         "    counts = [unverified()]\n    return counts[0]",
     ] {
         let checked = check(&format!("{prefix}{body}\n"));

@@ -271,6 +271,26 @@ fn expr_is_grounded(
                         // read, and the analysis does not know which
                         // field is which.
                         corvid_resolve::DeclKind::Type | corvid_resolve::DeclKind::Variant => {
+                            // The declaration says which fields can hold a
+                            // grounded value. Each of those must be given
+                            // a proven source; a field of a plain type,
+                            // such as a `String` label, is not asked.
+                            if let Some(fields) = constructor_fields(file, &entry.name, entry.kind).filter(|fields| fields.len() == args.len()) {
+                                let mut proven = false;
+                                for (arg, field) in args.iter().zip(fields) {
+                                    if !may_hold_grounded(&field.ty, file, &mut HashSet::new()) {
+                                        continue;
+                                    }
+                                    if expr_is_grounded(arg, file, resolved, registry, grounded) {
+                                        proven = true;
+                                    } else if !matches!(arg, corvid_ast::Expr::Literal { .. }) {
+                                        return false;
+                                    }
+                                }
+                                return proven;
+                            }
+                            // No declaration to read (an imported type):
+                            // every argument must be proven or a literal.
                             let mut proven = false;
                             for arg in args {
                                 if expr_is_grounded(arg, file, resolved, registry, grounded) {
@@ -476,6 +496,48 @@ fn holds_grounded_type_ref(ty: &corvid_ast::TypeRef) -> bool {
     match ty {
         corvid_ast::TypeRef::Generic { args, .. } => is_grounded_type_ref(ty) || args.iter().any(holds_grounded_type_ref),
         _ => false,
+    }
+}
+
+/// The declared fields a constructor call fills, in order: a record's, or
+/// one variant's of a sum type. `None` when the file does not declare it.
+fn constructor_fields<'a>(
+    file: &'a corvid_ast::File,
+    name: &str,
+    kind: corvid_resolve::DeclKind,
+) -> Option<&'a [corvid_ast::Field]> {
+    file.decls.iter().find_map(|decl| {
+        let corvid_ast::Decl::Type(declared) = decl else { return None };
+        match kind {
+            corvid_resolve::DeclKind::Type => (declared.name.name == name && declared.variants.is_empty()).then_some(&declared.fields[..]),
+            _ => declared.variants.iter().find(|variant| variant.name.name == name).map(|variant| &variant.fields[..]),
+        }
+    })
+}
+
+/// Whether a value of the written type can hold a grounded value: the
+/// type says `Grounded`, or names a declared type one of whose fields can.
+/// A built-in plain type cannot. `seen` stops a type that names itself.
+fn may_hold_grounded<'a>(ty: &'a corvid_ast::TypeRef, file: &'a corvid_ast::File, seen: &mut HashSet<&'a str>) -> bool {
+    match ty {
+        corvid_ast::TypeRef::Generic { args, .. } => {
+            is_grounded_type_ref(ty) || args.iter().any(|arg| may_hold_grounded(arg, file, seen))
+        }
+        corvid_ast::TypeRef::Named { name, .. } => {
+            if !seen.insert(name.name.as_str()) {
+                return false;
+            }
+            file.decls.iter().any(|decl| {
+                let corvid_ast::Decl::Type(declared) = decl else { return false };
+                declared.name.name == name.name
+                    && (declared.alias.as_ref().is_some_and(|alias| may_hold_grounded(alias, file, seen))
+                        || declared.fields.iter().any(|field| may_hold_grounded(&field.ty, file, seen))
+                        || declared.variants.iter().flat_map(|variant| &variant.fields).any(|field| may_hold_grounded(&field.ty, file, seen)))
+            })
+        }
+        // A weak reference, a function, a tensor or a qualified name from
+        // another module: not read here, so taken as able to hold one.
+        _ => true,
     }
 }
 
