@@ -249,11 +249,15 @@ fn run_callback(
         .map_err(|e| e.to_string())?;
 
     // A provider declared with `keep_token:` keeps the person's access
-    // token, in memory, for `by.token(...)`; every other token is dropped.
+    // token for `by.token(...)`, and, declared `refreshed`, its refresh
+    // token (C3b); every other token is dropped.
     if ctx.kept_providers.contains(provider) {
         if let Some(token) = identity.access_token.clone() {
             let expires_ms = identity.access_expires_in.map(|secs| at.saturating_add(secs.saturating_mul(1000)));
-            ctx.caller_tokens.keep(&provisioned.actor.id, provider, token, expires_ms);
+            let refresh = identity.refresh_token.clone().filter(|_| ctx.refreshed_providers.contains(provider));
+            if let Err(error) = ctx.caller_tokens.keep(&provisioned.actor.id, provider, token, expires_ms, refresh) {
+                eprintln!("corvid serve: a provider token could not be stored, so it lasts only until a restart: {error}");
+            }
         }
     }
 
@@ -294,6 +298,15 @@ async fn logout(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Resp
         if let Ok(resolution) = ctx.auth.resolve_session_cookie(&token, &trace, at) {
             if ctx.auth.revoke_session(&resolution.session.id, at).is_err() {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            // Signed out of every session: the provider tokens kept for
+            // them go too, so a stored credential never outlives the
+            // person's last session (user credentials C3a).
+            let actor = &resolution.session.actor_id;
+            if matches!(ctx.auth.has_live_session(actor, at), Ok(false)) {
+                if let Err(error) = ctx.caller_tokens.forget(actor) {
+                    eprintln!("corvid serve: the kept tokens of a person who signed out could not be removed: {error}");
+                }
             }
         }
     }
@@ -409,6 +422,13 @@ mod tests {
             fn fetch_userinfo(&self, _u: &str, _a: &str) -> Result<serde_json::Value, String> {
                 Err("x".into())
             }
+            fn refresh(
+                &self,
+                _c: &OAuthProviderConfig,
+                _r: &str,
+            ) -> Result<super::super::identity::TokenResponse, crate::serve_auth::identity::RefreshFailure> {
+                Err(crate::serve_auth::identity::RefreshFailure::Unavailable("x".into()))
+            }
         }
         AuthContext {
             auth: Arc::new(SessionAuthRuntime::open_in_memory().unwrap()),
@@ -432,6 +452,7 @@ mod tests {
             post_login_redirect: "/".to_string(),
             delegation_cap_secs: None,
             kept_providers: Default::default(),
+            refreshed_providers: Default::default(),
             caller_tokens: Default::default(),
         }
     }
@@ -510,6 +531,10 @@ mod callback_tests {
         fn fetch_userinfo(&self, _u: &str, _a: &str) -> Result<serde_json::Value, String> {
             Ok(self.userinfo.clone())
         }
+
+        fn refresh(&self, _c: &OAuthProviderConfig, _r: &str) -> Result<TokenResponse, crate::serve_auth::identity::RefreshFailure> {
+            Err(crate::serve_auth::identity::RefreshFailure::Unavailable("unused".to_string()))
+        }
     }
 
     fn oidc_config() -> OAuthProviderConfig {
@@ -567,6 +592,7 @@ mod callback_tests {
             post_login_redirect: "/".to_string(),
             delegation_cap_secs: None,
             kept_providers: Default::default(),
+            refreshed_providers: Default::default(),
             caller_tokens: Default::default(),
         }
     }
@@ -611,6 +637,7 @@ mod callback_tests {
                 access_token: "at".to_string(),
                 id_token: Some(id_token(&idp, "sub-1", nonce, "ada@example.com")),
                 expires_in: None,
+                refresh_token: None,
             },
             userinfo: serde_json::Value::Null,
         });
@@ -658,6 +685,7 @@ mod callback_tests {
                 access_token: "at".to_string(),
                 id_token: Some(id_token(&idp, "sub-1", nonce, "ada@example.com")),
                 expires_in: None,
+                refresh_token: None,
             },
             userinfo: serde_json::Value::Null,
         });
@@ -686,6 +714,7 @@ mod callback_tests {
                 access_token: "at".to_string(),
                 id_token: Some(id_token(&idp, "sub-1", "attacker-nonce", "e@x.com")),
                 expires_in: None,
+                refresh_token: None,
             },
             userinfo: serde_json::Value::Null,
         });
@@ -711,6 +740,7 @@ mod callback_tests {
                 access_token: "at".to_string(),
                 id_token: Some(idp.mint_tampered_signature()),
                 expires_in: None,
+                refresh_token: None,
             },
             userinfo: serde_json::Value::Null,
         });
@@ -737,6 +767,7 @@ mod callback_tests {
                 access_token: "at".to_string(),
                 id_token: Some(id_token(&idp, "sub-1", nonce, "ada@example.com")),
                 expires_in: None,
+                refresh_token: None,
             },
             userinfo: serde_json::Value::Null,
         });
@@ -781,6 +812,7 @@ mod callback_tests {
                 access_token: "gho_token".to_string(),
                 id_token: None,
                 expires_in: None,
+                refresh_token: None,
             },
             userinfo: serde_json::json!({ "id": 4210, "login": "ada", "email": "ada@x.com" }),
         });
@@ -805,14 +837,24 @@ mod callback_tests {
 
     /// User credentials C2: sign-in keeps the access token only for a
     /// provider declared with `keep_token:`, for that person, until the
-    /// provider's stated expiry.
+    /// provider's stated expiry. C3b: the refresh token is kept only for a
+    /// provider declared `refreshed`, which renews the token once expired.
     #[test]
     fn a_kept_providers_token_is_kept_for_the_person_and_no_other() {
-        let sign_in = |kept: bool| {
+        use corvid_runtime::caller_tokens::{Renewed, Renewer};
+        let reads = tokio::runtime::Runtime::new().unwrap();
+        // What a read returns now, and once the token has expired, with a
+        // renewer that answers with the refresh token it was given.
+        let sign_in = |kept: bool, refreshed: bool| {
             let idp = MockIdp::new("unused", "unused");
             let auth = Arc::new(SessionAuthRuntime::open_in_memory().unwrap());
             let gateway = Arc::new(StubGateway {
-                token: TokenResponse { access_token: "gho_kept".to_string(), id_token: None, expires_in: Some(3600) },
+                token: TokenResponse {
+                    access_token: "gho_kept".to_string(),
+                    id_token: None,
+                    expires_in: Some(3600),
+                    refresh_token: Some("ghr_kept".to_string()),
+                },
                 userinfo: serde_json::json!({ "id": 4210, "login": "ada", "email": "ada@x.com" }),
             });
             let mut context =
@@ -820,12 +862,26 @@ mod callback_tests {
             if kept {
                 context.kept_providers.insert("github".to_string());
             }
+            if refreshed {
+                context.refreshed_providers.insert("github".to_string());
+            }
+            let renewer: Renewer = Arc::new(|_, refresh: corvid_crypto::Secret| {
+                let token = format!("renewed with {}", refresh.expose_text().unwrap_or_default());
+                Box::pin(async move { Ok(Renewed { token: corvid_crypto::Secret::from_text(token), expires_ms: None, refresh: None }) })
+            });
+            context.caller_tokens.set_renewer(renewer);
             let state = seed_login_state(&auth, "1", "n");
             let token = run_callback(&context, &userinfo_config(), "github", "c", &state, "cb", "t").expect("login").session_token;
             let actor = auth.resolve_session_cookie(&token, "check", now_ms()).unwrap().actor.id;
-            context.caller_tokens.get(&actor, "github", now_ms()).and_then(|s| s.expose_text().map(str::to_string))
+            let read = |at: u64| reads.block_on(context.caller_tokens.get(&actor, "github", at)).and_then(|s| s.expose_text().map(str::to_string));
+            (read(now_ms()), read(now_ms() + 3_600_000))
         };
-        assert_eq!(sign_in(true), Some("gho_kept".to_string()));
-        assert_eq!(sign_in(false), None, "without `keep_token:` sign-in keeps nothing");
+        assert_eq!(sign_in(true, false), (Some("gho_kept".to_string()), None), "kept until it expires, then gone");
+        assert_eq!(sign_in(false, false), (None, None), "without `keep_token:` sign-in keeps nothing");
+        assert_eq!(
+            sign_in(true, true),
+            (Some("gho_kept".to_string()), Some("renewed with ghr_kept".to_string())),
+            "a `refreshed` provider keeps the refresh token and renews with it"
+        );
     }
 }

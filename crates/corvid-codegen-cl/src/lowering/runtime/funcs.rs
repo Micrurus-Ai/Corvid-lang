@@ -13,6 +13,22 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub release: FuncId,
     pub string_concat: FuncId,
     pub grounded_string_concat: FuncId,
+    /// `corvid_grounded_capture_struct_handle(pointer)`: the handle an
+    /// exported function stores for its host, for a grounded record or a
+    /// grounded number (grounded methods GM-4a).
+    pub grounded_capture_pointer_handle: FuncId,
+    /// `corvid_grounded_sources_begin()`, `_add(operand)` and
+    /// `_attach(value, kind)`: a value grounded by others carries their
+    /// merged sources: a builtin method's result (grounded methods GM-2),
+    /// a field read from a grounded record (GR-1) and an operator's result
+    /// (GM-4a). A number or boolean is answered as a new grounded number.
+    pub grounded_sources_begin: FuncId,
+    pub grounded_sources_add: FuncId,
+    /// `corvid_grounded_sources_derive(op)`: an operator's result carries
+    /// one derived entry holding its operands' chains, as the interpreter
+    /// records it.
+    pub grounded_sources_derive: FuncId,
+    pub grounded_sources_attach: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
     pub equality_layouts: std::cell::RefCell<HashMap<Type, cranelift_module::DataId>>,
@@ -90,6 +106,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Secret` (native dispatch N3).
     pub secret_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_GroundedNumber`: the type of a
+    /// slot that holds a grounded number (grounded methods GM-4c-1).
+    pub grounded_number_typeinfo: cranelift_module::DataId,
     /// `corvid_outage_flag`: 1 while a failure is held. The test after a
     /// call or operation that can fail loads it rather than calling the
     /// runtime (library failures LF-3).
@@ -186,7 +205,6 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub budget_scope_end: FuncId,
     /// Each agent's `@budget`, exact, for the scope around a call to it.
     pub agent_budgets: HashMap<DefId, corvid_decimal::Decimal>,
-    pub grounded_capture_scalar_handle: FuncId,
     pub grounded_capture_string_handle: FuncId,
     pub grounded_attest_int: FuncId,
     pub grounded_attest_bool: FuncId,

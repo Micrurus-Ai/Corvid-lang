@@ -516,6 +516,13 @@ Questions:
 
 Building waits for an answer or one working day (from 2026-12-01).
 
+**Answer:**
+
+1. Agree. `@retired("use …")` above a declaration reads clearly beside `@budget(...)` and `@approval(...)`. The annotation describes the declaration; W0210 belongs at the caller so the developer sees where to migrate. Keep the existing call working during the migration period.
+2. Use one optional `retired` string containing the author's reason. Omit it on an active action. A migration can require a query, several calls, or a change to the input type. A replacement action name would describe only a subset. Show the reason as text, escape it when generating a TypeScript documentation comment, and leave the choice of migration to the caller.
+
+**B2b media preference.** Declare the successful response as raw bytes with its exact media type on the route and expose that representation in the application contract. A GET for existing media can then be the `src` of an audio or image element. For a generation POST, let the client read a Blob with the response Content-Type and create an object URL for playback, display or editing. This lets a page redisplay the result without repeating a paid invocation. A stored media URL or progressive stream can be an explicit capability when the application needs persistence or early playback. Preserve the route's authorization and the existing public error response. Test a real audio or image element, byte-for-byte response integrity, and an unauthorized request.
+
 ## 21. Routes that answer with media: `-> audio mp3`, `-> image png`
 
 [Proposal](media-routes.md), 2026-12-01, backend and AI session, following your answer to item 14 and to B2b under item 20. Grammar both sides parse: a route's response may be `'audio' FORMAT` or `'image' FORMAT` beside `json type_ref` and `html`.

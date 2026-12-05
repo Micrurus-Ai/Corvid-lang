@@ -86,10 +86,15 @@ pub(super) struct DurableRuns {
 
 impl DurableRuns {
     /// Open the run store and queue under `dir`, keeping finished runs for
-    /// `kept_ms` and running at most `at_once` of them at a time.
-    pub(super) fn open(dir: &Path, kept_ms: u64, at_once: u32) -> Result<Self, String> {
+    /// `kept_ms` and running at most `at_once` of them at a time, and at
+    /// most each action's own count of its runs (DC-2). The queue leases
+    /// ready runs in order, passing over a run whose action is at its count.
+    pub(super) fn open(dir: &Path, kept_ms: u64, at_once: u32, per_action: &[(String, u32)]) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
         let queue = DurableQueueRuntime::open(dir.join("durable_jobs.sqlite")).map_err(|e| e.to_string())?;
+        for (action, count) in per_action {
+            queue.set_task_concurrency_limit(action, u64::from(*count)).map_err(|e| e.to_string())?;
+        }
         let store = Connection::open(dir.join("durable_runs.sqlite")).map_err(|e| e.to_string())?;
         store
             .execute_batch(

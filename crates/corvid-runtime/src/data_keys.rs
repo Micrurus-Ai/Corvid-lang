@@ -28,6 +28,21 @@ impl crate::Runtime {
     /// The data key of `database`, read from the secret store under
     /// `secret` the first time and cached after.
     pub fn data_key(&self, database: &str, secret: &str) -> Result<Arc<DataKey>, String> {
+        self.declared_key(&format!("database `{database}`"), secret)
+    }
+
+    /// The key an `identity` block declares for its kept tokens (user
+    /// credentials C3a), with its previous one while rotating.
+    pub fn identity_keyring(&self, identity: &str, current: &str, previous: Option<&str>) -> Result<corvid_crypto::Keyring, String> {
+        let owner = format!("identity `{identity}`");
+        let current = self.declared_key(&owner, current)?;
+        let previous = previous.map(|secret| self.declared_key(&owner, secret)).transpose()?;
+        Ok(corvid_crypto::Keyring::new(current, previous))
+    }
+
+    /// The key `owner` ("database `billing`", "identity `users`")
+    /// declares under `secret`, read once and cached by secret name.
+    fn declared_key(&self, owner: &str, secret: &str) -> Result<Arc<DataKey>, String> {
         let mut keys = self.data_keys.keys.lock().map_err(|_| "the data key cache is unusable".to_string())?;
         if let Some(key) = keys.get(secret) {
             return Ok(key.clone());
@@ -35,13 +50,13 @@ impl crate::Runtime {
         let read = self.secrets.read_env(secret).map_err(|e| e.to_string())?;
         let Some(text) = read.value else {
             return Err(format!(
-                "database `{database}` declares `encryption: key(secret(\"{secret}\"))`, but `{secret}` is not set; set it to 32 random bytes in base64, such as `openssl rand -base64 32` prints"
+                "{owner} declares `encryption: key(secret(\"{secret}\"))`, but `{secret}` is not set; set it to 32 random bytes in base64, such as `corvid keys new` prints"
             ));
         };
         let mut text = text;
         let key = DataKey::from_base64(&text);
         corvid_crypto::wipe_text(&mut text);
-        let key = Arc::new(key.map_err(|problem| format!("database `{database}`'s data key `{secret}`: {problem}"))?);
+        let key = Arc::new(key.map_err(|problem| format!("{owner}'s data key `{secret}`: {problem}"))?);
         keys.insert(secret.to_string(), key.clone());
         Ok(key)
     }

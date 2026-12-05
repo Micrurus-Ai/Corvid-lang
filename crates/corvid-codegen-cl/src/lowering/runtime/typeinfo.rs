@@ -306,6 +306,10 @@ pub fn typeinfo_data_for_refcounted_payload(
         Type::String | Type::Decimal | Type::Duration | Type::Instant | Type::TimeZone | Type::ZonedTime | Type::Currency | Type::Locale | Type::Bytes => Some(runtime.string_typeinfo),
         // Native dispatch N3 — a secret is the runtime's own object.
         Type::Secret => Some(runtime.secret_typeinfo),
+        // A grounded number is the runtime's own heap value (GM-4a);
+        // every other grounded value is the value itself.
+        ty if crate::grounded_scalar(ty) => Some(runtime.grounded_number_typeinfo),
+        Type::Grounded(inner) => typeinfo_data_for_refcounted_payload(inner, runtime),
         // Native local models NL-1 — a tensor is the runtime's own object.
         // NL-3b — an embedding is a tensor with its model's identity.
         Type::Tensor { .. } | Type::Embedding(_) => Some(runtime.tensor_typeinfo),

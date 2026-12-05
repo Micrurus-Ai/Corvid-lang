@@ -57,7 +57,7 @@ pub use law_check::{
 };
 pub use repl::type_source;
 pub use builtin_methods::{
-    builtin_method, builtin_type_method, builtin_type_receiver, decimal_rounding_mode, duration_reading_unit, failure_fields, is_hmac_key_type, json_error_fields, number_literal_text, refine_builtin_method_kind, regex_match_fields, segment_fields, text_chunk_fields, type_method,
+    builtin_method, builtin_method_on, builtin_type_method, builtin_type_receiver, decimal_rounding_mode, duration_reading_unit, failure_fields, is_hmac_key_type, json_error_fields, number_literal_text, refine_builtin_method_kind, regex_match_fields, segment_fields, text_chunk_fields, type_method,
     BuiltinMethodKind, BuiltinMethodSig, FAILURE_KIND_TYPE_ID, FAILURE_TYPE_ID, JSON_ERROR_TYPE_ID, REGEX_MATCH_TYPE_ID, RESPONSE_FIELDS,
     RESPONSE_RECORD_IDS, MODEL_OUTPUTS_RECORD_IDS, RESPONSE_TYPE_ID, SEGMENT_TYPE_ID, MODEL_OUTPUTS_TYPE_ID, RANKED_TYPE_ID, TEXT_CHUNK_TYPE_ID,
 };

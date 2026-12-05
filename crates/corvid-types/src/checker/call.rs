@@ -1039,6 +1039,14 @@ impl<'a> Checker<'a> {
                 return (**inner).clone();
             }
         }
+        // Grounded methods GM-1: a builtin method on a `Grounded<T>` is the
+        // method on `T`, and its result is grounded by the receiver.
+        let lookup = crate::builtin_methods::builtin_method_on(&recv_ty, &method_name.name);
+        let through_grounded = lookup.as_ref().is_some_and(|(_, lifted)| *lifted);
+        let recv_ty = match recv_ty {
+            Type::Grounded(inner) if through_grounded => *inner,
+            other => other,
+        };
         // A `Secret` has no method that returns its text; the table's
         // methods on it return another secret or a `Bool`.
         if let Some(ty) = self.refuse_secret_method(&recv_ty, method_name, args) {
@@ -1047,7 +1055,10 @@ impl<'a> Checker<'a> {
         // Builtin-method table (slice 45c): methods on built-in
         // receiver types resolve here — one shared table drives the
         // checker, the lowerer, and the interpreter.
-        if let Some(sig) = crate::builtin_methods::builtin_method(&recv_ty, &method_name.name) {
+        if let Some((sig, _)) = lookup {
+            // A grounded argument grounds the result too, as a grounded
+            // operand does.
+            let mut grounded_call = through_grounded;
             if args.len() != sig.params.len() {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ArityMismatch {
@@ -1066,7 +1077,7 @@ impl<'a> Checker<'a> {
             // which one table parameter cannot say.
             if sig.kind.is_hmac() {
                 self.check_hmac_key(&method_name.name, &args[0]);
-                return sig.ret;
+                return if grounded_call { crate::builtin_methods::grounded_method_result(sig.ret) } else { sig.ret };
             }
             // Sequential signature refinement (45j): `fold`'s
             // accumulator type comes from its checked `init`
@@ -1081,6 +1092,9 @@ impl<'a> Checker<'a> {
                 let param_ty = sig.params[i].clone();
                 let arg = &args[i];
                 let got = self.check_expr_as(arg, Some(&param_ty));
+                if matches!(got, Type::Grounded(_)) && !matches!(param_ty, Type::Grounded(_)) {
+                    grounded_call = true;
+                }
                 if i == 0 {
                     first_arg_ty = got.clone();
                 }
@@ -1142,7 +1156,7 @@ impl<'a> Checker<'a> {
             if sig.kind == BuiltinMethodKind::CallerToken {
                 self.check_kept_provider(args, span);
             }
-            return sig.ret;
+            return if grounded_call { crate::builtin_methods::grounded_method_result(sig.ret) } else { sig.ret };
         }
 
         let recv_def_id = match recv_ty {

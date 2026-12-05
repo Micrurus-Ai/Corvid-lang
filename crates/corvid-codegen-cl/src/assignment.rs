@@ -68,6 +68,11 @@ pub fn native_list_append(receiver: &corvid_types::Type, item: &corvid_types::Ty
     if **element == Type::Float && *item == Type::Int {
         return true;
     }
+    // A grounded number is a heap value of the runtime's own type, which
+    // the list's type info names for its items (GM-4c-1).
+    if element.as_ref() == item && crate::grounded_scalar(item) {
+        return true;
+    }
     // These slots have a concrete native representation and, for heap
     // elements, a corresponding list element destructor and tracer.
     element.as_ref() == item

@@ -375,7 +375,9 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
 /// GR-1): bind its arguments to locals, call each arm's lifted guard with
 /// them in order, and assign the arm that held (a `_` arm ends the chain;
 /// -1 when none held) to a local the call carries as `route_arm`. The
-/// ownership pass runs after this, so it treats the guard calls like any.
+/// ownership pass runs after this, so it treats the guard calls like any,
+/// and the chain is expanded like any statements, so a guard that can fail
+/// unwinds like any failing call.
 pub(super) fn choose_route_arm(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
     let IrExprKind::Call { kind: corvid_ir::IrCallKind::Prompt { def_id, route_arm }, args, .. } = &mut expr.kind else { return };
     if route_arm.is_some() {
@@ -414,6 +416,11 @@ pub(super) fn choose_route_arm(expr: &mut IrExpr, cx: &Cx, next: &mut u32, outpu
             }
         });
     }
-    output.extend(chain.unwrap_or_default());
+    // The chain goes through the expansion like any statements, so a guard
+    // that can fail (it calls a tool or a prompt) is hoisted and tested,
+    // and unwinds like any failing call (native prompt routes GR-2).
+    let mut chosen = IrBlock { stmts: chain.unwrap_or_default(), span };
+    super::propagation::expand_block(&mut chosen, cx, next);
+    output.extend(chosen.stmts);
     *route_arm = Some(arm_id);
 }

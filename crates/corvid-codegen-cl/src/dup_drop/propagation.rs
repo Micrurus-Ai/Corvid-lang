@@ -111,8 +111,35 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
     block.stmts = output;
 }
 
+/// Bind each operand of a value grounded by its operands to a name, in
+/// order, unless it is already a name or a literal, so evaluation order is
+/// unchanged. The lowering reads each grounded operand's sources from its
+/// name before the operation consumes it: a builtin method (grounded
+/// methods GM-2) and an operator whose result is a grounded number
+/// (GM-4a).
+fn bind_grounded_operands<'a>(operands: impl Iterator<Item = &'a mut IrExpr>, next: &mut u32, output: &mut Vec<IrStmt>) {
+    use IrExprKind::{Literal, Local};
+    for operand in operands {
+        if matches!(operand.kind, Local { .. } | Literal(_)) {
+            continue;
+        }
+        let local_id = LocalId(*next);
+        *next += 1;
+        let name = "__corvid_grounded_operand".to_owned();
+        let local = IrExpr { kind: Local { local_id, name: name.clone() }, ty: operand.ty.clone(), span: operand.span };
+        output.push(IrStmt::Let {
+            local_id,
+            name,
+            ty: operand.ty.clone(),
+            span: operand.span,
+            value: std::mem::replace(operand, local),
+        });
+    }
+}
+
 pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
     use IrExprKind::*;
+    let grounded_number = crate::grounded_operator(expr);
     match &mut expr.kind {
         TryPropagate { inner } => {
             expand_expr(inner, cx, next, output);
@@ -126,17 +153,28 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
         }
         UnOp { operand, .. } => {
             expand_expr(operand, cx, next, output);
+            if grounded_number {
+                bind_grounded_operands(std::iter::once(operand.as_mut()), next, output);
+            }
             // An integer operation that can fail is hoisted and tested in a
             // library build (library failures LF-3).
             if cx.outages.traps(expr) {
                 super::outage::hoist_checked_call(expr, cx, next, output);
             }
         }
+        WrappingUnOp { operand, .. } => {
+            expand_expr(operand, cx, next, output);
+            if grounded_number {
+                bind_grounded_operands(std::iter::once(operand.as_mut()), next, output);
+            }
+        }
         OptionSome { inner }
         | ResultOk { inner }
         | ResultErr { inner }
-        | WrappingUnOp { operand: inner, .. }
         | FieldAccess { target: inner, .. }
+        // Dropping a grounded value's sources evaluates the value and
+        // nothing else, so what it holds is expanded like any operand.
+        | UnwrapGrounded { value: inner }
         | TrustBoundary { inner } => expand_expr(inner, cx, next, output),
         BinOp {
             op: op @ (corvid_ast::BinaryOp::And | corvid_ast::BinaryOp::Or),
@@ -195,6 +233,9 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
         }
         BinOp { left, right, .. } => {
             expand_operands([left.as_mut(), right.as_mut()].into_iter(), cx, next, output);
+            if grounded_number {
+                bind_grounded_operands([left.as_mut(), right.as_mut()].into_iter(), next, output);
+            }
             if cx.outages.traps(expr) {
                 super::outage::hoist_checked_call(expr, cx, next, output);
             }
@@ -205,12 +246,12 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
                 super::outage::hoist_checked_call(expr, cx, next, output);
             }
         }
-        WrappingBinOp { left, right, .. } => expand_operands(
-            [left.as_mut(), right.as_mut()].into_iter(),
-            cx,
-            next,
-            output,
-        ),
+        WrappingBinOp { left, right, .. } => {
+            expand_operands([left.as_mut(), right.as_mut()].into_iter(), cx, next, output);
+            if grounded_number {
+                bind_grounded_operands([left.as_mut(), right.as_mut()].into_iter(), next, output);
+            }
+        }
         Call { kind, args, .. } => {
             let can_fail = cx.outages.call_can_fail(kind);
             expand_operands(args.iter_mut(), cx, next, output);
@@ -224,12 +265,17 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             keys.iter_mut().zip(values).flat_map(|(key, value)| [key, value]),
             cx, next, output,
         ),
-        BuiltinMethod { receiver, args, .. } => expand_operands(
-            std::iter::once(receiver.as_mut()).chain(args),
-            cx,
-            next,
-            output,
-        ),
+        BuiltinMethod { receiver, args, .. } => {
+            expand_operands(std::iter::once(receiver.as_mut()).chain(args.iter_mut()), cx, next, output);
+            if crate::grounded_method_call(&expr.ty, receiver, args) {
+                bind_grounded_operands(std::iter::once(receiver.as_mut()).chain(args.iter_mut()), next, output);
+            }
+            // A Float to Int conversion is hoisted and tested in a library
+            // build (library failures LF-3c).
+            if cx.outages.traps(expr) {
+                super::outage::hoist_checked_call(expr, cx, next, output);
+            }
+        }
         TryRetry { .. } => super::outage::expand_try(expr, cx, next, output),
         _ => {}
     }

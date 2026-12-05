@@ -114,6 +114,17 @@ impl OutagePlan {
             // A list read out of bounds (LF-3b); a map's lookup is an
             // `Option` and never fails.
             IrExprKind::Index { target, .. } => matches!(target.ty, corvid_types::Type::List(_)),
+            // A Float that is NaN, infinite or outside Int range (LF-3c).
+            IrExprKind::BuiltinMethod { kind, .. } => {
+                expr.ty == corvid_types::Type::Int
+                    && matches!(
+                        kind,
+                        corvid_types::BuiltinMethodKind::FloatToIntTruncated
+                            | corvid_types::BuiltinMethodKind::FloatFloor
+                            | corvid_types::BuiltinMethodKind::FloatCeil
+                            | corvid_types::BuiltinMethodKind::FloatRound
+                    )
+            }
             _ => false,
         }
     }
@@ -272,6 +283,7 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
         | UnOp { operand: inner, .. }
         | WrappingUnOp { operand: inner, .. }
         | FieldAccess { target: inner, .. }
+        | UnwrapGrounded { value: inner }
         | TrustBoundary { inner } => vec![(inner.as_ref(), true)],
         Match { scrutinee, arms } => {
             // An arm body or a guard that is a call is checked after the

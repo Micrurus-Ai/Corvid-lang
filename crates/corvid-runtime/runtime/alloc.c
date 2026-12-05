@@ -276,31 +276,104 @@ const corvid_typeinfo corvid_typeinfo_Tensor = {
     .name = "Tensor",
 };
 
-/* This callback runs on both final release and collector sweep, before
- * the allocator can hand the descriptor address to another value. */
+/* The sources of a grounded heap value (a string, a record, a list) are
+ * an attestation the bridge keeps keyed by the value's address. They must
+ * be forgotten when the value is freed, before the allocator can hand
+ * that address to another value, which would otherwise read them.
+ *
+ * A value given an attestation is tracked: its type info is replaced by a
+ * copy whose `weak_fn`, which runs on final release and on a collector
+ * sweep alike, forgets the address and then runs the type's own
+ * `weak_fn`. There is one copy per type, made the first time a value of
+ * that type is tracked and kept for the life of the process. */
 static void (*forget_grounded_pointer)(void*);
 
-static corvid_typeinfo corvid_typeinfo_GroundedString;
+typedef struct {
+    const corvid_typeinfo* plain;
+    corvid_typeinfo grounded;
+} corvid_grounded_typeinfo;
 
-static void corvid_clear_grounded_string(void* payload) {
+static corvid_grounded_typeinfo** corvid_grounded_typeinfos = NULL;
+static size_t corvid_grounded_typeinfo_count = 0;
+static size_t corvid_grounded_typeinfo_capacity = 0;
+
+static void corvid_clear_grounded_value(void* payload) {
+    corvid_header* h = (corvid_header*)((char*)payload - CORVID_HEADER_BYTES);
+    forget_grounded_pointer(payload);
+    for (size_t i = 0; i < corvid_grounded_typeinfo_count; i++) {
+        corvid_grounded_typeinfo* entry = corvid_grounded_typeinfos[i];
+        if (&entry->grounded == h->typeinfo) {
+            if (entry->plain->weak_fn != NULL) {
+                entry->plain->weak_fn(payload);
+            }
+            return;
+        }
+    }
+}
+
+/* Called once by the bridge before any grounded value is tracked. */
+void corvid_init_grounded_cleanup(void (*forget)(void*)) {
+    forget_grounded_pointer = forget;
+}
+
+/* Track `payload`, a heap value that has just been given an attestation.
+ * A null, a static value, which is never freed, and a value already
+ * tracked are left as they are. */
+void corvid_track_grounded_value(void* payload) {
+    if (payload == NULL) return;
+    corvid_header* h = (corvid_header*)((char*)payload - CORVID_HEADER_BYTES);
+    if (h->refcount_word == CORVID_REFCOUNT_IMMORTAL || h->typeinfo == NULL) return;
+    if (h->typeinfo->weak_fn == corvid_clear_grounded_value) return;
+    for (size_t i = 0; i < corvid_grounded_typeinfo_count; i++) {
+        if (corvid_grounded_typeinfos[i]->plain == h->typeinfo) {
+            h->typeinfo = &corvid_grounded_typeinfos[i]->grounded;
+            return;
+        }
+    }
+    if (corvid_grounded_typeinfo_count == corvid_grounded_typeinfo_capacity) {
+        size_t capacity = corvid_grounded_typeinfo_capacity == 0 ? 16 : corvid_grounded_typeinfo_capacity * 2;
+        corvid_grounded_typeinfo** grown =
+            realloc(corvid_grounded_typeinfos, capacity * sizeof(corvid_grounded_typeinfo*));
+        if (grown == NULL) {
+            fprintf(stderr, "corvid: out of memory tracking a grounded value\n");
+            abort();
+        }
+        corvid_grounded_typeinfos = grown;
+        corvid_grounded_typeinfo_capacity = capacity;
+    }
+    corvid_grounded_typeinfo* entry = malloc(sizeof(corvid_grounded_typeinfo));
+    if (entry == NULL) {
+        fprintf(stderr, "corvid: out of memory tracking a grounded value\n");
+        abort();
+    }
+    entry->plain = h->typeinfo;
+    entry->grounded = *h->typeinfo;
+    entry->grounded.weak_fn = corvid_clear_grounded_value;
+    corvid_grounded_typeinfos[corvid_grounded_typeinfo_count++] = entry;
+    h->typeinfo = &entry->grounded;
+}
+
+/* A grounded number or boolean in native code (grounded methods GM-4a):
+ * an 8-byte payload holding the value's bits (an Int, a Float's bits, or
+ * 0 or 1 for a Bool). Its sources are an attestation keyed by this
+ * pointer, as every grounded heap value's are, and forgotten here: on
+ * final release and collector sweep alike. Its type exists only grounded,
+ * so it carries the cleanup itself and needs no tracking. The bridge
+ * installs the callback before it makes the first one. */
+static void corvid_clear_grounded_number(void* payload) {
     forget_grounded_pointer(payload);
     corvid_weak_clear_self(payload);
 }
 
-/* Called once by the bridge before any grounded string is tracked. */
-void corvid_init_grounded_string_cleanup(void (*forget)(void*)) {
-    forget_grounded_pointer = forget;
-    corvid_typeinfo_GroundedString = corvid_typeinfo_String;
-    corvid_typeinfo_GroundedString.weak_fn = corvid_clear_grounded_string;
-}
-
-void corvid_track_grounded_string(void* payload) {
-    if (payload == NULL) return;
-    corvid_header* h = (corvid_header*)((char*)payload - CORVID_HEADER_BYTES);
-    if (h->refcount_word != CORVID_REFCOUNT_IMMORTAL) {
-        h->typeinfo = &corvid_typeinfo_GroundedString;
-    }
-}
+const corvid_typeinfo corvid_typeinfo_GroundedNumber = {
+    .size = 8,
+    .flags = 0,
+    .destroy_fn = NULL,
+    .trace_fn = corvid_trace_String_fn,
+    .weak_fn = corvid_clear_grounded_number,
+    .elem_typeinfo = NULL,
+    .name = "GroundedNumber",
+};
 
 long long corvid_alloc_count = 0;
 long long corvid_release_count = 0;

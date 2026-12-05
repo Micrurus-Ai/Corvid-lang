@@ -28,6 +28,12 @@ pub enum NotNativeReason {
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
+    /// A use of a grounded number or boolean that native code does not
+    /// compile yet (grounded methods GM-4): the code generator's own list
+    /// (`corvid_codegen_cl::unsupported_grounded_number_use`) names it.
+    GroundedNumber {
+        found: String,
+    },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
     /// A struct built with named fields (`Decision { refund: true, amount }`);
@@ -185,6 +191,10 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
             ),
+            Self::GroundedNumber { found } => write!(
+                f,
+                "program uses {found} - native code does not carry a grounded number's sources there yet, so it runs on the interpreter (grounded methods GM-4)"
+            ),
             Self::Destructure => write!(
                 f,
                 "program destructures a value (`Decision {{ refund, amount }} = d`) - destructuring runs on the interpreter only"
@@ -341,6 +351,12 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts };
     if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: module.clone() });
+    }
+    // A grounded number is a heap value natively, and the code generator
+    // lists the uses of one it compiles (grounded methods GM-4a). Its list
+    // is asked, so the scan and the lowering cannot disagree.
+    if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
+        return Err(NotNativeReason::GroundedNumber { found });
     }
     for import in &ir.imports {
         match import.source {
@@ -557,7 +573,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             scan_expr(receiver, current_return_ty, context)
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. }
-            if corvid_codegen_cl::native_public_json_type(&receiver.ty, context.types) =>
+            if corvid_codegen_cl::native_json_encodable_type(&receiver.ty, context.types) =>
         {
             scan_expr(receiver, current_return_ty, context)
         }
@@ -642,17 +658,6 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                         prompt: prompt.name.clone(),
                         clause: corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt).expect("checked above").to_string(),
                     });
-                }
-                // A route guard that can fail (it calls a tool or a prompt)
-                // is called before the expansion's own hoisting could test
-                // it, so it waits for GR-2 (native prompt routes).
-                IrCallKind::Prompt { def_id, .. }
-                    if context.outages.routes.get(def_id).is_some_and(|arms| {
-                        arms.iter().flatten().any(|(guard, _)| context.outages.fallible.contains(guard))
-                    }) =>
-                {
-                    let prompt = context.prompts.iter().find(|prompt| prompt.id == *def_id).map(|p| p.name.clone()).unwrap_or_default();
-                    return Err(NotNativeReason::PromptClauseNotNative { prompt, clause: "a `route:` guard that can fail (it calls a tool or a prompt)".to_string() });
                 }
                 IrCallKind::Prompt { .. } => {
                     // Prompt calls compile and run natively: arguments and

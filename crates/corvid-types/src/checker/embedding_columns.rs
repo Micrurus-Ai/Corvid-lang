@@ -64,27 +64,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `table T grounded:` (embeddings E4c-1) grounds what a `nearest`
-    /// search of it returns, so a table with no embedding column to
-    /// search would declare a guarantee nothing gives.
-    fn check_grounded_table(&mut self, table: &TableDecl) {
-        if !table.grounded {
-            return;
-        }
-        let searchable = table.declared_fields().iter().any(|field| {
-            self.type_refs.get(&field.ty.span()).is_some_and(is_embedding_column)
-        });
-        if !searchable {
-            self.errors.push(TypeError::new(
-                TypeErrorKind::GroundedTableNotSearchable { table: table.record.name.name.clone() },
-                table.record.name.span,
-            ));
-        }
-    }
-
     fn check_table_embeddings(&mut self, table: &TableDecl) {
         self.check_approximate_columns(table);
-        self.check_grounded_table(table);
         for field in table.declared_fields() {
             let Some(resolved) = self.type_refs.get(&field.ty.span()).cloned() else { continue };
             let own_column = is_embedding_column(&resolved);
