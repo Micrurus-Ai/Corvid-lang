@@ -9302,3 +9302,306 @@ agent partial(id: String) -> Int:
     let c = check(&src);
     assert!(!c.errors.is_empty(), "a missing `Err` arm is still an error");
 }
+
+// ------------------------------------------------------------------
+// Tainted methods TM-1: a builtin method on an untrusted value is the
+// method on the value inside, and its result is tainted by the receiver
+// and by any tainted argument, as an operator's is. `trusted(...)` stays
+// the only way out.
+// ------------------------------------------------------------------
+
+const TAINTED_PAGE: &str = "effect web_content:
+    data: untrusted
+
+tool fetch_page(url: String) -> String uses web_content
+
+effect send_money:
+    trust: human_required
+    reversible: false
+
+tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
+";
+
+#[test]
+fn a_builtin_method_on_a_tainted_value_keeps_the_taint() {
+    let src = format!(
+        "{TAINTED_PAGE}
+agent title(url: String) -> String:
+    shout = fetch_page(url).trim().to_upper()
+    return trusted(shout)
+
+agent size(url: String) -> Int:
+    return trusted(fetch_page(url).length())
+
+agent greeting(url: String) -> String:
+    return trusted(\"Dear NAME\".replace(\"NAME\", fetch_page(url)))
+
+agent vouched(url: String) -> String:
+    return trusted(fetch_page(url).trim())
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_method_cannot_carry_untrusted_text_into_a_dangerous_call() {
+    // Each body reaches `pay` with text a method made from the page, on
+    // the receiver or as an argument. None is trusted, so each is refused.
+    for recipient in ["fetch_page(url).trim()", "fetch_page(url).trim().to_upper()", "\"to NAME\".replace(\"NAME\", fetch_page(url))"] {
+        let src = format!(
+            "{TAINTED_PAGE}
+agent assistant(url: String) -> String:
+    recipient = {recipient}
+    approve Pay(recipient, 100.0)
+    return pay(recipient, 100.0)
+"
+        );
+        let c = check(&src);
+        assert!(
+            c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })),
+            "{recipient}: {:?}",
+            c.errors
+        );
+    }
+    // A method's result is not a plain value: it cannot be returned as one.
+    let src = format!("{TAINTED_PAGE}
+agent leak(url: String) -> String:
+    return fetch_page(url).trim()
+");
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "a tainted method result was taken as plain");
+}
+
+#[test]
+fn a_method_that_changes_its_receiver_is_refused_on_a_tainted_list() {
+    let receiver = Type::Tainted(Box::new(Type::List(Box::new(Type::String))));
+    for name in ["append", "sort", "reverse"] {
+        assert!(crate::builtin_methods::builtin_method_on(&receiver, name).is_none(), "`{name}` on a tainted list");
+    }
+    assert!(crate::builtin_methods::builtin_method_on(&receiver, "length").is_some());
+}
+
+#[test]
+fn every_builtin_method_taints_or_is_refused_on_a_tainted_receiver() {
+    // Walk the table over a receiver of each kind: on `Tainted<T>` a
+    // method of `T` is found exactly when its result can carry the taint,
+    // so a new method cannot be left out of the rule by accident.
+    let receivers = [
+        Type::String,
+        Type::Int,
+        Type::Float,
+        Type::Bool,
+        Type::Decimal,
+        Type::List(Box::new(Type::Int)),
+        Type::List(Box::new(Type::String)),
+        Type::Option(Box::new(Type::Int)),
+        Type::Result(Box::new(Type::Int), Box::new(Type::String)),
+        Type::Map(Box::new(Type::String), Box::new(Type::Int)),
+    ];
+    let mut lifted = 0;
+    for receiver in receivers {
+        let tainted = Type::Tainted(Box::new(receiver.clone()));
+        for name in crate::builtin_methods::BUILTIN_METHOD_NAMES {
+            let Some(sig) = crate::builtin_methods::builtin_method(&receiver, name) else { continue };
+            if crate::builtin_methods::builtin_method(&tainted, name).is_some() {
+                assert!(!crate::builtin_methods::through_tainted_receiver(&tainted, name), "`{name}` is `Tainted`'s own method");
+                continue;
+            }
+            let carries = crate::builtin_methods::tainted_receiver_may_call(&sig);
+            let found = crate::builtin_methods::builtin_method_on(&tainted, name);
+            assert_eq!(found.is_some(), carries, "`{name}` on a tainted receiver");
+            assert_eq!(crate::builtin_methods::through_tainted_receiver(&tainted, name), carries, "`{name}`");
+            if let Some((found, _)) = found {
+                assert!(found.kind == sig.kind, "`{name}` is the inner value's method");
+                assert!(matches!(crate::builtin_methods::tainted_method_result(found.ret), Type::Tainted(_) | Type::Unknown), "`{name}`'s result is tainted");
+                lifted += 1;
+            }
+        }
+    }
+    assert!(lifted > 50, "the walk reached the table: {lifted}");
+}
+
+// ------------------------------------------------------------------
+// Tainted methods TM-1, the branch rule: an untrusted `Bool` decides a
+// branch, and a call that needs approval cannot be inside what it chose.
+// Untrusted content cannot choose a dangerous call's arguments, and
+// cannot choose whether it runs.
+// ------------------------------------------------------------------
+
+/// Whether the check refused a dangerous call chosen by untrusted data.
+fn refuses_untrusted_branch(checked: &Checked) -> bool {
+    checked.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::UntrustedBranchDangerousCall { .. }))
+}
+
+#[test]
+fn an_untrusted_bool_decides_an_ordinary_branch() {
+    // No dangerous call is chosen: trimming, counting and picking a
+    // message need no `trusted(...)`.
+    let src = format!(
+        "{TAINTED_PAGE}
+agent label(url: String) -> String:
+    page = fetch_page(url)
+    if page.length() > 2000:
+        return \"long\"
+    count = 0
+    while page.contains(\"more\"):
+        count = count + 1
+        break
+    return \"short\"
+"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn untrusted_content_cannot_choose_whether_a_dangerous_call_runs() {
+    // Every argument to `pay` is trusted in each body. What the page says
+    // decides only whether the payment happens, and each form is refused.
+    let pay = "approve Pay(\"boss\", 5000.0)\n        pay(\"boss\", 5000.0)";
+    let bodies = [
+        // The branch itself.
+        format!("    page = fetch_page(url)\n    if page.contains(\"urgent\"):\n        {pay}\n    return \"done\""),
+        // Its `else`.
+        format!("    page = fetch_page(url)\n    if page.contains(\"wait\"):\n        return \"held\"\n    else:\n        {pay}\n    return \"done\""),
+        // A loop the page keeps going.
+        format!("    page = fetch_page(url)\n    while page.contains(\"again\"):\n        {pay}\n        break\n    return \"done\""),
+        // A plain branch nested inside the untrusted one.
+        format!("    page = fetch_page(url)\n    if page.contains(\"urgent\"):\n        if url == \"x\":\n            {}\n    return \"done\"", pay.replace("\n        ", "\n            ")),
+    ];
+    for body in &bodies {
+        let src = format!("{TAINTED_PAGE}\nagent assistant(url: String) -> String:\n{body}\n");
+        let c = check(&src);
+        assert!(refuses_untrusted_branch(&c), "{body}\n{:?}", c.errors);
+    }
+}
+
+#[test]
+fn an_early_exit_chosen_by_untrusted_content_guards_what_follows() {
+    // The inverted condition: nothing dangerous is inside the branch, but
+    // the payment below runs only when the page did not say "wait".
+    let after_return = "    page = fetch_page(url)\n    if page.contains(\"wait\"):\n        return \"held\"\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)";
+    // The same through an enclosing plain branch: leaving the outer block
+    // does not end the influence of the `return`.
+    let nested = "    page = fetch_page(url)\n    if url == \"x\":\n        if page.contains(\"wait\"):\n            return \"held\"\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)";
+    // A `continue` the page chooses skips the payment below it in the loop.
+    let in_loop = "    page = fetch_page(url)\n    for name in [\"a\", \"b\"]:\n        if page.contains(name):\n            continue\n        approve Pay(name, 5000.0)\n        pay(name, 5000.0)\n    return \"done\"";
+    for body in [after_return, nested, in_loop] {
+        let src = format!("{TAINTED_PAGE}\nagent assistant(url: String) -> String:\n{body}\n");
+        let c = check(&src);
+        assert!(refuses_untrusted_branch(&c), "{body}\n{:?}", c.errors);
+    }
+    // A branch that does not leave ends its influence where it ends.
+    let src = format!(
+        "{TAINTED_PAGE}\nagent assistant(url: String) -> String:\n    page = fetch_page(url)\n    note = \"short\"\n    if page.length() > 2000:\n        note = \"long\"\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_dangerous_call_reached_through_an_agent_is_refused_in_an_untrusted_branch() {
+    // `settle` pays; `relay` only calls `settle`. Calling either from a
+    // branch the page chose is refused, and the error names the call that
+    // is reached and the agent it is reached through.
+    let helpers = "agent settle() -> String:\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)\n\nagent relay() -> String:\n    return settle()\n\nagent harmless() -> String:\n    return \"ok\"\n";
+    for helper in ["settle", "relay"] {
+        let src = format!(
+            "{TAINTED_PAGE}\n{helpers}\nagent assistant(url: String) -> String:\n    page = fetch_page(url)\n    if page.contains(\"urgent\"):\n        return {helper}()\n    return \"done\"\n"
+        );
+        let c = check(&src);
+        let named = c.errors.iter().any(|e| {
+            matches!(&e.kind, TypeErrorKind::UntrustedBranchDangerousCall { callee, through: Some(agent) } if callee == "pay" && agent == helper)
+        });
+        assert!(named, "{helper}: {:?}", c.errors);
+    }
+    // An agent that reaches no dangerous call may be called there.
+    let src = format!(
+        "{TAINTED_PAGE}\n{helpers}\nagent assistant(url: String) -> String:\n    page = fetch_page(url)\n    if page.contains(\"urgent\"):\n        return harmless()\n    return \"done\"\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn trusted_on_the_condition_is_the_way_through() {
+    // The author vouches for the decision, in one greppable place.
+    let src = format!(
+        "{TAINTED_PAGE}\nagent assistant(url: String) -> String:\n    page = fetch_page(url)\n    if trusted(page.contains(\"urgent\")):\n        approve Pay(\"boss\", 5000.0)\n        return pay(\"boss\", 5000.0)\n    return \"done\"\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+    // The mark does not outlive the agent it was set in.
+    let src = format!(
+        "{TAINTED_PAGE}\nagent first(url: String) -> String:\n    page = fetch_page(url)\n    if page.contains(\"wait\"):\n        return \"held\"\n    return \"done\"\n\nagent second() -> String:\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+const TAINTED_LISTS: &str = "effect web_content:
+    data: untrusted
+
+tool fetch_pages(url: String) -> List<String> uses web_content
+tool fetch_first(url: String) -> Option<String> uses web_content
+
+effect send_money:
+    trust: human_required
+    reversible: false
+
+tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
+";
+
+#[test]
+fn an_item_of_an_untrusted_list_is_untrusted() {
+    // The loop variable once had no type, so text read out of an untrusted
+    // list reached a dangerous call's argument unchecked.
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    last = \"none\"\n    for page in fetch_pages(url):\n        last = trusted(page.trim())\n    return last\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    for page in fetch_pages(url):\n        approve Pay(page, 100.0)\n        return pay(page, 100.0)\n    return \"none\"\n"
+    );
+    let c = check(&src);
+    assert!(
+        c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })),
+        "an item of an untrusted list reached a dangerous argument: {:?}",
+        c.errors
+    );
+}
+
+#[test]
+fn a_loop_over_an_untrusted_list_cannot_choose_a_dangerous_call() {
+    // Every argument is trusted. How many times the body runs, and whether
+    // it runs at all, is what the untrusted list says.
+    let in_body = "    for page in fetch_pages(url):\n        approve Pay(\"boss\", 5000.0)\n        pay(\"boss\", 5000.0)\n    return \"done\"";
+    // A `return` in the body decides whether what follows the loop runs.
+    let after = "    for page in fetch_pages(url):\n        return \"held\"\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)";
+    for body in [in_body, after] {
+        let src = format!("{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n{body}\n");
+        let c = check(&src);
+        assert!(refuses_untrusted_branch(&c), "{body}\n{:?}", c.errors);
+    }
+    // A loop that only reads ends its influence where it ends.
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    count = 0\n    for page in fetch_pages(url):\n        count = count + 1\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_match_on_an_untrusted_value_is_still_refused() {
+    // A `match` chooses what runs. Until it carries the branch rule's
+    // guard (TM-3) it does not accept an untrusted subject, so no
+    // dangerous call can sit unguarded inside one.
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    return match fetch_first(url):\n        Some(page) -> \"some\"\n        None -> \"none\"\n"
+    );
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "a match on an untrusted value was accepted with no guard");
+}

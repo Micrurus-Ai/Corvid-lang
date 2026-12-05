@@ -135,6 +135,66 @@ So prompt injection — OWASP's #1 LLM risk — is caught by the
 compiler, not left to runtime hope. Taint is compile-time only:
 at runtime a `Tainted<String>` is just a `String`.
 
+### Working with untrusted values
+
+Untrusted text is still text. A built-in method on a tainted value
+runs on the value, and its result is tainted; a tainted argument
+taints the result too. An untrusted `Bool` decides an ordinary branch
+with no ceremony:
+
+```corvid
+effect web_content:
+    data: untrusted
+
+tool fetch_page(url: String) -> String uses web_content
+
+agent label(url: String) -> String:
+    page = fetch_page(url)
+    title = page.trim().to_upper()      # Tainted<String>
+    if title.length() > 2000:           # an untrusted Bool picks a branch
+        return "long"
+    return "short"
+```
+
+What untrusted content may not do is decide **whether** a dangerous
+call runs. Every argument below is trusted, yet whoever writes the page
+chooses whether the payment happens, so the compiler refuses it:
+
+```corvid-error
+effect web_content:
+    data: untrusted
+
+tool fetch_page(url: String) -> String uses web_content
+
+effect send_money:
+    trust: human_required
+    reversible: false
+
+tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
+
+agent assistant(url: String) -> String:
+    page = fetch_page(url)
+    if page.contains("urgent"):
+        approve Pay("boss", 5000.0)
+        return pay("boss", 5000.0)      # error: untrusted content decides
+    return "done"                       # whether `pay` runs
+```
+
+The same holds after a branch that leaves early (`if
+page.contains("wait"): return ...` guards everything below it), and
+for an agent called from such a branch that can reach a dangerous
+call. The way through is the same one boundary, on the condition:
+`if trusted(page.contains("urgent")):`.
+
+A `for` over an untrusted list follows the same rule: each item is
+untrusted, and the body may not hold a dangerous call, because the
+list decides how many times it runs.
+
+Two forms are narrowed for now: an untrusted value as the subject of
+a `match` is refused, until it gets the same guard; and methods that
+change a list in place (`append`, `sort`, `reverse`) are refused on an
+untrusted list.
+
 ## At runtime
 
 `approve` is compile-time only. There is no runtime `approve` machinery

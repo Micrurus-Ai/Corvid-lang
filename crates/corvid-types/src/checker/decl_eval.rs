@@ -26,6 +26,7 @@ impl<'a> Checker<'a> {
         let declared_ret = self.type_ref_to_type(&f.return_ty);
         let prev_ret = std::mem::replace(&mut self.current_return, Some(declared_ret));
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, false);
+        self.untrusted_branch = None;
         let prev_in_test = std::mem::replace(&mut self.in_test_body, true);
         let prev_saw_stream_output = std::mem::replace(&mut self.saw_stream_output, false);
         self.check_block(&f.body);
@@ -123,6 +124,7 @@ impl<'a> Checker<'a> {
         let declared_ret = self.type_ref_to_type(&m.return_ty);
         let prev_ret = std::mem::replace(&mut self.current_return, Some(declared_ret));
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, false);
+        self.untrusted_branch = None;
         let prev_in_test = std::mem::replace(&mut self.in_test_body, true);
         let prev_saw_stream_output = std::mem::replace(&mut self.saw_stream_output, false);
         self.resolve_effect_row_in_mock(&m.effect_row);
@@ -149,6 +151,7 @@ impl<'a> Checker<'a> {
     fn check_assertion_decl(&mut self, body: &Block, assertions: &[EvalAssert]) {
         let prev_ret = self.current_return.take();
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, false);
+        self.untrusted_branch = None;
         let prev_saw_stream_output = self.saw_stream_output;
         self.check_block(body);
         for assertion in assertions {

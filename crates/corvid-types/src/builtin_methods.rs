@@ -1216,9 +1216,42 @@ pub fn builtin_method_on(receiver: &Type, name: &str) -> Option<(BuiltinMethodSi
     if let Some(sig) = builtin_method(receiver, name) {
         return Some((sig, false));
     }
+    // Tainted methods TM-1: a builtin method on a `Tainted<T>` is the
+    // method on `T`, and the caller taints its result. Taint has no
+    // run-time form, so nothing is unwrapped when the call runs.
+    if let Type::Tainted(inner) = receiver {
+        let (sig, lifted) = builtin_method_on(inner, name)?;
+        return tainted_receiver_may_call(&sig).then_some((sig, lifted));
+    }
     let Type::Grounded(inner) = receiver else { return None };
     let sig = builtin_method(inner, name)?;
     grounded_result_can_carry_sources(&sig.ret).then_some((sig, true))
+}
+
+/// Whether a builtin method may be called on a tainted receiver: one whose
+/// result can carry the taint. A method that answers `Nothing` changes its
+/// receiver in place (`append`, `sort`, `reverse`), and a function or a
+/// stream is not a value to wrap; each stays an unknown method on a
+/// tainted receiver, refused by name.
+pub fn tainted_receiver_may_call(sig: &BuiltinMethodSig) -> bool {
+    sig.ret != Type::Nothing && grounded_result_can_carry_sources(&sig.ret)
+}
+
+/// Whether `receiver.name(...)` resolves only by looking through a
+/// `Tainted` receiver: the table has no method for the tainted type
+/// itself, and has one for what it wraps.
+pub fn through_tainted_receiver(receiver: &Type, name: &str) -> bool {
+    matches!(receiver, Type::Tainted(_)) && builtin_method(receiver, name).is_none() && builtin_method_on(receiver, name).is_some()
+}
+
+/// The type of a builtin method's result when the call is tainted by its
+/// receiver or an argument: one `Tainted` wrapper, outermost, never two.
+pub fn tainted_method_result(result: Type) -> Type {
+    match result {
+        tainted @ Type::Tainted(_) => tainted,
+        Type::Unknown => Type::Unknown,
+        other => Type::Tainted(Box::new(other)),
+    }
 }
 
 /// Whether a method's result can be wrapped as `Grounded`: any value, but

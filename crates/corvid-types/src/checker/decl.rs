@@ -51,6 +51,7 @@ impl<'a> Checker<'a> {
         let declared_ret = self.type_ref_to_type(&a.return_ty);
         let prev_ret = std::mem::replace(&mut self.current_return, Some(declared_ret.clone()));
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, true);
+        self.untrusted_branch = None;
         let prev_saw_stream_output = std::mem::replace(&mut self.saw_stream_output, false);
         // Reset the body-wide approve audit log; restore on exit.
         // This is what lets the dangerous-call diagnostic
@@ -1054,6 +1055,7 @@ impl<'a> Checker<'a> {
         let declared_ret = self.type_ref_to_type(&route.response.ty);
         let prev_ret = std::mem::replace(&mut self.current_return, Some(declared_ret));
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, true);
+        self.untrusted_branch = None;
         let prev_saw_stream_output = std::mem::replace(&mut self.saw_stream_output, false);
         self.check_block(&route.body);
         let reaches_approval = block_reaches_approval(

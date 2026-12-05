@@ -73,7 +73,7 @@ impl<'a> Checker<'a> {
                 match entry.kind {
                     DeclKind::Tool => self.check_tool_call(def_id, &name.name, args, span),
                     DeclKind::Prompt => self.check_prompt_call(def_id, &name.name, args),
-                    DeclKind::Agent => self.check_agent_call(def_id, &name.name, args),
+                    DeclKind::Agent => self.check_agent_call(def_id, &name.name, args, span),
                     DeclKind::Fn => self.check_fn_call(def_id, &name.name, args),
                     DeclKind::Fixture => self.check_fixture_call(def_id, &name.name, args, span),
                     DeclKind::ImportedUse => {
@@ -297,6 +297,16 @@ impl<'a> Checker<'a> {
             )
             .is_some();
         if requires_approval {
+            // Tainted methods TM-1, the other half of the sink rule:
+            // untrusted content cannot choose whether an
+            // approval-requiring call runs, either.
+            if self.untrusted_branch.is_some() {
+                self.errors.push(TypeError::with_guarantee(
+                    TypeErrorKind::UntrustedBranchDangerousCall { callee: tool_name.to_string(), through: None },
+                    span,
+                    "taint.untrusted_cannot_reach_dangerous",
+                ));
+            }
             for (i, arg_ty) in arg_types.iter().enumerate() {
                 if matches!(arg_ty, Type::Tainted(_)) {
                     self.errors.push(TypeError::with_guarantee(
@@ -402,18 +412,68 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_agent_call(&mut self, def_id: DefId, name: &str, args: &[Expr]) -> Type {
+    fn check_agent_call(&mut self, def_id: DefId, name: &str, args: &[Expr], span: Span) -> Type {
         let agent = *self
             .agents_by_id
             .get(&def_id)
             .expect("agent DefId not indexed");
         self.check_args_against_params(name, &agent.params, args);
+        // Tainted methods TM-1: a branch an untrusted value chose may not
+        // reach an approval-requiring call through an agent it calls.
+        if self.untrusted_branch.is_some() {
+            if let Some(reached) = self.approval_call_reached_from(def_id, &mut std::collections::HashSet::new()) {
+                self.errors.push(TypeError::with_guarantee(
+                    TypeErrorKind::UntrustedBranchDangerousCall { callee: reached, through: Some(name.to_string()) },
+                    span,
+                    "taint.untrusted_cannot_reach_dangerous",
+                ));
+            }
+        }
         self.bump_effect(WeakEffect::ToolCall);
         self.bump_effect(WeakEffect::Llm);
         self.bump_effect(WeakEffect::Approve);
         let ret = self.type_ref_to_type(&agent.return_ty);
         let ret = self.ground_if_effect_grounded(&agent.effect_row, ret);
         self.taint_if_effect_untrusted(&agent.effect_row, ret)
+    }
+
+    /// The first approval-requiring tool or operation that the agent
+    /// `def_id` calls, itself or through the agents it calls: the calls a
+    /// branch chosen by untrusted data must not reach (TM-1). It reads the
+    /// declarations, so it does not depend on the order agents are checked
+    /// in.
+    fn approval_call_reached_from(&self, def_id: DefId, seen: &mut std::collections::HashSet<DefId>) -> Option<String> {
+        if !seen.insert(def_id) {
+            return None;
+        }
+        let agent = *self.agents_by_id.get(&def_id)?;
+        let mut callees = Vec::new();
+        corvid_ast::visit::walk_block(&agent.body, &mut |_| {}, &mut |expr| {
+            if let Expr::Call { callee, .. } = expr {
+                if let Expr::Ident { span, .. } = &**callee {
+                    if let Some(Binding::Decl(callee)) = self.bindings.get(span) {
+                        callees.push(*callee);
+                    }
+                }
+            }
+        });
+        for callee in callees {
+            let external = self
+                .tools_by_id
+                .get(&callee)
+                .map(|tool| (&tool.name.name, tool.effect, &tool.effect_row))
+                .or_else(|| self.operations_by_id.get(&callee).map(|op| (&op.name.name, op.effect, &op.effect_row)));
+            if let Some((name, effect, effect_row)) = external {
+                if matches!(effect, Effect::Dangerous)
+                    || crate::effects::effect_row_trust_requires_approval(effect_row, self.registry).is_some()
+                {
+                    return Some(name.clone());
+                }
+            } else if let Some(reached) = self.approval_call_reached_from(callee, seen) {
+                return Some(reached);
+            }
+        }
+        None
     }
 
     /// `fn` call (slice 45r): args against params, return type
@@ -1042,6 +1102,14 @@ impl<'a> Checker<'a> {
         // Grounded methods GM-1: a builtin method on a `Grounded<T>` is the
         // method on `T`, and its result is grounded by the receiver.
         let lookup = crate::builtin_methods::builtin_method_on(&recv_ty, &method_name.name);
+        // Tainted methods TM-1: a builtin method on a `Tainted<T>` is the
+        // method on `T`, and its result is tainted, as an operator's is.
+        // `trusted(...)` stays the only way out.
+        let through_tainted = crate::builtin_methods::through_tainted_receiver(&recv_ty, &method_name.name);
+        let recv_ty = match recv_ty {
+            Type::Tainted(inner) if through_tainted => *inner,
+            other => other,
+        };
         let through_grounded = lookup.as_ref().is_some_and(|(_, lifted)| *lifted);
         let recv_ty = match recv_ty {
             Type::Grounded(inner) if through_grounded => *inner,
@@ -1057,8 +1125,13 @@ impl<'a> Checker<'a> {
         // checker, the lowerer, and the interpreter.
         if let Some((sig, _)) = lookup {
             // A grounded argument grounds the result too, as a grounded
-            // operand does.
+            // operand does, and a tainted argument taints it.
             let mut grounded_call = through_grounded;
+            let mut tainted_call = through_tainted;
+            let wrapped = |ret: Type, grounded: bool, tainted: bool| {
+                let ret = if grounded { crate::builtin_methods::grounded_method_result(ret) } else { ret };
+                if tainted { crate::builtin_methods::tainted_method_result(ret) } else { ret }
+            };
             if args.len() != sig.params.len() {
                 self.errors.push(TypeError::new(
                     TypeErrorKind::ArityMismatch {
@@ -1077,7 +1150,7 @@ impl<'a> Checker<'a> {
             // which one table parameter cannot say.
             if sig.kind.is_hmac() {
                 self.check_hmac_key(&method_name.name, &args[0]);
-                return if grounded_call { crate::builtin_methods::grounded_method_result(sig.ret) } else { sig.ret };
+                return wrapped(sig.ret, grounded_call, tainted_call);
             }
             // Sequential signature refinement (45j): `fold`'s
             // accumulator type comes from its checked `init`
@@ -1092,6 +1165,15 @@ impl<'a> Checker<'a> {
                 let param_ty = sig.params[i].clone();
                 let arg = &args[i];
                 let got = self.check_expr_as(arg, Some(&param_ty));
+                // A tainted argument where the plain type is taken is
+                // read as that type, and taints the result (TM-1).
+                let got = match got {
+                    Type::Tainted(inner) if !matches!(param_ty, Type::Tainted(_)) => {
+                        tainted_call = true;
+                        *inner
+                    }
+                    other => other,
+                };
                 if matches!(got, Type::Grounded(_)) && !matches!(param_ty, Type::Grounded(_)) {
                     grounded_call = true;
                 }
@@ -1156,7 +1238,7 @@ impl<'a> Checker<'a> {
             if sig.kind == BuiltinMethodKind::CallerToken {
                 self.check_kept_provider(args, span);
             }
-            return if grounded_call { crate::builtin_methods::grounded_method_result(sig.ret) } else { sig.ret };
+            return wrapped(sig.ret, grounded_call, tainted_call);
         }
 
         let recv_def_id = match recv_ty {
@@ -1229,7 +1311,7 @@ impl<'a> Checker<'a> {
                 self.check_prompt_call(method.def_id, &method_name.name, &effective_args)
             }
             MethodKind::Agent => {
-                self.check_agent_call(method.def_id, &method_name.name, &effective_args)
+                self.check_agent_call(method.def_id, &method_name.name, &effective_args, span)
             }
         }
     }
