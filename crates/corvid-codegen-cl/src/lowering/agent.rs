@@ -260,11 +260,13 @@ pub(super) fn define_extern_c_wrapper(
                 emit_library_leave(&mut builder, module, runtime);
                 builder.ins().return_(&[converted_value]);
             }
-            Type::Grounded(_) => {
+            // A grounded number leaves as its number, with a handle to its
+            // own sources, found from its pointer (grounded methods GM-4a).
+            Type::Grounded(inner) => {
                 let result = *results.first().ok_or_else(|| {
                     CodegenError::cranelift(
                         format!(
-                            "extern-c wrapper `{}` expected one grounded scalar result, got {}",
+                            "extern-c wrapper `{}` expected one grounded result, got {}",
                             agent.name,
                             results.len()
                         ),
@@ -272,12 +274,17 @@ pub(super) fn define_extern_c_wrapper(
                     )
                 })?;
                 let capture_ref = module
-                    .declare_func_in_func(runtime.grounded_capture_scalar_handle, builder.func);
-                let capture_call = builder.ins().call(capture_ref, &[]);
+                    .declare_func_in_func(runtime.grounded_capture_pointer_handle, builder.func);
+                let capture_call = builder.ins().call(capture_ref, &[result]);
                 let handle = builder.inst_results(capture_call)[0];
                 emit_grounded_handle_store(&mut builder, grounded_handle_ptr, handle);
+                let returned = if crate::grounded_scalar(&agent.return_ty) {
+                    super::expr::take_grounded_number(&mut builder, module, runtime, result, inner)
+                } else {
+                    result
+                };
                 emit_library_leave(&mut builder, module, runtime);
-                builder.ins().return_(&[result]);
+                builder.ins().return_(&[returned]);
             }
             // A record result leaves as an owned `const char*` holding its
             // public JSON form, through the embedded plan: the JSON a
@@ -464,6 +471,9 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
         Type::Weak(_, _) => Ok(I64),
         Type::Result(_, _) if is_native_result_type(ty) => Ok(I64),
         Type::Option(_) if is_native_option_expr_type(ty) => Ok(I64),
+        // A grounded number is a heap value holding the number, so its
+        // sources are found from its pointer (grounded methods GM-4a).
+        ty if crate::grounded_scalar(ty) => Ok(I64),
         Type::Grounded(inner) => cl_type_for(inner, span),
         Type::Partial(_) => Err(CodegenError::not_supported(
             "`Partial<T>` - progressive structured lowering is interpreter-only until native tagged field-state layout lands",
