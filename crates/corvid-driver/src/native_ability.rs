@@ -504,6 +504,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::Match { scrutinee, arms }
             if (is_native_option_type(&scrutinee.ty)
                 || is_native_result_type(&scrutinee.ty)
+                || corvid_codegen_cl::grounded_scalar(&scrutinee.ty)
                 || matches!(scrutinee.ty, Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String))
                 && corvid_codegen_cl::result_match::supports_match(&scrutinee.ty, arms) =>
         {

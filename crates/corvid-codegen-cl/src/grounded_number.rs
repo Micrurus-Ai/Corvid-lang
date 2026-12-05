@@ -207,8 +207,11 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
         // a tool is given its JSON form (GM-4c-3).
         IrExprKind::Call { kind: IrCallKind::Agent { .. } | IrCallKind::Prompt { .. } | IrCallKind::Tool { .. }, .. } => {}
         IrExprKind::Match { scrutinee, arms } => {
-            if grounded_scalar(&scrutinee.ty) {
-                return Some("a `match` on a grounded number".to_owned());
+            // A grounded whole number or boolean is read and compared
+            // (`result_match::supports_match`); a grounded `Float` has no
+            // literal arms to compare yet.
+            if matches!(&scrutinee.ty, Type::Grounded(inner) if **inner == Type::Float) {
+                return Some("a `match` on a grounded `Float`".to_owned());
             }
             if arms.iter().any(|arm| arm.guard.as_ref().is_some_and(|guard| grounded_scalar(&guard.ty))) {
                 return Some("a grounded boolean as a condition whose sources were not dropped".to_owned());

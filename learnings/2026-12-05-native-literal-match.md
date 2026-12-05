@@ -11,4 +11,4 @@ return match label:
 
 A literal inside another pattern works too: `Some(0) -> ...`.
 
-Before, such a program built only for `corvid run`. Still on the interpreter only: a `match` on a `Float`, on a `Decimal` or duration literal, and on a grounded number.
+Before, such a program built only for `corvid run`. A `match` on a grounded whole number or boolean compiles too, and a name an arm binds keeps the number's sources. Still on the interpreter only: a `match` on a `Float`, and on a `Decimal` or duration literal.
