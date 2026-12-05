@@ -325,11 +325,23 @@ pub extern "C" fn corvid_grounded_sources_begin() {
 }
 
 /// Add the sources of the grounded heap value at `operand` (a string
-/// descriptor or another heap object). One without an attestation adds
-/// nothing.
+/// descriptor or another heap object). One without an attestation, or
+/// zero for a plain operand, adds an empty chain and keeps its place.
 #[no_mangle]
 pub extern "C" fn corvid_grounded_sources_add(operand: i64) {
     grounded_handles::gather_sources_of(operand as usize);
+}
+
+/// Turn the sources gathered so far into what the result of the operator
+/// named `op` carries: one derived entry holding each operand's chain in
+/// order, as the interpreter records it. Called after every operand was
+/// added and before `corvid_grounded_sources_attach`.
+///
+/// # Safety
+/// `op` must be a live native string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_grounded_sources_derive(op: CorvidString) {
+    grounded_handles::derive_gathered_sources(&read_corvid_string(op));
 }
 
 /// Attach the gathered sources, merged, to `value`: by pointer for a heap
@@ -395,7 +407,7 @@ mod tests {
         // SAFETY: a number-kind attach reads no pointer.
         let inner = unsafe { corvid_grounded_sources_attach(3, GROUNDED_FIELD_NUMBER) } as usize;
         corvid_grounded_sources_add(0x2000);
-        corvid_grounded_sources_add(0x4000); // no attestation: adds nothing
+        corvid_grounded_sources_add(0x4000); // no attestation: an empty chain
         let outer = unsafe { corvid_grounded_sources_attach(5, GROUNDED_FIELD_NUMBER) } as usize;
         assert_eq!(attestation_for_pointer(inner).expect("the inner value is attested").source_names(), vec!["inventory"]);
         let attested = attestation_for_pointer(outer).expect("the outer value is attested");
@@ -414,6 +426,35 @@ mod tests {
                 assert!(attestation_for_pointer(number).is_none(), "a freed value's sources are forgotten");
             }
         }
+    }
+
+    /// GM-4a: an operator's result records the operator and each operand's
+    /// chain in order, a plain operand's being empty, exactly as the
+    /// interpreter's `ProvenanceChain::derived` does.
+    #[test]
+    fn an_operator_result_is_derived_from_its_operands_in_order() {
+        use crate::grounded_handles::attestation_for_pointer;
+        let source = |name: &str, confidence: f64| make_attestation(ProvenanceChain::with_retrieval(name, 1), confidence);
+        attach_pointer_attestation(0x8000, source("catalog", 0.9));
+        attach_pointer_attestation(0x9000, source("inventory", 0.6));
+        corvid_grounded_sources_begin();
+        corvid_grounded_sources_add(0x8000);
+        corvid_grounded_sources_add(0); // a plain operand
+        corvid_grounded_sources_add(0x9000);
+        crate::grounded_handles::derive_gathered_sources("add");
+        // SAFETY: a number-kind attach reads no pointer.
+        let sum = unsafe { corvid_grounded_sources_attach(7, GROUNDED_FIELD_NUMBER) } as usize;
+        let attested = attestation_for_pointer(sum).expect("the result is attested");
+        let expected = ProvenanceChain::derived(
+            "add",
+            vec![ProvenanceChain::with_retrieval("catalog", 1), ProvenanceChain::new(), ProvenanceChain::with_retrieval("inventory", 1)],
+            0,
+        );
+        assert_eq!(*attested.provenance, expected);
+        assert_eq!(attested.source_names(), vec!["catalog", "inventory"]);
+        assert!((attested.confidence - 0.6).abs() < 1e-9);
+        // SAFETY: a live grounded number.
+        unsafe { corvid_release(sum as *mut std::ffi::c_void) };
     }
 
     #[test]

@@ -359,6 +359,32 @@ pub enum BinaryOp {
     Or,
 }
 
+impl BinaryOp {
+    /// The operator's name in a `Derived` provenance entry: what the
+    /// result of an operator on a grounded value records it was made by.
+    /// It is recorded provenance and feeds replay, so it must stay
+    /// byte-stable. The interpreter and native code both ask here, so the
+    /// two tiers record the same name. `and` and `or` short-circuit and
+    /// never make a derived value.
+    pub fn provenance_label(self) -> &'static str {
+        match self {
+            BinaryOp::Add => "add",
+            BinaryOp::Sub => "sub",
+            BinaryOp::Mul => "mul",
+            BinaryOp::Div => "div",
+            BinaryOp::Mod => "mod",
+            BinaryOp::Eq => "eq",
+            BinaryOp::NotEq => "ne",
+            BinaryOp::Lt => "lt",
+            BinaryOp::LtEq => "le",
+            BinaryOp::Gt => "gt",
+            BinaryOp::GtEq => "ge",
+            BinaryOp::And => "and",
+            BinaryOp::Or => "or",
+        }
+    }
+}
+
 /// Unary operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnaryOp {

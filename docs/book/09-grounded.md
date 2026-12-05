@@ -171,8 +171,9 @@ result, and a grounded number keeps its own sources there: `first + second`
 carries both operands' sources, in order, in a binary built with
 `corvid build` as it does with `corvid run`, and so does
 `count.to_string()` on a `Grounded<Int>`. A record field, a list and an `Option` hold a
-grounded number natively too. **Narrowed for now:** in native code,
-writing a grounded value as JSON, a grounded number inside a map, and
+grounded number natively too. Native code writes a grounded value as JSON too,
+in the interpreter's form. **Narrowed for now:** in native code, a grounded
+number inside a map, and
 `contains`, `sort` or `==` on a list or record of grounded numbers are
 refused by name; such a program runs on the interpreter until the rest of
 grounded methods GM-4c is built.

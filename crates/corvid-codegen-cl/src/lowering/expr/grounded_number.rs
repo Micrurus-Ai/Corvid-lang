@@ -93,7 +93,8 @@ pub(in crate::lowering) fn attach_gathered_sources(
 /// on the plain values, through the lowering it already has (checked
 /// arithmetic included), with each grounded number read where its sources
 /// are dropped, and the result is a new grounded number carrying every
-/// operand's sources in operand order.
+/// operand's sources in operand order, recorded as the interpreter records
+/// them.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::lowering) fn lower_grounded_operator(
     builder: &mut FunctionBuilder,
@@ -112,10 +113,22 @@ pub(in crate::lowering) fn lower_grounded_operator(
         IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => vec![operand.as_mut()],
         _ => return Err(CodegenError::cranelift("a grounded operator must be an operator — compiler bug", expr.span)),
     };
+    // A binary operator's result records the operator and each operand's
+    // chain in order, a plain operand's being empty, as the interpreter
+    // records it. A unary operator's result keeps its operand's sources.
+    let derived = match &expr.kind {
+        IrExprKind::BinOp { op, .. } | IrExprKind::WrappingBinOp { op, .. } => Some(op.provenance_label()),
+        _ => None,
+    };
     let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
     builder.ins().call(begin, &[]);
     for operand in operands {
         if !matches!(operand.ty, Type::Grounded(_)) {
+            if derived.is_some() {
+                let plain_operand = builder.ins().iconst(I64, 0);
+                let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+                builder.ins().call(add, &[plain_operand]);
+            }
             continue;
         }
         let IrExprKind::Local { local_id, name } = &operand.kind else {
@@ -142,6 +155,12 @@ pub(in crate::lowering) fn lower_grounded_operator(
             // A grounded string is the string itself.
             operand.ty = inner;
         }
+    }
+    if let Some(label) = derived {
+        let label = super::super::prompt::emit_string_const(builder, module, runtime, label, expr.span)?;
+        let derive = module.declare_func_in_func(runtime.grounded_sources_derive, builder.func);
+        builder.ins().call(derive, &[label]);
+        emit_release(builder, module, runtime, label);
     }
     let value = lower_expr(builder, &plain, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
     Ok(attach_gathered_sources(builder, module, runtime, value, &plain.ty))

@@ -52,7 +52,7 @@ pub(crate) use entry::check_entry_boundary;
 mod public_json;
 mod runtime_call;
 mod parallel;
-pub use public_json::{native_public_json_type, native_runtime_call_types};
+pub use public_json::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
 
 pub fn lower_file(
