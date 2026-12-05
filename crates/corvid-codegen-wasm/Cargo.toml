@@ -25,4 +25,4 @@ corvid-types = { workspace = true }
 corvid-vm = { workspace = true }
 tokio = { workspace = true }
 wasmparser = "0.244.0"
-wasmtime = { version = "36.0.19", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "36.0.24", default-features = false, features = ["cranelift", "runtime", "std"] }
