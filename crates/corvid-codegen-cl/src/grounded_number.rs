@@ -14,7 +14,8 @@
 //! an operator, a field read from a grounded record or a method on a
 //! grounded value; bound to a name, passed to an agent or a prompt,
 //! returned, used in an operator or a method, or read where its sources
-//! are dropped.
+//! are dropped; and stored in a record field, a list, an `Option` or a
+//! `Result`, and read back out (GM-4c-1).
 
 use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrPathSeg, IrStmt};
 use corvid_types::Type;
@@ -25,10 +26,40 @@ pub fn grounded_scalar(ty: &Type) -> bool {
     matches!(ty, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool | Type::Float))
 }
 
-/// Whether `ty` holds a grounded number inside another type, such as a
-/// list or an option of them.
+/// Whether `ty` holds a grounded number somewhere native code does not
+/// store one yet. A list item, an `Option` payload and a `Result` payload
+/// hold its pointer like any heap value's (GM-4c-1), and so does a record
+/// field, which its declaration is asked about. Anything else that
+/// mentions one, such as a map, a stream or a function type, is not
+/// handled.
 fn nests_grounded_number(ty: &Type) -> bool {
+    match ty {
+        ty if grounded_scalar(ty) => false,
+        Type::List(inner) | Type::Option(inner) => nests_grounded_number(inner),
+        Type::Result(ok, err) => nests_grounded_number(ok) || nests_grounded_number(err),
+        other => other.mentions(&grounded_scalar),
+    }
+}
+
+/// Whether `ty` is not a grounded number itself but mentions one: what a
+/// boundary that takes only the number itself must refuse.
+fn holds_grounded_number(ty: &Type) -> bool {
     !grounded_scalar(ty) && ty.mentions(&grounded_scalar)
+}
+
+/// Whether the record `ty` names, plain or grounded, declares `field` with
+/// a type that mentions a grounded number.
+fn field_holds_grounded_number(ir: &IrFile, ty: &Type, field: &str) -> bool {
+    let id = match ty {
+        Type::Struct(id) => *id,
+        Type::ImportedStruct(imported) => imported.def_id,
+        _ => return false,
+    };
+    ir.types
+        .iter()
+        .find(|declared| declared.id == id)
+        .and_then(|declared| declared.fields.iter().find(|declared| declared.name == field))
+        .is_some_and(|declared| declared.ty.mentions(&grounded_scalar))
 }
 
 /// Whether `expr` is an operator whose result is a grounded number: one
@@ -49,20 +80,20 @@ pub fn grounded_operator(expr: &IrExpr) -> bool {
 pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<String> {
     for declared in &ir.types {
         let fields = declared.fields.iter().chain(declared.variants.iter().flat_map(|variant| &variant.fields));
-        if fields.into_iter().any(|field| field.ty.mentions(&grounded_scalar)) {
-            return Some(format!("a grounded number in a field of `{}`", declared.name));
+        if fields.into_iter().any(|field| nests_grounded_number(&field.ty)) {
+            return Some(format!("a grounded number inside a map, a stream or a function in a field of `{}`", declared.name));
         }
     }
     for tool in &ir.tools {
         if tool.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
             return Some(format!("a grounded number as a parameter of tool `{}`", tool.name));
         }
-        if nests_grounded_number(&tool.return_ty) {
+        if holds_grounded_number(&tool.return_ty) {
             return Some(format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name));
         }
     }
     for prompt in &ir.prompts {
-        if prompt.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&prompt.return_ty) {
+        if prompt.params.iter().any(|param| holds_grounded_number(&param.ty)) || holds_grounded_number(&prompt.return_ty) {
             return Some(format!("a grounded number inside another value in prompt `{}`", prompt.name));
         }
     }
@@ -70,13 +101,18 @@ pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<String> {
         if agent.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&agent.return_ty) {
             return Some(format!("a grounded number inside another value in the signature of `{}`", agent.name));
         }
-        if matches!(agent.extern_abi, Some(IrExternAbi::C)) && agent.params.iter().any(|param| grounded_scalar(&param.ty)) {
-            return Some(format!("a grounded number as a parameter of exported agent `{}`", agent.name));
+        if matches!(agent.extern_abi, Some(IrExternAbi::C)) {
+            if agent.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
+                return Some(format!("a grounded number as a parameter of exported agent `{}`", agent.name));
+            }
+            if holds_grounded_number(&agent.return_ty) {
+                return Some(format!("a grounded number inside the value exported agent `{}` returns", agent.name));
+            }
         }
         let mut found = None;
         corvid_ir::for_each_agent_expr(agent, &mut |expr| {
             if found.is_none() {
-                found = unsupported_in_expr(expr);
+                found = unsupported_in_expr(ir, expr);
             }
         });
         if let Some(found) = found.or_else(|| unsupported_in_block(&agent.body)) {
@@ -133,7 +169,7 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
 
 /// One expression: what it is made by when it is a grounded number, and
 /// how it uses each grounded number directly inside it.
-fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
+fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
     if nests_grounded_number(&expr.ty) {
         return Some(format!("a grounded number inside `{}`", expr.ty.display_name()));
     }
@@ -180,11 +216,36 @@ fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
         // A method reads the number and its result carries the sources
         // (GM-4b). One whose result is not grounded would drop them
         // unseen, and the checker types no such call.
-        IrExprKind::BuiltinMethod { receiver, args, .. } => {
-            if std::iter::once(&**receiver).chain(args).any(|operand| grounded_scalar(&operand.ty))
+        IrExprKind::BuiltinMethod { kind, receiver, args } => {
+            use corvid_types::BuiltinMethodKind::{ListAppend, ListFirst, ListLast, ListLength};
+            // A list of grounded numbers is appended to and read
+            // (GM-4c-1). Its other methods compare or order the items,
+            // which are pointers here.
+            let list_of_them = matches!(&receiver.ty, Type::List(item) if item.mentions(&grounded_scalar));
+            if list_of_them {
+                if !matches!(kind, ListAppend | ListFirst | ListLast | ListLength) {
+                    return Some("a list method other than `append`, `first`, `last` or `length` on a list of grounded numbers".to_owned());
+                }
+            } else if std::iter::once(&**receiver).chain(args).any(|operand| grounded_scalar(&operand.ty))
                 && !crate::grounded_method_call(&expr.ty, receiver, args)
             {
                 return Some("a built-in method on a grounded number whose result is not grounded".to_owned());
+            }
+        }
+        // Stored as its pointer, like any heap value (GM-4c-1).
+        IrExprKind::List { .. }
+        | IrExprKind::OptionSome { .. }
+        | IrExprKind::ResultOk { .. }
+        | IrExprKind::ResultErr { .. }
+        | IrExprKind::Call { kind: IrCallKind::StructConstructor { .. } | IrCallKind::EnumConstructor { .. }, .. } => {}
+        // A field of a grounded record takes the record's sources. One
+        // that is itself a grounded number has its own, and merging the
+        // two is not built.
+        IrExprKind::FieldAccess { target, field } => {
+            if let Type::Grounded(record) = &target.ty {
+                if field_holds_grounded_number(ir, record, field) {
+                    return Some("a grounded number read from a field of a grounded record".to_owned());
+                }
             }
         }
         _ => corvid_ir::for_each_child_expr(expr, &mut |child| held_by_another |= grounded_scalar(&child.ty)),
@@ -196,13 +257,16 @@ fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
         return None;
     }
     let made_as_one = match &expr.kind {
-        IrExprKind::Local { .. } | IrExprKind::Match { .. } => true,
+        IrExprKind::Local { .. } | IrExprKind::Match { .. } | IrExprKind::TryPropagate { .. } => true,
+        // Read out of a list, with one more reference to the same value.
+        IrExprKind::Index { target, .. } => matches!(target.ty, Type::List(_)),
         IrExprKind::Call { kind, .. } => {
             matches!(kind, IrCallKind::Agent { .. } | IrCallKind::Tool { .. } | IrCallKind::Prompt { .. })
         }
         IrExprKind::BuiltinMethod { receiver, args, .. } => crate::grounded_method_call(&expr.ty, receiver, args),
-        IrExprKind::FieldAccess { target, .. } => matches!(target.ty, Type::Grounded(_)),
+        // Of a grounded record, or a plain record's own grounded field.
+        IrExprKind::FieldAccess { .. } => true,
         _ => grounded_operator(expr),
     };
-    (!made_as_one).then(|| "a grounded number made by something other than a tool, a prompt, an agent, an operator, a field of a grounded record or a method on a grounded value".to_owned())
+    (!made_as_one).then(|| "a grounded number made by something other than a tool, a prompt, an agent, an operator, a field, a list item or a method on a grounded value".to_owned())
 }

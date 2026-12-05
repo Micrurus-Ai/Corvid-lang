@@ -1883,10 +1883,19 @@ agent load(id: String) -> String:
             let ir = compile_to_ir(&program("", body)).expect("compile");
             assert!(native_ability(&ir).is_ok(), "{body}: {:?}", native_ability(&ir));
         }
+        // GM-4c-1: a list, a record field and an option hold one.
+        let stored = [
+            ("", "    both = [first, second]\n    return both.length()\n"),
+            ("type Tally:\n    seen: Grounded<Int>\n\n", "    tally = Tally(first)\n    return tally.seen.unwrap_discarding_sources()\n"),
+            ("", "    kept = Some(first)\n    return 0\n"),
+        ];
+        for (extra, body) in stored {
+            let ir = compile_to_ir(&program(extra, body)).expect("compile");
+            assert!(native_ability(&ir).is_ok(), "{body}: {:?}", native_ability(&ir));
+        }
         let refused = [
-            ("", "    both = [first, second]\n    return both.length()\n", "a grounded number inside"),
-            ("type Tally:\n    seen: Grounded<Int>\n\n", "    return 0\n", "a grounded number in a field of `Tally`"),
-            ("", "    kept = Some(first)\n    return 0\n", "a grounded number inside"),
+            ("", "    both = [first, second]\n    if both.contains(first):\n        return 1\n    return 0\n", "a list method other than"),
+            ("", "    kept = {\"a\": first}\n    return 0\n", "a grounded number inside"),
         ];
         for (extra, body, named) in refused {
             let ir = compile_to_ir(&program(extra, body)).expect("compile");

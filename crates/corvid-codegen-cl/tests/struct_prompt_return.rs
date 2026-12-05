@@ -445,6 +445,67 @@ agent main(amount: Int) -> Grounded<Int>:
     assert_eq!(run(["7", "20"]), "7");
 }
 
+/// Grounded methods GM-4c-1: a record field, a list and an `Option` hold a
+/// grounded number as the heap value it is, and reading one back gives the
+/// same value. The program stores grounded numbers in a list and a record,
+/// appends a computed one, indexes, iterates, takes the list's first item
+/// through another agent and matches the option. The collector runs at
+/// every allocation and the leak detector counts.
+#[test]
+fn native_grounded_numbers_are_stored_in_records_lists_and_options() {
+    let _ = test_tools_lib_path();
+    let source = r#"
+effect retrieval:
+    data: grounded
+
+prompt count(text: String) -> Grounded<Int> uses retrieval:
+    """Count {text}"""
+
+type Tally:
+    label: String
+    seen: Grounded<Int>
+
+agent pick(counts: List<Grounded<Int>>) -> Option<Grounded<Int>>:
+    return counts.first()
+
+agent main(amount: Int) -> Int:
+    first = count("a")
+    second = count("b")
+    counts = [first, second]
+    counts.append(first + second)
+    tally = Tally("reports", counts[1])
+    total = tally.seen + counts[2]
+    for n in counts:
+        total = total + n
+    result = match pick(counts):
+        Some(head) -> total + head
+        None -> total
+    return result.unwrap_discarding_sources()
+"#;
+    let ir = ir_of(source);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin_path = tmp.path().join("grounded_number_storage");
+    let produced = build_native_to_disk(&ir, "grounded_number_storage", &bin_path, &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let output = Command::new(&produced)
+        .arg("100")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "count": ["7", "30"] }).to_string())
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .expect("run native binary");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
+    // The list is [7, 30, 37]. The record holds 30, plus 37, plus every
+    // item (74), plus the first item (7).
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "148");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+    assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+}
+
 /// A record reply that does not decode is retried as the prompt's
 /// `with repair N` says, as on the interpreter; without it, one call is
 /// all a prompt makes.
