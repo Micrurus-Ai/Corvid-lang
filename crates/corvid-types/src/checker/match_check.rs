@@ -32,6 +32,18 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
     ) -> Type {
         let scrut_ty = self.check_expr(scrutinee);
+        // Tainted methods TM-3: a `match` on an untrusted value takes it
+        // apart as its plain type. Every name a pattern binds out of it is
+        // untrusted, and which arm runs is what the value says, so the
+        // arms are chosen by untrusted data: a call that needs approval
+        // is refused in them, as in an `if` on an untrusted `Bool`.
+        let untrusted = matches!(scrut_ty, Type::Tainted(_));
+        let scrut_ty = scrut_ty.untainted().clone();
+        let outer_branch = self.untrusted_branch;
+        if untrusted {
+            self.untrusted_branch = Some(scrutinee.span());
+        }
+        let outer_pattern = std::mem::replace(&mut self.pattern_untrusted, untrusted);
 
         let mut result_ty: Option<Type> = None;
         let mut arm_types: Vec<(Span, Type)> = Vec::with_capacity(arms.len());
@@ -39,6 +51,16 @@ impl<'a> Checker<'a> {
             self.check_pattern(&arm.pattern, &scrut_ty);
             if let Some(guard) = &arm.guard {
                 let g_ty = self.check_expr(guard);
+                // A guard on an untrusted part chooses the arm too.
+                let g_ty = match g_ty {
+                    Type::Tainted(inner) => {
+                        if self.untrusted_branch.is_none() {
+                            self.untrusted_branch = Some(guard.span());
+                        }
+                        *inner
+                    }
+                    other => other,
+                };
                 if !matches!(g_ty, Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
@@ -55,7 +77,16 @@ impl<'a> Checker<'a> {
             result_ty = Some(match result_ty {
                 None => body_ty,
                 Some(prev) => {
-                    if body_ty.is_assignable_to(&prev) {
+                    // An arm that is untrusted where another is plain
+                    // gives an untrusted result: the taint is never
+                    // dropped by choosing an arm.
+                    let (plain_prev, plain_body) = (prev.untainted(), body_ty.untainted());
+                    if matches!(prev, Type::Tainted(_)) != matches!(body_ty, Type::Tainted(_))
+                        && (plain_body.is_assignable_to(plain_prev) || plain_prev.is_assignable_to(plain_body))
+                    {
+                        let wider = if plain_body.is_assignable_to(plain_prev) { plain_prev } else { plain_body };
+                        Type::Tainted(Box::new(wider.clone()))
+                    } else if body_ty.is_assignable_to(&prev) {
                         prev
                     } else if prev.is_assignable_to(&body_ty) {
                         // Int -> Float style widening across arms.
@@ -77,6 +108,19 @@ impl<'a> Checker<'a> {
                     }
                 }
             });
+        }
+
+        self.pattern_untrusted = outer_pattern;
+        // An arm that propagates a failure with `?` leaves the agent, so
+        // what follows the `match` runs only because of what the value
+        // said; otherwise the influence ends with the arms.
+        let leaves = arms.iter().any(|arm| {
+            let mut propagates = false;
+            corvid_ast::visit::walk_expr(&arm.body, &mut |expr| propagates |= matches!(expr, Expr::TryPropagate { .. }));
+            propagates
+        });
+        if !leaves {
+            self.untrusted_branch = outer_branch;
         }
 
         self.check_exhaustiveness(&scrut_ty, arms, span);
@@ -113,7 +157,11 @@ impl<'a> Checker<'a> {
                 return self.check_pattern_in(pattern, inner, true);
             }
         }
-        let bound = |ty: &Type| if grounded { crate::builtin_methods::grounded_method_result(ty.clone()) } else { ty.clone() };
+        let untrusted = self.pattern_untrusted;
+        let bound = |ty: &Type| {
+            let ty = if grounded { crate::builtin_methods::grounded_method_result(ty.clone()) } else { ty.clone() };
+            if untrusted { crate::builtin_methods::tainted_method_result(ty) } else { ty }
+        };
         match pattern {
             Pattern::Wildcard { .. } => {}
             Pattern::Literal { value, span } => {

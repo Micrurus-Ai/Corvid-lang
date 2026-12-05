@@ -29,4 +29,6 @@ Fixed at the same time: an item read out of an untrusted list by a `for` used to
 
 In a native binary (`corvid build`), operators and built-in methods on untrusted values now work as they do with `corvid run`. Two native bugs are fixed with that: comparing untrusted text with `==` gave the wrong answer, and joining it with `+` was refused. A `for` over an untrusted list, and reading a field of an untrusted record, still run on the interpreter only.
 
-Still refused: an untrusted value as the subject of a `match`, and `append`, `sort` and `reverse` on an untrusted list.
+A `match` on an untrusted value works too: `Some(page)` binds an untrusted `page`, and no arm may hold a dangerous call.
+
+Still refused: `append`, `sort` and `reverse` on an untrusted list.
