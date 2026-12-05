@@ -68,6 +68,12 @@ agent both_counts(a: Int, b: Int) -> Grounded<Int>:
     first = count_a(a)
     second = count_b(b)
     return first + second
+
+pub extern "c"
+agent digits_of_first(a: Int, b: Int) -> Grounded<Int>:
+    first = count_a(a)
+    second = count_b(b)
+    return first.to_string().length()
 "#;
 
 struct FrontendBundle {
@@ -483,7 +489,9 @@ fn cdylib_grounded_string_return_exposes_attestation_handle() {
 
 /// Grounded methods GM-4a: a grounded number keeps its own sources in a
 /// library. Returning the first of two grounded numbers gives the host the
-/// first one's sources, and a sum gives both, in operand order.
+/// first one's sources, and a sum gives both, in operand order. A built-in
+/// method on a grounded number (GM-4b) reads the number and its result
+/// carries that number's sources.
 #[test]
 fn cdylib_grounded_number_return_carries_its_own_sources() {
     let tools_lib = test_tools_lib_path();
@@ -525,6 +533,7 @@ fn cdylib_grounded_number_return_carries_its_own_sources() {
         };
         assert_eq!(counted(b"first_count"), (7, vec!["count_a".to_string()]), "the first number's own sources");
         assert_eq!(counted(b"both_counts"), (37, vec!["count_a".to_string(), "count_b".to_string()]), "both operands' sources");
+        assert_eq!(counted(b"digits_of_first"), (1, vec!["count_a".to_string()]), "a method on the first number carries its sources");
     }
 }
 

@@ -1,6 +1,6 @@
 # Grounded numbers that keep their sources in native code
 
-Status: proposed 2026-12-04, backend and AI session; GM-4a built 2026-12-05. No new syntax and no change on the interpreter, so nothing for the frontend parser. Roadmap: grounded methods GM-4.
+Status: proposed 2026-12-04, backend and AI session; GM-4a and GM-4b built 2026-12-05. No new syntax and no change on the interpreter, so nothing for the frontend parser. Roadmap: grounded methods GM-4.
 
 ## The problem
 
@@ -60,7 +60,7 @@ The cost is one small allocation per grounded number made or computed. Grounded 
 ## Slices
 
 - [x] GM-4a, built 2026-12-05 ([as built](#gm-4a-as-built)). The cell: its layout and type info, made from a prompt's and a tool's grounded number result, read by `UnwrapGrounded`, returned across the library boundary with its own handle. Operators on grounded numbers in the same slice, because the representation changes under them. The slot and its exports are removed. Tests: the library example above gives document a's sources (it fails today), `first + second` gives both in operand order, a grounded `Bool` decides a branch, and a run with the collector at every allocation.
-- [ ] GM-4b. Methods: drop GM-2's refusal of a grounded number operand, with the operand read through `UnwrapGrounded`. Tests: `count.to_string()` natively with its sources read by a host, and the native-ability test updated.
+- [x] GM-4b, built 2026-12-05. As built, the operand is read with a borrowed read of its payload and not through `UnwrapGrounded`, which consumes the value while the ownership analysis counts a method's operands as borrowed. Planned as: drop GM-2's refusal of a grounded number operand, with the operand read through `UnwrapGrounded`. Tests: `count.to_string()` natively with its sources read by a host, and the native-ability test updated.
 - [ ] GM-4c. Grounded numbers inside other values: a record field, a list item, an `Option`, and the JSON plans that encode them. Until it is built, each is refused by name where it is not already.
 
 ## GM-4a as built
