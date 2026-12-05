@@ -1,15 +1,5 @@
 # Corvid dev log
 
-### Agent graph in the developer console
-
-The served and exported console now embed the graph used by `corvid graph --format json`. Ordered, connected lists preserve calls, branch paths and source locations on the project board. The console also needed a missing parenthesis in its action form renderer. Embedded metadata now escapes literal less-than signs so application text survives the HTML parser. The board verification script compares both console entry points with the compiler and checks the rendered tree in Edge.
-
-On the flagship project board, both the exported and served documents matched the compiler JSON. Edge verified all 15 visible nodes and their connections through the served console. [Hosted browser check](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46515641059). Integrating main brings in the trace-diff fix for the seven stacked_driver failures on PR 61 (16a0e7bf).
-
-The [Edge check on PR revision 2a21cb96](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46821920421) ran `python -B scripts/verify_agent_graph_console.py --cli target/debug/corvid.exe --channel msedge` and verified all 15 visible board nodes and their connections. After integrating main at `0e6df3e2`, `cargo +1.98.0 build --locked -p corvid-cli --bin corvid` succeeded and the same verifier confirmed that both exported and served board graphs matched the compiler JSON. Windows denied local Playwright startup. The hosted check covers the same board, compiler graph, console renderer and verifier.
-
-After integrating main at `d955b81c`, `cargo +1.98.0 build --locked -p corvid-cli --bin corvid` passed. The same verifier compared the flagship board's exported and served graph with the compiler JSON successfully before Windows denied local Playwright startup. Both complete HTML responses were byte-identical to the export from the Edge-tested revision `2a21cb96` using the same board path (19,851 bytes, SHA-256 `78a56e10c415a0c50a9856775015293a72af1269c806d57f196da69478aa6ce0`).
-
 ### Exact money, EM-3: `@budget` adds worst cases exactly at compile time
 
 The compile-time check added each step's worst case as floating-point dollars. So `@budget($0.30)` refused a program making three $0.10 calls, because the sum was 0.30000000000000004. A budget error also rounded to four decimal places, so a $0.00002 cost read as `$0.0000`, which looks free.

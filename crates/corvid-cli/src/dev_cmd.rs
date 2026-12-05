@@ -1,9 +1,10 @@
 //! `corvid dev` — serve the universal contract-driven console
 //! (slice 51m).
 //!
-//! The console HTML is rendered from the app's Application Contract by
-//! `corvid_abi::dev_console::emit_dev_console`. This command builds the
-//! contract, then either writes the HTML (`--out`) or serves it over a
+//! The console HTML is rendered from the app's Application Contract and
+//! its agent graph, the document `corvid graph --format json` prints, by
+//! `corvid_abi::dev_console::emit_dev_console_with_graph`. This command
+//! builds both, then either writes the HTML (`--out`) or serves it over a
 //! tiny blocking HTTP server that exposes three GET routes:
 //!
 //! - `/`                       the console page
