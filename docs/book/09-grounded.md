@@ -170,10 +170,12 @@ Native code runs these calls too, with the sources attached to the
 result, and a grounded number keeps its own sources there: `first + second`
 carries both operands' sources, in order, in a binary built with
 `corvid build` as it does with `corvid run`, and so does
-`count.to_string()` on a `Grounded<Int>`. **Narrowed for now:** in native
-code a grounded number held inside another value (a record field, a list
-item, an `Option`) is refused by name; such a program runs on the
-interpreter until grounded methods GM-4c is built.
+`count.to_string()` on a `Grounded<Int>`. A record field, a list and an `Option` hold a
+grounded number natively too. **Narrowed for now:** in native code,
+writing a grounded value as JSON, a grounded number inside a map, and
+`contains`, `sort` or `==` on a list or record of grounded numbers are
+refused by name; such a program runs on the interpreter until the rest of
+grounded methods GM-4c is built.
 
 ## Matching a grounded value
 

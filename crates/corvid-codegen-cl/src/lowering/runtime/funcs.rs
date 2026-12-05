@@ -102,6 +102,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub string_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Secret` (native dispatch N3).
     pub secret_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_GroundedNumber`: the type of a
+    /// slot that holds a grounded number (grounded methods GM-4c-1).
+    pub grounded_number_typeinfo: cranelift_module::DataId,
     /// `corvid_outage_flag`: 1 while a failure is held. The test after a
     /// call or operation that can fail loads it rather than calling the
     /// runtime (library failures LF-3).
