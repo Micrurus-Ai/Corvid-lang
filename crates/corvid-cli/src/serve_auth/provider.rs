@@ -96,12 +96,24 @@ pub fn resolve_provider(
     // A kept token is asked for its declared scopes too (user credentials
     // C2); the browser cannot widen them, since the server builds the
     // request from source.
-    if let Some(keep) = &provider.keep_token {
-        for scope in &keep.scopes {
-            if !preset.scopes.split(' ').any(|have| have == scope) {
-                preset.scopes.push(' ');
-                preset.scopes.push_str(scope);
-            }
+    let refreshed = provider.keep_token.as_ref().is_some_and(|keep| keep.refreshed);
+    let mut asked: Vec<&str> = provider.keep_token.iter().flat_map(|keep| keep.scopes.iter().map(String::as_str)).collect();
+    // `refreshed` (user credentials C3b) asks for offline access, each
+    // provider in its own form, so the provider returns a refresh token.
+    if refreshed && matches!(provider.kind, ProviderKind::Microsoft | ProviderKind::Oidc { .. }) {
+        asked.push("offline_access");
+    }
+    for scope in asked {
+        if !preset.scopes.split(' ').any(|have| have == scope) {
+            preset.scopes.push(' ');
+            preset.scopes.push_str(scope);
+        }
+    }
+    if refreshed && matches!(provider.kind, ProviderKind::Google) {
+        if let PresetEndpoints::Ready { authorize_url, .. } = &mut preset.endpoints {
+            // Google returns a refresh token for offline access, and on
+            // every sign-in only when consent is asked again.
+            authorize_url.push_str("?access_type=offline&prompt=consent");
         }
     }
     let (client_id, client_secret) = read_credentials(&preset.provider_name, env)?;
@@ -321,6 +333,35 @@ mod tests {
                 algorithm: "RS256".to_string(),
             }
         );
+    }
+
+    /// C3b: `refreshed` asks each provider for offline access in its own
+    /// form; without it nothing extra is asked.
+    #[test]
+    fn a_refreshed_token_asks_each_provider_for_offline_access() {
+        let env = |_: &str| Some("x".to_string());
+        let kept = |kind: ProviderKind, refreshed: bool| {
+            let declared = IdentityProvider {
+                kind,
+                keep_token: Some(corvid_ast::KeepToken { scopes: vec!["calendar".into()], refreshed, span: Span::new(0, 0) }),
+                span: Span::new(0, 0),
+            };
+            match resolve_provider(&declared, &env).unwrap() {
+                ResolvedProvider::Ready(config) => (config.authorize_url, config.scopes),
+                ResolvedProvider::NeedsDiscovery(needs) => (needs.discovery_url, needs.scopes),
+            }
+        };
+        let (url, scopes) = kept(ProviderKind::Google, true);
+        assert!(url.ends_with("?access_type=offline&prompt=consent"), "{url}");
+        assert!(!scopes.contains("offline_access"), "{scopes}");
+        let (url, _) = kept(ProviderKind::Google, false);
+        assert!(!url.contains('?'), "nothing extra without `refreshed`: {url}");
+        assert!(kept(ProviderKind::Microsoft, true).1.split(' ').any(|s| s == "offline_access"));
+        assert!(!kept(ProviderKind::Microsoft, false).1.contains("offline_access"));
+        let oidc = ProviderKind::Oidc { discovery_url: "https://id.example.com/.well-known/openid-configuration".into(), alias: Ident::new("staff", Span::new(0, 0)) };
+        assert!(kept(oidc, true).1.split(' ').any(|s| s == "offline_access"));
+        let (url, scopes) = kept(ProviderKind::Github, true);
+        assert!(!url.contains('?') && !scopes.contains("offline_access"), "GitHub refreshes under the app's own setting");
     }
 
     #[test]

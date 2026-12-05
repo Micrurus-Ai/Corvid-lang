@@ -113,6 +113,12 @@ public fn navigation(label: String, content: List<View>) -> View:
 public fn aside(label: String, content: List<View>) -> View:
     return View("<aside aria-label=\"" + escaped(label) + "\">" + children(content) + "</aside>")
 
+public fn activity_history(title: String) -> View:
+    heading = "<h2 id=\"corvid-activity-heading\">" + escaped(title) + "</h2>"
+    body = heading + "<p role=\"status\"></p><ol></ol>"
+    panel = "<section aria-labelledby=\"corvid-activity-heading\" data-corvid-activity=\"20\">" + body + "</section>"
+    return View(panel + "<script type=\"module\" src=\"/target/wasm/activity-history.js\"></script>")
+
 public fn section(heading_id: String, title: String, content: List<View>) -> View:
     id = escaped(heading_id)
     heading_html = "<h2 id=\"" + id + "\">" + escaped(title) + "</h2>"

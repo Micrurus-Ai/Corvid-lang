@@ -232,7 +232,7 @@ impl<'a> Parser<'a> {
 
     /// `runs at once: 4`: a whole number, held to its range by the checker,
     /// as `parallel for`'s `at most` is.
-    fn parse_runs_at_once(&mut self) -> Result<corvid_ast::RunsAtOnce, ParseError> {
+    pub(super) fn parse_runs_at_once(&mut self) -> Result<corvid_ast::RunsAtOnce, ParseError> {
         let start = self.peek_span();
         self.bump(); // runs
         self.bump(); // at

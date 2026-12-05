@@ -214,11 +214,6 @@ pub enum TypeErrorKind {
     /// not an embedding column, or not on PostgreSQL (embeddings E3b-3).
     ApproximateSearchUnavailable { table: String, column: String, reason: String },
 
-    /// `table T grounded:` with no embedding column: only a `nearest`
-    /// search grounds its results, so the word would change nothing
-    /// (embeddings E4c-1).
-    GroundedTableNotSearchable { table: String },
-
     /// A route answering `-> audio mp3` returns a `speak` or `draw` call of
     /// a model whose declared format differs (routes with media MR-1).
     MediaRouteFormatMismatch { route: String, promised: String, model: String, gives: String },
@@ -376,6 +371,9 @@ pub enum TypeErrorKind {
     /// declare with `keep_token: scopes(...)` (user credentials C2), or does
     /// not name it with a string literal.
     TokenNotKept { provider: String },
+    /// A provider declares `keep_token:` and the identity block declares no
+    /// `encryption:` key to seal the kept tokens under (user credentials C3a).
+    KeptTokensNeedKey { identity: String, provider: String },
     /// A `Caller` where a request, a client or a model supplies the value.
     ActorFromInput { place: String, at: String },
     /// A route's `query` record with a field the server cannot read
@@ -685,7 +683,8 @@ pub enum TypeErrorKind {
 
     /// A server's `runs at once:` (durable run concurrency DC-1) is not a
     /// whole number from 1 to 256.
-    RunsAtOnceInvalid { server: String, count: i64 },
+    /// `owner` is "server `api`" or "action `summarize_archive`".
+    RunsAtOnceInvalid { owner: String, count: i64 },
     /// `retries answered for:` outside 1 minute to 720 hours (RA-1).
     RetriesAnsweredInvalid { server: String, message: String },
 
@@ -879,7 +878,6 @@ impl TypeErrorKind {
             Self::CacheWritePriceMissing { .. } => "E0254",
             Self::PromptResultUnreadable { .. } => "E0255",
             Self::ApproximateSearchUnavailable { .. } => "E0257",
-            Self::GroundedTableNotSearchable { .. } => "E0258",
             Self::MediaRouteFormatMismatch { .. } => "E0259",
             Self::BatchPromptUnusable { .. } => "E0260",
             Self::PromptPlaceholderTypo { .. } => "E0262",
@@ -915,6 +913,7 @@ impl TypeErrorKind {
             Self::ActionCallerWithoutSignIn { .. } => "E0713",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
+            Self::KeptTokensNeedKey { .. } => "E0732",
             Self::ActorFromInput { .. } => "E0226",
             Self::RouteQueryFieldType { .. } => "E0725",
             Self::TryElseFallbackType { .. } => "E0227",
@@ -1154,9 +1153,6 @@ impl TypeErrorKind {
             Self::MediaRouteFormatMismatch { route, promised, model, gives } => format!(
                 "the route `{route}` answers `{promised}`, and `{model}` gives {gives}"
             ),
-            Self::GroundedTableNotSearchable { table } => format!(
-                "table `{table}` is declared `grounded`, but it has no embedding column, and only a `nearest` search of one makes its results grounded"
-            ),
             Self::PromptResultUnreadable { prompt, result, reason } => {
                 format!("the prompt `{prompt}` returns `{result}`, which a model's answer cannot be read into: {reason}")
             }
@@ -1174,8 +1170,8 @@ impl TypeErrorKind {
                 format!("server `{server}`'s `runs kept:` is not a retention: {message}")
             }
             Self::RetriesAnsweredInvalid { server, message } => format!("server `{server}`'s `retries answered for:` {message}"),
-            Self::RunsAtOnceInvalid { server, count } => {
-                format!("server `{server}`'s `runs at once: {count}` is not from 1 to 256")
+            Self::RunsAtOnceInvalid { owner, count } => {
+                format!("{owner}'s `runs at once: {count}` is not from 1 to 256")
             }
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
@@ -1309,6 +1305,9 @@ impl TypeErrorKind {
             }
             Self::AssistantsWithoutIdentity { action } => format!(
                 "action `{action}` is offered to assistants, but no one can sign in to confirm an assistant's call"
+            ),
+            Self::KeptTokensNeedKey { identity, provider } => format!(
+                "identity `{identity}` keeps `{provider}` tokens, but declares no key to store them under"
             ),
             Self::TokenNotKept { provider } => format!(
                 "`by.token({provider})` reads a token sign-in never keeps: no provider `{provider}` is declared with `keep_token:`"
@@ -1824,9 +1823,6 @@ impl TypeErrorKind {
             Self::MediaRouteFormatMismatch { .. } => Some(
                 "declare the route with the model's format, or declare the model with the route's".into(),
             ),
-            Self::GroundedTableNotSearchable { .. } => Some(
-                "add an `Embedding<model>` column for the table to be searched by, or remove `grounded`".into(),
-            ),
             Self::PromptResultUnreadable { .. } => Some(
                 "return a record you declare with the fields the model should give, and build the value from it".into(),
             ),
@@ -2219,6 +2215,9 @@ impl TypeErrorKind {
                 "declare it in the identity block's `roles:`, e.g. a role granting `{name}`, or a role named `{name}` (for a `requires {kind}`)"
             )),
             Self::ActionInputReservedName { .. } => Some("rename the input: `corvid_csrf` is reserved for every action's forms".into()),
+            Self::KeptTokensNeedKey { .. } => Some(
+                "add `encryption: key(secret(\"IDENTITY_DATA_KEY\"))` to the identity block: kept tokens are stored sealed under it so they survive a restart, and where a person's credential is stored is written in the source; `corvid keys new` prints a key".into(),
+            ),
             Self::TokenNotKept { .. } => Some(
                 "declare the provider with a block in the identity block, such as `provider github:` then `keep_token: scopes(\"repo\")`, and name it as a string literal".into(),
             ),

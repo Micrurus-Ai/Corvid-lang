@@ -28,6 +28,8 @@ pub use currency_methods::is_native_currency_method;
 pub mod decimal_methods;
 pub use decimal_methods::is_native_decimal_method;
 pub mod dup_drop;
+pub mod grounded_number;
+pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
@@ -48,7 +50,7 @@ pub use time_methods::is_native_time_method;
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_local_compound, native_record_assignment};
 
-pub use lowering::{native_public_json_type, native_runtime_call_types};
+pub use lowering::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod failure_record;
 mod json_error_record;
@@ -103,6 +105,14 @@ pub fn compile_to_object(
                 ));
             }
         }
+    }
+    // A grounded number is a heap value, and only the uses listed in
+    // `grounded_number` are lowered as one (grounded methods GM-4a).
+    if let Some(found) = unsupported_grounded_number_use(ir) {
+        return Err(CodegenError::not_supported(
+            format!("{found}: native code does not carry a grounded number's sources there yet"),
+            span_zero(),
+        ));
     }
     // Run the ownership analysis pass before codegen.
     // Output is a transformed IrFile with borrow_sig populated on
@@ -305,6 +315,16 @@ pub const NATIVE_BACKEND_ID: &str = include_str!(concat!(env!("OUT_DIR"), "/nati
 
 fn span_zero() -> corvid_ast::Span {
     corvid_ast::Span::new(0, 0)
+}
+
+/// Whether a builtin method call is grounded by its receiver or an argument
+/// (grounded methods GM-1): the checker typed its result `Grounded` and one
+/// of its operands is. Native code runs such a call on the plain values and
+/// attaches the operands' sources to the result (GM-2).
+pub fn grounded_method_call(result: &corvid_types::Type, receiver: &corvid_ir::IrExpr, args: &[corvid_ir::IrExpr]) -> bool {
+    use corvid_types::Type;
+    matches!(result, Type::Grounded(_))
+        && std::iter::once(receiver).chain(args).any(|operand| matches!(operand.ty, Type::Grounded(_)))
 }
 
 /// Concatenating a grounded string needs ownership and provenance for the new value.

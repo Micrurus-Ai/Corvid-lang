@@ -8,7 +8,7 @@
 
 use reqwest::blocking::Client;
 
-use super::identity::{ProviderGateway, TokenExchange, TokenResponse};
+use super::identity::{ProviderGateway, RefreshFailure, TokenExchange, TokenResponse};
 use super::provider::OAuthProviderConfig;
 
 /// A `ProviderGateway` backed by a blocking `reqwest` client. Handlers
@@ -68,12 +68,46 @@ impl ProviderGateway for HttpProviderGateway {
             .get("id_token")
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let expires_in = body.get("expires_in").and_then(|v| v.as_u64());
-        Ok(TokenResponse {
-            access_token,
-            id_token,
-            expires_in,
-        })
+        Ok(token_response(&body, access_token, id_token))
+    }
+
+    /// `grant_type=refresh_token` at the token endpoint (user credentials
+    /// C3b). A 400 or 401 is the provider refusing the refresh token, which
+    /// will not work again; anything else is a provider that could not
+    /// answer now.
+    fn refresh(&self, config: &OAuthProviderConfig, refresh_token: &str) -> Result<TokenResponse, RefreshFailure> {
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", config.client_id.as_str()),
+            ("client_secret", config.client_secret.as_str()),
+        ];
+        let response = self
+            .client
+            .post(&config.token_url)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .form(&form)
+            .send()
+            .map_err(|e| RefreshFailure::Unavailable(format!("token refresh request failed: {e}")))?;
+        let status = response.status().as_u16();
+        if matches!(status, 400 | 401) {
+            return Err(RefreshFailure::Refused(format!("the token endpoint refused the refresh (status {status})")));
+        }
+        if !response.status().is_success() {
+            return Err(RefreshFailure::Unavailable(format!("the token endpoint returned status {status}")));
+        }
+        let body: serde_json::Value = response
+            .json()
+            .map_err(|e| RefreshFailure::Unavailable(format!("the token endpoint returned a non-JSON body: {e}")))?;
+        // GitHub answers a refused refresh with 200 and an `error` field.
+        if let Some(error) = body.get("error").and_then(|v| v.as_str()) {
+            return Err(RefreshFailure::Refused(format!("the token endpoint refused the refresh: {error}")));
+        }
+        let access_token = body.get("access_token").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        if access_token.trim().is_empty() {
+            return Err(RefreshFailure::Unavailable("the token endpoint returned no access_token".into()));
+        }
+        Ok(token_response(&body, access_token, None))
     }
 
     fn fetch_userinfo(
@@ -97,5 +131,15 @@ impl ProviderGateway for HttpProviderGateway {
         response
             .json()
             .map_err(|e| format!("userinfo endpoint returned a non-JSON body: {e}"))
+    }
+}
+
+/// The token endpoint's answer, reduced to what sign-in and a refresh use.
+fn token_response(body: &serde_json::Value, access_token: String, id_token: Option<String>) -> TokenResponse {
+    TokenResponse {
+        access_token,
+        id_token,
+        expires_in: body.get("expires_in").and_then(|v| v.as_u64()),
+        refresh_token: body.get("refresh_token").and_then(|v| v.as_str()).map(str::to_string),
     }
 }

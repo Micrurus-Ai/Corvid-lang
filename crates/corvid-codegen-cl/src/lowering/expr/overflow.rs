@@ -11,9 +11,10 @@
 use super::*;
 
 pub(super) fn convert_number(
-    builder: &mut FunctionBuilder, module: &mut ObjectModule,
+    builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs,
     kind: corvid_types::BuiltinMethodKind, input: ClValue, span: Span,
 ) -> Result<ClValue, CodegenError> {
+    let held = runtime.arith_held.replace(false);
     use corvid_types::BuiltinMethodKind::*;
     let rounded = match kind {
         IntToFloat => return Ok(builder.ins().fcvt_from_sint(F64, input)),
@@ -46,6 +47,21 @@ pub(super) fn convert_number(
     builder.ins().brif(valid, success, &[], failure, &[]);
     builder.switch_to_block(failure);
     builder.seal_block(failure);
+    if held {
+        // A conversion the expansion hoisted in a library (library failures
+        // LF-3c): hold the failure and convert 0.0 instead, since the
+        // conversion itself traps on a value outside Int range; the slot
+        // test after the statement unwinds before the result is used.
+        let failed = module.declare_func_in_func(runtime.library_arithmetic_failed, builder.func);
+        let kind = builder.ins().iconst(I64, 4);
+        builder.ins().call(failed, &[kind]);
+        builder.ins().jump(success, &[]);
+        builder.switch_to_block(success);
+        builder.seal_block(success);
+        let zero = builder.ins().f64const(0.0);
+        let safe = builder.ins().select(valid, rounded, zero);
+        return Ok(builder.ins().fcvt_to_sint(I64, safe));
+    }
     let sig = module.make_signature();
     let handler = module.declare_function("corvid_float_out_of_int_range", Linkage::Import, &sig)
         .map_err(|e| CodegenError::cranelift(e.to_string(), span))?;

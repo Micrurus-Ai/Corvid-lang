@@ -40,13 +40,20 @@ pub(super) fn requested_by(trace: &serde_json::Value) -> RequestedBy {
     }
 }
 
-/// The action's inputs as a JSON object, one field per input parameter.
-pub(super) fn inputs_json(endpoint: &ActionEndpoint, inputs: &[Value]) -> serde_json::Value {
+/// The action's inputs as a JSON object, one field per input parameter, each
+/// in the public JSON form the action's own callers send and read, so a
+/// choice is `{"variant": ...}` here as in every client, never a bare string
+/// a page cannot tell from text.
+pub(super) fn inputs_json(state: &ServeState, endpoint: &ActionEndpoint, inputs: &[Value]) -> serde_json::Value {
+    let types_by_id: std::collections::HashMap<_, _> = state.ir.types.iter().map(|t| (t.id, t)).collect();
     let fields = endpoint
         .params
         .iter()
         .zip(inputs)
-        .map(|((name, _), value)| (name.clone(), corvid_vm::value_to_json(value)))
+        .map(|((name, ty), value)| {
+            let encoded = corvid_vm::encode_public_json(value, ty, &types_by_id).unwrap_or_else(|_| corvid_vm::value_to_json(value));
+            (name.clone(), encoded)
+        })
         .collect::<serde_json::Map<_, _>>();
     serde_json::Value::Object(fields)
 }
@@ -66,7 +73,7 @@ pub(super) fn begin(
         actor_id: enforced.actor.id.clone(),
         action: endpoint.name.clone(),
         requested_by: requested,
-        inputs: inputs_json(endpoint, inputs),
+        inputs: inputs_json(state, endpoint, inputs),
         requested_ms: super::epoch_ms(),
     };
     logged(state.activity.record(&request))
@@ -77,7 +84,7 @@ pub(super) fn begin(
 pub(super) fn decided(state: &ServeState, id: Option<&str>, by: &str, status: &str) {
     let Some(id) = id else { return };
     let at = super::epoch_ms();
-    logged(state.activity.set_confirmation(id, &Confirmation { status: status.into(), by: Some(by.into()), at_ms: Some(at) }));
+    logged(state.activity.set_confirmation(id, &Confirmation { status: status.into(), by: Some(by.into()), at_ms: Some(at), id: None, expires_ms: None }));
     if status != "confirmed" {
         let reason = format!("the request was {status}");
         logged(state.activity.set_execution(id, &Execution::Refused { at_ms: at, reason }));

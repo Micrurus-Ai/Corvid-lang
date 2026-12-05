@@ -1202,6 +1202,43 @@ pub fn builtin_method_name(receiver: &Type, kind: BuiltinMethodKind) -> Option<&
 }
 
 
+/// `receiver.name(...)` with the grounded rule (grounded methods GM-1): a
+/// builtin method called on a `Grounded<T>` is the method on `T`, and its
+/// result is grounded by the receiver's sources, as an operator's is. The
+/// flag says the receiver was looked through. A method the table gives
+/// `Grounded<T>` itself (such as `to_json`) is that method, not lifted, and
+/// a method whose result cannot carry sources is not found, so the call is
+/// refused by name as an unknown method.
+///
+/// The checker and the lowerer both ask this, so they agree on which calls
+/// look through a grounded receiver.
+pub fn builtin_method_on(receiver: &Type, name: &str) -> Option<(BuiltinMethodSig, bool)> {
+    if let Some(sig) = builtin_method(receiver, name) {
+        return Some((sig, false));
+    }
+    let Type::Grounded(inner) = receiver else { return None };
+    let sig = builtin_method(inner, name)?;
+    grounded_result_can_carry_sources(&sig.ret).then_some((sig, true))
+}
+
+/// Whether a method's result can be wrapped as `Grounded`: any value, but
+/// not a function or a stream, which are not values a source can be read
+/// from.
+pub fn grounded_result_can_carry_sources(result: &Type) -> bool {
+    !matches!(result, Type::Function { .. } | Type::Stream(_))
+}
+
+/// The type of a builtin method's result when the call is grounded by its
+/// receiver or an argument: one `Grounded` wrapper, never two.
+pub fn grounded_method_result(result: Type) -> Type {
+    match result {
+        grounded @ Type::Grounded(_) => grounded,
+        Type::Unknown => Type::Unknown,
+        other if grounded_result_can_carry_sources(&other) => Type::Grounded(Box::new(other)),
+        other => other,
+    }
+}
+
 /// Look up `receiver.name(...)` in the builtin-method table.
 /// Returns `None` when no builtin method matches — the caller falls
 /// through to extend-method dispatch or its existing diagnostics.

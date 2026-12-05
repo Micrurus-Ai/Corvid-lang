@@ -8,6 +8,7 @@ use corvid_runtime::Runtime;
 use corvid_vm::Value;
 
 const PROGRAM: &str = r#"identity users:
+    encryption: key(secret("CORVID_TEST_IDENTITY_KEY"))
     provider google
     provider github:
         keep_token: scopes("repo", "read:org")
@@ -53,6 +54,20 @@ fn a_kept_provider_publishes_its_scopes_and_a_plain_one_does_not() {
     assert_eq!(json[0]["name"], "google");
     assert!(json[0].get("kept_token_scopes").is_none(), "a plain provider keeps nothing: {json}");
     assert_eq!(json[1]["kept_token_scopes"], serde_json::json!(["repo", "read:org"]), "{json}");
+    assert!(json[1].get("kept_token_refreshed").is_none(), "kept, not renewed: {json}");
+}
+
+/// User credentials C3b: `, refreshed` compiles, and the contract says the
+/// kept token is renewed.
+#[test]
+fn a_refreshed_token_is_published_as_renewed() {
+    let refreshed = PROGRAM.replace("keep_token: scopes(\"repo\", \"read:org\")", "keep_token: scopes(\"repo\", \"read:org\"), refreshed");
+    assert!(errors(&refreshed).is_empty(), "{:#?}", errors(&refreshed));
+    let contract = compile_to_application_contract_with_config(&refreshed, "app.cor", "test", None).unwrap();
+    let json = serde_json::to_value(&contract.identities[0].providers).unwrap();
+    assert_eq!(json[1]["kept_token_refreshed"], true, "{json}");
+    let misspelled = PROGRAM.replace("scopes(\"repo\", \"read:org\")", "scopes(\"repo\", \"read:org\"), refresh");
+    assert!(errors(&misspelled).iter().any(|e| e.contains("refreshed")), "{:#?}", errors(&misspelled));
 }
 
 #[test]
@@ -69,7 +84,21 @@ async fn the_token_is_the_persons_own_and_absent_until_kept() {
     let runtime = Runtime::builder().build();
     let run = |id: &str| run_ir_with_runtime(&ir, Some("has_github"), vec![caller(id)], &runtime);
     assert!(matches!(run("ada").await.expect("runs"), Value::Bool(false)), "nothing kept yet");
-    runtime.caller_tokens().keep("ada", "github", corvid_crypto::Secret::from_text("gho_ada".to_string()), None);
+    runtime.caller_tokens().keep("ada", "github", corvid_crypto::Secret::from_text("gho_ada".to_string()), None, None).unwrap();
     assert!(matches!(run("ada").await.expect("runs"), Value::Bool(true)));
     assert!(matches!(run("bo").await.expect("runs"), Value::Bool(false)), "another person's token is never read");
+}
+
+/// User credentials C3a: kept tokens are stored, so the identity block
+/// declares the key they are sealed under; without it, keeping one is
+/// refused by name.
+#[test]
+fn keeping_a_token_needs_the_key_it_is_stored_under() {
+    let without_key = PROGRAM.replace("    encryption: key(secret(\"CORVID_TEST_IDENTITY_KEY\"))
+", "");
+    let errors = corvid_driver::compile_to_ir(&without_key).expect_err("refused without a key");
+    let refused = errors.iter().find(|e| e.code == "E0732").unwrap_or_else(|| panic!("{errors:#?}"));
+    assert!(refused.message.contains("`github`") && refused.message.contains("no key"), "{}", refused.message);
+    assert!(refused.hint.as_deref().is_some_and(|hint| hint.contains("encryption: key(secret(")), "{:?}", refused.hint);
+    assert!(corvid_driver::compile_to_ir(PROGRAM).is_ok(), "with the key, it compiles");
 }

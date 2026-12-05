@@ -621,8 +621,33 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         let fields = (0..variant.fields.len()).map(|field| Slot::scalar(unsafe { slot_at(value.bits, 0, field + 1) })).collect();
         Ok((index, fields))
     }
-    fn grounded(&mut self, _grounded: &Type, _value: &Slot) -> Result<(Slot, Vec<J>), String> {
-        Err("native code keeps no provenance for a `Grounded` value; encode it on the interpreter".into())
+    /// A native grounded value is a heap value whose sources the runtime
+    /// keeps by its address (grounded methods GM-4c-2). A grounded number
+    /// is a heap value of its own holding the number; every other
+    /// grounded value is the value itself. The entries are written as the
+    /// interpreter writes them.
+    fn grounded(&mut self, grounded: &Type, value: &Slot) -> Result<(Slot, Vec<J>), String> {
+        let pointer = value.bits as usize;
+        let sources = crate::grounded_handles::attestation_for_pointer(pointer)
+            .map(|attestation| {
+                attestation
+                    .provenance
+                    .entries
+                    .iter()
+                    .map(|entry| serde_json::json!({ "kind": entry.kind.label(), "name": entry.name, "timestamp_ms": entry.timestamp_ms }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let number = matches!(grounded, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool | Type::Float));
+        if !number {
+            return Ok((Slot::scalar(value.bits), sources));
+        }
+        if pointer == 0 {
+            return Err("a grounded number that was never made (a null value)".into());
+        }
+        // SAFETY: a grounded number is a live 8-byte payload holding the
+        // number's bits, as the allocator's `GroundedNumber` type says.
+        Ok((Slot::scalar(unsafe { (pointer as *const i64).read() }), sources))
     }
     fn json(&mut self, _value: &Slot) -> Result<J, String> {
         Err("`JsonValue` has no native form".into())

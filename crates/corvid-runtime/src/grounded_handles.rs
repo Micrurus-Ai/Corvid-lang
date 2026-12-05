@@ -82,21 +82,75 @@ pub(crate) fn derive_string_add(
     ))
 }
 
-pub(crate) fn forget_pointer_attestation(ptr: usize) {
-    store().lock().unwrap().pointer_attestations.remove(&ptr);
+/// The attestation attached to a heap object, if any.
+pub fn attestation_for_pointer(ptr: usize) -> Option<Arc<GroundedAttestation>> {
+    store().lock().unwrap().pointer_attestations.get(&ptr).cloned()
 }
 
-pub fn set_last_scalar_attestation(attestation: Arc<GroundedAttestation>) {
-    LAST_SCALAR_ATTESTATION.with(|slot| {
-        *slot.borrow_mut() = Some(attestation);
+thread_local! {
+    /// The sources being gathered for a value that is grounded by several
+    /// others (grounded methods GM-2): one frame per value under way, so a
+    /// call made while another's sources are gathered does not disturb it.
+    static GATHERED_SOURCES: RefCell<Vec<Vec<Arc<GroundedAttestation>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Start gathering the sources of a value grounded by other values.
+pub fn begin_gathering_sources() {
+    GATHERED_SOURCES.with(|frames| frames.borrow_mut().push(Vec::new()));
+}
+
+/// Add the sources of the heap object at `ptr` to the value whose sources
+/// are being gathered. One with none, or a null pointer, which stands for a
+/// plain operand, adds an empty chain at full confidence, so each operand
+/// keeps its place for [`derive_gathered_sources`].
+pub fn gather_sources_of(ptr: usize) {
+    let attestation = attestation_for_pointer(ptr).unwrap_or_else(|| make_attestation(ProvenanceChain::new(), 1.0));
+    GATHERED_SOURCES.with(|frames| {
+        if let Some(frame) = frames.borrow_mut().last_mut() {
+            frame.push(attestation);
+        }
     });
+}
+
+/// Replace what has been gathered with the one attestation an operator's
+/// result carries: a `Derived` entry named `op` holding each operand's
+/// chain in operand order, at the least confidence, exactly as the
+/// interpreter mints it (`ProvenanceChain::derived`), so both tiers record
+/// the same provenance.
+pub fn derive_gathered_sources(op: &str) {
+    GATHERED_SOURCES.with(|frames| {
+        if let Some(frame) = frames.borrow_mut().last_mut() {
+            let confidence = frame.iter().fold(1.0_f64, |least, operand| least.min(operand.confidence));
+            let inputs = frame.iter().map(|operand| (*operand.provenance).clone()).collect();
+            *frame = vec![make_attestation(ProvenanceChain::derived(op, inputs, 0), confidence)];
+        }
+    });
+}
+
+/// End the gathering: one attestation whose chain is every gathered chain
+/// merged, in the order gathered, and whose confidence is the least of
+/// them, as the interpreter grounds a value by several. With nothing
+/// gathered it is an empty chain at full confidence.
+pub fn gathered_sources() -> Arc<GroundedAttestation> {
+    let gathered = GATHERED_SOURCES.with(|frames| frames.borrow_mut().pop()).unwrap_or_default();
+    let mut chain = ProvenanceChain::new();
+    let mut confidence = 1.0_f64;
+    for attestation in &gathered {
+        chain.merge(&attestation.provenance);
+        confidence = confidence.min(attestation.confidence);
+    }
+    make_attestation(chain, confidence)
+}
+
+pub(crate) fn forget_pointer_attestation(ptr: usize) {
+    store().lock().unwrap().pointer_attestations.remove(&ptr);
 }
 
 /// Move a previously-attached pointer-keyed attestation into the
 /// numeric-handle store and return its handle. Removes the entry
 /// from the pointer-keyed map; subsequent lookups return the null
 /// handle. Works for any heap-pointer key — `String` descriptors,
-/// `Struct` allocations, and future heap shapes.
+/// `Struct` allocations and grounded numbers (GM-4a).
 pub fn register_handle_for_pointer(ptr: usize) -> u64 {
     if ptr == 0 {
         return NULL_GROUNDED_HANDLE;
@@ -106,16 +160,6 @@ pub fn register_handle_for_pointer(ptr: usize) -> u64 {
         return NULL_GROUNDED_HANDLE;
     };
     store.handles.insert(attestation)
-}
-
-pub fn register_handle_for_last_scalar() -> u64 {
-    LAST_SCALAR_ATTESTATION.with(|slot| {
-        let Some(attestation) = slot.borrow_mut().take() else {
-            return NULL_GROUNDED_HANDLE;
-        };
-        let mut store = store().lock().unwrap();
-        store.handles.insert(attestation)
-    })
 }
 
 pub fn sources_for_handle(handle: u64) -> Option<Vec<String>> {
@@ -159,10 +203,6 @@ struct GroundedHandleStore {
 }
 
 static STORE: OnceLock<Mutex<GroundedHandleStore>> = OnceLock::new();
-
-thread_local! {
-    static LAST_SCALAR_ATTESTATION: RefCell<Option<Arc<GroundedAttestation>>> = const { RefCell::new(None) };
-}
 
 fn store() -> &'static Mutex<GroundedHandleStore> {
     STORE.get_or_init(|| Mutex::new(GroundedHandleStore::default()))
@@ -229,16 +269,5 @@ mod tests {
         let handle = register_handle_for_pointer(7);
         assert!(release_handle(handle));
         assert!(!release_handle(handle));
-    }
-
-    #[test]
-    fn scalar_attestation_roundtrips() {
-        let attestation = make_attestation(ProvenanceChain::with_retrieval("classify", 2), 0.5);
-        set_last_scalar_attestation(attestation);
-        let handle = register_handle_for_last_scalar();
-        assert_ne!(handle, NULL_GROUNDED_HANDLE);
-        assert_eq!(sources_for_handle(handle).unwrap(), vec!["classify".to_string()]);
-        assert!((confidence_for_handle(handle).unwrap() - 0.5).abs() < 1e-9);
-        assert!(release_handle(handle));
     }
 }

@@ -538,7 +538,20 @@ impl<'a> Checker<'a> {
             }
         }
         let target_ty = self.check_expr(target);
-        match &target_ty {
+        self.field_type(&target_ty, target, field, span)
+    }
+
+    /// The type of `field` read from a value of `target_ty`.
+    fn field_type(&mut self, target_ty: &Type, target: &Expr, field: &Ident, span: Span) -> Type {
+        match target_ty {
+            // Grounded reads GR-1: a field of a grounded record is grounded
+            // by the record's sources, so provenance flows into the parts of
+            // a value as it flows through lists, and nothing is laundered.
+            Type::Grounded(inner) => match self.field_type(inner, target, field, span) {
+                Type::Unknown => Type::Unknown,
+                grounded @ Type::Grounded(_) => grounded,
+                field_ty => Type::Grounded(Box::new(field_ty)),
+            },
             Type::Struct(def_id) => {
                 let type_decl = *self
                     .types_by_id

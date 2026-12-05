@@ -34,6 +34,7 @@ impl<'a> Checker<'a> {
         let scrut_ty = self.check_expr(scrutinee);
 
         let mut result_ty: Option<Type> = None;
+        let mut arm_types: Vec<(Span, Type)> = Vec::with_capacity(arms.len());
         for arm in arms {
             self.check_pattern(&arm.pattern, &scrut_ty);
             if let Some(guard) = &arm.guard {
@@ -50,6 +51,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let body_ty = self.check_expr_as(&arm.body, expected.or(result_ty.as_ref()));
+            arm_types.push((arm.body.span(), body_ty.clone()));
             result_ty = Some(match result_ty {
                 None => body_ty,
                 Some(prev) => {
@@ -78,12 +80,40 @@ impl<'a> Checker<'a> {
         }
 
         self.check_exhaustiveness(&scrut_ty, arms, span);
-        result_ty.unwrap_or(Type::Unknown)
+        let result_ty = result_ty.unwrap_or(Type::Unknown);
+        // An arm that is grounded where another is plain gives a plain
+        // result: that arm's sources are dropped there, so it is recorded
+        // as the coercion it is. Unrecorded, `@grounded_pure` would not see
+        // a `match` launder a grounded value.
+        for (arm_span, arm_ty) in arm_types {
+            self.record_if_grounded_coercion(&arm_ty, &result_ty, arm_span);
+        }
+        result_ty
     }
 
     /// Type one pattern against the scrutinee type, binding pattern
     /// variables.
     pub(super) fn check_pattern(&mut self, pattern: &Pattern, scrut_ty: &Type) {
+        self.check_pattern_in(pattern, scrut_ty, false)
+    }
+
+    /// [`Self::check_pattern`], where `grounded` says the value is a part
+    /// of a grounded value. A pattern that takes a `Grounded<T>` apart
+    /// looks through the wrapper, and every name it binds is grounded by
+    /// the same sources (grounded methods GM-3), as a field read is. A
+    /// pattern that binds the whole value binds it as it is.
+    fn check_pattern_in(&mut self, pattern: &Pattern, scrut_ty: &Type, grounded: bool) {
+        if let Type::Grounded(inner) = scrut_ty {
+            let binds_whole = match pattern {
+                Pattern::Wildcard { .. } | Pattern::At { .. } => true,
+                Pattern::Name { name, .. } => matches!(self.bindings.get(&name.span), Some(Binding::Local(_))),
+                _ => false,
+            };
+            if !binds_whole {
+                return self.check_pattern_in(pattern, inner, true);
+            }
+        }
+        let bound = |ty: &Type| if grounded { crate::builtin_methods::grounded_method_result(ty.clone()) } else { ty.clone() };
         match pattern {
             Pattern::Wildcard { .. } => {}
             Pattern::Literal { value, span } => {
@@ -139,16 +169,16 @@ impl<'a> Checker<'a> {
                     }
                     // Binding: the name takes the scrutinee's type.
                     Some(Binding::Local(local_id)) => {
-                        self.local_types.insert(*local_id, scrut_ty.clone());
+                        self.local_types.insert(*local_id, bound(scrut_ty));
                     }
                     _ => {}
                 }
             }
             Pattern::At { name, inner, .. } => {
                 if let Some(Binding::Local(local_id)) = self.bindings.get(&name.span) {
-                    self.local_types.insert(*local_id, scrut_ty.clone());
+                    self.local_types.insert(*local_id, bound(scrut_ty));
                 }
-                self.check_pattern(inner, scrut_ty);
+                self.check_pattern_in(inner, scrut_ty, grounded);
             }
             Pattern::Variant { name, args, span } => {
                 match self.bindings.get(&name.span).cloned() {
@@ -189,7 +219,7 @@ impl<'a> Checker<'a> {
                             ));
                         }
                         for (arg, fty) in args.iter().zip(field_tys.iter()) {
-                            self.check_pattern(arg, fty);
+                            self.check_pattern_in(arg, fty, grounded);
                         }
                     }
                     Some(Binding::BuiltIn(b)) => {
@@ -231,7 +261,7 @@ impl<'a> Checker<'a> {
                             ));
                         }
                         for arg in args {
-                            self.check_pattern(arg, &inner_ty);
+                            self.check_pattern_in(arg, &inner_ty, grounded);
                         }
                     }
                     _ => {}
@@ -286,13 +316,13 @@ impl<'a> Checker<'a> {
                     };
                     let fty = self.type_ref_to_type(&field.ty);
                     match &fp.pattern {
-                        Some(sub) => self.check_pattern(sub, &fty),
+                        Some(sub) => self.check_pattern_in(sub, &fty, grounded),
                         None => {
                             // Shorthand binds the field name.
                             if let Some(Binding::Local(local_id)) =
                                 self.bindings.get(&fp.name.span)
                             {
-                                self.local_types.insert(*local_id, fty);
+                                self.local_types.insert(*local_id, bound(&fty));
                             }
                         }
                     }
@@ -369,6 +399,11 @@ impl<'a> Checker<'a> {
     /// Decide exhaustiveness for the scrutinee type; report a single
     /// error naming what's missing.
     fn check_exhaustiveness(&mut self, scrut_ty: &Type, arms: &[MatchArm], span: Span) {
+        // A `match` takes a grounded value apart by what is inside it.
+        let scrut_ty = match scrut_ty {
+            Type::Grounded(inner) => &**inner,
+            other => other,
+        };
         // A catch-all arm (no guard, irrefutable pattern) covers
         // every scrutinee type.
         if arms

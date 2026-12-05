@@ -1,6 +1,6 @@
 # Guarded prompt routes in native code
 
-**Status:** proposed 2026-12-04. No grammar change: `route:` with guards is already parsed, checked and run by the interpreter. This makes native code run it the same way instead of refusing it.
+**Status:** GR-1 and GR-2 built 2026-12-04. No grammar change: `route:` with guards is already parsed, checked and run by the interpreter. This makes native code run it the same way instead of refusing it.
 **Owner:** backend (Claude Code, Mac session).
 **Roadmap:** "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md), whose list names guarded routes next after sampling.
 
@@ -47,8 +47,8 @@ Choosing the model by the input is how a team keeps quality where it matters and
 
 ## Slices
 
-- [ ] GR-1. The lifting pass and the rewrite in the expansion, `IrCallKind::Prompt`'s `route_arm`, lowering through the arm's model and `route_arm`, `NoMatchingRoute`, and the native refusal of guarded routes removed. A parity test runs one prompt whose guard holds and one that falls to `_`, and compares the answers and the `ModelSelected` events (model and arm) on both tiers, under the leak detector, with a `String` and a record argument read by the guards. A guard that can fail is refused by name.
-- [ ] GR-2. A guard that can fail: the rewrite runs before the expansion hoists, so the guard's call unwinds like any; inside a library its failure returns to the host, and a test shows it.
+- [x] GR-1 (2026-12-04). The lifting pass and the rewrite in the expansion, `IrCallKind::Prompt`'s `route_arm`, lowering through the arm's model and `route_arm`, `NoMatchingRoute`, and the native refusal of guarded routes removed. A parity test runs one prompt whose guard holds and one that falls to `_`, and compares the answers and the `ModelSelected` events (model and arm) on both tiers, under the leak detector, with a `String` and a record argument read by the guards. A guard that can fail is refused by name. Tests: `a_guarded_route_chooses_the_same_arm_on_both_tiers`, `a_route_with_no_matching_arm_fails_on_both_tiers`.
+- [x] GR-2 (2026-12-04). A guard that can fail. Built more simply than planned: the rewrite stays where it is, and its chain of `if` statements passes through `expand_block` like any statements, so a failing guard call is hoisted and tested and unwinds like any. Test: `a_route_guard_that_calls_a_tool_runs_natively` (a tool's answer chooses the arm; its failure reaches a `try`). A library test of a failing guard is still to add.
 
 ## Not in scope
 

@@ -44,7 +44,7 @@ pub(super) fn eval_binop(
         let (r_inner, r_chain, r_conf) = unwrap_for_op(r);
         let inner = eval_binop(op, l_inner, r_inner, span, wrapping)?;
         let provenance =
-            ProvenanceChain::derived(binop_label(op), vec![l_chain, r_chain], 0);
+            ProvenanceChain::derived(op.provenance_label(), vec![l_chain, r_chain], 0);
         return Ok(Value::Grounded(GroundedValue::with_confidence(
             inner,
             provenance,
@@ -68,7 +68,7 @@ pub(super) fn eval_binop(
 /// `Grounded<Grounded<T>>` — which the type system prevents but which
 /// this stays robust against — has its chains merged and confidences
 /// `Min`-composed rather than producing a malformed value.
-fn unwrap_for_op(v: Value) -> (Value, ProvenanceChain, f64) {
+pub(super) fn unwrap_for_op(v: Value) -> (Value, ProvenanceChain, f64) {
     match v {
         Value::Grounded(g) => {
             let (inner, mut chain, conf) = unwrap_for_op(g.inner.get());
@@ -76,27 +76,6 @@ fn unwrap_for_op(v: Value) -> (Value, ProvenanceChain, f64) {
             (inner, chain, conf.min(g.confidence))
         }
         other => (other, ProvenanceChain::new(), 1.0),
-    }
-}
-
-/// Stable operator label for the `Derived` provenance entry's `op`
-/// field. Must stay byte-stable — it is recorded provenance and
-/// feeds replay determinism.
-fn binop_label(op: BinaryOp) -> &'static str {
-    use BinaryOp::*;
-    match op {
-        Add => "add",
-        Sub => "sub",
-        Mul => "mul",
-        Div => "div",
-        Mod => "mod",
-        Eq => "eq",
-        NotEq => "ne",
-        Lt => "lt",
-        LtEq => "le",
-        Gt => "gt",
-        GtEq => "ge",
-        And | Or => unreachable!("and/or is short-circuited upstream"),
     }
 }
 
@@ -251,6 +230,16 @@ pub(super) fn eval_unop(
     span: Span,
     wrapping: bool,
 ) -> Result<Value, InterpError> {
+    // The contagion law covers unary operators too: the checker types
+    // `not found` and `-count` on a grounded operand as grounded. The
+    // operator runs on the inner value and the result keeps the operand's
+    // sources and confidence. Without this, `-count` failed at run time
+    // and `not found` returned a plain `Bool` typed as grounded.
+    if matches!(v, Value::Grounded(_)) {
+        let (inner, chain, confidence) = unwrap_for_op(v);
+        let result = eval_unop(op, inner, span, wrapping)?;
+        return Ok(Value::Grounded(GroundedValue::with_confidence(result, chain, confidence)));
+    }
     match op {
         UnaryOp::Neg => match v {
             Value::Int(n) if wrapping => Ok(Value::Int(n.wrapping_neg())),
@@ -319,6 +308,25 @@ mod tests {
             ProvenanceChain::with_retrieval(source, 1),
             confidence,
         ))
+    }
+
+    /// The contagion law covers unary operators: `-count` and `not found`
+    /// on a grounded operand run on the inner value and keep its sources
+    /// and confidence. Before, `-count` failed with a type mismatch and
+    /// `not found` returned a plain `Bool` the checker had typed grounded.
+    #[test]
+    fn a_unary_operator_on_a_grounded_operand_keeps_its_sources() {
+        let negated = eval_unop(UnaryOp::Neg, grounded_int(40, "search", 0.9), span(), false).expect("negation runs");
+        let Value::Grounded(g) = negated else { panic!("expected a Grounded result, got {negated:?}") };
+        assert_eq!(g.inner.get(), Value::Int(-40));
+        assert_eq!(g.provenance, ProvenanceChain::with_retrieval("search", 1));
+        assert!((g.confidence - 0.9).abs() < 1e-9);
+
+        let found = Value::Grounded(GroundedValue::with_confidence(Value::Bool(true), ProvenanceChain::with_retrieval("lookup", 1), 0.7));
+        let inverted = eval_unop(UnaryOp::Not, found, span(), false).expect("`not` runs");
+        let Value::Grounded(g) = inverted else { panic!("expected a Grounded result, got {inverted:?}") };
+        assert_eq!(g.inner.get(), Value::Bool(false));
+        assert!(g.provenance.has_source("lookup"));
     }
 
     #[test]

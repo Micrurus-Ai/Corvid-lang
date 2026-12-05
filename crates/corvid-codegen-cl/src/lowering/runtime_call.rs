@@ -55,7 +55,13 @@ pub(super) fn lower_runtime_call(
         }
         // Checked before the tool runs, so its implementation never sees
         // an out-of-range value (parameter refinements PR-2).
-        super::expr::hold_parameter_refinement(builder, module, runtime, &tool.name, param, value, arg.span)?;
+        // A grounded number's refinement is checked on the number.
+        let checked = if crate::grounded_scalar(&param.ty) {
+            super::expr::read_grounded_number(builder, value, super::expr::ungrounded(&param.ty))
+        } else {
+            value
+        };
+        super::expr::hold_parameter_refinement(builder, module, runtime, &tool.name, param, checked, arg.span)?;
         if takes_secret {
             encoded.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, false, arg.span)?);
             revealed.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, true, arg.span)?);

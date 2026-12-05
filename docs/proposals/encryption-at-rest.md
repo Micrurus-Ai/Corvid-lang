@@ -73,7 +73,7 @@ K2 alone would let a program declare `Secret` columns the runtime stores unencry
 - [x] K3. Writes encrypt and reads decrypt on both engines, the trace holds ciphertext, and replay without the key is a typed refusal. Built 2026-11-27. Tests: `crates/corvid-driver/tests/tables_sealed_columns.rs`, on SQLite and Postgres, and `corvid-runtime`'s `data_keys` unit test.
 - [x] K4a. `previous:` keys and `corvid keys new`. Built 2026-12-03. A `Keyring` in `corvid-crypto` holds the current key and at most one previous key; it opens a value by the key id the value names and seals only under the current key. A value under any other key is refused with that key's id and a hint to declare it `previous:`. `corvid serve` reads both keys at start. Tests: `tables_sealed_columns.rs` rotates on SQLite and Postgres, and the keyring unit test.
 - [x] K4b. `corvid migrate rekey`: seal every row still under the previous key again under the current one, in batches, and report how many, after which `previous:` can go. Built 2026-12-03. The database selects the rows by the key id each sealed value starts with, so paging needs no cursor and composite keys work. Each row goes through the interpreter's own open and seal, and is saved under its revision, so a concurrent write is never overwritten. `--dry-run` counts. Test: `a_rekey_moves_every_old_row_to_the_current_key` on SQLite and Postgres.
-- [ ] K5. Durable sign-in tokens (user credentials C3) stored under the identity database's key.
+- [x] K5, done 2026-12-04 as [user credentials C3a](user-credentials.md). Durable sign-in tokens (user credentials C3) stored under the identity database's key.
 - [ ] K6. Native code, with native tables.
 
 ## Non-scope

@@ -19,4 +19,7 @@ pub mod identity;
 pub mod net;
 pub mod pkce;
 pub mod provider;
+pub mod renewal;
 pub mod routes;
+
+pub use renewal::token_renewer;

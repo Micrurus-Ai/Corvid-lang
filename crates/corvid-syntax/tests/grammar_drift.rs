@@ -493,9 +493,10 @@ extend Customer:
     (
         "identity_settings",
         r#"identity users:
+    encryption: key(secret("IDENTITY_DATA_KEY"), previous: secret("IDENTITY_DATA_KEY_2025"))
     provider github
     provider google:
-        keep_token: scopes("openid", "https://www.googleapis.com/auth/calendar.readonly")
+        keep_token: scopes("openid", "https://www.googleapis.com/auth/calendar.readonly"), refreshed
     provider oidc "https://example.org/.well-known/openid-configuration" as workplace
     session:
         lifetime: 8h
@@ -777,6 +778,7 @@ action move_card(move: MoveCard) -> Int requires permission("board.edit") and au
 
 action ping() -> String requires anyone:
     assistants: confirm "Check that the board answers."
+    runs at once: 1
     return "pong"
 
 
@@ -850,6 +852,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("action_decl", "shared_actions"),
     ("action_policy", "shared_actions"),
     ("assistants_line", "shared_actions"),
+    ("action_header_line", "shared_actions"),
     ("annotation", "agents_annotations_extern"),
     ("annotation_args", "agents_annotations_extern"),
     ("extern_abi", "agents_annotations_extern"),
