@@ -672,7 +672,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             )
         })?;
 
-    let grounded_capture_scalar_sig = module.make_signature();
+    // `corvid_grounded_capture_scalar_handle() -> u64`: the handle the
+    // exported function stores for its host.
+    let mut grounded_capture_scalar_sig = module.make_signature();
+    grounded_capture_scalar_sig.returns.push(AbiParam::new(I64));
     let grounded_capture_scalar_handle_id = module
         .declare_function(
             GROUNDED_CAPTURE_SCALAR_HANDLE_SYMBOL,

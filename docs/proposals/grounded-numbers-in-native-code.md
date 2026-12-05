@@ -20,6 +20,12 @@ agent first_count(a: String, b: String) -> Grounded<Int>:
 
 The interpreter returns `first` with document a's sources. The native library returns the right number with the wrong sources. A wrong source is worse than a missing one, because the caller has no reason to doubt it.
 
+**Measured 2026-12-05, before any fix.** The first test of GM-4a ran this program as a library, with two tools that each answer their argument:
+- **As the code stood, the compiler panicked.** The hook that captures a grounded number's sources (`corvid_grounded_capture_scalar_handle`) was declared to the code generator with no return value, and the generated code read one (`index out of bounds`, `lowering/agent.rs`). So no library could export a grounded number at all, and no test covered it.
+- **With that declaration corrected, the host received `(7, ["count_b"])`** for `first_count(7, 30)`: the first number with the second one's sources, as predicted.
+
+The panic was therefore hiding the wrong answer. The declaration fix is not shipped on its own, because it would turn a build failure into a confident wrong answer; it lands with the cell, in GM-4a.
+
 **Arithmetic and methods have nothing to read.** `first + second` should carry both sources (contagion, D1). Natively the result is a bare number and inherits whatever is in the slot. A method on a grounded number, such as `count.to_string()`, is refused natively by name since GM-2 for the same reason.
 
 ## The design
