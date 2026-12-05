@@ -85,8 +85,10 @@ pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<String> {
         }
     }
     for tool in &ir.tools {
-        if tool.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
-            return Some(format!("a grounded number as a parameter of tool `{}`", tool.name));
+        // A tool is given a grounded value in its JSON form, sources
+        // included, as on the interpreter (GM-4c-3).
+        if tool.params.iter().any(|param| nests_grounded_number(&param.ty)) {
+            return Some(format!("a grounded number inside a map, a stream or a function as a parameter of tool `{}`", tool.name));
         }
         if holds_grounded_number(&tool.return_ty) {
             return Some(format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name));
@@ -147,10 +149,8 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
             .iter()
             .any(|arm| grounded_scalar(&arm.call.ty))
             .then(|| "a grounded number as the result of a `parallel` arm".to_owned()),
-        IrStmt::Approve { args, .. } => args
-            .iter()
-            .any(|arg| grounded_scalar(&arg.ty))
-            .then(|| "a grounded number as an `approve` argument".to_owned()),
+        // An approval is shown the number (GM-4c-3).
+        IrStmt::Approve { .. } => None,
         IrStmt::Assign { root_ty, path, op, value, .. } => {
             let indexed_by_one = path.iter().any(|seg| matches!(seg, IrPathSeg::Index(index) if grounded_scalar(&index.ty)));
             // `total += n` on a grounded number is rebound as
@@ -203,8 +203,9 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
                 return other_operand();
             }
         }
-        // An agent takes the value itself; a prompt is shown the number.
-        IrExprKind::Call { kind: IrCallKind::Agent { .. } | IrCallKind::Prompt { .. }, .. } => {}
+        // An agent takes the value itself; a prompt is shown the number;
+        // a tool is given its JSON form (GM-4c-3).
+        IrExprKind::Call { kind: IrCallKind::Agent { .. } | IrCallKind::Prompt { .. } | IrCallKind::Tool { .. }, .. } => {}
         IrExprKind::Match { scrutinee, arms } => {
             if grounded_scalar(&scrutinee.ty) {
                 return Some("a `match` on a grounded number".to_owned());

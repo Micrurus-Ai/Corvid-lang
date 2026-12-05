@@ -64,7 +64,7 @@ The cost is one small allocation per grounded number made or computed. Grounded 
 - [ ] GM-4c. Grounded numbers inside other values, [designed 2026-12-05](#gm-4c-in-detail-designed-2026-12-05) as three slices. Until each is built, its uses are refused by name.
   - [x] GM-4c-1, built 2026-12-05. Storage: a record field, a list item, an `Option` and a `Result` payload. Equality on such a value and assigning into an existing slot are refused by name and filed as a widening.
   - [x] GM-4c-2, built 2026-12-05 for `to_json()` and a printed result. The JSON form of a grounded value in native code, for every grounded type. A prompt or tool argument holding one is filed as a widening.
-  - [ ] GM-4c-3. The remaining consumers: a tool parameter, an `approve` argument, a `match` subject.
+  - [x] GM-4c-3, built 2026-12-05 for a tool parameter and an `approve` argument. As built, a tool parameter declared grounded is given the JSON form with its sources, which is what the interpreter does, and not the bare number this design said. A `match` subject stays refused: native code compiles no `match` on a number yet.
 
 ## GM-4a as built
 

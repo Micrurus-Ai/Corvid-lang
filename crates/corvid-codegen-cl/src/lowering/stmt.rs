@@ -420,13 +420,30 @@ fn lower_stmt(
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let approve_arg_tys = args.iter().map(|a| a.ty.clone()).collect::<Vec<_>>();
+            // An approval is shown a grounded number as its number, read
+            // from the heap value without a reference: an approval borrows
+            // its arguments (grounded methods GM-4c-3).
+            let approve_arg_tys = args
+                .iter()
+                .map(|a| if crate::grounded_scalar(&a.ty) { super::expr::ungrounded(&a.ty).clone() } else { a.ty.clone() })
+                .collect::<Vec<_>>();
+            let shown_arg_vals = approve_arg_vals
+                .iter()
+                .zip(args.iter())
+                .map(|(value, arg)| {
+                    if crate::grounded_scalar(&arg.ty) {
+                        super::expr::read_grounded_number(builder, *value, super::expr::ungrounded(&arg.ty))
+                    } else {
+                        *value
+                    }
+                })
+                .collect::<Vec<_>>();
             let label_val = emit_string_const(builder, module, runtime, label, *span)?;
             let trace_payload = recorded_values_payload(
                 builder,
                 module,
                 runtime,
-                &approve_arg_vals,
+                &shown_arg_vals,
                 &approve_arg_tys,
                 *span,
             )?;
