@@ -2,6 +2,13 @@
 
 Frontend stream views reuse the existing route stream events and public JSON item encoding. The [frontend work order](docs/frontend-roadmap.md#active-frontend-work-order) tracks browser verification and wider renderer support.
 
+- [x] Restore an authorized run handle when a named progress region opts into reopening. Read persisted durable fan-out counts through the same stream and show the result after success, failure or cancellation.
+- [ ] **A form that submits a durable action without the progress opt-in fails.** The action contract marks an action that runs only as a durable job (`progress.durable`), and the server answers such a call `409 respond_async_required` unless the caller asks for a run receipt. The form script asks only when its region carries `data-corvid-form-progress` and the submit is not made by a browser assistant, so every other form on a durable action shows "Request failed. Try again.", and an assistant submitting through the form always fails. Stronger: the form asks for a receipt whenever the contract says the action is durable, follows the run, and has a check that covers a form without the opt-in. Found 2026-12-05 in review; not fixed there because no check covers that path yet.
+- [ ] Harden live progress in the browser. A `502`, `503` or `429` on a reconnect ends tracking for good while the run continues, and only a region with `data-corvid-form-resume` has a way back. With the server unreachable the page retries at the browser's fixed interval with no backoff and reads "Reconnecting…" indefinitely. Every snapshot rewrites one long sentence in the status region, so a 40-item fan-out is announced dozens of times to a screen reader, with compiler labels and internal group ids in the text. Stronger: retry a transient failure with backoff and a limit, announce at a readable pace in plain words, and offer a cancel control (the contract already has the endpoint).
+- [ ] Verify nested, repeated and zero-item fan-out groups against a live server. They are covered by the protocol fixture (`scripts/check_fan_out_progress.mjs`) only, and that fixture runs in no workflow.
+
+The [live fan-out form](docs/proposals/live-fan-out-progress.md#opt-in-from-a-browser-form) uses the action contract's progress preference so authors can choose which forms display intermediate counts. The frontend work order links the hosted Edge receipt for live counts, reconnect and terminal outcomes.
+
 ## Releases
 
 The one release plan for every session: each version's theme, the backend and AI tasks and the frontend tasks it needs, and its status. Decided by the owner 2026-11-28.

@@ -18,7 +18,7 @@ from verify_storefront import ROOT
 
 
 @contextmanager
-def origin():
+def origin(stream_response=None):
     # Count actual network transfers without intercepting browser requests
     # through Playwright, which disables its HTTP cache.
     class Proxy(BaseHTTPRequestHandler):
@@ -30,6 +30,9 @@ def origin():
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 upstream.request(self.command, self.path, body=body, headers=dict(self.headers))
                 response = upstream.getresponse()
+                if stream_response and response.getheader("Content-Type") == "text/event-stream":
+                    stream_response(self, response)
+                    return
                 data = response.read()
                 self.server.requests.append((self.path, response.status, len(data)))
                 self.send_response_only(response.status)
