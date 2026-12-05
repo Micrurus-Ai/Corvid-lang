@@ -163,8 +163,10 @@ impl<'a> Checker<'a> {
                 // A branch that can leave its block decides whether the
                 // rest runs: after `if page.contains("x"): return`, what
                 // follows runs only because of what the page said. So the
-                // mark stays for the rest of the body; otherwise it ends
-                // with the branch.
+                // mark stays: to the end of the agent after a `return`,
+                // and to the end of the enclosing loop after a `break` or
+                // `continue`, where the loop takes it off. Otherwise it
+                // ends with the branch.
                 let leaves = |block: &Block| block_can_leave(block, true);
                 if chosen_by_untrusted && !(leaves(then_block) || else_block.as_ref().is_some_and(leaves)) {
                     self.untrusted_branch = outer_branch;
@@ -253,7 +255,11 @@ impl<'a> Checker<'a> {
                 self.loop_depth += 1;
                 self.check_block(body);
                 self.loop_depth -= 1;
-                if untrusted && !block_can_leave(body, false) {
+                // The influence of anything in the body ends with the loop,
+                // unless the body can `return`: a `break` or `continue`
+                // an untrusted value chose decides what the rest of the
+                // loop does, and nothing after it.
+                if !block_can_leave(body, false) {
                     self.untrusted_branch = outer_branch;
                 }
                 let body_frontier = self.effect_frontier;
@@ -353,7 +359,9 @@ impl<'a> Checker<'a> {
                 self.loop_depth += 1;
                 self.check_block(body);
                 self.loop_depth -= 1;
-                if chosen_by_untrusted && !block_can_leave(body, false) {
+                // As for `for`: only a `return` in the body reaches past
+                // the loop.
+                if !block_can_leave(body, false) {
                     self.untrusted_branch = outer_branch;
                 }
                 let body_frontier = self.effect_frontier;

@@ -19,7 +19,7 @@ if page.contains("urgent"):
     pay("boss", 5000.0)                # error: the page decides whether this runs
 ```
 
-- It also applies after a branch that leaves early. `if page.contains("wait"): return "held"` guards every dangerous call below it in the agent.
+- It also applies after a branch that leaves early. `if page.contains("wait"): return "held"` guards every dangerous call below it in the agent. A `break` or `continue` guards only the rest of its loop.
 - It applies to calling an agent that can reach a dangerous call.
 - The way through is `trusted(...)` on the condition: `if trusted(page.contains("urgent")):`.
 
