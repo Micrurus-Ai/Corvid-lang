@@ -119,10 +119,14 @@ pub(super) async fn answer_action(
         if endpoint.durable && !super::action_runs::prefers_async(headers) {
             return super::action_runs::respond_async_required(endpoint);
         }
-        if super::action_runs::prefers_async(headers) {
-            return super::action_runs::start(state, endpoint, Some(&enforced), inputs, surface);
-        }
-        return execute(state, endpoint, Some(&enforced), inputs, surface).await;
+        let actor = enforced.actor.id.clone();
+        return answered_once(state, endpoint, Some(&actor), headers, body, async move {
+            if super::action_runs::prefers_async(headers) {
+                return super::action_runs::start(state, endpoint, Some(&enforced), inputs, surface);
+            }
+            execute(state, endpoint, Some(&enforced), inputs, surface).await
+        })
+        .await;
     }
     // A plain form carries its CSRF token in the reserved field; the one
     // double-submit check reads it from the header either way.
@@ -145,12 +149,106 @@ pub(super) async fn answer_action(
     if endpoint.durable && !super::action_runs::prefers_async(headers) {
         return super::action_runs::respond_async_required(endpoint);
     }
-    // A caller who asked for a run receipt gets it once the run is
-    // admitted; the action then runs as it would have (FP-2).
-    if super::action_runs::prefers_async(headers) {
-        return super::action_runs::start(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface }));
+    let actor = enforced.as_ref().map(|enforced| enforced.actor.id.clone());
+    answered_once(state, endpoint, actor.as_deref(), headers, body, async move {
+        // A caller who asked for a run receipt gets it once the run is
+        // admitted; the action then runs as it would have (FP-2).
+        if super::action_runs::prefers_async(headers) {
+            return super::action_runs::start(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface }));
+        }
+        execute(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface })).await
+    })
+    .await
+}
+
+/// The header a caller names an attempt with, so its retries answer once.
+const IDEMPOTENCY_KEY: &str = "idempotency-key";
+
+/// Run the action once per `Idempotency-Key` (retried action calls RA-1):
+/// without the header, `run` simply runs. With it, the first call runs and
+/// its answer is kept for the declared time; a retry from the same person,
+/// to the same action, with the same key and input gets that answer,
+/// marked `Idempotent-Replayed: true`. The same key with another input is
+/// `422`, a retry while the first still runs `409`; a key on a program
+/// that declares no `retries answered for:`, or on an action that needs no
+/// sign-in (whose callers cannot be told apart), is `400`, so a client is
+/// never told it is protected when it is not.
+async fn answered_once(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    actor: Option<&str>,
+    headers: &axum::http::HeaderMap,
+    body: &Bytes,
+    run: impl std::future::Future<Output = Response>,
+) -> Response {
+    let Some(key) = headers.get(IDEMPOTENCY_KEY) else { return run.await };
+    let refuse = |status: StatusCode, error: &str, detail: String| {
+        (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response()
+    };
+    let Some(calls) = &state.answered_calls else {
+        return refuse(StatusCode::BAD_REQUEST, "retries_not_declared", "this server keeps no answers for retried calls; it declares no `retries answered for:`".into());
+    };
+    let Some(actor) = actor else {
+        return refuse(StatusCode::BAD_REQUEST, "retries_need_sign_in", format!("`{}` needs no sign-in, so a retry cannot be told apart from another caller's call", endpoint.name));
+    };
+    let key = match key.to_str() {
+        Ok(key) if !key.is_empty() && key.len() <= 255 && key.bytes().all(|b| b.is_ascii_graphic()) => key.to_string(),
+        _ => return refuse(StatusCode::BAD_REQUEST, "invalid_idempotency_key", "an `Idempotency-Key` is 1 to 255 visible ASCII characters".into()),
+    };
+    let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let input_hash = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(content_type.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(body);
+        corvid_hex::encode(&hasher.finalize())
+    };
+    let now = corvid_runtime::tracing::now_ms();
+    match calls.arrive(actor, &endpoint.name, &key, &input_hash, now) {
+        Err(problem) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", problem),
+        Ok(super::answered_calls::Arrival::KeyReused) => {
+            return refuse(StatusCode::UNPROCESSABLE_ENTITY, "idempotency_key_reused", format!("this `Idempotency-Key` was used for another input to `{}`; send a new key for a new call", endpoint.name));
+        }
+        Ok(super::answered_calls::Arrival::StillRunning) => {
+            return refuse(StatusCode::CONFLICT, "retry_in_progress", "the first call with this key is still running; retry once it has answered".into());
+        }
+        Ok(super::answered_calls::Arrival::Answered(kept)) => return replayed(kept),
+        Ok(super::answered_calls::Arrival::First) => {}
     }
-    execute(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface })).await
+    let answer = run.await;
+    let (parts, response_body) = answer.into_parts();
+    let bytes = match axum::body::to_bytes(response_body, usize::MAX).await {
+        Ok(bytes) => bytes,
+        Err(problem) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "answer_unreadable", problem.to_string()),
+    };
+    let kept = super::answered_calls::KeptAnswer {
+        status: parts.status.as_u16(),
+        headers: parts
+            .headers
+            .iter()
+            .filter(|(name, _)| *name != axum::http::header::SET_COOKIE)
+            .filter_map(|(name, value)| value.to_str().ok().map(|value| (name.to_string(), value.to_string())))
+            .collect(),
+        body: bytes.to_vec(),
+    };
+    if let Err(problem) = calls.answer(actor, &endpoint.name, &key, &kept) {
+        eprintln!("corvid serve: an answer could not be kept for retries: {problem}");
+    }
+    Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
+/// A kept answer given back to a retry, marked as one.
+fn replayed(kept: super::answered_calls::KeptAnswer) -> Response {
+    let mut response = Response::new(axum::body::Body::from(kept.body));
+    *response.status_mut() = StatusCode::from_u16(kept.status).unwrap_or(StatusCode::OK);
+    for (name, value) in kept.headers {
+        if let (Ok(name), Ok(value)) = (axum::http::HeaderName::try_from(name), axum::http::HeaderValue::try_from(value)) {
+            response.headers_mut().append(name, value);
+        }
+    }
+    response.headers_mut().insert("idempotent-replayed", axum::http::HeaderValue::from_static("true"));
+    response
 }
 
 /// Run an action with its decoded inputs, the same way for every surface:

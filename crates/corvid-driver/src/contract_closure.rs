@@ -316,6 +316,7 @@ mod tests {
                 name: "api".to_string(),
                 routes: vec![route],
                 runs_kept_ms: None,
+                retries_answered_ms: None,
                 runs_at_once: None,
                 span: span(),
             }],

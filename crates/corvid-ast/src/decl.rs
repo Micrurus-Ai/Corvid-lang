@@ -505,6 +505,12 @@ pub struct ServerDecl {
     /// load and cost choice.
     #[serde(default)]
     pub runs_at_once: Option<RunsAtOnce>,
+    /// `retries answered for: 24 hours` (retried action calls RA-1): how
+    /// long a call's answer is kept for a retry with the same
+    /// `Idempotency-Key`. Declared, because a kept answer is a copy of a
+    /// person's data.
+    #[serde(default)]
+    pub retries_answered: Option<RunRetention>,
     pub span: Span,
 }
 
