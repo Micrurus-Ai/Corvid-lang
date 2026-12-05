@@ -1,20 +1,5 @@
 # Corvid dev log
 
-### Reopen an authorized fan-out and display cancellation
-
-Current main persists durable group counts and returns a 499 result when a run ends cancelled. The progress form accepts that terminal state. A named region can opt into a reopenable URL with `data-corvid-form-resume`. It keeps only the action, region and opaque run ID in the fragment. The reopened form checks the action against the authorized status before subscribing. The Edge check closes the page on a waiting batch fan-out, restarts serve, opens the saved URL, checks the group counts and cancels the run through the contract endpoint.
-
-The [hosted Edge run for 0d86cd49](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/47405150942) passed `cargo build --locked -p corvid-cli --bin corvid` and `python -B scripts/verify_fan_out_progress.py --cli target/debug/corvid.exe --channel msedge`. Edge showed one of two branches finished while its sibling ran, ignored a competing submission in that region, and reconnected with the same run URL and event ID. It displayed success, failure and the reopened durable run's 499 cancellation result. The same run checked session loss, a missing run and synchronous submission. `node scripts/check_fan_out_progress.mjs` passed the snapshot, nesting, cursor, status and mismatched-action fixtures.
-
-### Keep a progress form subscribed while a durable batch action waits
-
-Current main also serves queued and waiting snapshots on the action progress stream. The reader previously rejected either as invalid. The form now displays each state and reads the result only after success or failure. `node scripts/check_fan_out_progress.mjs` covers both states followed by live counts and a terminal result. The roadmap tracks restoring a saved handle and persisting group counts for these runs.
-
-### Live fan-out progress in enhanced action forms (frontend increment)
-
-FP-1 through FP-3 now supply the signed-in action capability and both authorized reads. Enhanced forms ask for the contract preference when the author marks the form region for progress. The earlier reader displayed the whole status envelope and treated branch cancellation as a possible run outcome. The reader now uses the action's result status and body, accepts the two served terminal run states and handles denied and missing reads. The browser check uses a held and a quick model branch, as in `serve_action_runs`. Edge verification passed on the PR head.
-
-The first hosted Edge check reached the midway count, then timed out waiting for Playwright to report a request with `Last-Event-ID`. The revised check closes the first HTTP stream after forwarding that event and checks the next GET at the loopback origin. It compares the run path and event ID before releasing the held branch. Hosted Windows built revision 7262fb10 with `cargo build --locked -p corvid-cli --bin corvid` and passed `python -B scripts/verify_fan_out_progress.py --cli target/debug/corvid.exe --channel msedge`. The form showed one of two branches finished before join, reconnected with the same cursor without repeating the action POST, and displayed success and failure with cancelled siblings. The same run verified session loss, a missing run after restart and synchronous submission. [Edge receipt](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46523405661)
 ### Exact money, EM-3: `@budget` adds worst cases exactly at compile time
 
 The compile-time check added each step's worst case as floating-point dollars. So `@budget($0.30)` refused a program making three $0.10 calls, because the sum was 0.30000000000000004. A budget error also rounded to four decimal places, so a $0.00002 cost read as `$0.0000`, which looks free.
