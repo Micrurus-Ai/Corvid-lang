@@ -9492,6 +9492,39 @@ fn an_early_exit_chosen_by_untrusted_content_guards_what_follows() {
         let c = check(&src);
         assert!(refuses_untrusted_branch(&c), "{body}\n{:?}", c.errors);
     }
+    // A `break` or `continue` the page chose decides what the rest of the
+    // loop does, and nothing after the loop.
+    for exit in ["continue", "break"] {
+        let src = format!(
+            "{TAINTED_PAGE}
+agent assistant(url: String) -> String:
+    page = fetch_page(url)
+    seen = 0
+    for name in [\"a\", \"b\"]:
+        if page.contains(name):
+            {exit}
+        seen = seen + 1
+    approve Pay(\"boss\", 5000.0)
+    return pay(\"boss\", 5000.0)
+"
+        );
+        let c = check(&src);
+        assert!(c.errors.is_empty(), "after a loop with `{exit}`: {:?}", c.errors);
+    }
+    // A `return` inside a loop still reaches past it.
+    let src = format!(
+        "{TAINTED_PAGE}
+agent assistant(url: String) -> String:
+    page = fetch_page(url)
+    for name in [\"a\", \"b\"]:
+        if page.contains(name):
+            return \"held\"
+    approve Pay(\"boss\", 5000.0)
+    return pay(\"boss\", 5000.0)
+"
+    );
+    let c = check(&src);
+    assert!(refuses_untrusted_branch(&c), "a return in a loop: {:?}", c.errors);
     // A branch that does not leave ends its influence where it ends.
     let src = format!(
         "{TAINTED_PAGE}\nagent assistant(url: String) -> String:\n    page = fetch_page(url)\n    note = \"short\"\n    if page.length() > 2000:\n        note = \"long\"\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)\n"
