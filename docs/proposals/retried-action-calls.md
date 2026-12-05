@@ -55,6 +55,8 @@ server shop:
   - **The kept answer is the whole response** (status, headers except `Set-Cookie`, body), so a durable run's start returns the same run receipt to a retry with no code of its own.
   - Tests: `a_retried_call_answers_once_and_misuse_is_refused` (replay with `Idempotent-Replayed`, one run, `422`, `400` without sign-in, kept across a restart), `a_key_to_a_server_that_keeps_no_answers_is_refused`, the store's own tests and the range test.
 - [ ] RA-2. `corvid act --server` sends a key; the TypeScript client (frontend development's half). A durable run's receipt is already returned to a retried start by RA-1.
+  - [x] `corvid act --server`, built 2026-12-04: when the contract lists `retries`, the command names its call with one random key and sends the same call again, with that key, after a dropped connection or a `409 retry_in_progress`, up to three attempts; without `retries` it sends no key and never sends a call twice.
+  - [ ] The TypeScript client: a key per call, resent on the client's own retries (frontend development).
 
 ## Not in scope
 

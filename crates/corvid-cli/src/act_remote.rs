@@ -19,8 +19,12 @@ pub(crate) struct Remote<'a> {
 
 /// POST `body` to the action's `path` on the server, print the answer, and
 /// say whether it succeeded. A `durable` action is started as a run and
-/// followed until it ends.
-pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value, durable: bool) -> Result<u8> {
+/// followed until it ends. When the server answers retried calls once
+/// (`retries`, the header its contract names), the call carries one key
+/// for this command and is sent again with it after a dropped connection
+/// or while the first attempt still runs, so it never runs twice; without
+/// it, nothing is sent again.
+pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value, durable: bool, retries: Option<&str>) -> Result<u8> {
     let url = match action_url(remote.server, path) {
         Ok(url) => url,
         Err(reason) => {
@@ -37,15 +41,33 @@ pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value, du
     };
     let client = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
     let bearer = token.expose_text().unwrap_or_default();
-    let mut post = client.post(&url).bearer_auth(bearer).json(body);
-    if durable {
-        post = post.header("Prefer", "respond-async");
-    }
-    let answer = match post.send() {
-        Ok(answer) => answer,
-        Err(error) => {
-            eprintln!("error: cannot reach `{url}`: {error}");
-            return Ok(1);
+    let key = retries.map(|header| (header, new_key()));
+    let attempts = if key.is_some() { 3 } else { 1 };
+    let mut attempt = 0;
+    let answer = loop {
+        attempt += 1;
+        let mut post = client.post(&url).bearer_auth(bearer).json(body);
+        if durable {
+            post = post.header("Prefer", "respond-async");
+        }
+        if let Some((header, key)) = &key {
+            post = post.header(*header, key.as_str());
+        }
+        match post.send() {
+            // The first attempt with this key still runs: wait, then ask
+            // again for its answer.
+            Ok(answer) if answer.status() == reqwest::StatusCode::CONFLICT && attempt < attempts => {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            Ok(answer) => break answer,
+            Err(error) if attempt < attempts => {
+                eprintln!("the connection to `{url}` dropped ({error}); sending the same call again, which the server answers once");
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            Err(error) => {
+                eprintln!("error: cannot reach `{url}`: {error}");
+                return Ok(1);
+            }
         }
     };
     let status = answer.status();
@@ -75,6 +97,13 @@ pub(crate) fn refusal(status: u16, body: Option<&serde_json::Value>) -> String {
     let error = body.and_then(|v| v["error"].as_str()).unwrap_or("refused");
     let detail = body.and_then(|v| v["detail"].as_str().or(v["message"].as_str())).unwrap_or("");
     format!("{status} `{error}`{}", if detail.is_empty() { String::new() } else { format!(": {detail}") })
+}
+
+/// A new key naming this command's call: 128 random bits as hex.
+fn new_key() -> String {
+    let mut bytes = [0u8; 16];
+    corvid_crypto::fill_random(&mut bytes).expect("the operating system's random source");
+    corvid_hex::encode(&bytes)
 }
 
 /// The action's address on `server`. A token is sent over `https`, or over
