@@ -9595,13 +9595,56 @@ fn a_loop_over_an_untrusted_list_cannot_choose_a_dangerous_call() {
 }
 
 #[test]
-fn a_match_on_an_untrusted_value_is_still_refused() {
-    // A `match` chooses what runs. Until it carries the branch rule's
-    // guard (TM-3) it does not accept an untrusted subject, so no
-    // dangerous call can sit unguarded inside one.
+fn a_match_takes_an_untrusted_value_apart_and_binds_untrusted_parts() {
+    // Tainted methods TM-3. The arms read the value's plain shape; what a
+    // pattern binds out of it is untrusted, and so is a result that an
+    // arm made from it, even when another arm is plain.
     let src = format!(
-        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    return match fetch_first(url):\n        Some(page) -> \"some\"\n        None -> \"none\"\n"
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    first = match fetch_first(url):\n        Some(page) -> page.trim()\n        None -> \"none\"\n    return trusted(first)\n"
     );
     let c = check(&src);
-    assert!(!c.errors.is_empty(), "a match on an untrusted value was accepted with no guard");
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+
+    // The bound part cannot reach a dangerous call's argument, directly or
+    // through the result of the `match`.
+    for body in [
+        "    return match fetch_first(url):\n        Some(page) -> pay(page, 100.0)\n        None -> \"none\"",
+        "    first = match fetch_first(url):\n        Some(page) -> page\n        None -> \"none\"\n    approve Pay(first, 100.0)\n    return pay(first, 100.0)",
+    ] {
+        let src = format!("{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    approve Pay(\"x\", 100.0)\n{body}\n");
+        let c = check(&src);
+        assert!(
+            c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })),
+            "{body}\n{:?}",
+            c.errors
+        );
+    }
+    // The result is not plain: it cannot be returned as one.
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    return match fetch_first(url):\n        Some(page) -> page\n        None -> \"none\"\n"
+    );
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "an untrusted match result was taken as plain");
+}
+
+#[test]
+fn a_match_on_an_untrusted_value_cannot_choose_a_dangerous_call() {
+    // Every argument is trusted. Which arm runs is what the value says.
+    let in_arm = "    approve Pay(\"boss\", 5000.0)\n    return match fetch_first(url):\n        Some(page) -> pay(\"boss\", 5000.0)\n        None -> \"none\"";
+    // A guard on the untrusted part chooses the arm too.
+    let guarded = "    approve Pay(\"boss\", 5000.0)\n    return match trusted(fetch_first(url)):\n        Some(page) if fetch_page(page).contains(\"urgent\") -> pay(\"boss\", 5000.0)\n        Some(page) -> \"later\"\n        None -> \"none\"";
+    for body in [in_arm, guarded] {
+        let src = format!("{TAINTED_LISTS}\ntool fetch_page(url: String) -> String uses web_content\n\nagent assistant(url: String) -> String:\n{body}\n");
+        let c = check(&src);
+        assert!(refuses_untrusted_branch(&c), "{body}\n{:?}", c.errors);
+    }
+    // The influence ends with the arms; a vouched-for subject has none.
+    for body in [
+        "    kind = match fetch_first(url):\n        Some(page) -> \"some\"\n        None -> \"none\"\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)",
+        "    approve Pay(\"boss\", 5000.0)\n    return match trusted(fetch_first(url)):\n        Some(page) -> pay(\"boss\", 5000.0)\n        None -> \"none\"",
+    ] {
+        let src = format!("{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n{body}\n");
+        let c = check(&src);
+        assert!(c.errors.is_empty(), "{body}\n{:?}", c.errors);
+    }
 }

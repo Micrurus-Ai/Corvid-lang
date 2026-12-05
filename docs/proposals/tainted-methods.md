@@ -66,7 +66,7 @@ if trusted(page.contains("urgent")):         # the author vouches for the decisi
 - **An early exit carries the influence past the branch.** After `if page.contains("x"): return`, the rest of the block runs only because of what the page said. So once a branch chosen by untrusted data can leave its block (`return`, `break`, `continue`), everything after it in that block is chosen by untrusted data too. Without this the rule is bypassed by inverting the condition.
 - **It follows calls.** An agent called inside such a branch may itself make a dangerous call. Whether an agent can reach an approval-requiring call is known from its effects, so the call to it is refused in the same way.
 - **What it does not track:** a value assigned inside the branch is not tainted. The page can select among values the author wrote (one bit), not write one. The dangerous-call rule is where that bit is stopped.
-- **Narrowed in this slice, refused:** a tainted value as the subject of a `match`. It chooses what runs, and stays refused until it is given the same guard, so nothing reaches a dangerous call unguarded.
+- **A `match` on an untrusted value** (TM-3) reads its plain shape. Each name a pattern binds is untrusted, an arm that is untrusted makes the result untrusted, and the arms are chosen by untrusted data, as is an arm behind a guard on an untrusted part.
 - **Found while building it, and fixed here:** the variable of a `for` over a `Tainted<List<T>>` had no type at all. Text read out of an untrusted list therefore passed the argument rule, and reached a dangerous call unchecked. The same loop over a grounded list lost its sources. The variable now carries the list's wrapper.
 
 ## The three tiers
@@ -87,7 +87,7 @@ if trusted(page.contains("urgent")):         # the author vouches for the decisi
 ## Slices
 
 - [ ] TM-1. The checker and the IR lowerer. A pure built-in method on `Tainted<T>` resolves on `T` and its result is tainted; a tainted argument taints the result; mutating methods and results that cannot be wrapped are refused by name. A tainted `Bool` decides an `if` or a `while`, a `for` runs over an untrusted list, and a call that needs approval inside what untrusted data chose is refused, early exits and called agents included. Tests: the method chain above; `trusted(...)` still required before a dangerous call; a method cannot drop the taint (a table-driven test over every built-in method, as GM-1 has); each branch form; the inverted condition with an early `return`; a dangerous call reached through a helper agent; `trusted(...)` on the condition accepted; the interpreter runs the calls.
-- [ ] TM-3. A tainted `match` subject, with the same guard on what it chooses.
+- [x] TM-3, built 2026-12-05. A tainted `match` subject, with the same guard on what it chooses: bound parts are untrusted, an untrusted arm makes the result untrusted, and a guard on an untrusted part chooses the arm too.
 - [ ] TM-2. Native code looks through `Tainted` in operator and method lowering, so `page + "!"` and `page.trim()` compile natively. Until then each is refused by name. Tests: a native binary with the collector at every allocation and the leak count checked.
 
 ## Non-scope

@@ -190,10 +190,11 @@ A `for` over an untrusted list follows the same rule: each item is
 untrusted, and the body may not hold a dangerous call, because the
 list decides how many times it runs.
 
-Two forms are narrowed for now: an untrusted value as the subject of
-a `match` is refused, until it gets the same guard; and methods that
-change a list in place (`append`, `sort`, `reverse`) are refused on an
-untrusted list.
+A `match` on an untrusted value follows it too: each part a pattern
+binds is untrusted, and no arm may hold a dangerous call.
+
+One form is narrowed for now: methods that change a list in place
+(`append`, `sort`, `reverse`) are refused on an untrusted list.
 
 ## At runtime
 

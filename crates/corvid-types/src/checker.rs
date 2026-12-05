@@ -547,6 +547,9 @@ struct Checker<'a> {
     /// branch a `Tainted<Bool>` chose, or after one that can leave its
     /// block. A call that needs approval is refused there.
     untrusted_branch: Option<Span>,
+    /// Whether the pattern being checked takes an untrusted value apart
+    /// (tainted methods TM-3): each name it binds is untrusted.
+    pattern_untrusted: bool,
     /// Alias-expansion depth guard (slice 45n): `type A = B` chains
     /// expand through `named_type_to_type`; a cycle would recurse
     /// forever without this.
@@ -941,6 +944,7 @@ impl<'a> Checker<'a> {
             in_agent_body: false,
             loop_depth: 0,
             untrusted_branch: None,
+            pattern_untrusted: false,
             alias_depth: 0,
             in_test_body: false,
             saw_stream_output: false,
