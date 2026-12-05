@@ -623,3 +623,65 @@ agent main(amount: Int) -> Int:
     assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
     assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
 }
+
+/// A `match` on a grounded number in a native binary. The number is read
+/// out of its heap value and compared with each literal arm, a grounded
+/// boolean picks between `true` and `false`, and a name an arm binds is
+/// the grounded value itself, which an operator in the arm can use. The
+/// collector runs at every allocation and the leak detector counts.
+#[test]
+fn native_match_on_a_grounded_number() {
+    let _ = test_tools_lib_path();
+    let source = r#"
+effect retrieval:
+    data: grounded
+
+prompt count(text: String) -> Grounded<Int> uses retrieval:
+    """Count {text}"""
+
+prompt found(text: String) -> Grounded<Bool> uses retrieval:
+    """Found {text}"""
+
+agent size(n: Grounded<Int>) -> Int:
+    return match n:
+        0 -> 100
+        7 -> 70
+        _ -> 1
+
+agent kept(n: Grounded<Int>) -> Grounded<Int>:
+    return match n:
+        0 -> n
+        other -> other + n
+
+agent main(amount: Int) -> Int:
+    first = count("a")
+    second = count("b")
+    flag = found("c")
+    yes = match flag:
+        true -> 1
+        false -> 0
+    doubled = kept(second)
+    return size(first) + size(second) + yes + doubled.unwrap_discarding_sources()
+"#;
+    let ir = ir_of(source);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin_path = tmp.path().join("grounded_number_match");
+    let produced = build_native_to_disk(&ir, "grounded_number_match", &bin_path, &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let output = Command::new(&produced)
+        .arg("1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "count": ["7", "30"], "found": ["true"] }).to_string())
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .expect("run native binary");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
+    // 7 is the `70` arm, 30 falls to `1`, the flag is true, and 30 + 30.
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "132");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+    assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+}

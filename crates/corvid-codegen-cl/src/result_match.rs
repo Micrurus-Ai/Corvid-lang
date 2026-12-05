@@ -73,7 +73,11 @@ fn operand_supported(expr: &IrExpr) -> bool {
 }
 
 pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
-    matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String)
+    // A grounded whole number or boolean is read out of its heap value and
+    // compared like a plain one; a name an arm binds is the grounded value.
+    let grounded_number = matches!(ty, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool));
+    (grounded_number
+        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String))
         && !arms.is_empty()
         && arms.iter().all(|arm| {
             pattern_supported(&arm.pattern)

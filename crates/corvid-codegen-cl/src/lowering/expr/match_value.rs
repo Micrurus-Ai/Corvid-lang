@@ -43,6 +43,20 @@ fn match_pattern(
         // A literal is compared with the value: a whole number and a
         // boolean by their bits, a text by the runtime's comparison,
         // which reads both and takes neither.
+        // A literal against a grounded number: the number is read from
+        // its heap value, with no reference taken, and compared as a plain
+        // one is.
+        (IrPattern::Literal(literal @ (corvid_ir::IrLiteral::Int(_) | corvid_ir::IrLiteral::Bool(_))), Type::Grounded(inner))
+            if crate::grounded_scalar(ty) =>
+        {
+            let number = read_grounded_number(builder, value, inner);
+            let wanted = match literal {
+                corvid_ir::IrLiteral::Int(number) => *number,
+                corvid_ir::IrLiteral::Bool(flag) => i64::from(*flag),
+                _ => unreachable!("matched above"),
+            };
+            (builder.ins().icmp_imm(IntCC::Equal, number, wanted), None)
+        }
         (IrPattern::Literal(corvid_ir::IrLiteral::Int(number)), Type::Int) => {
             (builder.ins().icmp_imm(IntCC::Equal, value, *number), None)
         }
@@ -124,6 +138,7 @@ pub(super) fn lower_match(
     if !crate::result_match::supports_match(&scrutinee.ty, arms)
         || !(is_native_result_type(&scrutinee.ty)
             || is_native_option_type(&scrutinee.ty)
+            || crate::grounded_scalar(&scrutinee.ty)
             || matches!(scrutinee.ty, Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String))
     {
         return Err(CodegenError::not_supported(
