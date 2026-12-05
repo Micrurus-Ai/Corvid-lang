@@ -77,52 +77,59 @@ pub fn walk_stmt(stmt: &IrStmt, visit: &mut dyn FnMut(&IrExpr)) {
 /// Call `visit` on `expr` and then on every expression inside it.
 pub fn walk_expr(expr: &IrExpr, visit: &mut dyn FnMut(&IrExpr)) {
     visit(expr);
+    for_each_child(expr, &mut |child| walk_expr(child, visit));
+}
+
+/// Call `visit` on each expression directly inside `expr`, and no deeper:
+/// what a pass that judges an expression by where it is used walks. The
+/// match is exhaustive, as the whole walk is.
+pub fn for_each_child(expr: &IrExpr, visit: &mut dyn FnMut(&IrExpr)) {
     match &expr.kind {
         IrExprKind::Literal(_) | IrExprKind::Local { .. } | IrExprKind::Decl { .. } | IrExprKind::OptionNone => {}
-        IrExprKind::Call { args, .. } => walk_exprs(args, visit),
+        IrExprKind::Call { args, .. } => visit_each(args, visit),
         IrExprKind::BuiltinMethod { receiver, args, .. } => {
-            walk_expr(receiver, visit);
-            walk_exprs(args, visit);
+            visit(receiver);
+            visit_each(args, visit);
         }
-        IrExprKind::FieldAccess { target, .. } => walk_expr(target, visit),
+        IrExprKind::FieldAccess { target, .. } => visit(target),
         IrExprKind::Index { target, index } => {
-            walk_expr(target, visit);
-            walk_expr(index, visit);
+            visit(target);
+            visit(index);
         }
         IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } => {
-            walk_expr(left, visit);
-            walk_expr(right, visit);
+            visit(left);
+            visit(right);
         }
-        IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => walk_expr(operand, visit),
+        IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => visit(operand),
         IrExprKind::Match { scrutinee, arms } => {
-            walk_expr(scrutinee, visit);
+            visit(scrutinee);
             for IrMatchArm { guard, body, .. } in arms {
                 if let Some(guard) = guard {
-                    walk_expr(guard, visit);
+                    visit(guard);
                 }
-                walk_expr(body, visit);
+                visit(body);
             }
         }
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, value) in fields {
-                walk_expr(value, visit);
+                visit(value);
             }
             if let Some(spread) = spread {
-                walk_expr(spread, visit);
+                visit(spread);
             }
         }
-        IrExprKind::Lambda { body, .. } => walk_expr(body, visit),
+        IrExprKind::Lambda { body, .. } => visit(body),
         IrExprKind::ParallelFor { iterable, limit, body, .. } => {
-            walk_expr(iterable, visit);
-            walk_expr(limit, visit);
-            walk_expr(body, visit);
+            visit(iterable);
+            visit(limit);
+            visit(body);
         }
         IrExprKind::MapLiteral { keys, values } => {
-            walk_exprs(keys, visit);
-            walk_exprs(values, visit);
+            visit_each(keys, visit);
+            visit_each(values, visit);
         }
-        IrExprKind::List { items } => walk_exprs(items, visit),
-        IrExprKind::Ask { prompt, .. } => walk_expr(prompt, visit),
+        IrExprKind::List { items } => visit_each(items, visit),
+        IrExprKind::Ask { prompt, .. } => visit(prompt),
         IrExprKind::UnwrapGrounded { value: inner }
         | IrExprKind::WeakNew { strong: inner }
         | IrExprKind::WeakUpgrade { weak: inner }
@@ -136,43 +143,49 @@ pub fn walk_expr(expr: &IrExpr, visit: &mut dyn FnMut(&IrExpr)) {
         | IrExprKind::OptionSome { inner }
         | IrExprKind::Choose { options: inner }
         | IrExprKind::TryPropagate { inner }
-        | IrExprKind::TrustBoundary { inner } => walk_expr(inner, visit),
+        | IrExprKind::TrustBoundary { inner } => visit(inner),
         IrExprKind::Outage(outage) => {
             if let crate::IrOutage::Checked(inner) | crate::IrOutage::PendingFor(inner) = outage {
-                walk_expr(inner, visit);
+                visit(inner);
             }
         }
         IrExprKind::TryRetry { body, fallback, .. } => {
-            walk_expr(body, visit);
+            visit(body);
             if let Some(fallback) = fallback {
-                walk_expr(fallback, visit);
+                visit(fallback);
             }
         }
         IrExprKind::Replay { trace, arms, else_body } => {
-            walk_expr(trace, visit);
+            visit(trace);
             for IrReplayArm { body, .. } in arms {
-                walk_expr(body, visit);
+                visit(body);
             }
-            walk_expr(else_body, visit);
+            visit(else_body);
         }
         IrExprKind::PageNew { items, next_cursor } => {
-            walk_expr(items, visit);
-            walk_expr(next_cursor, visit);
+            visit(items);
+            visit(next_cursor);
         }
-        IrExprKind::TableOp { args, .. } => walk_exprs(args, visit),
+        IrExprKind::TableOp { args, .. } => visit_each(args, visit),
         IrExprKind::TableQuery { filter, nearest, take, .. } => {
             if let Some(filter) = filter {
                 for value in filter.values() {
-                    walk_expr(value, visit);
+                    visit(value);
                 }
             }
             if let Some(nearest) = nearest {
-                walk_expr(&nearest.query, visit);
+                visit(&nearest.query);
             }
             if let Some(take) = take {
-                walk_expr(take, visit);
+                visit(take);
             }
         }
+    }
+}
+
+fn visit_each(exprs: &[IrExpr], visit: &mut dyn FnMut(&IrExpr)) {
+    for expr in exprs {
+        visit(expr);
     }
 }
 
