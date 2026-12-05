@@ -714,6 +714,7 @@ agent main(amount: Int) -> Int:
     total = trusted(card.votes)
     for tag in tags:
         total = total + trusted(tag.length())
+    total = total + trusted(tags[1].length())
     if trusted(card.title == "Hello"):
         total = total + 100
     return total
@@ -735,8 +736,9 @@ agent main(amount: Int) -> Int:
         .expect("run native binary");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
-    // 3 votes, tag lengths 2 and 3, and 100 for the title.
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "108");
+    // 3 votes, tag lengths 2 and 3, the second tag's 3 again by index,
+    // and 100 for the title.
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "111");
     let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
     assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
     assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
@@ -774,6 +776,10 @@ agent main(amount: Int) -> Int:
     passes = 0
     for size in sizes:
         passes = passes + 1
+    second = tags[1]
+    total = total + second.length()
+    last = sizes[1]
+    total = total + last
     return total.unwrap_discarding_sources() + passes + amount
 "#;
     let ir = ir_of(source);
@@ -793,9 +799,10 @@ agent main(amount: Int) -> Int:
         .expect("run native binary");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
-    // 3 tags, 11 letters and each once more, sizes 30, 2 passes, and the
+    // 3 tags, 11 letters and each once more, sizes 30, 2 passes, the five
+    // letters of the second tag and the last size read by index, and the
     // 1000 passed in.
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1057");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1082");
     let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
     assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
     assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");

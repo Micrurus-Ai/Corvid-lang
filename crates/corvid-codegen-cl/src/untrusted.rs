@@ -15,7 +15,7 @@ use corvid_ir::{IrExpr, IrExprKind};
 use corvid_types::Type;
 
 /// `expr` with the untrusted mark taken off its own type and its operands'
-/// types, when it is an operator or a built-in method that has one;
+/// types, when it is an operator, a built-in method or an index that has one;
 /// `None` for anything else. The operands themselves are unchanged: only
 /// what the lowering reads to choose how to lower them.
 ///
@@ -27,6 +27,7 @@ pub fn untainted_operation(expr: &IrExpr) -> Option<IrExpr> {
         IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } => marked(left) || marked(right),
         IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => marked(operand),
         IrExprKind::BuiltinMethod { receiver, args, .. } => marked(receiver) || args.iter().any(marked),
+        IrExprKind::Index { target, index } => marked(target) || marked(index),
         _ => return None,
     };
     if !has_mark && !matches!(expr.ty, Type::Tainted(_)) {
@@ -44,6 +45,10 @@ pub fn untainted_operation(expr: &IrExpr) -> Option<IrExpr> {
         IrExprKind::BuiltinMethod { receiver, args, .. } => {
             unmark(receiver);
             args.iter_mut().for_each(unmark);
+        }
+        IrExprKind::Index { target, index } => {
+            unmark(target);
+            unmark(index);
         }
         _ => {}
     }

@@ -19,7 +19,7 @@ pub(super) use constructors::{
     emit_grounded_value_attestation, emit_option_wrapper_value, emit_result_wrapper_value,
     lower_result_constructor, lower_string_literal, lower_struct_constructor,
 };
-pub(super) use grounded_number::{attach_gathered_sources, lower_grounded_operator, read_grounded_number, take_grounded_number, ungrounded};
+pub(super) use grounded_number::{attach_gathered_sources, give_sources, lower_grounded_operator, read_grounded_number, take_grounded_number, ungrounded};
 pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
@@ -1490,11 +1490,7 @@ pub(super) fn lower_expr(
             // is released and attached to the field. A number or boolean
             // field becomes a grounded number (GM-4a).
             let field_val = if matches!(target.ty, Type::Grounded(_)) {
-                let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
-                builder.ins().call(begin, &[]);
-                let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
-                builder.ins().call(add, &[struct_ptr]);
-                attach_gathered_sources(builder, module, runtime, field_val, &field_meta.ty)
+                give_sources(builder, module, runtime, struct_ptr, field_val, &field_meta.ty)
             } else {
                 field_val
             };
@@ -1510,9 +1506,26 @@ pub(super) fn lower_expr(
             Ok(field_val)
         }
         IrExprKind::Index { target, index } => {
+            // An item read out of a grounded list is given the list's
+            // sources, as a field of a grounded record is given the
+            // record's. An item that is grounded already keeps its own.
+            let item_of_grounded = match &target.ty {
+                Type::Grounded(inner) => match inner.as_ref() {
+                    Type::List(item) => Some(item.as_ref()),
+                    _ => {
+                        return Err(CodegenError::not_supported(
+                            "an index into a grounded map is not yet supported by native code",
+                            expr.span,
+                        ))
+                    }
+                },
+                _ => None,
+            };
+            let grounds_item = item_of_grounded.filter(|item| !matches!(item, Type::Grounded(_)));
             // Element type from the Index expression's annotated type
-            // (the type checker attaches the element type).
-            let elem_ty = expr.ty.clone();
+            // (the type checker attaches the element type); the slot
+            // holds the plain item.
+            let elem_ty = grounds_item.cloned().unwrap_or_else(|| expr.ty.clone());
             let elem_cl_ty = cl_type_for(&elem_ty, expr.span)?;
             let elem_refcounted = is_refcounted_type(&elem_ty);
 
@@ -1555,6 +1568,11 @@ pub(super) fn lower_expr(
             if elem_refcounted {
                 emit_retain(builder, module, runtime, elem_val);
             }
+            let elem_val = if grounds_item.is_some() {
+                give_sources(builder, module, runtime, list_ptr, elem_val, &elem_ty)
+            } else {
+                elem_val
+            };
             // Release the temp +1 on the list pointer only if we
             // actually took one. `list_borrowed = false` means the
             // target was a fresh temp, not a bare Local — the .6d

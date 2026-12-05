@@ -105,10 +105,17 @@ impl<'a> Checker<'a> {
                 index,
                 span,
             } => {
-                let target_ty = self.check_expr(target);
+                let wrapped_ty = self.check_expr(target);
+                // An index reads into a grounded or an untrusted list or
+                // map as into the value inside it, and what it reads
+                // carries the sources or the mark, as a field read's and
+                // a loop's item do.
+                let untrusted = matches!(wrapped_ty, Type::Tainted(_));
+                let grounded = matches!(wrapped_ty.untainted(), Type::Grounded(_));
+                let target_ty = wrapped_ty.untainted().ungrounded().clone();
                 // Map read (45g): m[k] types the key against K and
                 // returns Option<V> — absence is a value, not a trap.
-                if let Type::Map(key_ty, val_ty) = &target_ty {
+                let read_ty = if let Type::Map(key_ty, val_ty) = &target_ty {
                     let kt = self.check_expr_as(index, Some(key_ty));
                     if !kt.is_assignable_to(key_ty) {
                         self.errors.push(TypeError::new(
@@ -148,6 +155,13 @@ impl<'a> Checker<'a> {
                             ));
                             Type::Unknown
                         }
+                    }
+                };
+                match read_ty {
+                    Type::Unknown => Type::Unknown,
+                    read => {
+                        let read = if grounded && !matches!(read, Type::Grounded(_)) { Type::Grounded(Box::new(read)) } else { read };
+                        if untrusted && !matches!(read, Type::Tainted(_)) { Type::Tainted(Box::new(read)) } else { read }
                     }
                 }
             }

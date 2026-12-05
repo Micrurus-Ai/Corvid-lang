@@ -203,8 +203,12 @@ agent letters(topic: String) -> Grounded<Int>:
   sources the same way.
 - It runs the same in a binary built with `corvid build`.
 
-**Narrowed for now:** `tags[0]` on a grounded list is refused by the
-compiler; loop over the list instead.
+An index reads the same way: `tags[0]` is a `Grounded<String>` with the
+list's sources, and `counts["owl"]` on a `Grounded<Map<String, Int>>` is a
+`Grounded<Option<Int>>`.
+
+**Narrowed for now:** an index into a grounded map runs on the
+interpreter only; `corvid build` refuses it by name.
 
 ## Matching a grounded value
 

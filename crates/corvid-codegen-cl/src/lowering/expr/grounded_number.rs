@@ -86,6 +86,25 @@ pub(in crate::lowering) fn attach_gathered_sources(
     }
 }
 
+/// Give `value`, of the plain type `plain`, the sources of the grounded
+/// heap value `from` (a record its field was read from, a list its item
+/// was), and answer the grounded value: `value` itself, or a new grounded
+/// number with one reference for a number or boolean.
+pub(in crate::lowering) fn give_sources(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    from: ClValue,
+    value: ClValue,
+    plain: &Type,
+) -> ClValue {
+    let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+    builder.ins().call(begin, &[]);
+    let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+    builder.ins().call(add, &[from]);
+    attach_gathered_sources(builder, module, runtime, value, plain)
+}
+
 /// An operator whose result is a grounded number, by the contagion law:
 /// `first + second`, `count > 3`, `not found`, `row.text == label`. Each
 /// grounded operand is a name the expansion bound, so its sources are

@@ -780,7 +780,7 @@ prompt find_tags(topic: String) -> Grounded<List<String>> uses retrieval:
 
 agent main() -> Grounded<Int>:
     tags = find_tags("birds")
-    total = tags.length()
+    total = tags.length() + tags[1].length()
     for tag in tags:
         total = total + tag.length()
         for letter in tag:
@@ -792,7 +792,32 @@ agent main() -> Grounded<Int>:
     let runtime = Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("mock-1").build();
     let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the program runs");
     let Value::Grounded(grounded) = out else { panic!("expected a grounded value, got {out:?}") };
-    // Three tags, 3 + 5 + 3 letters, and each letter once more.
-    assert!(matches!(grounded.inner.get(), Value::Int(25)), "got {:?}", grounded.inner.get());
+    // Three tags, the five letters of the second, 3 + 5 + 3 letters, and
+    // each letter once more.
+    assert!(matches!(grounded.inner.get(), Value::Int(30)), "got {:?}", grounded.inner.get());
     assert!(!grounded.sources().is_empty(), "the sum kept the list's sources");
+}
+
+/// A read out of a grounded map is the `Option` it answers with, carrying
+/// the map's sources.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_index_into_a_grounded_map_is_a_grounded_option() {
+    let source = r#"
+effect retrieval:
+    data: grounded
+
+prompt find_counts(topic: String) -> Grounded<Map<String, Int>> uses retrieval:
+    """Counts for {topic}"""
+
+agent main() -> Grounded<Option<Int>>:
+    return find_counts("birds")["owl"]
+"#;
+    let ir = compile_to_ir(source).expect("the program compiles");
+    let adapter = corvid_runtime::MockAdapter::new("mock-1").reply("find_counts", serde_json::json!({ "owl": 4, "tit": 9 }));
+    let runtime = Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("mock-1").build();
+    let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the program runs");
+    let Value::Grounded(grounded) = out else { panic!("expected a grounded value, got {out:?}") };
+    let Value::OptionSome(found) = grounded.inner.get() else { panic!("expected Some, got {:?}", grounded.inner.get()) };
+    assert!(matches!(found.get(), Value::Int(4)), "got {:?}", found.get());
+    assert!(!grounded.sources().is_empty(), "the read kept the map's sources");
 }

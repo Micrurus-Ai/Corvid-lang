@@ -1127,13 +1127,26 @@ impl<'ir> Interpreter<'ir> {
                     Ok(v) => v,
                     Err(v) => return Ok(ExprFlow::Propagate(v)),
                 };
+                // An index reads into a grounded list or map as into the
+                // value inside it, and what it reads is given the sources,
+                // unless it is grounded already.
+                let (t, grounding) = match t {
+                    Value::Grounded(grounded) => (grounded.inner.get(), Some((grounded.provenance.clone(), grounded.confidence))),
+                    plain => (plain, None),
+                };
+                let ground = |read: Value| match (&grounding, read) {
+                    (Some(_), read @ Value::Grounded(_)) | (None, read) => read,
+                    (Some((provenance, confidence)), read) => {
+                        Value::Grounded(crate::value::GroundedValue::with_confidence(read, provenance.clone(), *confidence))
+                    }
+                };
                 match (t, i) {
                     // Map read (45g): m[k] returns Option<V> — a
                     // missing key is None, never a trap.
-                    (Value::Map(m), key) => Ok(ExprFlow::Value(match m.get_by_key(&key) {
+                    (Value::Map(m), key) => Ok(ExprFlow::Value(ground(match m.get_by_key(&key) {
                         Some(v) => Value::OptionSome(crate::value::BoxedValue::new(v)),
                         None => Value::OptionNone,
-                    })),
+                    }))),
                     (Value::List(items), Value::Int(idx)) => {
                         let len = items.len();
                         let in_range = idx >= 0 && (idx as usize) < len;
@@ -1143,9 +1156,9 @@ impl<'ir> Interpreter<'ir> {
                                 expr.span,
                             ));
                         }
-                        Ok(ExprFlow::Value(
+                        Ok(ExprFlow::Value(ground(
                             items.get(idx as usize).expect("checked list index"),
-                        ))
+                        )))
                     }
                     (other, _) => Err(InterpError::new(
                         InterpErrorKind::TypeMismatch {
