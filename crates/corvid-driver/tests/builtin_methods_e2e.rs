@@ -766,3 +766,33 @@ agent main() -> String:
         other => panic!("expected a String, got {other:?}"),
     }
 }
+
+/// A `for` over a grounded list gives each item the list's sources: the
+/// checker types the item `Grounded<T>`, and the value that runs is one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loop_over_a_grounded_list_grounds_each_item() {
+    let source = r#"
+effect retrieval:
+    data: grounded
+
+prompt find_tags(topic: String) -> Grounded<List<String>> uses retrieval:
+    """Tags for {topic}"""
+
+agent main() -> Grounded<Int>:
+    tags = find_tags("birds")
+    total = tags.length()
+    for tag in tags:
+        total = total + tag.length()
+        for letter in tag:
+            total = total + letter.length()
+    return total
+"#;
+    let ir = compile_to_ir(source).expect("the program compiles");
+    let adapter = corvid_runtime::MockAdapter::new("mock-1").reply("find_tags", serde_json::json!(["owl", "raven", "tit"]));
+    let runtime = Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("mock-1").build();
+    let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the program runs");
+    let Value::Grounded(grounded) = out else { panic!("expected a grounded value, got {out:?}") };
+    // Three tags, 3 + 5 + 3 letters, and each letter once more.
+    assert!(matches!(grounded.inner.get(), Value::Int(25)), "got {:?}", grounded.inner.get());
+    assert!(!grounded.sources().is_empty(), "the sum kept the list's sources");
+}

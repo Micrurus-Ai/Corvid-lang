@@ -215,7 +215,10 @@ fn emit_grounded_prompt_attestation(
             // pointer; the bridge from commit 3 hands it back; this
             // attestation arm pins the source + confidence onto it
             // before the value reaches the agent body.
-            Type::Struct(_) => runtime.grounded_attest_struct,
+            // A list is a heap value too, and its sources are kept by its
+            // pointer as a record's are: the retrieval that answers with
+            // several documents is the common grounded source.
+            Type::Struct(_) | Type::List(_) => runtime.grounded_attest_struct,
             other => {
                 return Err(CodegenError::not_supported(
                     format!(

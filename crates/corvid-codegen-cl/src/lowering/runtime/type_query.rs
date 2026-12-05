@@ -171,7 +171,9 @@ pub fn collect_list_element_types(ir: &IrFile) -> Vec<Type> {
             Type::Option(inner)
             | Type::Partial(inner)
             | Type::ResumeToken(inner)
-            | Type::Weak(inner, _) => visit(inner, seen, order),
+            | Type::Weak(inner, _)
+            | Type::Grounded(inner)
+            | Type::Tainted(inner) => visit(inner, seen, order),
             Type::Function { params, ret, .. } => {
                 for param in params {
                     visit(param, seen, order);
@@ -228,7 +230,9 @@ pub fn collect_result_types(ir: &IrFile) -> Vec<Type> {
             | Type::Option(inner)
             | Type::Partial(inner)
             | Type::ResumeToken(inner)
-            | Type::Weak(inner, _) => {
+            | Type::Weak(inner, _)
+            | Type::Grounded(inner)
+            | Type::Tainted(inner) => {
                 visit(inner, seen, order);
             }
             Type::Function { params, ret, .. } => {
@@ -290,7 +294,9 @@ pub fn collect_option_types(ir: &IrFile) -> Vec<Type> {
             Type::List(inner)
             | Type::Partial(inner)
             | Type::ResumeToken(inner)
-            | Type::Weak(inner, _) => visit(inner, seen, order),
+            | Type::Weak(inner, _)
+            | Type::Grounded(inner)
+            | Type::Tainted(inner) => visit(inner, seen, order),
             Type::Function { params, ret, .. } => {
                 for param in params {
                     visit(param, seen, order);

@@ -390,11 +390,25 @@ impl<'ir> Interpreter<'ir> {
                     Ok(v) => v,
                     Err(v) => return Ok(Flow::Return(v)),
                 };
+                // A grounded list or text is walked as the value inside
+                // it, and each item is given its sources: the checker
+                // types the item `Grounded<T>`, and nothing but a source
+                // may make one.
+                let (iter_val, grounding) = match iter_val {
+                    Value::Grounded(grounded) => (grounded.inner.get(), Some((grounded.provenance.clone(), grounded.confidence))),
+                    plain => (plain, None),
+                };
+                let ground = |item: Value| match (&grounding, item) {
+                    (Some(_), item @ Value::Grounded(_)) | (None, item) => item,
+                    (Some((provenance, confidence)), item) => {
+                        Value::Grounded(crate::value::GroundedValue::with_confidence(item, provenance.clone(), *confidence))
+                    }
+                };
                 match iter_val {
                     Value::List(items) => {
                         self.stream_locals.remove(var_local);
                         for item in items.iter_cloned() {
-                            self.env.bind(*var_local, item);
+                            self.env.bind(*var_local, ground(item));
                             match self.eval_block(body).await? {
                                 Flow::Normal | Flow::Continue => continue,
                                 Flow::Break => return Ok(Flow::Normal),
@@ -405,7 +419,7 @@ impl<'ir> Interpreter<'ir> {
                     Value::String(s) => {
                         self.stream_locals.remove(var_local);
                         for item in s.chars().map(|c| Value::String(Arc::from(c.to_string()))) {
-                            self.env.bind(*var_local, item);
+                            self.env.bind(*var_local, ground(item));
                             match self.eval_block(body).await? {
                                 Flow::Normal | Flow::Continue => continue,
                                 Flow::Break => return Ok(Flow::Normal),
