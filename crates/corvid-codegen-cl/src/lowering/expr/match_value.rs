@@ -3,6 +3,7 @@ use super::*;
 /// Each failed constructor branches to the next arm before reading its payload.
 fn match_pattern(
     builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     pattern: &corvid_ir::IrPattern,
     ty: &Type,
@@ -35,9 +36,26 @@ fn match_pattern(
                 if matches!(arg, IrPattern::Wildcard) { continue; }
                 let offset = (index as i32 + 1) * STRUCT_FIELD_SLOT_BYTES;
                 let payload = builder.ins().load(cl_type_for(&field.ty, span)?, MemFlags::trusted(), value, offset);
-                match_pattern(builder, runtime, arg, &field.ty, payload, miss, env, span)?;
+                match_pattern(builder, module, runtime, arg, &field.ty, payload, miss, env, span)?;
             }
             return Ok(true);
+        }
+        // A literal is compared with the value: a whole number and a
+        // boolean by their bits, a text by the runtime's comparison,
+        // which reads both and takes neither.
+        (IrPattern::Literal(corvid_ir::IrLiteral::Int(number)), Type::Int) => {
+            (builder.ins().icmp_imm(IntCC::Equal, value, *number), None)
+        }
+        (IrPattern::Literal(corvid_ir::IrLiteral::Bool(flag)), Type::Bool) => {
+            (builder.ins().icmp_imm(IntCC::Equal, value, i64::from(*flag)), None)
+        }
+        (IrPattern::Literal(corvid_ir::IrLiteral::String(text)), Type::String) => {
+            let literal = lower_string_literal(builder, module, runtime, text, span)?;
+            let equal = module.declare_func_in_func(runtime.string_eq, builder.func);
+            let call = builder.ins().call(equal, &[value, literal]);
+            let equal = builder.inst_results(call)[0];
+            emit_release(builder, module, runtime, literal);
+            (builder.ins().icmp_imm(IntCC::NotEqual, equal, 0), None)
         }
         (IrPattern::None_, Type::Option(_)) => {
             (builder.ins().icmp_imm(IntCC::Equal, value, 0), None)
@@ -85,7 +103,7 @@ fn match_pattern(
                 }
                 None => value,
             };
-            match_pattern(builder, runtime, inner, t, value, miss, env, span)?;
+            match_pattern(builder, module, runtime, inner, t, value, miss, env, span)?;
         }
     }
     Ok(true)
@@ -104,7 +122,9 @@ pub(super) fn lower_match(
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
     if !crate::result_match::supports_match(&scrutinee.ty, arms)
-        || !(is_native_result_type(&scrutinee.ty) || is_native_option_type(&scrutinee.ty) || matches!(scrutinee.ty, Type::Struct(_) | Type::ImportedStruct(_)))
+        || !(is_native_result_type(&scrutinee.ty)
+            || is_native_option_type(&scrutinee.ty)
+            || matches!(scrutinee.ty, Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String))
     {
         return Err(CodegenError::not_supported(
             "this match requires the interpreter",
@@ -133,6 +153,7 @@ pub(super) fn lower_match(
         let mut arm_env = env.clone();
         let can_miss = match_pattern(
             builder,
+            module,
             runtime,
             &arm.pattern,
             &scrutinee.ty,
@@ -178,7 +199,8 @@ pub(super) fn lower_match(
     }
     builder.switch_to_block(join);
     builder.seal_block(join);
-    if !borrowed {
+    // A number or a boolean subject is not a heap value.
+    if !borrowed && is_refcounted_type(&scrutinee.ty) {
         emit_release(builder, module, runtime, result);
     }
     Ok(output)
