@@ -1,6 +1,6 @@
 # Grounded numbers that keep their sources in native code
 
-Status: proposed 2026-12-04, backend and AI session. No new syntax and no change on the interpreter, so nothing for the frontend parser. Roadmap: grounded methods GM-4.
+Status: proposed 2026-12-04, backend and AI session; GM-4a built 2026-12-05. No new syntax and no change on the interpreter, so nothing for the frontend parser. Roadmap: grounded methods GM-4.
 
 ## The problem
 
@@ -59,9 +59,18 @@ The cost is one small allocation per grounded number made or computed. Grounded 
 
 ## Slices
 
-- [ ] GM-4a. The cell: its layout and type info, made from a prompt's and a tool's grounded number result, read by `UnwrapGrounded`, returned across the library boundary with its own handle. Operators on grounded numbers in the same slice, because the representation changes under them. The slot and its exports are removed. Tests: the library example above gives document a's sources (it fails today), `first + second` gives both in operand order, a grounded `Bool` decides a branch, and a run with the collector at every allocation.
+- [x] GM-4a, built 2026-12-05 ([as built](#gm-4a-as-built)). The cell: its layout and type info, made from a prompt's and a tool's grounded number result, read by `UnwrapGrounded`, returned across the library boundary with its own handle. Operators on grounded numbers in the same slice, because the representation changes under them. The slot and its exports are removed. Tests: the library example above gives document a's sources (it fails today), `first + second` gives both in operand order, a grounded `Bool` decides a branch, and a run with the collector at every allocation.
 - [ ] GM-4b. Methods: drop GM-2's refusal of a grounded number operand, with the operand read through `UnwrapGrounded`. Tests: `count.to_string()` natively with its sources read by a host, and the native-ability test updated.
 - [ ] GM-4c. Grounded numbers inside other values: a record field, a list item, an `Option`, and the JSON plans that encode them. Until it is built, each is refused by name where it is not already.
+
+## GM-4a as built
+
+- **The value** is the C allocator's `corvid_typeinfo_GroundedNumber`: an 8-byte payload holding the number's bits, with a cleanup that forgets its attestation on final release and on a collector sweep. The runtime makes one in `corvid_grounded_attest_int`, `_float` and `_bool`, and in `corvid_grounded_sources_attach` for a number or boolean.
+- **One list of handled uses.** `corvid_codegen_cl::grounded_number::unsupported_grounded_number_use` names the first use of a grounded number that native code does not compile. The native-ability scan and `compile_to_object` both ask it, so a use that is not handled is refused before lowering and can never read a pointer as a number.
+- **Operators** bind their operands to names in the expansion pass, as GM-2's methods do. The lowering gathers each grounded operand's sources from its name, then lowers the same operator on plain operands, each grounded number wrapped in `UnwrapGrounded`, and attaches the gathered sources to a new grounded number. `total += n` on a grounded number is rewritten to `total = total + n` first, by the rewrite `Decimal` already uses.
+- **Found on the way:** the ownership analysis did not count a grounded record or list as reference-counted, so native code never released one. It counts a grounded value as its plain type now; the new test's leak count is what found it.
+- **Removed:** `corvid_grounded_capture_scalar_handle`, the "last scalar" slot and its two functions, and `corvid_grounded_field_of`, whose one-source case now goes through the three gathering hooks directly.
+- **Narrowed beyond the plan,** each refused by name and filed on the roadmap: an operator with a grounded number or boolean result on grounded records or lists; a grounded number as a tool parameter, an `approve` argument, a `match` subject or a parameter of an exported function; and, inside a `match` arm or a lambda body, an operator on a grounded value that is not already a name.
 
 ## Non-scope
 

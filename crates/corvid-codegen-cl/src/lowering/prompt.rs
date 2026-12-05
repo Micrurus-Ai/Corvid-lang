@@ -300,6 +300,15 @@ pub(super) fn lower_prompt_call(
             module,
             runtime,
         )?;
+        // A prompt is shown a grounded number as its number, read here
+        // from the heap value, which is kept and released like any other
+        // argument (grounded methods GM-4a).
+        let held = v;
+        let v = if crate::grounded_scalar(&a.ty) {
+            super::expr::read_grounded_number(builder, held, super::expr::ungrounded(&a.ty))
+        } else {
+            held
+        };
         // Checked before the model is called (parameter refinements PR-2).
         super::expr::hold_parameter_refinement(builder, module, runtime, &prompt.name, param, v, a.span)?;
         let pinned = is_string_like_prompt_arg(&a.ty)
@@ -313,9 +322,9 @@ pub(super) fn lower_prompt_call(
         arg_vals.push(v);
         if !pinned && is_refcounted_type(&a.ty) {
             if borrowed {
-                emit_retain(builder, module, runtime, v);
+                emit_retain(builder, module, runtime, held);
             }
-            runtime.return_temporaries.borrow_mut().push(v);
+            runtime.return_temporaries.borrow_mut().push(held);
         }
     }
 
@@ -606,7 +615,9 @@ pub(super) fn lower_prompt_call(
         let attest = builder.create_block();
         let done = builder.create_block();
         let result = builder.append_block_param(done, cl_type_for(return_ty, span)?);
-        builder.ins().brif(pending, done, &[result_vals[0].into()], attest, &[]);
+        // No grounded number is made for a call that failed.
+        let unattested = if crate::grounded_scalar(return_ty) { builder.ins().iconst(I64, 0) } else { result_vals[0] };
+        builder.ins().brif(pending, done, &[unattested.into()], attest, &[]);
         builder.switch_to_block(attest);
         builder.seal_block(attest);
         let attested = emit_grounded_prompt_attestation(

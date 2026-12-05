@@ -40,7 +40,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             .map_err(|error| CodegenError::cranelift(format!("declare {name}: {error}"), Span::new(0, 0)))
     };
     let list_map_int = declare("corvid_list_map_int", 4, true)?;
-    let grounded_field_of = declare("corvid_grounded_field_of", 3, true)?;
+    // The handle an exported function stores for its host, for a grounded
+    // record or a grounded number, from its pointer.
+    let grounded_capture_pointer_handle = declare("corvid_grounded_capture_struct_handle", 1, true)?;
     let grounded_sources_begin = declare("corvid_grounded_sources_begin", 0, false)?;
     let grounded_sources_add = declare("corvid_grounded_sources_add", 1, false)?;
     let grounded_sources_attach = declare("corvid_grounded_sources_attach", 2, true)?;
@@ -672,23 +674,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             )
         })?;
 
-    // `corvid_grounded_capture_scalar_handle() -> u64`: the handle the
-    // exported function stores for its host.
-    let mut grounded_capture_scalar_sig = module.make_signature();
-    grounded_capture_scalar_sig.returns.push(AbiParam::new(I64));
-    let grounded_capture_scalar_handle_id = module
-        .declare_function(
-            GROUNDED_CAPTURE_SCALAR_HANDLE_SYMBOL,
-            Linkage::Import,
-            &grounded_capture_scalar_sig,
-        )
-        .map_err(|e| {
-            CodegenError::cranelift(
-                format!("declare grounded_capture_scalar_handle: {e}"),
-                Span::new(0, 0),
-            )
-        })?;
-
     let mut grounded_capture_string_sig = module.make_signature();
     grounded_capture_string_sig.params.push(AbiParam::new(I64));
     grounded_capture_string_sig.returns.push(AbiParam::new(I64));
@@ -705,13 +690,15 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             )
         })?;
 
+    // Each answers a pointer: the string or record given, or a new
+    // grounded number holding the number given (grounded methods GM-4a).
     let make_grounded_attest_sig =
         |module: &mut ObjectModule, value_ty: cranelift_codegen::ir::Type| {
             let mut sig = module.make_signature();
             sig.params.push(AbiParam::new(value_ty));
             sig.params.push(AbiParam::new(I64));
             sig.params.push(AbiParam::new(F64));
-            sig.returns.push(AbiParam::new(value_ty));
+            sig.returns.push(AbiParam::new(I64));
             sig
         };
     let grounded_attest_int_sig = make_grounded_attest_sig(module, I64);
@@ -946,7 +933,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         map_new, map_set, map_find, map_require_int, map_snapshot,
         string_concat: concat_id,
         grounded_string_concat,
-        grounded_field_of,
+        grounded_capture_pointer_handle,
         grounded_sources_begin,
         grounded_sources_add,
         grounded_sources_attach,
@@ -1033,7 +1020,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         budget_scope_end: budget_scope_end_id,
         agent_budgets: HashMap::new(),
         finish_direct_observation: finish_direct_observation_id,
-        grounded_capture_scalar_handle: grounded_capture_scalar_handle_id,
         grounded_capture_string_handle: grounded_capture_string_handle_id,
         grounded_attest_int: grounded_attest_int_id,
         grounded_attest_bool: grounded_attest_bool_id,

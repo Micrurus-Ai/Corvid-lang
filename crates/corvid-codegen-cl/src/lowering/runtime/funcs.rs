@@ -13,12 +13,15 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub release: FuncId,
     pub string_concat: FuncId,
     pub grounded_string_concat: FuncId,
-    /// `corvid_grounded_field_of(field, record, kind)`: a field read from a
-    /// grounded record carries the record's sources (grounded reads GR-1).
-    pub grounded_field_of: FuncId,
+    /// `corvid_grounded_capture_struct_handle(pointer)`: the handle an
+    /// exported function stores for its host, for a grounded record or a
+    /// grounded number (grounded methods GM-4a).
+    pub grounded_capture_pointer_handle: FuncId,
     /// `corvid_grounded_sources_begin()`, `_add(operand)` and
-    /// `_attach(value, kind)`: a builtin method's result carries the
-    /// merged sources of its grounded operands (grounded methods GM-2).
+    /// `_attach(value, kind)`: a value grounded by others carries their
+    /// merged sources: a builtin method's result (grounded methods GM-2),
+    /// a field read from a grounded record (GR-1) and an operator's result
+    /// (GM-4a). A number or boolean is answered as a new grounded number.
     pub grounded_sources_begin: FuncId,
     pub grounded_sources_add: FuncId,
     pub grounded_sources_attach: FuncId,
@@ -195,7 +198,6 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub budget_scope_end: FuncId,
     /// Each agent's `@budget`, exact, for the scope around a call to it.
     pub agent_budgets: HashMap<DefId, corvid_decimal::Decimal>,
-    pub grounded_capture_scalar_handle: FuncId,
     pub grounded_capture_string_handle: FuncId,
     pub grounded_attest_int: FuncId,
     pub grounded_attest_bool: FuncId,
