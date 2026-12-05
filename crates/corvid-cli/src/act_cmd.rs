@@ -35,11 +35,15 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
     };
     // Sent to a server, an action the contract marks durable is started as
     // a run and followed to its end (durable action runs DR-1).
+    let mut retries_header: Option<String> = None;
     let actions = match remote {
         Some(_) => {
             let generated_at = String::new();
             match corvid_driver::compile_to_application_contract_with_config(&source, &file.display().to_string(), &generated_at, config.as_ref()) {
                 Ok(contract) => {
+                    // A server that answers retried calls once (RA-2) gets a
+                    // key, so the command can safely send the call again.
+                    retries_header = contract.retries.as_ref().map(|retries| retries.header.clone());
                     let durable = contract.durable_action_names();
                     crate::action_calls::catalog_marking_durable(&ir, &|name| durable.iter().any(|d| d == name))?
                 }
@@ -115,7 +119,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                 return Ok(1);
             }
         };
-        return crate::act_remote::call(&remote, &endpoint.path, &body, endpoint.durable);
+        return crate::act_remote::call(&remote, &endpoint.path, &body, endpoint.durable, retries_header.as_deref());
     }
 
     let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode)? else {
