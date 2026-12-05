@@ -346,16 +346,103 @@ agent run(amount: Int) -> String:
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "classify": [mock_reply] }).to_string())
         .env("CORVID_MODEL", "mock-1")
+        // The grounded record is released: before GM-4a the ownership
+        // analysis did not count a grounded record as a heap value, so
+        // this program never freed it.
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
         .output()
         .expect("run native binary");
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "native run failed: status={:?}\nstdout={}\nstderr={}",
+        "native run failed: status={:?}\nstdout={}\nstderr={stderr}",
         output.status.code(),
         String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "was  verified  / VERIFIED!");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+    assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+}
+
+/// Grounded methods GM-4a: a grounded number is a heap value in a native
+/// binary. Arithmetic and comparisons on grounded numbers, a number field
+/// of a grounded record, a grounded boolean deciding a branch, a grounded
+/// number passed to an agent and shown to a prompt, and one returned by the
+/// entry agent all compute what the interpreter computes. The collector
+/// runs at every allocation and the leak detector counts, so a grounded
+/// number read after it was freed, or never freed, fails here.
+#[test]
+fn native_grounded_numbers_compute_and_are_freed() {
+    let _ = test_tools_lib_path();
+    let source = r#"
+effect retrieval:
+    data: grounded
+
+type Decision:
+    code: Int
+    confidence: Float
+    approved: Bool
+    reason: String
+
+prompt classify(amount: Int) -> Grounded<Decision> uses retrieval:
+    """Classify amount {amount}"""
+
+prompt count(text: String) -> Grounded<Int> uses retrieval:
+    """Count {text}"""
+
+prompt label(total: Int) -> String:
+    """Label {total}"""
+
+agent doubled(n: Grounded<Int>) -> Grounded<Int>:
+    return n + n
+
+agent main(amount: Int) -> Grounded<Int>:
+    g = classify(amount)
+    first = count("a")
+    second = count("b")
+    total = first + second * 2 - g.code
+    big = total > 10
+    unused = first
+    if big:
+        ratio = g.confidence * 2.0
+        if ratio > 1.5:
+            if g.approved:
+                if g.reason == " verified ":
+                    if not (total == 0):
+                        if label(total) == "fine":
+                            return doubled(total) + amount
+    return first
+"#;
+    let ir = ir_of(source);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin_path = tmp.path().join("grounded_numbers");
+    let produced = build_native_to_disk(&ir, "grounded_numbers", &bin_path, &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let decision = r#"{"code":42,"confidence":0.9,"approved":true,"reason":" verified "}"#;
+    let run = |counts: [&str; 2]| {
+        let replies = serde_json::json!({ "classify": [decision], "count": counts, "label": ["fine"] });
+        let output = Command::new(&produced)
+            .arg("100")
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+            .env("CORVID_MODEL", "mock-1")
+            .env("CORVID_GC_TRIGGER", "1")
+            .env("CORVID_DEBUG_ALLOC", "1")
+            .output()
+            .expect("run native binary");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
+        let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+        assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+        assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    // 7 + 30 * 2 - 42 = 25, which is over 10: doubled, plus the amount.
+    assert_eq!(run(["7", "30"]), "150");
+    // 7 + 20 * 2 - 42 = 5: the first count is returned as it is.
+    assert_eq!(run(["7", "20"]), "7");
 }
 
 /// A record reply that does not decode is retried as the prompt's

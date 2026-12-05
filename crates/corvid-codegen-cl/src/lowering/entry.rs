@@ -367,11 +367,12 @@ pub(super) fn emit_entry_main(
         }
         builder.ins().call(bench_finish_ref, &[trial_idx]);
         if let Some(result_val) = builder.inst_results(entry_call).first().copied() {
+            let (return_ty, result_val) = shown_result(&mut builder, module, runtime, &entry_agent.return_ty, result_val);
             emit_entry_result_print(
                 &mut builder,
                 module,
                 runtime,
-                &entry_agent.return_ty,
+                return_ty,
                 result_val,
                 entry_agent.span,
             )?;
@@ -442,10 +443,11 @@ pub(super) fn emit_entry_main(
             }
         }
         if let Some(result_val) = result {
+            let (return_ty, result_val) = shown_result(&mut builder, module, runtime, &entry_agent.return_ty, result_val);
             if uses_runtime {
                 // The result as its public JSON text, what the
                 // interpreter records for the same run.
-                let shown = match &entry_agent.return_ty {
+                let shown = match return_ty {
                     Type::Grounded(inner) => inner.as_ref(),
                     other => other,
                 };
@@ -458,7 +460,7 @@ pub(super) fn emit_entry_main(
                 &mut builder,
                 module,
                 runtime,
-                &entry_agent.return_ty,
+                return_ty,
                 result_val,
                 entry_agent.span,
             )?;
@@ -659,6 +661,24 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             span,
         )),
     }
+}
+
+/// The entry agent's result as the command line shows and records it. A
+/// grounded number is a heap value in native code (grounded methods
+/// GM-4a): its number is read out and the value released, and it is shown
+/// as its plain type. Every other result is shown as it is.
+fn shown_result<'a>(
+    builder: &mut FunctionBuilder<'_>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    return_ty: &'a Type,
+    result: ClValue,
+) -> (&'a Type, ClValue) {
+    if !crate::grounded_scalar(return_ty) {
+        return (return_ty, result);
+    }
+    let plain = super::expr::ungrounded(return_ty);
+    (plain, super::expr::take_grounded_number(builder, module, runtime, result, plain))
 }
 
 fn emit_entry_result_print(

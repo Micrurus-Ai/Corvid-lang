@@ -129,17 +129,11 @@ pub(crate) fn forget_pointer_attestation(ptr: usize) {
     store().lock().unwrap().pointer_attestations.remove(&ptr);
 }
 
-pub fn set_last_scalar_attestation(attestation: Arc<GroundedAttestation>) {
-    LAST_SCALAR_ATTESTATION.with(|slot| {
-        *slot.borrow_mut() = Some(attestation);
-    });
-}
-
 /// Move a previously-attached pointer-keyed attestation into the
 /// numeric-handle store and return its handle. Removes the entry
 /// from the pointer-keyed map; subsequent lookups return the null
 /// handle. Works for any heap-pointer key — `String` descriptors,
-/// `Struct` allocations, and future heap shapes.
+/// `Struct` allocations and grounded numbers (GM-4a).
 pub fn register_handle_for_pointer(ptr: usize) -> u64 {
     if ptr == 0 {
         return NULL_GROUNDED_HANDLE;
@@ -149,16 +143,6 @@ pub fn register_handle_for_pointer(ptr: usize) -> u64 {
         return NULL_GROUNDED_HANDLE;
     };
     store.handles.insert(attestation)
-}
-
-pub fn register_handle_for_last_scalar() -> u64 {
-    LAST_SCALAR_ATTESTATION.with(|slot| {
-        let Some(attestation) = slot.borrow_mut().take() else {
-            return NULL_GROUNDED_HANDLE;
-        };
-        let mut store = store().lock().unwrap();
-        store.handles.insert(attestation)
-    })
 }
 
 pub fn sources_for_handle(handle: u64) -> Option<Vec<String>> {
@@ -202,10 +186,6 @@ struct GroundedHandleStore {
 }
 
 static STORE: OnceLock<Mutex<GroundedHandleStore>> = OnceLock::new();
-
-thread_local! {
-    static LAST_SCALAR_ATTESTATION: RefCell<Option<Arc<GroundedAttestation>>> = const { RefCell::new(None) };
-}
 
 fn store() -> &'static Mutex<GroundedHandleStore> {
     STORE.get_or_init(|| Mutex::new(GroundedHandleStore::default()))
@@ -272,16 +252,5 @@ mod tests {
         let handle = register_handle_for_pointer(7);
         assert!(release_handle(handle));
         assert!(!release_handle(handle));
-    }
-
-    #[test]
-    fn scalar_attestation_roundtrips() {
-        let attestation = make_attestation(ProvenanceChain::with_retrieval("classify", 2), 0.5);
-        set_last_scalar_attestation(attestation);
-        let handle = register_handle_for_last_scalar();
-        assert_ne!(handle, NULL_GROUNDED_HANDLE);
-        assert_eq!(sources_for_handle(handle).unwrap(), vec!["classify".to_string()]);
-        assert!((confidence_for_handle(handle).unwrap() - 0.5).abs() < 1e-9);
-        assert!(release_handle(handle));
     }
 }

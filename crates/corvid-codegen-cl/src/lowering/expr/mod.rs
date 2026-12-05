@@ -4,6 +4,7 @@ mod callback;
 mod binop;
 mod constructors;
 mod decimal;
+mod grounded_number;
 mod match_value;
 mod operand;
 mod overflow;
@@ -18,6 +19,7 @@ pub(super) use constructors::{
     emit_grounded_value_attestation, emit_option_wrapper_value, emit_result_wrapper_value,
     lower_result_constructor, lower_string_literal, lower_struct_constructor,
 };
+pub(super) use grounded_number::{attach_gathered_sources, lower_grounded_operator, read_grounded_number, take_grounded_number, ungrounded};
 pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
@@ -139,7 +141,7 @@ fn lower_grounded_method(
         }
         if crate::grounded_scalar(&operand.ty) {
             return Err(CodegenError::not_supported(
-                "a built-in method on a grounded number is not yet supported by native code: its sources cannot be found from the number",
+                "a built-in method on a grounded number is not yet supported by native code (grounded methods GM-4b)",
                 operand.span,
             ));
         }
@@ -171,18 +173,8 @@ fn lower_grounded_method(
         span: expr.span,
     };
     let result = lower_expr(builder, &call, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-    let (value, attested_as) = if call.ty == Type::String {
-        (result, 2)
-    } else if is_refcounted_type(&call.ty) {
-        (result, 1)
-    } else {
-        // A number or boolean: its value is not passed.
-        (builder.ins().iconst(cranelift_codegen::ir::types::I64, 0), 0)
-    };
-    let attested_as = builder.ins().iconst(cranelift_codegen::ir::types::I64, attested_as);
-    let attach = module.declare_func_in_func(runtime.grounded_sources_attach, builder.func);
-    builder.ins().call(attach, &[value, attested_as]);
-    Ok(result)
+    // A number or boolean result becomes a grounded number (GM-4a).
+    Ok(attach_gathered_sources(builder, module, runtime, result, &call.ty))
 }
 
 pub(super) fn lower_expr(
@@ -195,6 +187,9 @@ pub(super) fn lower_expr(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
+    if crate::grounded_operator(expr) {
+        return lower_grounded_operator(builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
+    }
     if let IrExprKind::BuiltinMethod { kind, receiver, args } = &expr.kind {
         if crate::grounded_method_call(&expr.ty, receiver, args) {
             return lower_grounded_method(
@@ -1048,7 +1043,7 @@ pub(super) fn lower_expr(
             lower_unop_wrapping(builder, *op, v, expr.span)
         }
         IrExprKind::UnwrapGrounded { value } => {
-            lower_expr(
+            let grounded = lower_expr(
                 builder,
                 value,
                 current_return_ty,
@@ -1057,7 +1052,15 @@ pub(super) fn lower_expr(
                 func_ids_by_def,
                 module,
                 runtime,
-            )
+            )?;
+            // A grounded number is a heap value holding the number
+            // (GM-4a): the number is read out and the value, which this
+            // expression owns, is released. Every other grounded value is
+            // the value itself.
+            if crate::grounded_scalar(&value.ty) {
+                return Ok(take_grounded_number(builder, module, runtime, grounded, &expr.ty));
+            }
+            Ok(grounded)
         }
         IrExprKind::Call { kind, callee_name, args } => match kind {
             // Native local models NL-2b: a model with one output, imported
@@ -1359,7 +1362,9 @@ pub(super) fn lower_expr(
                     let attest = builder.create_block();
                     let done = builder.create_block();
                     let result = builder.append_block_param(done, cl_type_for(&tool.return_ty, expr.span)?);
-                    builder.ins().brif(pending, done, &[value.into()], attest, &[]);
+                    // No grounded number is made for a call that failed.
+                    let unattested = if crate::grounded_scalar(&tool.return_ty) { builder.ins().iconst(I64, 0) } else { value };
+                    builder.ins().brif(pending, done, &[unattested.into()], attest, &[]);
                     builder.switch_to_block(attest);
                     builder.seal_block(attest);
                     let attested = emit_grounded_value_attestation(
@@ -1456,20 +1461,18 @@ pub(super) fn lower_expr(
                 emit_retain(builder, module, runtime, field_val);
             }
             // A field of a grounded record carries the record's sources
-            // (GR-1): the record's attestation is attached to the field
-            // before the record pointer is released.
-            if matches!(target.ty, Type::Grounded(_)) {
-                let (word, kind) = if field_meta.ty == Type::String {
-                    (field_val, 2)
-                } else if is_refcounted_type(&field_meta.ty) {
-                    (field_val, 1)
-                } else {
-                    (builder.ins().iconst(cranelift_codegen::ir::types::I64, 0), 0)
-                };
-                let kind = builder.ins().iconst(cranelift_codegen::ir::types::I64, kind);
-                let attest = module.declare_func_in_func(runtime.grounded_field_of, builder.func);
-                builder.ins().call(attest, &[word, struct_ptr, kind]);
-            }
+            // (GR-1): they are gathered from the record before its pointer
+            // is released and attached to the field. A number or boolean
+            // field becomes a grounded number (GM-4a).
+            let field_val = if matches!(target.ty, Type::Grounded(_)) {
+                let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+                builder.ins().call(begin, &[]);
+                let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+                builder.ins().call(add, &[struct_ptr]);
+                attach_gathered_sources(builder, module, runtime, field_val, &field_meta.ty)
+            } else {
+                field_val
+            };
             // Release the temp +1 on the struct pointer only if we
             // created one. `struct_borrowed = false` means the target
             // was a fresh temp (call result, constructor, nested field
