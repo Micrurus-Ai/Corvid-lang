@@ -581,35 +581,24 @@ fn transform_agent(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Is this type refcounted at runtime? Mirrors the predicate in
-/// `lowering.rs::is_refcounted_type`.
+/// Is this type reference-counted at run time? The lowering's rule,
+/// asked, not copied: the analysis decides where a value gains and loses
+/// references, and the lowering emits them, so the two must agree on
+/// every type.
 ///
-/// Post-17g: `Weak<T>` and `Option<refcounted>` are also refcounted
-/// at the value level — they're heap boxes themselves and need
-/// `Dup`/`Drop` on the enclosing value. Their REFERENT is not
-/// automatically a strong edge: `Weak` holds a non-owning pointer,
-/// and `Option<refcounted>` can be `None`. See `is_strong_refcounted`
-/// for the predicate that distinguishes strong edges (used by
-/// forthcoming 17b-3 / 17b-5 escape + reuse analyses).
+/// This was once a second list kept by hand. It left out
+/// `Grounded<record>` and `Grounded<List>`, which were then never
+/// released, and `Tainted<T>`, which is its plain type at run time: a
+/// tainted text held under two names got no extra reference and was
+/// released twice.
+///
+/// `Weak<T>` and `Option<refcounted>` are reference-counted at the value
+/// level: they are heap boxes themselves and need `Dup`/`Drop` on the
+/// enclosing value. Their referent is not automatically a strong edge:
+/// `Weak` holds a non-owning pointer, and `Option<refcounted>` can be
+/// `None`.
 pub(crate) fn is_refcounted(ty: &Type) -> bool {
-    match ty {
-        Type::Map(_, _) => crate::native_string_map(ty),
-        Type::Function { .. } => crate::native_callback_type(ty),
-        // B06, B04 — a native `Decimal`, time, currency, locale or `Bytes` value is a
-        // String holding its canonical text.
-        Type::String | Type::Decimal | Type::Duration | Type::Instant | Type::TimeZone | Type::ZonedTime | Type::Currency | Type::Locale | Type::Bytes | Type::Secret | Type::Tensor { .. } | Type::Embedding(_) | Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Weak(_, _) | Type::Result(_, _) => {
-            true
-        }
-        Type::Option(inner) => {
-            matches!(&**inner, Type::Int | Type::Bool | Type::Float) || is_refcounted(inner)
-        }
-        // A grounded number is a heap value of its own (grounded methods
-        // GM-4a). Every other grounded value is the value itself, counted
-        // as its plain type is: a grounded record or list was not counted
-        // here before, so it was never released.
-        Type::Grounded(inner) => crate::grounded_scalar(ty) || is_refcounted(inner),
-        _ => false,
-    }
+    crate::is_refcounted_type_for(ty, crate::NativeTypeQuestion::Lowering)
 }
 
 /// Does this type hold a STRONG refcount-incrementing edge to a

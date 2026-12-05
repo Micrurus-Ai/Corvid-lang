@@ -575,7 +575,7 @@ fn native_prompt_struct_return_retries_on_decoder_failure_then_succeeds() {
 /// reference-counted. A `Tainted<String>` is a `String` at run time, and
 /// the analysis once kept its own list that did not count it, so a native
 /// program that held one never released it. This program holds a tainted
-/// text under two names and joins them; the leak detector counts.
+/// text under two names and reads both; the leak detector counts.
 #[test]
 fn native_tainted_text_is_released() {
     let _ = test_tools_lib_path();
@@ -589,9 +589,9 @@ prompt fetch(url: String) -> String uses web_content:
 agent main(amount: Int) -> Int:
     page = fetch("example")
     copy = page
-    both = page + copy
-    if trusted(both) == "hellohello":
-        return 1
+    if trusted(copy) == "hello":
+        if trusted(page) == "hello":
+            return 1
     return 0
 "#;
     let ir = ir_of(source);
