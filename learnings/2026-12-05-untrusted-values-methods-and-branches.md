@@ -27,4 +27,6 @@ A `for` over an untrusted list works the same way: each item is untrusted, and t
 
 Fixed at the same time: an item read out of an untrusted list by a `for` used to lose its untrusted mark, so it could be passed to a dangerous call. It no longer can. If a program relied on that, the compiler now points at the call; vouch for the item with `trusted(...)`.
 
+In a native binary (`corvid build`), operators and built-in methods on untrusted values now work as they do with `corvid run`. Two native bugs are fixed with that: comparing untrusted text with `==` gave the wrong answer, and joining it with `+` was refused. A `for` over an untrusted list, and reading a field of an untrusted record, still run on the interpreter only.
+
 Still refused: an untrusted value as the subject of a `match`, and `append`, `sort` and `reverse` on an untrusted list.

@@ -206,6 +206,11 @@ pub(super) fn lower_expr(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
+    // An untrusted value is its plain type at run time (TM-2): an
+    // operator or a method on one lowers as on the plain type.
+    if let Some(plain) = crate::untainted_operation(expr) {
+        return lower_expr(builder, &plain, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
+    }
     if crate::grounded_operator(expr) {
         return lower_grounded_operator(builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
     }

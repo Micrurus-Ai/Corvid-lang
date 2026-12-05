@@ -571,11 +571,16 @@ fn native_prompt_struct_return_retries_on_decoder_failure_then_succeeds() {
     );
 }
 
-/// The ownership analysis and the lowering ask one rule which types are
-/// reference-counted. A `Tainted<String>` is a `String` at run time, and
-/// the analysis once kept its own list that did not count it, so a native
-/// program that held one never released it. This program holds a tainted
-/// text under two names and reads both; the leak detector counts.
+/// Untrusted text in a native binary. A `Tainted<String>` is a `String`
+/// at run time, so native code lowers an operator or a method on one as on
+/// the plain type (tainted methods TM-2), and the ownership analysis
+/// counts it as the lowering does.
+///
+/// Three things this program once got wrong natively: a tainted text held
+/// under two names was released twice; `+` on one was refused; and a
+/// comparison of one compared the two addresses, so `copy == "  hello  "`
+/// was false. The collector runs at every allocation and the leak detector
+/// counts.
 #[test]
 fn native_tainted_text_is_released() {
     let _ = test_tools_lib_path();
@@ -589,9 +594,12 @@ prompt fetch(url: String) -> String uses web_content:
 agent main(amount: Int) -> Int:
     page = fetch("example")
     copy = page
-    if trusted(copy) == "hello":
-        if trusted(page) == "hello":
-            return 1
+    shout = page.trim().to_upper()
+    both = shout + "!"
+    if both == "HELLO!":
+        if trusted(copy == "  hello  "):
+            if trusted(page) == "  hello  ":
+                return trusted(both.length())
     return 0
 "#;
     let ir = ir_of(source);
@@ -602,7 +610,7 @@ agent main(amount: Int) -> Int:
     let output = Command::new(&produced)
         .arg("1")
         .env("CORVID_TEST_MOCK_LLM", "1")
-        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "fetch": ["hello"] }).to_string())
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "fetch": ["  hello  "] }).to_string())
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_GC_TRIGGER", "1")
         .env("CORVID_DEBUG_ALLOC", "1")
@@ -610,7 +618,7 @@ agent main(amount: Int) -> Int:
         .expect("run native binary");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "6");
     let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
     assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
     assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
