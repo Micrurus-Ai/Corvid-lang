@@ -98,8 +98,9 @@ pub(super) fn record_field<'a>(runtime: &'a RuntimeFuncs, ty: &Type, name: &str,
     let id = match ty {
         Type::Struct(id) => *id,
         Type::ImportedStruct(imported) => imported.def_id,
-        // A grounded record is the record itself at run time (GR-1).
-        Type::Grounded(inner) => return record_field(runtime, inner, name, span),
+        // A grounded record is the record itself at run time (GR-1), and
+        // so is an untrusted one: taint is a compile-time mark.
+        Type::Grounded(inner) | Type::Tainted(inner) => return record_field(runtime, inner, name, span),
         _ => return Err(CodegenError::cranelift("field access requires a record", span)),
     };
     let field = runtime.ir_types.get(&id).and_then(|record| {

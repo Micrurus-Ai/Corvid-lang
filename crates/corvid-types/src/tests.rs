@@ -9688,3 +9688,25 @@ fn a_match_on_an_untrusted_value_cannot_choose_a_dangerous_call() {
         assert!(c.errors.is_empty(), "{body}\n{:?}", c.errors);
     }
 }
+
+#[test]
+fn a_field_of_an_untrusted_record_is_untrusted() {
+    // Reading a field never drops the taint: it can be handled like any
+    // untrusted value, and cannot reach a dangerous call's argument.
+    let prefix = "effect web_content:\n    data: untrusted\n\ntype Card:\n    title: String\n    votes: Int\n\ntool fetch_card(url: String) -> Card uses web_content\n\neffect send_money:\n    trust: human_required\n    reversible: false\n\ntool pay(recipient: String, amount: Float) -> String dangerous uses send_money\n";
+    let src = format!("{prefix}\nagent title(url: String) -> String:\n    card = fetch_card(url)\n    if card.votes > 3:\n        return trusted(card.title.trim())\n    return \"quiet\"\n");
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+
+    let src = format!("{prefix}\nagent assistant(url: String) -> String:\n    card = fetch_card(url)\n    approve Pay(card.title, 100.0)\n    return pay(card.title, 100.0)\n");
+    let c = check(&src);
+    assert!(
+        c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })),
+        "a field of an untrusted record reached a dangerous argument: {:?}",
+        c.errors
+    );
+    // And it is not a plain value.
+    let src = format!("{prefix}\nagent leak(url: String) -> String:\n    return fetch_card(url).title\n");
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "an untrusted field was taken as plain");
+}

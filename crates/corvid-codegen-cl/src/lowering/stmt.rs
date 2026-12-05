@@ -589,6 +589,24 @@ fn lower_for(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<BlockOutcome, CodegenError> {
+    // An untrusted list is a list at run time: taint is a compile-time
+    // mark, and the checker has given the loop variable its untrusted
+    // type. The loop is lowered on the plain type.
+    let plain_iter;
+    let iter = if matches!(iter.ty, Type::Tainted(_)) {
+        plain_iter = IrExpr { kind: iter.kind.clone(), ty: iter.ty.untainted().clone(), span: iter.span };
+        &plain_iter
+    } else {
+        iter
+    };
+    // Each item of a grounded list carries the list's sources, which
+    // native code does not attach in a loop yet.
+    if matches!(iter.ty, Type::Grounded(_)) {
+        return Err(CodegenError::not_supported(
+            "a `for` over a grounded list is not yet supported by native code: each item must be given the list's sources",
+            span,
+        ));
+    }
     let string_iter = matches!(&iter.ty, Type::String);
     let uses_item = block_mentions_local(body, var_local);
     let string_iter_needs_manual_cleanup = string_iter && !uses_item;
