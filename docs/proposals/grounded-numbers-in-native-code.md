@@ -63,7 +63,7 @@ The cost is one small allocation per grounded number made or computed. Grounded 
 - [x] GM-4b, built 2026-12-05. As built, the operand is read with a borrowed read of its payload and not through `UnwrapGrounded`, which consumes the value while the ownership analysis counts a method's operands as borrowed. Planned as: drop GM-2's refusal of a grounded number operand, with the operand read through `UnwrapGrounded`. Tests: `count.to_string()` natively with its sources read by a host, and the native-ability test updated.
 - [ ] GM-4c. Grounded numbers inside other values, [designed 2026-12-05](#gm-4c-in-detail-designed-2026-12-05) as three slices. Until each is built, its uses are refused by name.
   - [x] GM-4c-1, built 2026-12-05. Storage: a record field, a list item, an `Option` and a `Result` payload. Equality on such a value and assigning into an existing slot are refused by name and filed as a widening.
-  - [ ] GM-4c-2. The JSON form of a grounded value in native code, for every grounded type.
+  - [x] GM-4c-2, built 2026-12-05 for `to_json()` and a printed result. The JSON form of a grounded value in native code, for every grounded type. A prompt or tool argument holding one is filed as a widening.
   - [ ] GM-4c-3. The remaining consumers: a tool parameter, an `approve` argument, a `match` subject.
 
 ## GM-4a as built
