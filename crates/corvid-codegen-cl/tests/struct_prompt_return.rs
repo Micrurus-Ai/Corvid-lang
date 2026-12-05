@@ -685,3 +685,59 @@ agent main(amount: Int) -> Int:
     assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
     assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
 }
+
+/// An untrusted record and an untrusted list in a native binary. A field
+/// of the record and each item of the list are untrusted values the
+/// program handles like any other; at run time they are the plain record
+/// and list. The collector runs at every allocation and the leak detector
+/// counts.
+#[test]
+fn native_fields_and_loops_over_untrusted_values() {
+    let _ = test_tools_lib_path();
+    let source = r#"
+effect web_content:
+    data: untrusted
+
+type Card:
+    title: String
+    votes: Int
+
+prompt fetch_card(url: String) -> Card uses web_content:
+    """Card {url}"""
+
+prompt fetch_tags(url: String) -> List<String> uses web_content:
+    """Tags {url}"""
+
+agent main(amount: Int) -> Int:
+    card = fetch_card("x")
+    tags = fetch_tags("x")
+    total = trusted(card.votes)
+    for tag in tags:
+        total = total + trusted(tag.length())
+    if trusted(card.title == "Hello"):
+        total = total + 100
+    return total
+"#;
+    let ir = ir_of(source);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin_path = tmp.path().join("untrusted_fields_and_loops");
+    let produced = build_native_to_disk(&ir, "untrusted_fields_and_loops", &bin_path, &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let replies = serde_json::json!({ "fetch_card": [r#"{"title":"Hello","votes":3}"#], "fetch_tags": [r#"["ab","cde"]"#] });
+    let output = Command::new(&produced)
+        .arg("1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .expect("run native binary");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
+    // 3 votes, tag lengths 2 and 3, and 100 for the title.
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "108");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+    assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+}

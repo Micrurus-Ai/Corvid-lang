@@ -34,6 +34,9 @@ pub enum NotNativeReason {
     GroundedNumber {
         found: String,
     },
+    /// A `for` over a grounded list: each item carries the list's sources,
+    /// which native code does not attach in a loop yet.
+    GroundedLoop,
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
     /// A struct built with named fields (`Decision { refund: true, amount }`);
@@ -194,6 +197,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::GroundedNumber { found } => write!(
                 f,
                 "program uses {found} - native code does not carry a grounded number's sources there yet, so it runs on the interpreter (grounded methods GM-4)"
+            ),
+            Self::GroundedLoop => write!(
+                f,
+                "program loops over a grounded list - each item carries the list's sources, which native code does not attach in a loop yet, so it runs on the interpreter"
             ),
             Self::Destructure => write!(
                 f,
@@ -441,6 +448,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             }
             Ok(())
         }
+        IrStmt::For { iter, .. } if matches!(iter.ty.untainted(), Type::Grounded(_)) => Err(NotNativeReason::GroundedLoop),
         IrStmt::For { iter, body, .. } => {
             scan_expr(iter, current_return_ty, context)?;
             scan_block(body, current_return_ty, context)

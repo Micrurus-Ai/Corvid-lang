@@ -552,6 +552,10 @@ impl<'a> Checker<'a> {
                 grounded @ Type::Grounded(_) => grounded,
                 field_ty => Type::Grounded(Box::new(field_ty)),
             },
+            // A field of an untrusted record is untrusted: the taint flows
+            // into the parts of a value as it flows through an operator, a
+            // method or a loop, and reading a field never drops it.
+            Type::Tainted(inner) => crate::builtin_methods::tainted_method_result(self.field_type(inner, target, field, span)),
             Type::Struct(def_id) => {
                 let type_decl = *self
                     .types_by_id
