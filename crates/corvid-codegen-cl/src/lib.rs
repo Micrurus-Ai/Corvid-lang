@@ -29,6 +29,8 @@ pub mod decimal_methods;
 pub use decimal_methods::is_native_decimal_method;
 pub mod dup_drop;
 pub mod grounded_number;
+pub mod untrusted;
+pub use untrusted::untainted_operation;
 pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
 pub mod outage_lift;
 pub mod outage_plan;

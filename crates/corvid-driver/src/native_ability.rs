@@ -478,6 +478,12 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
 
 
 fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
+    // An untrusted value is its plain type at run time, and native code
+    // lowers an operator or a method on one as on the plain type (tainted
+    // methods TM-2). The scan judges the same plain form.
+    if let Some(plain) = corvid_codegen_cl::untainted_operation(expr) {
+        return scan_expr(&plain, current_return_ty, context);
+    }
     if let Some((receiver, key)) = corvid_codegen_cl::native_string_map_lookup(expr) {
         scan_expr(receiver, current_return_ty, context)?;
         return scan_expr(key, current_return_ty, context);
