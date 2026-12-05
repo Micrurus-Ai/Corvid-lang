@@ -570,3 +570,48 @@ fn native_prompt_struct_return_retries_on_decoder_failure_then_succeeds() {
         "agent should return d.code = 11 from the third (well-formed) reply; got: {stdout_trimmed:?}",
     );
 }
+
+/// The ownership analysis and the lowering ask one rule which types are
+/// reference-counted. A `Tainted<String>` is a `String` at run time, and
+/// the analysis once kept its own list that did not count it, so a native
+/// program that held one never released it. This program holds a tainted
+/// text under two names and joins them; the leak detector counts.
+#[test]
+fn native_tainted_text_is_released() {
+    let _ = test_tools_lib_path();
+    let source = r#"
+effect web_content:
+    data: untrusted
+
+prompt fetch(url: String) -> String uses web_content:
+    """Fetch {url}"""
+
+agent main(amount: Int) -> Int:
+    page = fetch("example")
+    copy = page
+    both = page + copy
+    if trusted(both) == "hellohello":
+        return 1
+    return 0
+"#;
+    let ir = ir_of(source);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin_path = tmp.path().join("tainted_text");
+    let produced = build_native_to_disk(&ir, "tainted_text", &bin_path, &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let output = Command::new(&produced)
+        .arg("1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "fetch": ["hello"] }).to_string())
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .expect("run native binary");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
+    assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+}
