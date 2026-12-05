@@ -599,14 +599,19 @@ fn lower_for(
     } else {
         iter
     };
-    // Each item of a grounded list carries the list's sources, which
-    // native code does not attach in a loop yet.
-    if matches!(iter.ty, Type::Grounded(_)) {
-        return Err(CodegenError::not_supported(
-            "a `for` over a grounded list is not yet supported by native code: each item must be given the list's sources",
-            span,
-        ));
-    }
+    // A grounded list or text is walked as the value inside it, and each
+    // item is given its sources, as a field read gives a field its
+    // record's. The value is lowered as the grounded value it is, so what
+    // produced it attaches its sources as usual.
+    let grounded_iter = iter;
+    let walked_iter;
+    let iter = if let Type::Grounded(inner) = &iter.ty {
+        walked_iter = IrExpr { kind: iter.kind.clone(), ty: (**inner).clone(), span: iter.span };
+        &walked_iter
+    } else {
+        iter
+    };
+    let grounds_items = matches!(grounded_iter.ty, Type::Grounded(_));
     let string_iter = matches!(&iter.ty, Type::String);
     let uses_item = block_mentions_local(body, var_local);
     let string_iter_needs_manual_cleanup = string_iter && !uses_item;
@@ -622,12 +627,20 @@ fn lower_for(
             ));
         }
     };
+    // An item that is already grounded keeps its own sources.
+    let grounds_items = grounds_items && !matches!(elem_ty, Type::Grounded(_));
+    let slot_ty = elem_ty;
+    let slot_cl_ty = cl_type_for(&slot_ty, span)?;
+    let elem_ty = if grounds_items { Type::Grounded(Box::new(slot_ty.clone())) } else { slot_ty.clone() };
     let elem_cl_ty = cl_type_for(&elem_ty, span)?;
     let elem_refcounted = is_refcounted_type(&elem_ty);
+    // A grounded number is a new value with its own reference; any other
+    // item is the list's, which the loop takes a reference to.
+    let fresh_item = grounds_items && crate::grounded_scalar(&elem_ty);
 
     let iter_ptr = lower_expr(
         builder,
-        iter,
+        grounded_iter,
         current_return_ty,
         env,
         scope_stack,
@@ -641,13 +654,18 @@ fn lower_for(
         kind: corvid_types::BuiltinMethodKind::MapKeys | corvid_types::BuiltinMethodKind::MapValues, ..
     });
     let iter_ptr = if matches!(iter.ty, Type::List(_)) && !fresh_list {
-        let info = runtime.list_typeinfos.get(&elem_ty)
+        let info = runtime.list_typeinfos.get(&slot_ty)
             .ok_or_else(|| CodegenError::cranelift("missing iterator list typeinfo", span))?;
         let data = module.declare_data_in_func(*info, builder.func);
         let addr = builder.ins().symbol_value(I64, data);
         let snapshot = module.declare_func_in_func(runtime.list_snapshot, builder.func);
         let call = builder.ins().call(snapshot, &[iter_ptr, addr]);
         let copy = builder.inst_results(call)[0];
+        // The copy is what the loop reads its items' sources from, so it
+        // is given the list's before the list is let go.
+        if grounds_items {
+            give_sources(builder, module, runtime, iter_ptr, copy, &iter.ty);
+        }
         emit_release(builder, module, runtime, iter_ptr);
         copy
     } else {
@@ -713,7 +731,7 @@ fn lower_for(
             let base = builder.ins().load(I64, MemFlags::trusted(), iter_ptr, 8);
             let elem_addr = builder.ins().iadd(base, offset);
             builder.ins().load(
-                elem_cl_ty,
+                slot_cl_ty,
                 cranelift_codegen::ir::MemFlags::trusted(),
                 elem_addr,
                 0,
@@ -726,6 +744,14 @@ fn lower_for(
         }
         _ => unreachable!("validated above"),
     };
+    // An item nothing reads is given no sources: a grounded number would
+    // be made only to be dropped.
+    let elem_val = if grounds_items && uses_item {
+        give_sources(builder, module, runtime, iter_ptr, elem_val, &slot_ty)
+    } else {
+        elem_val
+    };
+    let elem_refcounted = elem_refcounted && (uses_item || !fresh_item);
     if elem_refcounted {
         builder.declare_value_needs_stack_map(elem_val);
     }
@@ -733,15 +759,21 @@ fn lower_for(
         let old = builder.use_var(loop_var);
         if !string_iter {
             emit_release(builder, module, runtime, old);
-            emit_retain(builder, module, runtime, elem_val);
+            if !fresh_item {
+                emit_retain(builder, module, runtime, elem_val);
+            }
         }
     }
     // A loop binding consumes its own reference. The list still owns the slot.
     if runtime.dup_drop_enabled && elem_refcounted && !string_iter {
         if uses_item {
-            emit_retain(builder, module, runtime, elem_val);
+            if !fresh_item {
+                emit_retain(builder, module, runtime, elem_val);
+            }
             builder.def_var(loop_var, elem_val);
         }
+    } else if fresh_item && !uses_item {
+        // The variable keeps its zero: no grounded number was made.
     } else {
         builder.def_var(loop_var, elem_val);
     }
@@ -802,6 +834,24 @@ fn lower_for(
 
     emit_release(builder, module, runtime, iter_ptr);
     Ok(BlockOutcome::Normal)
+}
+
+/// Give `value`, of the plain type `plain`, the sources of the grounded
+/// heap value `from`, and answer the grounded value: `value` itself, or a
+/// new grounded number with one reference for a number or boolean.
+fn give_sources(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    from: ClValue,
+    value: ClValue,
+    plain: &Type,
+) -> ClValue {
+    let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+    builder.ins().call(begin, &[]);
+    let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+    builder.ins().call(add, &[from]);
+    super::expr::attach_gathered_sources(builder, module, runtime, value, plain)
 }
 
 /// Lower `while cond: body` (slice 45k). Simpler than `for`: the

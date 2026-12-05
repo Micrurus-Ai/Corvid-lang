@@ -178,6 +178,34 @@ number inside a map, and
 refused by name; such a program runs on the interpreter until the rest of
 grounded methods GM-4c is built.
 
+## Looping over a grounded list
+
+A `for` over a grounded list gives each item the list's sources, as a
+field read gives a field its record's:
+
+```corvid
+effect retrieval:
+    data: grounded
+
+tool find_tags(topic: String) -> Grounded<List<String>> uses retrieval
+
+agent letters(topic: String) -> Grounded<Int>:
+    tags = find_tags(topic)
+    total = tags.length()
+    for tag in tags:
+        total = total + tag.length()
+    return total
+```
+
+- `tag` is a `Grounded<String>`. An item that is already grounded, as in
+  a `Grounded<List<Grounded<String>>>`, keeps its own sources.
+- A `for` over a `Grounded<String>` gives each character the text's
+  sources the same way.
+- It runs the same in a binary built with `corvid build`.
+
+**Narrowed for now:** `tags[0]` on a grounded list is refused by the
+compiler; loop over the list instead.
+
 ## Matching a grounded value
 
 A `match` takes a grounded value apart by what is inside it, and each
