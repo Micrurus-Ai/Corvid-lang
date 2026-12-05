@@ -1258,3 +1258,26 @@ deciding to submit again. The generated client rejects that call with
 ## Move a project card
 
 Create the example with `corvid new board` and follow its README to start the server. As an editor, Tab to **Move to Done** and press Enter, or drag the card to **Done**. Both submit the same `button_for(move_card, MoveCard(...), label)` form with the revision from the displayed card. The page announces the outcome. If another editor moved first, the form receives a conflict and the board refreshes from the server. The assistant can read the current revision through `list_cards` and propose the same move for confirmation.
+
+## Let an assistant read part of a screen
+
+On the review desk, the reviewer sees a document, its review status and a personal note. Choose what an assistant may read by returning a smaller record from a protected action.
+
+```corvid
+type ReviewState:
+    document: String
+    reviewed: Bool
+
+fn review_state(desk: Desk) -> ReviewState:
+    return ReviewState(desk.document, desk.reviewed)
+
+action read_review_desk(by: Caller) -> Option<ReviewState> requires permission("desk.use"):
+    assistants: allow "Read the current document and review status on my review desk."
+    return match current_desk(by):
+        Some(desk) -> Some(review_state(desk))
+        None -> None
+```
+
+The page and the read action both look up the desk using the signed-in person's ID. The page renders the shared fields with `review_state` and displays the note separately. A person can grant their assistant access to `read_review_desk`. After the person presses **Finish review**, calling the same tool again reads the saved change. Revoking the grant makes the next read return HTTP 401. This example shares saved state for one desk per reviewer. [Review desk source](../../examples/review_desk/src/main.cor)
+
+From the repository root, run `python scripts/verify_declared_screen_state.py --cli PATH_TO_CORVID --channel msedge` with Python Playwright and Edge installed. The trial creates two desks in a disposable database. Use `--http-only` to exercise the page, action and assistant protocol over loopback HTTP.

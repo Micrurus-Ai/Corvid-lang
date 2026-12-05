@@ -34,6 +34,11 @@ The frontend owns the dev console's graph view. Render the compiler's `corvid.ag
 ### v0.3.0 - Foundations
 
 - **Declared screen state.** Give an authorized assistant the state the author exposed and test omission of private fields.
+  The [review desk](../examples/review_desk/src/main.cor) shares an author-selected record from the caller's saved desk. The frontend and B25 can reuse the existing delegated read action and its typed result. [Design](proposals/declared-screen-state.md) · [HTTP and Edge check](../scripts/verify_declared_screen_state.py)
+  - [x] The reviewer clicked **Finish review** in Edge. The assistant read the saved status, and the same token received HTTP 401 after revocation. [Hosted Edge run](https://github.com/Micrurus-Ai/Corvid-lang/actions/runs/46501218270)
+  - [ ] Coordinate per-tab selection and unsaved browser state with B25 when the server cannot identify the current screen from the verified caller alone.
+  - [ ] Strengthen the review desk check. It proves the assistant reads only the declared fields and is refused after its grant is revoked. It does not yet prove that the same grant is refused on `finish_review`, an action with no `assistants:` line, nor that removing the reviewer's role ends the read. Stronger: both assertions in `scripts/verify_declared_screen_state.py`, and the check run on pull requests (see the browser-check item in the root roadmap).
+  - [ ] The compiler knows no link between a screen and the state shared with an assistant: in the review desk the page and the read action use the same function by convention. Stronger: a screen declares the record an assistant may read, and the compiler holds the two together.
 - **Timeline inspector.** Connect a screen interaction to its backend action and agent steps through the declared trace. Support local model calls and results, lossless tensor values and redaction. Use the published graph and trace contracts.
 
 ### v0.4.0 - Agents at scale

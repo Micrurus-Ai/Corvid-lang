@@ -448,7 +448,7 @@ jobs:
           # pinned hash makes any mirror's copy as good as the original.
           fetch_checked() {
             if [ ! -f "$1" ]; then
-              local mirror="${2/https:\/\/repo1.maven.org\/maven2/https:\/\/maven-central.storage-download.googleapis.com\/maven2}"
+              local mirror="${2/https:\/\/repo.maven.apache.org\/maven2/https:\/\/maven-central.storage-download.googleapis.com\/maven2}"
               curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o "$1" "$2" \
                 || { [ "$mirror" != "$2" ] && curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o "$1" "$mirror"; }
             fi
@@ -459,7 +459,7 @@ jobs:
             "https://github.com/JetBrains/kotlin/releases/download/v$kotlin/kotlin-compiler-$kotlin.zip" \
             b6698d5728ad8f9edcdd01617d638073191d8a03139cc538a391b4e3759ad297
           unzip -q -o "$zip" -d "$tools"
-          maven="https://repo1.maven.org/maven2/org/jetbrains/kotlinx"
+          maven="https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx"
           core="$downloads/kotlinx-serialization-core-jvm-$serialization.jar"
           json="$downloads/kotlinx-serialization-json-jvm-$serialization.jar"
           fetch_checked "$core" \
