@@ -25,18 +25,32 @@ use crate::corvid_ai::CorvidAiMetadata;
 
 /// Render the self-contained dev-console HTML for a contract.
 pub fn emit_dev_console(contract: &ApplicationContract, ai: &CorvidAiMetadata) -> String {
-    let contract_json = serde_json::to_string(contract).unwrap_or_else(|_| "{}".to_string());
-    let ai_json = serde_json::to_string(ai).unwrap_or_else(|_| "{}".to_string());
+    console_html(contract, ai, "null").expect("console metadata serializes to JSON")
+}
+
+/// Render a self-contained dev console with the compiler's serialized agent graph.
+pub fn emit_dev_console_with_graph(
+    contract: &ApplicationContract,
+    ai: &CorvidAiMetadata,
+    graph: &impl serde::Serialize,
+) -> serde_json::Result<String> {
+    console_html(contract, ai, &serde_json::to_string(graph)?)
+}
+
+fn console_html(contract: &ApplicationContract, ai: &CorvidAiMetadata, graph: &str) -> serde_json::Result<String> {
+    // HTML parses script end tags even inside application/json blocks.
+    let inert = |json: &str| json.replace('<', r"\u003c");
+    let contract_json = inert(&serde_json::to_string(contract)?);
+    let ai_json = inert(&serde_json::to_string(ai)?);
+    let graph_json = inert(graph);
     let title = "Corvid dev console";
 
-    // The embedded JSON is injected into a <script type="application/json">
-    // block (not executable) and parsed by the renderer, so contract
-    // strings can never break out into script context.
-    format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>{css}</style>\n</head>\n<body>\n<div id=\"app\"></div>\n<script type=\"application/json\" id=\"corvid-contract\">{contract_json}</script>\n<script type=\"application/json\" id=\"corvid-ai\">{ai_json}</script>\n<script>{js}</script>\n</body>\n</html>\n",
+    Ok(format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>{css}</style>\n</head>\n<body>\n<div id=\"app\"></div>\n<script type=\"application/json\" id=\"corvid-contract\">{contract_json}</script>\n<script type=\"application/json\" id=\"corvid-ai\">{ai_json}</script>\n<script type=\"application/json\" id=\"corvid-graph\">{graph_json}</script>\n<script>{graph_js}\n{js}</script>\n</body>\n</html>\n",
         css = CONSOLE_CSS,
         js = CONSOLE_JS,
-    )
+        graph_js = include_str!("dev_console_graph.js"),
+    ))
 }
 
 const CONSOLE_CSS: &str = r##"
@@ -59,6 +73,11 @@ button.secondary{background:transparent;color:var(--fg);border:1px solid var(--b
 .out{margin-top:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;max-height:320px;overflow:auto}
 .evt{border-left:3px solid var(--border);padding:2px 8px;margin:2px 0} .evt.completed{border-color:var(--ok)} .evt.failed{border-color:var(--err)} .evt.approval_required{border-color:var(--warn)} .evt.chunk{border-color:var(--accent)}
 .muted{color:var(--muted)} .provs button{margin-right:8px}
+.graph-tree ol{border-inline-start:2px solid var(--muted);padding-inline-start:2.5em;margin-inline-start:.5em}
+.graph-tree ol>li{position:relative}
+.graph-tree ol>li::before{content:"";position:absolute;inset-inline-start:-2.5em;inset-block-start:.75em;width:.8em;border-block-start:2px solid var(--muted)}
+.graph-tree li{margin-block:.35em;overflow-wrap:anywhere}
+.graph-tree a{color:var(--accent)}
 .safe{display:flex;flex-wrap:wrap;gap:6px}
 "##;
 
@@ -91,7 +110,7 @@ function callableCard(c, kind){
 
   const inputs=(c.inputs||[]).map(inputControl);
   const form=h("div",{});
-  (c.inputs||[]).forEach((p,i)=>{ form.append(h("label",{},p.name+" : "+(p.type||p["type"])); form.append(inputs[i]); });
+  (c.inputs||[]).forEach((p,i)=>{ form.append(h("label",{},p.name+" : "+(p.type||p["type"]))); form.append(inputs[i]); });
   const out=h("div",{class:"out muted"},"— run to see output —");
 
   const run=h("button",{onclick:async()=>{
@@ -155,6 +174,9 @@ function render(){
     main.append(h("div",{class:"card"}, h("h2",{},"Identity · "+idb.name), provs, h("div",{class:"out muted",id:"session"},"— session —"), h("h3",{},"Guaranteed safe-defaults"), safe));
   }
 
+  const graph = JSON.parse($("#corvid-graph").textContent);
+  if (graph) main.append(agentGraphView(graph));
+
   // actions: what a page, a client or an assistant can call
   const callables=h("div",{class:"card"}, h("h2",{},"Actions"));
   for(const a of contract.actions||[]) callables.append(callableCard(a,"action"));
@@ -203,7 +225,7 @@ mod tests {
             },
         );
         let ai = emit_corvid_ai(&contract);
-        emit_dev_console(&contract, &ai)
+        emit_dev_console_with_graph(&contract, &ai, &serde_json::json!({"file": "<board>"})).unwrap()
     }
 
     #[test]
@@ -221,6 +243,8 @@ mod tests {
         assert!(html.contains("id=\"corvid-contract\""));
         assert!(html.contains("id=\"corvid-ai\""));
         assert!(html.contains("classify"));
+        assert!(html.contains(r#"{"file":"\u003cboard>"}"#));
+        assert!(!html.contains("<board>"));
     }
 
     #[test]
