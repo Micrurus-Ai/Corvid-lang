@@ -315,6 +315,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let secret_typeinfo = module
         .declare_data("corvid_typeinfo_Secret", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Secret typeinfo: {e}"), Span::new(0, 0)))?;
+    // The runtime's grounded number, for a list or record slot that
+    // holds one (grounded methods GM-4c-1).
+    let grounded_number_typeinfo = module
+        .declare_data("corvid_typeinfo_GroundedNumber", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare GroundedNumber typeinfo: {e}"), Span::new(0, 0)))?;
     let outage_flag = module
         .declare_data("corvid_outage_flag", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare outage flag: {e}"), Span::new(0, 0)))?;
@@ -970,6 +975,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         weak_clear_self: weak_clear_self_id,
         string_typeinfo: string_typeinfo_id,
         secret_typeinfo,
+        grounded_number_typeinfo,
         outage_flag,
         tensor_typeinfo,
         map_typeinfo,
