@@ -583,3 +583,114 @@ agent main() -> String:
     ]));
     assert_eq!(native["best"], serde_json::json!({ "value": 7, "sources": [source("count_a")] }));
 }
+
+/// A prompt argument that holds a grounded value inside a list or a record
+/// is shown to the model with its sources, the same on both tiers. Native
+/// code once refused such an argument, because the one question it asked
+/// was whether the type can be decoded, and a grounded value never is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_is_shown_grounded_values_inside_its_arguments_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt summarise(text: String) -> Grounded<String> uses retrieval:
+    """Summarise {text}"""
+
+prompt weigh(text: String) -> Grounded<Int> uses retrieval:
+    """Weigh {text}"""
+
+type Note:
+    title: String
+    body: Grounded<String>
+    weight: Grounded<Int>
+
+prompt answer(question: String, notes: List<Grounded<String>>, note: Note) -> String:
+    """Answer {question} from {notes} and {note}"""
+
+agent main() -> String:
+    first = summarise("a")
+    second = summarise("b")
+    return answer("why", [first, second], Note("n", first, weigh("c")))
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "the program runs natively");
+
+    // What the `answer` call recorded as its arguments, with each source's
+    // read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let shown = |trace: &std::path::Path| {
+        let mut args = read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .find_map(|event| match event {
+                TraceEvent::LlmCall { prompt, args, .. } if prompt == "answer" => Some(args),
+                _ => None,
+            })
+            .expect("the answer call is recorded");
+        args.iter_mut().for_each(without_times);
+        args
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = MockAdapter::new("mock-1")
+        .reply("summarise", serde_json::json!("S"))
+        .reply("weigh", serde_json::json!(3))
+        .reply("answer", serde_json::json!("because"));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    // The interpreter hands back the answer carrying its arguments'
+    // sources, though the prompt is declared `-> String`.
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_args = shown(runtime.tracer().path());
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        // `summarise` is called twice: one reply for each call.
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"summarise": ["S", "S"], "weigh": 3, "answer": "because"}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+
+    let native_args = shown(&native_trace);
+    assert_eq!(native_args, interpreted_args, "both tiers show the model the same arguments");
+    let summary = serde_json::json!({ "value": "S", "sources": [{ "kind": "retrieval", "name": "summarise" }] });
+    assert_eq!(native_args[1], serde_json::json!([summary, summary]));
+    assert_eq!(native_args[2]["body"], summary);
+    assert_eq!(native_args[2]["weight"], serde_json::json!({ "value": 3, "sources": [{ "kind": "retrieval", "name": "weigh" }] }));
+}

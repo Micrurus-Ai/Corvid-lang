@@ -673,18 +673,21 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                     // replies cross in the public JSON form through the
                     // embedded plan (B1b), so any type with a native JSON
                     // form may cross. The runtime ships the LLM adapters.
+                    // The reply is decoded; an argument is only encoded, so
+                    // it may hold a grounded value, shown with its sources.
                     let shown = |ty: &Type| match ty {
                         Type::Grounded(inner) => (**inner).clone(),
                         other => other.clone(),
                     };
-                    let crossing = std::iter::once(shown(&expr.ty)).chain(args.iter().map(|arg| shown(&arg.ty)));
-                    for ty in crossing {
-                        if !corvid_codegen_cl::native_public_json_type(&ty, context.types) {
-                            return Err(NotNativeReason::PromptTypeNotNative {
-                                name: callee_name.clone(),
-                                type_name: ty.display_name(),
-                            });
-                        }
+                    let reply = shown(&expr.ty);
+                    let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
+                        args.iter().map(|arg| shown(&arg.ty)).find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
+                    });
+                    if let Some(ty) = refused {
+                        return Err(NotNativeReason::PromptTypeNotNative {
+                            name: callee_name.clone(),
+                            type_name: ty.display_name(),
+                        });
                     }
                 }
                 IrCallKind::Tool { .. }

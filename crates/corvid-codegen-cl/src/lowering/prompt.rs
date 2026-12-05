@@ -334,9 +334,11 @@ pub(super) fn lower_prompt_call(
     // Each argument as the model is shown it: its public JSON text,
     // encoded through the plan the compiler embeds, the form the
     // interpreter renders and records (native scalar boundaries B1b). A
-    // `Grounded<T>` argument shows its `T`. The texts fill the template
-    // and are the call's recorded arguments, so both tiers send and trace
-    // the same text.
+    // `Grounded<T>` argument shows its `T`; a grounded value inside a
+    // record or a list is shown with its sources, as the interpreter shows
+    // it. An argument is only encoded, so it is asked the encode question.
+    // The texts fill the template and are the call's recorded arguments,
+    // so both tiers send and trace the same text.
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
     let mut arg_json: Vec<ClValue> = Vec::with_capacity(args.len());
     for (arg, value) in args.iter().zip(&arg_vals) {
@@ -344,7 +346,7 @@ pub(super) fn lower_prompt_call(
             Type::Grounded(inner) => inner.as_ref(),
             other => other,
         };
-        if !super::public_json::native_public_json_type(shown, &types) {
+        if !super::public_json::native_json_encodable_type(shown, &types) {
             return Err(CodegenError::not_supported(
                 format!(
                     "prompt `{callee_name}` takes a `{}`, which has no native JSON form; use the interpreter tier",
