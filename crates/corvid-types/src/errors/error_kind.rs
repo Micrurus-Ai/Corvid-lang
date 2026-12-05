@@ -589,6 +589,12 @@ pub enum TypeErrorKind {
         argument_index: usize,
         arg_type: String,
     },
+    /// An approval-requiring call inside a branch an untrusted value
+    /// chose, or after one that can leave its block (tainted methods
+    /// TM-1): untrusted content would decide whether the call runs.
+    /// `through` names the agent called there, when the call is reached
+    /// through one.
+    UntrustedBranchDangerousCall { callee: String, through: Option<String> },
     /// A parameter refinement whose form does not fit the parameter's
     /// type, or whose bounds are inverted.
     ParamRefinementInvalid { callable: String, param: String, message: String },
@@ -946,6 +952,7 @@ impl TypeErrorKind {
             Self::GroundedPureLaundering { .. } => "E0114",
             Self::InvalidCustomDimension { .. } => "E0232",
             Self::TaintedDangerousArgument { .. } => "E0115",
+            Self::UntrustedBranchDangerousCall { .. } => "E0119",
             Self::RefinementInvalid { .. } => "E0404",
             Self::ParamRefinementInvalid { .. } => "E0403",
             Self::ArgumentOutOfRange { .. } => "E0406",
@@ -1449,6 +1456,12 @@ impl TypeErrorKind {
                 format!(
                     "agent `{agent}` is marked `@grounded_pure` but {phrase}"
                 )
+            }
+            Self::UntrustedBranchDangerousCall { callee, through: None } => {
+                format!("untrusted content decides whether `{callee}` runs: this call is inside a branch an untrusted value chose")
+            }
+            Self::UntrustedBranchDangerousCall { callee, through: Some(agent) } => {
+                format!("untrusted content decides whether `{callee}` runs: `{agent}` is called inside a branch an untrusted value chose, and can reach it")
             }
             Self::TaintedDangerousArgument {
                 tool,
@@ -2017,6 +2030,10 @@ impl TypeErrorKind {
                 ),
                 _ => format!("see docs/meta/grounded-propagation-design.md §D6 for the moat contract"),
             }),
+            Self::UntrustedBranchDangerousCall { .. } => Some(
+                "the condition derives from untrusted content (a `data: untrusted` source, or a prompt that read one), so an attacker who writes that content chooses whether this approval-requiring call happens, without touching its arguments. A branch that returns, breaks or continues early chooses what runs after it in the same way. Vouch for the decision explicitly with `trusted(...)` around the condition (greppable, reviewable), or move the call out of what the untrusted value decides"
+                    .into(),
+            ),
             Self::TaintedDangerousArgument { .. } => Some(
                 "this value derives from untrusted content (a `data: untrusted` source, or a prompt that read one) — the prompt-injection sink rule refuses it here. Either constrain the value and assert the boundary explicitly with `trusted(expr)` (greppable, reviewable), or restructure so the dangerous call's arguments never touch untrusted content"
                     .into(),

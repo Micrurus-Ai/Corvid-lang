@@ -119,7 +119,11 @@ impl<'a> Checker<'a> {
                 // condition — the bool is destroyed by the branch, not
                 // propagated, but `@grounded_pure` still has to see the
                 // discard.
-                if !matches!(cond_ty.ungrounded(), Type::Bool | Type::Unknown) {
+                //
+                // Tainted methods TM-1: a `Tainted<Bool>` decides a branch
+                // too. What it chooses may not hold a call that needs
+                // approval, which `untrusted_branch` carries to the sink.
+                if !matches!(cond_ty.untainted().ungrounded(), Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),
@@ -129,7 +133,12 @@ impl<'a> Checker<'a> {
                         cond.span(),
                     ));
                 }
-                self.record_if_grounded_coercion(&cond_ty, &Type::Bool, cond.span());
+                self.record_if_grounded_coercion(cond_ty.untainted(), &Type::Bool, cond.span());
+                let chosen_by_untrusted = matches!(cond_ty, Type::Tainted(_));
+                let outer_branch = self.untrusted_branch;
+                if chosen_by_untrusted {
+                    self.untrusted_branch = Some(cond.span());
+                }
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
 
@@ -151,6 +160,15 @@ impl<'a> Checker<'a> {
                 self.effect_frontier = then_frontier.merge_max(else_frontier);
                 self.weak_refresh =
                     self.merge_weak_refresh(&entry_weak_refresh, &then_refresh, &else_refresh);
+                // A branch that can leave its block decides whether the
+                // rest runs: after `if page.contains("x"): return`, what
+                // follows runs only because of what the page said. So the
+                // mark stays for the rest of the body; otherwise it ends
+                // with the branch.
+                let leaves = |block: &Block| block_can_leave(block, true);
+                if chosen_by_untrusted && !(leaves(then_block) || else_block.as_ref().is_some_and(leaves)) {
+                    self.untrusted_branch = outer_branch;
+                }
             }
             Stmt::Yield { value, span } => {
                 let yielded = self.check_expr(value);
@@ -283,7 +301,7 @@ impl<'a> Checker<'a> {
                 // Same Grounded<Bool> acceptance rule as `if`: the
                 // branch consumes the bool, it does not launder it.
                 let cond_ty = self.check_expr(cond);
-                if !matches!(cond_ty.ungrounded(), Type::Bool | Type::Unknown) {
+                if !matches!(cond_ty.untainted().ungrounded(), Type::Bool | Type::Unknown) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::TypeMismatch {
                             expected: "Bool".into(),
@@ -293,11 +311,22 @@ impl<'a> Checker<'a> {
                         cond.span(),
                     ));
                 }
+                // As for `if` (TM-1): the body runs because of what an
+                // untrusted value said. A `break` or `continue` stays
+                // inside the loop; only a `return` decides what follows.
+                let chosen_by_untrusted = matches!(cond_ty, Type::Tainted(_));
+                let outer_branch = self.untrusted_branch;
+                if chosen_by_untrusted {
+                    self.untrusted_branch = Some(cond.span());
+                }
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
                 self.check_block(body);
                 self.loop_depth -= 1;
+                if chosen_by_untrusted && !block_can_leave(body, false) {
+                    self.untrusted_branch = outer_branch;
+                }
                 let body_frontier = self.effect_frontier;
                 let body_refresh = self.weak_refresh.clone();
                 self.effect_frontier = entry_frontier.merge_max(body_frontier);
@@ -499,4 +528,24 @@ impl<'a> Checker<'a> {
             let _ = self.check_expr(action);
         }
     }
+}
+
+/// Whether `block` holds a statement that leaves it early, at any depth:
+/// a `return`, and with `loop_exits` a `break` or `continue` too. Used
+/// for a branch an untrusted value chose (tainted methods TM-1), where an
+/// early exit decides whether the code after the branch runs.
+fn block_can_leave(block: &Block, loop_exits: bool) -> bool {
+    let mut leaves = false;
+    corvid_ast::visit::walk_block(
+        block,
+        &mut |stmt| {
+            leaves |= match stmt {
+                Stmt::Return { .. } => true,
+                Stmt::Break { .. } | Stmt::Continue { .. } => loop_exits,
+                _ => false,
+            }
+        },
+        &mut |_| {},
+    );
+    leaves
 }
