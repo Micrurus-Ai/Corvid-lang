@@ -9326,14 +9326,15 @@ tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
 fn a_builtin_method_on_a_tainted_value_keeps_the_taint() {
     let src = format!(
         "{TAINTED_PAGE}
-agent title(url: String) -> Tainted<String>:
-    return fetch_page(url).trim().to_upper()
+agent title(url: String) -> String:
+    shout = fetch_page(url).trim().to_upper()
+    return trusted(shout)
 
-agent size(url: String) -> Tainted<Int>:
-    return fetch_page(url).length()
+agent size(url: String) -> Int:
+    return trusted(fetch_page(url).length())
 
-agent greeting(url: String) -> Tainted<String>:
-    return \"Dear NAME\".replace(\"NAME\", fetch_page(url))
+agent greeting(url: String) -> String:
+    return trusted(\"Dear NAME\".replace(\"NAME\", fetch_page(url)))
 
 agent vouched(url: String) -> String:
     return trusted(fetch_page(url).trim())
@@ -9537,4 +9538,70 @@ fn trusted_on_the_condition_is_the_way_through() {
     );
     let c = check(&src);
     assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+const TAINTED_LISTS: &str = "effect web_content:
+    data: untrusted
+
+tool fetch_pages(url: String) -> List<String> uses web_content
+tool fetch_first(url: String) -> Option<String> uses web_content
+
+effect send_money:
+    trust: human_required
+    reversible: false
+
+tool pay(recipient: String, amount: Float) -> String dangerous uses send_money
+";
+
+#[test]
+fn an_item_of_an_untrusted_list_is_untrusted() {
+    // The loop variable once had no type, so text read out of an untrusted
+    // list reached a dangerous call's argument unchecked.
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    last = \"none\"\n    for page in fetch_pages(url):\n        last = trusted(page.trim())\n    return last\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    for page in fetch_pages(url):\n        approve Pay(page, 100.0)\n        return pay(page, 100.0)\n    return \"none\"\n"
+    );
+    let c = check(&src);
+    assert!(
+        c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })),
+        "an item of an untrusted list reached a dangerous argument: {:?}",
+        c.errors
+    );
+}
+
+#[test]
+fn a_loop_over_an_untrusted_list_cannot_choose_a_dangerous_call() {
+    // Every argument is trusted. How many times the body runs, and whether
+    // it runs at all, is what the untrusted list says.
+    let in_body = "    for page in fetch_pages(url):\n        approve Pay(\"boss\", 5000.0)\n        pay(\"boss\", 5000.0)\n    return \"done\"";
+    // A `return` in the body decides whether what follows the loop runs.
+    let after = "    for page in fetch_pages(url):\n        return \"held\"\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)";
+    for body in [in_body, after] {
+        let src = format!("{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n{body}\n");
+        let c = check(&src);
+        assert!(refuses_untrusted_branch(&c), "{body}\n{:?}", c.errors);
+    }
+    // A loop that only reads ends its influence where it ends.
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    count = 0\n    for page in fetch_pages(url):\n        count = count + 1\n    approve Pay(\"boss\", 5000.0)\n    return pay(\"boss\", 5000.0)\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+}
+
+#[test]
+fn a_match_on_an_untrusted_value_is_still_refused() {
+    // A `match` chooses what runs. Until it carries the branch rule's
+    // guard (TM-3) it does not accept an untrusted subject, so no
+    // dangerous call can sit unguarded inside one.
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    return match fetch_first(url):\n        Some(page) -> \"some\"\n        None -> \"none\"\n"
+    );
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "a match on an untrusted value was accepted with no guard");
 }

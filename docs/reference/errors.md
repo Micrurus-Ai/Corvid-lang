@@ -48,6 +48,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0116` | `TypeErrorKind::ReplayTraceNotATraceId` | The `<expr>` in `replay <expr>:` didn't evaluate to `TraceId` (or `String`, which coerces to `TraceId` inside a replay context). |
 | `E0117` | `TypeErrorKind::ReplayArmTypeMismatch` | A replay arm body's type doesn't match the first arm's type, so the replay expression can't have a single result type. `context` points at whether this arm is a `when` or `else`. |
 | `E0118` | `TypeErrorKind::SecretKeyPrefixNotLiteral` | `secret.decode_base64_after(prefix)` with a prefix that is not a string literal. |
+| `E0119` | `TypeErrorKind::UntrustedBranchDangerousCall` | An approval-requiring call inside a branch an untrusted value chose, or after one that can leave its block (tainted methods TM-1): untrusted content would decide whether the call runs. `through` names the agent called there, when the call is reached through one. |
 
 ## E02xx: Types
 

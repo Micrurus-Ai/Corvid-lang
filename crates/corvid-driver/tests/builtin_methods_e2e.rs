@@ -737,3 +737,32 @@ agent main() -> String:
     assert_eq!(refused.message, "`Handlers` has no method `welcome`");
     assert_eq!(refused.hint.as_deref(), Some("`welcome` is a field holding a function, not a method: bind it first, `f = value.welcome`, then call `f(...)`"));
 }
+
+/// Tainted methods TM-1: a built-in method on untrusted text runs on the
+/// text and its result stays untrusted, an untrusted `Bool` decides an
+/// ordinary branch, and `trusted(...)` is where the value is vouched for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn methods_and_a_branch_on_untrusted_text_run() {
+    let source = r#"
+effect web_content:
+    data: untrusted
+
+prompt fetch(url: String) -> String uses web_content:
+    """Fetch {url}"""
+
+agent main() -> String:
+    page = fetch("example")
+    title = page.trim().to_upper()
+    if title.length() > 3:
+        return trusted("Dear NAME".replace("NAME", title))
+    return "short"
+"#;
+    let ir = compile_to_ir(source).expect("the program compiles");
+    let adapter = corvid_runtime::MockAdapter::new("mock-1").reply("fetch", serde_json::json!("  hello  "));
+    let runtime = Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("mock-1").build();
+    let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the program runs");
+    match out {
+        Value::String(text) => assert_eq!(text.as_ref(), "Dear HELLO"),
+        other => panic!("expected a String, got {other:?}"),
+    }
+}

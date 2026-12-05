@@ -212,21 +212,50 @@ impl<'a> Checker<'a> {
                 // Derive the loop variable's type from the iterable.
                 // Lists iterate their element type; Strings iterate
                 // chars (which Corvid currently models as String).
-                let var_ty = match &iter_ty {
+                //
+                // An item of an untrusted or a grounded list is untrusted
+                // or grounded itself. The wrapper was once dropped here:
+                // the variable of a loop over a `Tainted<List<T>>` had no
+                // type at all, so untrusted text read out of a list
+                // reached a dangerous call's arguments unchecked.
+                let untrusted = matches!(iter_ty, Type::Tainted(_));
+                let unwrapped = iter_ty.untainted();
+                let grounded = matches!(unwrapped, Type::Grounded(_));
+                let var_ty = match unwrapped.ungrounded() {
                     Type::List(elem) => (**elem).clone(),
                     Type::Stream(elem) => (**elem).clone(),
                     Type::String => Type::String,
                     Type::Unknown => Type::Unknown,
                     _other => Type::Unknown,
                 };
+                let var_ty = match var_ty {
+                    Type::Unknown => Type::Unknown,
+                    item if grounded && !matches!(item, Type::Grounded(_)) => Type::Grounded(Box::new(item)),
+                    item => item,
+                };
+                let var_ty = match var_ty {
+                    Type::Unknown => Type::Unknown,
+                    item if untrusted && !matches!(item, Type::Tainted(_)) => Type::Tainted(Box::new(item)),
+                    item => item,
+                };
                 if let Some(Binding::Local(local_id)) = self.bindings.get(&var.span) {
                     self.local_types.insert(*local_id, var_ty);
+                }
+                // How many times the body runs is what the untrusted list
+                // says, so the body is chosen by untrusted data (TM-1), as
+                // a `while` on an untrusted condition is.
+                let outer_branch = self.untrusted_branch;
+                if untrusted {
+                    self.untrusted_branch = Some(iter.span());
                 }
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
                 self.check_block(body);
                 self.loop_depth -= 1;
+                if untrusted && !block_can_leave(body, false) {
+                    self.untrusted_branch = outer_branch;
+                }
                 let body_frontier = self.effect_frontier;
                 let body_refresh = self.weak_refresh.clone();
                 self.effect_frontier = entry_frontier.merge_max(body_frontier);
