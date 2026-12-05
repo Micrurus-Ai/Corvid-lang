@@ -181,10 +181,12 @@ pub unsafe extern "C" fn corvid_grounded_attest_bool(
 }
 
 extern "C" {
-    fn corvid_init_grounded_string_cleanup(forget: extern "C" fn(*mut std::ffi::c_void));
+    fn corvid_init_grounded_cleanup(forget: extern "C" fn(*mut std::ffi::c_void));
     fn corvid_string_concat(left: CorvidString, right: CorvidString) -> CorvidString;
-    fn corvid_track_grounded_string(value: CorvidString);
+    fn corvid_track_grounded_value(value: *mut std::ffi::c_void);
     fn corvid_alloc_typed(payload_bytes: i64, typeinfo: *const std::ffi::c_void) -> *mut u8;
+    #[cfg(test)]
+    fn corvid_release(payload: *mut std::ffi::c_void);
     static corvid_typeinfo_GroundedNumber: u8;
 }
 
@@ -197,7 +199,7 @@ extern "C" fn forget_grounded_pointer(payload: *mut std::ffi::c_void) {
 fn install_grounded_cleanup() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     // SAFETY: the callback is a plain function that lives for the program.
-    INSTALL.call_once(|| unsafe { corvid_init_grounded_string_cleanup(forget_grounded_pointer) });
+    INSTALL.call_once(|| unsafe { corvid_init_grounded_cleanup(forget_grounded_pointer) });
 }
 
 /// A grounded number or boolean (grounded methods GM-4a): a new heap value
@@ -232,9 +234,20 @@ unsafe fn attach_string_attestation(
     value: CorvidString,
     attestation: std::sync::Arc<grounded_handles::GroundedAttestation>,
 ) {
+    attach_heap_attestation(value.descriptor_key(), attestation);
+}
+
+/// Give the heap value at `pointer` (a string descriptor, a record, a
+/// list) its sources, keyed by its address, and have the allocator forget
+/// them when it frees the value, so a later value at the same address
+/// never reads them. A null pointer is left alone.
+///
+/// # Safety
+/// `pointer` must be null or a live value of the native heap.
+unsafe fn attach_heap_attestation(pointer: usize, attestation: std::sync::Arc<grounded_handles::GroundedAttestation>) {
     install_grounded_cleanup();
-    corvid_track_grounded_string(value);
-    grounded_handles::attach_pointer_attestation(value.descriptor_key(), attestation);
+    corvid_track_grounded_value(pointer as *mut std::ffi::c_void);
+    grounded_handles::attach_pointer_attestation(pointer, attestation);
 }
 
 /// Join two borrowed strings. Bit 0 identifies a grounded left operand and
@@ -290,10 +303,7 @@ pub unsafe extern "C" fn corvid_grounded_attest_struct(
     let source = read_corvid_string(source_name);
     let chain =
         crate::provenance::ProvenanceChain::with_retrieval(&source, crate::tracing::now_ms());
-    grounded_handles::attach_pointer_attestation(
-        value as usize,
-        grounded_handles::make_attestation(chain, confidence),
-    );
+    attach_heap_attestation(value as usize, grounded_handles::make_attestation(chain, confidence));
     value
 }
 
@@ -339,7 +349,7 @@ pub unsafe extern "C" fn corvid_grounded_sources_attach(value: i64, kind: i64) -
             // The codegen passes the string's descriptor word.
             attach_string_attestation(CorvidString::from_descriptor_word(value as usize), attestation);
         }
-        GROUNDED_FIELD_POINTER => grounded_handles::attach_pointer_attestation(value as usize, attestation),
+        GROUNDED_FIELD_POINTER => attach_heap_attestation(value as usize, attestation),
         _ => return new_grounded_number(value, attestation),
     }
     value
@@ -380,21 +390,30 @@ mod tests {
         // A call made meanwhile gathers its own.
         corvid_grounded_sources_begin();
         corvid_grounded_sources_add(0x2000);
-        // SAFETY: a pointer-kind attach reads no string.
-        unsafe { corvid_grounded_sources_attach(0x3000, GROUNDED_FIELD_POINTER) };
+        // Each result is a grounded number, a real heap value: a value
+        // given sources is tracked by the allocator, so it must be one.
+        // SAFETY: a number-kind attach reads no pointer.
+        let inner = unsafe { corvid_grounded_sources_attach(3, GROUNDED_FIELD_NUMBER) } as usize;
         corvid_grounded_sources_add(0x2000);
         corvid_grounded_sources_add(0x4000); // no attestation: adds nothing
-        unsafe { corvid_grounded_sources_attach(0x5000, GROUNDED_FIELD_POINTER) };
-        let inner = attestation_for_pointer(0x3000).expect("the inner value is attested");
-        assert_eq!(inner.source_names(), vec!["inventory"]);
-        let outer = attestation_for_pointer(0x5000).expect("the outer value is attested");
-        assert_eq!(outer.source_names(), vec!["catalog", "inventory"]);
-        assert!((outer.confidence - 0.6).abs() < 1e-9, "the least confidence: {}", outer.confidence);
+        let outer = unsafe { corvid_grounded_sources_attach(5, GROUNDED_FIELD_NUMBER) } as usize;
+        assert_eq!(attestation_for_pointer(inner).expect("the inner value is attested").source_names(), vec!["inventory"]);
+        let attested = attestation_for_pointer(outer).expect("the outer value is attested");
+        assert_eq!(attested.source_names(), vec!["catalog", "inventory"]);
+        assert!((attested.confidence - 0.6).abs() < 1e-9, "the least confidence: {}", attested.confidence);
         // One source, as a field read gathers it.
         corvid_grounded_sources_begin();
         corvid_grounded_sources_add(0x1000);
-        unsafe { corvid_grounded_sources_attach(0x6000, GROUNDED_FIELD_POINTER) };
-        assert_eq!(attestation_for_pointer(0x6000).unwrap().source_names(), vec!["catalog"]);
+        let field = unsafe { corvid_grounded_sources_attach(6, GROUNDED_FIELD_NUMBER) } as usize;
+        assert_eq!(attestation_for_pointer(field).unwrap().source_names(), vec!["catalog"]);
+        // SAFETY: each is a live grounded number holding the bits given.
+        unsafe {
+            assert_eq!((outer as *const i64).read(), 5);
+            for number in [inner, outer, field] {
+                corvid_release(number as *mut std::ffi::c_void);
+                assert!(attestation_for_pointer(number).is_none(), "a freed value's sources are forgotten");
+            }
+        }
     }
 
     #[test]

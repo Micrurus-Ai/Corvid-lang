@@ -115,6 +115,12 @@ pub(super) fn record_field<'a>(runtime: &'a RuntimeFuncs, ty: &Type, name: &str,
 /// still alive, and its sources are gathered. The call then runs exactly as
 /// it would on plain values, through the lowering its kind already has, and
 /// the gathered sources are attached to its result.
+///
+/// A grounded number operand (GM-4b) is a heap value holding the number.
+/// The number is read out of it, without a reference, into a name of its
+/// own that only this call sees, and the plain call is given that name: a
+/// method borrows its operands, so the grounded number is left for its
+/// owner to release.
 #[allow(clippy::too_many_arguments)]
 fn lower_grounded_method(
     builder: &mut FunctionBuilder,
@@ -135,15 +141,14 @@ fn lower_grounded_method(
     };
     let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
     builder.ins().call(begin, &[]);
+    // The plain operands, and the names the call sees: the caller's, and
+    // one more for each grounded number read here.
+    let mut plain_operands = Vec::with_capacity(args.len() + 1);
+    let mut numbers = env.clone();
     for operand in std::iter::once(receiver).chain(args) {
         if !matches!(operand.ty, Type::Grounded(_)) {
+            plain_operands.push(operand.clone());
             continue;
-        }
-        if crate::grounded_scalar(&operand.ty) {
-            return Err(CodegenError::not_supported(
-                "a built-in method on a grounded number is not yet supported by native code (grounded methods GM-4b)",
-                operand.span,
-            ));
         }
         let IrExprKind::Local { local_id, name } = &operand.kind else {
             return Err(CodegenError::not_supported(
@@ -159,20 +164,34 @@ fn lower_grounded_method(
         let pointer = builder.use_var(*var);
         let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
         builder.ins().call(add, &[pointer]);
+        let inner = plain(&operand.ty);
+        let kind = if crate::grounded_scalar(&operand.ty) {
+            let number = read_grounded_number(builder, pointer, &inner);
+            let layout = cl_type_for(&inner, operand.span)?;
+            let number_var = runtime.declare_variable(builder, layout);
+            builder.def_var(number_var, number);
+            // An id no program local has: they are numbered from zero.
+            let local_id = LocalId(u32::MAX - plain_operands.len() as u32);
+            numbers.insert(local_id, (number_var, layout));
+            IrExprKind::Local { local_id, name: "__corvid_grounded_number".to_owned() }
+        } else {
+            operand.kind.clone()
+        };
+        plain_operands.push(IrExpr { kind, ty: inner, span: operand.span });
     }
     // The same call on plain values, so every method kind's own lowering
     // sees what it sees for an ungrounded call.
-    let unwrapped = |operand: &IrExpr| IrExpr { kind: operand.kind.clone(), ty: plain(&operand.ty), span: operand.span };
+    let mut plain_operands = plain_operands.into_iter();
     let call = IrExpr {
         kind: IrExprKind::BuiltinMethod {
             kind,
-            receiver: Box::new(unwrapped(receiver)),
-            args: args.iter().map(unwrapped).collect(),
+            receiver: Box::new(plain_operands.next().expect("the receiver is the first operand")),
+            args: plain_operands.collect(),
         },
         ty: plain(&expr.ty),
         span: expr.span,
     };
-    let result = lower_expr(builder, &call, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+    let result = lower_expr(builder, &call, current_return_ty, &numbers, scope_stack, func_ids_by_def, module, runtime)?;
     // A number or boolean result becomes a grounded number (GM-4a).
     Ok(attach_gathered_sources(builder, module, runtime, result, &call.ty))
 }
