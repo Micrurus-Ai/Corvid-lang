@@ -1134,6 +1134,22 @@ impl<'ir> Interpreter<'ir> {
                     Value::Grounded(grounded) => (grounded.inner.get(), Some((grounded.provenance.clone(), grounded.confidence))),
                     plain => (plain, None),
                 };
+                // A grounded index or key chose what is read: the read
+                // carries its sources after the list's, at the lesser
+                // confidence.
+                let (i, grounding) = match i {
+                    Value::Grounded(chose) => {
+                        let grounding = match grounding {
+                            Some((mut provenance, confidence)) => {
+                                provenance.merge(&chose.provenance);
+                                (provenance, confidence.min(chose.confidence))
+                            }
+                            None => (chose.provenance.clone(), chose.confidence),
+                        };
+                        (chose.inner.get(), Some(grounding))
+                    }
+                    plain => (plain, grounding),
+                };
                 let ground = |read: Value| match (&grounding, read) {
                     (Some(_), read @ Value::Grounded(_)) | (None, read) => read,
                     (Some((provenance, confidence)), read) => {
