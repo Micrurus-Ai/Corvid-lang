@@ -3454,6 +3454,33 @@ fn grounded_returns_require_a_source_on_every_reachable_path() {
     assert!(checked.errors.is_empty(), "{:?}", checked.errors);
 }
 
+/// Provenance through collections: a grounded value read back out of a
+/// list or a record that was built from proven sources is itself proven,
+/// so an agent can return it. One unproven item or argument among proven
+/// ones is not laundered by them.
+#[test]
+fn a_grounded_value_read_out_of_a_list_or_record_keeps_its_proven_source() {
+    let prefix = "effect retrieval:\n    data: grounded\n\ntool lookup(q: String) -> Grounded<Int> uses retrieval\ntool unverified() -> Grounded<Int>\n\ntype Tally:\n    label: String\n    seen: Grounded<Int>\n\ntype Pair:\n    first: Grounded<Int>\n    second: Grounded<Int>\n\nagent pick(q: String) -> Grounded<Int>:\n";
+    for body in [
+        "    counts = [lookup(q), lookup(q)]\n    return counts[0]",
+        "    tally = Tally(\"reports\", lookup(q))\n    return tally.seen",
+        "    counts = [lookup(q)]\n    tally = Tally(\"reports\", counts[0])\n    return tally.seen + counts[0]",
+    ] {
+        let checked = check(&format!("{prefix}{body}\n"));
+        assert!(checked.errors.is_empty(), "{body}: {:?}", checked.errors);
+    }
+    for body in [
+        "    counts = [lookup(q), unverified()]\n    return counts[1]",
+        "    pair = Pair(lookup(q), unverified())\n    return pair.second",
+        "    counts = [unverified()]\n    return counts[0]",
+    ] {
+        let checked = check(&format!("{prefix}{body}\n"));
+        assert!(checked.errors.iter().any(|error| matches!(
+            error.kind, TypeErrorKind::UngroundedReturn { .. }
+        )), "{body}: {:?}", checked.errors);
+    }
+}
+
 #[test]
 fn grounded_prefix_is_valid_in_an_ordinary_record_name() {
     let checked = check(r#"

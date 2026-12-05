@@ -22,4 +22,4 @@ Still on the interpreter only, each refused by `corvid build` with its name:
 - a grounded number inside a map;
 - writing such a value as JSON (returning it from a route or printing it).
 
-A grounded number read back out of a list or a record cannot yet be returned from an agent as `Grounded<Int>`: the compiler does not count it as having a proven source. Unwrap it, or return the list or record itself.
+A grounded value read back out of a list or a record can be returned from an agent as `Grounded<T>` when everything the list or record was built from has a proven source (fixed the same day). A list that mixes proven and unproven grounded values is no longer accepted as grounded.
