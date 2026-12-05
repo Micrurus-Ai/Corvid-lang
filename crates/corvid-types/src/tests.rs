@@ -9751,3 +9751,39 @@ fn an_index_into_a_grounded_list_or_map_is_grounded() {
     let c = check(&src);
     assert!(c.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::TypeMismatch { context, .. } if context == "indexed value")), "{:?}", c.errors);
 }
+
+#[test]
+fn an_untrusted_or_a_grounded_index_marks_what_it_reads() {
+    // The index chooses the item. Every item below is trusted text, yet
+    // the page picks which one is paid.
+    let src = format!(
+        "{TAINTED_LISTS}\ntool fetch_choice(url: String) -> Int uses web_content\ntool fetch_name(url: String) -> String uses web_content\n\nagent assistant(url: String) -> String:\n    payees = [\"alice\", \"bob\"]\n    payee = payees[fetch_choice(url)]\n    approve Pay(payee, 100.0)\n    return pay(payee, 100.0)\n"
+    );
+    let c = check(&src);
+    assert!(
+        c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })),
+        "an item chosen by an untrusted index reached a dangerous argument: {:?}",
+        c.errors
+    );
+    // The same through a map key, and `trusted(...)` is the way through.
+    let src = format!(
+        "{TAINTED_LISTS}\ntool fetch_name(url: String) -> String uses web_content\n\nagent assistant(url: String) -> String:\n    accounts = {{\"alice\": \"acct-1\"}}\n    account = accounts[fetch_name(url)].unwrap_or(\"none\")\n    approve Pay(account, 100.0)\n    return pay(account, 100.0)\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })), "{:?}", c.errors);
+    let src = format!(
+        "{TAINTED_LISTS}\ntool fetch_choice(url: String) -> Int uses web_content\n\nagent assistant(url: String) -> String:\n    payees = [\"alice\", \"bob\"]\n    payee = payees[trusted(fetch_choice(url))]\n    approve Pay(payee, 100.0)\n    return pay(payee, 100.0)\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+
+    // A grounded index grounds the read, and something that is not a
+    // number is still refused as an index.
+    let prefix = "effect retrieval:\n    data: grounded\n\ntool find_rank(topic: String) -> Grounded<Int> uses retrieval\ntool find_title(topic: String) -> Grounded<String> uses retrieval\n";
+    let src = format!("{prefix}\nagent pick(topic: String) -> Grounded<String>:\n    names = [\"owl\", \"raven\"]\n    return names[find_rank(topic)]\n");
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+    let src = format!("{prefix}\nagent bad(topic: String) -> String:\n    names = [\"owl\", \"raven\"]\n    return names[find_title(topic)]\n");
+    let c = check(&src);
+    assert!(c.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::TypeMismatch { context, .. } if context == "list index")), "{:?}", c.errors);
+}

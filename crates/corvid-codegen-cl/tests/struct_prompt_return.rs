@@ -715,6 +715,7 @@ agent main(amount: Int) -> Int:
     for tag in tags:
         total = total + trusted(tag.length())
     total = total + trusted(tags[1].length())
+    total = total + trusted(tags[card.votes - 2].length())
     if trusted(card.title == "Hello"):
         total = total + 100
     return total
@@ -736,9 +737,9 @@ agent main(amount: Int) -> Int:
         .expect("run native binary");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "native run failed: status={:?}\nstderr={stderr}", output.status.code());
-    // 3 votes, tag lengths 2 and 3, the second tag's 3 again by index,
-    // and 100 for the title.
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "111");
+    // 3 votes, tag lengths 2 and 3, the second tag's 3 again by index
+    // and once more by an untrusted index, and 100 for the title.
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "114");
     let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
     assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
     assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");

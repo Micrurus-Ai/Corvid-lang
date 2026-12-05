@@ -207,8 +207,12 @@ An index reads the same way: `tags[0]` is a `Grounded<String>` with the
 list's sources, and `counts["owl"]` on a `Grounded<Map<String, Int>>` is a
 `Grounded<Option<Int>>`.
 
-**Narrowed for now:** an index into a grounded map runs on the
-interpreter only; `corvid build` refuses it by name.
+A grounded index grounds what it reads: `names[rank]` with a
+`Grounded<Int>` rank carries the rank's sources, after the list's when the
+list is grounded too.
+
+**Narrowed for now:** an index into a grounded map, and a grounded index
+or key, run on the interpreter only; `corvid build` refuses them by name.
 
 ## Matching a grounded value
 

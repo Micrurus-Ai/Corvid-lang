@@ -110,13 +110,20 @@ impl<'a> Checker<'a> {
                 // map as into the value inside it, and what it reads
                 // carries the sources or the mark, as a field read's and
                 // a loop's item do.
-                let untrusted = matches!(wrapped_ty, Type::Tainted(_));
-                let grounded = matches!(wrapped_ty.untainted(), Type::Grounded(_));
+                //
+                // The index or key chooses what is read, so a grounded or
+                // an untrusted one marks the read too, as an operand marks
+                // an operator's result.
+                let mut untrusted = matches!(wrapped_ty, Type::Tainted(_));
+                let mut grounded = matches!(wrapped_ty.untainted(), Type::Grounded(_));
                 let target_ty = wrapped_ty.untainted().ungrounded().clone();
                 // Map read (45g): m[k] types the key against K and
                 // returns Option<V> — absence is a value, not a trap.
                 let read_ty = if let Type::Map(key_ty, val_ty) = &target_ty {
                     let kt = self.check_expr_as(index, Some(key_ty));
+                    untrusted |= matches!(kt, Type::Tainted(_));
+                    grounded |= matches!(kt.untainted(), Type::Grounded(_));
+                    let kt = kt.untainted().ungrounded().clone();
                     if !kt.is_assignable_to(key_ty) {
                         self.errors.push(TypeError::new(
                             TypeErrorKind::TypeMismatch {
@@ -130,6 +137,9 @@ impl<'a> Checker<'a> {
                     Type::Option(val_ty.clone())
                 } else {
                     let index_ty = self.check_expr(index);
+                    untrusted |= matches!(index_ty, Type::Tainted(_));
+                    grounded |= matches!(index_ty.untainted(), Type::Grounded(_));
+                    let index_ty = index_ty.untainted().ungrounded().clone();
                     // Index must be Int.
                     if !matches!(index_ty, Type::Int | Type::Unknown) {
                         self.errors.push(TypeError::new(
