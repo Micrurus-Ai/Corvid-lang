@@ -12,9 +12,9 @@
 //!
 //! What is handled: a grounded number made by a tool, a prompt, an agent,
 //! an operator, a field read from a grounded record or a method on a
-//! grounded text, record or list; bound to a name, passed to an agent or
-//! a prompt, returned, used in an operator, or read where its sources are
-//! dropped.
+//! grounded value; bound to a name, passed to an agent or a prompt,
+//! returned, used in an operator or a method, or read where its sources
+//! are dropped.
 
 use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrPathSeg, IrStmt};
 use corvid_types::Type;
@@ -177,9 +177,14 @@ fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
                 return Some("a grounded boolean as a condition whose sources were not dropped".to_owned());
             }
         }
+        // A method reads the number and its result carries the sources
+        // (GM-4b). One whose result is not grounded would drop them
+        // unseen, and the checker types no such call.
         IrExprKind::BuiltinMethod { receiver, args, .. } => {
-            if std::iter::once(&**receiver).chain(args).any(|operand| grounded_scalar(&operand.ty)) {
-                return Some("a built-in method on a grounded number or boolean, or given one (grounded methods GM-4b)".to_owned());
+            if std::iter::once(&**receiver).chain(args).any(|operand| grounded_scalar(&operand.ty))
+                && !crate::grounded_method_call(&expr.ty, receiver, args)
+            {
+                return Some("a built-in method on a grounded number whose result is not grounded".to_owned());
             }
         }
         _ => corvid_ir::for_each_child_expr(expr, &mut |child| held_by_another |= grounded_scalar(&child.ty)),

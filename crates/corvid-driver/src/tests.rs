@@ -1841,9 +1841,10 @@ agent load(id: String) -> String:
 
     /// Grounded methods GM-2: a builtin method on a grounded heap value
     /// (a string here) runs natively, with its sources attached to the
-    /// result. One on a grounded number is refused by name until GM-4b.
+    /// result. So does one on a grounded number, which is read out of its
+    /// heap value (GM-4b).
     #[test]
-    fn native_ability_takes_a_method_on_a_grounded_string_and_refuses_one_on_a_grounded_number() {
+    fn native_ability_takes_a_method_on_a_grounded_string_and_on_a_grounded_number() {
         let program = |body: &str| {
             format!(
                 "prompt summarize(text: String) -> Grounded<String>:\n    \"\"\"Summarize {{text}}\"\"\"\n\nagent main(text: String) -> String:\n    summary = summarize(text)\n    return {body}\n"
@@ -1855,12 +1856,7 @@ agent load(id: String) -> String:
         }
         let number = "prompt count(text: String) -> Grounded<Int>:\n    \"\"\"Count {text}\"\"\"\n\nagent main(text: String) -> String:\n    n = count(text)\n    return n.to_string()\n";
         let ir = compile_to_ir(number).expect("compile");
-        match native_ability(&ir) {
-            Err(reason @ NotNativeReason::GroundedNumber { .. }) => {
-                assert!(reason.to_string().contains("a built-in method on a grounded number"), "{reason}");
-            }
-            other => panic!("expected GroundedNumber rejection, got {other:?}"),
-        }
+        assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
     }
 
     /// Grounded methods GM-4a: a grounded number is a heap value natively,
