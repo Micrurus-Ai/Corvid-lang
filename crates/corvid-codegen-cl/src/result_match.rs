@@ -18,6 +18,12 @@ fn operand_supported(expr: &IrExpr) -> bool {
         IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => {
             operand_supported(operand)
         }
+        // An operator whose result is a grounded number (GM-4a) reads its
+        // operands' sources from names. In an arm nothing binds them for
+        // it, so each operand is already a name or a literal.
+        IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } if crate::grounded_operator(expr) => {
+            [left, right].into_iter().all(|operand| matches!(operand.kind, IrExprKind::Local { .. } | IrExprKind::Literal(_)))
+        }
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
             if (left.ty == Type::Int && right.ty == Type::Int) || (left.ty == Type::String && right.ty == Type::String)
                 || crate::decimal_methods::is_decimal_binary(*op, &left.ty, &right.ty)
