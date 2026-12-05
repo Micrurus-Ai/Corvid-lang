@@ -24,6 +24,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// (GM-4a). A number or boolean is answered as a new grounded number.
     pub grounded_sources_begin: FuncId,
     pub grounded_sources_add: FuncId,
+    /// `corvid_grounded_sources_derive(op)`: an operator's result carries
+    /// one derived entry holding its operands' chains, as the interpreter
+    /// records it.
+    pub grounded_sources_derive: FuncId,
     pub grounded_sources_attach: FuncId,
     pub string_eq: FuncId,
     pub structural_eq: FuncId,
