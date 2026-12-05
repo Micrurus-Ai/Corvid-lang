@@ -417,3 +417,13 @@ agent main() -> Bool:\n    texts = failure(Ok(3)) == \"ok\" and failure(Err(Some
         true,
     );
 }
+
+/// A `match` on a whole number, a boolean and a text compares each literal
+/// arm with the value, in a native binary as on the interpreter, and a
+/// literal inside `Some(...)` is compared too. The text subject is a
+/// computed value, so the binary must release it, and the leak detector
+/// counts.
+#[test]
+fn a_match_on_a_number_a_boolean_and_a_text() {
+    assert_parity_bool_without_tools(include_str!("literal_match.cor"), true);
+}

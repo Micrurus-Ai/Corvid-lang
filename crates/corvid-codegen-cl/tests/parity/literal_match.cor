@@ -1,0 +1,31 @@
+agent size(n: Int) -> String:
+    return match n:
+        0 -> "none"
+        1 -> "one"
+        -1 -> "owed"
+        _ -> "many"
+
+agent answer(yes: Bool) -> Int:
+    return match yes:
+        true -> 1
+        false -> 0
+
+agent priority(label: String) -> Int:
+    return match label + "":
+        "urgent" -> 3
+        "soon" -> 2
+        other -> other.length()
+
+agent inside(found: Option<Int>) -> Int:
+    return match found:
+        Some(0) -> 100
+        Some(n) if n > 9 -> 10
+        Some(n) -> n
+        None -> -1
+
+agent main() -> Bool:
+    sizes = size(0) == "none" and size(1) == "one" and size(-1) == "owed" and size(7) == "many"
+    answers = answer(true) == 1 and answer(false) == 0
+    labels = priority("urgent") == 3 and priority("soon") == 2 and priority("later") == 5
+    nested = inside(Some(0)) == 100 and inside(Some(12)) == 10 and inside(Some(4)) == 4 and inside(None) == -1
+    return sizes and answers and labels and nested
