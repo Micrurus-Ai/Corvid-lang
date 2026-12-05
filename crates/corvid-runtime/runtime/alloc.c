@@ -375,6 +375,27 @@ const corvid_typeinfo corvid_typeinfo_GroundedNumber = {
     .name = "GroundedNumber",
 };
 
+/* A grounded number or boolean in native code (grounded methods GM-4a):
+ * an 8-byte payload holding the value's bits (an Int, a Float's bits, or
+ * 0 or 1 for a Bool). Its sources are an attestation keyed by this
+ * pointer, as a grounded string's are, and forgotten here: on final
+ * release and collector sweep alike. The bridge installs the callback
+ * before it makes the first one. */
+static void corvid_clear_grounded_number(void* payload) {
+    forget_grounded_pointer(payload);
+    corvid_weak_clear_self(payload);
+}
+
+const corvid_typeinfo corvid_typeinfo_GroundedNumber = {
+    .size = 8,
+    .flags = 0,
+    .destroy_fn = NULL,
+    .trace_fn = corvid_trace_String_fn,
+    .weak_fn = corvid_clear_grounded_number,
+    .elem_typeinfo = NULL,
+    .name = "GroundedNumber",
+};
+
 long long corvid_alloc_count = 0;
 long long corvid_release_count = 0;
 long long corvid_retain_call_count = 0;
