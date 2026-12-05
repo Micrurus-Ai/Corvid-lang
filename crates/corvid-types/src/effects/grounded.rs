@@ -263,6 +263,24 @@ fn expr_is_grounded(
                 if let Some(corvid_resolve::Binding::Decl(def_id)) = resolved.bindings.get(span) {
                     let entry = resolved.symbols.get(*def_id);
                     match entry.kind {
+                        // A record or variant built from grounded values
+                        // holds them, so a field read back out of it is
+                        // grounded (provenance through collections). Every
+                        // argument must be a proven source or a literal:
+                        // one unproven argument could be the field that is
+                        // read, and the analysis does not know which
+                        // field is which.
+                        corvid_resolve::DeclKind::Type | corvid_resolve::DeclKind::Variant => {
+                            let mut proven = false;
+                            for arg in args {
+                                if expr_is_grounded(arg, file, resolved, registry, grounded) {
+                                    proven = true;
+                                } else if !matches!(arg, corvid_ast::Expr::Literal { .. }) {
+                                    return false;
+                                }
+                            }
+                            return proven;
+                        }
                         corvid_resolve::DeclKind::Tool => {
                             if let Some(tool) = find_tool(file, &entry.name) {
                                 // Check if the tool has a grounded effect.
@@ -357,9 +375,16 @@ fn expr_is_grounded(
             // grounded if its operand is grounded.
             expr_is_grounded(operand, file, resolved, registry, grounded)
         }
-        // A list holding a grounded item is grounded (provenance through
-        // collections P1).
-        corvid_ast::Expr::List { items, .. } => items.iter().any(|item| expr_is_grounded(item, file, resolved, registry, grounded)),
+        // A list whose items are all proven sources is grounded
+        // (provenance through collections P1). Every item, because an item
+        // read back out of it is taken as proven: one unproven item among
+        // proven ones would be laundered by the others.
+        corvid_ast::Expr::List { items, .. } => {
+            !items.is_empty() && items.iter().all(|item| expr_is_grounded(item, file, resolved, registry, grounded))
+        }
+        // An item read out of a grounded list, or a value out of a
+        // grounded map.
+        corvid_ast::Expr::Index { target, .. } => expr_is_grounded(target, file, resolved, registry, grounded),
         // A `match` is a proven source when every arm is. A name an arm's
         // pattern binds out of a grounded scrutinee, such as the row in
         // `Some(row)` of a grounded table's `get`, is grounded with it.
