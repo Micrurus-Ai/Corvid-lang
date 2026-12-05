@@ -16,11 +16,22 @@ use std::collections::{BTreeMap, HashSet};
 
 /// Whether native code can decode JSON into `target` and encode it:
 /// every shape the mapping builds or reads for it has a native
-/// representation. `Grounded` is excluded because native code keeps no
-/// provenance to encode, and `JsonValue` has no native form.
+/// representation. `Grounded` is excluded because decoding never
+/// fabricates provenance, on either tier; encoding one is
+/// [`native_json_encodable_type`]. `JsonValue` has no native form.
 pub fn native_public_json_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: false }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: false, grounded: false }.check(target, &mut HashSet::new())
+}
+
+/// Whether native code can encode `target` as JSON: everything it can
+/// decode, and a `Grounded<T>` of those, alone or inside a record, a list
+/// or an option, written `{"value": T, "sources": [...]}` as the
+/// interpreter writes it (grounded methods GM-4c-2). A native grounded
+/// value is a heap value whose sources are found from its address.
+pub fn native_json_encodable_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
+    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
+    Decodable { types: &by_id, secrets: false, grounded: true }.check(target, &mut HashSet::new())
 }
 
 /// Whether `target` has a native JSON form once `Secret` positions are
@@ -30,7 +41,7 @@ pub fn native_public_json_type(target: &Type, types: &[corvid_ir::IrType]) -> bo
 /// `<redacted>` or reveals to the tool (native dispatch N3).
 pub fn native_form_with_secrets(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: true }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: true, grounded: false }.check(target, &mut HashSet::new())
 }
 
 /// Whether native code can make `tool`'s runtime call: every parameter
@@ -51,6 +62,8 @@ pub fn native_runtime_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::I
 struct Decodable<'a, 'types> {
     types: &'a HashMap<DefId, &'types corvid_ir::IrType>,
     secrets: bool,
+    /// Whether a `Grounded<T>` is accepted: for encoding only.
+    grounded: bool,
 }
 
 impl Decodable<'_, '_> {
@@ -63,6 +76,7 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
     let types = rules.types;
     match ty {
         Type::Secret => rules.secrets,
+        Type::Grounded(inner) => rules.grounded && decodable(inner, rules, seen),
         // Native local models NL-1 — a tensor travels in its one JSON form.
         Type::Tensor { .. } => true,
         // NL-2c — a model's `Outputs`, before its rewrite into a record,
@@ -210,7 +224,7 @@ pub(super) fn lower_json_encode(
     span: Span,
 ) -> Result<ClValue, CodegenError> {
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
-    if !native_public_json_type(receiver_ty, &types) {
+    if !native_json_encodable_type(receiver_ty, &types) {
         return Err(CodegenError::not_supported(
             format!(
                 "encoding `{}` as JSON - a type in it has no native form; use the interpreter tier (`corvid run --tier interp`)",

@@ -512,7 +512,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
-            if native_public_json_type(ty, types) {
+            if native_json_encodable_type(ty, types) {
                 Ok(())
             } else {
                 Err(CodegenError::not_supported(
