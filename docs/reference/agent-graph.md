@@ -154,6 +154,12 @@ An **action** entry also has `action`:
 | `assistants` | `{mode, description}` from its `assistants:` line, or `null` when no assistant is offered it. Nothing is offered to an assistant unless the source says so. |
 | `used_by` | Each `form_for` and `button_for` naming the action: its `builder`, the id of the agent or route it is `in`, and its `location`. |
 
+## Developer console
+
+`corvid dev examples/project_board/src/main.cor` serves the graph alongside the action forms. The **Agent graph** section shows entries and routes as roots, with ordered steps under each caller and separate lists for each branch path. A schedule links to the entry it runs. The source position beside each node identifies the declaration or call.
+
+`corvid dev <file> --out console.html` embeds the same document in the exported page. The Rust renderer `corvid_abi::dev_console::emit_dev_console_with_graph(contract, ai, graph)` takes the serializable compiler document and returns the self-contained HTML or a serialization error. Reading the graph requires no running application backend.
+
 ## Not in scope
 
 - A run's actual path. `corvid trace lineage` draws that.

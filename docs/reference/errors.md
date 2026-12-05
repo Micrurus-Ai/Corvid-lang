@@ -237,6 +237,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0730` | `TypeErrorKind::RunRetentionInvalid` | `runs kept:` on a server is not a fixed, positive duration (durable action runs DR-1). |
 | `E0731` | `TypeErrorKind::RunsAtOnceInvalid` | A server's `runs at once:` (durable run concurrency DC-1) is not a whole number from 1 to 256. `owner` is "server `api`" or "action `summarize_archive`". |
 | `E0732` | `TypeErrorKind::KeptTokensNeedKey` | A provider declares `keep_token:` and the identity block declares no `encryption:` key to seal the kept tokens under (user credentials C3a). |
+| `E0733` | `TypeErrorKind::RetriesAnsweredInvalid` | `retries answered for:` outside 1 minute to 720 hours (RA-1). |
 
 ## E08xx: Connectors
 

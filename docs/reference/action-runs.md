@@ -40,6 +40,14 @@ action summarize_archive(folder: String) -> ArchiveReport requires role("staff")
 
 A second run of `summarize_archive` stays `queued` while one works, and runs of other actions take the server's free slots. The count is from 1 to the server's own, and `corvid serve` refuses it on an action that does not run as a durable job.
 
+## Retrying a call safely
+
+A server that declares `retries answered for: 24 hours` keeps each action call's answer for that long. A caller names an attempt with an `Idempotency-Key` header (any 1 to 255 visible characters, such as a UUID) and sends the same key when it retries. The first call runs; a retry from the same person, to the same action, with the same key and the same request body, gets the kept answer (status, headers and body, marked `Idempotent-Replayed: true`) and the action does not run again. That holds after a restart too, since answers are kept in the data directory. A retried run start returns the same run receipt.
+
+- The same key with another input: `422 idempotency_key_reused`.
+- A retry while the first call still runs: `409 retry_in_progress`.
+- A key to a server that declares no `retries answered for:`, or to an action that needs no sign-in: `400`, so no caller believes it is protected when it is not.
+
 ## Reading a run
 
 `GET /runs/<run>` answers the run's current state:
