@@ -706,6 +706,11 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::FieldAccess { target, .. } => scan_expr(target, current_return_ty, context),
         IrExprKind::UnwrapGrounded { value } => scan_expr(value, current_return_ty, context),
         IrExprKind::Index { target, index } => {
+            // Native code does not give a map's sources to what an index
+            // reads out of it yet.
+            if matches!(&target.ty, Type::Grounded(inner) if matches!(inner.as_ref(), Type::Map(_, _))) {
+                return Err(NotNativeReason::UnsupportedMap);
+            }
             scan_expr(target, current_return_ty, context)?;
             scan_expr(index, current_return_ty, context)
         }

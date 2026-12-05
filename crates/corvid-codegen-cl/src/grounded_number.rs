@@ -263,7 +263,10 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
     let made_as_one = match &expr.kind {
         IrExprKind::Local { .. } | IrExprKind::Match { .. } | IrExprKind::TryPropagate { .. } => true,
         // Read out of a list, with one more reference to the same value.
-        IrExprKind::Index { target, .. } => matches!(target.ty, Type::List(_)),
+        // Or out of a grounded list, as a new value with its sources.
+        IrExprKind::Index { target, .. } => {
+            matches!(&target.ty, Type::List(_)) || matches!(&target.ty, Type::Grounded(inner) if matches!(inner.as_ref(), Type::List(_)))
+        }
         IrExprKind::Call { kind, .. } => {
             matches!(kind, IrCallKind::Agent { .. } | IrCallKind::Tool { .. } | IrCallKind::Prompt { .. })
         }

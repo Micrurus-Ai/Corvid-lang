@@ -9710,3 +9710,44 @@ fn a_field_of_an_untrusted_record_is_untrusted() {
     let c = check(&src);
     assert!(!c.errors.is_empty(), "an untrusted field was taken as plain");
 }
+
+#[test]
+fn an_index_into_an_untrusted_list_or_map_is_untrusted() {
+    // An index never drops the taint: the item can be handled like any
+    // untrusted value, and cannot reach a dangerous call's argument.
+    let src = format!(
+        "{TAINTED_LISTS}\ntool fetch_scores(url: String) -> Map<String, Int> uses web_content\n\nagent first(url: String) -> String:\n    pages = fetch_pages(url)\n    score = fetch_scores(url)[\"home\"]\n    if trusted(score.unwrap_or(0) > 3):\n        return trusted(pages[0].trim())\n    return \"quiet\"\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+
+    let src = format!(
+        "{TAINTED_LISTS}\nagent assistant(url: String) -> String:\n    pages = fetch_pages(url)\n    approve Pay(pages[0], 100.0)\n    return pay(pages[0], 100.0)\n"
+    );
+    let c = check(&src);
+    assert!(
+        c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::TaintedDangerousArgument { .. })),
+        "an item of an untrusted list reached a dangerous argument: {:?}",
+        c.errors
+    );
+    // And it is not a plain value.
+    let src = format!("{TAINTED_LISTS}\nagent leak(url: String) -> String:\n    return fetch_pages(url)[0]\n");
+    let c = check(&src);
+    assert!(!c.errors.is_empty(), "an untrusted item was taken as plain");
+}
+
+#[test]
+fn an_index_into_a_grounded_list_or_map_is_grounded() {
+    let prefix = "effect retrieval:\n    data: grounded\n\ntool find_tags(topic: String) -> Grounded<List<String>> uses retrieval\ntool find_counts(topic: String) -> Grounded<Map<String, Int>> uses retrieval\n";
+    // The item carries the list's sources, so an agent may return it as
+    // grounded; a map read is a grounded `Option`.
+    let src = format!(
+        "{prefix}\nagent first(topic: String) -> Grounded<String>:\n    return find_tags(topic)[0]\n\nagent count(topic: String) -> Grounded<Option<Int>>:\n    return find_counts(topic)[\"owl\"]\n"
+    );
+    let c = check(&src);
+    assert!(c.errors.is_empty(), "errors: {:?}", c.errors);
+    // Something that is not a list or a map is still refused by name.
+    let src = format!("{prefix}\ntool find_title(topic: String) -> Grounded<String> uses retrieval\n\nagent bad(topic: String) -> Grounded<String>:\n    return find_title(topic)[0]\n");
+    let c = check(&src);
+    assert!(c.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::TypeMismatch { context, .. } if context == "indexed value")), "{:?}", c.errors);
+}

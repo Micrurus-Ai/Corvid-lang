@@ -190,6 +190,9 @@ A `for` over an untrusted list follows the same rule: each item is
 untrusted, and the body may not hold a dangerous call, because the
 list decides how many times it runs.
 
+A field of an untrusted record and an item read by index
+(`pages[0]`, `scores["home"]`) are untrusted too.
+
 A `match` on an untrusted value follows it too: each part a pattern
 binds is untrusted, and no arm may hold a dangerous call.
 

@@ -664,7 +664,7 @@ fn lower_for(
         // The copy is what the loop reads its items' sources from, so it
         // is given the list's before the list is let go.
         if grounds_items {
-            give_sources(builder, module, runtime, iter_ptr, copy, &iter.ty);
+            super::expr::give_sources(builder, module, runtime, iter_ptr, copy, &iter.ty);
         }
         emit_release(builder, module, runtime, iter_ptr);
         copy
@@ -747,7 +747,7 @@ fn lower_for(
     // An item nothing reads is given no sources: a grounded number would
     // be made only to be dropped.
     let elem_val = if grounds_items && uses_item {
-        give_sources(builder, module, runtime, iter_ptr, elem_val, &slot_ty)
+        super::expr::give_sources(builder, module, runtime, iter_ptr, elem_val, &slot_ty)
     } else {
         elem_val
     };
@@ -834,24 +834,6 @@ fn lower_for(
 
     emit_release(builder, module, runtime, iter_ptr);
     Ok(BlockOutcome::Normal)
-}
-
-/// Give `value`, of the plain type `plain`, the sources of the grounded
-/// heap value `from`, and answer the grounded value: `value` itself, or a
-/// new grounded number with one reference for a number or boolean.
-fn give_sources(
-    builder: &mut FunctionBuilder,
-    module: &mut ObjectModule,
-    runtime: &RuntimeFuncs,
-    from: ClValue,
-    value: ClValue,
-    plain: &Type,
-) -> ClValue {
-    let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
-    builder.ins().call(begin, &[]);
-    let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
-    builder.ins().call(add, &[from]);
-    super::expr::attach_gathered_sources(builder, module, runtime, value, plain)
 }
 
 /// Lower `while cond: body` (slice 45k). Simpler than `for`: the
