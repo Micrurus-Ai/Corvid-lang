@@ -20,7 +20,7 @@ pub use type_names::type_name_among;
 pub mod types;
 
 pub use lower::{ir_database, lower, lower_connector_auth, lower_with_modules};
-pub use expr_visit::{for_each_agent_expr, for_each_expr, walk_expr as for_each_subexpr, walk_stmt as for_each_stmt_expr};
+pub use expr_visit::{for_each_agent_expr, for_each_child as for_each_child_expr, for_each_expr, walk_expr as for_each_subexpr, walk_stmt as for_each_stmt_expr};
 pub use type_visit::for_each_compiled_type_mut;
 pub use types::*;
 

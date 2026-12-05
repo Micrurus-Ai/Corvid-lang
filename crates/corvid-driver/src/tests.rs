@@ -1841,11 +1841,10 @@ agent load(id: String) -> String:
 
     /// Grounded methods GM-2: a builtin method on a grounded heap value
     /// (a string here) runs natively, with its sources attached to the
-    /// result. One on a grounded number is refused by name, because a
-    /// native grounded number is a bare number whose sources cannot be
-    /// found from it; it is never run with another value's sources.
+    /// result. So does one on a grounded number, which is read out of its
+    /// heap value (GM-4b).
     #[test]
-    fn native_ability_takes_a_method_on_a_grounded_string_and_refuses_one_on_a_grounded_number() {
+    fn native_ability_takes_a_method_on_a_grounded_string_and_on_a_grounded_number() {
         let program = |body: &str| {
             format!(
                 "prompt summarize(text: String) -> Grounded<String>:\n    \"\"\"Summarize {{text}}\"\"\"\n\nagent main(text: String) -> String:\n    summary = summarize(text)\n    return {body}\n"
@@ -1857,11 +1856,44 @@ agent load(id: String) -> String:
         }
         let number = "prompt count(text: String) -> Grounded<Int>:\n    \"\"\"Count {text}\"\"\"\n\nagent main(text: String) -> String:\n    n = count(text)\n    return n.to_string()\n";
         let ir = compile_to_ir(number).expect("compile");
-        match native_ability(&ir) {
-            Err(reason @ NotNativeReason::GroundedMethod) => {
-                assert!(reason.to_string().contains("grounded number"), "{reason}");
+        assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
+    }
+
+    /// Grounded methods GM-4a: a grounded number is a heap value natively,
+    /// and the code generator's list says where one may appear. Operators,
+    /// conditions, `+=`, an agent argument and a prompt argument are
+    /// taken; a grounded number inside another value, or handed to
+    /// something that reads a plain number, is refused by name, so no
+    /// lowering path can read its pointer as a number.
+    #[test]
+    fn native_ability_takes_grounded_number_arithmetic_and_refuses_unhandled_uses_by_name() {
+        let program = |extra: &str, body: &str| {
+            format!(
+                "{extra}prompt count(text: String) -> Grounded<Int>:\n    \"\"\"Count {{text}}\"\"\"\n\nprompt label(total: Int) -> String:\n    \"\"\"Label {{total}}\"\"\"\n\nagent twice(n: Grounded<Int>) -> Grounded<Int>:\n    return n + n\n\nagent main(text: String) -> Int:\n    first = count(text)\n    second = count(text)\n{body}"
+            )
+        };
+        let taken = [
+            "    return (first + second * 2).unwrap_discarding_sources()\n",
+            "    if first > second:\n        return 1\n    return 0\n",
+            "    total = first\n    total += second\n    return twice(total).unwrap_discarding_sources()\n",
+            "    if label(first + second) == \"big\":\n        return 1\n    return 0\n",
+            "    if not (first == second):\n        return 1\n    return 0\n",
+        ];
+        for body in taken {
+            let ir = compile_to_ir(&program("", body)).expect("compile");
+            assert!(native_ability(&ir).is_ok(), "{body}: {:?}", native_ability(&ir));
+        }
+        let refused = [
+            ("", "    both = [first, second]\n    return both.length()\n", "a grounded number inside"),
+            ("type Tally:\n    seen: Grounded<Int>\n\n", "    return 0\n", "a grounded number in a field of `Tally`"),
+            ("", "    kept = Some(first)\n    return 0\n", "a grounded number inside"),
+        ];
+        for (extra, body, named) in refused {
+            let ir = compile_to_ir(&program(extra, body)).expect("compile");
+            match native_ability(&ir) {
+                Err(reason @ NotNativeReason::GroundedNumber { .. }) => assert!(reason.to_string().contains(named), "{body}: {reason}"),
+                other => panic!("{body}: expected GroundedNumber rejection, got {other:?}"),
             }
-            other => panic!("expected GroundedMethod rejection, got {other:?}"),
         }
     }
 

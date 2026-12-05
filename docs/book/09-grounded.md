@@ -167,11 +167,13 @@ agent heading(id: String) -> Grounded<String>:
 - `unwrap_discarding_sources()` is the one method that removes them.
 
 Native code runs these calls too, with the sources attached to the
-result. **Narrowed for now:** in native code a method on a grounded number
-or boolean, such as `count.to_string()` on a `Grounded<Int>`, is refused by
-name, because a native grounded number is a bare number whose sources
-cannot be found from it; such a program runs on the interpreter until
-grounded numbers carry their sources natively (grounded methods GM-4).
+result, and a grounded number keeps its own sources there: `first + second`
+carries both operands' sources, in order, in a binary built with
+`corvid build` as it does with `corvid run`, and so does
+`count.to_string()` on a `Grounded<Int>`. **Narrowed for now:** in native
+code a grounded number held inside another value (a record field, a list
+item, an `Option`) is refused by name; such a program runs on the
+interpreter until grounded methods GM-4c is built.
 
 ## Matching a grounded value
 

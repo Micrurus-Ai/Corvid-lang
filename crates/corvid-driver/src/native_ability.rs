@@ -28,10 +28,12 @@ pub enum NotNativeReason {
     /// A dynamic fan-out (B46), which runs on the interpreter until native
     /// fan-out is built (FO-4).
     FanOut,
-    /// A builtin method on a grounded number or boolean, or given one
-    /// (grounded methods GM-2): native code holds it as a bare value whose
-    /// sources cannot be found from it (GM-4).
-    GroundedMethod,
+    /// A use of a grounded number or boolean that native code does not
+    /// compile yet (grounded methods GM-4): the code generator's own list
+    /// (`corvid_codegen_cl::unsupported_grounded_number_use`) names it.
+    GroundedNumber {
+        found: String,
+    },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
     /// A struct built with named fields (`Decision { refund: true, amount }`);
@@ -189,9 +191,9 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
             ),
-            Self::GroundedMethod => write!(
+            Self::GroundedNumber { found } => write!(
                 f,
-                "program calls a built-in method on a grounded number or boolean - its result keeps the value's sources, which native code cannot find from a bare number, so it runs on the interpreter until grounded numbers carry their sources natively (grounded methods GM-4)"
+                "program uses {found} - native code does not carry a grounded number's sources there yet, so it runs on the interpreter (grounded methods GM-4)"
             ),
             Self::Destructure => write!(
                 f,
@@ -349,6 +351,12 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts };
     if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: module.clone() });
+    }
+    // A grounded number is a heap value natively, and the code generator
+    // lists the uses of one it compiles (grounded methods GM-4a). Its list
+    // is asked, so the scan and the lowering cannot disagree.
+    if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
+        return Err(NotNativeReason::GroundedNumber { found });
     }
     for import in &ir.imports {
         match import.source {
@@ -511,18 +519,6 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         // `Page<Item>` responses are interpreter-only in 52c-2.
         IrExprKind::PageNew { .. } => Err(NotNativeReason::PageResponse),
         IrExprKind::TableOp { table, .. } | IrExprKind::TableQuery { table, .. } => Err(NotNativeReason::TableOperation { table: table.name.clone() }),
-        // A builtin method grounded by its receiver or an argument runs
-        // natively with their sources attached to its result (grounded
-        // methods GM-2), when each grounded operand is a heap value. A
-        // grounded number is a bare number natively, whose sources cannot
-        // be found from it, so a method on one is refused, never run with
-        // another value's sources.
-        IrExprKind::BuiltinMethod { receiver, args, .. }
-            if corvid_codegen_cl::grounded_method_call(&expr.ty, receiver, args)
-                && std::iter::once(&**receiver).chain(args).any(|operand| corvid_codegen_cl::grounded_scalar(&operand.ty)) =>
-        {
-            Err(NotNativeReason::GroundedMethod)
-        }
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListFirst | corvid_types::BuiltinMethodKind::ListLast,
             receiver,

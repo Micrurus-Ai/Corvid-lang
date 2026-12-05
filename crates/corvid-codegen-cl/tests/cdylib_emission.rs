@@ -50,6 +50,32 @@ agent grounded_swap(name: String) -> Grounded<String>:
     return grounded_echo(name).replace("me", lookup_suffix("you"))
 "#;
 
+const GROUNDED_NUMBER_SRC: &str = r#"
+effect retrieval:
+    data: grounded
+
+tool count_a(n: Int) -> Grounded<Int> uses retrieval
+tool count_b(n: Int) -> Grounded<Int> uses retrieval
+
+pub extern "c"
+agent first_count(a: Int, b: Int) -> Grounded<Int>:
+    first = count_a(a)
+    second = count_b(b)
+    return first
+
+pub extern "c"
+agent both_counts(a: Int, b: Int) -> Grounded<Int>:
+    first = count_a(a)
+    second = count_b(b)
+    return first + second
+
+pub extern "c"
+agent digits_of_first(a: Int, b: Int) -> Grounded<Int>:
+    first = count_a(a)
+    second = count_b(b)
+    return first.to_string().length()
+"#;
+
 struct FrontendBundle {
     file: File,
     resolved: Resolved,
@@ -458,6 +484,56 @@ fn cdylib_grounded_string_return_exposes_attestation_handle() {
             grounded(b"grounded_swap", "lookup-me"),
             ("lookup-you".to_string(), vec!["grounded_echo".to_string(), "lookup_suffix".to_string()])
         );
+    }
+}
+
+/// Grounded methods GM-4a: a grounded number keeps its own sources in a
+/// library. Returning the first of two grounded numbers gives the host the
+/// first one's sources, and a sum gives both, in operand order. A built-in
+/// method on a grounded number (GM-4b) reads the number and its result
+/// carries that number's sources.
+#[test]
+fn cdylib_grounded_number_return_carries_its_own_sources() {
+    let tools_lib = test_tools_lib_path();
+    let produced = build_cdylib_with_extra_libs(GROUNDED_NUMBER_SRC, "grounded_number_cdylib", &[tools_lib]);
+    // SAFETY: symbols are loaded from the just-built library and invoked with valid ABI values.
+    unsafe {
+        let lib = load_library_leaked(&produced);
+        let grounded_sources: libloading::Symbol<unsafe extern "C" fn(u64, *mut *const c_char, usize) -> i32> =
+            lib.get(b"corvid_grounded_sources").expect("resolve corvid_grounded_sources");
+        let grounded_release: libloading::Symbol<unsafe extern "C" fn(u64)> =
+            lib.get(b"corvid_grounded_release").expect("resolve corvid_grounded_release");
+        type CorvidToolFn =
+            unsafe extern "C" fn(args_json: *const c_char, args_len: usize, user_data: *mut std::ffi::c_void) -> *mut c_char;
+        // Each tool answers with its one argument.
+        unsafe extern "C" fn first_arg(args_json: *const c_char, args_len: usize, _user_data: *mut std::ffi::c_void) -> *mut c_char {
+            let bytes = std::slice::from_raw_parts(args_json as *const u8, args_len);
+            if bytes.len() < 2 || bytes[0] != b'[' || bytes[bytes.len() - 1] != b']' {
+                return std::ptr::null_mut();
+            }
+            CString::new(bytes[1..bytes.len() - 1].to_vec()).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+        }
+        let register_tool: libloading::Symbol<unsafe extern "C" fn(*const c_char, Option<CorvidToolFn>, *mut std::ffi::c_void)> =
+            lib.get(b"corvid_register_tool").expect("resolve corvid_register_tool");
+        for tool in ["count_a", "count_b"] {
+            let name = CString::new(tool).unwrap();
+            register_tool(name.as_ptr(), Some(first_arg), std::ptr::null_mut());
+        }
+        let mut counted = |agent: &[u8]| -> (i64, Vec<String>) {
+            let call: libloading::Symbol<unsafe extern "C" fn(i64, i64, *mut u64, *mut u64) -> i64> =
+                lib.get(agent).expect("resolve the agent");
+            let (mut handle, mut observation) = (0u64, 0u64);
+            let number = call(7, 30, &mut handle as *mut u64, &mut observation as *mut u64);
+            assert_ne!(handle, 0, "a grounded result has a handle");
+            let mut source_ptrs = [std::ptr::null(); 4];
+            let count = grounded_sources(handle, source_ptrs.as_mut_ptr(), source_ptrs.len());
+            let sources = source_ptrs[..count as usize].iter().map(|s| CStr::from_ptr(*s).to_str().unwrap().to_owned()).collect();
+            grounded_release(handle);
+            (number, sources)
+        };
+        assert_eq!(counted(b"first_count"), (7, vec!["count_a".to_string()]), "the first number's own sources");
+        assert_eq!(counted(b"both_counts"), (37, vec!["count_a".to_string(), "count_b".to_string()]), "both operands' sources");
+        assert_eq!(counted(b"digits_of_first"), (1, vec!["count_a".to_string()]), "a method on the first number carries its sources");
     }
 }
 
