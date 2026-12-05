@@ -1,0 +1,36 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+identity users:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+
+prompt classify(text: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify {text}"
+
+action classify_all(first: String) -> List<String> requires permission("board.edit"):
+    return parallel for text in [first, "second"], at most 2:
+        classify(text)
+
+traces: none
+
+server progress:
+    runs kept: 168 hours
+    runs at once: 4
+    route GET "/" -> html:
+        return ui.page("Batch summaries", [
+            View("<section id='batch' data-corvid-form-region data-corvid-form-progress data-corvid-form-resume>"),
+            View(button_for(classify_all, "first", "Classify")),
+            View("<p role='status' data-corvid-form-status></p><pre data-corvid-form-result></pre></section>")
+        ])

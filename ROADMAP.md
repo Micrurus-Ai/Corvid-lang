@@ -2,6 +2,13 @@
 
 Frontend stream views reuse the existing route stream events and public JSON item encoding. The [frontend work order](docs/frontend-roadmap.md#active-frontend-work-order) tracks browser verification and wider renderer support.
 
+- [x] Restore an authorized run handle when a named progress region opts into reopening. Read persisted durable fan-out counts through the same stream and show the result after success, failure or cancellation.
+- [ ] **A form that submits a durable action without the progress opt-in fails.** The action contract marks an action that runs only as a durable job (`progress.durable`), and the server answers such a call `409 respond_async_required` unless the caller asks for a run receipt. The form script asks only when its region carries `data-corvid-form-progress` and the submit is not made by a browser assistant, so every other form on a durable action shows "Request failed. Try again.", and an assistant submitting through the form always fails. Stronger: the form asks for a receipt whenever the contract says the action is durable, follows the run, and has a check that covers a form without the opt-in. Found 2026-12-05 in review; not fixed there because no check covers that path yet.
+- [ ] Harden live progress in the browser. A `502`, `503` or `429` on a reconnect ends tracking for good while the run continues, and only a region with `data-corvid-form-resume` has a way back. With the server unreachable the page retries at the browser's fixed interval with no backoff and reads "Reconnecting…" indefinitely. Every snapshot rewrites one long sentence in the status region, so a 40-item fan-out is announced dozens of times to a screen reader, with compiler labels and internal group ids in the text. Stronger: retry a transient failure with backoff and a limit, announce at a readable pace in plain words, and offer a cancel control (the contract already has the endpoint).
+- [ ] Verify nested, repeated and zero-item fan-out groups against a live server. They are covered by the protocol fixture (`scripts/check_fan_out_progress.mjs`) only, and that fixture runs in no workflow.
+
+The [live fan-out form](docs/proposals/live-fan-out-progress.md#opt-in-from-a-browser-form) uses the action contract's progress preference so authors can choose which forms display intermediate counts. The frontend work order links the hosted Edge receipt for live counts, reconnect and terminal outcomes.
+
 ## Releases
 
 The one release plan for every session: each version's theme, the backend and AI tasks and the frontend tasks it needs, and its status. Decided by the owner 2026-11-28.
@@ -30,7 +37,9 @@ Frontend development has confirmed the pairings below. The [frontend release que
 - [x] Visible agent activity on the board (AA-3, 2026-12-04): `ui.activity_history` shows the person's history, with Confirm, Decline and Undo. [Agent activity](docs/proposals/agent-activity.md#slices)
 - [ ] Exercise the activity panel's review half in Edge. The board has no approval-gated action, so a reviewer's pending, approved and denied states, and a confirmation that then waits for a reviewer, are checked by the backend tests only. Stronger: an approval-gated action in a browser check, showing the person's confirmation and the reviewer's approval apart.
 
-
+- [x] Verified the developer console's project-board graph in Edge. The console renders the compiler's ordered step tree so the displayed connections follow the same analysis as `corvid graph`. [Console verification](scripts/verify_agent_graph_console.py)
+- [ ] Widen the console's agent graph. It shows nodes, their order and their connections. It does not yet show what the graph document also carries: each step's effects, worst-case cost, loop iteration counts, `requires`, and whether an action is offered to assistants. Three renderer paths have no check, because the project board has no schedule and no unreached declaration: the schedule link, the never-reached list and an action's used-by rows. Stronger: show those fields, and verify the three paths on a fixture that has them.
+- [ ] Run the frontend browser checks on pull requests. `scripts/verify_agent_graph_console.py`, `scripts/verify_fan_out_progress.py` and `scripts/verify_declared_screen_state.py` run only when the Edge workflow is started by hand, so a regression in the console or the form scripts does not fail a required check. Stronger: their HTTP-only halves run in the pull request workflow, and the Edge halves on a schedule.
 - [x] RT-5. Verified Corvid and generated TypeScript action calls over an authenticated live WebSocket, including approval, refused calls and a lost reply with no repeated mutation. [Design and acceptance](docs/proposals/live-action-dispatch.md)
 
 - [x] Generate typed ordinary HTTP routes and uploads from the application contract, including raw bytes, cursor pages, HTML and streamed replies. [Calling HTTP routes](sdk/typescript/README.md#calling-http-routes)

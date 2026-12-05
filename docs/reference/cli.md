@@ -12,6 +12,8 @@ overview.
 
 ## Live client transport
 
+Add `data-corvid-form-progress` to a `data-corvid-form-region` containing a generated action form, a `role="status" data-corvid-form-status` element and a `data-corvid-form-result` element. When the contract advertises progress, the browser sends its preference on the POST and follows the admitted run's same-origin event stream. Each group shows finished, succeeded, errored, cancelled, running and pending counts. Queued and waiting states keep the subscription open. Reconnect uses GET. To reopen the same run after closing the page, give the region a stable HTML `id` and add `data-corvid-form-resume`. The current page URL then includes the handle in its fragment. Opening it repeats the authorized reads. A terminal snapshot triggers a status GET and the form renders `result.status` and `result.body`. A refused read asks the person to sign in or check access. A missing run is reported as unavailable or expired. Forms without the opt-in or capability keep their existing flow. [Runnable form](../../scripts/fan_out_progress.cor) and [Served protocol](../proposals/live-fan-out-progress.md#backend-as-built-2026-12-03)
+
 `corvid contract app` publishes each live declaration's `server`, `name`,
 `path`, ordered `path_params`, `row_type`, ordered `key_fields` and policy.
 Look up `row_type` in `types` for its public JSON fields. Both `route` and

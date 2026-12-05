@@ -1,6 +1,6 @@
 # Retried action calls answer once (proposed 2026-12-03)
 
-**Status:** proposed. Shared grammar and contract surface, so it goes to frontend development first and is built after one working day without objection.
+**Status:** RA-1 built 2026-12-04, after a working day without objection; RA-2 next. Shared grammar and contract surface, sent to frontend development on 2026-12-03.
 **Roadmap:** the follow-up the [shared actions](shared-actions.md) proposal names in its non-scope: "Idempotency keys for retried calls".
 
 ## The problem
@@ -48,8 +48,13 @@ server shop:
 
 ## Slices
 
-- [ ] RA-1. Grammar, check (1 minute to 720 hours), the contract field, and the server's kept answers with the three refusals, for `POST /actions/<name>` on SQLite-backed and in-memory servers, with tests for a replay, a reused key, a retry in progress, an undeclared program, and a restart.
-- [ ] RA-2. Durable runs return their receipt on a retried start; `corvid act --server` sends a key; the TypeScript client (frontend development's half).
+- [x] RA-1, built 2026-12-04. Grammar (`retries_answered`), check (`E0733`), the contract's `retries`, and `answered_calls.sqlite` beside the activity history (in memory without a data directory), swept at start. As built, beyond the design above:
+  - **An action that needs no sign-in refuses a key** (`400 retries_need_sign_in`): its callers cannot be told apart, so one caller's key could be answered with another's kept answer. Starting a run on such an action is refused for the same reason (`respond_async_needs_sign_in`).
+  - **A call that never finished frees its key after ten minutes,** so a server stopped mid-call does not hold a key for the whole declared time.
+  - **The input is the request's bytes and media type,** so a retry must resend exactly what it sent.
+  - **The kept answer is the whole response** (status, headers except `Set-Cookie`, body), so a durable run's start returns the same run receipt to a retry with no code of its own.
+  - Tests: `a_retried_call_answers_once_and_misuse_is_refused` (replay with `Idempotent-Replayed`, one run, `422`, `400` without sign-in, kept across a restart), `a_key_to_a_server_that_keeps_no_answers_is_refused`, the store's own tests and the range test.
+- [ ] RA-2. `corvid act --server` sends a key; the TypeScript client (frontend development's half). A durable run's receipt is already returned to a retried start by RA-1.
 
 ## Not in scope
 

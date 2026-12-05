@@ -82,19 +82,22 @@ async function showLiveReceipt(form, reply) {
 }
 
 async function submit(form, button, destination, region, status, output, agentInvoked) {
-    if (pending.has(form)) return "Submission already in progress.";
+    if (pending.has(form) || pending.has(region)) return "Submission already in progress.";
     pending.add(form);
+    const tracksProgress = region.hasAttribute("data-corvid-form-progress");
+    if (tracksProgress) pending.add(region);
     const disable = button && !agentInvoked && !button.disabled;
     try {
         const body = new URLSearchParams(new FormData(form, button ?? undefined));
         if (disable) button.disabled = true;
         status.textContent = "Submitting action...";
         const action = form.dataset.corvidAction;
-        const call = liveFormActions.has(action) && !agentInvoked && form.hasAttribute("data-corvid-receipt-field")
+        const prefer = !agentInvoked && tracksProgress && progressCapabilities.get(action)?.prefer;
+        const call = !prefer && liveFormActions.has(action) && !agentInvoked && form.hasAttribute("data-corvid-receipt-field")
             ? callOnLivePage(location.origin, action, { form: body.toString() }) : undefined;
         const response = await (call ?? fetch(destination, {
             method: "POST", mode: "same-origin", redirect: "error", body,
-            headers: withCsrf("POST", {})
+            headers: withCsrf("POST", prefer ? {Prefer: prefer, Accept: "application/json"} : {})
         }));
         if (response.corvidFormError !== undefined) {
             status.textContent = response.corvidFormError;
@@ -104,6 +107,15 @@ async function submit(form, button, destination, region, status, output, agentIn
             status.textContent = response.status === 403 ? "Permission denied. Check your access." :
                 response.status === 401 ? "Sign in to continue." : "Request failed. Try again.";
             return status.textContent;
+        }
+        if (action && !agentInvoked && response.status === 202 &&
+            response.headers.get("Content-Type")?.split(";")[0] === "application/json") {
+            const receipt = await response.clone().json();
+            if (receipt?.kind === "action_run") {
+                const { rememberRun, showRunProgress } = await import("./action-progress.js");
+                if (prefer) rememberRun(region, action, receipt.run);
+                return await showRunProgress(response, receipt, status, output);
+            }
         }
         if (form.hasAttribute("data-corvid-receipt-field")) {
             const receipt = await response.json();
@@ -134,6 +146,40 @@ async function submit(form, button, destination, region, status, output, agentIn
         return status.textContent;
     } finally {
         pending.delete(form);
+        if (tracksProgress) pending.delete(region);
         if (disable) button.disabled = false;
     }
 }
+
+// Restore through authorized reads when a named region opted into a reopenable URL.
+async function resumeProgress() {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const run = fragment.get("corvid-run");
+    if (!run || !/^[A-Za-z0-9_-]+$/.test(run)) return;
+    const region = document.getElementById(fragment.get("region"));
+    if (!region?.matches("[data-corvid-form-region][data-corvid-form-progress][data-corvid-form-resume]")) return;
+    const action = fragment.get("action");
+    const form = Array.from(region.querySelectorAll("form[data-corvid-action]"))
+        .find(form => form.dataset.corvidAction === action);
+    const capability = progressCapabilities.get(action);
+    const status = region.querySelector("[data-corvid-form-status]");
+    const output = region.querySelector("[data-corvid-form-result]");
+    if (!form || !capability || !status || pending.has(region)) return;
+    pending.add(region);
+    const buttons = Array.from(form.elements).filter(el => el.type === "submit" && !el.disabled);
+    for (const button of buttons) button.disabled = true;
+    try {
+        const { resumeRun } = await import("./action-progress.js");
+        await resumeRun(run, action, capability, status, output);
+    } catch {
+        status.textContent = "The action status is unavailable.";
+    } finally {
+        pending.delete(region);
+        for (const button of buttons) button.disabled = false;
+    }
+}
+resumeProgress();
+window.addEventListener("pageshow", event => { if (event.persisted) resumeProgress(); });
+window.addEventListener("hashchange", event => {
+    if ([event.oldURL, event.newURL].some(url => new URL(url).hash.startsWith("#corvid-run="))) location.reload();
+});

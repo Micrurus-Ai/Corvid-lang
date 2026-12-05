@@ -1,0 +1,38 @@
+import "std:ui" as ui
+import "std:ui" use View
+
+identity users:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+prompt answer(q: String) -> String:
+    "Answer {q}."
+
+action summarize(first: String) -> String requires permission("board.edit"):
+    parallel:
+        a = answer(first)
+        b = answer("quick")
+    return a + " " + b
+
+action summarize_each(first: String) -> List<String> requires permission("board.edit"):
+    return parallel for item in [first, "two", "three"], at most 1:
+        answer(item)
+
+action next_page(page: Int) -> Int requires anyone:
+    return page + 1
+
+traces: none
+
+server progress:
+    route GET "/" -> html:
+        return ui.page("Summaries", [
+            View("<section data-corvid-form-region data-corvid-form-progress>"),
+            View(button_for(summarize, "held", "Summarize")),
+            View(button_for(summarize_each, "fail", "Fail first item")),
+            View(button_for(next_page, 1, "Next page")),
+            View("<p role='status' data-corvid-form-status></p><pre data-corvid-form-result></pre></section>")
+        ])

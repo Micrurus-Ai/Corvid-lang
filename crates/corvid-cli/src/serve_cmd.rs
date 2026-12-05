@@ -67,6 +67,7 @@ use libloading::{Library, Symbol};
 
 use crate::request_text::{coerce_str_to_value, urlencoded_record};
 
+mod answered_calls;
 mod action_runs;
 mod durable_runs;
 pub(crate) mod held_requests;
@@ -148,6 +149,9 @@ struct ServeState {
     /// approval and execution kept apart (agent activity AA-1). Durable in
     /// the data directory.
     activity: Arc<corvid_runtime::activity::ActivityStore>,
+    /// Kept answers for retried action calls (RA-1), opened only when a
+    /// server declares `retries answered for:`.
+    answered_calls: Option<Arc<answered_calls::AnsweredCalls>>,
     /// The Application Contract JSON, served at `/.well-known/corvid`
     /// so clients + tooling discover the surface from the live backend
     /// (slice 51r). `{}` when the contract could not be built.
@@ -269,6 +273,27 @@ pub(crate) fn cmd_serve(
     });
     // Agent activity AA-1: one record per action call, durable beside the
     // approval queue, so a person's history survives a restart.
+    // Retried action calls answer once (RA-1): kept beside the activity
+    // history, for the time the source declares.
+    let answered_calls = match ir.servers.iter().find_map(|server| server.retries_answered_ms) {
+        Some(kept_ms) => {
+            let path = data_dir.as_ref().map(|dir| dir.join("answered_calls.sqlite"));
+            match answered_calls::AnsweredCalls::open(path.as_deref(), kept_ms) {
+                Ok(calls) => {
+                    // Answers kept past the declared time go when serve starts.
+                    if let Err(problem) = calls.sweep(corvid_runtime::tracing::now_ms()) {
+                        eprintln!("corvid serve: old answers for retried calls could not be removed: {problem}");
+                    }
+                    Some(Arc::new(calls))
+                }
+                Err(problem) => {
+                    eprintln!("error: {} cannot keep answers for retried calls: {problem}", file.display());
+                    return Ok(1);
+                }
+            }
+        }
+        None => None,
+    };
     let activity = Arc::new(match &data_dir {
         Some(dir) => corvid_runtime::activity::ActivityStore::open(dir.join("activity.sqlite"))
             .context("open the durable activity store for `corvid serve`")?,
@@ -526,10 +551,20 @@ pub(crate) fn cmd_serve(
         let mime = "text/javascript; charset=utf-8";
         let ordinary: Vec<_> = contract.actions.iter().filter(|action| !action.callable.capabilities.streaming)
             .map(|action| &action.callable.name).collect();
-        let forms = Bytes::from(format!("const liveFormActions = new Set({});\n{}", serde_json::to_string(&ordinary)?,
-            include_str!("serve_cmd/action-forms.js")));
+        let progress: Vec<_> = contract.actions.iter().filter_map(|action| {
+            action.progress.as_ref().map(|capability| (&action.callable.name, capability))
+        }).collect();
+        let forms = Bytes::from(format!(
+            "const liveFormActions = new Set({});\nconst progressCapabilities = new Map({});\n{}",
+            serde_json::to_string(&ordinary)?,
+            serde_json::to_string(&progress)?,
+            include_str!("serve_cmd/action-forms.js")
+        ));
         page_scripts.action_forms = Some(browser_asset::PageScripts::tag("action-forms.js", &forms));
         compiled_assets.push(("action-forms.js", mime, forms));
+        compiled_assets.push(("action-progress.js", mime, Bytes::from_static(include_bytes!(
+            "serve_cmd/action-progress.js"
+        ))));
         if !ir.servers.iter().flat_map(http_routes).any(|route|
             route.method == HttpMethod::Get && route.path == "/target/wasm/project-board.js") {
             compiled_assets.push(("project-board.js", mime, Bytes::from_static(include_bytes!(
@@ -647,6 +682,7 @@ pub(crate) fn cmd_serve(
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
+        answered_calls,
         contract_json,
         openapi_json,
         // Share the ONE AuthContext with the app-route enforcement path
