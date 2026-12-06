@@ -1666,3 +1666,97 @@ async fn the_default_models_context_window_applies_on_both_tiers() {
         .collect();
     assert_eq!(native_requests, interpreted_requests, "both tiers send the same fitted conversation");
 }
+
+/// A grounded number used as an index chooses what is read, so the item
+/// carries its sources, after the list's when the list is grounded too,
+/// in a built binary as on the interpreter: an item a grounded index chose
+/// out of a plain list is grounded by the index alone. Native code once
+/// refused a grounded index by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grounded_index_grounds_what_it_reads_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt find_rank(topic: String) -> Grounded<Int> uses retrieval:
+    """Rank of {topic}"""
+
+prompt find_tags(topic: String) -> Grounded<List<String>> uses retrieval:
+    """Tags for {topic}"""
+
+prompt find_sizes(topic: String) -> Grounded<List<Int>> uses retrieval:
+    """Sizes for {topic}"""
+
+type Picks:
+    chosen: Grounded<String>
+    picked: Grounded<String>
+    size: Grounded<Int>
+
+agent main() -> String:
+    rank = find_rank("birds")
+    tags = find_tags("birds")
+    sizes = find_sizes("birds")
+    plain = ["a", "bcd", "ef"]
+    picks = Picks(tags[rank], plain[rank], sizes[rank])
+    return picks.to_json()
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a grounded index runs natively");
+
+    let adapter = MockAdapter::new("mock-1")
+        .reply("find_rank", serde_json::json!(1))
+        .reply("find_tags", serde_json::json!(["tit", "wren"]))
+        .reply("find_sizes", serde_json::json!([10, 20]));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"find_rank": 1, "find_tags": [["tit", "wren"]], "find_sizes": [[10, 20]]}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let form = |text: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        without_times(&mut value);
+        value
+    };
+    let native = form(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, form(interpreted.as_ref()), "both tiers write the same form");
+    let source = |name: &str| serde_json::json!({ "kind": "retrieval", "name": name });
+    assert_eq!(native["chosen"], serde_json::json!({ "value": "wren", "sources": [source("find_tags"), source("find_rank")] }), "the list's sources, then the index's");
+    assert_eq!(native["picked"], serde_json::json!({ "value": "bcd", "sources": [source("find_rank")] }), "a plain list's item is grounded by the index");
+    assert_eq!(native["size"], serde_json::json!({ "value": 20, "sources": [source("find_sizes"), source("find_rank")] }));
+}

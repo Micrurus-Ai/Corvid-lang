@@ -855,9 +855,9 @@ agent main() -> Grounded<String>:
     let names: Vec<&str> = grounded.sources().iter().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["find_tags", "find_rank"], "the list's sources, then the index's");
 
-    // Native code does not carry a grounded index's sources yet: the
-    // program is refused by name and runs on the interpreter.
-    assert!(corvid_driver::native_ability(&ir).is_err(), "a grounded index is not native yet");
+    // Native code carries a grounded index's sources too
+    // (`a_grounded_index_grounds_what_it_reads_on_both_tiers`).
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a grounded index runs natively");
 }
 
 /// A value that carries a confidence below 1.0 is still the value its
