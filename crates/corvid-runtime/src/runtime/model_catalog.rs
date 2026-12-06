@@ -297,6 +297,32 @@ impl Runtime {
             .and_then(|model| model.version.clone())
     }
 
+    /// Record that a `progressive` stage's answer fell below its threshold
+    /// and the next stage is asked (`ProgressiveEscalation`). Both tiers
+    /// record through this.
+    pub fn record_progressive_escalation(&self, prompt: &str, from_stage: usize, confidence_observed: f64, threshold: f64) {
+        self.tracer().emit(crate::TraceEvent::ProgressiveEscalation {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            from_stage,
+            to_stage: from_stage + 1,
+            confidence_observed,
+            threshold,
+        });
+    }
+
+    /// Record that a `progressive` prompt reached its last stage after
+    /// every earlier one fell short (`ProgressiveExhausted`).
+    pub fn record_progressive_exhausted(&self, prompt: &str, stages: Vec<String>) {
+        self.tracer().emit(crate::TraceEvent::ProgressiveExhausted {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            stages,
+        });
+    }
+
     /// Choose between a `rollout`'s variant and its baseline for one call
     /// of `prompt`, and record the choice (`AbVariantChosen`). The
     /// interpreter and native code both choose through this, so a rollout

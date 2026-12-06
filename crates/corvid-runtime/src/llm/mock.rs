@@ -202,6 +202,10 @@ pub struct EnvVarMockAdapter {
     /// The batches checked in this process (batch requests BR-3): each is
     /// running, 0 of 1, on its first check, and answered after.
     batches_checked: Mutex<std::collections::HashSet<String>>,
+    /// `CORVID_TEST_MOCK_LLM_CONFIDENCE`: a JSON object mapping a prompt's
+    /// name to the confidence every answer to it reports, so a test can
+    /// drive a clause that reads one (`progressive`).
+    confidences: HashMap<String, f64>,
     /// `CORVID_TEST_MOCK_LLM_REQUESTS`: a file each request is written to,
     /// one JSON line each, so a test can see what a built binary sent.
     requests_log: Option<std::path::PathBuf>,
@@ -284,6 +288,10 @@ impl EnvVarMockAdapter {
             latencies_ms: Mutex::new(latencies_ms),
             usage,
             batches_checked: Mutex::default(),
+            confidences: std::env::var("CORVID_TEST_MOCK_LLM_CONFIDENCE")
+                .ok()
+                .and_then(|raw| serde_json::from_str::<HashMap<String, f64>>(&raw).ok())
+                .unwrap_or_default(),
             requests_log: std::env::var_os("CORVID_TEST_MOCK_LLM_REQUESTS").map(std::path::PathBuf::from),
         }
     }
@@ -320,6 +328,7 @@ impl LlmAdapter for EnvVarMockAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         let prompt = req.prompt;
         self.log_request(req);
+        let confidence = self.confidences.get(prompt).copied();
         let usage = self.usage.clone();
         let value = {
             let mut replies = self.replies.lock().unwrap();
@@ -360,7 +369,10 @@ impl LlmAdapter for EnvVarMockAdapter {
                 response_wrap_start.elapsed().as_nanos() as u64,
                 Ordering::Relaxed,
             );
-            Ok(LlmResponse::new(value, usage))
+            Ok(match confidence {
+                Some(confidence) => LlmResponse::with_confidence(value, usage, confidence),
+                None => LlmResponse::new(value, usage),
+            })
         })
     }
 }

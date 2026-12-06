@@ -272,7 +272,8 @@ pub(super) fn lower_prompt_call(
 
     // A clause native code does not honour is refused by name, never
     // ignored (see `prompt_support`).
-    if let Some(clause) = crate::prompt_support::native_prompt_refusal(&prompt) {
+    let declared_types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
+    if let Some(clause) = crate::prompt_support::native_prompt_refusal(&prompt, &declared_types) {
         return Err(CodegenError::not_supported(
             format!("prompt `{}` declares {clause}, which runs on the interpreter tier for now", prompt.name),
             span,
@@ -576,6 +577,29 @@ pub(super) fn lower_prompt_call(
     };
     let prompt_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
     let cacheable = builder.ins().iconst(I64, i64::from(prompt.cacheable));
+    // `progressive:` stages, each with its model's own sampling, for the
+    // runtime to ask in turn.
+    let stages_text = if prompt.progressive.is_empty() {
+        String::new()
+    } else {
+        let stages: Vec<serde_json::Value> = prompt
+            .progressive
+            .iter()
+            .map(|stage| {
+                let own = prompt.sampling(model_decl(&stage.model_name));
+                serde_json::json!({
+                    "model": stage.model_name,
+                    "threshold": stage.threshold,
+                    "temperature": own.temperature,
+                    "top_p": own.top_p,
+                    "max_tokens": own.max_tokens,
+                })
+            })
+            .collect();
+        serde_json::Value::Array(stages).to_string()
+    };
+    let progressive = emit_string_const(builder, module, runtime, &stages_text, span)?;
+    let effect_confidence = builder.ins().f64const(prompt.effect_confidence);
     // A judge's guard is the runtime's to run, after each decoded answer.
     let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
     let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
@@ -623,6 +647,8 @@ pub(super) fn lower_prompt_call(
             judge_min,
             cache_prefix_bytes,
             required_output_format,
+            progressive,
+            effect_confidence,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

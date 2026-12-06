@@ -33,6 +33,18 @@ use std::time::Instant;
 // compile time and embeds it as a literal. Same prompt body, much
 // better LLM behavior because the model has the type contract.
 // ------------------------------------------------------------
+/// One stage of a `progressive:` prompt, as the compiler writes it: the
+/// stage's model, the confidence its answer must reach (none for the last
+/// stage), and that model's resolved sampling.
+#[derive(serde::Deserialize)]
+struct ProgressiveStage {
+    model: String,
+    threshold: Option<f64>,
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+    max_tokens: Option<u64>,
+}
+
 /// `route_arm` for a call whose model was chosen by name with no route
 /// arm: a `rollout`'s variant or baseline.
 const NAMED_WITHOUT_ARM: i64 = -3;
@@ -160,6 +172,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // The prompt's `output_format:`, which a model chosen by a route arm
     // or a rollout must produce; empty for none.
     required_output_format: CorvidString,
+    // `progressive:` stages as JSON, each `{"model", "threshold",
+    // "temperature", "top_p", "max_tokens"}` with its model's resolved
+    // sampling; empty when the prompt has none. And the prompt's declared
+    // confidence, which an answer's confidence never exceeds.
+    progressive: CorvidString,
+    effect_confidence: f64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -219,8 +237,44 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
         }
     }
-    let mut attempt_rendered = rendered.clone();
+    // A `progressive` prompt asks each stage's model in turn and keeps the
+    // first answer whose confidence reaches the stage's threshold, as the
+    // interpreter does; any other prompt is one stage with no threshold.
+    let stages: Vec<ProgressiveStage> = {
+        let text = unsafe { borrow_corvid_string(&progressive) };
+        if text.is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(text)
+                .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` stages are not JSON: {err}"))
+        }
+    };
+    let progressive_models: Vec<String> = stages.iter().map(|stage| stage.model.clone()).collect();
+    let single = [ProgressiveStage { model: model.clone(), threshold: None, temperature: sampling.temperature, top_p: sampling.top_p, max_tokens: sampling.max_tokens }];
+    let is_progressive = !stages.is_empty();
+    let stages: &[ProgressiveStage] = if is_progressive { &stages } else { &single };
     let mut last_failure = String::new();
+    'stages: for (stage_index, stage) in stages.iter().enumerate() {
+    let model = stage.model.clone();
+    let sampling = crate::llm::SamplingParams { temperature: stage.temperature, top_p: stage.top_p, max_tokens: stage.max_tokens };
+    if is_progressive {
+        let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
+        if let Err(e) = state.corvid_runtime().select_named_model_recorded(
+            &prompt_name,
+            &model,
+            (!required_output_format.is_empty()).then_some(required_output_format),
+            crate::estimate_tokens(&rendered),
+            completion,
+            None,
+            Some(stage_index),
+        ) {
+            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+            return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+        }
+    }
+    let mut attempt_rendered = rendered.clone();
+    last_failure.clear();
     for attempt in 0..=repair_attempts.max(0) {
         // A repair retry asks again because the answer was unusable, so it
         // is never answered from the cache nor kept in it, as on the
@@ -228,8 +282,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let through_cache = cacheable != 0 && attempt == 0;
         // Every attempt marks the same point, as on the interpreter.
         let cache_point = usize::try_from(cache_prefix_bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes });
+        let mut reply_confidence = 1.0_f64;
         let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, sampling) {
             Ok(response) => {
+                reply_confidence = response.confidence.unwrap_or(1.0);
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
@@ -285,6 +341,22 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                         }
                     }
                 }
+                if is_progressive {
+                    // The answer's confidence: the model's own, never above
+                    // what the prompt declares.
+                    let confidence = effect_confidence.min(reply_confidence);
+                    match stage.threshold {
+                        Some(threshold) if confidence < threshold => {
+                            answer.discard();
+                            state.corvid_runtime().record_progressive_escalation(&prompt_name, stage_index, confidence, threshold);
+                            continue 'stages;
+                        }
+                        None if stage_index > 0 => {
+                            state.corvid_runtime().record_progressive_exhausted(&prompt_name, progressive_models.clone());
+                        }
+                        _ => {}
+                    }
+                }
                 unsafe { payload.write(answer.bits) };
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                 return 0;
@@ -294,6 +366,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 last_failure = feedback;
             }
         }
+    }
+    // No attempt at this stage gave a usable answer: the call fails, as a
+    // stage's failure fails it on the interpreter.
+    break;
     }
     record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
     // A reply that never fits its type is an unusable reply: an outage

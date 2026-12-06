@@ -8,8 +8,9 @@
 //! through the batch path, answers a `cacheable` prompt through the
 //! prompt-response cache, chooses a `rollout`'s model through the
 //! runtime, has the runtime's judge score a `with judged` answer, marks a
-//! `with provider_cache` prompt's fixed text for the provider's cache, and
-//! has the runtime select the model for a `requires:` or `output_format:`. Every other clause shapes what the call sends or
+//! `with provider_cache` prompt's fixed text for the provider's cache, has
+//! the runtime select the model for a `requires:` or `output_format:`, and
+//! has it ask a `progressive:` prompt's stages in turn. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -17,7 +18,16 @@ use corvid_ir::{IrPrompt, IrRoutePattern};
 
 /// Why native code cannot run `prompt` yet, naming the clause, or `None`
 /// when it can.
-pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
+///
+/// `types` are the program's declared types: a `progressive` prompt whose
+/// arguments hold a grounded value is refused for now, because its answer's
+/// confidence then depends on those values' own, which the native call
+/// does not read yet.
+pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> Option<&'static str> {
+    // A type that can be encoded but not decoded holds a grounded value.
+    let holds_grounded = |ty: &corvid_types::Type| {
+        crate::native_json_encodable_type(ty, types) && !crate::native_public_json_type(ty, types)
+    };
     let clause = if !prompt.messages.is_empty() || prompt.history_param.is_some() {
         "a conversation (`messages` or a history parameter)"
     } else if prompt.min_confidence.is_some() {
@@ -26,8 +36,8 @@ pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
         "`escalate_to`"
     } else if prompt.calibrated {
         "`calibrated`"
-    } else if !prompt.progressive.is_empty() {
-        "`progressive` stages"
+    } else if !prompt.progressive.is_empty() && prompt.params.iter().any(|param| holds_grounded(&param.ty)) {
+        "`progressive` stages with a grounded argument"
     } else if prompt.ensemble.is_some() {
         "an `ensemble`"
     } else if prompt.adversarial.is_some() {
