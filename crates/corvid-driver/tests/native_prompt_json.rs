@@ -1035,3 +1035,77 @@ async fn a_provider_cache_marks_the_same_point_on_both_tiers() {
         .collect();
     assert_eq!(native_points, interpreted_points, "both tiers send the same text and mark the same point");
 }
+
+/// A prompt with a `requires:` or an `output_format:` is answered by the
+/// cheapest declared model that qualifies, selected by the runtime on both
+/// tiers: each records the same `ModelSelected` and sends the selected
+/// model's own sampling. A model a route names must produce the prompt's
+/// output format too. Native code once refused these clauses by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_required_capability_selects_the_same_model_on_both_tiers() {
+    let program = "model small:\n    provider: openai\n    name: \"small-1\"\n    capability: basic\n    output_format: markdown_strict\n    temperature: 0.7\n    input_cost_per_million: $1\n    output_cost_per_million: $2\n\nmodel large:\n    provider: openai\n    name: \"large-1\"\n    capability: expert\n    output_format: strict_json\n    temperature: 0.1\n    input_cost_per_million: $10\n    output_cost_per_million: $20\n\nprompt hard(question: String) -> String:\n    requires: expert\n    \"\"\"Answer {question}\"\"\"\n\nprompt easy(question: String) -> String:\n    requires: basic\n    \"\"\"Answer {question}\"\"\"\n\nprompt shaped(question: String) -> String:\n    output_format: strict_json\n    \"\"\"Answer {question}\"\"\"\n\nprompt routed(question: String) -> String:\n    output_format: strict_json\n    route:\n        _ -> large\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    return hard(\"a\") + easy(\"b\") + shaped(\"c\") + routed(\"d\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a required capability runs natively");
+
+    // Each selection and each call's sampling, in order.
+    let recorded = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::ModelSelected { prompt, model, capability_required, capability_picked, output_format_required, output_format_picked, arm_index, .. } => Some(format!(
+                    "{prompt}: selected {model} (requires {capability_required:?}, has {capability_picked:?}; format {output_format_required:?}, has {output_format_picked:?}; arm {arm_index:?})"
+                )),
+                TraceEvent::LlmCall { prompt, model, sampling, .. } => Some(format!("{prompt}: call {model:?} {}", sampling.map(|s| s.to_string()).unwrap_or_default())),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    // A declared model is a candidate only with a provider, and a model
+    // with a provider is sent to it. The stand-in model a native test run
+    // uses answers for every provider, so the interpreter uses it too; with
+    // no replies set it answers every prompt with empty text.
+    let runtime = Runtime::builder().llm(Arc::new(corvid_runtime::EnvVarMockAdapter::from_env())).trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_record = recorded(runtime.tracer().path());
+    let selected = |record: &[String], prompt: &str| {
+        record.iter().find(|line| line.starts_with(&format!("{prompt}: selected "))).cloned().unwrap_or_else(|| panic!("{prompt}: {record:#?}"))
+    };
+    assert!(selected(&interpreted_record, "hard").contains("selected large"), "{interpreted_record:#?}");
+    assert!(selected(&interpreted_record, "easy").contains("selected small"), "the cheapest that qualifies: {interpreted_record:#?}");
+    assert!(selected(&interpreted_record, "shaped").contains("selected large"), "{interpreted_record:#?}");
+    assert!(selected(&interpreted_record, "routed").contains("selected large"), "{interpreted_record:#?}");
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env_remove("CORVID_TEST_MOCK_LLM_REPLIES")
+        .env_remove("CORVID_TEST_MOCK_LLM_RESPONSE")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select and sample alike");
+}

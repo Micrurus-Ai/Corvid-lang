@@ -843,7 +843,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(F64));
     // Then the bytes of fixed text a provider is asked to cache (-1 for
-    // none).
+    // none), and the output format a chosen model must produce.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
@@ -860,6 +861,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let prompt_rollout_variant_id = module
         .declare_function(PROMPT_ROLLOUT_VARIANT_SYMBOL, Linkage::Import, &rollout_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_rollout_variant: {e}"), Span::new(0, 0)))?;
+    // A selection by requirements: the prompt, the capability, the output
+    // format, the rendered text and the prompt's max_tokens.
+    let mut select_sig = module.make_signature();
+    for _ in 0..5 {
+        select_sig.params.push(AbiParam::new(I64));
+    }
+    select_sig.returns.push(AbiParam::new(I64));
+    let prompt_select_by_requirements_id = module
+        .declare_function(PROMPT_SELECT_BY_REQUIREMENTS_SYMBOL, Linkage::Import, &select_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare prompt_select_by_requirements: {e}"), Span::new(0, 0)))?;
 
 
     let mut citation_verify_sig = module.make_signature();
@@ -1059,6 +1070,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         approve_sync: approve_sync_id,
         prompt_call_typed: prompt_call_typed_id,
         prompt_rollout_variant: prompt_rollout_variant_id,
+        prompt_select_by_requirements: prompt_select_by_requirements_id,
         citation_verify_or_panic: citation_verify_or_panic_id,
         trace_run_started: trace_run_started_id,
         trace_run_completed: trace_run_completed_id,

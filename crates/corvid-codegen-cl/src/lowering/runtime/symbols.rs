@@ -101,6 +101,11 @@ pub(in crate::lowering) const PROMPT_CALL_TYPED_SYMBOL: &str = "corvid_prompt_ca
 /// baseline; the runtime records the choice.
 pub(in crate::lowering) const PROMPT_ROLLOUT_VARIANT_SYMBOL: &str = "corvid_prompt_rollout_variant";
 
+/// `corvid_prompt_select_by_requirements(prompt, capability,
+/// output_format, rendered, max_tokens) -> String`: the cheapest model
+/// that meets a prompt's requirements; the runtime records the selection.
+pub(in crate::lowering) const PROMPT_SELECT_BY_REQUIREMENTS_SYMBOL: &str = "corvid_prompt_select_by_requirements";
+
 pub(in crate::lowering) const CITATION_VERIFY_OR_PANIC_SYMBOL: &str =
     "corvid_citation_verify_or_panic";
 pub(in crate::lowering) const APPROVE_SYNC_SYMBOL: &str = "corvid_approve_sync";

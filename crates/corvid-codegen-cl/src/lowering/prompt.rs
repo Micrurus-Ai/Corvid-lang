@@ -414,11 +414,32 @@ pub(super) fn lower_prompt_call(
         }
         None => None,
     };
+    // A prompt with a `requires:` or an `output_format:` and no route is
+    // answered by the cheapest model that qualifies. The runtime selects
+    // it and records the selection, as it does for the interpreter. The
+    // name it answers is owned here until the prompt call takes it, as it
+    // takes every model name.
+    let required_output_format = emit_string_const(builder, module, runtime, prompt.output_format_required.as_deref().unwrap_or(""), span)?;
+    let by_requirements = if rollout.is_none()
+        && prompt.route.is_empty()
+        && (prompt.capability_required.is_some() || prompt.output_format_required.is_some())
+    {
+        let capability = emit_string_const(builder, module, runtime, prompt.capability_required.as_deref().unwrap_or(""), span)?;
+        let own_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
+        let select = module.declare_func_in_func(runtime.prompt_select_by_requirements, builder.func);
+        let call = builder.ins().call(select, &[prompt_name_val, capability, required_output_format, rendered, own_max_tokens]);
+        let selected = builder.inst_results(call)[0];
+        super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
+        Some(selected)
+    } else {
+        None
+    };
     let model_val = match arm {
         _ if rollout.is_some() => {
             let (_, chose_variant, variant, baseline) = rollout.expect("checked above");
             builder.ins().select(chose_variant, variant, baseline)
         }
+        _ if by_requirements.is_some() => by_requirements.expect("checked above"),
         Some(arm) => {
             let mut chosen = emit_string_const(builder, module, runtime, "", span)?;
             for (index, route) in prompt.route.iter().enumerate() {
@@ -520,6 +541,24 @@ pub(super) fn lower_prompt_call(
         top_p = builder.ins().select(chose_variant, vp, bp);
         max_tokens = builder.ins().select(chose_variant, vm, bm);
     }
+    if let Some(selected) = by_requirements {
+        // The selected model is known at run time: each declared model's
+        // own sampling is chosen by its name.
+        let equal = module.declare_func_in_func(runtime.string_eq, builder.func);
+        for model in runtime.ir_models.iter() {
+            let own = prompt.sampling(Some(model));
+            let name = emit_string_const(builder, module, runtime, &model.name, span)?;
+            let call = builder.ins().call(equal, &[selected, name]);
+            let same = builder.inst_results(call)[0];
+            let here = builder.ins().icmp_imm(IntCC::NotEqual, same, 0);
+            let t = builder.ins().f64const(own.temperature.unwrap_or(f64::NAN));
+            let p = builder.ins().f64const(own.top_p.unwrap_or(f64::NAN));
+            let m = builder.ins().iconst(I64, own.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
+            temperature = builder.ins().select(here, t, temperature);
+            top_p = builder.ins().select(here, p, top_p);
+            max_tokens = builder.ins().select(here, m, max_tokens);
+        }
+    }
     // The unconditional route's arm, the first, records its selection as
     // on the interpreter.
     let route_arm = match arm {
@@ -583,6 +622,7 @@ pub(super) fn lower_prompt_call(
             judge_criteria,
             judge_min,
             cache_prefix_bytes,
+            required_output_format,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
