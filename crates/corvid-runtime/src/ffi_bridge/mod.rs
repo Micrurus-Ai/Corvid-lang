@@ -85,7 +85,7 @@ mod tokio_handle;
 mod tool_iter;
 mod typed_json;
 pub use approval_exports::{corvid_approve_sync, corvid_citation_verify_or_panic};
-pub use prompt_exports::corvid_prompt_call_typed;
+pub use prompt_exports::{corvid_prompt_call_typed, corvid_prompt_rollout_variant};
 pub(crate) use state::bridge;
 pub use state::{
     corvid_bench_approval_wait_ns, corvid_bench_json_bridge_ns, corvid_bench_mock_dispatch_ns,

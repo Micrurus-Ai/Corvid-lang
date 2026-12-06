@@ -397,7 +397,28 @@ pub(super) fn lower_prompt_call(
         }
         None => None,
     };
+    // A `rollout` chooses between its variant and its baseline for each
+    // call. The runtime makes the choice and records it, as it does for
+    // the interpreter; here the answer picks the model's name and, below,
+    // that model's sampling.
+    let rollout = match &prompt.rollout {
+        Some(spec) => {
+            let variant = emit_string_const(builder, module, runtime, &spec.variant_name, span)?;
+            let baseline = emit_string_const(builder, module, runtime, &spec.baseline_name, span)?;
+            let percent = builder.ins().f64const(spec.variant_percent);
+            let choose = module.declare_func_in_func(runtime.prompt_rollout_variant, builder.func);
+            let call = builder.ins().call(choose, &[prompt_name_val, variant, baseline, percent]);
+            let chose_variant = builder.inst_results(call)[0];
+            super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
+            Some((spec, chose_variant, variant, baseline))
+        }
+        None => None,
+    };
     let model_val = match arm {
+        _ if rollout.is_some() => {
+            let (_, chose_variant, variant, baseline) = rollout.expect("checked above");
+            builder.ins().select(chose_variant, variant, baseline)
+        }
         Some(arm) => {
             let mut chosen = emit_string_const(builder, module, runtime, "", span)?;
             for (index, route) in prompt.route.iter().enumerate() {
@@ -486,9 +507,25 @@ pub(super) fn lower_prompt_call(
             max_tokens = builder.ins().select(here, m, max_tokens);
         }
     }
+    if let Some((spec, chose_variant, ..)) = rollout {
+        let of = |name: &str| prompt.sampling(model_decl(name));
+        let (variant, baseline) = (of(&spec.variant_name), of(&spec.baseline_name));
+        let t = |s: &corvid_ir::IrSampling| s.temperature.unwrap_or(f64::NAN);
+        let p = |s: &corvid_ir::IrSampling| s.top_p.unwrap_or(f64::NAN);
+        let m = |s: &corvid_ir::IrSampling| s.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1);
+        let (vt, bt) = (builder.ins().f64const(t(&variant)), builder.ins().f64const(t(&baseline)));
+        let (vp, bp) = (builder.ins().f64const(p(&variant)), builder.ins().f64const(p(&baseline)));
+        let (vm, bm) = (builder.ins().iconst(I64, m(&variant)), builder.ins().iconst(I64, m(&baseline)));
+        temperature = builder.ins().select(chose_variant, vt, bt);
+        top_p = builder.ins().select(chose_variant, vp, bp);
+        max_tokens = builder.ins().select(chose_variant, vm, bm);
+    }
     // The unconditional route's arm, the first, records its selection as
     // on the interpreter.
     let route_arm = match arm {
+        // -3: a rollout chose the model by name, with no arm; the runtime
+        // records the selection as the interpreter does.
+        _ if rollout.is_some() => builder.ins().iconst(I64, -3),
         // -2: a guarded route where no arm held, which the runtime fails
         // with `NoMatchingRoute`, as the interpreter does.
         Some(arm) => {
@@ -500,6 +537,10 @@ pub(super) fn lower_prompt_call(
     };
     let prompt_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
     let cacheable = builder.ins().iconst(I64, i64::from(prompt.cacheable));
+    // A judge's guard is the runtime's to run, after each decoded answer.
+    let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
+    let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
+    let judge_min = builder.ins().f64const(floor);
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -524,6 +565,8 @@ pub(super) fn lower_prompt_call(
             route_arm,
             prompt_max_tokens,
             cacheable,
+            judge_criteria,
+            judge_min,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

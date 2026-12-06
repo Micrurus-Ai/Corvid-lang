@@ -5,8 +5,9 @@
 //! model its unconditional `route: _ -> model` names (or the runtime's
 //! default model when it has none), repairs and decodes the reply, attests
 //! grounding and checks `cites strictly`, sends a `with batch` prompt
-//! through the batch path, and answers a `cacheable` prompt through the
-//! prompt-response cache. Every other clause shapes what the call sends or
+//! through the batch path, answers a `cacheable` prompt through the
+//! prompt-response cache, chooses a `rollout`'s model through the
+//! runtime, and has the runtime's judge score a `with judged` answer. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -21,8 +22,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
         "`min_confidence`"
     } else if prompt.provider_cache {
         "`with provider_cache`"
-    } else if prompt.judged_guard.is_some() {
-        "a judge's guard"
     } else if prompt.escalate_to.is_some() {
         "`escalate_to`"
     } else if prompt.calibrated {
@@ -31,8 +30,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
         "a required capability or output format"
     } else if !prompt.progressive.is_empty() {
         "`progressive` stages"
-    } else if prompt.rollout.is_some() {
-        "a `rollout`"
     } else if prompt.ensemble.is_some() {
         "an `ensemble`"
     } else if prompt.adversarial.is_some() {
