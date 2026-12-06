@@ -33,6 +33,191 @@ use std::time::Instant;
 // compile time and embeds it as a literal. Same prompt body, much
 // better LLM behavior because the model has the type contract.
 // ------------------------------------------------------------
+/// One model an `ensemble` asks, with its resolved sampling.
+#[derive(serde::Deserialize)]
+struct EnsembleMember {
+    model: String,
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+    max_tokens: Option<u64>,
+}
+
+/// An `ensemble`, as the compiler writes it: its members in order,
+/// whether the vote is weighted by accuracy history, and the model a
+/// disagreement is escalated to.
+#[derive(serde::Deserialize)]
+struct EnsemblePlan {
+    members: Vec<EnsembleMember>,
+    weighted: bool,
+    escalation: Option<EnsembleMember>,
+}
+
+/// What every member of an ensemble is asked, and how its answer is
+/// charged and recorded.
+struct EnsembleCall<'a> {
+    prompt: &'a str,
+    rendered: &'a str,
+    args: &'a [serde_json::Value],
+    schema: Option<&'a serde_json::Value>,
+    cacheable: bool,
+    cache_point: Option<crate::llm::CachePoint>,
+    declared: Option<corvid_decimal::Decimal>,
+    effect_confidence: f64,
+    calibrated: bool,
+    required_output_format: Option<&'a str>,
+    completion_tokens: u64,
+}
+
+/// Why an ensemble gave no answer.
+enum EnsembleFailure {
+    /// The call cannot be made as configured; it stops the program.
+    Stop(String),
+    /// A member's call failed; an outage when the error is one.
+    Call(crate::RuntimeError),
+    /// A member's answer did not fit the prompt's type.
+    Unusable(String),
+}
+
+/// Ask an ensemble's members and answer with the vote's winner, as the
+/// interpreter does: each member's model is selected and recorded in
+/// order, all are asked at once, each answer is decoded (and its
+/// correctness recorded for a `calibrated` prompt), the answers' texts are
+/// voted on, and a disagreement is escalated to the configured model when
+/// there is one. The vote is recorded. Answers the winner; every other
+/// decoded answer is released.
+fn ensemble_answer(
+    state: &super::state::BridgeState,
+    plan: &EnsemblePlan,
+    call: &EnsembleCall<'_>,
+    decode: &dyn Fn(serde_json::Value) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, String>,
+    shown: &dyn Fn(&crate::ffi_bridge::typed_json::NativeAnswer) -> Result<String, String>,
+) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, EnsembleFailure> {
+    use crate::ffi_bridge::typed_json::NativeAnswer;
+    let runtime = state.corvid_runtime();
+    let select = |member: &EnsembleMember| {
+        runtime
+            .select_named_model_recorded(
+                call.prompt,
+                &member.model,
+                call.required_output_format,
+                crate::estimate_tokens(call.rendered),
+                call.completion_tokens,
+                None,
+                None,
+            )
+            .map_err(|e| EnsembleFailure::Stop(e.to_string()))
+    };
+    let request = |member: &EnsembleMember| crate::llm::LlmRequest {
+        cache_point: call.cache_point,
+        declared_in: None,
+        prompt: call.prompt.to_string(),
+        model: member.model.clone(),
+        rendered: call.rendered.to_string(),
+        args: call.args.to_vec(),
+        output_schema: call.schema.cloned(),
+        sampling: crate::llm::SamplingParams { temperature: member.temperature, top_p: member.top_p, max_tokens: member.max_tokens },
+        messages: Vec::new(),
+    };
+    for member in &plan.members {
+        select(member)?;
+    }
+    // Every member is asked at once.
+    let requests: Vec<crate::llm::LlmRequest> = plan.members.iter().map(&request).collect();
+    let cacheable = call.cacheable;
+    let asked = {
+        let runtime = runtime.clone();
+        let prompt = call.prompt.to_string();
+        super::outage::within_deadline(&state.tokio_handle(), async move {
+            let mut asking = tokio::task::JoinSet::new();
+            let count = requests.len();
+            for (index, request) in requests.into_iter().enumerate() {
+                let runtime = runtime.clone();
+                asking.spawn(async move { (index, runtime.call_llm_cacheable(request, cacheable).await) });
+            }
+            let mut answers: Vec<Option<Result<crate::llm::LlmResponse, crate::RuntimeError>>> = (0..count).map(|_| None).collect();
+            while let Some(joined) = asking.join_next().await {
+                let (index, answer) = joined
+                    .map_err(|err| crate::RuntimeError::Other(format!("ensemble task for prompt `{prompt}` failed: {err}")))?;
+                answers[index] = Some(answer);
+            }
+            Ok(answers.into_iter().map(|answer| answer.expect("every member answered")).collect::<Vec<_>>())
+        })
+    }
+    .map_err(EnsembleFailure::Call)?;
+
+    let discard = |answers: Vec<NativeAnswer>| answers.into_iter().for_each(NativeAnswer::discard);
+    // One member's response: charged, decoded, and its correctness
+    // recorded; answers the decoded value and its text for the vote.
+    let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String), EnsembleFailure> {
+        if let Some(declared) = call.declared {
+            charge_declared_when_unpriced(state, model, response.usage, declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
+        }
+        let answer = decode(response.value).map_err(EnsembleFailure::Unusable)?;
+        if let (true, Some(observed)) = (call.calibrated, response.calibration) {
+            let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
+            runtime.record_calibration(call.prompt, model, confidence, observed.actual_correct);
+        }
+        match shown(&answer) {
+            Ok(text) => Ok((answer, text)),
+            Err(reason) => {
+                answer.discard();
+                Err(EnsembleFailure::Stop(reason))
+            }
+        }
+    };
+    let mut answers: Vec<NativeAnswer> = Vec::with_capacity(plan.members.len());
+    let mut results: Vec<String> = Vec::with_capacity(plan.members.len());
+    for (member, response) in plan.members.iter().zip(asked) {
+        let taken = response.map_err(EnsembleFailure::Call).and_then(|response| take(&member.model, response));
+        match taken {
+            Ok((answer, text)) => {
+                answers.push(answer);
+                results.push(text);
+            }
+            Err(failure) => {
+                discard(answers);
+                return Err(failure);
+            }
+        }
+    }
+    let members: Vec<String> = plan.members.iter().map(|member| member.model.clone()).collect();
+    let (vote, weights) = runtime.ensemble_vote(call.prompt, &members, &results, plan.weighted);
+    let disagreed = vote.agreement_rate < 1.0 - f64::EPSILON;
+    let mut escalated_to = None;
+    let winner = match (&plan.escalation, disagreed) {
+        (Some(escalation), true) => {
+            // The members disagreed: the configured model decides.
+            let decided = select(escalation).and_then(|model| {
+                let runtime = runtime.clone();
+                let request = request(escalation);
+                super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_llm_cacheable(request, cacheable).await })
+                    .map_err(EnsembleFailure::Call)
+                    .and_then(|response| take(&model, response))
+                    .map(|(answer, _)| (answer, model))
+            });
+            match decided {
+                Ok((answer, model)) => {
+                    discard(answers);
+                    escalated_to = Some(model);
+                    answer
+                }
+                Err(failure) => {
+                    discard(answers);
+                    return Err(failure);
+                }
+            }
+        }
+        _ => {
+            let index = results.iter().position(|result| result == &vote.winner).expect("the winner is one of the results");
+            let winner = answers.swap_remove(index);
+            discard(answers);
+            winner
+        }
+    };
+    runtime.record_ensemble_vote(call.prompt, members, results, &vote, weights, escalated_to);
+    Ok(winner)
+}
+
 /// One stage of a `progressive:` prompt, as the compiler writes it: the
 /// stage's model, the confidence its answer must reach (none for the last
 /// stage), and that model's resolved sampling.
@@ -182,6 +367,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // two arguments are the proposal and the challenge, and its answer is
     // the verdict recorded under that prompt's name.
     adversarial_of: CorvidString,
+    // An `ensemble` as JSON: `{"members": [..], "weighted": bool,
+    // "escalation": member or null}`, each member `{"model",
+    // "temperature", "top_p", "max_tokens"}`; empty for none. And 1 for a
+    // `calibrated` prompt, whose answers' correctness is recorded.
+    ensemble: CorvidString,
+    calibrated: i64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -212,6 +403,49 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
         .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
+    // An `ensemble` asks every member at once and votes, as the
+    // interpreter does; it is the whole call.
+    let ensemble_text = unsafe { borrow_corvid_string(&ensemble) };
+    if !ensemble_text.is_empty() {
+        let members: EnsemblePlan = serde_json::from_str(ensemble_text)
+            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` ensemble is not JSON: {err}"));
+        let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
+        let call = EnsembleCall {
+            prompt: &prompt_name,
+            rendered: &rendered,
+            args: &llm_args,
+            schema: schema.as_ref(),
+            cacheable: cacheable != 0,
+            cache_point: usize::try_from(cache_prefix_bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes }),
+            declared,
+            effect_confidence,
+            calibrated: calibrated != 0,
+            required_output_format: (!required_output_format.is_empty()).then_some(required_output_format),
+            completion_tokens: u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE),
+        };
+        let shown = |answer: &crate::ffi_bridge::typed_json::NativeAnswer| unsafe {
+            crate::ffi_bridge::typed_json::judged_text(answer, plan, plan_len, typeinfos)
+        };
+        let outcome = ensemble_answer(state, &members, &call, &decode, &shown);
+        record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+        return match outcome {
+            Ok(answer) => {
+                unsafe { payload.write(answer.bits) };
+                0
+            }
+            Err(EnsembleFailure::Stop(message)) => fail(format!("corvid: prompt `{prompt_name}`: {message}"), None, payload),
+            Err(EnsembleFailure::Call(e)) => {
+                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+                unsafe { payload.write(0) };
+                0
+            }
+            Err(EnsembleFailure::Unusable(reason)) => {
+                let unusable = format!("unusable reply: {reason}");
+                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
+                fail(format!("corvid: {unusable}"), Some(caught), payload)
+            }
+        };
+    }
     // A guarded route where no arm held fails as on the interpreter.
     if route_arm == -2 {
         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
@@ -286,10 +520,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let through_cache = cacheable != 0 && attempt == 0;
         // Every attempt marks the same point, as on the interpreter.
         let cache_point = usize::try_from(cache_prefix_bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes });
-        let mut reply_confidence = 1.0_f64;
+        let reply_confidence;
+        let reply_calibration;
         let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, sampling) {
             Ok(response) => {
                 reply_confidence = response.confidence.unwrap_or(1.0);
+                reply_calibration = response.calibration;
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
@@ -312,6 +548,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         };
         match decode(reply.clone()) {
             Ok(answer) => {
+                // A `calibrated` prompt records each decoded answer's
+                // confidence against whether it was correct, as the
+                // interpreter does.
+                if let (true, Some(observed)) = (calibrated != 0, reply_calibration) {
+                    state.corvid_runtime().record_calibration(&prompt_name, &model, effect_confidence.min(reply_confidence), observed.actual_correct);
+                }
                 // A judge scores every decoded answer, as on the
                 // interpreter: one below the floor is an unusable reply
                 // the repairs retry, and a judge that cannot be asked
