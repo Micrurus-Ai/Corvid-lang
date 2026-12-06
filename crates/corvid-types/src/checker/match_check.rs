@@ -164,6 +164,16 @@ impl<'a> Checker<'a> {
         };
         match pattern {
             Pattern::Wildcard { .. } => {}
+            // A number literal matched against a `Decimal` is one, as a
+            // number literal assigned to a `Decimal` is (B06): read from
+            // its digits, exact, and recorded so lowering reads it the
+            // same way. It was once typed `Float` and refused.
+            Pattern::Literal { value: value @ (corvid_ast::Literal::Int(_) | corvid_ast::Literal::Float { .. }), span }
+                if matches!(scrut_ty, Type::Decimal) =>
+            {
+                let ty = self.check_decimal_literal(value, *span);
+                self.types.insert(*span, ty);
+            }
             Pattern::Literal { value, span } => {
                 let lit_ty = literal_type(value);
                 if !lit_ty.is_assignable_to(scrut_ty) && !scrut_ty.is_assignable_to(&lit_ty) {

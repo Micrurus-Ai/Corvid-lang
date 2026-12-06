@@ -82,6 +82,22 @@ fn match_pattern(
             emit_release(builder, module, runtime, literal);
             (builder.ins().icmp_imm(IntCC::NotEqual, equal, 0), None)
         }
+        // An exact decimal is held as its canonical text, and two texts
+        // can name one amount (`2.5` and `2.50`). So the literal is
+        // compared by the type's own order, the comparison `==` makes
+        // between two of them, never as text.
+        (IrPattern::Literal(corvid_ir::IrLiteral::Decimal(decimal)), Type::Decimal) => {
+            let compare = runtime
+                .decimal_operations
+                .get(&crate::decimal_methods::DecimalOperation::Compare)
+                .ok_or_else(|| CodegenError::cranelift("the comparison a decimal pattern needs was not declared", span))?;
+            let wanted = lower_string_literal(builder, module, runtime, &decimal.to_string(), span)?;
+            let compare = module.declare_func_in_func(*compare, builder.func);
+            let call = builder.ins().call(compare, &[value, wanted]);
+            let order = builder.inst_results(call)[0];
+            emit_release(builder, module, runtime, wanted);
+            (builder.ins().icmp_imm(IntCC::Equal, order, 0), None)
+        }
         (IrPattern::None_, Type::Option(_)) => {
             (builder.ins().icmp_imm(IntCC::Equal, value, 0), None)
         }

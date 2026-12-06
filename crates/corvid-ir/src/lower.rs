@@ -1997,6 +1997,15 @@ impl<'a> Lowerer<'a> {
         use corvid_ast::Pattern;
         match pattern {
             Pattern::Wildcard { .. } => IrPattern::Wildcard,
+            // B06 — a number literal the checker typed `Decimal`, read
+            // from its source digits by the parser the checker used, as a
+            // literal expression is.
+            Pattern::Literal { value, span } if matches!(self.types.get(span), Some(Type::Decimal)) => IrPattern::Literal(IrLiteral::Decimal(
+                corvid_types::number_literal_text(value)
+                    .and_then(|text| corvid_decimal::Decimal::parse(&text).ok())
+                    // Unreachable for a program that checked.
+                    .unwrap_or(corvid_decimal::Decimal::ZERO),
+            )),
             Pattern::Literal { value, .. } => IrPattern::Literal(match value {
                 corvid_ast::Literal::Int(v) => IrLiteral::Int(*v),
                 corvid_ast::Literal::Float { value: v, .. } => IrLiteral::Float(*v),
