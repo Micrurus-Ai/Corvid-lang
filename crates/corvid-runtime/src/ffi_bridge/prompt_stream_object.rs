@@ -184,7 +184,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     };
     let windows = unsafe { super::prompt_conversation::context_windows_of(&prompt_name, &context_windows) };
     let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
-    let (rendered, messages) = match super::prompt_conversation::as_sent_to_model(&conversation, &prompt_name, &rendered, windows.get(&model).copied(), reserve) {
+    let (rendered, messages) = match super::prompt_conversation::as_sent_to_model(&conversation, &prompt_name, &rendered, windows.get(bridge().corvid_runtime().answering_model(&model)).copied(), reserve) {
         Ok(sent) => sent,
         Err(super::prompt_conversation::ConversationRefusal::InvalidRole(message)) => {
             super::outage::fail(message, None);

@@ -1606,3 +1606,63 @@ async fn an_ensemble_votes_on_a_record_alike_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
     assert_eq!(votes(&native_trace), interpreted_votes, "both tiers vote on and record the same texts");
 }
+
+/// A prompt that names no model is answered by the default model, and a
+/// context window that model declares applies to it on both tiers: the
+/// oldest history is dropped to fit. The window was once looked up by the
+/// call's own model name, which is empty then, so no window applied.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_default_models_context_window_applies_on_both_tiers() {
+    let program = "type AiMessage:\n    role: String\n    content: String\n\nmodel tight:\n    context_window: 40\n\nprompt chat(history: List<AiMessage>, question: String) -> String:\n    with max_tokens 10\n    system: \"Be terse.\"\n    user: \"{question}\"\n\nagent main() -> String:\n    past = [AiMessage(\"user\", \"What is the capital of France, the country in Europe?\"), AiMessage(\"assistant\", \"Paris is the capital of France.\"), AiMessage(\"user\", \"And of Spain?\")]\n    return chat(past, \"Italy?\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()));
+
+    let seen = Arc::new(RequestsSeen(Default::default()));
+    let runtime = Runtime::builder().llm(seen.clone()).default_model("tight").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_requests = seen.0.lock().unwrap().clone();
+    let roles = |request: &serde_json::Value| -> Vec<String> {
+        request["messages"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap().to_owned()).collect()
+    };
+    // The oldest history message does not fit the default model's window.
+    assert_eq!(roles(&interpreted_requests[0]), ["system", "assistant", "user", "user"]);
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "tight")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"chat": "Brief."}"#)
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+    let native_requests: Vec<serde_json::Value> = std::fs::read_to_string(&requests)
+        .expect("the stand-in model wrote its requests")
+        .lines()
+        .map(|line| {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            serde_json::json!({ "rendered": request["rendered"], "messages": request["messages"], "cache_point": request["cache_point"] })
+        })
+        .collect();
+    assert_eq!(native_requests, interpreted_requests, "both tiers send the same fitted conversation");
+}

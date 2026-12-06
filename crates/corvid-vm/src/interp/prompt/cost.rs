@@ -391,11 +391,14 @@ impl<'ir> Interpreter<'ir> {
             super::build_message_segments(prompt, arg_values, rendered, &self.types_by_id, span)?;
         let mut final_rendered = rendered.to_string();
         if !segments.is_empty() {
+            // A call that names no model is answered by the default
+            // model, whose declared window then applies.
+            let answering = self.runtime.answering_model(selected_model.as_deref().unwrap_or(""));
             let window = self
                 .ir
                 .models
                 .iter()
-                .find(|m| Some(m.name.as_str()) == selected_model.as_deref())
+                .find(|m| m.name == answering)
                 .and_then(|m| m.context_window);
             let reserve = sampling.max_tokens.unwrap_or(super::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
             segments

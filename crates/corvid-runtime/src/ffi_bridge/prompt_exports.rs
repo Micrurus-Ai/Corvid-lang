@@ -557,7 +557,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // and one that cannot fit, or names a role no model accepts, fails
     // the call, as on the interpreter.
     let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
-    let (stage_rendered, stage_messages) = match super::prompt_conversation::as_sent_to_model(&conversation, &prompt_name, &rendered, windows.get(&model).copied(), reserve) {
+    let (stage_rendered, stage_messages) = match super::prompt_conversation::as_sent_to_model(&conversation, &prompt_name, &rendered, windows.get(state.corvid_runtime().answering_model(&model)).copied(), reserve) {
         Ok(sent) => sent,
         Err(super::prompt_conversation::ConversationRefusal::InvalidRole(message)) => {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
