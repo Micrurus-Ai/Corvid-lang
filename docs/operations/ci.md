@@ -27,13 +27,13 @@ The tests run on three runners at once, as the jobs `workspace tests (cli)`, `wo
 
 | Shard | Packages |
 | --- | --- |
-| `cli` | `corvid-cli` |
+| `cli` | `corvid-cli`, `corvid-abi`, `corvid-differential-verify`, and `cargo check --workspace` |
 | `native` | `corvid-host-compliance-tests`, `corvid-codegen-cl` |
-| `rest` | every other package, and `cargo check --workspace` |
+| `rest` | every other package |
 
 `rest` names its packages by excluding the other two shards', so a new crate is tested without editing the workflow. `cargo test --workspace` is the one result of the three: it passes only when every shard passed, and it is the check the branch protection rule requires and the later jobs wait on.
 
-Run as one job the tests took about 39 minutes, 28 of them running test binaries one after another. Split, the slowest shard decides the wait. If one shard grows much slower than the others, move a package between them; the timings are in each job's log (`test result: ... finished in`).
+Run as one job the tests took about 39 minutes, 28 of them running test binaries one after another. Split, the slowest shard decides the wait: the first split measured 12, 17 and 26 minutes, and was then rebalanced. If one shard grows much slower than the others, move a package between them; the timings are in each job's log (`test result: ... finished in`).
 
 To run one shard locally, use its packages: `cargo test -p corvid-cli --lib --tests`.
 

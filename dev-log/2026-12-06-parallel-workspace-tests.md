@@ -14,4 +14,6 @@
 
 **Cost.** Three runners for about 17 minutes each instead of one for 39: more runner minutes in total, free on a public repository.
 
+**Measured.** The first green run of the split: `cli` 12.5 minutes, `native` 17, `rest` 26, so the gate fell from 39 minutes to 26. `rest` was the slow one, so the ABI and differential verifier tests (about four minutes) and the whole-workspace check (two) moved to `cli`. The first run of all failed: the `cli` shard asked for `--lib` and `corvid-cli` has no library; it now asks for `--tests`, which covers the same targets.
+
 **Not checked locally.** A workflow can only be proven by running it; this pull request's own run is the test. One risk to watch there: a package built alone can resolve features differently from the whole workspace.
