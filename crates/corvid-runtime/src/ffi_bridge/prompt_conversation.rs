@@ -1,0 +1,98 @@
+//! The conversation a native prompt call sends: its role messages, the
+//! history an argument holds, and the turn, as compiled code passes them,
+//! and that conversation as one model is sent it. A whole-answer call
+//! (`corvid_prompt_call_typed`) and a streamed one
+//! (`corvid_prompt_stream_open`) both build theirs here, so the two send
+//! the same conversation.
+
+use super::*;
+use crate::conversation::MessageSegments;
+use crate::llm::LlmMessage;
+
+/// The conversation of a call to `prompt_name`: the system messages, the
+/// history an argument holds, and the turn. A prompt with a history and
+/// no role messages has its template's text as the turn, as on the
+/// interpreter.
+///
+/// # Safety
+/// `message_roles` must be a live Corvid string holding a JSON array of
+/// roles, and `messages_ptr` must hold `message_count` Corvid strings,
+/// one per role.
+pub(super) unsafe fn conversation_of(
+    prompt_name: &str,
+    message_roles: &CorvidString,
+    message_count: i64,
+    messages_ptr: i64,
+    history_arg: i64,
+    llm_args: &[serde_json::Value],
+    rendered: &str,
+) -> MessageSegments {
+    // Role messages go with the first request to each model, as on the
+    // interpreter; a repair's retry is its retry text alone.
+    let messages: Vec<LlmMessage> = {
+        let roles: Vec<String> = serde_json::from_str(unsafe { borrow_corvid_string(message_roles) })
+            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` message roles are not JSON: {err}"));
+        let texts = unsafe { crate::native_trace::decode_trace_values(&"s".repeat(roles.len()), message_count, messages_ptr) };
+        roles
+            .into_iter()
+            .zip(texts)
+            .map(|(role, text)| LlmMessage { role, content: text.as_str().unwrap_or_default().to_owned(), images: Vec::new() })
+            .collect()
+    };
+    let history_index = usize::try_from(history_arg).ok();
+    let (system, mut turn): (Vec<_>, Vec<_>) = messages.into_iter().partition(|message| message.role == "system");
+    let history = history_index.and_then(|index| llm_args.get(index)).map(crate::conversation::history_from_json).unwrap_or_default();
+    if history_index.is_some() && system.is_empty() && turn.is_empty() {
+        turn.push(LlmMessage { role: "user".to_string(), content: rendered.to_owned(), images: Vec::new() });
+    }
+    MessageSegments { system, history, turn }
+}
+
+/// Why a conversation cannot be sent to a model.
+pub(super) enum ConversationRefusal {
+    /// Its history names a role no model accepts: a mistake in the
+    /// program's data, which no `try` takes.
+    InvalidRole(String),
+    /// It does not fit the model's context window even with all of its
+    /// history dropped.
+    Window(crate::RuntimeError),
+}
+
+/// `conversation` as the model with context window `window` is sent it:
+/// its recorded text and its messages. History is dropped oldest-first to
+/// fit the window, keeping `reserve` tokens for the answer, as on the
+/// interpreter. A call with no conversation sends `rendered` alone.
+pub(super) fn as_sent_to_model(
+    conversation: &MessageSegments,
+    prompt_name: &str,
+    rendered: &str,
+    window: Option<u64>,
+    reserve: u64,
+) -> Result<(String, Vec<LlmMessage>), ConversationRefusal> {
+    if conversation.is_empty() {
+        return Ok((rendered.to_owned(), Vec::new()));
+    }
+    if let Some((index, role)) = conversation.invalid_history_role() {
+        return Err(ConversationRefusal::InvalidRole(format!(
+            "corvid: prompt `{prompt_name}`: expected history roles system/user/assistant, got `{role}` at history index {index}"
+        )));
+    }
+    let mut fitted = conversation.clone();
+    fitted.fit_to_window(prompt_name, window, reserve).map_err(ConversationRefusal::Window)?;
+    Ok((fitted.concat(), fitted.flatten()))
+}
+
+/// The context window each declared model states, by name, as compiled
+/// code passes them: a JSON object, or nothing when no model states one.
+///
+/// # Safety
+/// `context_windows` must be a live Corvid string.
+pub(super) unsafe fn context_windows_of(prompt_name: &str, context_windows: &CorvidString) -> std::collections::HashMap<String, u64> {
+    let text = unsafe { borrow_corvid_string(context_windows) };
+    if text.is_empty() {
+        Default::default()
+    } else {
+        serde_json::from_str(text)
+            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` context windows are not JSON: {err}"))
+    }
+}

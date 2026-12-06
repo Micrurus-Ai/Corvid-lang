@@ -414,29 +414,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
         .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
-    // Role messages go with the first request to each model, as on the
-    // interpreter; a repair's retry is its retry text alone.
-    let messages: Vec<crate::llm::LlmMessage> = {
-        let roles: Vec<String> = serde_json::from_str(unsafe { borrow_corvid_string(&message_roles) })
-            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` message roles are not JSON: {err}"));
-        let texts = unsafe { crate::native_trace::decode_trace_values(&"s".repeat(roles.len()), message_count, messages_ptr) };
-        roles
-            .into_iter()
-            .zip(texts)
-            .map(|(role, text)| crate::llm::LlmMessage { role, content: text.as_str().unwrap_or_default().to_owned(), images: Vec::new() })
-            .collect()
-    };
     // The conversation: the system messages, the history an argument
-    // holds, and the turn. A prompt with a history and no role messages
-    // has its template's text as the turn, as on the interpreter.
+    // holds, and the turn.
     let history_index = usize::try_from(history_arg).ok();
-    let conversation = {
-        let (system, mut turn): (Vec<_>, Vec<_>) = messages.into_iter().partition(|message| message.role == "system");
-        let history = history_index.and_then(|index| llm_args.get(index)).map(crate::conversation::history_from_json).unwrap_or_default();
-        if history_index.is_some() && system.is_empty() && turn.is_empty() {
-            turn.push(crate::llm::LlmMessage { role: "user".to_string(), content: rendered.clone(), images: Vec::new() });
-        }
-        crate::conversation::MessageSegments { system, history, turn }
+    let conversation = unsafe {
+        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
     };
     // A conversation with a history is recorded as its role-labeled text.
     let rendered = if history_index.is_some() { conversation.concat() } else { rendered };
@@ -444,15 +426,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // when its history names a role no model accepts, as on the
     // interpreter.
     let messages = if conversation.invalid_history_role().is_some() { Vec::new() } else { conversation.flatten() };
-    let windows: std::collections::HashMap<String, u64> = {
-        let text = unsafe { borrow_corvid_string(&context_windows) };
-        if text.is_empty() {
-            Default::default()
-        } else {
-            serde_json::from_str(text)
-                .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` context windows are not JSON: {err}"))
-        }
-    };
+    let windows = unsafe { super::prompt_conversation::context_windows_of(&prompt_name, &context_windows) };
     // Where the provider is asked to cache: after the first bytes of the
     // prompt's text, or (-2) after its system messages.
     let cache_point = match cache_prefix_bytes {
@@ -572,26 +546,19 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // dropped oldest-first to fit the model's declared context window,
     // and one that cannot fit, or names a role no model accepts, fails
     // the call, as on the interpreter.
-    let (stage_rendered, stage_messages) = if conversation.is_empty() {
-        (rendered.clone(), Vec::new())
-    } else {
-        if let Some((index, role)) = conversation.invalid_history_role() {
+    let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+    let (stage_rendered, stage_messages) = match super::prompt_conversation::as_sent_to_model(&conversation, &prompt_name, &rendered, windows.get(&model).copied(), reserve) {
+        Ok(sent) => sent,
+        Err(super::prompt_conversation::ConversationRefusal::InvalidRole(message)) => {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            return fail(
-                format!("corvid: prompt `{prompt_name}`: expected history roles system/user/assistant, got `{role}` at history index {index}"),
-                None,
-                payload,
-            );
+            return fail(message, None, payload);
         }
-        let mut fitted = conversation.clone();
-        let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
-        if let Err(e) = fitted.fit_to_window(&prompt_name, windows.get(&model).copied(), reserve) {
+        Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
             super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
             unsafe { payload.write(0) };
             return 0;
         }
-        (fitted.concat(), fitted.flatten())
     };
     let mut attempt_rendered = stage_rendered;
     last_failure.clear();
