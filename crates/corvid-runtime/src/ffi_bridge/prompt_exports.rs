@@ -114,6 +114,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // (NaN when the prompt has none).
     judge_criteria: CorvidString,
     judge_min: f64,
+    // `with provider_cache`: how many bytes of the rendered prompt are its
+    // fixed text, which the provider is asked to cache; -1 for none.
+    cache_prefix_bytes: i64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -179,7 +182,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         // is never answered from the cache nor kept in it, as on the
         // interpreter.
         let through_cache = cacheable != 0 && attempt == 0;
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, sampling) {
+        // Every attempt marks the same point, as on the interpreter.
+        let cache_point = usize::try_from(cache_prefix_bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes });
+        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, sampling) {
             Ok(response) => {
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never

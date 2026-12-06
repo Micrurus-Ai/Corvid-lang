@@ -524,17 +524,12 @@ impl MessageSegments {
 /// the first placeholder. The checker refuses the declaration on a prompt
 /// with neither, so a declared prompt always has one.
 pub(crate) fn cache_point_for(prompt: &IrPrompt) -> Option<corvid_runtime::llm::CachePoint> {
-    if !prompt.provider_cache {
-        return None;
-    }
-    if prompt.messages.iter().any(|message| message.role == "system") {
-        return Some(corvid_runtime::llm::CachePoint::AfterSystem);
-    }
-    // The checker's rule for whether there is a prefix to cache, read the
-    // same way.
-    let names: Vec<&str> = prompt.params.iter().map(|param| param.name.as_str()).collect();
-    let bytes = corvid_ast::prompt_template::fixed_prefix_len(&prompt.template, &names);
-    (bytes > 0).then_some(corvid_runtime::llm::CachePoint::AfterPrefix { bytes })
+    // The point is the declaration's (`IrPrompt::provider_cache_point`),
+    // which native code reads too.
+    prompt.provider_cache_point().map(|point| match point {
+        corvid_ir::IrCachePoint::AfterSystem => corvid_runtime::llm::CachePoint::AfterSystem,
+        corvid_ir::IrCachePoint::AfterPrefix { bytes } => corvid_runtime::llm::CachePoint::AfterPrefix { bytes },
+    })
 }
 
 pub(crate) fn build_message_segments(

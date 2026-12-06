@@ -7,7 +7,8 @@
 //! grounding and checks `cites strictly`, sends a `with batch` prompt
 //! through the batch path, answers a `cacheable` prompt through the
 //! prompt-response cache, chooses a `rollout`'s model through the
-//! runtime, and has the runtime's judge score a `with judged` answer. Every other clause shapes what the call sends or
+//! runtime, has the runtime's judge score a `with judged` answer, and marks
+//! a `with provider_cache` prompt's fixed text for the provider's cache. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -20,8 +21,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
         "a conversation (`messages` or a history parameter)"
     } else if prompt.min_confidence.is_some() {
         "`min_confidence`"
-    } else if prompt.provider_cache {
-        "`with provider_cache`"
     } else if prompt.escalate_to.is_some() {
         "`escalate_to`"
     } else if prompt.calibrated {

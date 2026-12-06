@@ -940,3 +940,98 @@ async fn a_judges_guard_asks_the_same_questions_on_both_tiers() {
         }
     }
 }
+
+/// An adapter that writes down where each request asks the provider to
+/// cache, and answers "Brief.".
+struct CachePointsSeen(std::sync::Mutex<Vec<(String, Option<corvid_runtime::llm::CachePoint>)>>);
+
+impl corvid_runtime::LlmAdapter for CachePointsSeen {
+    fn name(&self) -> &str {
+        "mock-1"
+    }
+    fn handles(&self, _model: &str) -> bool {
+        true
+    }
+    fn call<'a>(
+        &'a self,
+        req: &'a corvid_runtime::llm::LlmRequestRef<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<corvid_runtime::LlmResponse, corvid_runtime::RuntimeError>> + Send + 'a>> {
+        self.0.lock().unwrap().push((req.rendered.to_owned(), req.cache_point));
+        Box::pin(async { Ok(corvid_runtime::LlmResponse::new(serde_json::json!("Brief."), Default::default())) })
+    }
+}
+
+/// `with provider_cache` asks the provider to cache the prompt's fixed
+/// text, the template before its first placeholder, and a native binary
+/// marks the same point the interpreter marks. A prompt without the
+/// declaration marks nothing on either tier: caching is the author's
+/// choice. Native code once refused the clause by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_cache_marks_the_same_point_on_both_tiers() {
+    let program = "prompt brief(notes: String) -> String:\n    with provider_cache\n    \"Follow the house style. Summarize: {notes}\"\n\nprompt plain(notes: String) -> String:\n    \"Follow the house style. Summarize: {notes}\"\n\nagent main() -> String:\n    return brief(\"milk\") + plain(\"eggs\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a provider cache runs natively");
+
+    let seen = Arc::new(CachePointsSeen(Default::default()));
+    let runtime = Runtime::builder().llm(seen.clone()).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let fixed = "Follow the house style. Summarize: ".len();
+    let interpreted_points: Vec<(String, Option<usize>)> = seen
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(rendered, point)| {
+            let bytes = match point {
+                Some(corvid_runtime::llm::CachePoint::AfterPrefix { bytes }) => Some(*bytes),
+                Some(other) => panic!("a template prompt marks its prefix, not {other:?}"),
+                None => None,
+            };
+            (rendered.clone(), bytes)
+        })
+        .collect();
+    assert_eq!(interpreted_points.iter().map(|(_, bytes)| *bytes).collect::<Vec<_>>(), [Some(fixed), None]);
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"brief": "Brief.", "plain": "Brief."}"#)
+        // The stand-in model writes down each request it is sent.
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+
+    let native_points: Vec<(String, Option<usize>)> = std::fs::read_to_string(&requests)
+        .expect("the stand-in model wrote its requests")
+        .lines()
+        .map(|line| {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            let bytes = request["cache_point"]["after_prefix"].as_u64().map(|bytes| bytes as usize);
+            assert!(bytes.is_some() || request["cache_point"].is_null(), "{request}");
+            (request["rendered"].as_str().unwrap().to_owned(), bytes)
+        })
+        .collect();
+    assert_eq!(native_points, interpreted_points, "both tiers send the same text and mark the same point");
+}

@@ -842,6 +842,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // Then a judge's guard: its criteria and its floor (NaN for none).
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(F64));
+    // Then the bytes of fixed text a provider is asked to cache (-1 for
+    // none).
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
