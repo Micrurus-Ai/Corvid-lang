@@ -74,6 +74,29 @@ pub fn grounded_operator(expr: &IrExpr) -> bool {
         )
 }
 
+/// Whether `expr` holds, at any depth, an operation on a grounded value
+/// whose operands native code reads from names (a grounded operator, or a
+/// built-in method on a grounded value) with an operand that is neither a
+/// name nor a literal. In a statement the expansion binds such an operand
+/// to a name first; a `match` arm has no statement to bind it in, so an
+/// arm that holds one is lifted into an agent of its own, where it is a
+/// statement (`outage_lift`).
+pub fn needs_bound_operands(expr: &IrExpr) -> bool {
+    let mut found = false;
+    corvid_ir::for_each_subexpr(expr, &mut |inner| {
+        let operands: Vec<&IrExpr> = match &inner.kind {
+            IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } if grounded_operator(inner) => vec![left.as_ref(), right.as_ref()],
+            IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } if grounded_operator(inner) => vec![operand.as_ref()],
+            IrExprKind::BuiltinMethod { receiver, args, .. } if crate::grounded_method_call(&inner.ty, receiver, args) => {
+                std::iter::once(receiver.as_ref()).chain(args).collect()
+            }
+            _ => Vec::new(),
+        };
+        found |= operands.iter().any(|operand| !matches!(operand.kind, IrExprKind::Local { .. } | IrExprKind::Literal(_)));
+    });
+    found
+}
+
 /// The first use of a grounded number in `ir` that native code does not
 /// compile yet, in words a build error can show; `None` when every use is
 /// one it handles.

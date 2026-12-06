@@ -1760,3 +1760,102 @@ agent main() -> String:
     assert_eq!(native["picked"], serde_json::json!({ "value": "bcd", "sources": [source("find_rank")] }), "a plain list's item is grounded by the index");
     assert_eq!(native["size"], serde_json::json!({ "value": 20, "sources": [source("find_sizes"), source("find_rank")] }));
 }
+
+/// A `match` arm can work on a grounded value it has not named, in a
+/// built binary as on the interpreter: an operator on a grounded field
+/// and a method chain on one, each carrying the value's sources. Native
+/// code once refused such an arm and asked the author to bind the value
+/// to a name first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_match_arm_works_on_an_unnamed_grounded_value_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt count_a(text: String) -> Grounded<Int> uses retrieval:
+    """Count a in {text}"""
+
+prompt name_of(text: String) -> Grounded<String> uses retrieval:
+    """Name {text}"""
+
+type Row:
+    size: Grounded<Int>
+    label: Grounded<String>
+
+type Out:
+    total: Grounded<Int>
+    width: Grounded<Int>
+
+agent pick(kind: Int) -> String:
+    row = Row(count_a("x"), name_of("x"))
+    total = match kind:
+        0 -> row.size + 1
+        _ -> row.size * 2
+    width = match kind:
+        0 -> row.label.length()
+        _ -> row.label.trim().length()
+    return Out(total, width).to_json()
+
+agent main() -> String:
+    return pick(0) + "|" + pick(1)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "an arm on an unnamed grounded value runs natively");
+
+    let adapter = MockAdapter::new("mock-1").reply("count_a", serde_json::json!(7)).reply("name_of", serde_json::json!(" Q3 "));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"count_a": [7, 7], "name_of": [" Q3 ", " Q3 "]}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let forms = |text: &str| -> Vec<serde_json::Value> {
+        text.split('|')
+            .map(|part| {
+                let mut value: serde_json::Value = serde_json::from_str(part).unwrap_or_else(|e| panic!("{e}: {part}"));
+                without_times(&mut value);
+                value
+            })
+            .collect()
+    };
+    let native = forms(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, forms(interpreted.as_ref()), "both tiers write the same forms");
+    assert_eq!((native[0]["total"]["value"].clone(), native[0]["width"]["value"].clone()), (serde_json::json!(8), serde_json::json!(4)));
+    assert_eq!((native[1]["total"]["value"].clone(), native[1]["width"]["value"].clone()), (serde_json::json!(14), serde_json::json!(2)));
+    assert!(!native[0]["total"]["sources"].as_array().unwrap().is_empty() && !native[1]["width"]["sources"].as_array().unwrap().is_empty(), "the arms' results keep their sources: {native:?}");
+}

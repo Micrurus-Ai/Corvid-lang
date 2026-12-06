@@ -20,6 +20,12 @@
 //! expansion pass hoists from are lifted; anything else is refused by the
 //! outage plan, as before.
 //!
+//! An arm whose body works on a grounded value it has not bound to a name
+//! (`row.size + 1`, `row.label.trim().length()`) is lifted the same way,
+//! for a different reason: native code reads a grounded operand's sources
+//! from a name, which the expansion binds in a statement, and an arm has
+//! none. In the lifted agent the body is a `return` statement.
+//!
 //! [`lift_parallel_arms`] lifts every arm of a `parallel:` block the same
 //! way, for native parallel arms (NP-3c): each arm becomes one call of an
 //! agent with the locals it reads, so native code runs every arm through
@@ -183,7 +189,11 @@ impl Lifter<'_> {
                             self.lift(guard, owner);
                         }
                     }
-                    if self.plan.can_fail(&arm.body) && !self.is_checkable_call(&arm.body) {
+                    // An arm that works on a grounded value it has not
+                    // named is lifted too: in the lifted agent its body
+                    // is a statement, where the expansion names each
+                    // operand, as it does everywhere else.
+                    if (self.plan.can_fail(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body) {
                         self.lift(&mut arm.body, owner);
                     }
                 }
