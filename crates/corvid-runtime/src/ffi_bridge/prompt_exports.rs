@@ -65,6 +65,46 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
     }
 }
 
+/// Select the model for one call of a prompt with a `requires:` or an
+/// `output_format:` and no route, as the interpreter selects it: the
+/// cheapest model that qualifies, recorded as `ModelSelected`. An empty
+/// requirement is none. Answers the model's name, which the caller owns;
+/// a selection that cannot be made stops the program with the reason, or
+/// is held for a library's host, and answers an empty name.
+///
+/// # Safety
+/// The strings must be live Corvid strings.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
+    prompt_name: CorvidString,
+    capability: CorvidString,
+    output_format: CorvidString,
+    rendered: CorvidString,
+    prompt_max_tokens: i64,
+) -> CorvidString {
+    let prompt_name = unsafe { borrow_corvid_string(&prompt_name) };
+    let capability = unsafe { borrow_corvid_string(&capability) };
+    let capability = (!capability.is_empty()).then_some(capability);
+    let output_format = unsafe { borrow_corvid_string(&output_format) };
+    let output_format = (!output_format.is_empty()).then_some(output_format);
+    let rendered = unsafe { borrow_corvid_string(&rendered) };
+    let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+    let selected = bridge().corvid_runtime().select_cheapest_model_recorded(
+        prompt_name,
+        capability,
+        output_format,
+        crate::estimate_tokens(rendered),
+        completion,
+    );
+    match selected {
+        Ok(model) => crate::ffi_bridge::string_from_rust(model),
+        Err(e) => {
+            super::outage::fail(format!("corvid: prompt `{prompt_name}`: {e}"), None);
+            crate::ffi_bridge::string_from_rust(String::new())
+        }
+    }
+}
+
 /// A native prompt call (native scalar boundaries B1b, and since the
 /// scalar-reply slice every prompt): the request the interpreter makes,
 /// the rendered prompt and `reply_schema`'s schema (none, for a `String`
@@ -117,6 +157,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // `with provider_cache`: how many bytes of the rendered prompt are its
     // fixed text, which the provider is asked to cache; -1 for none.
     cache_prefix_bytes: i64,
+    // The prompt's `output_format:`, which a model chosen by a route arm
+    // or a rollout must produce; empty for none.
+    required_output_format: CorvidString,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -162,10 +205,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     };
     if let Some(arm) = selected_by {
         let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
         if let Err(e) = state.corvid_runtime().select_named_model_recorded(
             &prompt_name,
             &model,
-            None,
+            (!required_output_format.is_empty()).then_some(required_output_format),
             crate::estimate_tokens(&rendered),
             completion,
             arm,

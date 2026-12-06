@@ -184,6 +184,42 @@ impl Runtime {
         )
     }
 
+    /// Select the cheapest model that meets a prompt's `requires:` and
+    /// `output_format:` and record the selection (`ModelSelected`). The
+    /// interpreter and native code both select through this, so a prompt
+    /// with requirements records the same event on either tier. Answers
+    /// the model's name.
+    pub fn select_cheapest_model_recorded(
+        &self,
+        prompt: &str,
+        required_capability: Option<&str>,
+        required_output_format: Option<&str>,
+        prompt_tokens: u64,
+        completion_tokens: u64,
+    ) -> Result<String, RuntimeError> {
+        let selection = self.select_cheapest_model_for_requirements(
+            required_capability,
+            required_output_format,
+            prompt_tokens,
+            completion_tokens,
+        )?;
+        self.tracer().emit(crate::TraceEvent::ModelSelected {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            model: selection.model.clone(),
+            model_version: selection.version,
+            capability_required: selection.capability_required,
+            capability_picked: selection.capability_picked,
+            output_format_required: selection.output_format_required,
+            output_format_picked: selection.output_format_picked,
+            cost_estimate: selection.cost_estimate,
+            arm_index: None,
+            stage_index: None,
+        });
+        Ok(selection.model)
+    }
+
     pub fn describe_named_model(
         &self,
         model_name: &str,

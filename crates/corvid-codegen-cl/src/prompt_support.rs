@@ -7,8 +7,9 @@
 //! grounding and checks `cites strictly`, sends a `with batch` prompt
 //! through the batch path, answers a `cacheable` prompt through the
 //! prompt-response cache, chooses a `rollout`'s model through the
-//! runtime, has the runtime's judge score a `with judged` answer, and marks
-//! a `with provider_cache` prompt's fixed text for the provider's cache. Every other clause shapes what the call sends or
+//! runtime, has the runtime's judge score a `with judged` answer, marks a
+//! `with provider_cache` prompt's fixed text for the provider's cache, and
+//! has the runtime select the model for a `requires:` or `output_format:`. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -25,8 +26,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
         "`escalate_to`"
     } else if prompt.calibrated {
         "`calibrated`"
-    } else if prompt.capability_required.is_some() || prompt.output_format_required.is_some() {
-        "a required capability or output format"
     } else if !prompt.progressive.is_empty() {
         "`progressive` stages"
     } else if prompt.ensemble.is_some() {

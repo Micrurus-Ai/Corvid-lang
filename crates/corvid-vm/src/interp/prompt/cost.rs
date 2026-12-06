@@ -4,7 +4,7 @@ use crate::step::{StepAction, StepEvent};
 use crate::value::{value_confidence, Value};
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
-use corvid_runtime::{LlmRequest, TokenUsage, TraceEvent};
+use corvid_runtime::{LlmRequest, TokenUsage};
 use corvid_types::Type;
 
 use super::{PromptCallResult, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
@@ -26,35 +26,6 @@ impl<'ir> Interpreter<'ir> {
             top_p: sampling.top_p,
             max_tokens: sampling.max_tokens,
         }
-    }
-
-    fn emit_model_selected(
-        &self,
-        callee_name: &str,
-        model: String,
-        model_version: Option<String>,
-        capability_required: Option<String>,
-        capability_picked: Option<String>,
-        output_format_required: Option<String>,
-        output_format_picked: Option<String>,
-        cost_estimate: f64,
-        arm_index: Option<usize>,
-        stage_index: Option<usize>,
-    ) {
-        self.runtime.tracer().emit(TraceEvent::ModelSelected {
-            ts_ms: corvid_runtime::now_ms(),
-            run_id: self.runtime.tracer().run_id().to_string(),
-            prompt: callee_name.to_string(),
-            model,
-            model_version,
-            capability_required,
-            capability_picked,
-            output_format_required,
-            output_format_picked,
-            cost_estimate,
-            arm_index,
-            stage_index,
-        });
     }
 
     pub(super) fn select_named_prompt_model(
@@ -120,28 +91,12 @@ impl<'ir> Interpreter<'ir> {
         if required_capability.is_none() && required_output_format.is_none() {
             return Ok(None);
         }
-        let selection = self
-            .runtime
-            .select_cheapest_model_for_requirements(
-                required_capability,
-                required_output_format,
-                prompt_tokens,
-                completion_tokens,
-            )
-            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
-        self.emit_model_selected(
-            callee_name,
-            selection.model.clone(),
-            selection.version,
-            selection.capability_required,
-            selection.capability_picked,
-            selection.output_format_required,
-            selection.output_format_picked,
-            selection.cost_estimate,
-            None,
-            None,
-        );
-        Ok(Some(selection.model))
+        // The selection and its record are the runtime's, which native
+        // code calls too.
+        self.runtime
+            .select_cheapest_model_recorded(callee_name, required_capability, required_output_format, prompt_tokens, completion_tokens)
+            .map(Some)
+            .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))
     }
 
     pub(super) fn prompt_call_cost(

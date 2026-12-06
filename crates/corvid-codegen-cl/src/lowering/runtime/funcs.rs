@@ -227,6 +227,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub prompt_call_typed: FuncId,
     /// `corvid_prompt_rollout_variant`: a `rollout`'s choice for one call.
     pub prompt_rollout_variant: FuncId,
+    /// `corvid_prompt_select_by_requirements`: the model for a prompt with
+    /// a `requires:` or an `output_format:`.
+    pub prompt_select_by_requirements: FuncId,
     pub citation_verify_or_panic: FuncId,
     pub trace_run_started: FuncId,
     /// `corvid_trace_run_completed_json`: a run's result as public JSON text.
