@@ -95,6 +95,86 @@ impl PromptStreamMeter {
     }
 }
 
+/// One item of a typed stream's answer: its JSON, and which item of the
+/// answer it is, counted from 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamedItem {
+    pub json: serde_json::Value,
+    pub number: usize,
+}
+
+/// Why a stream of typed items stops before its answer is complete.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ItemStreamStop {
+    /// The answer broke one of its prompt's limits.
+    Limit(StreamStop),
+    /// The answer is not the list of items it was asked for; the reason
+    /// follows the prompt's name in the failure.
+    Unusable(String),
+}
+
+/// Reads a typed stream's answer, `{"items": [...]}`, as it arrives:
+/// counts its tokens against the prompt's limit and hands over each item
+/// the moment its text is complete. The interpreter and the native stream
+/// both feed it each chunk a provider sends, so the two tiers yield the
+/// same items and stop at the same chunk for the same reason.
+///
+/// Tokens are counted across the whole answer: a provider's own count on
+/// a chunk is authoritative, and without one the answer's characters so
+/// far are estimated at four to a token, rounded up.
+#[derive(Debug)]
+pub struct PromptItemMeter {
+    max_tokens: Option<u64>,
+    reader: crate::llm::stream_items::StreamItemReader,
+    characters: u64,
+    tokens: u64,
+}
+
+impl PromptItemMeter {
+    pub fn new(max_tokens: Option<u64>) -> Self {
+        Self { max_tokens, reader: crate::llm::stream_items::StreamItemReader::new(), characters: 0, tokens: 0 }
+    }
+
+    /// The items `chunk` completed, in order. After the items of the
+    /// answer's last chunk are delivered, [`Self::finish`] says whether
+    /// the answer was whole.
+    pub fn take(&mut self, chunk: &LlmStreamChunk) -> Result<Vec<StreamedItem>, ItemStreamStop> {
+        self.characters = self.characters.saturating_add(chunk.delta.chars().count() as u64);
+        self.tokens = match &chunk.usage {
+            Some(usage) => u64::from(usage.completion_tokens),
+            None => self.characters.div_ceil(4),
+        };
+        if let Some(limit) = self.max_tokens.filter(|limit| self.tokens > *limit) {
+            return Err(ItemStreamStop::Limit(StreamStop::TokenLimit { limit, used: self.tokens }));
+        }
+        let items = self.reader.feed(&chunk.delta).map_err(|error| ItemStreamStop::Unusable(error.to_string()))?;
+        let number = self.reader.read();
+        Ok(items.into_iter().map(|json| StreamedItem { json, number }).collect())
+    }
+
+    /// Whether the answer, now ended, held a complete list of items.
+    pub fn finish(&self) -> Result<(), ItemStreamStop> {
+        self.reader.finish().map_err(|error| ItemStreamStop::Unusable(error.to_string()))
+    }
+
+    /// The stop for a provider that ended its stream without marking the
+    /// answer's last chunk.
+    pub fn ended_early() -> ItemStreamStop {
+        ItemStreamStop::Unusable("the answer ended before its list of items did".to_string())
+    }
+
+    /// The stop for an item that does not hold a value of the stream's
+    /// item type; `problem` is the decoder's.
+    pub fn malformed(item: &StreamedItem, problem: &str) -> ItemStreamStop {
+        ItemStreamStop::Unusable(format!("item {} of the answer: {problem}", item.number))
+    }
+
+    /// The answer's tokens so far.
+    pub fn tokens(&self) -> u64 {
+        self.tokens
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

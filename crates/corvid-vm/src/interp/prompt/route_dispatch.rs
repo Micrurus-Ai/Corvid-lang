@@ -162,9 +162,17 @@ impl<'ir> Interpreter<'ir> {
         stream.spawn_producer(async move {
             let types: std::collections::HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|(id, ty)| (*id, ty)).collect();
             let unusable = |problem: String| InterpErrorKind::UnusableReply(format!("prompt `{name}`: {problem}"));
-            let mut reader = corvid_runtime::llm::stream_items::StreamItemReader::new();
+            use corvid_runtime::prompt_stream::{ItemStreamStop, PromptItemMeter, StreamStop};
+            // What the answer is held to and how its items are read is the
+            // runtime's rule, which a native stream applies too (native
+            // streamed prompts NS-4).
+            let stopped = |stop: ItemStreamStop| match stop {
+                ItemStreamStop::Limit(StreamStop::TokenLimit { limit, used }) => InterpErrorKind::TokenLimitExceeded { limit, used },
+                ItemStreamStop::Limit(StreamStop::ConfidenceFloor { floor, actual }) => InterpErrorKind::ConfidenceFloorBreached { floor, actual },
+                ItemStreamStop::Unusable(problem) => unusable(problem),
+            };
+            let mut meter = PromptItemMeter::new(token_limit);
             let mut chunks = chunk_stream;
-            let mut characters = 0u64;
             // The latest item, held until the next arrives or the answer
             // ends, so the last one can carry the call's cost and tokens.
             // A whole item is never lost: a failure delivers it first.
@@ -172,27 +180,19 @@ impl<'ir> Interpreter<'ir> {
             let item = |value: Value, cost: corvid_decimal::Decimal, tokens: u64| Ok(crate::value::StreamChunk::with_metrics(value, cost, confidence, tokens));
             let failure = loop {
                 let Some(next) = futures::StreamExt::next(&mut chunks).await else {
-                    break unusable("the answer ended before its list of items did".to_string());
+                    break stopped(PromptItemMeter::ended_early());
                 };
                 let chunk = match next {
                     Ok(chunk) => chunk,
                     Err(error) => break InterpErrorKind::Runtime(error),
                 };
-                characters = characters.saturating_add(chunk.delta.chars().count() as u64);
-                let tokens = match &chunk.usage {
-                    Some(usage) => u64::from(usage.completion_tokens),
-                    None => characters.div_ceil(4),
-                };
-                if let Some(limit) = token_limit.filter(|limit| tokens > *limit) {
-                    break InterpErrorKind::TokenLimitExceeded { limit, used: tokens };
-                }
-                let items = match reader.feed(&chunk.delta) {
+                let items = match meter.take(&chunk) {
                     Ok(items) => items,
-                    Err(error) => break unusable(error.to_string()),
+                    Err(stop) => break stopped(stop),
                 };
                 let mut malformed = None;
-                for json in items {
-                    match super::from_model_json(json, &item_ty, &types) {
+                for streamed in items {
+                    match super::from_model_json(streamed.json.clone(), &item_ty, &types) {
                         Ok(decoded) => {
                             if let Some(previous) = held.replace(decoded) {
                                 if !sender.send_chunk(item(previous, corvid_decimal::Decimal::ZERO, 0)).await {
@@ -201,7 +201,7 @@ impl<'ir> Interpreter<'ir> {
                             }
                         }
                         Err(problem) => {
-                            malformed = Some(unusable(format!("item {} of the answer: {problem}", reader.read())));
+                            malformed = Some(stopped(PromptItemMeter::malformed(&streamed, &problem.to_string())));
                             break;
                         }
                     }
@@ -210,11 +210,11 @@ impl<'ir> Interpreter<'ir> {
                     break failure;
                 }
                 if chunk.done {
-                    if let Err(error) = reader.finish() {
-                        break unusable(error.to_string());
+                    if let Err(stop) = meter.finish() {
+                        break stopped(stop);
                     }
                     if let Some(last) = held.take() {
-                        let _ = sender.send_chunk(item(last, per_call_cost, tokens)).await;
+                        let _ = sender.send_chunk(item(last, per_call_cost, meter.tokens())).await;
                     }
                     return;
                 }
