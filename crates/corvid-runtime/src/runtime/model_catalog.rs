@@ -401,6 +401,31 @@ impl Runtime {
         });
     }
 
+    /// Record that a streamed prompt's answer fell below its
+    /// `min_confidence` and is handed to its `escalate_to` model
+    /// (`StreamUpgrade`), and answer the text that model is asked to
+    /// continue from: the prompt's text, then the answer so far. The
+    /// interpreter and native code both escalate through this, so the
+    /// record and the request are the same on either tier.
+    pub fn escalate_stream_recorded(&self, prompt: &str, to_model: &str, rendered: &str, confidence: f64, threshold: f64, partial: &serde_json::Value) -> String {
+        self.tracer().emit(crate::TraceEvent::StreamUpgrade {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            to_model: to_model.to_string(),
+            confidence_observed: confidence,
+            threshold,
+            partial: partial.clone(),
+        });
+        Self::stream_continuation(rendered, partial)
+    }
+
+    /// The text a streamed prompt's `escalate_to` model is sent: the
+    /// prompt's own text, then the answer the first model gave.
+    pub fn stream_continuation(rendered: &str, partial: &serde_json::Value) -> String {
+        format!("{rendered}\n\nContinue from partial output:\n{}", crate::adversarial::trace_text(partial))
+    }
+
     /// Choose between a `rollout`'s variant and its baseline for one call
     /// of `prompt`, and record the choice (`AbVariantChosen`). The
     /// interpreter and native code both choose through this, so a rollout

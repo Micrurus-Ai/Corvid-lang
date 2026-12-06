@@ -203,7 +203,8 @@ pub struct EnvVarMockAdapter {
     /// running, 0 of 1, on its first check, and answered after.
     batches_checked: Mutex<std::collections::HashSet<String>>,
     /// `CORVID_TEST_MOCK_LLM_CONFIDENCE`: a JSON object mapping a prompt's
-    /// name to the confidence every answer to it reports, so a test can
+    /// name, or `prompt@model` for one model's answers, to the confidence
+    /// every answer to it reports, so a test can
     /// drive a clause that reads one (`progressive`).
     confidences: HashMap<String, f64>,
     /// `CORVID_TEST_MOCK_LLM_CALIBRATION`: a JSON object mapping
@@ -359,7 +360,9 @@ impl LlmAdapter for EnvVarMockAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         let prompt = req.prompt;
         self.log_request(req);
-        let confidence = self.confidences.get(prompt).copied();
+        // A confidence named `prompt@model` is that model's, so a test can
+        // have a stronger model answer more surely than the first.
+        let confidence = self.confidences.get(&format!("{prompt}@{}", req.model)).or_else(|| self.confidences.get(prompt)).copied();
         // A reply or a correctness named `prompt@model` is that model's:
         // an `ensemble` asks its members at once, so they cannot share
         // one queue in order.

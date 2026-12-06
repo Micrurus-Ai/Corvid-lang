@@ -22,6 +22,20 @@ pub struct PromptStreamLimits {
     pub cost: Decimal,
 }
 
+/// The tokens of a streamed answer `characters` long when its provider
+/// gives no count: four characters to a token, at least one for any
+/// text, the estimate the runtime makes for every prompt
+/// (`estimate_tokens`). A text stream and a stream of typed items both
+/// count with it, so one answer cannot pass one's limit and break the
+/// other's.
+fn estimated_tokens(characters: u64) -> u64 {
+    if characters == 0 {
+        0
+    } else {
+        (characters / 4).max(1)
+    }
+}
+
 /// One chunk of a streamed answer as the program receives it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeteredChunk {
@@ -71,8 +85,7 @@ impl PromptStreamMeter {
         self.characters = self.characters.saturating_add(chunk.delta.chars().count() as u64);
         let total_tokens = match &chunk.usage {
             Some(usage) => u64::from(usage.completion_tokens),
-            None if self.characters > 0 => (self.characters / 4).max(1),
-            None => 0,
+            None => estimated_tokens(self.characters),
         };
         let tokens = total_tokens.saturating_sub(self.emitted_tokens);
         self.emitted_tokens = total_tokens;
@@ -122,7 +135,7 @@ pub enum ItemStreamStop {
 ///
 /// Tokens are counted across the whole answer: a provider's own count on
 /// a chunk is authoritative, and without one the answer's characters so
-/// far are estimated at four to a token, rounded up.
+/// far are estimated as a text stream's are ([`estimated_tokens`]).
 #[derive(Debug)]
 pub struct PromptItemMeter {
     max_tokens: Option<u64>,
@@ -155,7 +168,7 @@ impl PromptItemMeter {
         self.characters = self.characters.saturating_add(chunk.delta.chars().count() as u64);
         self.tokens = match &chunk.usage {
             Some(usage) => u64::from(usage.completion_tokens),
-            None => self.characters.div_ceil(4),
+            None => estimated_tokens(self.characters),
         };
         if let Some(limit) = self.max_tokens.filter(|limit| self.tokens > *limit) {
             return Err(ItemStreamStop::Limit(StreamStop::TokenLimit { limit, used: self.tokens }));
@@ -272,7 +285,7 @@ mod tests {
         assert!(limited.take(&chunk("{\"items\"", false)).is_ok(), "eight characters are two tokens");
         assert_eq!(
             limited.take(&chunk(": [1, 2", false)),
-            Err(ItemStreamStop::Limit(StreamStop::TokenLimit { limit: 2, used: 4 }))
+            Err(ItemStreamStop::Limit(StreamStop::TokenLimit { limit: 2, used: 3 }))
         );
 
         let mut floored = PromptItemMeter::new(PromptStreamLimits { min_confidence: Some(0.5), ..limits() });

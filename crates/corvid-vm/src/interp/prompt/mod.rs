@@ -13,7 +13,6 @@ use crate::value_to_json;
 use async_recursion::async_recursion;
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
-use corvid_runtime::{trace_text, TraceEvent};
 use corvid_types::Type;
 pub(crate) use model_json::{from_model_json, to_model_json, to_model_text};
 
@@ -245,10 +244,10 @@ impl<'ir> Interpreter<'ir> {
 
         let rendered = self.render_prompt_text(prompt, arg_values, span)?;
         let partial = self.model_json(&result.value, &prompt.return_ty, span)?;
-        let continuation_rendered = format!(
-            "{rendered}\n\nContinue from partial output:\n{}",
-            trace_text(&partial)
-        );
+        // The continuation text and the upgrade's record are the
+        // runtime's, which native code escalates through too (native
+        // streamed prompts NS-5b).
+        let continuation_rendered = corvid_runtime::Runtime::stream_continuation(&rendered, &partial);
         let prompt_tokens = super::effect_compose::estimate_tokens(&continuation_rendered);
         let completion_tokens = prompt
             .max_tokens
@@ -263,15 +262,7 @@ impl<'ir> Interpreter<'ir> {
             None,
             span,
         )?;
-        self.runtime.tracer().emit(TraceEvent::StreamUpgrade {
-            ts_ms: corvid_runtime::now_ms(),
-            run_id: self.runtime.tracer().run_id().to_string(),
-            prompt: callee_name.to_string(),
-            to_model: selected_model.clone(),
-            confidence_observed: result.confidence,
-            threshold,
-            partial: partial.clone(),
-        });
+        self.runtime.escalate_stream_recorded(callee_name, &selected_model, &rendered, result.confidence, threshold, &partial);
         let mut upgraded = self
             .execute_prompt_call(
                 prompt,

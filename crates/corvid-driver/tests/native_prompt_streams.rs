@@ -22,7 +22,8 @@ struct Pieces {
     fails_after: HashMap<String, usize>,
     /// The confidence each piece of a prompt's answer reports, in order.
     confidences: HashMap<String, Vec<f64>>,
-    /// The confidence a prompt's whole answer reports.
+    /// The confidence a prompt's whole answer reports, by the prompt's
+    /// name or by `prompt@model` for one model's answers.
     answer_confidence: HashMap<String, f64>,
     /// The roles of each streamed request's messages, in order.
     roles_sent: Mutex<Vec<Vec<String>>>,
@@ -54,7 +55,7 @@ impl corvid_runtime::LlmAdapter for Pieces {
         req: &'a LlmRequestRef<'a>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<LlmResponse, RuntimeError>> + Send + 'a>> {
         let answer = self.replies.lock().unwrap().get_mut(req.prompt).and_then(VecDeque::pop_front).unwrap_or_default();
-        let confidence = self.answer_confidence.get(req.prompt).copied();
+        let confidence = self.answer_confidence.get(&format!("{}@{}", req.prompt, req.model)).or_else(|| self.answer_confidence.get(req.prompt)).copied();
         Box::pin(async move {
             let value = serde_json::Value::String(answer);
             Ok(match confidence {
@@ -632,4 +633,79 @@ async fn a_streamed_prompt_answered_whole_is_one_item_on_both_tiers() {
         assert!(!output.status.success(), "the binary fails the stream: {stderr}");
         assert!(stderr.contains(reason), "{stderr}");
     }
+}
+
+/// A streamed prompt's `escalate_to` hands an answer below its
+/// `min_confidence` to the stronger model on both tiers: the same
+/// selection and upgrade are recorded, the stronger model is sent the
+/// prompt's text and the answer so far with its own sampling, and the
+/// loop reads the stronger answer. An answer that is sure enough is not
+/// escalated. Native code once refused the clause by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_weak_streamed_answer_is_escalated_alike_on_both_tiers() {
+    let program = "model careful:\n    temperature: 0.1\n\nprompt explain(topic: String) -> Stream<String>:\n    with min_confidence 0.7\n    with escalate_to careful\n    \"\"\"Explain {topic}\"\"\"\n\nprompt steady(topic: String) -> Stream<String>:\n    with min_confidence 0.7\n    with escalate_to careful\n    \"\"\"Explain {topic}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for piece in explain(\"tides\"):\n        out = out + \"[\" + piece + \"]\"\n    for piece in steady(\"moons\"):\n        out = out + \"[\" + piece + \"]\"\n    return out\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "`escalate_to` on a streamed prompt runs natively");
+
+    let recorded = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::LlmCall { prompt, model, rendered, sampling, .. } => {
+                    Some(format!("{prompt}: call {model:?} {rendered:?} {}", sampling.map(|s| s.to_string()).unwrap_or_default()))
+                }
+                TraceEvent::LlmResult { prompt, result, .. } => Some(format!("{prompt}: result {result}")),
+                TraceEvent::ModelSelected { prompt, model, .. } => Some(format!("{prompt}: selected {model}")),
+                TraceEvent::StreamUpgrade { prompt, to_model, confidence_observed, threshold, partial, .. } => {
+                    Some(format!("{prompt}: upgraded to {to_model} at {confidence_observed} below {threshold} from {partial}"))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    // The first model is unsure of `explain` and sure of `steady`; the
+    // stronger model is sure.
+    let mut adapter = Pieces::new(&[("explain", &["Tid", "Tides rise."]), ("steady", &["Moons orbit."])]);
+    adapter.answer_confidence.insert("explain@mock-1".to_string(), 0.3);
+    adapter.answer_confidence.insert("explain@careful".to_string(), 0.9);
+    adapter.answer_confidence.insert("steady".to_string(), 0.8);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    // An answer with a confidence below 1 carries it on the interpreter.
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "[Tides rise.][Moons orbit.]");
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert!(interpreted_record.iter().any(|line| line == "explain: upgraded to careful at 0.3 below 0.7 from \"Tid\""), "{interpreted_record:#?}");
+    assert!(
+        interpreted_record.iter().any(|line| line.starts_with("explain: call Some(\"careful\") Some(\"Explain \\\"tides\\\"\\n\\nContinue from partial output:\\nTid\")")),
+        "{interpreted_record:#?}"
+    );
+    assert!(!interpreted_record.iter().any(|line| line.starts_with("steady: upgraded")), "{interpreted_record:#?}");
+
+    let binary = built(&source, program, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Tid", "Tides rise."], "steady": ["Moons orbit."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_CONFIDENCE", r#"{"explain@mock-1": 0.3, "explain@careful": 0.9, "steady": 0.8}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the stronger answer");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select, upgrade and ask alike");
 }

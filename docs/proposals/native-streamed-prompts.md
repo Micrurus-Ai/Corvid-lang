@@ -1,6 +1,6 @@
 # Streamed prompts in native code
 
-**Status:** planned 2026-12-06; NS-1 to NS-4 and NS-5a built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
+**Status:** planned 2026-12-06; NS-1 to NS-4, NS-5a and NS-5b built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** the last part of "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md). [The remaining prompt clauses](native-prompt-clauses.md) built every other clause and left `min_confidence` and `escalate_to` here, because both act on a streamed answer.
 
@@ -67,7 +67,7 @@ A chat application streams. A program built with `corvid build` refuses any `Str
   - **Tests** (both tiers): records and whole numbers with the same recorded call and answer; a malformed second item failing after the first was read, with and without `try`; unit tests of the meter.
 - [ ] **NS-5. A streamed prompt answered whole,** and with it `escalate_to`. Planned 2026-12-06; design in "A streamed prompt answered whole" below. Split:
   - [x] **NS-5a** (2026-12-06). A `Stream<String>` prompt with a `route`, a `rollout` or `progressive` stages is answered by the ordinary native call and read as a stream of one item. The call writes the answer's confidence and tokens beside it, and `corvid_stream_of_answer` holds the answer to `max_tokens` and `min_confidence` before the loop reads it. Tests, both tiers: a routed and a staged prompt read as one item with the same recorded calls; an answer over its token limit, and one below its floor, failing the stream at its first item with the same reason.
-  - [ ] **NS-5b.** `escalate_to`: the continuation request and `StreamUpgrade`, moved to the runtime for both tiers.
+  - [x] **NS-5b** (2026-12-06). `escalate_to`. The upgrade's record and the continuation text moved to the runtime (`Runtime::escalate_stream_recorded`, `stream_continuation`), which the interpreter now calls. The native prompt call, given the stronger model with its sampling and the floor, hands an answer below the floor to it once, and reports the stronger answer's confidence and both answers' tokens. Refused by name: `escalate_to` with role messages, a history, `cacheable`, a `judged` guard, `calibrated` or `with batch`, where the stronger model's request is more than the plain continuation. Test, both tiers: the same selection, upgrade, request and answer; a sure answer is not escalated.
   - [ ] **NS-5c.** The rest answered whole: an `ensemble` or `adversarial` streamed prompt, a stream of typed items with one of these clauses, and a grounded argument. Each is refused by name today.
 - [ ] **NS-6. Streams that leave the agent:** an agent that returns a stream, `yield`, a served route. Needs the producer-task question above answered.
 
