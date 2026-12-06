@@ -913,8 +913,7 @@ agent main() -> Int:
         assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
         assert!(ability("    with provider_cache\n").is_ok(), "a provider cache runs natively");
         assert!(ability("    calibrated\n").is_ok(), "a calibrated prompt runs natively");
-        // Role messages run natively; a conversation with a history
-        // parameter is still refused, by name.
+        // Role messages and a history parameter run natively.
         let roles = format!(
             "{models}prompt answer(question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    return answer(\"why\")\n"
         );
@@ -922,9 +921,14 @@ agent main() -> Int:
         let conversation = format!(
             "{models}type AiMessage:\n    role: String\n    content: String\n\nprompt answer(history: List<AiMessage>, question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    past: List<AiMessage> = []\n    return answer(past, \"why\")\n"
         );
-        match native_ability(&crate::compile_to_ir(&conversation).unwrap_or_else(|e| panic!("{e:#?}"))) {
-            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("history"), "{clause}"),
-            other => panic!("expected a refusal naming the history parameter, got {other:?}"),
+        assert!(native_ability(&crate::compile_to_ir(&conversation).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "a history parameter runs natively");
+        // An ensemble that votes on a record is still refused, by name.
+        let voted = format!(
+            "{models}type Verdict:\n    ok: Bool\n\nprompt answer(question: String) -> Verdict:\n    ensemble [fast, careful] vote majority\n    \"Answer {{question}}\"\n\nagent main() -> Bool:\n    return answer(\"why\").ok\n"
+        );
+        match native_ability(&crate::compile_to_ir(&voted).unwrap_or_else(|e| panic!("{e:#?}"))) {
+            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("ensemble"), "{clause}"),
+            other => panic!("expected a refusal naming the ensemble, got {other:?}"),
         }
     }
 
