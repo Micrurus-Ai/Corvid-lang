@@ -5,9 +5,9 @@ use corvid_types::Type;
 fn pattern_supported(p: &IrPattern) -> bool {
     match p {
         IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::None_ => true,
-        // A whole number, a boolean or a text literal, compared with the
-        // value: `0 -> ...`, `"urgent" -> ...`, `Some(0) -> ...`.
-        IrPattern::Literal(IrLiteral::Int(_) | IrLiteral::Bool(_) | IrLiteral::String(_)) => true,
+        // A number, a boolean or a text literal, compared with the value:
+        // `0 -> ...`, `0.5 -> ...`, `"urgent" -> ...`, `Some(0) -> ...`.
+        IrPattern::Literal(IrLiteral::Int(_) | IrLiteral::Float(_) | IrLiteral::Bool(_) | IrLiteral::String(_)) => true,
         IrPattern::Some_(p) | IrPattern::Ok_(p) | IrPattern::Err_(p) => pattern_supported(p),
         IrPattern::Variant { args, .. } => args.iter().all(pattern_supported),
         _ => false,
@@ -73,11 +73,11 @@ fn operand_supported(expr: &IrExpr) -> bool {
 }
 
 pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
-    // A grounded whole number or boolean is read out of its heap value and
+    // A grounded number or boolean is read out of its heap value and
     // compared like a plain one; a name an arm binds is the grounded value.
-    let grounded_number = matches!(ty, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool));
+    let grounded_number = crate::grounded_scalar(ty);
     (grounded_number
-        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String))
+        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String))
         && !arms.is_empty()
         && arms.iter().all(|arm| {
             pattern_supported(&arm.pattern)

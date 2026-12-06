@@ -46,6 +46,11 @@ fn match_pattern(
         // A literal against a grounded number: the number is read from
         // its heap value, with no reference taken, and compared as a plain
         // one is.
+        (IrPattern::Literal(corvid_ir::IrLiteral::Float(wanted)), Type::Grounded(inner)) if **inner == Type::Float => {
+            let number = read_grounded_number(builder, value, inner);
+            let wanted = builder.ins().f64const(*wanted);
+            (builder.ins().fcmp(FloatCC::Equal, number, wanted), None)
+        }
         (IrPattern::Literal(literal @ (corvid_ir::IrLiteral::Int(_) | corvid_ir::IrLiteral::Bool(_))), Type::Grounded(inner))
             if crate::grounded_scalar(ty) =>
         {
@@ -59,6 +64,12 @@ fn match_pattern(
         }
         (IrPattern::Literal(corvid_ir::IrLiteral::Int(number)), Type::Int) => {
             (builder.ins().icmp_imm(IntCC::Equal, value, *number), None)
+        }
+        // By IEEE equality, as `==` compares two of them: `0.0` matches
+        // `-0.0`, and nothing matches NaN.
+        (IrPattern::Literal(corvid_ir::IrLiteral::Float(wanted)), Type::Float) => {
+            let wanted = builder.ins().f64const(*wanted);
+            (builder.ins().fcmp(FloatCC::Equal, value, wanted), None)
         }
         (IrPattern::Literal(corvid_ir::IrLiteral::Bool(flag)), Type::Bool) => {
             (builder.ins().icmp_imm(IntCC::Equal, value, i64::from(*flag)), None)
@@ -135,11 +146,11 @@ pub(super) fn lower_match(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<ClValue, CodegenError> {
+    // `supports_match` is the one list of subjects and patterns; an
+    // `Option` or a `Result` must also be one native code lays out.
     if !crate::result_match::supports_match(&scrutinee.ty, arms)
-        || !(is_native_result_type(&scrutinee.ty)
-            || is_native_option_type(&scrutinee.ty)
-            || crate::grounded_scalar(&scrutinee.ty)
-            || matches!(scrutinee.ty, Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String))
+        || (matches!(scrutinee.ty, Type::Option(_)) && !is_native_option_type(&scrutinee.ty))
+        || (matches!(scrutinee.ty, Type::Result(_, _)) && !is_native_result_type(&scrutinee.ty))
     {
         return Err(CodegenError::not_supported(
             "this match requires the interpreter",
