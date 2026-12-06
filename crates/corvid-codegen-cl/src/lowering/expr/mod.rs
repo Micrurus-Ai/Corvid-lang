@@ -1522,7 +1522,15 @@ pub(super) fn lower_expr(
                 },
                 _ => None,
             };
-            let grounds_item = item_of_grounded.filter(|item| !matches!(item, Type::Grounded(_)));
+            // A grounded number as the index chooses what is read, so the
+            // item takes its sources too, after the list's: an item a
+            // grounded index chose is grounded though its list is not.
+            let grounded_index = crate::grounded_scalar(&index.ty);
+            let item_of_plain = match &target.ty {
+                Type::List(item) if grounded_index => Some(item.as_ref()),
+                _ => None,
+            };
+            let grounds_item = item_of_grounded.or(item_of_plain).filter(|item| !matches!(item, Type::Grounded(_)));
             // Element type from the Index expression's annotated type
             // (the type checker attaches the element type); the slot
             // holds the plain item.
@@ -1548,6 +1556,14 @@ pub(super) fn lower_expr(
                 module,
                 runtime,
             )?;
+            // A grounded index is a heap value holding the number: the
+            // number is read here, and the value is kept until its sources
+            // are given to the item.
+            let grounded_idx = grounded_index.then_some(idx_val);
+            let idx_val = match grounded_idx {
+                Some(cell) => read_grounded_number(builder, cell, &Type::Int),
+                None => idx_val,
+            };
 
             // A read the expansion hoisted in a library holds a bad index
             // instead of trapping (library failures LF-3b).
@@ -1570,10 +1586,24 @@ pub(super) fn lower_expr(
                 emit_retain(builder, module, runtime, elem_val);
             }
             let elem_val = if grounds_item.is_some() {
-                give_sources(builder, module, runtime, list_ptr, elem_val, &elem_ty)
+                // The list's sources, then the index's, in the order the
+                // interpreter records them.
+                let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+                builder.ins().call(begin, &[]);
+                let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+                if item_of_grounded.is_some() {
+                    builder.ins().call(add, &[list_ptr]);
+                }
+                if let Some(cell) = grounded_idx {
+                    builder.ins().call(add, &[cell]);
+                }
+                attach_gathered_sources(builder, module, runtime, elem_val, &elem_ty)
             } else {
                 elem_val
             };
+            if let Some(cell) = grounded_idx {
+                emit_release(builder, module, runtime, cell);
+            }
             // Release the temp +1 on the list pointer only if we
             // actually took one. `list_borrowed = false` means the
             // target was a fresh temp, not a bare Local — the .6d

@@ -238,6 +238,18 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
         | IrExprKind::ResultOk { .. }
         | IrExprKind::ResultErr { .. }
         | IrExprKind::Call { kind: IrCallKind::StructConstructor { .. } | IrCallKind::EnumConstructor { .. }, .. } => {}
+        // A grounded number that chooses which item of a list is read: the
+        // number is read and its sources go to the item, after the list's
+        // when the list is grounded too.
+        IrExprKind::Index { target, index } if grounded_scalar(&index.ty) => {
+            let list = match &target.ty {
+                Type::Grounded(inner) => inner.as_ref(),
+                other => other,
+            };
+            if !matches!(list, Type::List(item) if !matches!(**item, Type::Grounded(_))) {
+                return Some("a grounded index into anything but a list of plain items".to_owned());
+            }
+        }
         // A field of a grounded record takes the record's sources. One
         // that is itself a grounded number has its own, and merging the
         // two is not built.
