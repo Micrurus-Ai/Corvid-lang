@@ -1,33 +1,54 @@
 //! A streamed prompt's answer in native code (native streamed prompts
-//! NS-2).
+//! NS-2, NS-4).
 //!
 //! A native stream is a reference-counted heap object of the C
 //! allocator's `corvid_typeinfo_Stream`. Its 8-byte payload holds a
 //! pointer to a boxed [`NativeStream`]: the provider's stream, as the
 //! runtime's `call_llm_stream` returns it to the interpreter too, and the
-//! meter that holds the answer to its prompt's limits
-//! (`prompt_stream::PromptStreamMeter`). Compiled code retains, releases
-//! and passes the object and never reads it; a `for` loop asks this
-//! module for each item. The box is dropped when the allocator frees the
-//! object (`corvid_stream_drop_payload`), which drops the provider's
-//! stream and so cancels a request whose answer was not read to its end.
+//! meter that holds the answer to its prompt's limits and, for a stream
+//! of typed items, reads each item out of it (`prompt_stream`). Compiled
+//! code retains, releases and passes the object and never reads it; a
+//! `for` loop asks this module for each item. The box is dropped when the
+//! allocator frees the object (`corvid_stream_drop_payload`), which drops
+//! the provider's stream and so cancels a request whose answer was not
+//! read to its end.
 //!
-//! The stream is pulled: each `next` waits for one chunk on the runtime's
-//! handle. There is no producer task and no buffer between the provider
-//! and the loop, so the loop is never more than one item behind.
-//! (`docs/proposals/native-streamed-prompts.md`)
+//! The stream is pulled: each `next` waits for the chunks one item needs
+//! on the runtime's handle. There is no producer task and no buffer
+//! between the provider and the loop, so the loop is never more than one
+//! chunk behind. (`docs/proposals/native-streamed-prompts.md`)
 
+use std::collections::VecDeque;
 use std::ffi::c_void;
 
 use futures::StreamExt;
 
 use super::*;
 use crate::llm::LlmChunkStream;
-use crate::prompt_stream::{PromptStreamLimits, PromptStreamMeter, StreamStop};
+use crate::prompt_stream::{ItemStreamStop, PromptItemMeter, PromptStreamLimits, PromptStreamMeter, StreamStop, StreamedItem};
 
 extern "C" {
     fn corvid_alloc_typed(payload_bytes: i64, typeinfo: *const c_void) -> *mut u8;
     static corvid_typeinfo_Stream: u8;
+}
+
+/// How a stream's answer becomes the items its loop reads.
+enum Reading {
+    /// A `Stream<String>`: each chunk's text is an item.
+    Text(PromptStreamMeter),
+    /// A stream of typed items: the answer is `{"items": [...]}`, and each
+    /// item is decoded through the plan the compiler embedded, as a
+    /// whole-answer call's reply is.
+    Items {
+        meter: PromptItemMeter,
+        /// Items a chunk completed that the loop has not asked for yet.
+        ready: VecDeque<StreamedItem>,
+        /// Whether the answer's last chunk has arrived.
+        ended: bool,
+        plan: *const u8,
+        plan_len: i64,
+        typeinfos: *const *const c_void,
+    },
 }
 
 /// What a native stream object holds.
@@ -36,7 +57,9 @@ struct NativeStream {
     prompt: String,
     /// The provider's stream, until the answer ends or fails.
     chunks: Option<LlmChunkStream>,
-    meter: PromptStreamMeter,
+    reading: Reading,
+    /// Whether the stream has ended or failed; it then yields nothing more.
+    over: bool,
 }
 
 /// A new native stream object holding `stream`, with one reference.
@@ -64,8 +87,8 @@ pub unsafe extern "C" fn corvid_stream_drop_payload(payload: *mut c_void) {
     }
 }
 
-/// Opens a `Stream<String>` prompt's answer: the request a whole-answer
-/// call makes (`corvid_prompt_call_typed`), sent through the runtime's
+/// Opens a streamed prompt's answer: the request a whole-answer call
+/// makes (`corvid_prompt_call_typed`), sent through the runtime's
 /// streaming call, which checks prices and budgets, records the call, and
 /// replays a recorded answer at its recorded chunk boundaries. The answer
 /// is read with [`corvid_stream_next`].
@@ -77,7 +100,9 @@ pub unsafe extern "C" fn corvid_stream_drop_payload(payload: *mut c_void) {
 /// # Safety
 /// The strings must be live Corvid strings; `args_ptr` holds `argc`
 /// trace slots tagged by `arg_types`; `messages_ptr` holds
-/// `message_count` Corvid strings, one per role in `message_roles`.
+/// `message_count` Corvid strings, one per role in `message_roles`;
+/// `plan`, `plan_len` and `typeinfos` as for `corvid_json_decode_typed`,
+/// for the stream's item type, and alive as long as the program.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn corvid_prompt_stream_open(
@@ -111,6 +136,13 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     messages_ptr: i64,
     history_arg: i64,
     context_windows: CorvidString,
+    // A stream of typed items: the schema the model is asked for, which
+    // lists the items (empty for a stream of text), and the plan that
+    // decodes one item.
+    schema_json: CorvidString,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
 ) -> *mut c_void {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -122,6 +154,11 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     let model = unsafe { read_corvid_string(model) };
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };
     let llm_args = unsafe { crate::native_trace::decode_trace_values(arg_tags, argc, args_ptr) };
+    let schema_text = unsafe { read_corvid_string(schema_json) };
+    let schema: Option<serde_json::Value> = (!schema_text.is_empty()).then(|| {
+        serde_json::from_str(&schema_text)
+            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
+    });
     let conversation = unsafe {
         super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
     };
@@ -142,6 +179,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
         -2 => Some(crate::llm::CachePoint::AfterSystem),
         bytes => usize::try_from(bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes }),
     };
+    let streams_items = schema.is_some();
     let request = crate::llm::LlmRequest {
         cache_point,
         declared_in: None,
@@ -149,7 +187,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
         model,
         rendered,
         args: llm_args,
-        output_schema: None,
+        output_schema: schema,
         sampling,
         messages,
     };
@@ -157,30 +195,147 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     let runtime = state.corvid_runtime();
     // Within the deadline of any `try ... timeout` around the call.
     let opened = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_llm_stream(request).await });
-    match opened {
-        Ok(chunks) => new_stream_object(NativeStream {
-            prompt: prompt_name,
-            chunks: Some(chunks),
-            meter: PromptStreamMeter::new(PromptStreamLimits {
-                max_tokens: u64::try_from(prompt_max_tokens).ok(),
-                min_confidence: (!min_confidence.is_nan()).then_some(min_confidence),
-                effect_confidence,
-                // A loop over the stream charges no declared cost, as on
-                // the interpreter, where only a streaming agent's `yield`
-                // carries a chunk's cost on.
-                cost: corvid_decimal::Decimal::ZERO,
-            }),
-        }),
+    let chunks = match opened {
+        Ok(chunks) => chunks,
         Err(e) => {
             panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` replay failed"), &e);
             super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
-            std::ptr::null_mut()
+            return std::ptr::null_mut();
+        }
+    };
+    let limits = PromptStreamLimits {
+        max_tokens: u64::try_from(prompt_max_tokens).ok(),
+        min_confidence: (!min_confidence.is_nan()).then_some(min_confidence),
+        effect_confidence,
+        // A loop over the stream charges no declared cost, as on the
+        // interpreter, where only a streaming agent's `yield` carries a
+        // chunk's cost on.
+        cost: corvid_decimal::Decimal::ZERO,
+    };
+    let reading = if streams_items {
+        Reading::Items { meter: PromptItemMeter::new(limits), ready: VecDeque::new(), ended: false, plan, plan_len, typeinfos }
+    } else {
+        Reading::Text(PromptStreamMeter::new(limits))
+    };
+    new_stream_object(NativeStream { prompt: prompt_name, chunks: Some(chunks), reading, over: false })
+}
+
+/// The interpreter's words for a stream that broke one of its limits.
+fn limit_reason(stop: StreamStop) -> String {
+    match stop {
+        StreamStop::TokenLimit { limit, used } => format!("stream token limit exceeded: used {used} over limit {limit}"),
+        StreamStop::ConfidenceFloor { floor, actual } => {
+            format!("stream confidence floor breached: actual {actual:.3} below required {floor:.3}")
         }
     }
 }
 
-/// The stream's next item, for a `for` loop: 1 with a new string the
-/// loop owns written to `item`, or 0 when the answer has ended.
+/// A stream failed; the failure is already raised.
+struct Failed;
+
+impl NativeStream {
+    /// Fail the stream for `stop`: a broken limit stops the program, and
+    /// an answer that is not the items asked for is an unusable reply,
+    /// which a `try` takes, as on the interpreter.
+    fn stop(&mut self, stop: ItemStreamStop) -> Failed {
+        self.over = true;
+        self.chunks = None;
+        match stop {
+            ItemStreamStop::Limit(limit) => super::outage::fail(format!("corvid: prompt `{}`: {}", self.prompt, limit_reason(limit)), None),
+            ItemStreamStop::Unusable(problem) => {
+                let unusable = format!("unusable reply: prompt `{}`: {problem}", self.prompt);
+                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, self.prompt.as_str(), &unusable);
+                super::outage::fail(format!("corvid: {unusable}"), Some(caught));
+            }
+        }
+        Failed
+    }
+
+    /// The next chunk the provider sends, or `None` when its stream has
+    /// ended.
+    fn next_chunk(&mut self, state: &BridgeState) -> Result<Option<crate::llm::LlmStreamChunk>, Failed> {
+        let Some(chunks) = self.chunks.as_mut() else { return Ok(None) };
+        // Within the deadline of any `try ... timeout` around the loop.
+        match super::outage::within_deadline(&state.tokio_handle(), async { Ok(chunks.next().await) }) {
+            Ok(Some(Ok(chunk))) => Ok(Some(chunk)),
+            Ok(None) => {
+                self.chunks = None;
+                Ok(None)
+            }
+            Ok(Some(Err(e))) | Err(e) => {
+                self.over = true;
+                self.chunks = None;
+                panic_if_replay_runtime_error(&format!("corvid prompt `{}` replay failed", self.prompt), &e);
+                super::outage::fail_error(format!("corvid: prompt `{}`: {e}", self.prompt), &e, &self.prompt);
+                Err(Failed)
+            }
+        }
+    }
+
+    /// The stream's next item as the bits compiled code holds, or `None`
+    /// at its end.
+    fn next_item(&mut self, state: &BridgeState) -> Result<Option<i64>, Failed> {
+        loop {
+            if self.over {
+                return Ok(None);
+            }
+            if let Reading::Items { meter, ready, ended, plan, plan_len, typeinfos } = &mut self.reading {
+                // An item an earlier chunk completed is decoded when the
+                // loop asks for it, so a malformed one fails after the
+                // items before it were read.
+                if let Some(item) = ready.pop_front() {
+                    let decoded = unsafe { crate::ffi_bridge::typed_json::native_answer_from_model_reply(item.json.clone(), *plan, *plan_len, *typeinfos) };
+                    return match decoded {
+                        Ok(answer) => Ok(Some(answer.bits)),
+                        Err(problem) => Err(self.stop(PromptItemMeter::malformed(&item, &problem))),
+                    };
+                }
+                // Every item is read: was the answer whole?
+                if *ended {
+                    return match meter.finish() {
+                        Ok(()) => {
+                            self.chunks = None;
+                            self.over = true;
+                            Ok(None)
+                        }
+                        Err(stop) => Err(self.stop(stop)),
+                    };
+                }
+            }
+            let Some(chunk) = self.next_chunk(state)? else {
+                return match &self.reading {
+                    Reading::Text(_) => Ok(None),
+                    // A list of items that never closed.
+                    Reading::Items { .. } => Err(self.stop(PromptItemMeter::ended_early())),
+                };
+            };
+            match &mut self.reading {
+                Reading::Text(meter) => match meter.take(chunk) {
+                    Ok(None) => continue,
+                    Ok(Some(metered)) => {
+                        if metered.done {
+                            self.chunks = None;
+                        }
+                        let text = string_from_rust(metered.text);
+                        return Ok(Some(unsafe { std::mem::transmute::<CorvidString, *const u8>(text) } as i64));
+                    }
+                    Err(stop) => return Err(self.stop(ItemStreamStop::Limit(stop))),
+                },
+                Reading::Items { meter, ready, ended, .. } => match meter.take(&chunk) {
+                    Ok(items) => {
+                        ready.extend(items);
+                        *ended = chunk.done;
+                    }
+                    Err(stop) => return Err(self.stop(stop)),
+                },
+            }
+        }
+    }
+}
+
+/// The stream's next item, for a `for` loop: 1 with the item written to
+/// `item` (a new value the loop owns, or a scalar's bits), or 0 when the
+/// answer has ended.
 ///
 /// A stream that fails, or breaks one of its prompt's limits, fails here,
 /// at the item where the interpreter raises the same failure inside the
@@ -204,46 +359,12 @@ pub unsafe extern "C" fn corvid_stream_next(stream: *mut c_void, item: *mut i64)
     // SAFETY: native code runs one thread of control at a time, and the
     // object stays alive while its loop holds a reference.
     let native = unsafe { &mut *boxed };
-    let state = bridge();
-    loop {
-        let Some(chunks) = native.chunks.as_mut() else { return 0 };
-        // Within the deadline of any `try ... timeout` around the loop.
-        let next = super::outage::within_deadline(&state.tokio_handle(), async { Ok(chunks.next().await) });
-        let chunk = match next {
-            Ok(Some(Ok(chunk))) => chunk,
-            Ok(None) => {
-                native.chunks = None;
-                return 0;
-            }
-            Ok(Some(Err(e))) | Err(e) => {
-                native.chunks = None;
-                panic_if_replay_runtime_error(&format!("corvid prompt `{}` replay failed", native.prompt), &e);
-                super::outage::fail_error(format!("corvid: prompt `{}`: {e}", native.prompt), &e, &native.prompt);
-                return 1;
-            }
-        };
-        match native.meter.take(chunk) {
-            Ok(None) => continue,
-            Ok(Some(metered)) => {
-                if metered.done {
-                    native.chunks = None;
-                }
-                let text = string_from_rust(metered.text);
-                unsafe { item.write(std::mem::transmute::<CorvidString, *const u8>(text) as i64) };
-                return 1;
-            }
-            Err(stop) => {
-                native.chunks = None;
-                // The interpreter's words for the same failure.
-                let reason = match stop {
-                    StreamStop::TokenLimit { limit, used } => format!("stream token limit exceeded: used {used} over limit {limit}"),
-                    StreamStop::ConfidenceFloor { floor, actual } => {
-                        format!("stream confidence floor breached: actual {actual:.3} below required {floor:.3}")
-                    }
-                };
-                super::outage::fail(format!("corvid: prompt `{}`: {reason}", native.prompt), None);
-                return 1;
-            }
+    match native.next_item(bridge()) {
+        Ok(Some(bits)) => {
+            unsafe { item.write(bits) };
+            1
         }
+        Ok(None) => 0,
+        Err(Failed) => 1,
     }
 }

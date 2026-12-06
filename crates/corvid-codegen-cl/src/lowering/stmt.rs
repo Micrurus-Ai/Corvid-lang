@@ -613,8 +613,8 @@ fn lower_for(
     };
     let grounds_items = matches!(grounded_iter.ty, Type::Grounded(_));
     let string_iter = matches!(&iter.ty, Type::String);
-    // A stream of text (native streamed prompts NS-2): the loop asks the
-    // runtime for each item, a new string the loop variable owns.
+    // A stream (native streamed prompts NS-2, NS-4): the loop asks the
+    // runtime for each item, a new value the loop variable owns.
     let stream_iter = crate::native_stream_type(&iter.ty);
     let uses_item = block_mentions_local(body, var_local);
     let string_iter_needs_manual_cleanup = string_iter && !uses_item;
@@ -766,7 +766,15 @@ fn lower_for(
             let call = builder.ins().call(fref, &[iter_ptr, i_now]);
             builder.inst_results(call)[0]
         }
-        Type::Stream(_) => builder.ins().stack_load(I64, stream_item_slot.expect("a stream loop has its item slot"), 0),
+        Type::Stream(_) => {
+            // The runtime writes an item as 64 bits, as a prompt's reply.
+            let bits = builder.ins().stack_load(I64, stream_item_slot.expect("a stream loop has its item slot"), 0);
+            match slot_cl_ty {
+                I8 => builder.ins().ireduce(I8, bits),
+                F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
+                _ => bits,
+            }
+        }
         _ => unreachable!("validated above"),
     };
     // An item nothing reads is given no sources: a grounded number would
@@ -800,7 +808,7 @@ fn lower_for(
     } else if fresh_item && !uses_item {
         // The variable keeps its zero: no grounded number was made. A
         // stream's item was made, and nothing else holds it.
-        if stream_iter {
+        if stream_iter && is_refcounted_type(&elem_ty) {
             emit_release(builder, module, runtime, elem_val);
         }
     } else {

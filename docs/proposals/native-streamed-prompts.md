@@ -1,6 +1,6 @@
 # Streamed prompts in native code
 
-**Status:** planned 2026-12-06; NS-1, NS-2 and NS-3 built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
+**Status:** planned 2026-12-06; NS-1 to NS-4 built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** the last part of "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md). [The remaining prompt clauses](native-prompt-clauses.md) built every other clause and left `min_confidence` and `escalate_to` here, because both act on a streamed answer.
 
@@ -60,7 +60,11 @@ A chat application streams. A program built with `corvid build` refuses any `Str
   - **Differs from the interpreter, by design:** a native stream is pulled, so a loop that leaves early has asked for nothing more and the request is cancelled; the interpreter's producer may have read further ahead. A model call in the loop's body is therefore recorded before the stream's result natively and often after it on the interpreter; each prompt's own events are in the same order on both.
   - **Tests** (`crates/corvid-driver/tests/native_prompt_streams.rs`, both tiers each): the pieces, the recorded call and answer with chunk boundaries, and replay of the recorded run in the binary; a model call in the loop body; a loop left by `break` and by `return`; a stream cut midway under `try`; the token limit stopping at the same piece; two `parallel:` arms each reading a stream; a history cut to the model's context window. Every native run is checked for leaks under the collector.
 - [x] **NS-3. `min_confidence`** (2026-12-06). The call passes the floor and the prompt's declared confidence to `corvid_prompt_stream_open`, and the NS-1 meter holds each piece to it, so both tiers stop at the same piece with the same reason. The clause leaves the refusal list for a `Stream<String>` prompt. A both-tier test reads an answer whose third piece falls below the floor, and one whose pieces all pass.
-- [ ] **NS-4. Typed items** (`Stream<T>` for a record or another type), reusing `StreamItemReader` and the typed decoder the prompt call uses.
+- [x] **NS-4. Typed items** (2026-12-06). `Stream<Review>` and `Stream<Int>` are read item by item in a built binary.
+  - **One rule for both tiers.** How a typed answer is read (tokens against the limit, each item handed over as its text completes) moved from the interpreter into `prompt_stream::PromptItemMeter` as a pure move, then gained two fixes: a typed stream is held to `min_confidence`, which the interpreter ignored on this path, and a malformed item is named by its own place when one chunk completes several.
+  - **Native.** The call asks the model for `{"items": [...]}` through the schema rule every tier reads (`prompt_reply_schema`) and passes the item type's decode plan. `next` decodes one item when the loop asks for it, with the decoder a whole-answer call uses. An answer that is not the items asked for is an unusable reply, which a `try` takes.
+  - **Refused by name:** a typed stream `with repair` or with a grounded argument (the interpreter answers those whole), and a stream of partial snapshots or of grounded or untrusted items.
+  - **Tests** (both tiers): records and whole numbers with the same recorded call and answer; a malformed second item failing after the first was read, with and without `try`; unit tests of the meter.
 - [ ] **NS-5. `escalate_to`,** on the whole-answer path the interpreter uses for it, with `StreamUpgrade` written by the runtime for both tiers.
 - [ ] **NS-6. Streams that leave the agent:** an agent that returns a stream, `yield`, a served route. Needs the producer-task question above answered.
 
