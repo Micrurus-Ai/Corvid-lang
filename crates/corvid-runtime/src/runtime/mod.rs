@@ -446,6 +446,19 @@ impl Runtime {
         &self.tracer
     }
 
+    /// The model that answers a call sent to `selected`: the model
+    /// itself, or the default model when the call names none. A fact
+    /// declared for a model, such as its context window, is looked up by
+    /// this name on both tiers, so a prompt the default model answers is
+    /// held to the default model's declaration.
+    pub fn answering_model<'a>(&'a self, selected: &'a str) -> &'a str {
+        if selected.is_empty() {
+            self.default_model()
+        } else {
+            selected
+        }
+    }
+
     pub fn default_model(&self) -> &str {
         if self.default_model.is_empty() {
             if let RuntimeMode::Replay(source) = &self.mode {

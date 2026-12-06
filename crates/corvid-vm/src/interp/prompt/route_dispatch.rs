@@ -107,7 +107,8 @@ impl<'ir> Interpreter<'ir> {
         if segments.is_empty() {
             return Ok(());
         }
-        let window = self.ir.models.iter().find(|declared| declared.name == model).and_then(|declared| declared.context_window);
+        let answering = self.runtime.answering_model(model);
+        let window = self.ir.models.iter().find(|declared| declared.name == answering).and_then(|declared| declared.context_window);
         let reserve = sampling.max_tokens.unwrap_or(super::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
         segments
             .fit_to_window(callee_name, window, reserve)
