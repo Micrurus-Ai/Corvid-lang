@@ -340,6 +340,13 @@ pub fn requires_grounded_string_concat(
         && [left, right].iter().any(|ty| matches!(ty, Type::Grounded(inner) if **inner == Type::String))
 }
 
+/// Whether `ty` is the stream native code runs: a `Stream<String>`, a
+/// prompt's answer as it arrives (native streamed prompts NS-2). A stream
+/// of typed items runs on the interpreter until NS-4.
+pub fn native_stream_type(ty: &corvid_types::Type) -> bool {
+    matches!(ty, corvid_types::Type::Stream(item) if **item == corvid_types::Type::String)
+}
+
 /// Integer callbacks share one native ABI: environment handle followed by arguments.
 pub fn native_callback_type(ty: &corvid_types::Type) -> bool {
     use corvid_types::Type;

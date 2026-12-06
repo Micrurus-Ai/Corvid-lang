@@ -509,6 +509,8 @@ impl CfgBuilder {
 fn iter_element_type(e: &IrExpr) -> Type {
     match &e.ty {
         Type::List(inner) => (**inner).clone(),
+        // Each item of a stream is a new value the loop variable owns.
+        Type::Stream(inner) if crate::native_stream_type(&e.ty) => (**inner).clone(),
         _ => Type::Nothing,
     }
 }

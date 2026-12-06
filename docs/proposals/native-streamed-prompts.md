@@ -1,6 +1,6 @@
 # Streamed prompts in native code
 
-**Status:** planned 2026-12-06; NS-1 built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
+**Status:** planned 2026-12-06; NS-1 and NS-2 built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** the last part of "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md). [The remaining prompt clauses](native-prompt-clauses.md) built every other clause and left `min_confidence` and `escalate_to` here, because both act on a streamed answer.
 
@@ -50,7 +50,15 @@ A chat application streams. A program built with `corvid build` refuses any `Str
 ## Slices
 
 - [x] **NS-1. The per-chunk rule in the runtime** (2026-12-06). Built as a meter, not a wrapped stream: `corvid_runtime::prompt_stream::PromptStreamMeter` takes each chunk a provider sends and answers the chunk as the program receives it, or why the stream stops. It is synchronous and holds no stream, so the interpreter's producer task and a native `next` can both call it. The interpreter's `dispatch_streaming_prompt` uses it. No native change. Tests: three unit tests of the meter, and the interpreter's stream tests unchanged.
-- [ ] **NS-2. A `Stream<String>` prompt looped over in the same agent.** The stream value, `corvid_prompt_stream_open`, `corvid_stream_next`, the `for` header for a stream, and the ownership passes treating a stream as an opaque counted value. The stream does not escape: returning it, storing it, passing it on, `yield`, and the stream operators stay refused by name. A both-tier test compares the chunks, the trace (`LlmCall` at open, `LlmResult` with boundaries at the end) and the leak count, including a `break` out of the loop.
+- [x] **NS-2. A `Stream<String>` prompt read by a `for` loop** (2026-12-06). As built:
+  - **The value.** `corvid_typeinfo_Stream` in the allocator and `ffi_bridge/prompt_stream_object.rs`: an 8-byte payload holding the provider's stream and the NS-1 meter. Dropping it cancels a request whose answer was not read to its end.
+  - **Opening.** `corvid_prompt_stream_open` sends what a whole-answer call sends: the rendered text, role messages, a history fitted to the model's context window, sampling and the provider cache point. The conversation is built by one helper both calls use (`ffi_bridge/prompt_conversation.rs`).
+  - **The loop.** `corvid_stream_next(stream, item)` answers 1 with a new string the loop variable owns, or 0 at the end. The ownership pass types the loop variable as the stream's item, so it is released like any other owned local.
+  - **Failure inside the loop.** A stream can fail at any item. The outage expansion places the test every failing call gets as the loop body's first statement; on a held failure `next` answers 1 with an empty item, the test unwinds by an ordinary `return`, and the ownership pass releases what is live. So a `try` around an agent that reads a stream catches a cut stream exactly, with no special case.
+  - **Wider than planned:** a stream held in a local (`saved = explain(x)` then `for piece in saved`) works, because the outage expansion hoists every prompt call into a local anyway. A `parallel:` arm that reads a stream is tested and runs, not refused: `next` waits through the one wait every bridge call uses, which lets the other arms run.
+  - **Still refused by name:** a stream an agent returns or yields, a stream in a list or a record, the stream operators, a stream of typed items; and on a streamed prompt, every clause that needs the whole answer (`route`, `progressive`, `rollout`, `ensemble`, `adversarial`) or that the interpreter's live path does not apply (`cacheable`, a `judged` guard, `cites strictly`, `calibrated`, `with batch`), with `min_confidence` (NS-3) and `escalate_to` (NS-5).
+  - **Differs from the interpreter, by design:** a native stream is pulled, so a loop that leaves early has asked for nothing more and the request is cancelled; the interpreter's producer may have read further ahead. A model call in the loop's body is therefore recorded before the stream's result natively and often after it on the interpreter; each prompt's own events are in the same order on both.
+  - **Tests** (`crates/corvid-driver/tests/native_prompt_streams.rs`, both tiers each): the pieces, the recorded call and answer with chunk boundaries, and replay of the recorded run in the binary; a model call in the loop body; a loop left by `break` and by `return`; a stream cut midway under `try`; the token limit stopping at the same piece; two `parallel:` arms each reading a stream; a history cut to the model's context window. Every native run is checked for leaks under the collector.
 - [ ] **NS-3. `min_confidence`** on such a stream, and with it the clause leaves the refusal list. Both tiers fail at the same chunk with the same error.
 - [ ] **NS-4. Typed items** (`Stream<T>` for a record or another type), reusing `StreamItemReader` and the typed decoder the prompt call uses.
 - [ ] **NS-5. `escalate_to`,** on the whole-answer path the interpreter uses for it, with `StreamUpgrade` written by the runtime for both tiers.
@@ -59,9 +67,9 @@ A chat application streams. A program built with `corvid build` refuses any `Str
 ## Risks, and how each slice meets them
 
 - **Waiting inside a loop body that also calls a model.** A native call waits on the runtime's handle, and the loop's `next` waits on it too. They never wait at once (the loop body runs between two `next`s), but NS-2's test calls a prompt inside the loop to prove it.
-- **`parallel:` arms.** An arm that loops over a stream waits on its own stack. NS-2 refuses a stream inside a `parallel:` arm by name until a test covers it.
+- **`parallel:` arms.** An arm that loops over a stream waits on its own stack. Planned as a refusal until tested; NS-2 tested it instead, and it runs.
 - **Deadlines.** A `try ... timeout` around the loop must bound each `next`, as it bounds a call. `next` waits within the current deadline, like every bridge call.
-- **A stream dropped early.** The interpreter records no `LlmResult` and no usage for a stream its consumer abandoned; the runtime's stream does the same natively because it is the same stream. The both-tier test's `break` case compares the traces.
+- **A stream dropped early.** Natively the request is cancelled at once and no `LlmResult` or usage is recorded. The interpreter records none either unless its producer had already read the answer to its end. Neither tier accounts for what the provider generated before the loop left; that is filed on the roadmap.
 - **Replay.** A model call inside the loop body is recorded between the stream's `LlmCall` and its `LlmResult`; the runtime's replay already reads a streamed result ahead. NS-2's test replays the recorded run natively.
 
 ## Not in scope

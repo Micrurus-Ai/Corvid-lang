@@ -115,6 +115,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub outage_flag: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
     pub tensor_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_Stream` (native streamed prompts NS-2).
+    pub stream_typeinfo: cranelift_module::DataId,
+    /// `corvid_prompt_stream_open`: opens a `Stream<String>` prompt's answer.
+    pub prompt_stream_open: FuncId,
+    /// `corvid_stream_next`: a stream's next item, for a `for` loop.
+    pub stream_next: FuncId,
     /// The runtime entry points native tensors use (NL-1).
     pub tensor_operations: HashMap<crate::tensor_methods::TensorOperation, FuncId>,
     pub weak_box_typeinfo: cranelift_module::DataId,

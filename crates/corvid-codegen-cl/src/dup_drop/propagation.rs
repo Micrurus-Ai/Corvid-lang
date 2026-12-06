@@ -33,9 +33,17 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
                     expand_block(block, cx, next);
                 }
             }
-            IrStmt::For { iter, body, .. } => {
+            IrStmt::For { iter, body, span, .. } => {
                 expand_expr(iter, cx, next, &mut output);
                 expand_block(body, cx, next);
+                // A stream can fail at any item, as a call can (native
+                // streamed prompts NS-2). The loop then enters its body
+                // with an item nothing reads, and this test, the body's
+                // first statement, unwinds like the test after a call.
+                if crate::native_stream_type(&iter.ty) {
+                    debug_assert!(matches!(cx.unwind, super::outage::Unwind::Return), "a `for` statement is never inside a `try` attempt");
+                    body.stmts.insert(0, super::outage::test_after(cx, *span));
+                }
             }
             IrStmt::While { cond, body, span } => {
                 expand_block(body, cx, next);

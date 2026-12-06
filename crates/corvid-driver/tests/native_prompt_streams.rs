@@ -1,0 +1,393 @@
+//! A `Stream<String>` prompt read by a `for` loop runs in a built binary
+//! as it does on the interpreter (native streamed prompts NS-2): the same
+//! pieces in the same order, the same recorded call and answer with its
+//! chunk boundaries, the same failure at the same piece, and nothing
+//! leaked, whether the loop reads the answer to its end or leaves early.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use corvid_runtime::llm::{LlmChunkStream, LlmRequestRef, LlmStreamChunk};
+use corvid_runtime::{LlmResponse, Runtime, RuntimeError};
+use corvid_trace_schema::{read_events_from_path, TraceEvent};
+
+/// The stand-in model's stream, for the interpreter: each prompt's
+/// answers in order, streamed in pieces of four characters, and cut after
+/// `fails_after` pieces for a prompt named there. A built binary's
+/// stand-in is given the same answers through its environment.
+struct Pieces {
+    replies: Mutex<HashMap<String, VecDeque<String>>>,
+    fails_after: HashMap<String, usize>,
+    /// The roles of each streamed request's messages, in order.
+    roles_sent: Mutex<Vec<Vec<String>>>,
+}
+
+impl Pieces {
+    fn new(replies: &[(&str, &[&str])]) -> Self {
+        let replies = replies
+            .iter()
+            .map(|(prompt, answers)| (prompt.to_string(), answers.iter().map(|answer| answer.to_string()).collect()))
+            .collect();
+        Self { replies: Mutex::new(replies), fails_after: HashMap::new(), roles_sent: Mutex::default() }
+    }
+}
+
+impl corvid_runtime::LlmAdapter for Pieces {
+    fn name(&self) -> &str {
+        "env-mock-llm"
+    }
+    fn handles(&self, _model: &str) -> bool {
+        true
+    }
+    /// A stand-in answers for every provider, as a built binary's does.
+    fn precedes_local_models(&self) -> bool {
+        true
+    }
+    fn call<'a>(
+        &'a self,
+        req: &'a LlmRequestRef<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<LlmResponse, RuntimeError>> + Send + 'a>> {
+        let answer = self.replies.lock().unwrap().get_mut(req.prompt).and_then(VecDeque::pop_front).unwrap_or_default();
+        Box::pin(async move { Ok(LlmResponse::new(serde_json::Value::String(answer), Default::default())) })
+    }
+    fn stream<'a>(
+        &'a self,
+        req: &'a LlmRequestRef<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<LlmChunkStream, RuntimeError>> + Send + 'a>> {
+        self.roles_sent.lock().unwrap().push(req.messages.iter().map(|message| message.role.clone()).collect());
+        Box::pin(async move {
+            let response = self.call(req).await?;
+            let characters: Vec<char> = response.value.as_str().unwrap_or_default().chars().collect();
+            let mut pieces: Vec<String> = characters.chunks(4).map(|piece| piece.iter().collect()).collect();
+            if pieces.is_empty() {
+                pieces.push(String::new());
+            }
+            let last = pieces.len() - 1;
+            let mut chunks: Vec<Result<LlmStreamChunk, RuntimeError>> = pieces
+                .into_iter()
+                .enumerate()
+                .map(|(index, delta)| {
+                    let done = index == last;
+                    Ok(LlmStreamChunk { delta, done, usage: done.then(Default::default), confidence: None })
+                })
+                .collect();
+            if let Some(delivered) = self.fails_after.get(req.prompt) {
+                chunks.truncate(*delivered);
+                chunks.push(Err(RuntimeError::AdapterFailed { adapter: "env-mock-llm".into(), message: "the stream was cut".into() }));
+            }
+            Ok(Box::pin(futures::stream::iter(chunks)) as LlmChunkStream)
+        })
+    }
+}
+
+/// Each prompt's recorded calls and answers, in order. A streamed answer
+/// is recorded when its last piece is read, which a loop that pulls each
+/// piece reaches later than a producer that reads ahead, so the order is
+/// compared within a prompt and not across prompts.
+fn recorded(trace: &std::path::Path) -> BTreeMap<String, Vec<String>> {
+    let mut by_prompt: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for event in read_events_from_path(trace).unwrap() {
+        match event {
+            TraceEvent::LlmCall { prompt, rendered, .. } => by_prompt.entry(prompt).or_default().push(format!("call {rendered:?}")),
+            TraceEvent::LlmResult { prompt, result, chunk_boundaries, .. } => {
+                by_prompt.entry(prompt).or_default().push(format!("result {result} at {chunk_boundaries:?}"))
+            }
+            _ => {}
+        }
+    }
+    by_prompt
+}
+
+fn written(dir: &tempfile::TempDir, program: &str) -> std::path::PathBuf {
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    source
+}
+
+fn built(source: &std::path::Path, program: &str, ir: &corvid_ir::IrFile) -> std::path::PathBuf {
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    build_or_get_cached_native(source, program, ir, None).expect("native build").path
+}
+
+fn every_allocation_released(stderr: &str) {
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+}
+
+/// A loop reads a streamed answer piece by piece on both tiers: to its
+/// end, with a model call in its body, through a local, and without
+/// reading the pieces. Each tier records the same call and the same
+/// answer with the same chunk boundaries, and a recorded run replays in
+/// the built binary with no model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_answer_is_read_piece_by_piece_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nprompt shout(text: String) -> String:\n    \"\"\"Shout {text}\"\"\"\n\nagent main() -> String:\n    answer = \"\"\n    for piece in explain(\"tides\"):\n        answer = answer + \"[\" + piece + \"]\"\n    loud = \"\"\n    saved = explain(\"stars\")\n    for piece in saved:\n        loud = loud + shout(piece)\n    dots = \"\"\n    for piece in explain(\"suns\"):\n        dots = dots + \".\"\n    return answer + \"|\" + loud + \"|\" + dots\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a loop over a streamed prompt runs natively");
+
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = Pieces::new(&[("explain", &["Tides rise.", "abcdef", "x y z"]), ("shout", &["A!", "B!"])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "[Tide][s ri][se.]|A!B!|..");
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert_eq!(
+        interpreted_record["explain"],
+        [
+            "call Some(\"Explain \\\"tides\\\"\")",
+            "result \"Tides rise.\" at Some([4, 8, 11])",
+            "call Some(\"Explain \\\"stars\\\"\")",
+            "result \"abcdef\" at Some([4, 6])",
+            "call Some(\"Explain \\\"suns\\\"\")",
+            "result \"x y z\" at Some([4, 5])",
+        ]
+    );
+
+    let binary = built(&source, program, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = r#"{"explain": ["Tides rise.", "abcdef", "x y z"], "shout": ["A!", "B!"]}"#;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same pieces");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers record the same calls, answers and chunk boundaries");
+
+    // The recorded run replays in the binary at its recorded boundaries,
+    // with no model to ask.
+    let replayed = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_REPLAY_TRACE_PATH", &native_trace)
+        .env_remove("CORVID_TEST_MOCK_LLM")
+        .env_remove("CORVID_TEST_MOCK_LLM_REPLIES")
+        .output()
+        .unwrap();
+    assert!(replayed.status.success(), "{}", String::from_utf8_lossy(&replayed.stderr));
+    assert_eq!(String::from_utf8_lossy(&replayed.stdout).trim_end(), interpreted.as_ref(), "the recorded pieces replay");
+}
+
+/// A loop that leaves a stream early, by `break` or by `return`, has read
+/// the same pieces on both tiers, and the built binary lets go of the
+/// stream and of the piece it held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loop_leaves_a_stream_early_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent first_piece(topic: String) -> String:\n    for piece in explain(topic):\n        return piece\n    return \"none\"\n\nagent main() -> String:\n    early = \"\"\n    for piece in explain(\"moons\"):\n        early = early + piece\n        if early.length() >= 8:\n            break\n    return early + \"|\" + first_piece(\"rain\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a loop that leaves a stream early runs natively");
+
+    let adapter = Pieces::new(&[("explain", &["Moons orbit far away.", "Rain falls."])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "Moons or|Rain");
+
+    let binary = built(&source, program, &ir);
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Moons orbit far away.", "Rain falls."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same pieces before leaving");
+}
+
+/// A stream that fails midway fails inside the loop on both tiers: a
+/// `try` around the agent that reads it takes the failure, and what the
+/// loop had built is let go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_cut_midway_is_caught_alike_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent read(topic: String) -> String:\n    answer = \"\"\n    for piece in explain(topic):\n        answer = answer + piece\n    return answer\n\nagent main() -> String:\n    return try read(\"tides\") else \"the stream was cut\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a `try` around a stream's loop runs natively");
+
+    let mut adapter = Pieces::new(&[("explain", &["Tides rise."])]);
+    adapter.fails_after.insert("explain".to_string(), 2);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "the stream was cut");
+
+    let binary = built(&source, program, &ir);
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Tides rise."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_TEST_MOCK_LLM_STREAM_FAILS_AFTER", r#"{"explain": 2}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers catch the cut stream");
+}
+
+/// A streamed answer that passes its prompt's `max_tokens` stops at the
+/// same piece on both tiers, with the same reason: one rule in the
+/// runtime holds both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_answer_over_its_token_limit_stops_alike_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    with max_tokens 2\n    \"\"\"Explain {topic}\"\"\"\n\nagent main() -> String:\n    answer = \"\"\n    for piece in explain(\"tides\"):\n        answer = answer + piece\n    return answer\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a token limit on a streamed prompt runs natively");
+
+    // Sixteen characters in four pieces: the third brings the answer to
+    // three tokens, over the limit of two.
+    let adapter = Pieces::new(&[("explain", &["abcdefghijklmnop"])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let failure = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the interpreter stops the stream").to_string();
+    assert!(failure.contains("stream token limit exceeded: used 3 over limit 2"), "{failure}");
+
+    let binary = built(&source, program, &ir);
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["abcdefghijklmnop"]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the binary stops the stream: {stderr}");
+    assert!(stderr.contains("stream token limit exceeded: used 3 over limit 2"), "{stderr}");
+}
+
+/// Two arms of a `parallel:` block each read a stream at once on both
+/// tiers: an arm that waits for its next piece lets the other run, and
+/// each reads its own answer whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parallel_arms_each_read_a_stream_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    \"\"\"Explain {topic}\"\"\"\n\nagent read(topic: String) -> String:\n    answer = \"\"\n    for piece in explain(topic):\n        answer = answer + piece\n    return answer\n\nagent main() -> String:\n    parallel:\n        tides = read(\"tides\")\n        moons = read(\"moons\")\n    return tides + \"|\" + moons\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "arms that read streams run natively");
+
+    // The arms ask at once, so both are given the same answer.
+    let adapter = Pieces::new(&[("explain", &["Water rises.", "Water rises."])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "Water rises.|Water rises.");
+
+    let binary = built(&source, program, &ir);
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Water rises.", "Water rises."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers' arms read their answers whole");
+}
+
+/// A streamed prompt with a history sends its conversation alike on both
+/// tiers: the history is cut oldest-first to fit the answering model's
+/// declared context window, as a whole-answer call's is. The interpreter
+/// once sent a streamed prompt its whole history whatever the window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_conversation_is_fitted_to_its_window_on_both_tiers() {
+    let program = "type AiMessage:
+    role: String
+    content: String
+
+model tight:
+    provider: openai
+    name: \"tight-1\"
+    capability: basic
+    context_window: 40
+    input_cost_per_million: $1
+    output_cost_per_million: $2
+
+prompt chat(history: List<AiMessage>, question: String) -> Stream<String>:
+    requires: basic
+    with max_tokens 10
+    system: \"Be terse.\"
+    user: \"{question}\"
+
+agent main() -> String:
+    past = [AiMessage(\"user\", \"What is the capital of France, the country in Europe?\"), AiMessage(\"assistant\", \"Paris is the capital of France.\"), AiMessage(\"user\", \"And of Spain?\")]
+    answer = \"\"
+    for piece in chat(past, \"Italy?\"):
+        answer = answer + piece
+    return answer
+";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a streamed conversation runs natively");
+
+    let adapter = Arc::new(Pieces::new(&[("chat", &["Rome."])]));
+    let runtime = Runtime::builder().llm(adapter.clone()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "Rome.");
+    let interpreted_roles = adapter.roles_sent.lock().unwrap().clone();
+    // The oldest history message does not fit and is dropped.
+    assert_eq!(interpreted_roles, [["system", "assistant", "user", "user"]]);
+
+    let binary = built(&source, program, &ir);
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"chat": ["Rome."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+    let native_roles: Vec<Vec<String>> = std::fs::read_to_string(&requests)
+        .expect("the stand-in model wrote its requests")
+        .lines()
+        .map(|line| {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            request["messages"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap().to_owned()).collect()
+        })
+        .collect();
+    assert_eq!(native_roles, interpreted_roles, "both tiers send the same fitted conversation");
+}

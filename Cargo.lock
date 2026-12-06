@@ -1277,6 +1277,7 @@ dependencies = [
  "corvid-vm",
  "ed25519-dalek",
  "fd-lock",
+ "futures",
  "hex",
  "reqwest 0.12.28",
  "rusqlite",

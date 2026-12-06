@@ -328,6 +328,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let tensor_typeinfo = module
         .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Tensor typeinfo: {e}"), Span::new(0, 0)))?;
+    // Native streamed prompts NS-2 — the runtime's `Stream` object.
+    let stream_typeinfo = module
+        .declare_data("corvid_typeinfo_Stream", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare Stream typeinfo: {e}"), Span::new(0, 0)))?;
     let map_typeinfo = module
         .declare_data("corvid_typeinfo_OrderedMap", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Map typeinfo: {e}"), Span::new(0, 0)))?;
@@ -869,6 +873,29 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_call_typed: {e}"), Span::new(0, 0)))?;
+    // Opening a streamed prompt's answer: the request's strings and trace
+    // arguments, its sampling, its limits, and its conversation.
+    let mut stream_open_sig = module.make_signature();
+    for _ in 0..6 {
+        stream_open_sig.params.push(AbiParam::new(I64));
+    }
+    stream_open_sig.params.push(AbiParam::new(F64));
+    stream_open_sig.params.push(AbiParam::new(F64));
+    for _ in 0..8 {
+        stream_open_sig.params.push(AbiParam::new(I64));
+    }
+    stream_open_sig.returns.push(AbiParam::new(I64));
+    let prompt_stream_open_id = module
+        .declare_function(PROMPT_STREAM_OPEN_SYMBOL, Linkage::Import, &stream_open_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare prompt_stream_open: {e}"), Span::new(0, 0)))?;
+    // A stream's next item: the stream and the slot the item is written to.
+    let mut stream_next_sig = module.make_signature();
+    stream_next_sig.params.push(AbiParam::new(I64));
+    stream_next_sig.params.push(AbiParam::new(I64));
+    stream_next_sig.returns.push(AbiParam::new(I64));
+    let stream_next_id = module
+        .declare_function(STREAM_NEXT_SYMBOL, Linkage::Import, &stream_next_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare stream_next: {e}"), Span::new(0, 0)))?;
     // A rollout's choice: the prompt, the variant, the baseline and the
     // variant's percent.
     let mut rollout_sig = module.make_signature();
@@ -1029,6 +1056,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         grounded_number_typeinfo,
         outage_flag,
         tensor_typeinfo,
+        stream_typeinfo,
+        prompt_stream_open: prompt_stream_open_id,
+        stream_next: stream_next_id,
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,

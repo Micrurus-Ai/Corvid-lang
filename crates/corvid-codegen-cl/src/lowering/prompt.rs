@@ -505,7 +505,11 @@ pub(super) fn lower_prompt_call(
     // schema, none for a `String`), reads the reply with the public
     // decoder through the embedded plan, and retries exactly as
     // `with repair N` says.
-    let reply_ty = bridge_return_ty;
+    // A `Stream<String>` prompt's answer is text that arrives in pieces
+    // (native streamed prompts NS-2): the call opens the stream, and a
+    // `for` loop reads it.
+    let streams = crate::native_stream_type(return_ty);
+    let reply_ty = if streams { &Type::String } else { bridge_return_ty };
     if !super::public_json::native_public_json_type(reply_ty, &types) {
         return Err(CodegenError::not_supported(
             format!(
@@ -679,6 +683,32 @@ pub(super) fn lower_prompt_call(
         Some(corvid_ir::IrCachePoint::AfterSystem) => -2,
     };
     let cache_prefix_bytes = builder.ins().iconst(I64, cache_prefix);
+    if streams {
+        let open = module.declare_func_in_func(runtime.prompt_stream_open, builder.func);
+        let call = builder.ins().call(
+            open,
+            &[
+                prompt_name_val,
+                rendered,
+                model_val,
+                trace_payload.type_tags,
+                trace_payload.count,
+                trace_payload.values_ptr,
+                temperature,
+                top_p,
+                max_tokens,
+                prompt_max_tokens,
+                cache_prefix_bytes,
+                message_roles,
+                message_count,
+                messages_ptr,
+                history_arg,
+                context_windows,
+            ],
+        );
+        let stream = builder.inst_results(call)[0];
+        builder.ins().stack_store(stream, payload_slot, 0);
+    } else {
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -719,6 +749,7 @@ pub(super) fn lower_prompt_call(
             context_windows,
         ],
     );
+    }
     for (text, borrowed) in message_texts {
         if !borrowed {
             emit_release(builder, module, runtime, text);

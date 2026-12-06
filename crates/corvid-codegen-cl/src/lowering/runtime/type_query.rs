@@ -608,6 +608,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         | Type::Partial(_)
         | Type::ResumeToken(_) => true,
         Type::Map(_, _) => crate::native_string_map(ty),
+        // Native streamed prompts NS-2 — the runtime's reference-counted
+        // stream of a prompt's answer.
+        Type::Stream(_) => crate::native_stream_type(ty),
         Type::Option(inner) => is_native_wide_option_type(ty) || is_refcounted_type_for(inner, question),
         // A grounded number is a heap value (grounded methods GM-4a).
         Type::Grounded(inner) => crate::grounded_scalar(ty) || is_refcounted_type_for(inner, question),
