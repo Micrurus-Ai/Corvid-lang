@@ -213,6 +213,15 @@ pub struct EnvVarMockAdapter {
     /// `CORVID_TEST_MOCK_LLM_REQUESTS`: a file each request is written to,
     /// one JSON line each, so a test can see what a built binary sent.
     requests_log: Option<std::path::PathBuf>,
+    /// `CORVID_TEST_MOCK_LLM_STREAM_CHARS`: a streamed answer arrives in
+    /// pieces of this many characters, the last one carrying its usage
+    /// and confidence, so a test can see a stream of several chunks.
+    /// Unset, a streamed answer is one chunk.
+    stream_chars: Option<usize>,
+    /// `CORVID_TEST_MOCK_LLM_STREAM_FAILS_AFTER`: a JSON object mapping a
+    /// prompt's name to how many chunks of its streamed answer arrive
+    /// before the stream fails, so a test can cut a stream midway.
+    stream_fails_after: HashMap<String, usize>,
 }
 
 impl EnvVarMockAdapter {
@@ -302,6 +311,11 @@ impl EnvVarMockAdapter {
                 .and_then(|raw| serde_json::from_str::<HashMap<String, bool>>(&raw).ok())
                 .unwrap_or_default(),
             requests_log: std::env::var_os("CORVID_TEST_MOCK_LLM_REQUESTS").map(std::path::PathBuf::from),
+            stream_chars: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_CHARS").ok().and_then(|raw| raw.trim().parse().ok()).filter(|chars| *chars > 0),
+            stream_fails_after: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_FAILS_AFTER")
+                .ok()
+                .and_then(|raw| serde_json::from_str::<HashMap<String, usize>>(&raw).ok())
+                .unwrap_or_default(),
         }
     }
 }
@@ -392,6 +406,43 @@ impl LlmAdapter for EnvVarMockAdapter {
                 response.calibration = Some(crate::calibration::CalibrationObservation { actual_correct });
             }
             Ok(response)
+        })
+    }
+
+    fn stream<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<crate::llm::LlmChunkStream, RuntimeError>> {
+        Box::pin(async move {
+            let response = self.call(req).await?;
+            let text = match response.value {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            };
+            let characters: Vec<char> = text.chars().collect();
+            let mut pieces: Vec<String> = match self.stream_chars {
+                Some(size) => characters.chunks(size).map(|piece| piece.iter().collect()).collect(),
+                None => vec![text],
+            };
+            if pieces.is_empty() {
+                pieces.push(String::new());
+            }
+            let last = pieces.len() - 1;
+            let mut chunks: Vec<Result<crate::llm::LlmStreamChunk, RuntimeError>> = pieces
+                .into_iter()
+                .enumerate()
+                .map(|(index, delta)| {
+                    let done = index == last;
+                    Ok(crate::llm::LlmStreamChunk {
+                        delta,
+                        done,
+                        usage: done.then(|| response.usage.clone()),
+                        confidence: if done { response.confidence } else { None },
+                    })
+                })
+                .collect();
+            if let Some(delivered) = self.stream_fails_after.get(req.prompt) {
+                chunks.truncate(*delivered);
+                chunks.push(Err(RuntimeError::AdapterFailed { adapter: self.name.clone(), message: "the stream was cut".into() }));
+            }
+            Ok(Box::pin(futures::stream::iter(chunks)) as crate::llm::LlmChunkStream)
         })
     }
 }

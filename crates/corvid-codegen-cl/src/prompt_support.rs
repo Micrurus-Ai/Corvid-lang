@@ -14,7 +14,9 @@
 //! `adversarial:` prompt into its three calls, has the runtime ask an
 //! `ensemble`'s members and vote, records a `calibrated` answer, and sends
 //! a prompt's conversation: its role messages and the history a parameter
-//! holds, fitted to the answering model's context window. Every other clause shapes what the call sends or
+//! holds, fitted to the answering model's context window. A `Stream<String>`
+//! prompt's answer is opened by its call and read by a `for` loop, held to
+//! its `max_tokens` as it arrives. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -32,6 +34,42 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
     let holds_grounded = |ty: &corvid_types::Type| {
         crate::native_json_encodable_type(ty, types) && !crate::native_public_json_type(ty, types)
     };
+    // A streamed answer is read as it arrives, so native code runs only
+    // what can be honoured piece by piece (native streamed prompts NS-2).
+    // The interpreter answers a streamed prompt with a dispatch clause
+    // whole, as a stream of one item; native code has no such stream yet.
+    if let corvid_types::Type::Stream(_) = &prompt.return_ty {
+        let clause = if !crate::native_stream_type(&prompt.return_ty) {
+            "a stream of typed items"
+        } else if prompt.min_confidence.is_some() {
+            "`min_confidence`"
+        } else if prompt.escalate_to.is_some() {
+            "`escalate_to`"
+        } else if !prompt.route.is_empty() {
+            "a streamed answer with a `route`"
+        } else if !prompt.progressive.is_empty() {
+            "a streamed answer with `progressive` stages"
+        } else if prompt.rollout.is_some() {
+            "a streamed answer with a `rollout`"
+        } else if prompt.ensemble.is_some() {
+            "a streamed answer with an `ensemble`"
+        } else if prompt.adversarial.is_some() {
+            "a streamed answer with an `adversarial` pipeline"
+        } else if prompt.cacheable {
+            "a streamed answer that is `cacheable`"
+        } else if prompt.judged_guard.is_some() {
+            "a streamed answer with a `judged` guard"
+        } else if prompt.cites_strictly_param.is_some() {
+            "a streamed answer that `cites strictly`"
+        } else if prompt.calibrated {
+            "a streamed answer that is `calibrated`"
+        } else if prompt.batch {
+            "a streamed answer `with batch`"
+        } else {
+            return None;
+        };
+        return Some(clause);
+    }
     let clause = if prompt.min_confidence.is_some() {
         "`min_confidence`"
     } else if prompt.escalate_to.is_some() {

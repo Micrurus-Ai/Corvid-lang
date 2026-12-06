@@ -92,6 +92,28 @@ impl<'ir> Interpreter<'ir> {
             && !super::super::grounding::holds_grounded_below_top(item)
     }
 
+    /// A streamed prompt's conversation as its model is sent it: history is
+    /// dropped oldest-first to fit the model's declared context window,
+    /// keeping room for the answer, as a whole-answer call's is. A
+    /// streamed prompt once sent its whole history whatever the window.
+    fn fit_streamed_conversation(
+        &self,
+        segments: &mut corvid_runtime::conversation::MessageSegments,
+        callee_name: &str,
+        model: &str,
+        sampling: &corvid_runtime::llm::SamplingParams,
+        span: Span,
+    ) -> Result<(), InterpError> {
+        if segments.is_empty() {
+            return Ok(());
+        }
+        let window = self.ir.models.iter().find(|declared| declared.name == model).and_then(|declared| declared.context_window);
+        let reserve = sampling.max_tokens.unwrap_or(super::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        segments
+            .fit_to_window(callee_name, window, reserve)
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))
+    }
+
     /// Live typed-item dispatch (typed prompt streams TS-2b): the model is
     /// asked for `{"items": [...]}`, its text is read as it streams through
     /// the one reader every tier shares (`StreamItemReader`), and each item
@@ -111,7 +133,8 @@ impl<'ir> Interpreter<'ir> {
         let model = self.select_prompt_model(prompt, callee_name, &rendered, arg_values, span)
             .await?.unwrap_or_default();
         let sampling = self.resolve_sampling(prompt, &model);
-        let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        let mut segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        self.fit_streamed_conversation(&mut segments, callee_name, &model, &sampling, span)?;
         let req = corvid_runtime::llm::LlmRequest {
             cache_point: super::cache_point_for(prompt),
             declared_in: prompt.declared_in.clone(),
@@ -230,7 +253,8 @@ impl<'ir> Interpreter<'ir> {
         let model = self.select_prompt_model(prompt, callee_name, &rendered, arg_values, span)
             .await?.unwrap_or_default();
         let sampling = self.resolve_sampling(prompt, &model);
-        let segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        let mut segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
+        self.fit_streamed_conversation(&mut segments, callee_name, &model, &sampling, span)?;
         let req = corvid_runtime::llm::LlmRequest {
             cache_point: super::cache_point_for(prompt),
             declared_in: prompt.declared_in.clone(),

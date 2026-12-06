@@ -96,6 +96,16 @@ pub(in crate::lowering) const STRING_FROM_FLOAT_SYMBOL: &str = "corvid_string_fr
 /// the bridge panics on max-retries-exhausted.
 pub(in crate::lowering) const PROMPT_CALL_TYPED_SYMBOL: &str = "corvid_prompt_call_typed";
 
+/// `corvid_prompt_stream_open(prompt, rendered, model, arg types, argc,
+/// args, temperature, top_p, max_tokens, prompt max_tokens, cache prefix,
+/// message roles, message count, messages, history argument, context
+/// windows) -> Stream`: opens a `Stream<String>` prompt's answer.
+pub(in crate::lowering) const PROMPT_STREAM_OPEN_SYMBOL: &str = "corvid_prompt_stream_open";
+
+/// `corvid_stream_next(stream, item) -> i64`: 1 with the stream's next
+/// item written to `item`, 0 when the stream has ended.
+pub(in crate::lowering) const STREAM_NEXT_SYMBOL: &str = "corvid_stream_next";
+
 /// `corvid_prompt_rollout_variant(prompt, variant, baseline, percent) ->
 /// i64`: 1 when a `rollout` chose its variant for this call, 0 for the
 /// baseline; the runtime records the choice.

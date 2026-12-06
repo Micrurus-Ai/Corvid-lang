@@ -219,6 +219,9 @@ impl OutagePlan {
                     found |= self.call_can_fail(kind);
                 }
                 found |= self.traps(e);
+                // A stream can fail at any item its loop reads (native
+                // streamed prompts NS-2).
+                found |= crate::native_stream_type(&e.ty);
             });
             found
         })
