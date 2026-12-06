@@ -61,6 +61,7 @@ struct EnsembleCall<'a> {
     schema: Option<&'a serde_json::Value>,
     cacheable: bool,
     cache_point: Option<crate::llm::CachePoint>,
+    messages: &'a [crate::llm::LlmMessage],
     declared: Option<corvid_decimal::Decimal>,
     effect_confidence: f64,
     calibrated: bool,
@@ -116,7 +117,7 @@ fn ensemble_answer(
         args: call.args.to_vec(),
         output_schema: call.schema.cloned(),
         sampling: crate::llm::SamplingParams { temperature: member.temperature, top_p: member.top_p, max_tokens: member.max_tokens },
-        messages: Vec::new(),
+        messages: call.messages.to_vec(),
     };
     for member in &plan.members {
         select(member)?;
@@ -373,6 +374,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // `calibrated` prompt, whose answers' correctness is recorded.
     ensemble: CorvidString,
     calibrated: i64,
+    // The prompt's `system:`, `user:` and `assistant:` messages: their
+    // roles as a JSON array, how many there are, and their rendered texts
+    // as Corvid strings.
+    message_roles: CorvidString,
+    message_count: i64,
+    messages_ptr: i64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -403,6 +410,24 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
         .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
+    // Role messages go with the first request to each model, as on the
+    // interpreter; a repair's retry is its retry text alone.
+    let messages: Vec<crate::llm::LlmMessage> = {
+        let roles: Vec<String> = serde_json::from_str(unsafe { borrow_corvid_string(&message_roles) })
+            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` message roles are not JSON: {err}"));
+        let texts = unsafe { crate::native_trace::decode_trace_values(&"s".repeat(roles.len()), message_count, messages_ptr) };
+        roles
+            .into_iter()
+            .zip(texts)
+            .map(|(role, text)| crate::llm::LlmMessage { role, content: text.as_str().unwrap_or_default().to_owned(), images: Vec::new() })
+            .collect()
+    };
+    // Where the provider is asked to cache: after the first bytes of the
+    // prompt's text, or (-2) after its system messages.
+    let cache_point = match cache_prefix_bytes {
+        -2 => Some(crate::llm::CachePoint::AfterSystem),
+        bytes => usize::try_from(bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes }),
+    };
     // An `ensemble` asks every member at once and votes, as the
     // interpreter does; it is the whole call.
     let ensemble_text = unsafe { borrow_corvid_string(&ensemble) };
@@ -416,7 +441,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             args: &llm_args,
             schema: schema.as_ref(),
             cacheable: cacheable != 0,
-            cache_point: usize::try_from(cache_prefix_bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes }),
+            cache_point,
+            messages: &messages,
             declared,
             effect_confidence,
             calibrated: calibrated != 0,
@@ -518,11 +544,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         // is never answered from the cache nor kept in it, as on the
         // interpreter.
         let through_cache = cacheable != 0 && attempt == 0;
-        // Every attempt marks the same point, as on the interpreter.
-        let cache_point = usize::try_from(cache_prefix_bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes });
+        // Every attempt marks the same cache point, as on the interpreter.
+        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &messages } else { &[] };
         let reply_confidence;
         let reply_calibration;
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, sampling) {
+        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling) {
             Ok(response) => {
                 reply_confidence = response.confidence.unwrap_or(1.0);
                 reply_calibration = response.calibration;

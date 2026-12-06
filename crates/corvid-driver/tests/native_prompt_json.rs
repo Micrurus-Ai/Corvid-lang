@@ -1365,3 +1365,101 @@ async fn an_ensemble_votes_alike_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select, ask and vote alike");
 }
+
+/// An adapter that writes down each request as the stand-in model's
+/// request log writes it (the text, the role messages and the cache
+/// point), and answers "Brief.".
+struct RequestsSeen(std::sync::Mutex<Vec<serde_json::Value>>);
+
+impl corvid_runtime::LlmAdapter for RequestsSeen {
+    fn name(&self) -> &str {
+        "mock-1"
+    }
+    fn handles(&self, _model: &str) -> bool {
+        true
+    }
+    fn call<'a>(
+        &'a self,
+        req: &'a corvid_runtime::llm::LlmRequestRef<'a>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<corvid_runtime::LlmResponse, corvid_runtime::RuntimeError>> + Send + 'a>> {
+        let cache_point = match req.cache_point {
+            None => serde_json::Value::Null,
+            Some(corvid_runtime::llm::CachePoint::AfterSystem) => serde_json::json!("after_system"),
+            Some(corvid_runtime::llm::CachePoint::AfterPrefix { bytes }) => serde_json::json!({ "after_prefix": bytes }),
+        };
+        self.0.lock().unwrap().push(serde_json::json!({
+            "rendered": req.rendered,
+            "messages": req.messages.iter().map(|message| serde_json::json!({ "role": message.role, "content": message.content })).collect::<Vec<_>>(),
+            "cache_point": cache_point,
+        }));
+        Box::pin(async { Ok(corvid_runtime::LlmResponse::new(serde_json::json!("Brief."), Default::default())) })
+    }
+}
+
+/// A prompt written as `system:` and `user:` messages sends each as its
+/// own role message from a native binary, as the interpreter does, and
+/// `with provider_cache` on one marks the end of its system text. Native
+/// code once refused role messages by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn role_messages_are_sent_alike_on_both_tiers() {
+    let program = "prompt brief(notes: String, tone: String) -> String:\n    with provider_cache\n    system: \"Follow the house style. Be {tone}.\"\n    user: \"Summarize: {notes}\"\n\nprompt plain(notes: String) -> String:\n    system: \"Be exact.\"\n    user: \"Check: {notes}\"\n    assistant: \"Understood.\"\n\nagent main() -> String:\n    return brief(\"milk\", \"terse\") + plain(\"eggs\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "role messages run natively");
+
+    let seen = Arc::new(RequestsSeen(Default::default()));
+    let runtime = Runtime::builder().llm(seen.clone()).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_requests = seen.0.lock().unwrap().clone();
+    assert_eq!(interpreted_requests.len(), 2);
+    assert_eq!(
+        interpreted_requests[0]["messages"],
+        serde_json::json!([
+            { "role": "system", "content": "Follow the house style. Be \"terse\"." },
+            { "role": "user", "content": "Summarize: \"milk\"" },
+        ])
+    );
+    assert_eq!(interpreted_requests[0]["cache_point"], "after_system");
+    assert_eq!(interpreted_requests[1]["messages"].as_array().map(Vec::len), Some(3));
+    assert!(interpreted_requests[1]["cache_point"].is_null());
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"brief": "Brief.", "plain": "Brief."}"#)
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+
+    // What the binary sent, with the fields the interpreter's adapter kept.
+    let native_requests: Vec<serde_json::Value> = std::fs::read_to_string(&requests)
+        .expect("the stand-in model wrote its requests")
+        .lines()
+        .map(|line| {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            serde_json::json!({ "rendered": request["rendered"], "messages": request["messages"], "cache_point": request["cache_point"] })
+        })
+        .collect();
+    assert_eq!(native_requests, interpreted_requests, "both tiers send the same text, messages and cache point");
+}
