@@ -158,13 +158,26 @@ pub(crate) unsafe fn judged_text(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<String, String> {
-    let plan = unsafe { cached_plan(plan, plan_len) };
-    let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
-    Ok(match corvid_public_json::encode(&Slot::scalar(answer.bits), &plan.root, &types_by_id, &mut reader)? {
+    Ok(match unsafe { answer_json(answer, plan, plan_len, typeinfos) }? {
         J::String(text) => text,
         other => other.to_string(),
     })
+}
+
+/// A decoded answer as its public JSON, read back from the value.
+///
+/// # Safety
+/// As for [`judged_text`].
+pub(crate) unsafe fn answer_json(
+    answer: &NativeAnswer,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> Result<J, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    corvid_public_json::encode(&Slot::scalar(answer.bits), &plan.root, &types_by_id, &mut reader)
 }
 
 /// A runtime-owned call from native code (native dispatch N1, N2): a

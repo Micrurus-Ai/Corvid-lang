@@ -1196,3 +1196,77 @@ async fn progressive_stages_escalate_alike_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select, escalate and sample alike");
 }
+
+/// A call to an `adversarial:` prompt asks its proposer, its challenger
+/// and its adjudicator in turn and records the verdict, on both tiers: the
+/// same three model calls in the same order, each shown the earlier
+/// answers, then the contradiction the adjudicator found and the
+/// pipeline's completion. Native code once refused the clause by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_adversarial_pipeline_runs_alike_on_both_tiers() {
+    let program = "type Verdict:\n    contradiction: Bool\n    rationale: String\n\nprompt propose_answer(question: String) -> String:\n    \"\"\"Answer: {question}\"\"\"\n\nprompt critique(proposed: String) -> String:\n    \"\"\"Flaws in: {proposed}\"\"\"\n\nprompt weigh(proposed: String, flaws: String) -> Verdict:\n    \"\"\"Weigh {proposed} against {flaws}\"\"\"\n\nprompt verify(question: String) -> Verdict:\n    adversarial:\n        propose: propose_answer\n        challenge: critique\n        adjudicate: weigh\n    \"\"\"Verify\"\"\"\n\nagent main() -> String:\n    return verify(\"is it safe\").to_json()\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "an adversarial pipeline runs natively");
+
+    let recorded = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::LlmCall { prompt, rendered, .. } => Some(format!("{prompt}: {}", rendered.unwrap_or_default())),
+                TraceEvent::AdversarialContradiction { prompt, proposed, challenge, verdict, .. } => {
+                    Some(format!("{prompt}: contradiction between {proposed:?} and {challenge:?}: {verdict}"))
+                }
+                TraceEvent::AdversarialPipelineCompleted { prompt, contradiction, .. } => Some(format!("{prompt}: completed, contradiction={contradiction}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let verdict = serde_json::json!({ "contradiction": true, "rationale": "the flaw stands" });
+    let adapter = MockAdapter::new("mock-1")
+        .reply("propose_answer", serde_json::json!("yes"))
+        .reply("critique", serde_json::json!("untested"))
+        .reply("weigh", verdict.clone());
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert_eq!(interpreted_record.len(), 5, "three calls, the contradiction and the completion: {interpreted_record:#?}");
+    assert!(interpreted_record[1].starts_with("critique: ") && interpreted_record[1].contains("yes"), "the challenger is shown the proposal: {interpreted_record:#?}");
+    assert!(interpreted_record[2].contains("yes") && interpreted_record[2].contains("untested"), "the adjudicator is shown both: {interpreted_record:#?}");
+    assert!(interpreted_record[3].starts_with("verify: contradiction between \"yes\" and \"untested\""), "{interpreted_record:#?}");
+    assert_eq!(interpreted_record[4], "verify: completed, contradiction=true");
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = serde_json::json!({ "propose_answer": "yes", "critique": "untested", "weigh": verdict });
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers make the same calls and record the same verdict");
+}

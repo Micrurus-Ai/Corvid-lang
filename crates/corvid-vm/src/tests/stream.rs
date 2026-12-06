@@ -458,7 +458,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
     let loop_local = LocalId(0);
     let prompt_call = IrExpr {
         kind: IrExprKind::Call {
-            kind: IrCallKind::Prompt { def_id: prompt_id, route_arm: None },
+            kind: IrCallKind::Prompt { def_id: prompt_id, route_arm: None, adversarial_of: None },
             callee_name: "generate".into(),
             args: vec![],
         },

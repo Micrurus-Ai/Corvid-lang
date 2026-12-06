@@ -9,8 +9,9 @@
 //! prompt-response cache, chooses a `rollout`'s model through the
 //! runtime, has the runtime's judge score a `with judged` answer, marks a
 //! `with provider_cache` prompt's fixed text for the provider's cache, has
-//! the runtime select the model for a `requires:` or `output_format:`, and
-//! has it ask a `progressive:` prompt's stages in turn. Every other clause shapes what the call sends or
+//! the runtime select the model for a `requires:` or `output_format:`, has it
+//! ask a `progressive:` prompt's stages in turn, and expands a call to an
+//! `adversarial:` prompt into its three calls. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -40,8 +41,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
         "`progressive` stages with a grounded argument"
     } else if prompt.ensemble.is_some() {
         "an `ensemble`"
-    } else if prompt.adversarial.is_some() {
-        "an `adversarial` check"
     } else {
         return None;
     };

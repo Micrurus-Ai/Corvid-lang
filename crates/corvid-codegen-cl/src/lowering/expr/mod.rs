@@ -1405,13 +1405,14 @@ pub(super) fn lower_expr(
             // A prompt's arguments and reply cross in the public JSON form
             // through the embedded plan (B1b), text-held scalars included;
             // `lower_prompt_call` refuses a type with no native JSON form.
-            IrCallKind::Prompt { def_id, route_arm } => {
+            IrCallKind::Prompt { def_id, route_arm, adversarial_of } => {
                 lower_prompt_call(
                     builder,
                     module,
                     runtime,
                     *def_id,
                     *route_arm,
+                    adversarial_of.as_deref(),
                     callee_name,
                     args,
                     current_return_ty,

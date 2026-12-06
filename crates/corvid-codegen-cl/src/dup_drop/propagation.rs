@@ -255,6 +255,7 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
         Call { kind, args, .. } => {
             let can_fail = cx.outages.call_can_fail(kind);
             expand_operands(args.iter_mut(), cx, next, output);
+            super::outage::expand_adversarial(expr, cx, next, output);
             super::outage::choose_route_arm(expr, cx, next, output);
             if can_fail {
                 super::outage::hoist_checked_call(expr, cx, next, output);

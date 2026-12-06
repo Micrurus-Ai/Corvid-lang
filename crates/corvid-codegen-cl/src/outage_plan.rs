@@ -44,6 +44,55 @@ pub struct OutagePlan {
     /// agent its guard was lifted into (`route_lift`), or `None` for `_`
     /// (native prompt routes GR-1).
     pub routes: HashMap<DefId, Vec<Option<(DefId, String)>>>,
+    /// Each `adversarial:` prompt, with the three prompts a call to it
+    /// becomes (native prompt clauses NC-8).
+    pub adversarial: HashMap<DefId, AdversarialStages>,
+}
+
+/// The pipeline an `adversarial:` prompt names: the prompt that proposes
+/// from the call's arguments, the one that challenges the proposal, and
+/// the one that adjudicates between them.
+#[derive(Debug, Clone)]
+pub struct AdversarialStages {
+    /// The `adversarial:` prompt's own name, the verdict is recorded under.
+    pub prompt: String,
+    pub proposer: AdversarialStage,
+    pub challenger: AdversarialStage,
+    pub adjudicator: AdversarialStage,
+}
+
+/// One prompt of an adversarial pipeline.
+#[derive(Debug, Clone)]
+pub struct AdversarialStage {
+    pub def_id: DefId,
+    pub name: String,
+    pub return_ty: corvid_types::Type,
+}
+
+/// Each `adversarial:` prompt whose three stage prompts are declared.
+fn adversarial_stages(ir: &IrFile) -> HashMap<DefId, AdversarialStages> {
+    let stage = |def_id: DefId| {
+        ir.prompts.iter().find(|prompt| prompt.id == def_id).map(|prompt| AdversarialStage {
+            def_id,
+            name: prompt.name.clone(),
+            return_ty: prompt.return_ty.clone(),
+        })
+    };
+    ir.prompts
+        .iter()
+        .filter_map(|prompt| {
+            let spec = prompt.adversarial.as_ref()?;
+            Some((
+                prompt.id,
+                AdversarialStages {
+                    prompt: prompt.name.clone(),
+                    proposer: stage(spec.proposer_def_id)?,
+                    challenger: stage(spec.challenger_def_id)?,
+                    adjudicator: stage(spec.adjudicator_def_id)?,
+                },
+            ))
+        })
+        .collect()
 }
 
 impl OutagePlan {
@@ -61,6 +110,7 @@ impl OutagePlan {
             names: ir.agents.iter().map(|agent| (agent.id, agent.name.clone())).collect(),
             library,
             routes: route_arms(ir),
+            adversarial: adversarial_stages(ir),
             ..OutagePlan::default()
         };
         // Both sets only grow, so this reaches a fixed point.

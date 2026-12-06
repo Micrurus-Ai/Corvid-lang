@@ -1717,6 +1717,11 @@ pub enum IrCallKind {
         /// (-1 when no arm held), set only by native code's rewrite of a
         /// prompt whose route has guards (native prompt routes GR-1).
         route_arm: Option<LocalId>,
+        /// The `adversarial:` prompt this call adjudicates for, set only
+        /// by native code's expansion of a call to one: the call's two
+        /// arguments are the proposal and the challenge, and its answer is
+        /// the verdict the runtime records under that prompt's name.
+        adversarial_of: Option<String>,
     },
     /// Agent call — recursion or composition.
     Agent {

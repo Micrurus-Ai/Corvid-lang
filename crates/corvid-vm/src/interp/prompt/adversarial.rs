@@ -4,7 +4,6 @@ use crate::step::{StepAction, StepEvent};
 use crate::value::Value;
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
-use corvid_runtime::{contradiction_flag, trace_text, TraceEvent};
 use corvid_types::Type;
 
 use super::PromptCallResult;
@@ -88,28 +87,11 @@ impl<'ir> Interpreter<'ir> {
         let proposed_json = self.model_json(&proposed.value, &proposer.return_ty, span)?;
         let challenge_json = self.model_json(&challenge.value, &challenger.return_ty, span)?;
         let verdict_json = self.model_json(&verdict.value, &adjudicator.return_ty, span)?;
-        let contradiction = contradiction_flag(callee_name, &verdict_json)
-            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-        if contradiction {
-            self.runtime
-                .tracer()
-                .emit(TraceEvent::AdversarialContradiction {
-                    ts_ms: corvid_runtime::now_ms(),
-                    run_id: self.runtime.tracer().run_id().to_string(),
-                    prompt: callee_name.to_string(),
-                    proposed: trace_text(&proposed_json),
-                    challenge: trace_text(&challenge_json),
-                    verdict: verdict_json.clone(),
-                });
-        }
+        // The verdict is read and recorded by the runtime, which native
+        // code calls too.
         self.runtime
-            .tracer()
-            .emit(TraceEvent::AdversarialPipelineCompleted {
-                ts_ms: corvid_runtime::now_ms(),
-                run_id: self.runtime.tracer().run_id().to_string(),
-                prompt: callee_name.to_string(),
-                contradiction,
-            });
+            .record_adversarial_verdict(callee_name, &proposed_json, &challenge_json, &verdict_json)
+            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
 
         if self.should_yield_boundary() {
             let action = self
