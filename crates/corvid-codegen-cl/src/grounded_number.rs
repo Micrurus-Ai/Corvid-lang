@@ -206,7 +206,7 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
         // An agent takes the value itself; a prompt is shown the number;
         // a tool is given its JSON form (GM-4c-3).
         IrExprKind::Call { kind: IrCallKind::Agent { .. } | IrCallKind::Prompt { .. } | IrCallKind::Tool { .. }, .. } => {}
-        IrExprKind::Match { scrutinee, arms } => {
+        IrExprKind::Match { arms, .. } => {
             // A grounded number or boolean is read and compared
             // (`result_match::supports_match`).
             if arms.iter().any(|arm| arm.guard.as_ref().is_some_and(|guard| grounded_scalar(&guard.ty))) {
