@@ -380,14 +380,7 @@ impl<'ir> Interpreter<'ir> {
                 match stage.threshold {
                     None => {
                         if stage_index > 0 {
-                            self.runtime
-                                .tracer()
-                                .emit(TraceEvent::ProgressiveExhausted {
-                                    ts_ms: corvid_runtime::now_ms(),
-                                    run_id: self.runtime.tracer().run_id().to_string(),
-                                    prompt: callee_name.to_string(),
-                                    stages: stage_sequence.clone(),
-                                });
+                            self.runtime.record_progressive_exhausted(callee_name, stage_sequence.clone());
                         }
                         return Ok(result);
                     }
@@ -395,17 +388,7 @@ impl<'ir> Interpreter<'ir> {
                         return Ok(result);
                     }
                     Some(threshold) => {
-                        self.runtime
-                            .tracer()
-                            .emit(TraceEvent::ProgressiveEscalation {
-                                ts_ms: corvid_runtime::now_ms(),
-                                run_id: self.runtime.tracer().run_id().to_string(),
-                                prompt: callee_name.to_string(),
-                                from_stage: stage_index,
-                                to_stage: stage_index + 1,
-                                confidence_observed: result.confidence,
-                                threshold,
-                            });
+                        self.runtime.record_progressive_escalation(callee_name, stage_index, result.confidence, threshold);
                     }
                 }
             }

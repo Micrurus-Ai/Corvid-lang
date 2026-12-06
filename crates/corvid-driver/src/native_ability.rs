@@ -661,11 +661,18 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 }
                 // A prompt clause native code does not honour sends the
                 // program to the interpreter, by name, never degraded.
-                IrCallKind::Prompt { def_id, .. } if context.prompts.iter().find(|prompt| prompt.id == *def_id).and_then(corvid_codegen_cl::prompt_support::native_prompt_refusal).is_some() => {
+                IrCallKind::Prompt { def_id, .. }
+                    if context
+                        .prompts
+                        .iter()
+                        .find(|prompt| prompt.id == *def_id)
+                        .and_then(|prompt| corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt, context.types))
+                        .is_some() =>
+                {
                     let prompt = context.prompts.iter().find(|prompt| prompt.id == *def_id).expect("checked above");
                     return Err(NotNativeReason::PromptClauseNotNative {
                         prompt: prompt.name.clone(),
-                        clause: corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt).expect("checked above").to_string(),
+                        clause: corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt, context.types).expect("checked above").to_string(),
                     });
                 }
                 IrCallKind::Prompt { .. } => {

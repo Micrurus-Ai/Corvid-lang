@@ -1109,3 +1109,90 @@ async fn a_required_capability_selects_the_same_model_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select and sample alike");
 }
+
+/// A `progressive:` prompt asks each stage's model in turn and keeps the
+/// first answer confident enough for its stage, on both tiers: each
+/// records the same selections, escalations and exhaustion, and sends each
+/// stage's model's own sampling. Native code once refused the clause by
+/// name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn progressive_stages_escalate_alike_on_both_tiers() {
+    let program = "model cheap:\n    temperature: 0.1\n\nmodel mid:\n    temperature: 0.5\n\nmodel deep:\n    temperature: 0.9\n\nprompt answer(question: String) -> String:\n    progressive:\n        cheap below 0.9\n        mid below 0.5\n        deep\n    \"\"\"Answer {question}\"\"\"\n\nprompt unsure(question: String) -> String:\n    progressive:\n        cheap below 0.9\n        deep\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    return answer(\"a\") + unsure(\"b\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "progressive stages run natively");
+
+    let recorded = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::ModelSelected { prompt, model, stage_index, .. } => Some(format!("{prompt}: selected {model} stage={stage_index:?}")),
+                TraceEvent::LlmCall { prompt, model, sampling, .. } => Some(format!("{prompt}: call {model:?} {}", sampling.map(|s| s.to_string()).unwrap_or_default())),
+                TraceEvent::ProgressiveEscalation { prompt, from_stage, to_stage, confidence_observed, threshold, .. } => {
+                    Some(format!("{prompt}: escalated {from_stage}->{to_stage} at {confidence_observed} below {threshold}"))
+                }
+                TraceEvent::ProgressiveExhausted { prompt, stages, .. } => Some(format!("{prompt}: exhausted {stages:?}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Every answer to `answer` reports 0.6 and every answer to `unsure` 0.2.
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = |name: &str| {
+        Arc::new(
+            MockAdapter::new(name)
+                .reply_with_confidence("answer", serde_json::json!("."), Default::default(), 0.6)
+                .reply_with_confidence("unsure", serde_json::json!("."), Default::default(), 0.2),
+        )
+    };
+    let runtime = Runtime::builder().llm(adapter("cheap")).llm(adapter("mid")).llm(adapter("deep")).trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted_record = recorded(runtime.tracer().path());
+    // 0.6 falls short of the first stage and passes the second; 0.2 falls
+    // short of the first and takes the last, which has no threshold.
+    for expected in [
+        "answer: escalated 0->1 at 0.6 below 0.9",
+        "answer: selected mid stage=Some(1)",
+        "unsure: escalated 0->1 at 0.2 below 0.9",
+        "unsure: exhausted [\"cheap\", \"deep\"]",
+    ] {
+        assert!(interpreted_record.iter().any(|line| line == expected), "{expected}: {interpreted_record:#?}");
+    }
+    assert!(!interpreted_record.iter().any(|line| line.starts_with("answer: selected deep")), "{interpreted_record:#?}");
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": [".", "."], "unsure": [".", "."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_CONFIDENCE", r#"{"answer": 0.6, "unsure": 0.2}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select, escalate and sample alike");
+}
