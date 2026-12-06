@@ -65,8 +65,38 @@ A chat application streams. A program built with `corvid build` refuses any `Str
   - **Native.** The call asks the model for `{"items": [...]}` through the schema rule every tier reads (`prompt_reply_schema`) and passes the item type's decode plan. `next` decodes one item when the loop asks for it, with the decoder a whole-answer call uses. An answer that is not the items asked for is an unusable reply, which a `try` takes.
   - **Refused by name:** a typed stream `with repair` or with a grounded argument (the interpreter answers those whole), and a stream of partial snapshots or of grounded or untrusted items.
   - **Tests** (both tiers): records and whole numbers with the same recorded call and answer; a malformed second item failing after the first was read, with and without `try`; unit tests of the meter.
-- [ ] **NS-5. `escalate_to`,** on the whole-answer path the interpreter uses for it, with `StreamUpgrade` written by the runtime for both tiers.
+- [ ] **NS-5. A streamed prompt answered whole,** and with it `escalate_to`. Planned 2026-12-06; design in "A streamed prompt answered whole" below. Split: NS-5a, a `Stream<String>` prompt with a `route`, `rollout`, `progressive`, `ensemble` or `adversarial` clause, delivered as a stream of one item; NS-5b, `escalate_to`; NS-5c, the same for a stream of typed items.
 - [ ] **NS-6. Streams that leave the agent:** an agent that returns a stream, `yield`, a served route. Needs the producer-task question above answered.
+
+## A streamed prompt answered whole (NS-5)
+
+```corvid
+prompt explain(topic: String) -> Stream<String>:
+    with min_confidence 0.7
+    with escalate_to careful
+    route:
+        _ -> fast
+    """Explain {topic}"""
+```
+
+**What the interpreter does.** A streamed prompt with a clause that needs the whole answer (`route`, `rollout`, `progressive`, `ensemble`, `adversarial`, `escalate_to`) is not streamed from the provider. The interpreter makes the whole-answer call, with every clause applied as for any prompt. If the answer's confidence is below `min_confidence` and the prompt names `escalate_to`, it records `StreamUpgrade`, asks the stronger model to continue from the answer so far, and takes that answer. Then it holds the answer to `max_tokens` and `min_confidence` and delivers it as a stream of one item (or, for typed items, of the list's items); a broken limit is the stream's first and only item, a failure.
+
+**The design.**
+
+1. **The whole-answer call is the one native code already makes.** A streamed prompt with such a clause is lowered as `corvid_prompt_call_typed` with the reply type its stream carries (text, or the list of items), so every clause runs through the path that already matches the interpreter.
+2. **The call reports what the limits need.** The bridge writes the answer's confidence and its tokens beside the answer, computed as the interpreter computes them: the prompt's declared confidence capped by the reply's, and the provider's completion tokens or the estimate from the answer's text.
+3. **Escalation is the runtime's.** `escalate_to` is a second request inside the same bridge call: the runtime records `StreamUpgrade` and sends the continuation text the interpreter sends. The interpreter's `maybe_escalate_stream_result` moves to the runtime and calls it, so the text and the record cannot differ.
+4. **A stream of what is already here.** `corvid_stream_of_answer(answer, confidence, tokens, limits)` makes a native stream that holds the answer, or the limit it broke. Its `next` yields the item, or fails as the interpreter's one-item stream does. The loop, the ownership rules and `try` are those of NS-2.
+
+**Alternatives considered.**
+
+- **Stream from the provider and escalate mid-stream.** It is what the clause's name suggests, but it is not what the interpreter does, and a tier that behaved differently would break replay between them. If mid-stream escalation is wanted, it changes both tiers together, as its own proposal.
+- **Refuse these prompts natively for good.** A streamed chat prompt that names its model with a `route` is the common case; refusing it keeps most real streamed prompts on the interpreter.
+
+**Across the tiers.** AI: every prompt clause works on a streamed prompt in a compiled service. Backend: one escalation rule and one limits rule for both tiers. Frontend: nothing new; the stream is read by the same loop.
+
+**Not in this slice.** A typed stream `with repair` or a grounded argument (it needs grounded values in a native stream), and streams that leave their agent (NS-6).
+
 
 ## Risks, and how each slice meets them
 
