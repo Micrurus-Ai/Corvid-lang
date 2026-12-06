@@ -246,10 +246,15 @@ fn mismatch(expected: &str, value: &Value) -> String {
     format!("the value is {} where its type says {expected}", value.type_name())
 }
 
+// Each reader but `grounded` goes by a plain declared type, so it reads
+// the value inside a grounded wrapper: a value may carry sources or a
+// confidence its type does not mention (see `Value::ungrounded`).
 impl corvid_public_json::ValueReader for InterpreterValues {
     type Value = Value;
 
     fn tensor(&mut self, value: &Value) -> Result<corvid_models::TensorValue, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::Tensor(tensor) => Ok((**tensor).clone()),
             other => Err(mismatch("Tensor", other)),
@@ -257,6 +262,8 @@ impl corvid_public_json::ValueReader for InterpreterValues {
     }
 
     fn secret(&mut self, value: &Value) -> Result<J, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         let Value::Secret(secret) = value else { return Err(mismatch("Secret", value)) };
         match self.secrets {
             None => Err("a `Secret` has no JSON form".into()),
@@ -269,12 +276,16 @@ impl corvid_public_json::ValueReader for InterpreterValues {
     }
 
     fn int(&mut self, value: &Value) -> Result<i64, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::Int(n) => Ok(*n),
             other => Err(mismatch("Int", other)),
         }
     }
     fn float(&mut self, value: &Value) -> Result<f64, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::Float(f) => Ok(*f),
             Value::Int(n) => Ok(*n as f64),
@@ -282,18 +293,24 @@ impl corvid_public_json::ValueReader for InterpreterValues {
         }
     }
     fn bool(&mut self, value: &Value) -> Result<bool, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::Bool(b) => Ok(*b),
             other => Err(mismatch("Bool", other)),
         }
     }
     fn string(&mut self, value: &Value) -> Result<String, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::String(s) => Ok(s.to_string()),
             other => Err(mismatch("String", other)),
         }
     }
     fn option(&mut self, _option: &Type, value: &Value) -> Result<Option<Value>, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         Ok(match value {
             Value::OptionNone | Value::Nothing => None,
             Value::OptionSome(inner) => Some(inner.get()),
@@ -302,18 +319,24 @@ impl corvid_public_json::ValueReader for InterpreterValues {
         })
     }
     fn list(&mut self, _list: &Type, value: &Value) -> Result<Vec<Value>, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::List(items) => Ok(items.iter_cloned()),
             other => Err(mismatch("a List", other)),
         }
     }
     fn map(&mut self, _map: &Type, value: &Value) -> Result<Vec<(Value, Value)>, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::Map(map) => Ok(map.entries_cloned()),
             other => Err(mismatch("a Map", other)),
         }
     }
     fn result(&mut self, _result: &Type, value: &Value) -> Result<(bool, Value), String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::ResultOk(inner) => Ok((true, inner.get())),
             Value::ResultErr(inner) => Ok((false, inner.get())),
@@ -321,6 +344,8 @@ impl corvid_public_json::ValueReader for InterpreterValues {
         }
     }
     fn record(&mut self, record: &IrType, value: &Value) -> Result<Vec<Value>, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         let Value::Struct(fields) = value else { return Err(mismatch(&record.name, value)) };
         record
             .fields
@@ -333,6 +358,8 @@ impl corvid_public_json::ValueReader for InterpreterValues {
             .collect()
     }
     fn variant(&mut self, sum: &IrType, value: &Value) -> Result<(usize, Vec<Value>), String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::Enum(variant) => Ok((variant.variant_index() as usize, variant.fields_cloned())),
             other => Err(mismatch(&sum.name, other)),
@@ -349,12 +376,16 @@ impl corvid_public_json::ValueReader for InterpreterValues {
         Ok((grounded.inner.get(), sources))
     }
     fn json(&mut self, value: &Value) -> Result<J, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         match value {
             Value::JsonValue(json) => Ok((**json).clone()),
             other => Err(mismatch("JsonValue", other)),
         }
     }
     fn text_scalar(&mut self, ty: &Type, value: &Value) -> Result<TextScalar, String> {
+        let value = value.ungrounded();
+        let value = &*value;
         text_scalar_of_value(value).ok_or_else(|| mismatch(&ty.display_name(), value))
     }
 }

@@ -830,6 +830,8 @@ impl<'ir> Interpreter<'ir> {
     /// A field value as its column value, stored as `column_kind` says.
     pub(super) fn to_column(&self, value: &Value, ty: &Type) -> Result<DbValue, String> {
         let ty = untainted(ty);
+        let value = if matches!(ty, Type::Grounded(_)) { value.clone() } else { value.ungrounded().into_owned() };
+        let value = &value;
         let (kind, nullable) = column_kind(ty);
         if kind == ColumnKind::Json {
             return Ok(DbValue::Text(encode_public_json_text(value, ty, &self.types_by_id)?));
@@ -840,6 +842,9 @@ impl<'ir> Interpreter<'ir> {
             (true, Type::Option(inner), other) => (other.clone(), untainted(inner)),
             (_, ty, other) => (other.clone(), ty),
         };
+        // A column is written by its declared type: a value that carries a
+        // confidence is the value itself.
+        let value = value.ungrounded().into_owned();
         Ok(match (kind, value) {
             (ColumnKind::Integer, Value::Int(n)) => DbValue::Integer(n),
             (ColumnKind::Real, Value::Float(f)) => DbValue::Float(f),

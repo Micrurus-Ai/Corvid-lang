@@ -785,6 +785,16 @@ impl<'ir> Interpreter<'ir> {
                     let recv = plain(recv);
                     (recv, arg_vals.into_iter().map(&mut plain).collect::<Vec<_>>())
                 } else {
+                    // A call the checker typed plain runs on its operands
+                    // as their types say: an operand whose type is plain
+                    // is the value itself, even when it carries a
+                    // confidence. One typed grounded is left as it is
+                    // (`doc.to_json()` writes its sources).
+                    let typed = |value: Value, ty: &Type| {
+                        if matches!(ty.untainted(), Type::Grounded(_)) { value } else { value.ungrounded().into_owned() }
+                    };
+                    let recv = typed(recv, &receiver.ty);
+                    let arg_vals = arg_vals.into_iter().zip(args.iter()).map(|(value, arg)| typed(value, &arg.ty)).collect::<Vec<_>>();
                     (recv, arg_vals)
                 };
                 let called: Result<ExprFlow, InterpError> = async {
