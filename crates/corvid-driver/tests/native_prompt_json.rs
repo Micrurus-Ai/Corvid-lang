@@ -694,3 +694,85 @@ agent main() -> String:
     assert_eq!(native_args[2]["body"], summary);
     assert_eq!(native_args[2]["weight"], serde_json::json!({ "value": 3, "sources": [{ "kind": "retrieval", "name": "weigh" }] }));
 }
+
+/// A `cacheable: true` prompt answers a repeated call from the
+/// prompt-response cache on both tiers: the model is asked once for the
+/// same arguments, and the trace records the miss, the hit and the second
+/// miss in the same order. Native code once refused the clause by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cacheable_prompt_is_answered_from_the_cache_on_both_tiers() {
+    let program = r#"
+prompt classify(ticket: String) -> String:
+    cacheable: true
+    """Classify {ticket}."""
+
+agent main() -> String:
+    first = classify("refund please")
+    second = classify("refund please")
+    third = classify("where is my order")
+    return first + "/" + second + "/" + third
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "the program runs natively");
+
+    // The model calls, answers and cache lookups a run recorded, in order.
+    let steps = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::LlmCall { rendered, .. } => Some(format!("call {}", rendered.unwrap_or_default())),
+                TraceEvent::LlmResult { .. } => Some("result".to_owned()),
+                TraceEvent::PromptCache { hit, .. } => Some(format!("cache hit={hit}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("mock-1").reply("classify", serde_json::json!("billing"))))
+        .default_model("mock-1")
+        .trace_to(traces.path())
+        .build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "billing/billing/billing");
+    let interpreted_steps = steps(runtime.tracer().path());
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        // One answer for each call the model is asked: the repeated call
+        // takes none, so the third call's answer is the second one here.
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"classify": ["billing", "shipping", "never asked"]}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), "billing/billing/shipping");
+
+    let native_steps = steps(&native_trace);
+    assert_eq!(native_steps, interpreted_steps, "both tiers record the same calls and cache lookups");
+    let lookups: Vec<&str> = native_steps.iter().filter(|step| step.starts_with("cache")).map(String::as_str).collect();
+    assert_eq!(lookups, ["cache hit=false", "cache hit=true", "cache hit=false"]);
+}

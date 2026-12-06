@@ -14,6 +14,9 @@ pub(super) fn call_llm_structured(
     args: &[serde_json::Value],
     schema: Option<&serde_json::Value>,
     batch: bool,
+    // Whether the answer may come from, and be kept in, the
+    // prompt-response cache (`cacheable: true`).
+    cacheable: bool,
     sampling: crate::llm::SamplingParams,
 ) -> Result<crate::llm::LlmResponse, crate::RuntimeError> {
     let runtime = state.corvid_runtime();
@@ -36,7 +39,7 @@ pub(super) fn call_llm_structured(
         if batch {
             runtime.call_llm_ref_batch_with_trace_rendered(req, Some(rendered)).await
         } else {
-            runtime.call_llm_ref_with_trace_rendered(req, Some(rendered)).await
+            runtime.call_llm_ref_cacheable_with_trace_rendered(req, Some(rendered), cacheable).await
         }
     });
     match resp {

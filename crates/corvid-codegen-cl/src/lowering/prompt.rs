@@ -499,6 +499,7 @@ pub(super) fn lower_prompt_call(
         None => builder.ins().iconst(I64, if routed.is_some() { 0 } else { -1 }),
     };
     let prompt_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
+    let cacheable = builder.ins().iconst(I64, i64::from(prompt.cacheable));
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -522,6 +523,7 @@ pub(super) fn lower_prompt_call(
             max_tokens,
             route_arm,
             prompt_max_tokens,
+            cacheable,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

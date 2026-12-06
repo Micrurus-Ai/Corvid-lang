@@ -75,6 +75,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // selection's cost estimate uses as the interpreter's does.
     route_arm: i64,
     prompt_max_tokens: i64,
+    // 1 for a `cacheable: true` prompt: its first call goes through the
+    // prompt-response cache, as the interpreter's does.
+    cacheable: i64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -129,8 +132,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     }
     let mut attempt_rendered = rendered.clone();
     let mut last_failure = String::new();
-    for _attempt in 0..=repair_attempts.max(0) {
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, sampling) {
+    for attempt in 0..=repair_attempts.max(0) {
+        // A repair retry asks again because the answer was unusable, so it
+        // is never answered from the cache nor kept in it, as on the
+        // interpreter.
+        let through_cache = cacheable != 0 && attempt == 0;
+        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, sampling) {
             Ok(response) => {
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
