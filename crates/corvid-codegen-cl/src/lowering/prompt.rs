@@ -656,6 +656,16 @@ pub(super) fn lower_prompt_call(
     };
     let ensemble = emit_string_const(builder, module, runtime, &ensemble_text, span)?;
     let calibrated = builder.ins().iconst(I64, i64::from(prompt.calibrated));
+    // A conversation: which argument is its history, and each declared
+    // model's context window, which the runtime fits the conversation to.
+    let history_arg = builder.ins().iconst(I64, prompt.history_param.and_then(|index| i64::try_from(index).ok()).unwrap_or(-1));
+    let windows: serde_json::Map<String, serde_json::Value> = runtime
+        .ir_models
+        .iter()
+        .filter_map(|model| model.context_window.map(|window| (model.name.clone(), serde_json::json!(window))))
+        .collect();
+    let windows_text = if windows.is_empty() { String::new() } else { serde_json::Value::Object(windows).to_string() };
+    let context_windows = emit_string_const(builder, module, runtime, &windows_text, span)?;
     // A judge's guard is the runtime's to run, after each decoded answer.
     let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
     let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
@@ -705,6 +715,8 @@ pub(super) fn lower_prompt_call(
             message_roles,
             message_count,
             messages_ptr,
+            history_arg,
+            context_windows,
         ],
     );
     for (text, borrowed) in message_texts {

@@ -466,38 +466,9 @@ fn render_prompt(prompt: &IrPrompt, args: &[Value], types: &TypesById) -> Result
     render_template(&prompt.template, prompt, args, types)
 }
 
-/// The three segments of a prompt request (slice 46c): declaration
-/// system blocks, spliced history, and the current turn. Kept
-/// separate so context-window truncation can drop history
-/// oldest-first without ever touching the other two.
-pub(crate) struct MessageSegments {
-    pub system: Vec<corvid_runtime::llm::LlmMessage>,
-    pub history: Vec<corvid_runtime::llm::LlmMessage>,
-    pub turn: Vec<corvid_runtime::llm::LlmMessage>,
-}
-
-impl MessageSegments {
-    pub fn is_empty(&self) -> bool {
-        self.system.is_empty() && self.history.is_empty() && self.turn.is_empty()
-    }
-
-    pub fn flatten(&self) -> Vec<corvid_runtime::llm::LlmMessage> {
-        let mut out =
-            Vec::with_capacity(self.system.len() + self.history.len() + self.turn.len());
-        out.extend(self.system.iter().cloned());
-        out.extend(self.history.iter().cloned());
-        out.extend(self.turn.iter().cloned());
-        out
-    }
-
-    pub fn concat(&self) -> String {
-        self.flatten()
-            .iter()
-            .map(|m| format!("[{}] {}", m.role, m.content))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-}
+/// The three segments of a prompt request and the rule that fits them to
+/// a model's context window: the runtime's, which native code uses too.
+pub(crate) use corvid_runtime::conversation::MessageSegments;
 
 /// Build the segmented message form. Errors with the offending
 /// index when a history entry carries a role outside
