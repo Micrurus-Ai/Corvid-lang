@@ -114,8 +114,9 @@ pub enum ItemStreamStop {
 }
 
 /// Reads a typed stream's answer, `{"items": [...]}`, as it arrives:
-/// counts its tokens against the prompt's limit and hands over each item
-/// the moment its text is complete. The interpreter and the native stream
+/// counts its tokens against the prompt's limit, holds each chunk's
+/// confidence to the prompt's floor, and hands over each item the moment
+/// its text is complete. The interpreter and the native stream
 /// both feed it each chunk a provider sends, so the two tiers yield the
 /// same items and stop at the same chunk for the same reason.
 ///
@@ -125,14 +126,26 @@ pub enum ItemStreamStop {
 #[derive(Debug)]
 pub struct PromptItemMeter {
     max_tokens: Option<u64>,
+    min_confidence: Option<f64>,
+    effect_confidence: f64,
     reader: crate::llm::stream_items::StreamItemReader,
     characters: u64,
     tokens: u64,
 }
 
 impl PromptItemMeter {
-    pub fn new(max_tokens: Option<u64>) -> Self {
-        Self { max_tokens, reader: crate::llm::stream_items::StreamItemReader::new(), characters: 0, tokens: 0 }
+    /// A meter for `limits`. A stream of items charges its cost where its
+    /// last item is delivered, which the meter does not see, so
+    /// `limits.cost` is not read.
+    pub fn new(limits: PromptStreamLimits) -> Self {
+        Self {
+            max_tokens: limits.max_tokens,
+            min_confidence: limits.min_confidence,
+            effect_confidence: limits.effect_confidence,
+            reader: crate::llm::stream_items::StreamItemReader::new(),
+            characters: 0,
+            tokens: 0,
+        }
     }
 
     /// The items `chunk` completed, in order. After the items of the
@@ -147,9 +160,16 @@ impl PromptItemMeter {
         if let Some(limit) = self.max_tokens.filter(|limit| self.tokens > *limit) {
             return Err(ItemStreamStop::Limit(StreamStop::TokenLimit { limit, used: self.tokens }));
         }
+        // A chunk with no confidence of its own has the prompt's.
+        let confidence = chunk.confidence.unwrap_or(self.effect_confidence);
+        if let Some(floor) = self.min_confidence.filter(|floor| confidence < *floor) {
+            return Err(ItemStreamStop::Limit(StreamStop::ConfidenceFloor { floor, actual: confidence }));
+        }
         let items = self.reader.feed(&chunk.delta).map_err(|error| ItemStreamStop::Unusable(error.to_string()))?;
-        let number = self.reader.read();
-        Ok(items.into_iter().map(|json| StreamedItem { json, number }).collect())
+        // Each item's own place in the answer, also when one chunk
+        // completes several.
+        let before = self.reader.read() - items.len();
+        Ok(items.into_iter().enumerate().map(|(index, json)| StreamedItem { json, number: before + index + 1 }).collect())
     }
 
     /// Whether the answer, now ended, held a complete list of items.
@@ -227,5 +247,38 @@ mod tests {
         let mut unsure = chunk("hm", false);
         unsure.confidence = Some(0.3);
         assert_eq!(floored.take(unsure), Err(StreamStop::ConfidenceFloor { floor: 0.5, actual: 0.3 }));
+    }
+    /// A typed stream's items are handed over as their text completes,
+    /// each with its own place in the answer, also when one chunk
+    /// completes two; the answer is whole only once its list has closed.
+    #[test]
+    fn typed_items_are_read_as_they_complete() {
+        let mut meter = PromptItemMeter::new(limits());
+        assert_eq!(meter.take(&chunk("{\"items\": [{\"n\": 1", false)).unwrap(), []);
+        assert!(meter.finish().is_err(), "the list has not closed");
+        let two = meter.take(&chunk("}, {\"n\": 2}, {\"n\": 3}", false)).unwrap();
+        assert_eq!(two.iter().map(|item| item.number).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(two[1].json, serde_json::json!({ "n": 2 }));
+        assert_eq!(PromptItemMeter::malformed(&two[1], "not a number"), ItemStreamStop::Unusable("item 2 of the answer: not a number".to_string()));
+        assert_eq!(meter.take(&chunk("]}", true)).unwrap(), []);
+        assert_eq!(meter.finish(), Ok(()));
+    }
+
+    /// A typed stream is held to its token limit and to its confidence
+    /// floor as it arrives, as a text stream is.
+    #[test]
+    fn a_typed_stream_stops_at_the_chunk_that_breaks_a_limit() {
+        let mut limited = PromptItemMeter::new(PromptStreamLimits { max_tokens: Some(2), ..limits() });
+        assert!(limited.take(&chunk("{\"items\"", false)).is_ok(), "eight characters are two tokens");
+        assert_eq!(
+            limited.take(&chunk(": [1, 2", false)),
+            Err(ItemStreamStop::Limit(StreamStop::TokenLimit { limit: 2, used: 4 }))
+        );
+
+        let mut floored = PromptItemMeter::new(PromptStreamLimits { min_confidence: Some(0.5), ..limits() });
+        assert!(floored.take(&chunk("{\"items\": [1", false)).is_ok(), "0.9 from the prompt");
+        let mut unsure = chunk(", 2", false);
+        unsure.confidence = Some(0.3);
+        assert_eq!(floored.take(&unsure), Err(ItemStreamStop::Limit(StreamStop::ConfidenceFloor { floor: 0.5, actual: 0.3 })));
     }
 }

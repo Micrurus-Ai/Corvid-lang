@@ -156,6 +156,7 @@ impl<'ir> Interpreter<'ir> {
         let backpressure = super::super::effect_compose::prompt_backpressure(prompt);
         let (sender, stream) = crate::value::StreamValue::channel(backpressure);
         let token_limit = prompt.max_tokens;
+        let confidence_floor = prompt.min_confidence;
         let confidence = prompt.effect_confidence;
         let per_call_cost = prompt.effect_cost;
         let name = callee_name.to_string();
@@ -171,7 +172,12 @@ impl<'ir> Interpreter<'ir> {
                 ItemStreamStop::Limit(StreamStop::ConfidenceFloor { floor, actual }) => InterpErrorKind::ConfidenceFloorBreached { floor, actual },
                 ItemStreamStop::Unusable(problem) => unusable(problem),
             };
-            let mut meter = PromptItemMeter::new(token_limit);
+            let mut meter = PromptItemMeter::new(corvid_runtime::prompt_stream::PromptStreamLimits {
+                max_tokens: token_limit,
+                min_confidence: confidence_floor,
+                effect_confidence: confidence,
+                cost: per_call_cost,
+            });
             let mut chunks = chunk_stream;
             // The latest item, held until the next arrives or the answer
             // ends, so the last one can carry the call's cost and tokens.
