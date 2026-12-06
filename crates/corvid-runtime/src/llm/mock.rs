@@ -202,9 +202,34 @@ pub struct EnvVarMockAdapter {
     /// The batches checked in this process (batch requests BR-3): each is
     /// running, 0 of 1, on its first check, and answered after.
     batches_checked: Mutex<std::collections::HashSet<String>>,
+    /// `CORVID_TEST_MOCK_LLM_REQUESTS`: a file each request is written to,
+    /// one JSON line each, so a test can see what a built binary sent.
+    requests_log: Option<std::path::PathBuf>,
 }
 
 impl EnvVarMockAdapter {
+    /// Write `req` to the requests file, when a test asked for one: the
+    /// prompt, the model, the text, and where the provider was asked to
+    /// cache it.
+    fn log_request(&self, req: &LlmRequestRef<'_>) {
+        use std::io::Write;
+        let Some(path) = &self.requests_log else { return };
+        let cache_point = match req.cache_point {
+            None => serde_json::Value::Null,
+            Some(crate::llm::CachePoint::AfterSystem) => serde_json::json!("after_system"),
+            Some(crate::llm::CachePoint::AfterPrefix { bytes }) => serde_json::json!({ "after_prefix": bytes }),
+        };
+        let line = serde_json::json!({
+            "prompt": req.prompt,
+            "model": req.model,
+            "rendered": req.rendered,
+            "cache_point": cache_point,
+        });
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+
     pub fn from_env() -> Self {
         let raw = std::env::var("CORVID_TEST_MOCK_LLM_RESPONSE").unwrap_or_default();
         let replies = std::env::var("CORVID_TEST_MOCK_LLM_REPLIES")
@@ -259,6 +284,7 @@ impl EnvVarMockAdapter {
             latencies_ms: Mutex::new(latencies_ms),
             usage,
             batches_checked: Mutex::default(),
+            requests_log: std::env::var_os("CORVID_TEST_MOCK_LLM_REQUESTS").map(std::path::PathBuf::from),
         }
     }
 }
@@ -293,6 +319,7 @@ impl LlmAdapter for EnvVarMockAdapter {
         req: &'a LlmRequestRef<'a>,
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         let prompt = req.prompt;
+        self.log_request(req);
         let usage = self.usage.clone();
         let value = {
             let mut replies = self.replies.lock().unwrap();

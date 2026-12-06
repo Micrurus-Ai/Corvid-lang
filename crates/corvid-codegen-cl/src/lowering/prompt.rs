@@ -541,6 +541,21 @@ pub(super) fn lower_prompt_call(
     let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
     let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
     let judge_min = builder.ins().f64const(floor);
+    // `with provider_cache`: the end of the prompt's fixed text, read from
+    // the declaration as the interpreter reads it.
+    let cache_prefix = match prompt.provider_cache_point() {
+        None => -1,
+        Some(corvid_ir::IrCachePoint::AfterPrefix { bytes }) => i64::try_from(bytes).unwrap_or(-1),
+        // A prompt with `system:` messages is a conversation, refused
+        // before this.
+        Some(corvid_ir::IrCachePoint::AfterSystem) => {
+            return Err(CodegenError::not_supported(
+                format!("prompt `{}`: `with provider_cache` after `system:` messages is not yet supported by native code", prompt.name),
+                span,
+            ));
+        }
+    };
+    let cache_prefix_bytes = builder.ins().iconst(I64, cache_prefix);
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -567,6 +582,7 @@ pub(super) fn lower_prompt_call(
             cacheable,
             judge_criteria,
             judge_min,
+            cache_prefix_bytes,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

@@ -886,7 +886,8 @@ agent main() -> Int:
         };
         assert!(ability("    route:\n        question.length() > 40 -> careful\n        _ -> fast\n").is_ok(), "a guarded route runs natively");
         assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
-        refused("    with provider_cache\n", "cache");
+        assert!(ability("    with provider_cache\n").is_ok(), "a provider cache runs natively");
+        refused("    calibrated\n", "calibrated");
     }
 
     /// Each form native code does not run yet is named for what it is. These

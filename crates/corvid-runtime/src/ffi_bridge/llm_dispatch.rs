@@ -17,11 +17,14 @@ pub(super) fn call_llm_structured(
     // Whether the answer may come from, and be kept in, the
     // prompt-response cache (`cacheable: true`).
     cacheable: bool,
+    // Where the provider is asked to cache the prompt's fixed text
+    // (`with provider_cache`).
+    cache_point: Option<crate::llm::CachePoint>,
     sampling: crate::llm::SamplingParams,
 ) -> Result<crate::llm::LlmResponse, crate::RuntimeError> {
     let runtime = state.corvid_runtime();
     let req = LlmRequestRef {
-        cache_point: None,
+        cache_point,
         declared_in: None,
         tool_turn: None,
         prompt: prompt_name,
