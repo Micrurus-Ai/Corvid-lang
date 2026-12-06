@@ -403,8 +403,11 @@ fn expr_is_grounded(
             !items.is_empty() && items.iter().all(|item| expr_is_grounded(item, file, resolved, registry, grounded))
         }
         // An item read out of a grounded list, or a value out of a
-        // grounded map.
-        corvid_ast::Expr::Index { target, .. } => expr_is_grounded(target, file, resolved, registry, grounded),
+        // grounded map; and a read a grounded index or key chose, as an
+        // operator is grounded by either operand.
+        corvid_ast::Expr::Index { target, index, .. } => {
+            expr_is_grounded(target, file, resolved, registry, grounded) || expr_is_grounded(index, file, resolved, registry, grounded)
+        }
         // A `match` is a proven source when every arm is. A name an arm's
         // pattern binds out of a grounded scrutinee, such as the row in
         // `Some(row)` of a grounded table's `get`, is grounded with it.

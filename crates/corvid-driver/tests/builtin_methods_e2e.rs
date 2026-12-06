@@ -821,3 +821,41 @@ agent main() -> Grounded<Option<Int>>:
     assert!(matches!(found.get(), Value::Int(4)), "got {:?}", found.get());
     assert!(!grounded.sources().is_empty(), "the read kept the map's sources");
 }
+
+/// A grounded index chooses what is read, so the read carries its sources,
+/// after the list's when the list is grounded too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grounded_index_grounds_what_it_reads() {
+    let source = r#"
+effect retrieval:
+    data: grounded
+
+prompt find_rank(topic: String) -> Grounded<Int> uses retrieval:
+    """Rank of {topic}"""
+
+prompt find_tags(topic: String) -> Grounded<List<String>> uses retrieval:
+    """Tags for {topic}"""
+
+agent main() -> Grounded<String>:
+    rank = find_rank("birds")
+    tags = find_tags("birds")
+    return tags[rank]
+"#;
+    let ir = compile_to_ir(source).expect("the program compiles");
+    let adapter = corvid_runtime::MockAdapter::new("mock-1")
+        .reply("find_rank", serde_json::json!(1))
+        .reply("find_tags", serde_json::json!(["tit", "wren"]));
+    let runtime = Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("mock-1").build();
+    let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the program runs");
+    let Value::Grounded(grounded) = out else { panic!("expected a grounded value, got {out:?}") };
+    match grounded.inner.get() {
+        Value::String(text) => assert_eq!(text.as_ref(), "wren"),
+        other => panic!("expected a String, got {other:?}"),
+    }
+    let names: Vec<&str> = grounded.sources().iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["find_tags", "find_rank"], "the list's sources, then the index's");
+
+    // Native code does not carry a grounded index's sources yet: the
+    // program is refused by name and runs on the interpreter.
+    assert!(corvid_driver::native_ability(&ir).is_err(), "a grounded index is not native yet");
+}
