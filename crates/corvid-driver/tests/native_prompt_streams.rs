@@ -764,3 +764,68 @@ async fn a_cacheable_streamed_prompt_is_answered_from_the_cache_on_both_tiers() 
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer the second call from the cache");
     assert_eq!(std::fs::read_to_string(&requests).expect("the stand-in model wrote its requests").lines().count(), 1, "the binary asks the model once");
 }
+
+/// A `judged` guard on a streamed prompt runs on both tiers: the prompt
+/// is answered whole, the judge scores the answer before any of it
+/// reaches the loop, and an answer below the floor never does. Both tiers
+/// ask the same questions in the same order. A text stream once skipped
+/// its judge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_judge_scores_a_streamed_answer_before_the_loop_reads_it_on_both_tiers() {
+    let calls = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::LlmCall { prompt, .. } => Some(prompt),
+                _ => None,
+            })
+            .collect()
+    };
+    // The judge scores 0.8: a floor of 0.5 passes the answer, 0.9 never.
+    for (floor, passes) in [("0.5", true), ("0.9", false)] {
+        let program = format!(
+            "prompt explain(topic: String) -> Stream<String>:\n    with judged \"is polite\" min {floor}\n    \"\"\"Explain {{topic}}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for piece in explain(\"tides\"):\n        out = out + \"[\" + piece + \"]\"\n    return out\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = written(&dir, &program);
+        let ir = compile_to_ir_with_config_at_path(&program, &source, None).expect("program compiles");
+        assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a judged streamed prompt runs natively");
+
+        let traces = tempfile::tempdir().unwrap();
+        let adapter = corvid_runtime::MockAdapter::new("mock-1")
+            .reply("explain", serde_json::json!("Tides rise."))
+            .reply("__corvid_eval_judge", serde_json::json!({ "score": 0.8 }));
+        let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+        let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await;
+        let interpreted_calls = calls(runtime.tracer().path());
+        assert!(interpreted_calls.iter().any(|prompt| prompt == "__corvid_eval_judge"), "floor {floor}: the judge is asked: {interpreted_calls:?}");
+
+        let binary = built(&source, &program, &ir);
+        let native_trace = traces.path().join("native.jsonl");
+        let output = Command::new(&binary)
+            .env("CORVID_TRACE_PATH", &native_trace)
+            .env("CORVID_MODEL", "mock-1")
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "explain": "Tides rise.", "__corvid_eval_judge": { "score": 0.8 } }).to_string())
+            .env("CORVID_GC_TRIGGER", "1")
+            .env("CORVID_DEBUG_ALLOC", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(calls(&native_trace), interpreted_calls, "floor {floor}: both tiers ask the same questions");
+        if passes {
+            let corvid_driver::Value::String(interpreted) = interpreted.expect("the answer passes its judge") else { panic!("a String") };
+            assert_eq!(interpreted.as_ref(), "[Tides rise.]");
+            assert!(output.status.success(), "{stderr}");
+            every_allocation_released(&stderr);
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+        } else {
+            let failure = interpreted.expect_err("an answer below the floor fails on the interpreter").to_string();
+            assert!(failure.contains("judge"), "{failure}");
+            assert!(!output.status.success(), "an answer below the floor fails in the binary: {stderr}");
+            assert!(stderr.contains("judge"), "{stderr}");
+            assert!(!String::from_utf8_lossy(&output.stdout).contains("Tides"), "none of a refused answer reaches the loop");
+        }
+    }
+}
