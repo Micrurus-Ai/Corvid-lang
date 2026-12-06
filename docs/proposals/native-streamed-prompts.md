@@ -1,6 +1,6 @@
 # Streamed prompts in native code
 
-**Status:** planned 2026-12-06. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
+**Status:** planned 2026-12-06; NS-1 built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** the last part of "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md). [The remaining prompt clauses](native-prompt-clauses.md) built every other clause and left `min_confidence` and `escalate_to` here, because both act on a streamed answer.
 
@@ -49,7 +49,7 @@ A chat application streams. A program built with `corvid build` refuses any `Str
 
 ## Slices
 
-- [ ] **NS-1. The per-chunk rule in the runtime.** `PromptStream`: token counting and `max_tokens`, `min_confidence`, cost on the last chunk. The interpreter's `dispatch_streaming_prompt` reads from it. No native change; the interpreter's stream tests hold it, with a unit test of the rule on its own.
+- [x] **NS-1. The per-chunk rule in the runtime** (2026-12-06). Built as a meter, not a wrapped stream: `corvid_runtime::prompt_stream::PromptStreamMeter` takes each chunk a provider sends and answers the chunk as the program receives it, or why the stream stops. It is synchronous and holds no stream, so the interpreter's producer task and a native `next` can both call it. The interpreter's `dispatch_streaming_prompt` uses it. No native change. Tests: three unit tests of the meter, and the interpreter's stream tests unchanged.
 - [ ] **NS-2. A `Stream<String>` prompt looped over in the same agent.** The stream value, `corvid_prompt_stream_open`, `corvid_stream_next`, the `for` header for a stream, and the ownership passes treating a stream as an opaque counted value. The stream does not escape: returning it, storing it, passing it on, `yield`, and the stream operators stay refused by name. A both-tier test compares the chunks, the trace (`LlmCall` at open, `LlmResult` with boundaries at the end) and the leak count, including a `break` out of the loop.
 - [ ] **NS-3. `min_confidence`** on such a stream, and with it the clause leaves the refusal list. Both tiers fail at the same chunk with the same error.
 - [ ] **NS-4. Typed items** (`Stream<T>` for a record or another type), reusing `StreamItemReader` and the typed decoder the prompt call uses.
