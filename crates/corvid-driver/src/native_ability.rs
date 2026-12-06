@@ -501,12 +501,12 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
             keys.iter().chain(values).try_for_each(|item| scan_expr(item, current_return_ty, context))
         }
         IrExprKind::MapLiteral { .. } => Err(NotNativeReason::UnsupportedMap),
+        // `supports_match` is the one list of subjects and patterns; an
+        // `Option` or a `Result` must also be one native code lays out.
         IrExprKind::Match { scrutinee, arms }
-            if (is_native_option_type(&scrutinee.ty)
-                || is_native_result_type(&scrutinee.ty)
-                || corvid_codegen_cl::grounded_scalar(&scrutinee.ty)
-                || matches!(scrutinee.ty, Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Bool | Type::String))
-                && corvid_codegen_cl::result_match::supports_match(&scrutinee.ty, arms) =>
+            if corvid_codegen_cl::result_match::supports_match(&scrutinee.ty, arms)
+                && (!matches!(scrutinee.ty, Type::Option(_)) || is_native_option_type(&scrutinee.ty))
+                && (!matches!(scrutinee.ty, Type::Result(_, _)) || is_native_result_type(&scrutinee.ty)) =>
         {
             scan_expr(scrutinee, current_return_ty, context)?;
             for arm in arms {
