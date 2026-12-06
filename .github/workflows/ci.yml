@@ -43,12 +43,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # corvid-cli has no library, and `--lib` is an error when no
+          # selected package has one; `--tests` alone covers its binary's
+          # unit tests and its integration tests, as it did in the whole
+          # workspace.
           - shard: cli
             packages: -p corvid-cli
+            targets: --tests
           - shard: native
             packages: -p corvid-host-compliance-tests -p corvid-codegen-cl
+            targets: --lib --tests
           - shard: rest
             packages: --workspace --exclude corvid-cli --exclude corvid-host-compliance-tests --exclude corvid-codegen-cl
+            targets: --lib --tests
     steps:
       - uses: actions/checkout@v4
 
@@ -126,7 +133,7 @@ jobs:
         run: |
           ulimit -c unlimited
           set +e
-          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" cargo test --locked ${{ matrix.packages }} --lib --tests --no-fail-fast
+          bash .github/scripts/annotate-test-failures.sh "cargo test (${{ matrix.shard }})" cargo test --locked ${{ matrix.packages }} ${{ matrix.targets }} --no-fail-fast
           EXIT=$?
           if [ $EXIT -ne 0 ]; then
             echo ""
