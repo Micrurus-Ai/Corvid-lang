@@ -252,75 +252,44 @@ impl<'ir> Interpreter<'ir> {
 
         let backpressure = super::super::effect_compose::prompt_backpressure(prompt);
         let (sender, stream) = crate::value::StreamValue::channel(backpressure);
-        let token_limit = prompt.max_tokens;
-        let confidence_floor = prompt.min_confidence;
-        let effect_confidence = prompt.effect_confidence;
-        let per_call_cost = prompt.effect_cost;
+        // What the answer is held to as it arrives is the runtime's rule,
+        // which a native stream applies too (native streamed prompts
+        // NS-1): the token limit, the confidence floor, and the cost on
+        // the last chunk.
+        let mut meter = corvid_runtime::prompt_stream::PromptStreamMeter::new(corvid_runtime::prompt_stream::PromptStreamLimits {
+            max_tokens: prompt.max_tokens,
+            min_confidence: prompt.min_confidence,
+            effect_confidence: prompt.effect_confidence,
+            cost: prompt.effect_cost,
+        });
         let feed_span = span;
         stream.spawn_producer(async move {
+            use corvid_runtime::prompt_stream::StreamStop;
             let mut chunks = chunk_stream;
-            let mut emitted_tokens = 0u64;
-            let mut characters = 0u64;
             while let Some(item) = futures::StreamExt::next(&mut chunks).await {
                 match item {
                     Ok(chunk) => {
-                        let done = chunk.done;
-                        // Provider-reported usage on the final chunk
-                        // is authoritative (the mock and whole-call
-                        // fallback report it); mid-stream deltas use
-                        // the text estimate.
-                        characters = characters.saturating_add(chunk.delta.chars().count() as u64);
-                        let total_tokens = match &chunk.usage {
-                            Some(usage) => u64::from(usage.completion_tokens),
-                            None if characters > 0 => (characters / 4).max(1),
-                            None => 0,
+                        let metered = match meter.take(chunk) {
+                            Ok(Some(metered)) => metered,
+                            Ok(None) => continue,
+                            Err(stop) => {
+                                let kind = match stop {
+                                    StreamStop::TokenLimit { limit, used } => InterpErrorKind::TokenLimitExceeded { limit, used },
+                                    StreamStop::ConfidenceFloor { floor, actual } => InterpErrorKind::ConfidenceFloorBreached { floor, actual },
+                                };
+                                let _ = sender.send_chunk(Err(InterpError::new(kind, feed_span))).await;
+                                return;
+                            }
                         };
-                        let tokens = total_tokens.saturating_sub(emitted_tokens);
-                        emitted_tokens = total_tokens;
-                        if let Some(limit) = token_limit {
-                            if total_tokens > limit {
-                                let _ = sender
-                                    .send_chunk(Err(InterpError::new(
-                                        InterpErrorKind::TokenLimitExceeded {
-                                            limit,
-                                            used: total_tokens,
-                                        },
-                                        feed_span,
-                                    )))
-                                    .await;
-                                return;
-                            }
-                        }
-                        let chunk_confidence =
-                            chunk.confidence.unwrap_or(effect_confidence);
-                        if let Some(floor) = confidence_floor {
-                            if chunk_confidence < floor {
-                                let _ = sender
-                                    .send_chunk(Err(InterpError::new(
-                                        InterpErrorKind::ConfidenceFloorBreached {
-                                            floor,
-                                            actual: chunk_confidence,
-                                        },
-                                        feed_span,
-                                    )))
-                                    .await;
-                                return;
-                            }
-                        }
-                        if !chunk.delta.is_empty() || done {
-                            // Cost rides the final chunk; deltas are
-                            // free so mid-stream budget checks see
-                            // the whole cost exactly once.
-                            let cost = if done { per_call_cost } else { corvid_decimal::Decimal::ZERO };
-                            let sc = crate::value::StreamChunk::with_metrics(
-                                Value::String(chunk.delta.into()),
-                                cost,
-                                chunk_confidence,
-                                tokens,
-                            );
-                            if !sender.send_chunk(Ok(sc)).await {
-                                return;
-                            }
+                        let done = metered.done;
+                        let sc = crate::value::StreamChunk::with_metrics(
+                            Value::String(metered.text.into()),
+                            metered.cost,
+                            metered.confidence,
+                            metered.tokens,
+                        );
+                        if !sender.send_chunk(Ok(sc)).await {
+                            return;
                         }
                         if done {
                             return;
