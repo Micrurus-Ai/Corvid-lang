@@ -231,6 +231,7 @@ impl EnvVarMockAdapter {
             "prompt": req.prompt,
             "model": req.model,
             "rendered": req.rendered,
+            "messages": req.messages.iter().map(|message| serde_json::json!({ "role": message.role, "content": message.content })).collect::<Vec<_>>(),
             "cache_point": cache_point,
         });
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {

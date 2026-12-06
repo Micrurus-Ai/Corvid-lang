@@ -913,13 +913,18 @@ agent main() -> Int:
         assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
         assert!(ability("    with provider_cache\n").is_ok(), "a provider cache runs natively");
         assert!(ability("    calibrated\n").is_ok(), "a calibrated prompt runs natively");
-        // A conversation is still refused, by name.
-        let conversation = format!(
+        // Role messages run natively; a conversation with a history
+        // parameter is still refused, by name.
+        let roles = format!(
             "{models}prompt answer(question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    return answer(\"why\")\n"
         );
+        assert!(native_ability(&crate::compile_to_ir(&roles).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "role messages run natively");
+        let conversation = format!(
+            "{models}type AiMessage:\n    role: String\n    content: String\n\nprompt answer(history: List<AiMessage>, question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    past: List<AiMessage> = []\n    return answer(past, \"why\")\n"
+        );
         match native_ability(&crate::compile_to_ir(&conversation).unwrap_or_else(|e| panic!("{e:#?}"))) {
-            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("conversation"), "{clause}"),
-            other => panic!("expected a refusal naming the conversation, got {other:?}"),
+            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("history"), "{clause}"),
+            other => panic!("expected a refusal naming the history parameter, got {other:?}"),
         }
     }
 

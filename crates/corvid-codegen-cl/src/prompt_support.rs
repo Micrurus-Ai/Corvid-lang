@@ -12,7 +12,8 @@
 //! the runtime select the model for a `requires:` or `output_format:`, has it
 //! ask a `progressive:` prompt's stages in turn, expands a call to an
 //! `adversarial:` prompt into its three calls, has the runtime ask an
-//! `ensemble`'s members and vote, and records a `calibrated` answer. Every other clause shapes what the call sends or
+//! `ensemble`'s members and vote, records a `calibrated` answer, and sends
+//! a prompt's `system:`, `user:` and `assistant:` messages as role messages. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -37,8 +38,8 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
         corvid_types::Type::Grounded(inner) => inner.as_ref(),
         other => other,
     };
-    let clause = if !prompt.messages.is_empty() || prompt.history_param.is_some() {
-        "a conversation (`messages` or a history parameter)"
+    let clause = if prompt.history_param.is_some() {
+        "a conversation with a history parameter"
     } else if prompt.min_confidence.is_some() {
         "`min_confidence`"
     } else if prompt.escalate_to.is_some() {

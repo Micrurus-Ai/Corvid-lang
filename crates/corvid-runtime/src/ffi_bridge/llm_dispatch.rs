@@ -20,6 +20,8 @@ pub(super) fn call_llm_structured(
     // Where the provider is asked to cache the prompt's fixed text
     // (`with provider_cache`).
     cache_point: Option<crate::llm::CachePoint>,
+    // The prompt's role messages, for a prompt declared with them.
+    messages: &[crate::llm::LlmMessage],
     sampling: crate::llm::SamplingParams,
 ) -> Result<crate::llm::LlmResponse, crate::RuntimeError> {
     let runtime = state.corvid_runtime();
@@ -33,7 +35,7 @@ pub(super) fn call_llm_structured(
         args,
         output_schema: schema,
         sampling,
-        messages: &[],
+        messages,
     };
     // Within the deadline of any `try ... timeout` around the call.
     let resp = super::outage::within_deadline(&state.tokio_handle(), async move {

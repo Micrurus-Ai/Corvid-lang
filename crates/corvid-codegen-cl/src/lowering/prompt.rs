@@ -370,12 +370,13 @@ pub(super) fn lower_prompt_call(
         arg_json.push(super::public_json::lower_json_encode(builder, module, runtime, shown, *value, arg.span)?);
     }
 
-    let segments = parse_prompt_template(&prompt.template, &prompt.params, span)?;
-    let (rendered, rendered_borrowed) = if let Some(text) =
-        render_prompt_constant(&segments, args)
-    {
-        (emit_string_const(builder, module, runtime, &text, span)?, false)
-    } else {
+    // A template's text with each placeholder filled by its argument's
+    // JSON text; the flag says the caller must not release it.
+    let render = |builder: &mut FunctionBuilder, module: &mut ObjectModule, template: &str| -> Result<(ClValue, bool), CodegenError> {
+        let segments = parse_prompt_template(template, &prompt.params, span)?;
+        if let Some(text) = render_prompt_constant(&segments, args) {
+            return Ok((emit_string_const(builder, module, runtime, &text, span)?, false));
+        }
         let mut parts: Vec<(ClValue, bool)> = Vec::with_capacity(segments.len());
         for seg in &segments {
             let part = match seg {
@@ -388,7 +389,31 @@ pub(super) fn lower_prompt_call(
             };
             parts.push(part);
         }
-        emit_concat_chain(builder, module, runtime, parts, span)?
+        emit_concat_chain(builder, module, runtime, parts, span)
+    };
+    let (rendered, rendered_borrowed) = render(builder, module, &prompt.template)?;
+    // A prompt's `system:`, `user:` and `assistant:` messages, each
+    // rendered as the template is and sent as its own role message, as the
+    // interpreter sends them.
+    let mut message_texts: Vec<(ClValue, bool)> = Vec::with_capacity(prompt.messages.len());
+    for message in &prompt.messages {
+        message_texts.push(render(builder, module, &message.template)?);
+    }
+    let roles: Vec<&str> = prompt.messages.iter().map(|message| message.role.as_str()).collect();
+    let message_roles = emit_string_const(builder, module, runtime, &serde_json::json!(roles).to_string(), span)?;
+    let message_count = builder.ins().iconst(I64, message_texts.len() as i64);
+    let messages_ptr = if message_texts.is_empty() {
+        builder.ins().iconst(I64, 0)
+    } else {
+        let slot = builder.create_sized_stack_slot(clir::StackSlotData::new(
+            clir::StackSlotKind::ExplicitSlot,
+            (message_texts.len() as u32) * 8,
+            3,
+        ));
+        for (index, (text, _)) in message_texts.iter().enumerate() {
+            builder.ins().stack_store(*text, slot, (index * 8) as i32);
+        }
+        builder.ins().stack_addr(I64, slot, 0)
     };
 
     let prompt_name_val = emit_string_const(builder, module, runtime, &prompt.name, span)?;
@@ -640,14 +665,8 @@ pub(super) fn lower_prompt_call(
     let cache_prefix = match prompt.provider_cache_point() {
         None => -1,
         Some(corvid_ir::IrCachePoint::AfterPrefix { bytes }) => i64::try_from(bytes).unwrap_or(-1),
-        // A prompt with `system:` messages is a conversation, refused
-        // before this.
-        Some(corvid_ir::IrCachePoint::AfterSystem) => {
-            return Err(CodegenError::not_supported(
-                format!("prompt `{}`: `with provider_cache` after `system:` messages is not yet supported by native code", prompt.name),
-                span,
-            ));
-        }
+        // -2: after the prompt's `system:` messages.
+        Some(corvid_ir::IrCachePoint::AfterSystem) => -2,
     };
     let cache_prefix_bytes = builder.ins().iconst(I64, cache_prefix);
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
@@ -683,8 +702,16 @@ pub(super) fn lower_prompt_call(
             adversarial_of,
             ensemble,
             calibrated,
+            message_roles,
+            message_count,
+            messages_ptr,
         ],
     );
+    for (text, borrowed) in message_texts {
+        if !borrowed {
+            emit_release(builder, module, runtime, text);
+        }
+    }
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
     let bits = builder.ins().stack_load(I64, payload_slot, 0);
     let result_value = match cl_type_for(reply_ty, span)? {
