@@ -34,13 +34,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
     let holds_grounded = |ty: &corvid_types::Type| {
         crate::native_json_encodable_type(ty, types) && !crate::native_public_json_type(ty, types)
     };
-    // An ensemble votes on each answer's text. The interpreter writes a
-    // text as itself and any other answer in its own value form, which is
-    // the public JSON only for these three types.
-    let voted = match &prompt.return_ty {
-        corvid_types::Type::Grounded(inner) => inner.as_ref(),
-        other => other,
-    };
     // A streamed answer is read as it arrives, so native code runs only
     // what can be honoured piece by piece (native streamed prompts NS-2).
     // The interpreter answers a streamed prompt with a dispatch clause
@@ -83,8 +76,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
         "`escalate_to`"
     } else if !prompt.progressive.is_empty() && prompt.params.iter().any(|param| holds_grounded(&param.ty)) {
         "`progressive` stages with a grounded argument"
-    } else if prompt.ensemble.is_some() && !matches!(voted, corvid_types::Type::String | corvid_types::Type::Int | corvid_types::Type::Bool) {
-        "an `ensemble` whose answer is not text, a whole number or a boolean"
     } else {
         return None;
     };
