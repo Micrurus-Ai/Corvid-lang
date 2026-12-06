@@ -690,10 +690,15 @@ pub(super) fn lower_prompt_call(
         Some(corvid_ir::IrCachePoint::AfterSystem) => -2,
     };
     let cache_prefix_bytes = builder.ins().iconst(I64, cache_prefix);
-    if streams {
-        // `with min_confidence`: the floor each piece's confidence is held
-        // to as it arrives, NaN for none.
-        let min_confidence = builder.ins().f64const(prompt.min_confidence.unwrap_or(f64::NAN));
+    // `with min_confidence`: the floor a streamed answer is held to, NaN
+    // for none.
+    let min_confidence = builder.ins().f64const(prompt.min_confidence.unwrap_or(f64::NAN));
+    // A streamed prompt answered whole (NS-5) makes the ordinary call,
+    // which also reports the answer's confidence and tokens here.
+    let whole_stream = streams && crate::prompt_support::streamed_whole(&prompt);
+    let facts_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 16, 3));
+    let answer_facts = if whole_stream { builder.ins().stack_addr(I64, facts_slot, 0) } else { builder.ins().iconst(I64, 0) };
+    if streams && !whole_stream {
         let open = module.declare_func_in_func(runtime.prompt_stream_open, builder.func);
         let call = builder.ins().call(
             open,
@@ -763,6 +768,7 @@ pub(super) fn lower_prompt_call(
             messages_ptr,
             history_arg,
             context_windows,
+            answer_facts,
         ],
     );
     }
@@ -774,6 +780,15 @@ pub(super) fn lower_prompt_call(
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
     let bits = builder.ins().stack_load(I64, payload_slot, 0);
     let result_value = match cl_type_for(reply_ty, span)? {
+        // The answer, held to its limits and wrapped as a stream of one
+        // item; a failed call's empty answer makes an empty stream.
+        _ if whole_stream => {
+            let confidence = builder.ins().stack_load(F64, facts_slot, 0);
+            let tokens = builder.ins().stack_load(F64, facts_slot, 8);
+            let wrap = module.declare_func_in_func(runtime.stream_of_answer, builder.func);
+            let call = builder.ins().call(wrap, &[prompt_name_val, bits, confidence, tokens, prompt_max_tokens, min_confidence]);
+            builder.inst_results(call)[0]
+        }
         // The stream object, whatever its items are.
         _ if streams => bits,
         I8 => builder.ins().ireduce(I8, bits),

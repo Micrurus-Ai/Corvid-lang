@@ -1,6 +1,6 @@
 # Streamed prompts in native code
 
-**Status:** planned 2026-12-06; NS-1 to NS-4 built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
+**Status:** planned 2026-12-06; NS-1 to NS-4 and NS-5a built the same day. No grammar change: `Stream<T>` prompts, `for` over a stream, `min_confidence` and `escalate_to` are already parsed, checked and run by the interpreter. This makes native code run them the same way instead of refusing them.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** the last part of "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md). [The remaining prompt clauses](native-prompt-clauses.md) built every other clause and left `min_confidence` and `escalate_to` here, because both act on a streamed answer.
 
@@ -65,7 +65,10 @@ A chat application streams. A program built with `corvid build` refuses any `Str
   - **Native.** The call asks the model for `{"items": [...]}` through the schema rule every tier reads (`prompt_reply_schema`) and passes the item type's decode plan. `next` decodes one item when the loop asks for it, with the decoder a whole-answer call uses. An answer that is not the items asked for is an unusable reply, which a `try` takes.
   - **Refused by name:** a typed stream `with repair` or with a grounded argument (the interpreter answers those whole), and a stream of partial snapshots or of grounded or untrusted items.
   - **Tests** (both tiers): records and whole numbers with the same recorded call and answer; a malformed second item failing after the first was read, with and without `try`; unit tests of the meter.
-- [ ] **NS-5. A streamed prompt answered whole,** and with it `escalate_to`. Planned 2026-12-06; design in "A streamed prompt answered whole" below. Split: NS-5a, a `Stream<String>` prompt with a `route`, `rollout`, `progressive`, `ensemble` or `adversarial` clause, delivered as a stream of one item; NS-5b, `escalate_to`; NS-5c, the same for a stream of typed items.
+- [ ] **NS-5. A streamed prompt answered whole,** and with it `escalate_to`. Planned 2026-12-06; design in "A streamed prompt answered whole" below. Split:
+  - [x] **NS-5a** (2026-12-06). A `Stream<String>` prompt with a `route`, a `rollout` or `progressive` stages is answered by the ordinary native call and read as a stream of one item. The call writes the answer's confidence and tokens beside it, and `corvid_stream_of_answer` holds the answer to `max_tokens` and `min_confidence` before the loop reads it. Tests, both tiers: a routed and a staged prompt read as one item with the same recorded calls; an answer over its token limit, and one below its floor, failing the stream at its first item with the same reason.
+  - [ ] **NS-5b.** `escalate_to`: the continuation request and `StreamUpgrade`, moved to the runtime for both tiers.
+  - [ ] **NS-5c.** The rest answered whole: an `ensemble` or `adversarial` streamed prompt, a stream of typed items with one of these clauses, and a grounded argument. Each is refused by name today.
 - [ ] **NS-6. Streams that leave the agent:** an agent that returns a stream, `yield`, a served route. Needs the producer-task question above answered.
 
 ## A streamed prompt answered whole (NS-5)

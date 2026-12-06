@@ -119,6 +119,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub stream_typeinfo: cranelift_module::DataId,
     /// `corvid_prompt_stream_open`: opens a `Stream<String>` prompt's answer.
     pub prompt_stream_open: FuncId,
+    /// `corvid_stream_of_answer`: a stream of an answer already whole.
+    pub stream_of_answer: FuncId,
     /// `corvid_stream_next`: a stream's next item, for a `for` loop.
     pub stream_next: FuncId,
     /// The runtime entry points native tensors use (NL-1).
