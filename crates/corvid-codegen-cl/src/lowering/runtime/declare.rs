@@ -881,7 +881,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     }
     stream_open_sig.params.push(AbiParam::new(F64));
     stream_open_sig.params.push(AbiParam::new(F64));
-    for _ in 0..8 {
+    // The sampled and the prompt's own `max_tokens`, then its confidence
+    // floor and declared confidence.
+    stream_open_sig.params.push(AbiParam::new(I64));
+    stream_open_sig.params.push(AbiParam::new(I64));
+    stream_open_sig.params.push(AbiParam::new(F64));
+    stream_open_sig.params.push(AbiParam::new(F64));
+    for _ in 0..6 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
     stream_open_sig.returns.push(AbiParam::new(I64));

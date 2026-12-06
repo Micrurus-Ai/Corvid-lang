@@ -97,7 +97,8 @@ pub(in crate::lowering) const STRING_FROM_FLOAT_SYMBOL: &str = "corvid_string_fr
 pub(in crate::lowering) const PROMPT_CALL_TYPED_SYMBOL: &str = "corvid_prompt_call_typed";
 
 /// `corvid_prompt_stream_open(prompt, rendered, model, arg types, argc,
-/// args, temperature, top_p, max_tokens, prompt max_tokens, cache prefix,
+/// args, temperature, top_p, max_tokens, prompt max_tokens, confidence
+/// floor, declared confidence, cache prefix,
 /// message roles, message count, messages, history argument, context
 /// windows) -> Stream`: opens a `Stream<String>` prompt's answer.
 pub(in crate::lowering) const PROMPT_STREAM_OPEN_SYMBOL: &str = "corvid_prompt_stream_open";

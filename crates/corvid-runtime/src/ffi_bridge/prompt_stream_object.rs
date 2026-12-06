@@ -95,6 +95,11 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     // The prompt's own `max_tokens` (-1 when unset), which the answer's
     // tokens so far may not pass.
     prompt_max_tokens: i64,
+    // `with min_confidence X` (NaN when unset): no piece's confidence may
+    // fall below it. And the prompt's declared confidence, a piece's own
+    // when the model reports none.
+    min_confidence: f64,
+    effect_confidence: f64,
     // `with provider_cache`: how many bytes of the rendered prompt are its
     // fixed text; -1 for none, -2 for after its system messages.
     cache_prefix_bytes: i64,
@@ -158,8 +163,8 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
             chunks: Some(chunks),
             meter: PromptStreamMeter::new(PromptStreamLimits {
                 max_tokens: u64::try_from(prompt_max_tokens).ok(),
-                min_confidence: None,
-                effect_confidence: 1.0,
+                min_confidence: (!min_confidence.is_nan()).then_some(min_confidence),
+                effect_confidence,
                 // A loop over the stream charges no declared cost, as on
                 // the interpreter, where only a streaming agent's `yield`
                 // carries a chunk's cost on.
