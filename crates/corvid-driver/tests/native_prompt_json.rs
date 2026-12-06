@@ -1531,3 +1531,78 @@ async fn a_conversation_with_history_is_sent_alike_on_both_tiers() {
         .collect();
     assert_eq!(native_requests, interpreted_requests, "both tiers send the same conversation");
 }
+
+/// An `ensemble` whose answer is a record votes on each answer's public
+/// JSON on both tiers, so two members that give the same record agree
+/// however the model ordered its keys, and both tiers record the same
+/// texts. Native code once refused an ensemble with such an answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ensemble_votes_on_a_record_alike_on_both_tiers() {
+    let program = "type Verdict:\n    ok: Bool\n    reason: String\n\nmodel a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nmodel c:\n    temperature: 0.9\n\nprompt review(change: String) -> Verdict:\n    ensemble [a, b, c] vote majority\n    \"\"\"Review {change}\"\"\"\n\nagent main() -> String:\n    return review(\"the patch\").reason\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "an ensemble with a record answer runs natively");
+
+    let votes = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::EnsembleVote { members, results, winner, agreement_rate, .. } => Some(format!("{members:?} answered {results:?}; {winner} won at {agreement_rate}")),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // `a` and `c` give the same record with their keys in different orders
+    // and one extra key; `b` disagrees.
+    let yes = serde_json::json!({ "ok": true, "reason": "tested" });
+    let yes_reordered = serde_json::json!({ "reason": "tested", "note": "ignored", "ok": true });
+    let no = serde_json::json!({ "ok": false, "reason": "untested" });
+    let traces = tempfile::tempdir().unwrap();
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("a").reply("review", yes.clone())))
+        .llm(Arc::new(MockAdapter::new("b").reply("review", no.clone())))
+        .llm(Arc::new(MockAdapter::new("c").reply("review", yes_reordered.clone())))
+        .trace_to(traces.path())
+        .build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "tested");
+    let interpreted_votes = votes(runtime.tracer().path());
+    assert_eq!(interpreted_votes.len(), 1);
+    assert!(interpreted_votes[0].contains(r#"{"ok":true,"reason":"tested"} won at 0.66"#), "{interpreted_votes:#?}");
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = serde_json::json!({ "review@a": yes, "review@b": no, "review@c": yes_reordered });
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(votes(&native_trace), interpreted_votes, "both tiers vote on and record the same texts");
+}

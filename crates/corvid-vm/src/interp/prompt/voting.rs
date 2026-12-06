@@ -142,10 +142,16 @@ impl<'ir> Interpreter<'ir> {
             .iter()
             .map(|(model, _)| model.clone())
             .collect();
-        let results: Vec<String> = member_results
-            .iter()
-            .map(|(_, result)| super::super::effect_compose::vote_text(&result.value))
-            .collect();
+        // Each answer as the vote reads it: a text as itself, any other
+        // answer as its public JSON, the form native code writes too, so
+        // both tiers vote on and record the same texts.
+        let mut results: Vec<String> = Vec::with_capacity(member_results.len());
+        for (_, result) in &member_results {
+            results.push(match self.model_json(&result.value, &prompt.return_ty, span)? {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            });
+        }
         // The vote and its record are the runtime's, which native code
         // calls too.
         let weighted = matches!(spec.weighting, Some(IrEnsembleWeighting::AccuracyHistory));
