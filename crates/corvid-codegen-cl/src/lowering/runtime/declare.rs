@@ -869,6 +869,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // models' context windows as JSON.
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then where a streamed prompt answered whole reads its answer's
+    // confidence and tokens; null for any other prompt.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -896,6 +899,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let prompt_stream_open_id = module
         .declare_function(PROMPT_STREAM_OPEN_SYMBOL, Linkage::Import, &stream_open_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_stream_open: {e}"), Span::new(0, 0)))?;
+    // A stream of an answer already whole: the prompt, the answer, its
+    // confidence and tokens, and the two limits.
+    let mut stream_of_answer_sig = module.make_signature();
+    for ty in [I64, I64, F64, F64, I64, F64] {
+        stream_of_answer_sig.params.push(AbiParam::new(ty));
+    }
+    stream_of_answer_sig.returns.push(AbiParam::new(I64));
+    let stream_of_answer_id = module
+        .declare_function(STREAM_OF_ANSWER_SYMBOL, Linkage::Import, &stream_of_answer_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare stream_of_answer: {e}"), Span::new(0, 0)))?;
     // A stream's next item: the stream and the slot the item is written to.
     let mut stream_next_sig = module.make_signature();
     stream_next_sig.params.push(AbiParam::new(I64));
@@ -1067,6 +1080,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         stream_typeinfo,
         prompt_stream_open: prompt_stream_open_id,
         stream_next: stream_next_id,
+        stream_of_answer: stream_of_answer_id,
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,

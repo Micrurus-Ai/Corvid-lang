@@ -22,6 +22,8 @@ struct Pieces {
     fails_after: HashMap<String, usize>,
     /// The confidence each piece of a prompt's answer reports, in order.
     confidences: HashMap<String, Vec<f64>>,
+    /// The confidence a prompt's whole answer reports.
+    answer_confidence: HashMap<String, f64>,
     /// The roles of each streamed request's messages, in order.
     roles_sent: Mutex<Vec<Vec<String>>>,
 }
@@ -32,7 +34,7 @@ impl Pieces {
             .iter()
             .map(|(prompt, answers)| (prompt.to_string(), answers.iter().map(|answer| answer.to_string()).collect()))
             .collect();
-        Self { replies: Mutex::new(replies), fails_after: HashMap::new(), confidences: HashMap::new(), roles_sent: Mutex::default() }
+        Self { replies: Mutex::new(replies), fails_after: HashMap::new(), confidences: HashMap::new(), answer_confidence: HashMap::new(), roles_sent: Mutex::default() }
     }
 }
 
@@ -52,7 +54,14 @@ impl corvid_runtime::LlmAdapter for Pieces {
         req: &'a LlmRequestRef<'a>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<LlmResponse, RuntimeError>> + Send + 'a>> {
         let answer = self.replies.lock().unwrap().get_mut(req.prompt).and_then(VecDeque::pop_front).unwrap_or_default();
-        Box::pin(async move { Ok(LlmResponse::new(serde_json::Value::String(answer), Default::default())) })
+        let confidence = self.answer_confidence.get(req.prompt).copied();
+        Box::pin(async move {
+            let value = serde_json::Value::String(answer);
+            Ok(match confidence {
+                Some(confidence) => LlmResponse::with_confidence(value, Default::default(), confidence),
+                None => LlmResponse::new(value, Default::default()),
+            })
+        })
     }
     fn stream<'a>(
         &'a self,
@@ -551,5 +560,76 @@ async fn a_malformed_item_fails_the_stream_alike_on_both_tiers() {
                 assert!(stderr.contains("prompt `reviews`: item 2 of the answer:"), "{stderr}");
             }
         }
+    }
+}
+
+/// A streamed prompt with a clause that chooses its model from the whole
+/// call (a `route`, `progressive` stages) is answered whole and read as a
+/// stream of one item on both tiers, held to its limits first: an answer
+/// over its `max_tokens`, or below its `min_confidence`, fails the stream
+/// at its first item with the same reason. Native code once refused a
+/// streamed prompt with any such clause.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_prompt_answered_whole_is_one_item_on_both_tiers() {
+    let models = "model fast:\n    temperature: 0.2\n\nmodel careful:\n    temperature: 0.1\n\n";
+    let whole = format!("{models}prompt routed(topic: String) -> Stream<String>:\n    route:\n        _ -> fast\n    \"\"\"Explain {{topic}}\"\"\"\n\nprompt staged(topic: String) -> Stream<String>:\n    progressive:\n        fast below 0.9\n        careful\n    \"\"\"Explain {{topic}}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for piece in routed(\"tides\"):\n        out = out + \"[\" + piece + \"]\"\n    for piece in staged(\"moons\"):\n        out = out + \"[\" + piece + \"]\"\n    return out\n");
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, &whole);
+    let ir = compile_to_ir_with_config_at_path(&whole, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a streamed prompt with a route runs natively");
+
+    let traces = tempfile::tempdir().unwrap();
+    // The first stage's answer is sure enough to keep.
+    let adapter = Pieces::new(&[("routed", &["Tides rise."]), ("staged", &["Moons orbit."])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "[Tides rise.][Moons orbit.]");
+    let interpreted_record = recorded(runtime.tracer().path());
+
+    let binary = built(&source, &whole, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"routed": ["Tides rise."], "staged": ["Moons orbit."]}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the answer as one item");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers record the same calls and answers");
+
+    // An answer that breaks a limit fails the stream at its first item.
+    for (clause, confidence, reason) in [
+        ("    with max_tokens 2\n", None, "stream token limit exceeded: used 4 over limit 2"),
+        ("    with min_confidence 0.6\n", Some(0.3), "stream confidence floor breached: actual 0.300 below required 0.600"),
+    ] {
+        let program = format!("{models}prompt routed(topic: String) -> Stream<String>:\n    route:\n        _ -> fast\n{clause}    \"\"\"Explain {{topic}}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for piece in routed(\"tides\"):\n        out = out + piece\n    return out\n");
+        let dir = tempfile::tempdir().unwrap();
+        let source = written(&dir, &program);
+        let ir = compile_to_ir_with_config_at_path(&program, &source, None).expect("program compiles");
+        assert_eq!(corvid_driver::native_ability(&ir), Ok(()));
+        let mut adapter = Pieces::new(&[("routed", &["abcdefghijklmnop"])]);
+        if let Some(confidence) = confidence {
+            adapter.answer_confidence.insert("routed".to_string(), confidence);
+        }
+        let runtime = Runtime::builder().llm(Arc::new(adapter)).build();
+        let failure = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the interpreter fails the stream").to_string();
+        assert!(failure.contains(reason), "{failure}");
+
+        let binary = built(&source, &program, &ir);
+        let mut run = Command::new(&binary);
+        run.env("CORVID_TEST_MOCK_LLM", "1").env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"routed": ["abcdefghijklmnop"]}"#);
+        if let Some(confidence) = confidence {
+            run.env("CORVID_TEST_MOCK_LLM_CONFIDENCE", serde_json::json!({ "routed": confidence }).to_string());
+        }
+        let output = run.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "the binary fails the stream: {stderr}");
+        assert!(stderr.contains(reason), "{stderr}");
     }
 }

@@ -29,6 +29,7 @@ use crate::prompt_stream::{ItemStreamStop, PromptItemMeter, PromptStreamLimits, 
 
 extern "C" {
     fn corvid_alloc_typed(payload_bytes: i64, typeinfo: *const c_void) -> *mut u8;
+    fn corvid_release(payload: *const u8);
     static corvid_typeinfo_Stream: u8;
 }
 
@@ -49,6 +50,25 @@ enum Reading {
         plan_len: i64,
         typeinfos: *const *const c_void,
     },
+    /// An answer the prompt call already has whole (NS-5): a streamed
+    /// prompt with a clause that needs its whole answer is delivered as a
+    /// stream of one item, or of the limit that answer broke.
+    Whole {
+        /// The answer, owned by the stream until its loop reads it.
+        item: Option<i64>,
+        stop: Option<StreamStop>,
+    },
+}
+
+impl Drop for NativeStream {
+    fn drop(&mut self) {
+        // An answer no loop read is the stream's to release.
+        if let Reading::Whole { item: Some(bits), .. } = self.reading {
+            if bits != 0 {
+                unsafe { corvid_release(bits as *const u8) };
+            }
+        }
+    }
 }
 
 /// What a native stream object holds.
@@ -220,6 +240,45 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     new_stream_object(NativeStream { prompt: prompt_name, chunks: Some(chunks), reading, over: false })
 }
 
+/// A stream of an answer the prompt call already has whole (NS-5): a
+/// streamed prompt with a `route`, a `rollout` or `progressive` stages is
+/// answered by `corvid_prompt_call_typed`, with every clause applied, and
+/// delivered as a stream of one item, as on the interpreter. The answer
+/// is held to the prompt's `max_tokens` and `min_confidence` first: one
+/// that breaks a limit fails the stream at its first item.
+///
+/// A null `answer` is a call that failed and is unwinding; its stream is
+/// null too, which nothing reads.
+///
+/// # Safety
+/// `prompt_name` must be a live Corvid string, and `answer` an owned
+/// Corvid string, which the stream takes, or null.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_stream_of_answer(
+    prompt_name: CorvidString,
+    answer: i64,
+    confidence: f64,
+    tokens: f64,
+    prompt_max_tokens: i64,
+    min_confidence: f64,
+) -> *mut c_void {
+    if answer == 0 {
+        return std::ptr::null_mut();
+    }
+    let tokens = tokens.max(0.0) as u64;
+    let stop = match (u64::try_from(prompt_max_tokens).ok(), (!min_confidence.is_nan()).then_some(min_confidence)) {
+        (Some(limit), _) if tokens > limit => Some(StreamStop::TokenLimit { limit, used: tokens }),
+        (_, Some(floor)) if confidence < floor => Some(StreamStop::ConfidenceFloor { floor, actual: confidence }),
+        _ => None,
+    };
+    new_stream_object(NativeStream {
+        prompt: unsafe { borrow_corvid_string(&prompt_name) }.to_owned(),
+        chunks: None,
+        reading: Reading::Whole { item: Some(answer), stop },
+        over: false,
+    })
+}
+
 /// The interpreter's words for a stream that broke one of its limits.
 fn limit_reason(stop: StreamStop) -> String {
     match stop {
@@ -279,6 +338,13 @@ impl NativeStream {
             if self.over {
                 return Ok(None);
             }
+            if let Reading::Whole { item, stop } = &mut self.reading {
+                if let Some(stop) = stop.take() {
+                    return Err(self.stop(ItemStreamStop::Limit(stop)));
+                }
+                self.over = true;
+                return Ok(item.take());
+            }
             if let Reading::Items { meter, ready, ended, plan, plan_len, typeinfos } = &mut self.reading {
                 // An item an earlier chunk completed is decoded when the
                 // loop asks for it, so a malformed one fails after the
@@ -304,7 +370,7 @@ impl NativeStream {
             }
             let Some(chunk) = self.next_chunk(state)? else {
                 return match &self.reading {
-                    Reading::Text(_) => Ok(None),
+                    Reading::Text(_) | Reading::Whole { .. } => Ok(None),
                     // A list of items that never closed.
                     Reading::Items { .. } => Err(self.stop(PromptItemMeter::ended_early())),
                 };
@@ -328,6 +394,7 @@ impl NativeStream {
                     }
                     Err(stop) => return Err(self.stop(stop)),
                 },
+                Reading::Whole { .. } => unreachable!("an answer held whole reads no chunks"),
             }
         }
     }

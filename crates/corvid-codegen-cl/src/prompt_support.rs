@@ -38,45 +38,57 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
     // what can be honoured piece by piece (native streamed prompts NS-2).
     // The interpreter answers a streamed prompt with a dispatch clause
     // whole, as a stream of one item; native code has no such stream yet.
-    if let corvid_types::Type::Stream(_) = &prompt.return_ty {
-        // A stream of typed items is read item by item only when no
-        // item needs the whole answer: the interpreter answers one with a
-        // repair or a grounded argument whole.
+    let streamed = matches!(prompt.return_ty, corvid_types::Type::Stream(_));
+    if streamed {
         let typed = corvid_prompt_format::streamed_item(&prompt.return_ty).is_some();
+        let grounded_argument = prompt.produces_grounded
+            || prompt.params.iter().any(|param| matches!(param.ty, corvid_types::Type::Grounded(_)) || holds_grounded(&param.ty));
         let clause = if !crate::native_stream_type(&prompt.return_ty) {
-            "a stream of partial snapshots or of grounded items"
-        } else if typed && prompt.repair_attempts.unwrap_or(0) > 0 {
-            "a stream of typed items `with repair`"
-        } else if typed && (prompt.produces_grounded || prompt.params.iter().any(|param| matches!(param.ty, corvid_types::Type::Grounded(_)) || holds_grounded(&param.ty))) {
-            "a stream of typed items with a grounded argument"
+            Some("a stream of partial snapshots or of grounded items")
         } else if prompt.escalate_to.is_some() {
-            "`escalate_to`"
-        } else if !prompt.route.is_empty() {
-            "a streamed answer with a `route`"
-        } else if !prompt.progressive.is_empty() {
-            "a streamed answer with `progressive` stages"
-        } else if prompt.rollout.is_some() {
-            "a streamed answer with a `rollout`"
+            Some("`escalate_to`")
         } else if prompt.ensemble.is_some() {
-            "a streamed answer with an `ensemble`"
+            Some("a streamed answer with an `ensemble`")
         } else if prompt.adversarial.is_some() {
-            "a streamed answer with an `adversarial` pipeline"
-        } else if prompt.cacheable {
-            "a streamed answer that is `cacheable`"
-        } else if prompt.judged_guard.is_some() {
-            "a streamed answer with a `judged` guard"
+            Some("a streamed answer with an `adversarial` pipeline")
         } else if prompt.cites_strictly_param.is_some() {
-            "a streamed answer that `cites strictly`"
+            Some("a streamed answer that `cites strictly`")
+        } else if streamed_whole(prompt) {
+            // Answered whole, with every clause applied as for any prompt,
+            // and delivered as a stream of one item (NS-5). Its confidence
+            // then depends on its arguments' own when one is grounded,
+            // which the native call does not read yet.
+            if typed {
+                Some("a stream of typed items with a `route`, a `rollout` or `progressive` stages")
+            } else if grounded_argument {
+                Some("a streamed answer with a `route`, a `rollout` or `progressive` stages and a grounded argument")
+            } else {
+                None
+            }
+        // Read as it arrives: only what can be honoured piece by piece.
+        // The interpreter answers a typed stream with a repair or a
+        // grounded argument whole.
+        } else if typed && prompt.repair_attempts.unwrap_or(0) > 0 {
+            Some("a stream of typed items `with repair`")
+        } else if typed && grounded_argument {
+            Some("a stream of typed items with a grounded argument")
+        } else if prompt.cacheable {
+            Some("a streamed answer that is `cacheable`")
+        } else if prompt.judged_guard.is_some() {
+            Some("a streamed answer with a `judged` guard")
         } else if prompt.calibrated {
-            "a streamed answer that is `calibrated`"
+            Some("a streamed answer that is `calibrated`")
         } else if prompt.batch {
-            "a streamed answer `with batch`"
+            Some("a streamed answer `with batch`")
         } else {
-            return None;
+            None
         };
-        return Some(clause);
+        if clause.is_some() {
+            return clause;
+        }
     }
-    let clause = if prompt.min_confidence.is_some() {
+    // A streamed prompt's floor is held by its stream.
+    let clause = if prompt.min_confidence.is_some() && !streamed {
         "`min_confidence`"
     } else if prompt.escalate_to.is_some() {
         "`escalate_to`"
@@ -86,6 +98,16 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
         return None;
     };
     Some(clause)
+}
+
+/// Whether a streamed `prompt` is answered whole and delivered as a
+/// stream of one item, as the interpreter answers it: it has a clause
+/// that chooses its model from the whole call (native streamed prompts
+/// NS-5). Any other streamed prompt is read from the provider as it
+/// arrives.
+pub fn streamed_whole(prompt: &IrPrompt) -> bool {
+    matches!(prompt.return_ty, corvid_types::Type::Stream(_))
+        && (!prompt.route.is_empty() || prompt.rollout.is_some() || !prompt.progressive.is_empty())
 }
 
 /// The model a native call of `prompt` is sent to: the model its first

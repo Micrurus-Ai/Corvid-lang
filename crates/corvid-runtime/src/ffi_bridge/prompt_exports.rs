@@ -384,6 +384,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // context window each declared model states, as a JSON object by name.
     history_arg: i64,
     context_windows: CorvidString,
+    // Where to write the answer's confidence and its tokens, as two
+    // floats, for a streamed prompt answered whole, which is held to its
+    // limits before its stream yields it; null for any other prompt.
+    answer_facts: *mut f64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -571,10 +575,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &stage_messages } else { &[] };
         let reply_confidence;
         let reply_calibration;
+        let reply_usage;
         let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling) {
             Ok(response) => {
                 reply_confidence = response.confidence.unwrap_or(1.0);
                 reply_calibration = response.calibration;
+                reply_usage = response.usage;
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
@@ -666,6 +672,26 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                         answer.discard();
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                         return fail(format!("corvid: prompt `{adversarial_of}`: {e}"), None, payload);
+                    }
+                }
+                if !answer_facts.is_null() {
+                    // As the interpreter computes them: the model's
+                    // confidence, never above what the prompt declares,
+                    // and the provider's count of the answer's tokens, or
+                    // an estimate from the answer's text.
+                    let tokens = if reply_usage.completion_tokens > 0 {
+                        u64::from(reply_usage.completion_tokens)
+                    } else if reply_usage.total_tokens > 0 {
+                        u64::from(reply_usage.total_tokens)
+                    } else {
+                        let text = unsafe { crate::ffi_bridge::typed_json::answer_json(&answer, plan, plan_len, typeinfos) }
+                            .map(|json| json.to_string())
+                            .unwrap_or_default();
+                        crate::estimate_tokens(&text)
+                    };
+                    unsafe {
+                        answer_facts.write(effect_confidence.min(reply_confidence));
+                        answer_facts.add(1).write(tokens as f64);
                     }
                 }
                 unsafe { payload.write(answer.bits) };
