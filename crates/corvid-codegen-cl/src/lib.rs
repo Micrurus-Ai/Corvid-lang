@@ -340,11 +340,23 @@ pub fn requires_grounded_string_concat(
         && [left, right].iter().any(|ty| matches!(ty, Type::Grounded(inner) if **inner == Type::String))
 }
 
-/// Whether `ty` is the stream native code runs: a `Stream<String>`, a
-/// prompt's answer as it arrives (native streamed prompts NS-2). A stream
-/// of typed items runs on the interpreter until NS-4.
+/// The item type of a stream native code runs: a prompt's answer as it
+/// arrives, as text (`Stream<String>`, native streamed prompts NS-2) or
+/// as typed items (`Stream<Review>`, NS-4). A stream of partial
+/// snapshots, of streams, or of grounded or untrusted items runs on the
+/// interpreter. Whether the item type itself has a native form is asked
+/// where the stream is made (`native_public_json_type`).
+pub fn native_stream_item(ty: &corvid_types::Type) -> Option<&corvid_types::Type> {
+    use corvid_types::Type;
+    match ty {
+        Type::Stream(item) if !matches!(**item, Type::Partial(_) | Type::Stream(_) | Type::Grounded(_) | Type::Tainted(_) | Type::Unknown) => Some(item),
+        _ => None,
+    }
+}
+
+/// Whether `ty` is a stream native code runs ([`native_stream_item`]).
 pub fn native_stream_type(ty: &corvid_types::Type) -> bool {
-    matches!(ty, corvid_types::Type::Stream(item) if **item == corvid_types::Type::String)
+    native_stream_item(ty).is_some()
 }
 
 /// Integer callbacks share one native ABI: environment handle followed by arguments.

@@ -508,8 +508,13 @@ pub(super) fn lower_prompt_call(
     // A `Stream<String>` prompt's answer is text that arrives in pieces
     // (native streamed prompts NS-2): the call opens the stream, and a
     // `for` loop reads it.
+    // A stream of typed items is asked for as a list of them, and each is
+    // decoded through the item type's plan as it completes (NS-4).
     let streams = crate::native_stream_type(return_ty);
-    let reply_ty = if streams { &Type::String } else { bridge_return_ty };
+    let reply_ty = crate::native_stream_item(return_ty).unwrap_or(bridge_return_ty);
+    // The type the model is asked for: the stream itself, or the value a
+    // grounded reply holds.
+    let return_ty_shown = if streams { return_ty } else { bridge_return_ty };
     if !super::public_json::native_public_json_type(reply_ty, &types) {
         return Err(CodegenError::not_supported(
             format!(
@@ -521,7 +526,9 @@ pub(super) fn lower_prompt_call(
     }
     let types_by_id: std::collections::HashMap<DefId, &corvid_ir::IrType> =
         runtime.ir_types.iter().map(|(k, v)| (*k, v)).collect();
-    let schema_text = match corvid_prompt_format::reply_schema(reply_ty, &types_by_id) {
+    // What the model is asked for is the one rule every tier reads: a
+    // stream of typed items is asked for `{"items": [...]}`.
+    let schema_text = match corvid_prompt_format::prompt_reply_schema(return_ty_shown, &types_by_id) {
         Some(schema) => serde_json::to_string(&schema).map_err(|e| {
             CodegenError::cranelift(format!("failed to serialise schema for prompt `{callee_name}` return: {e}"), span)
         })?,
@@ -709,6 +716,10 @@ pub(super) fn lower_prompt_call(
                 messages_ptr,
                 history_arg,
                 context_windows,
+                schema_val,
+                plan,
+                plan_len,
+                table,
             ],
         );
         let stream = builder.inst_results(call)[0];
@@ -763,6 +774,8 @@ pub(super) fn lower_prompt_call(
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
     let bits = builder.ins().stack_load(I64, payload_slot, 0);
     let result_value = match cl_type_for(reply_ty, span)? {
+        // The stream object, whatever its items are.
+        _ if streams => bits,
         I8 => builder.ins().ireduce(I8, bits),
         F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
         _ => bits,

@@ -464,3 +464,92 @@ agent main() -> String:
     every_allocation_released(&stderr);
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), "abcdefgh|ijkl");
 }
+
+/// A stream of typed items is read item by item on both tiers: records
+/// and whole numbers, each decoded as its text completes, with the same
+/// recorded call and answer. Native code once refused every stream that
+/// was not text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typed_items_are_read_as_they_complete_on_both_tiers() {
+    let program = "type Review:\n    title: String\n    stars: Int\n\nprompt reviews(topic: String) -> Stream<Review>:\n    \"\"\"Review {topic}\"\"\"\n\nprompt scores(topic: String) -> Stream<Int>:\n    \"\"\"Score {topic}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for review in reviews(\"films\"):\n        out = out + review.to_json() + \";\"\n    high = \"\"\n    for score in scores(\"films\"):\n        if score > 2:\n            high = high + \"!\"\n    seen = \"\"\n    for review in reviews(\"books\"):\n        seen = seen + \".\"\n    return out + high + seen\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a stream of typed items runs natively");
+
+    let films = r#"{"items":[{"title":"Up","stars":5},{"title":"Cars","stars":3}]}"#;
+    let books = r#"{"items":[{"title":"Dune","stars":4}]}"#;
+    let numbers = r#"{"items":[1,3,7]}"#;
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = Pieces::new(&[("reviews", &[films, books]), ("scores", &[numbers])]);
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), r#"{"stars":5,"title":"Up"};{"stars":3,"title":"Cars"};!!."#);
+    let interpreted_record = recorded(runtime.tracer().path());
+
+    let binary = built(&source, program, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = serde_json::json!({ "reviews": [films, books], "scores": [numbers] }).to_string();
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", &replies)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same items");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers record the same calls and answers");
+}
+
+/// An item that does not hold a value of the stream's item type fails the
+/// stream on both tiers after the items before it were read, naming the
+/// item's own place; a `try` takes the failure as an unusable reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_item_fails_the_stream_alike_on_both_tiers() {
+    let reading = "type Review:\n    title: String\n    stars: Int\n\nprompt reviews(topic: String) -> Stream<Review>:\n    \"\"\"Review {topic}\"\"\"\n\nagent read(topic: String) -> String:\n    out = \"\"\n    for review in reviews(topic):\n        out = out + review.title\n    return out\n\n";
+    let caught = format!("{reading}agent main() -> String:\n    return try read(\"films\") else \"unusable\"\n");
+    let uncaught = format!("{reading}agent main() -> String:\n    return read(\"films\")\n");
+    let answer = r#"{"items":[{"title":"Up","stars":5},{"title":"Cars","stars":"many"}]}"#;
+    let replies = serde_json::json!({ "reviews": [answer] }).to_string();
+
+    for (program, expected) in [(caught.as_str(), Some("unusable")), (uncaught.as_str(), None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = written(&dir, program);
+        let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+        assert_eq!(corvid_driver::native_ability(&ir), Ok(()));
+        let runtime = Runtime::builder().llm(Arc::new(Pieces::new(&[("reviews", &[answer])]))).default_model("mock-1").build();
+        let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await;
+        let binary = built(&source, program, &ir);
+        let mut run = Command::new(&binary);
+        run.env("CORVID_MODEL", "mock-1")
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_REPLIES", &replies)
+            .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4");
+        match expected {
+            Some(expected) => {
+                let corvid_driver::Value::String(interpreted) = interpreted.expect("the `try` takes the failure") else { panic!("a String") };
+                assert_eq!(interpreted.as_ref(), expected);
+                let output = run.env("CORVID_GC_TRIGGER", "1").env("CORVID_DEBUG_ALLOC", "1").output().unwrap();
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(output.status.success(), "{stderr}");
+                every_allocation_released(&stderr);
+                assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected, "both tiers catch the malformed item");
+            }
+            None => {
+                let failure = interpreted.expect_err("the interpreter fails the stream").to_string();
+                assert!(failure.contains("prompt `reviews`: item 2 of the answer:"), "{failure}");
+                let output = run.output().unwrap();
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(!output.status.success(), "the binary fails the stream: {stderr}");
+                assert!(stderr.contains("prompt `reviews`: item 2 of the answer:"), "{stderr}");
+            }
+        }
+    }
+}

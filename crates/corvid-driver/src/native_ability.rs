@@ -507,7 +507,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
     if matches!(expr.ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(&expr.ty) {
         return Err(NotNativeReason::UnsupportedMap);
     }
-    // Native code runs a stream of text that a prompt call opens and a
+    // Native code runs a stream of text or typed items that a prompt call opens and a
     // `for` loop reads, directly or through a local (native streamed
     // prompts NS-2). Every other way of making a stream stays here.
     if matches!(expr.ty, Type::Stream(_))
@@ -715,7 +715,7 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                         other => other.clone(),
                     };
                     // A stream of text is read piece by piece, as text.
-                    let reply = if corvid_codegen_cl::native_stream_type(&expr.ty) { Type::String } else { shown(&expr.ty) };
+                    let reply = corvid_codegen_cl::native_stream_item(&expr.ty).cloned().unwrap_or_else(|| shown(&expr.ty));
                     let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
                         args.iter().map(|arg| shown(&arg.ty)).find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
                     });
@@ -966,6 +966,17 @@ agent main() -> Int:
                 Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert_eq!(clause, named),
                 other => panic!("expected a refusal naming {named}, got {other:?}"),
             }
+        }
+        // A stream of typed items runs natively, unless an item needs the
+        // whole answer.
+        let typed = |prompt_body: &str| {
+            let src = format!("type Review:\n    stars: Int\n\nprompt reviews(topic: String) -> Stream<Review>:\n{prompt_body}    \"Review {{topic}}\"\n\nagent main() -> Int:\n    total = 0\n    for review in reviews(\"films\"):\n        total = total + review.stars\n    return total\n");
+            native_ability(&crate::compile_to_ir(&src).unwrap_or_else(|e| panic!("{e:#?}")))
+        };
+        assert!(typed("").is_ok(), "a stream of typed items runs natively");
+        match typed("    with repair 2\n") {
+            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert_eq!(clause, "a stream of typed items `with repair`"),
+            other => panic!("expected a refusal naming the repair, got {other:?}"),
         }
         let returned = "prompt explain(topic: String) -> Stream<String>:\n    \"Explain {topic}\"\n\nagent main() -> Stream<String>:\n    return explain(\"tides\")\n";
         assert_eq!(

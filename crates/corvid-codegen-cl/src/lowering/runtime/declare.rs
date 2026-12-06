@@ -887,7 +887,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     stream_open_sig.params.push(AbiParam::new(I64));
     stream_open_sig.params.push(AbiParam::new(F64));
     stream_open_sig.params.push(AbiParam::new(F64));
-    for _ in 0..6 {
+    // The cache prefix and the conversation, then a typed stream's schema
+    // and its item's plan.
+    for _ in 0..10 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
     stream_open_sig.returns.push(AbiParam::new(I64));
