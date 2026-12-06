@@ -313,24 +313,13 @@ impl<'ir> Interpreter<'ir> {
             let completion_tokens = prompt
                 .max_tokens
                 .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
-            let chosen_model = if self
+            // The choice and its record are the runtime's, which native
+            // code calls too.
+            let chosen_model = self
                 .runtime
-                .choose_rollout_variant(spec.variant_percent)
+                .choose_rollout_recorded(callee_name, &spec.variant_name, &spec.baseline_name, spec.variant_percent)
                 .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
-            {
-                spec.variant_name.clone()
-            } else {
-                spec.baseline_name.clone()
-            };
-            self.runtime.tracer().emit(TraceEvent::AbVariantChosen {
-                ts_ms: corvid_runtime::now_ms(),
-                run_id: self.runtime.tracer().run_id().to_string(),
-                prompt: callee_name.to_string(),
-                variant: spec.variant_name.clone(),
-                baseline: spec.baseline_name.clone(),
-                rollout_pct: spec.variant_percent,
-                chosen: chosen_model.clone(),
-            });
+                .to_string();
             let selected_model = self.select_named_prompt_model(
                 callee_name,
                 &chosen_model,

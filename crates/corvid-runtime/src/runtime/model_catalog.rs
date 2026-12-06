@@ -261,6 +261,31 @@ impl Runtime {
             .and_then(|model| model.version.clone())
     }
 
+    /// Choose between a `rollout`'s variant and its baseline for one call
+    /// of `prompt`, and record the choice (`AbVariantChosen`). The
+    /// interpreter and native code both choose through this, so a rollout
+    /// records the same event, from the same sample, on either tier.
+    /// Answers the chosen model's name.
+    pub fn choose_rollout_recorded<'a>(
+        &self,
+        prompt: &str,
+        variant: &'a str,
+        baseline: &'a str,
+        variant_percent: f64,
+    ) -> Result<&'a str, RuntimeError> {
+        let chosen = if self.choose_rollout_variant(variant_percent)? { variant } else { baseline };
+        self.tracer().emit(crate::TraceEvent::AbVariantChosen {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            variant: variant.to_string(),
+            baseline: baseline.to_string(),
+            rollout_pct: variant_percent,
+            chosen: chosen.to_string(),
+        });
+        Ok(chosen)
+    }
+
     pub fn choose_rollout_variant(&self, variant_percent: f64) -> Result<bool, RuntimeError> {
         if variant_percent <= 0.0 {
             return Ok(false);

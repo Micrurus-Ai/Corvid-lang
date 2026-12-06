@@ -33,6 +33,38 @@ use std::time::Instant;
 // compile time and embeds it as a literal. Same prompt body, much
 // better LLM behavior because the model has the type contract.
 // ------------------------------------------------------------
+/// `route_arm` for a call whose model was chosen by name with no route
+/// arm: a `rollout`'s variant or baseline.
+const NAMED_WITHOUT_ARM: i64 = -3;
+
+/// Choose a `rollout`'s model for one call of a prompt, as the interpreter
+/// chooses it: the runtime's sample (the recorded one under replay) and
+/// its `AbVariantChosen` record. Answers 1 for the variant and 0 for the
+/// baseline. A choice that cannot be made stops the program with the
+/// reason, or is held for a library's host.
+///
+/// # Safety
+/// The strings must be live Corvid strings.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_prompt_rollout_variant(
+    prompt_name: CorvidString,
+    variant: CorvidString,
+    baseline: CorvidString,
+    variant_percent: f64,
+) -> i64 {
+    let prompt_name = unsafe { borrow_corvid_string(&prompt_name) };
+    let variant = unsafe { borrow_corvid_string(&variant) };
+    let baseline = unsafe { borrow_corvid_string(&baseline) };
+    match bridge().corvid_runtime().choose_rollout_recorded(prompt_name, variant, baseline, variant_percent) {
+        Ok(chosen) => i64::from(std::ptr::eq(chosen, variant)),
+        Err(e) => {
+            panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
+            super::outage::fail(format!("corvid: prompt `{prompt_name}`: {e}"), None);
+            0
+        }
+    }
+}
+
 /// A native prompt call (native scalar boundaries B1b, and since the
 /// scalar-reply slice every prompt): the request the interpreter makes,
 /// the rendered prompt and `reply_schema`'s schema (none, for a `String`
@@ -114,8 +146,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         return fail(format!("corvid: prompt `{prompt_name}`: {error}"), None, payload);
     }
     // A routed prompt records which arm chose its model, through the
-    // selection the interpreter makes too.
-    if let Ok(arm) = usize::try_from(route_arm) {
+    // selection the interpreter makes too. A `rollout` (-3) chose its
+    // model by name, with no arm.
+    let selected_by = match route_arm {
+        NAMED_WITHOUT_ARM => Some(None),
+        arm => usize::try_from(arm).ok().map(Some),
+    };
+    if let Some(arm) = selected_by {
         let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
         if let Err(e) = state.corvid_runtime().select_named_model_recorded(
             &prompt_name,
@@ -123,7 +160,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             None,
             crate::estimate_tokens(&rendered),
             completion,
-            Some(arm),
+            arm,
             None,
         ) {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);

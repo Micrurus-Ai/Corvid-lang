@@ -843,6 +843,17 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_call_typed: {e}"), Span::new(0, 0)))?;
+    // A rollout's choice: the prompt, the variant, the baseline and the
+    // variant's percent.
+    let mut rollout_sig = module.make_signature();
+    for _ in 0..3 {
+        rollout_sig.params.push(AbiParam::new(I64));
+    }
+    rollout_sig.params.push(AbiParam::new(F64));
+    rollout_sig.returns.push(AbiParam::new(I64));
+    let prompt_rollout_variant_id = module
+        .declare_function(PROMPT_ROLLOUT_VARIANT_SYMBOL, Linkage::Import, &rollout_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare prompt_rollout_variant: {e}"), Span::new(0, 0)))?;
 
 
     let mut citation_verify_sig = module.make_signature();
@@ -1041,6 +1052,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         string_from_float: string_from_float_id,
         approve_sync: approve_sync_id,
         prompt_call_typed: prompt_call_typed_id,
+        prompt_rollout_variant: prompt_rollout_variant_id,
         citation_verify_or_panic: citation_verify_or_panic_id,
         trace_run_started: trace_run_started_id,
         trace_run_completed: trace_run_completed_id,

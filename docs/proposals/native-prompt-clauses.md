@@ -1,6 +1,6 @@
 # The remaining prompt clauses in native code
 
-**Status:** planned 2026-12-05; NC-1 built 2026-12-05. No grammar change: every clause here is already parsed, checked and run by the interpreter. This makes native code run each one the same way instead of refusing it.
+**Status:** planned 2026-12-05; NC-1 and NC-3 built 2026-12-05. No grammar change: every clause here is already parsed, checked and run by the interpreter. This makes native code run each one the same way instead of refusing it.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md). It follows [guarded prompt routes](native-prompt-routes.md), which did the routes.
 
@@ -42,7 +42,7 @@ Surveyed 2026-12-05.
 
 - [x] **NC-1. `cacheable`** (2026-12-05). The export takes the flag and the first attempt goes through the runtime's prompt-response cache. A repair retry is never answered from the cache nor kept in it, as on the interpreter. Test: `a_cacheable_prompt_is_answered_from_the_cache_on_both_tiers`.
 - [ ] **NC-2. `with provider_cache`.** The cache point is a fact of the template, so the rule that computes it moves from the interpreter to `IrPrompt`, where the lowering reads it too, and the export passes it in the request. Needs a way to see what a native binary sent to the provider: the test tier's stand-in model has no cache point to show, and the interpreter's test uses a local HTTP server the Anthropic adapter is pointed at, which a built binary has no setting for.
-- [ ] **NC-3. `rollout`.** The export takes both models, their sampling and the percent, and calls the runtime's choice. The `AbVariantChosen` record moves into the runtime beside the choice.
+- [x] **NC-3. `rollout`** (2026-12-05, ahead of NC-2, which waits on a way to observe a binary's request). Built more simply than planned: the prompt export is unchanged but for one value. A second small export, `corvid_prompt_rollout_variant`, asks the runtime for the choice; the runtime's `choose_rollout_recorded` makes it and writes `AbVariantChosen`, and the interpreter calls that too instead of writing the record itself. The lowering uses the answer to pick the model's name and that model's sampling, and tells the prompt export the model was chosen by name with no route arm, so the selection is recorded as on the interpreter. Test: `a_rollout_makes_the_same_choices_on_both_tiers`.
 - [ ] **NC-4. A judge's guard.** `judge_score` moves to `corvid-runtime`; the export's repair loop calls it after each decode, and a low score is an unusable reply the loop retries.
 - [ ] **NC-5. `calibrated`**, then **NC-6. a required capability or output format.** Both need a fact the export does not have: the call's confidence, and sampling for a model chosen at run time.
 - [ ] **NC-7. `progressive`**, **NC-8. `adversarial`**, **NC-9. `ensemble`.** Each is several calls. `adversarial` is an expansion in the IR into three prompt calls, as guarded routes are an expansion into guard calls.

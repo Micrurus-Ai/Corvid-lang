@@ -776,3 +776,74 @@ agent main() -> String:
     let lookups: Vec<&str> = native_steps.iter().filter(|step| step.starts_with("cache")).map(String::as_str).collect();
     assert_eq!(lookups, ["cache hit=false", "cache hit=true", "cache hit=false"]);
 }
+
+/// A `rollout` chooses between its variant and its baseline for each call
+/// through the runtime, on both tiers: from one seed both make the same
+/// choices in the same order, record each (`AbVariantChosen`) and the
+/// selection that follows, and send the chosen model's own sampling.
+/// Native code once refused the clause by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rollout_makes_the_same_choices_on_both_tiers() {
+    let program = "model steady:\n    temperature: 0.1\n\nmodel bold:\n    temperature: 0.9\n\nprompt answer(question: String) -> String:\n    rollout 50% bold, else steady\n    \"\"\"Answer {question}\"\"\"\n\nprompt always(question: String) -> String:\n    rollout 100% bold, else steady\n    \"\"\"Always {question}\"\"\"\n\nagent main() -> String:\n    a = answer(\"one\")\n    b = answer(\"two\")\n    c = answer(\"three\")\n    d = answer(\"four\")\n    e = answer(\"five\")\n    f = answer(\"six\")\n    return a + b + c + d + e + f + always(\"seven\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a rollout runs natively");
+
+    // Each choice, each selection and each call's sampling, in order.
+    let recorded = |trace: &std::path::Path| -> Vec<String> {
+        read_events_from_path(trace)
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                TraceEvent::AbVariantChosen { prompt, variant, baseline, rollout_pct, chosen, .. } => {
+                    Some(format!("chose {chosen} for {prompt} ({rollout_pct}% {variant}, else {baseline})"))
+                }
+                TraceEvent::ModelSelected { model, arm_index, .. } => Some(format!("selected {model} arm={arm_index:?}")),
+                TraceEvent::LlmCall { model, sampling, .. } => Some(format!("call {model:?} {}", sampling.map(|s| s.to_string()).unwrap_or_default())),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = |name: &str| {
+        Arc::new(MockAdapter::new(name).reply("answer", serde_json::json!(".")).reply("always", serde_json::json!("!")))
+    };
+    let runtime = Runtime::builder().llm(adapter("steady")).llm(adapter("bold")).rollout_seed(42).trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_record = recorded(runtime.tracer().path());
+    let chosen = |record: &[String], model: &str| record.iter().filter(|line| line.starts_with(&format!("chose {model} for answer"))).count();
+    assert_eq!(chosen(&interpreted_record, "bold") + chosen(&interpreted_record, "steady"), 6);
+    assert!(chosen(&interpreted_record, "bold") > 0 && chosen(&interpreted_record, "steady") > 0, "the seed chooses both: {interpreted_record:#?}");
+    assert!(interpreted_record.contains(&"chose bold for always (100% bold, else steady)".to_owned()), "{interpreted_record:#?}");
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": [".", ".", ".", ".", ".", "."], "always": ["!"]}"#)
+        .env("CORVID_ROLLOUT_SEED", "42")
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers choose, select and sample alike");
+}

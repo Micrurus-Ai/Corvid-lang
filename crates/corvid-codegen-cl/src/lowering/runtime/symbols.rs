@@ -96,6 +96,11 @@ pub(in crate::lowering) const STRING_FROM_FLOAT_SYMBOL: &str = "corvid_string_fr
 /// the bridge panics on max-retries-exhausted.
 pub(in crate::lowering) const PROMPT_CALL_TYPED_SYMBOL: &str = "corvid_prompt_call_typed";
 
+/// `corvid_prompt_rollout_variant(prompt, variant, baseline, percent) ->
+/// i64`: 1 when a `rollout` chose its variant for this call, 0 for the
+/// baseline; the runtime records the choice.
+pub(in crate::lowering) const PROMPT_ROLLOUT_VARIANT_SYMBOL: &str = "corvid_prompt_rollout_variant";
+
 pub(in crate::lowering) const CITATION_VERIFY_OR_PANIC_SYMBOL: &str =
     "corvid_citation_verify_or_panic";
 pub(in crate::lowering) const APPROVE_SYNC_SYMBOL: &str = "corvid_approve_sync";
