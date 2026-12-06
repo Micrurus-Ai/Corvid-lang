@@ -52,17 +52,13 @@ impl<'ir> Interpreter<'ir> {
         ))
     }
 
-    /// A prompt streams live (46d) when it returns Stream<String>
-    /// and uses none of the multi-model dispatch clauses (those
-    /// need complete responses to compare/vote/escalate).
+    /// A prompt streams live (46d) when it returns Stream<String> and
+    /// declares nothing only its whole answer can honour
+    /// (`IrPrompt::stream_needs_whole_answer`, which native code reads
+    /// too). A text stream once skipped `cacheable`, a `judged` guard,
+    /// `calibrated` and `cites strictly` instead of answering whole.
     fn prompt_streams_live(prompt: &IrPrompt) -> bool {
-        matches!(&prompt.return_ty, Type::Stream(inner) if matches!(inner.as_ref(), Type::String))
-            && prompt.route.is_empty()
-            && prompt.progressive.is_empty()
-            && prompt.rollout.is_none()
-            && prompt.ensemble.is_none()
-            && prompt.adversarial.is_none()
-            && prompt.escalate_to.is_none()
+        matches!(&prompt.return_ty, Type::Stream(inner) if matches!(inner.as_ref(), Type::String)) && !prompt.stream_needs_whole_answer()
     }
 
     /// A prompt yields its typed items as they arrive (typed prompt streams
@@ -76,16 +72,8 @@ impl<'ir> Interpreter<'ir> {
         let Some(item) = corvid_prompt_format::streamed_item(&prompt.return_ty) else { return false };
         let mut sources = crate::ProvenanceChain::new();
         let grounded_input = arg_values.iter().fold(false, |held, arg| super::cost::merge_held_provenance(arg, &mut sources) | held);
-        prompt.route.is_empty()
-            && prompt.progressive.is_empty()
-            && prompt.rollout.is_none()
-            && prompt.ensemble.is_none()
-            && prompt.adversarial.is_none()
-            && prompt.escalate_to.is_none()
+        !prompt.stream_needs_whole_answer()
             && prompt.repair_attempts.unwrap_or(0) == 0
-            && prompt.cites_strictly_param.is_none()
-            && prompt.judged_guard.is_none()
-            && !prompt.calibrated
             && !prompt.produces_grounded
             && !grounded_input
             && !matches!(item, Type::Grounded(_))
