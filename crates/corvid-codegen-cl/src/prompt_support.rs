@@ -45,8 +45,13 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
             || prompt.params.iter().any(|param| matches!(param.ty, corvid_types::Type::Grounded(_)) || holds_grounded(&param.ty));
         let clause = if !crate::native_stream_type(&prompt.return_ty) {
             Some("a stream of partial snapshots or of grounded items")
-        } else if prompt.escalate_to.is_some() {
-            Some("`escalate_to`")
+        } else if prompt.escalate_to.is_some()
+            && (prompt.cacheable || prompt.judged_guard.is_some() || prompt.calibrated || prompt.batch || !prompt.messages.is_empty() || prompt.history_param.is_some())
+        {
+            // The stronger model's request is the plain continuation; with
+            // one of these it would also be cached, judged, recorded or
+            // sent as a conversation, which native code does not do yet.
+            Some("`escalate_to` with role messages, a history, `cacheable`, a `judged` guard, `calibrated` or `with batch`")
         } else if prompt.ensemble.is_some() {
             Some("a streamed answer with an `ensemble`")
         } else if prompt.adversarial.is_some() {
@@ -90,7 +95,7 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
     // A streamed prompt's floor is held by its stream.
     let clause = if prompt.min_confidence.is_some() && !streamed {
         "`min_confidence`"
-    } else if prompt.escalate_to.is_some() {
+    } else if prompt.escalate_to.is_some() && !streamed {
         "`escalate_to`"
     } else if !prompt.progressive.is_empty() && prompt.params.iter().any(|param| holds_grounded(&param.ty)) {
         "`progressive` stages with a grounded argument"
@@ -102,12 +107,12 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
 
 /// Whether a streamed `prompt` is answered whole and delivered as a
 /// stream of one item, as the interpreter answers it: it has a clause
-/// that chooses its model from the whole call (native streamed prompts
-/// NS-5). Any other streamed prompt is read from the provider as it
+/// that chooses its model from the whole call, or hands a weak answer to
+/// a stronger model (native streamed prompts NS-5). Any other streamed prompt is read from the provider as it
 /// arrives.
 pub fn streamed_whole(prompt: &IrPrompt) -> bool {
     matches!(prompt.return_ty, corvid_types::Type::Stream(_))
-        && (!prompt.route.is_empty() || prompt.rollout.is_some() || !prompt.progressive.is_empty())
+        && (!prompt.route.is_empty() || prompt.rollout.is_some() || !prompt.progressive.is_empty() || prompt.escalate_to.is_some())
 }
 
 /// The model a native call of `prompt` is sent to: the model its first

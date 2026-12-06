@@ -870,8 +870,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     // Then where a streamed prompt answered whole reads its answer's
-    // confidence and tokens; null for any other prompt.
+    // confidence and tokens; null for any other prompt. And its
+    // `escalate_to` model as JSON, with its confidence floor.
     prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(F64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)

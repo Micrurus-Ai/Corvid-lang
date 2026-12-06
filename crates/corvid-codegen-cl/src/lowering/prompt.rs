@@ -540,7 +540,10 @@ pub(super) fn lower_prompt_call(
     // The prompt's declared cost as exact decimal text, charged when its
     // model's price charges nothing, as the interpreter charges it (exact
     // money XM-2); empty when it declares none.
-    let declared_cost_text = if prompt.effect_cost.is_zero() { String::new() } else { prompt.effect_cost.canonical_text().to_string() };
+    // A streamed prompt's declared cost rides its stream's last item,
+    // which only a streaming agent's `yield` charges, on both tiers; the
+    // call itself charges none.
+    let declared_cost_text = if prompt.effect_cost.is_zero() || crate::prompt_support::streamed_whole(&prompt) { String::new() } else { prompt.effect_cost.canonical_text().to_string() };
     let declared_cost = emit_string_const(builder, module, runtime, &declared_cost_text, span)?;
     let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, reply_ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
@@ -698,6 +701,16 @@ pub(super) fn lower_prompt_call(
     let whole_stream = streams && crate::prompt_support::streamed_whole(&prompt);
     let facts_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 16, 3));
     let answer_facts = if whole_stream { builder.ins().stack_addr(I64, facts_slot, 0) } else { builder.ins().iconst(I64, 0) };
+    // `escalate_to`: the stronger model an answer below the floor is
+    // handed to, with its own sampling.
+    let escalate_text = match prompt.escalate_to.as_deref().filter(|_| whole_stream) {
+        None => String::new(),
+        Some(name) => {
+            let own = prompt.sampling(model_decl(name));
+            serde_json::json!({ "model": name, "temperature": own.temperature, "top_p": own.top_p, "max_tokens": own.max_tokens }).to_string()
+        }
+    };
+    let escalate = emit_string_const(builder, module, runtime, &escalate_text, span)?;
     if streams && !whole_stream {
         let open = module.declare_func_in_func(runtime.prompt_stream_open, builder.func);
         let call = builder.ins().call(
@@ -769,6 +782,8 @@ pub(super) fn lower_prompt_call(
             history_arg,
             context_windows,
             answer_facts,
+            escalate,
+            min_confidence,
         ],
     );
     }

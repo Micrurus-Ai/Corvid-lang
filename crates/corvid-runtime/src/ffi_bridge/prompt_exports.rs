@@ -388,6 +388,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // floats, for a streamed prompt answered whole, which is held to its
     // limits before its stream yields it; null for any other prompt.
     answer_facts: *mut f64,
+    // A streamed prompt's `escalate_to` model with its resolved sampling,
+    // as JSON `{"model", "temperature", "top_p", "max_tokens"}` (empty
+    // for none), and the `min_confidence` below which an answer is handed
+    // to it (NaN when unset).
+    escalate: CorvidString,
+    min_confidence: f64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -674,23 +680,85 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                         return fail(format!("corvid: prompt `{adversarial_of}`: {e}"), None, payload);
                     }
                 }
+                let mut answer = answer;
                 if !answer_facts.is_null() {
                     // As the interpreter computes them: the model's
                     // confidence, never above what the prompt declares,
                     // and the provider's count of the answer's tokens, or
                     // an estimate from the answer's text.
-                    let tokens = if reply_usage.completion_tokens > 0 {
-                        u64::from(reply_usage.completion_tokens)
-                    } else if reply_usage.total_tokens > 0 {
-                        u64::from(reply_usage.total_tokens)
-                    } else {
-                        let text = unsafe { crate::ffi_bridge::typed_json::answer_json(&answer, plan, plan_len, typeinfos) }
-                            .map(|json| json.to_string())
-                            .unwrap_or_default();
-                        crate::estimate_tokens(&text)
+                    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
+                        if usage.completion_tokens > 0 {
+                            u64::from(usage.completion_tokens)
+                        } else if usage.total_tokens > 0 {
+                            u64::from(usage.total_tokens)
+                        } else {
+                            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
+                                .map(|json| json.to_string())
+                                .unwrap_or_default();
+                            crate::estimate_tokens(&text)
+                        }
                     };
+                    let mut confidence = effect_confidence.min(reply_confidence);
+                    let mut tokens = answer_tokens(reply_usage, &answer);
+                    // `escalate_to`: an answer below the prompt's floor is
+                    // handed to the stronger model to continue, once, as on
+                    // the interpreter. The runtime records the upgrade and
+                    // writes the continuation both tiers send.
+                    let escalation = unsafe { borrow_corvid_string(&escalate) };
+                    if !escalation.is_empty() && !min_confidence.is_nan() && confidence < min_confidence {
+                        let to: EnsembleMember = serde_json::from_str(escalation)
+                            .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` escalation is not JSON: {err}"));
+                        let runtime = state.corvid_runtime();
+                        let partial = unsafe { crate::ffi_bridge::typed_json::answer_json(&answer, plan, plan_len, typeinfos) };
+                        answer.discard();
+                        let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
+                        let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+                        let selected = partial.map_err(crate::RuntimeError::Other).and_then(|partial| {
+                            let continuation = crate::Runtime::stream_continuation(&rendered, &partial);
+                            let model = runtime.select_named_model_recorded(
+                                &prompt_name,
+                                &to.model,
+                                (!required_output_format.is_empty()).then_some(required_output_format),
+                                crate::estimate_tokens(&continuation),
+                                completion,
+                                None,
+                                None,
+                            )?;
+                            runtime.escalate_stream_recorded(&prompt_name, &model, &rendered, confidence, min_confidence, &partial);
+                            Ok((model, continuation))
+                        });
+                        let (stronger, continuation) = match selected {
+                            Ok(selected) => selected,
+                            Err(e) => {
+                                record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+                            }
+                        };
+                        let stronger_sampling = crate::llm::SamplingParams { temperature: to.temperature, top_p: to.top_p, max_tokens: to.max_tokens };
+                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), false, false, cache_point, &[], stronger_sampling) {
+                            Ok(response) => response,
+                            Err(e) => {
+                                record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+                                unsafe { payload.write(0) };
+                                return 0;
+                            }
+                        };
+                        confidence = effect_confidence.min(response.confidence.unwrap_or(1.0));
+                        answer = match decode(response.value) {
+                            Ok(answer) => answer,
+                            Err(reason) => {
+                                record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                let unusable = format!("unusable reply: {reason}");
+                                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
+                                return fail(format!("corvid: {unusable}"), Some(caught), payload);
+                            }
+                        };
+                        // The upgraded answer carries both answers' tokens.
+                        tokens += answer_tokens(response.usage, &answer);
+                    }
                     unsafe {
-                        answer_facts.write(effect_confidence.min(reply_confidence));
+                        answer_facts.write(confidence);
                         answer_facts.add(1).write(tokens as f64);
                     }
                 }
