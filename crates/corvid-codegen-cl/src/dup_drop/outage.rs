@@ -371,6 +371,50 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
     *expr = local(value, "__corvid_try_value", ty, span);
 }
 
+/// A call to an `adversarial:` prompt becomes its pipeline (native prompt
+/// clauses NC-8): the proposer is called with the call's arguments, the
+/// challenger with the proposal, and the call itself becomes the
+/// adjudicator's, with the proposal and the challenge, marked with the
+/// prompt it adjudicates for so the runtime records its answer as that
+/// prompt's verdict. The three are ordinary prompt calls, so the first two
+/// are expanded like any statements (a failure unwinds like any failing
+/// call) and the ownership pass, which runs after, treats all three like
+/// any call. The interpreter makes the same three calls in this order.
+pub(super) fn expand_adversarial(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
+    let IrExprKind::Call { kind: corvid_ir::IrCallKind::Prompt { def_id, adversarial_of, .. }, args, callee_name } = &mut expr.kind else { return };
+    if adversarial_of.is_some() {
+        return;
+    }
+    let Some(stages) = cx.outages.adversarial.get(def_id) else { return };
+    let span = expr.span;
+    let prompt_call = |stage: &crate::outage_plan::AdversarialStage, args: Vec<IrExpr>| IrExpr {
+        kind: IrExprKind::Call {
+            kind: corvid_ir::IrCallKind::Prompt { def_id: stage.def_id, route_arm: None, adversarial_of: None },
+            callee_name: stage.name.clone(),
+            args,
+        },
+        ty: stage.return_ty.clone(),
+        span,
+    };
+    let proposed = fresh(next);
+    let challenge = fresh(next);
+    let proposed_local = || local(proposed, "__corvid_adversarial_proposed", stages.proposer.return_ty.clone(), span);
+    let challenge_local = || local(challenge, "__corvid_adversarial_challenge", stages.challenger.return_ty.clone(), span);
+    let mut pipeline = IrBlock {
+        stmts: vec![
+            let_(proposed, "__corvid_adversarial_proposed", stages.proposer.return_ty.clone(), prompt_call(&stages.proposer, std::mem::take(args)), span),
+            let_(challenge, "__corvid_adversarial_challenge", stages.challenger.return_ty.clone(), prompt_call(&stages.challenger, vec![proposed_local()]), span),
+        ],
+        span,
+    };
+    super::propagation::expand_block(&mut pipeline, cx, next);
+    output.extend(pipeline.stmts);
+    *def_id = stages.adjudicator.def_id;
+    *adversarial_of = Some(stages.prompt.clone());
+    *callee_name = stages.adjudicator.name.clone();
+    *args = vec![proposed_local(), challenge_local()];
+}
+
 /// Before a call to a prompt whose route has guards (native prompt routes
 /// GR-1): bind its arguments to locals, call each arm's lifted guard with
 /// them in order, and assign the arm that held (a `_` arm ends the chain;
@@ -379,7 +423,7 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
 /// and the chain is expanded like any statements, so a guard that can fail
 /// unwinds like any failing call.
 pub(super) fn choose_route_arm(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
-    let IrExprKind::Call { kind: corvid_ir::IrCallKind::Prompt { def_id, route_arm }, args, .. } = &mut expr.kind else { return };
+    let IrExprKind::Call { kind: corvid_ir::IrCallKind::Prompt { def_id, route_arm, .. }, args, .. } = &mut expr.kind else { return };
     if route_arm.is_some() {
         return;
     }

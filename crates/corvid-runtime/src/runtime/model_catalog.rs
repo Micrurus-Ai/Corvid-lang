@@ -297,6 +297,38 @@ impl Runtime {
             .and_then(|model| model.version.clone())
     }
 
+    /// Read an `adversarial:` prompt's verdict and record how its pipeline
+    /// ended: `AdversarialContradiction` when the adjudicator found one,
+    /// then `AdversarialPipelineCompleted`. Both tiers record through
+    /// this. Answers whether there was a contradiction; a verdict with no
+    /// `contradiction` flag is an error.
+    pub fn record_adversarial_verdict(
+        &self,
+        prompt: &str,
+        proposed: &serde_json::Value,
+        challenge: &serde_json::Value,
+        verdict: &serde_json::Value,
+    ) -> Result<bool, RuntimeError> {
+        let contradiction = crate::contradiction_flag(prompt, verdict)?;
+        if contradiction {
+            self.tracer().emit(crate::TraceEvent::AdversarialContradiction {
+                ts_ms: crate::now_ms(),
+                run_id: self.tracer().run_id().to_string(),
+                prompt: prompt.to_string(),
+                proposed: crate::trace_text(proposed),
+                challenge: crate::trace_text(challenge),
+                verdict: verdict.clone(),
+            });
+        }
+        self.tracer().emit(crate::TraceEvent::AdversarialPipelineCompleted {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            contradiction,
+        });
+        Ok(contradiction)
+    }
+
     /// Record that a `progressive` stage's answer fell below its threshold
     /// and the next stage is asked (`ProgressiveEscalation`). Both tiers
     /// record through this.

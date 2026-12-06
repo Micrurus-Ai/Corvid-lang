@@ -477,6 +477,22 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
 }
 
 
+/// The first prompt of an `adversarial:` prompt's pipeline native code
+/// cannot run, with why: a clause it refuses, or being an `adversarial:`
+/// prompt itself. `None` when the prompt is not one or all three run.
+fn adversarial_stage_refusal(def_id: corvid_resolve::DefId, context: ScanContext<'_>) -> Option<(String, String)> {
+    let spec = context.prompts.iter().find(|prompt| prompt.id == def_id)?.adversarial.as_ref()?;
+    [spec.proposer_def_id, spec.challenger_def_id, spec.adjudicator_def_id].into_iter().find_map(|stage| {
+        let prompt = context.prompts.iter().find(|prompt| prompt.id == stage)?;
+        let clause = if prompt.adversarial.is_some() {
+            "an `adversarial` pipeline inside another's".to_owned()
+        } else {
+            corvid_codegen_cl::prompt_support::native_prompt_refusal(prompt, context.types)?.to_owned()
+        };
+        Some((prompt.name.clone(), clause))
+    })
+}
+
 fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
     // An untrusted value is its plain type at run time, and native code
     // lowers an operator or a method on one as on the plain type (tainted
@@ -661,6 +677,12 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
                 }
                 // A prompt clause native code does not honour sends the
                 // program to the interpreter, by name, never degraded.
+                // An `adversarial:` prompt runs natively when the three
+                // prompts of its pipeline do.
+                IrCallKind::Prompt { def_id, .. } if adversarial_stage_refusal(*def_id, context).is_some() => {
+                    let (prompt, clause) = adversarial_stage_refusal(*def_id, context).expect("checked above");
+                    return Err(NotNativeReason::PromptClauseNotNative { prompt, clause });
+                }
                 IrCallKind::Prompt { def_id, .. }
                     if context
                         .prompts

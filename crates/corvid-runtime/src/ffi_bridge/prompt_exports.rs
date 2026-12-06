@@ -178,6 +178,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // confidence, which an answer's confidence never exceeds.
     progressive: CorvidString,
     effect_confidence: f64,
+    // The `adversarial:` prompt this call adjudicates for, or empty: its
+    // two arguments are the proposal and the challenge, and its answer is
+    // the verdict recorded under that prompt's name.
+    adversarial_of: CorvidString,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -355,6 +359,22 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             state.corvid_runtime().record_progressive_exhausted(&prompt_name, progressive_models.clone());
                         }
                         _ => {}
+                    }
+                }
+                // An adjudicator's answer is its pipeline's verdict: the
+                // runtime reads and records it, as for the interpreter.
+                let adversarial_of = unsafe { borrow_corvid_string(&adversarial_of) };
+                if !adversarial_of.is_empty() {
+                    let recorded = unsafe { crate::ffi_bridge::typed_json::answer_json(&answer, plan, plan_len, typeinfos) }
+                        .map_err(crate::RuntimeError::Other)
+                        .and_then(|verdict| {
+                            let stage = |index: usize| llm_args.get(index).cloned().unwrap_or(serde_json::Value::Null);
+                            state.corvid_runtime().record_adversarial_verdict(adversarial_of, &stage(0), &stage(1), &verdict)
+                        });
+                    if let Err(e) = recorded {
+                        answer.discard();
+                        record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                        return fail(format!("corvid: prompt `{adversarial_of}`: {e}"), None, payload);
                     }
                 }
                 unsafe { payload.write(answer.bits) };

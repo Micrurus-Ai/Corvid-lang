@@ -245,6 +245,9 @@ pub(super) fn lower_prompt_call(
     runtime: &RuntimeFuncs,
     def_id: DefId,
     route_arm: Option<LocalId>,
+    // The `adversarial:` prompt this call adjudicates for (see
+    // `dup_drop::outage::expand_adversarial`).
+    adversarial_of: Option<&str>,
     callee_name: &str,
     args: &[IrExpr],
     current_return_ty: &Type,
@@ -272,6 +275,14 @@ pub(super) fn lower_prompt_call(
 
     // A clause native code does not honour is refused by name, never
     // ignored (see `prompt_support`).
+    // A call to an `adversarial:` prompt is expanded into its pipeline
+    // before lowering; one that reaches here was not.
+    if prompt.adversarial.is_some() {
+        return Err(CodegenError::not_supported(
+            format!("prompt `{}`: an `adversarial` call that was not expanded into its pipeline", prompt.name),
+            span,
+        ));
+    }
     let declared_types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
     if let Some(clause) = crate::prompt_support::native_prompt_refusal(&prompt, &declared_types) {
         return Err(CodegenError::not_supported(
@@ -600,6 +611,7 @@ pub(super) fn lower_prompt_call(
     };
     let progressive = emit_string_const(builder, module, runtime, &stages_text, span)?;
     let effect_confidence = builder.ins().f64const(prompt.effect_confidence);
+    let adversarial_of = emit_string_const(builder, module, runtime, adversarial_of.unwrap_or(""), span)?;
     // A judge's guard is the runtime's to run, after each decoded answer.
     let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
     let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
@@ -649,6 +661,7 @@ pub(super) fn lower_prompt_call(
             required_output_format,
             progressive,
             effect_confidence,
+            adversarial_of,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
