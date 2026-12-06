@@ -4,8 +4,9 @@
 //! A native prompt call renders the prompt's template, sends it to the
 //! model its unconditional `route: _ -> model` names (or the runtime's
 //! default model when it has none), repairs and decodes the reply, attests
-//! grounding and checks `cites strictly`, and sends a `with batch` prompt
-//! through the batch path. Every other clause shapes what the call sends or
+//! grounding and checks `cites strictly`, sends a `with batch` prompt
+//! through the batch path, and answers a `cacheable` prompt through the
+//! prompt-response cache. Every other clause shapes what the call sends or
 //! accepts, so ignoring it would run a different program; a prompt that
 //! has one is refused by name and runs on the interpreter, never degraded.
 
@@ -18,8 +19,8 @@ pub fn native_prompt_refusal(prompt: &IrPrompt) -> Option<&'static str> {
         "a conversation (`messages` or a history parameter)"
     } else if prompt.min_confidence.is_some() {
         "`min_confidence`"
-    } else if prompt.provider_cache || prompt.cacheable {
-        "a cache (`with provider_cache` or `cacheable`)"
+    } else if prompt.provider_cache {
+        "`with provider_cache`"
     } else if prompt.judged_guard.is_some() {
         "a judge's guard"
     } else if prompt.escalate_to.is_some() {

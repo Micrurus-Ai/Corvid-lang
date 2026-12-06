@@ -1,0 +1,67 @@
+# The remaining prompt clauses in native code
+
+**Status:** planned 2026-12-05; NC-1 built 2026-12-05. No grammar change: every clause here is already parsed, checked and run by the interpreter. This makes native code run each one the same way instead of refusing it.
+**Owner:** backend (Claude Code, Windows session).
+**Roadmap:** "Native prompts honour only part of a prompt's clauses" in [backend-ai-roadmap](../backend-ai-roadmap.md). It follows [guarded prompt routes](native-prompt-routes.md), which did the routes.
+
+## The problem
+
+```corvid
+prompt classify(ticket: String) -> String:
+    cacheable: true
+    """Classify {ticket}."""
+```
+
+A program built with `corvid build` refuses any prompt that uses one of these clauses, by name, and the program runs on the interpreter only: a conversation (`system:`/`user:` messages or a history parameter), `min_confidence`, `cacheable`, `with provider_cache`, a judge's guard, `escalate_to`, `calibrated`, a required capability or output format, `progressive`, `rollout`, `ensemble` and `adversarial`. These are the clauses a production AI application uses to control cost and quality, so today the fastest tier is closed to the programs that most need it.
+
+## The rule for every slice
+
+1. **The runtime does the work, once.** A native prompt call goes through one export, `corvid_prompt_call_typed`, which already shares model selection, the model call, tracing, replay, batching and the repair text with the interpreter through `corvid-runtime`. A clause is added by giving that export the clause's compile-time facts and having it call the runtime function the interpreter calls. Where the clause's logic lives in the interpreter crate today, it is moved to `corvid-runtime` and both tiers call it; it is never copied.
+2. **Both tiers make the same calls.** Each slice ships a test that runs one program on the interpreter and as a native binary and compares the recorded trace: the same model calls, in the same order, with the same events for the clause. A recording made on one tier replays on the other.
+3. **Refused by name until then.** A clause not yet built stays in `prompt_support::native_prompt_refusal`, the one list the native-ability scan and the lowering both ask.
+
+## Where each clause lives today
+
+Surveyed 2026-12-05.
+
+| Clause | Interpreter | Already in the runtime | What the native call lacks |
+|---|---|---|---|
+| `cacheable` | passes a flag to `call_llm_cacheable` | the whole prompt-response cache | the flag |
+| `with provider_cache` | computes the cache point from the template | the cache write price check, the adapters | the cache point |
+| `rollout` | chooses the variant, records it, selects | the choice (replay-aware) and the selection | both models and the percent; the record |
+| judge's guard | one more model call after each decode, inside the repair loop | nothing; the scoring touches only the runtime | criteria and floor; the scoring moved |
+| `calibrated` | records confidence against correctness | the store | the call's confidence |
+| required capability or format | picks the cheapest model that qualifies | the selection | the requirement; sampling resolved at run time |
+| `progressive` | a loop of calls with confidence thresholds | selection | stage models and thresholds; a confidence per reply |
+| `adversarial` | three calls to other prompts | the contradiction test | an expansion into three native calls |
+| `ensemble` | parallel calls and a vote | the vote | members, weights, escalation; values that carry confidence |
+| conversation | builds role messages, trims history to the context window | the request's `messages` | the messages, the history, the window |
+| `min_confidence`, `escalate_to` | checked on a streamed answer | nothing | native code has no streamed prompts yet |
+
+## Slices, cheapest first
+
+- [x] **NC-1. `cacheable`** (2026-12-05). The export takes the flag and the first attempt goes through the runtime's prompt-response cache. A repair retry is never answered from the cache nor kept in it, as on the interpreter. Test: `a_cacheable_prompt_is_answered_from_the_cache_on_both_tiers`.
+- [ ] **NC-2. `with provider_cache`.** The cache point is a fact of the template, so the rule that computes it moves from the interpreter to `IrPrompt`, where the lowering reads it too, and the export passes it in the request. Needs a way to see what a native binary sent to the provider: the test tier's stand-in model has no cache point to show, and the interpreter's test uses a local HTTP server the Anthropic adapter is pointed at, which a built binary has no setting for.
+- [ ] **NC-3. `rollout`.** The export takes both models, their sampling and the percent, and calls the runtime's choice. The `AbVariantChosen` record moves into the runtime beside the choice.
+- [ ] **NC-4. A judge's guard.** `judge_score` moves to `corvid-runtime`; the export's repair loop calls it after each decode, and a low score is an unusable reply the loop retries.
+- [ ] **NC-5. `calibrated`**, then **NC-6. a required capability or output format.** Both need a fact the export does not have: the call's confidence, and sampling for a model chosen at run time.
+- [ ] **NC-7. `progressive`**, **NC-8. `adversarial`**, **NC-9. `ensemble`.** Each is several calls. `adversarial` is an expansion in the IR into three prompt calls, as guarded routes are an expansion into guard calls.
+- [ ] **NC-10. Conversations.** Needs the history list and the role messages rendered natively.
+- [ ] **NC-11. `min_confidence` and `escalate_to`,** after native streamed prompts exist.
+
+## Alternatives considered
+
+- **Lower each clause in the code generator.** The generator would hold a second copy of each clause's logic in generated code, the kind of copy that drifts. Refused: the runtime already holds the first copy.
+- **Run a refused prompt through an embedded interpreter inside the native binary.** It would make every clause "native" at once, and none of them faster, and a binary would carry two execution engines with separate ownership rules. Refused.
+- **Leave them on the interpreter.** Honest, and what happens today, but "narrowing is temporary".
+
+## Across the tiers
+
+- **AI:** the clauses are how an author controls what an answer costs and how far it is trusted. Running them natively means a compiled service makes the same model calls, at the same price, as the program the author tested.
+- **Backend:** one trace format and one replay for both tiers: a run recorded in production replays under `corvid run`.
+- **Frontend:** nothing changes in what a screen calls.
+
+## Not in scope
+
+- New clauses, or any change to what a clause means.
+- Streamed prompts in native code.

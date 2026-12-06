@@ -1469,6 +1469,18 @@ impl Runtime {
         self.call_llm_ref_impl(req, trace_rendered, false).await
     }
 
+    /// A `cacheable: true` prompt from native code: the path
+    /// [`Self::call_llm_cacheable`] takes, through the prompt-response
+    /// cache, for a request the native bridge holds borrowed.
+    pub async fn call_llm_ref_cacheable_with_trace_rendered(
+        &self,
+        req: LlmRequestRef<'_>,
+        trace_rendered: Option<&str>,
+        cacheable: bool,
+    ) -> Result<LlmResponse, RuntimeError> {
+        self.call_llm_ref_impl(req, trace_rendered, cacheable).await
+    }
+
     /// `with batch` from native code (batch requests BR-5a): the path
     /// [`Self::call_llm_batch`] takes, with its refusals outside a durable
     /// job and to a provider with no batch API, for a request the native

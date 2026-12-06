@@ -833,8 +833,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(F64));
     prompt_typed_sig.params.push(AbiParam::new(F64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
-    // Then the route arm that chose the model (-1 for none) and the
-    // prompt's own max_tokens (-1 when unset).
+    // Then the route arm that chose the model (-1 for none), the
+    // prompt's own max_tokens (-1 when unset), and 1 for a `cacheable`
+    // prompt.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
