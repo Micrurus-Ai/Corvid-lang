@@ -219,17 +219,13 @@ impl<'ir> Interpreter<'ir> {
             .await
             .map_err(|e| {
                 InterpError::new(
-                    InterpErrorKind::Other(format!(
-                        "judged guard on `{callee_name}` could not run: {e}"
-                    )),
+                    InterpErrorKind::Other(corvid_runtime::judged_guard::judged_guard_could_not_run(callee_name, &e)),
                     span,
                 )
             })?;
         if score < *min {
             return Err(InterpError::new(
-                InterpErrorKind::UnusableReply(format!(
-                    "prompt `{callee_name}`: judged guard failed — score {score:.2} is below min {min} for criteria {criteria:?}"
-                )),
+                InterpErrorKind::UnusableReply(corvid_runtime::judged_guard::judged_guard_failure(callee_name, score, *min, criteria)),
                 span,
             ));
         }

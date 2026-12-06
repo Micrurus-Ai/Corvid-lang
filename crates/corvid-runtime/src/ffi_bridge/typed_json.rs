@@ -114,19 +114,57 @@ pub(crate) unsafe fn native_value_from_json_checked(
 ///
 /// # Safety
 /// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
-pub(crate) unsafe fn native_value_from_model_reply(
+pub(crate) unsafe fn native_answer_from_model_reply(
     reply: J,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
-) -> Result<i64, String> {
+) -> Result<NativeAnswer, String> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let json = corvid_public_json::model_reply(reply, &plan.root);
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
     corvid_public_json::decode(&json, &plan.root, &types_by_id, UnknownFields::Ignore, &mut builder)
-        .map(|value| value.bits)
+        .map(|value| NativeAnswer { bits: value.bits, owned: value.owned })
         .map_err(|error| error.message())
+}
+
+/// A prompt's decoded answer, which the caller owns until it hands it to
+/// the program or discards it.
+pub(crate) struct NativeAnswer {
+    pub bits: i64,
+    owned: bool,
+}
+
+impl NativeAnswer {
+    /// Release an answer that will not reach the program: one a judge's
+    /// guard refused.
+    pub(crate) fn discard(self) {
+        if self.owned && self.bits != 0 {
+            unsafe { corvid_release(self.bits as *const u8) };
+        }
+    }
+}
+
+/// A decoded answer as a judge is shown it, the interpreter's form: a
+/// text answer as its text, any other as its public JSON.
+///
+/// # Safety
+/// `answer` must be a live value of the plan's root type; the rest as for
+/// [`corvid_json_decode_typed`].
+pub(crate) unsafe fn judged_text(
+    answer: &NativeAnswer,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> Result<String, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    Ok(match corvid_public_json::encode(&Slot::scalar(answer.bits), &plan.root, &types_by_id, &mut reader)? {
+        J::String(text) => text,
+        other => other.to_string(),
+    })
 }
 
 /// A runtime-owned call from native code (native dispatch N1, N2): a

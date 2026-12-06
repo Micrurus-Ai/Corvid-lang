@@ -537,6 +537,10 @@ pub(super) fn lower_prompt_call(
     };
     let prompt_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
     let cacheable = builder.ins().iconst(I64, i64::from(prompt.cacheable));
+    // A judge's guard is the runtime's to run, after each decoded answer.
+    let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
+    let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
+    let judge_min = builder.ins().f64const(floor);
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -561,6 +565,8 @@ pub(super) fn lower_prompt_call(
             route_arm,
             prompt_max_tokens,
             cacheable,
+            judge_criteria,
+            judge_min,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

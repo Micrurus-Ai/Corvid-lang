@@ -110,6 +110,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // 1 for a `cacheable: true` prompt: its first call goes through the
     // prompt-response cache, as the interpreter's does.
     cacheable: i64,
+    // A `with judged "criteria" min S` guard: its criteria, and its floor
+    // (NaN when the prompt has none).
+    judge_criteria: CorvidString,
+    judge_min: f64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -130,9 +134,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
     let decode = |reply: serde_json::Value| unsafe {
-        crate::ffi_bridge::typed_json::native_value_from_model_reply(reply, plan, plan_len, typeinfos)
+        crate::ffi_bridge::typed_json::native_answer_from_model_reply(reply, plan, plan_len, typeinfos)
             .map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))
     };
+    let judge = (!judge_min.is_nan()).then(|| (unsafe { read_corvid_string(judge_criteria) }, judge_min));
     // The prompt's declared cost (`uses <effect>` with `cost:`), charged
     // for a call its model's price charges nothing, as the interpreter
     // charges it (exact money XM-2).
@@ -197,8 +202,41 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             }
         };
         match decode(reply.clone()) {
-            Ok(bits) => {
-                unsafe { payload.write(bits) };
+            Ok(answer) => {
+                // A judge scores every decoded answer, as on the
+                // interpreter: one below the floor is an unusable reply
+                // the repairs retry, and a judge that cannot be asked
+                // stops the call, never read as a pass.
+                if let Some((criteria, min)) = &judge {
+                    let shown = unsafe { crate::ffi_bridge::typed_json::judged_text(&answer, plan, plan_len, typeinfos) };
+                    let runtime = state.corvid_runtime();
+                    let scored = shown.and_then(|text| {
+                        super::outage::within_deadline(&state.tokio_handle(), async {
+                            crate::judged_guard::judge_score(&runtime, criteria, &text).await.map_err(crate::RuntimeError::Other)
+                        })
+                        .map_err(|e| match e {
+                            crate::RuntimeError::Other(reason) => reason,
+                            other => other.to_string(),
+                        })
+                    });
+                    match scored {
+                        Ok(score) if score < *min => {
+                            answer.discard();
+                            let feedback = crate::judged_guard::judged_guard_failure(&prompt_name, score, *min, criteria);
+                            attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, &feedback);
+                            last_failure = feedback;
+                            continue;
+                        }
+                        Ok(_) => {}
+                        Err(reason) => {
+                            answer.discard();
+                            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                            let message = crate::judged_guard::judged_guard_could_not_run(&prompt_name, &reason);
+                            return fail(format!("corvid: prompt `{prompt_name}`: {message}"), None, payload);
+                        }
+                    }
+                }
+                unsafe { payload.write(answer.bits) };
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                 return 0;
             }
