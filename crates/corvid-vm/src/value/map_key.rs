@@ -46,6 +46,8 @@ impl Hash for MapKey {
 /// The hash of a key whose equality is by value; see the module docs.
 fn hash_key<H: Hasher>(value: &Value, state: &mut H) {
     match value {
+        // A wrapped value equals the value inside it, so it hashes as it.
+        Value::Grounded(grounded) => hash_key(&grounded.inner.get(), state),
         Value::Int(n) => corvid_decimal::Decimal::from_int(*n).hash(state),
         Value::Decimal(d) => d.hash(state),
         Value::Float(f) => match whole_number(*f) {

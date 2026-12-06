@@ -297,6 +297,20 @@ impl Clone for Value {
 }
 
 impl Value {
+    /// The value a typed read sees: this value, or the value inside it
+    /// when it is wrapped as grounded. A value can carry sources or a
+    /// confidence its declared type does not mention (a model's answer
+    /// whose confidence is below 1.0 is wrapped to carry it), and a reader
+    /// that goes by a plain type reads the value itself, as an operator
+    /// and a field read already do. A reader of a `Grounded<T>` type does
+    /// not call this.
+    pub fn ungrounded(&self) -> std::borrow::Cow<'_, Value> {
+        match self {
+            Value::Grounded(grounded) => std::borrow::Cow::Owned(grounded.inner.get().ungrounded().into_owned()),
+            plain => std::borrow::Cow::Borrowed(plain),
+        }
+    }
+
     /// A table write's conflict (B09): a sum-type value of the reserved
     /// [`corvid_types::CONFLICT_TYPE_ID`], with `row` the payload of
     /// `Changed` and `Taken` and absent for `Deleted`.
@@ -437,6 +451,11 @@ impl PartialEq for Value {
             (Value::OptionSome(a), Value::OptionSome(b)) => a == b,
             (Value::OptionNone, Value::OptionNone) => true,
             (Value::Grounded(a), Value::Grounded(b)) => a.inner == b.inner,
+            // Equality compares values, not what they carry: a value
+            // wrapped to hold its sources or a confidence equals the same
+            // value unwrapped, as two wrapped values equal each other
+            // whatever their sources.
+            (Value::Grounded(a), plain) | (plain, Value::Grounded(a)) => a.inner.get() == *plain,
             (Value::Partial(a), Value::Partial(b)) => a == b,
             (Value::ResumeToken(a), Value::ResumeToken(b)) => a == b,
             (Value::Stream(a), Value::Stream(b)) => a == b,
