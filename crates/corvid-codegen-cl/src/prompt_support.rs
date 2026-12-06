@@ -64,9 +64,9 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
             // then depends on its arguments' own when one is grounded,
             // which the native call does not read yet.
             if typed {
-                Some("a stream of typed items with a `route`, a `rollout` or `progressive` stages")
+                Some("a stream of typed items answered whole (with a `route`, a `rollout`, `progressive` stages, `cacheable`, a `judged` guard or `calibrated`)")
             } else if grounded_argument {
-                Some("a streamed answer with a `route`, a `rollout` or `progressive` stages and a grounded argument")
+                Some("a streamed answer answered whole (with a `route`, a `rollout`, `progressive` stages, `cacheable`, a `judged` guard or `calibrated`) and a grounded argument")
             } else {
                 None
             }
@@ -77,12 +77,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
             Some("a stream of typed items `with repair`")
         } else if typed && grounded_argument {
             Some("a stream of typed items with a grounded argument")
-        } else if prompt.cacheable {
-            Some("a streamed answer that is `cacheable`")
-        } else if prompt.judged_guard.is_some() {
-            Some("a streamed answer with a `judged` guard")
-        } else if prompt.calibrated {
-            Some("a streamed answer that is `calibrated`")
         } else if prompt.batch {
             Some("a streamed answer `with batch`")
         } else {
@@ -107,12 +101,11 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
 
 /// Whether a streamed `prompt` is answered whole and delivered as a
 /// stream of one item, as the interpreter answers it: it has a clause
-/// that chooses its model from the whole call, or hands a weak answer to
-/// a stronger model (native streamed prompts NS-5). Any other streamed prompt is read from the provider as it
+/// only its whole answer can honour (`IrPrompt::stream_needs_whole_answer`,
+/// the rule the interpreter reads too; native streamed prompts NS-5). Any other streamed prompt is read from the provider as it
 /// arrives.
 pub fn streamed_whole(prompt: &IrPrompt) -> bool {
-    matches!(prompt.return_ty, corvid_types::Type::Stream(_))
-        && (!prompt.route.is_empty() || prompt.rollout.is_some() || !prompt.progressive.is_empty() || prompt.escalate_to.is_some())
+    matches!(prompt.return_ty, corvid_types::Type::Stream(_)) && prompt.stream_needs_whole_answer()
 }
 
 /// The model a native call of `prompt` is sent to: the model its first

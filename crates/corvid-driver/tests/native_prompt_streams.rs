@@ -25,6 +25,8 @@ struct Pieces {
     /// The confidence a prompt's whole answer reports, by the prompt's
     /// name or by `prompt@model` for one model's answers.
     answer_confidence: HashMap<String, f64>,
+    /// How many whole answers were asked for.
+    asked_whole: std::sync::atomic::AtomicUsize,
     /// The roles of each streamed request's messages, in order.
     roles_sent: Mutex<Vec<Vec<String>>>,
 }
@@ -35,7 +37,7 @@ impl Pieces {
             .iter()
             .map(|(prompt, answers)| (prompt.to_string(), answers.iter().map(|answer| answer.to_string()).collect()))
             .collect();
-        Self { replies: Mutex::new(replies), fails_after: HashMap::new(), confidences: HashMap::new(), answer_confidence: HashMap::new(), roles_sent: Mutex::default() }
+        Self { replies: Mutex::new(replies), fails_after: HashMap::new(), confidences: HashMap::new(), answer_confidence: HashMap::new(), asked_whole: Default::default(), roles_sent: Mutex::default() }
     }
 }
 
@@ -54,6 +56,7 @@ impl corvid_runtime::LlmAdapter for Pieces {
         &'a self,
         req: &'a LlmRequestRef<'a>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<LlmResponse, RuntimeError>> + Send + 'a>> {
+        self.asked_whole.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let answer = self.replies.lock().unwrap().get_mut(req.prompt).and_then(VecDeque::pop_front).unwrap_or_default();
         let confidence = self.answer_confidence.get(&format!("{}@{}", req.prompt, req.model)).or_else(|| self.answer_confidence.get(req.prompt)).copied();
         Box::pin(async move {
@@ -722,4 +725,42 @@ async fn a_weak_streamed_answer_is_escalated_alike_on_both_tiers() {
     every_allocation_released(&stderr);
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the stronger answer");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select, upgrade and ask alike");
+}
+
+/// A streamed prompt honours a clause that acts on its finished answer:
+/// a `cacheable` one is answered whole on both tiers, so its second call
+/// is answered from the cache and the model is asked once. A text stream
+/// once skipped `cacheable`, a `judged` guard, `calibrated` and
+/// `cites strictly` on the interpreter, and native code refused them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cacheable_streamed_prompt_is_answered_from_the_cache_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:\n    cacheable: true\n    \"\"\"Explain {topic}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for piece in explain(\"tides\"):\n        out = out + \"[\" + piece + \"]\"\n    for piece in explain(\"tides\"):\n        out = out + \"[\" + piece + \"]\"\n    return out\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a cacheable streamed prompt runs natively");
+
+    let adapter = Arc::new(Pieces::new(&[("explain", &["Tides rise.", "A second answer."])]));
+    let runtime = Runtime::builder().llm(adapter.clone()).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "[Tides rise.][Tides rise.]", "the second call is the cached answer, read as one item");
+    assert_eq!(adapter.asked_whole.load(std::sync::atomic::Ordering::SeqCst), 1, "the model is asked once");
+
+    let binary = built(&source, program, &ir);
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Tides rise.", "A second answer."]}"#)
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer the second call from the cache");
+    assert_eq!(std::fs::read_to_string(&requests).expect("the stand-in model wrote its requests").lines().count(), 1, "the binary asks the model once");
 }

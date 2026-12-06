@@ -82,7 +82,7 @@ prompt explain(topic: String) -> Stream<String>:
     """Explain {topic}"""
 ```
 
-**What the interpreter does.** A streamed prompt with a clause that needs the whole answer (`route`, `rollout`, `progressive`, `ensemble`, `adversarial`, `escalate_to`) is not streamed from the provider. The interpreter makes the whole-answer call, with every clause applied as for any prompt. If the answer's confidence is below `min_confidence` and the prompt names `escalate_to`, it records `StreamUpgrade`, asks the stronger model to continue from the answer so far, and takes that answer. Then it holds the answer to `max_tokens` and `min_confidence` and delivers it as a stream of one item (or, for typed items, of the list's items); a broken limit is the stream's first and only item, a failure.
+**What the interpreter does.** A streamed prompt with a clause that needs the whole answer (`route`, `rollout`, `progressive`, `ensemble`, `adversarial`, `escalate_to`, and since 2026-12-06 `cacheable`, a `judged` guard, `calibrated` and `cites strictly`, which a text stream used to skip) is not streamed from the provider. The list is one rule both tiers read, `IrPrompt::stream_needs_whole_answer`. The interpreter makes the whole-answer call, with every clause applied as for any prompt. If the answer's confidence is below `min_confidence` and the prompt names `escalate_to`, it records `StreamUpgrade`, asks the stronger model to continue from the answer so far, and takes that answer. Then it holds the answer to `max_tokens` and `min_confidence` and delivers it as a stream of one item (or, for typed items, of the list's items); a broken limit is the stream's first and only item, a failure.
 
 **The design.**
 

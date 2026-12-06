@@ -959,8 +959,12 @@ agent main() -> Int:
         assert!(ability("    with max_tokens 50\n").is_ok(), "a token limit on a streamed prompt runs natively");
         assert!(ability("    with min_confidence 0.6\n").is_ok(), "a confidence floor on a streamed prompt runs natively");
         assert!(ability("    route:\n        _ -> fast\n").is_ok(), "a streamed prompt with a route is answered whole natively");
+        assert!(ability("    cacheable: true\n").is_ok(), "a cacheable streamed prompt is answered whole natively");
         for (body, named) in [
-            ("    cacheable: true\n", "a streamed answer that is `cacheable`"),
+            (
+                "    cacheable: true\n    with min_confidence 0.6\n    with escalate_to fast\n",
+                "`escalate_to` with role messages, a history, `cacheable`, a `judged` guard, `calibrated` or `with batch`",
+            ),
         ] {
             match ability(body) {
                 Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert_eq!(clause, named),
