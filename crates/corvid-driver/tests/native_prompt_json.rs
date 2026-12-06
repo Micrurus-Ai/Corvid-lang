@@ -1270,3 +1270,98 @@ async fn an_adversarial_pipeline_runs_alike_on_both_tiers() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers make the same calls and record the same verdict");
 }
+
+/// An `ensemble` asks its members at once and votes, on both tiers: each
+/// records the same selections and the same vote (members, answers,
+/// winner, agreement, weights), a `calibrated` prompt's recorded accuracy
+/// weights the vote, and a disagreement goes to the configured model.
+/// Native code once refused both clauses by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ensemble_votes_alike_on_both_tiers() {
+    let program = "model a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nmodel c:\n    temperature: 0.9\n\nmodel judge:\n    temperature: 0.2\n\nprompt answer(question: String) -> String:\n    ensemble [a, b, c] vote majority weighted_by accuracy_history\n    calibrated\n    \"\"\"Answer {question}\"\"\"\n\nprompt split(question: String) -> String:\n    ensemble [a, b] vote majority on disagreement escalate_to judge\n    \"\"\"Decide {question}\"\"\"\n\nagent main() -> String:\n    return answer(\"x\") + answer(\"y\") + split(\"z\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "an ensemble runs natively");
+
+    // The selections and votes in order, then every model call sorted: the
+    // members are asked at once, so their calls are recorded in any order.
+    let recorded = |trace: &std::path::Path| -> (Vec<String>, Vec<String>) {
+        let events = read_events_from_path(trace).unwrap();
+        let ordered = events
+            .iter()
+            .filter_map(|event| match event {
+                TraceEvent::ModelSelected { prompt, model, .. } => Some(format!("{prompt}: selected {model}")),
+                TraceEvent::EnsembleVote { prompt, members, results, winner, agreement_rate, strategy, weights, escalated_to, .. } => Some(format!(
+                    "{prompt}: {members:?} answered {results:?}; {winner} won at {agreement_rate} by {strategy}, weights {weights:?}, escalated to {escalated_to:?}"
+                )),
+                _ => None,
+            })
+            .collect();
+        let mut calls: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                TraceEvent::LlmCall { prompt, model, rendered, sampling, .. } => {
+                    Some(format!("{prompt} {model:?} {} {}", rendered.clone().unwrap_or_default(), sampling.clone().map(|s| s.to_string()).unwrap_or_default()))
+                }
+                _ => None,
+            })
+            .collect();
+        calls.sort();
+        (ordered, calls)
+    };
+
+    let traces = tempfile::tempdir().unwrap();
+    let text = |value: &str| serde_json::json!(value);
+    let runtime = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("a").reply_with_calibration("answer", text("alpha"), Default::default(), true).reply("split", text("left"))))
+        .llm(Arc::new(MockAdapter::new("b").reply_with_calibration("answer", text("beta"), Default::default(), false).reply("split", text("right"))))
+        .llm(Arc::new(MockAdapter::new("c").reply_with_calibration("answer", text("beta"), Default::default(), false)))
+        .llm(Arc::new(MockAdapter::new("judge").reply("split", text("final"))))
+        .trace_to(traces.path())
+        .build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let interpreted = match interpreted {
+        corvid_driver::Value::Grounded(grounded) => grounded.inner.get(),
+        plain => plain,
+    };
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    // Two of three say "beta", but only `a` has been right: its answer wins.
+    assert_eq!(interpreted.as_ref(), "alphaalphafinal");
+    let interpreted_record = recorded(runtime.tracer().path());
+    assert!(
+        interpreted_record.0.iter().any(|line| line.starts_with("answer: ") && line.contains("alpha won") && line.contains("weights Some([1.0, 0.0, 0.0])")),
+        "{:#?}",
+        interpreted_record.0
+    );
+    assert!(interpreted_record.0.iter().any(|line| line.starts_with("split: ") && line.contains("escalated to Some(\"judge\")")), "{:#?}", interpreted_record.0);
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = r#"{"answer@a": "alpha", "answer@b": "beta", "answer@c": "beta", "split@a": "left", "split@b": "right", "split@judge": "final"}"#;
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies)
+        .env("CORVID_TEST_MOCK_LLM_CALIBRATION", r#"{"answer@a": true, "answer@b": false, "answer@c": false}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers answer alike");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers select, ask and vote alike");
+}

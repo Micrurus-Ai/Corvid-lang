@@ -612,6 +612,25 @@ pub(super) fn lower_prompt_call(
     let progressive = emit_string_const(builder, module, runtime, &stages_text, span)?;
     let effect_confidence = builder.ins().f64const(prompt.effect_confidence);
     let adversarial_of = emit_string_const(builder, module, runtime, adversarial_of.unwrap_or(""), span)?;
+    // An `ensemble`: its members and the model a disagreement goes to,
+    // each with its own sampling, for the runtime to ask and vote on.
+    let ensemble_text = match &prompt.ensemble {
+        None => String::new(),
+        Some(spec) => {
+            let member = |name: &str| {
+                let own = prompt.sampling(model_decl(name));
+                serde_json::json!({ "model": name, "temperature": own.temperature, "top_p": own.top_p, "max_tokens": own.max_tokens })
+            };
+            serde_json::json!({
+                "members": spec.models.iter().map(|model| member(&model.name)).collect::<Vec<_>>(),
+                "weighted": spec.weighting.is_some(),
+                "escalation": spec.disagreement_escalation.as_ref().map(|model| member(&model.name)),
+            })
+            .to_string()
+        }
+    };
+    let ensemble = emit_string_const(builder, module, runtime, &ensemble_text, span)?;
+    let calibrated = builder.ins().iconst(I64, i64::from(prompt.calibrated));
     // A judge's guard is the runtime's to run, after each decoded answer.
     let (criteria, floor) = prompt.judged_guard.as_ref().map_or(("", f64::NAN), |(criteria, min)| (criteria.as_str(), *min));
     let judge_criteria = emit_string_const(builder, module, runtime, criteria, span)?;
@@ -662,6 +681,8 @@ pub(super) fn lower_prompt_call(
             progressive,
             effect_confidence,
             adversarial_of,
+            ensemble,
+            calibrated,
         ],
     );
     super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);

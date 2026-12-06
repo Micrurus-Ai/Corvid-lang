@@ -151,7 +151,7 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
             .then(|| "a grounded number as the result of a `parallel` arm".to_owned()),
         // An approval is shown the number (GM-4c-3).
         IrStmt::Approve { .. } => None,
-        IrStmt::Assign { root_ty, path, op, value, .. } => {
+        IrStmt::Assign { path, op, value, .. } => {
             let indexed_by_one = path.iter().any(|seg| matches!(seg, IrPathSeg::Index(index) if grounded_scalar(&index.ty)));
             // `total += n` on a grounded number is rebound as
             // `total = total + n` (`scalar_compound`).

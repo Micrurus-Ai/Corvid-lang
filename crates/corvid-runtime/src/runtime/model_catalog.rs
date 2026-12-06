@@ -297,6 +297,52 @@ impl Runtime {
             .and_then(|model| model.version.clone())
     }
 
+    /// Record an `ensemble` prompt's vote (`EnsembleVote`): each member's
+    /// model and answer, the winner, how far the members agreed, the
+    /// weights when the vote was weighted by accuracy history, and the
+    /// model a disagreement was escalated to. Both tiers record through
+    /// this.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_ensemble_vote(
+        &self,
+        prompt: &str,
+        members: Vec<String>,
+        results: Vec<String>,
+        vote: &crate::ensemble::EnsembleVoteOutcome,
+        weights: Option<Vec<f64>>,
+        escalated_to: Option<String>,
+    ) {
+        let strategy = if weights.is_some() { "majority weighted_by accuracy_history" } else { "majority" };
+        self.tracer().emit(crate::TraceEvent::EnsembleVote {
+            ts_ms: crate::now_ms(),
+            run_id: self.tracer().run_id().to_string(),
+            prompt: prompt.to_string(),
+            members,
+            results,
+            winner: vote.winner.clone(),
+            agreement_rate: vote.agreement_rate,
+            strategy: strategy.to_string(),
+            weights,
+            escalated_to,
+        });
+    }
+
+    /// An `ensemble` prompt's vote over its members' answers: weighted by
+    /// each member's recorded accuracy for this prompt when `weighted`
+    /// (a member with no history counts fully), by plain majority
+    /// otherwise. Answers the outcome and the weights used. Both tiers
+    /// vote through this.
+    pub fn ensemble_vote(&self, prompt: &str, members: &[String], results: &[String], weighted: bool) -> (crate::ensemble::EnsembleVoteOutcome, Option<Vec<f64>>) {
+        if !weighted {
+            return (crate::majority_vote(results), None);
+        }
+        let weights: Vec<f64> = members
+            .iter()
+            .map(|model| self.calibration_stats(prompt, model).map(|stats| stats.accuracy).unwrap_or(1.0))
+            .collect();
+        (crate::weighted_vote(results, &weights), Some(weights))
+    }
+
     /// Read an `adversarial:` prompt's verdict and record how its pipeline
     /// ended: `AdversarialContradiction` when the adjudicator found one,
     /// then `AdversarialPipelineCompleted`. Both tiers record through

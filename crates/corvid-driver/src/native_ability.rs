@@ -909,14 +909,18 @@ agent main() -> Int:
         };
         assert!(ability("").is_ok(), "a plain prompt runs natively");
         assert!(ability("    route:\n        _ -> fast\n").is_ok(), "an unconditional route runs natively");
-        let refused = |body: &str, clause: &str| match ability(body) {
-            Err(NotNativeReason::PromptClauseNotNative { clause: found, .. }) => assert!(found.contains(clause), "{found}"),
-            other => panic!("{body}: expected a refusal naming {clause}, got {other:?}"),
-        };
         assert!(ability("    route:\n        question.length() > 40 -> careful\n        _ -> fast\n").is_ok(), "a guarded route runs natively");
         assert!(ability("    with temperature 0.2\n    with max_tokens 50\n").is_ok(), "sampling runs natively");
         assert!(ability("    with provider_cache\n").is_ok(), "a provider cache runs natively");
-        refused("    calibrated\n", "calibrated");
+        assert!(ability("    calibrated\n").is_ok(), "a calibrated prompt runs natively");
+        // A conversation is still refused, by name.
+        let conversation = format!(
+            "{models}prompt answer(question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    return answer(\"why\")\n"
+        );
+        match native_ability(&crate::compile_to_ir(&conversation).unwrap_or_else(|e| panic!("{e:#?}"))) {
+            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("conversation"), "{clause}"),
+            other => panic!("expected a refusal naming the conversation, got {other:?}"),
+        }
     }
 
     /// Each form native code does not run yet is named for what it is. These

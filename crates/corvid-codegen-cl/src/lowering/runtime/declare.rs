@@ -852,6 +852,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(F64));
     // Then the `adversarial:` prompt the call adjudicates for, or empty.
     prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then an `ensemble` as JSON (empty for none), and 1 for a
+    // `calibrated` prompt.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)

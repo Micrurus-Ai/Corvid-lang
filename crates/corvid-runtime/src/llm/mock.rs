@@ -206,6 +206,10 @@ pub struct EnvVarMockAdapter {
     /// name to the confidence every answer to it reports, so a test can
     /// drive a clause that reads one (`progressive`).
     confidences: HashMap<String, f64>,
+    /// `CORVID_TEST_MOCK_LLM_CALIBRATION`: a JSON object mapping
+    /// `prompt@model` to whether that model's answers to the prompt are
+    /// reported correct, so a test can drive `calibrated`.
+    calibrations: HashMap<String, bool>,
     /// `CORVID_TEST_MOCK_LLM_REQUESTS`: a file each request is written to,
     /// one JSON line each, so a test can see what a built binary sent.
     requests_log: Option<std::path::PathBuf>,
@@ -292,6 +296,10 @@ impl EnvVarMockAdapter {
                 .ok()
                 .and_then(|raw| serde_json::from_str::<HashMap<String, f64>>(&raw).ok())
                 .unwrap_or_default(),
+            calibrations: std::env::var("CORVID_TEST_MOCK_LLM_CALIBRATION")
+                .ok()
+                .and_then(|raw| serde_json::from_str::<HashMap<String, bool>>(&raw).ok())
+                .unwrap_or_default(),
             requests_log: std::env::var_os("CORVID_TEST_MOCK_LLM_REQUESTS").map(std::path::PathBuf::from),
         }
     }
@@ -329,12 +337,18 @@ impl LlmAdapter for EnvVarMockAdapter {
         let prompt = req.prompt;
         self.log_request(req);
         let confidence = self.confidences.get(prompt).copied();
+        // A reply or a correctness named `prompt@model` is that model's:
+        // an `ensemble` asks its members at once, so they cannot share
+        // one queue in order.
+        let for_model = format!("{prompt}@{}", req.model);
+        let calibration = self.calibrations.get(&for_model).copied();
         let usage = self.usage.clone();
         let value = {
             let mut replies = self.replies.lock().unwrap();
+            let key = if replies.contains_key(&for_model) { for_model.as_str() } else { prompt };
             replies
-                .get_mut(prompt)
-                .and_then(|queue| queue.pop_front())
+                .get_mut(key)
+                .and_then(|queue| if queue.len() > 1 || key == prompt { queue.pop_front() } else { queue.front().cloned() })
                 .unwrap_or_else(|| self.fallback.clone())
         };
         let latency_ms = {
@@ -369,10 +383,14 @@ impl LlmAdapter for EnvVarMockAdapter {
                 response_wrap_start.elapsed().as_nanos() as u64,
                 Ordering::Relaxed,
             );
-            Ok(match confidence {
+            let mut response = match confidence {
                 Some(confidence) => LlmResponse::with_confidence(value, usage, confidence),
                 None => LlmResponse::new(value, usage),
-            })
+            };
+            if let Some(actual_correct) = calibration {
+                response.calibration = Some(crate::calibration::CalibrationObservation { actual_correct });
+            }
+            Ok(response)
         })
     }
 }

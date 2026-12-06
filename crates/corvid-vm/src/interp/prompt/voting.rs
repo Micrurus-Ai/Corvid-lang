@@ -4,7 +4,7 @@ use crate::step::{StepAction, StepEvent};
 use crate::value::Value;
 use corvid_ast::Span;
 use corvid_ir::{IrEnsembleWeighting, IrPrompt};
-use corvid_runtime::{majority_vote, weighted_vote, LlmRequest, TraceEvent};
+use corvid_runtime::LlmRequest;
 use tokio::task::JoinSet;
 
 use super::{PromptCallResult, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
@@ -146,25 +146,10 @@ impl<'ir> Interpreter<'ir> {
             .iter()
             .map(|(_, result)| super::super::effect_compose::vote_text(&result.value))
             .collect();
-        let weights = match spec.weighting {
-            Some(IrEnsembleWeighting::AccuracyHistory) => Some(
-                members
-                    .iter()
-                    .map(|model| {
-                        self.runtime
-                            .calibration_stats(callee_name, model)
-                            .map(|stats| stats.accuracy)
-                            .unwrap_or(1.0)
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-            None => None,
-        };
-        let vote = if let Some(weights) = &weights {
-            weighted_vote(&results, weights)
-        } else {
-            majority_vote(&results)
-        };
+        // The vote and its record are the runtime's, which native code
+        // calls too.
+        let weighted = matches!(spec.weighting, Some(IrEnsembleWeighting::AccuracyHistory));
+        let (vote, weights) = self.runtime.ensemble_vote(callee_name, &members, &results, weighted);
         let mut total_cost = member_results
             .iter()
             .try_fold(super::super::Decimal::ZERO, |total, (_, result)| super::super::add_spend(total, result.cost, span))?;
@@ -249,23 +234,7 @@ impl<'ir> Interpreter<'ir> {
             )
         };
 
-        self.runtime.tracer().emit(TraceEvent::EnsembleVote {
-            ts_ms: corvid_runtime::now_ms(),
-            run_id: self.runtime.tracer().run_id().to_string(),
-            prompt: callee_name.to_string(),
-            members,
-            results: results.clone(),
-            winner: vote.winner.clone(),
-            agreement_rate: vote.agreement_rate,
-            strategy: match spec.weighting {
-                Some(IrEnsembleWeighting::AccuracyHistory) => {
-                    "majority weighted_by accuracy_history".to_string()
-                }
-                None => "majority".to_string(),
-            },
-            weights,
-            escalated_to: escalated_to.clone(),
-        });
+        self.runtime.record_ensemble_vote(callee_name, members, results.clone(), &vote, weights, escalated_to.clone());
 
         if self.should_yield_boundary() {
             let action = self
