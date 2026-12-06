@@ -20,6 +20,8 @@ use corvid_trace_schema::{read_events_from_path, TraceEvent};
 struct Pieces {
     replies: Mutex<HashMap<String, VecDeque<String>>>,
     fails_after: HashMap<String, usize>,
+    /// The confidence each piece of a prompt's answer reports, in order.
+    confidences: HashMap<String, Vec<f64>>,
     /// The roles of each streamed request's messages, in order.
     roles_sent: Mutex<Vec<Vec<String>>>,
 }
@@ -30,7 +32,7 @@ impl Pieces {
             .iter()
             .map(|(prompt, answers)| (prompt.to_string(), answers.iter().map(|answer| answer.to_string()).collect()))
             .collect();
-        Self { replies: Mutex::new(replies), fails_after: HashMap::new(), roles_sent: Mutex::default() }
+        Self { replies: Mutex::new(replies), fails_after: HashMap::new(), confidences: HashMap::new(), roles_sent: Mutex::default() }
     }
 }
 
@@ -70,7 +72,7 @@ impl corvid_runtime::LlmAdapter for Pieces {
                 .enumerate()
                 .map(|(index, delta)| {
                     let done = index == last;
-                    Ok(LlmStreamChunk { delta, done, usage: done.then(Default::default), confidence: None })
+                    Ok(LlmStreamChunk { delta, done, usage: done.then(Default::default), confidence: self.confidences.get(req.prompt).and_then(|each| each.get(index).copied()) })
                 })
                 .collect();
             if let Some(delivered) = self.fails_after.get(req.prompt) {
@@ -390,4 +392,75 @@ agent main() -> String:
         })
         .collect();
     assert_eq!(native_roles, interpreted_roles, "both tiers send the same fitted conversation");
+}
+
+/// A streamed answer whose confidence falls below its prompt's
+/// `min_confidence` stops at the same piece on both tiers, after the
+/// pieces before it were read; a piece that reports no confidence has the
+/// prompt's declared one. Native code once refused the clause by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_answer_below_its_confidence_floor_stops_alike_on_both_tiers() {
+    let program = "prompt explain(topic: String) -> Stream<String>:
+    with min_confidence 0.6
+    \"\"\"Explain {topic}\"\"\"
+
+agent read(topic: String) -> String:
+    answer = \"\"
+    for piece in explain(topic):
+        answer = answer + piece
+    return answer
+
+agent main() -> String:
+    sure = read(\"tides\")
+    return sure + \"|\" + read(\"moons\")
+";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "`min_confidence` on a streamed prompt runs natively");
+
+    // Every piece of the first answer is sure enough, the second piece
+    // reporting nothing; the second answer's third piece is not.
+    let confidences = [0.9, 0.9, 0.3];
+    let first = Pieces::new(&[("explain", &["abcdefgh"])]);
+    let runtime = Runtime::builder().llm(Arc::new(first)).default_model("mock-1").build();
+    let ir_sure = compile_to_ir_with_config_at_path(&program.replace("    return sure + \"|\" + read(\"moons\")", "    return sure"), &source, None).expect("program compiles");
+    let sure = run_ir_with_runtime(&ir_sure, None, vec![], &runtime).await.expect("a sure answer is read whole");
+    let corvid_driver::Value::String(sure) = sure else { panic!("a String, got {sure:?}") };
+    assert_eq!(sure.as_ref(), "abcdefgh");
+
+    let mut adapter = Pieces::new(&[("explain", &["abcdefghijkl", "abcdefghijkl"])]);
+    adapter.confidences.insert("explain".to_string(), confidences.to_vec());
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let failure = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the interpreter stops the stream").to_string();
+    assert!(failure.contains("stream confidence floor breached: actual 0.300 below required 0.600"), "{failure}");
+
+    let binary = built(&source, program, &ir);
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["abcdefghijkl", "abcdefghijkl"]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE", r#"{"explain": [0.9, 0.9, 0.3]}"#)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the binary stops the stream: {stderr}");
+    assert!(stderr.contains("stream confidence floor breached: actual 0.300 below required 0.600"), "{stderr}");
+
+    // With no piece below the floor, the binary reads both answers whole.
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["abcdefgh", "ijkl"]}"#)
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
+        .env("CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE", r#"{"explain": [0.9]}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), "abcdefgh|ijkl");
 }

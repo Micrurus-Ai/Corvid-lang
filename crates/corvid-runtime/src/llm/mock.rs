@@ -222,6 +222,10 @@ pub struct EnvVarMockAdapter {
     /// prompt's name to how many chunks of its streamed answer arrive
     /// before the stream fails, so a test can cut a stream midway.
     stream_fails_after: HashMap<String, usize>,
+    /// `CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE`: a JSON object mapping a
+    /// prompt's name to the confidence each chunk of its streamed answer
+    /// reports, in order; a chunk past the list reports none.
+    stream_confidences: HashMap<String, Vec<f64>>,
 }
 
 impl EnvVarMockAdapter {
@@ -312,6 +316,10 @@ impl EnvVarMockAdapter {
                 .unwrap_or_default(),
             requests_log: std::env::var_os("CORVID_TEST_MOCK_LLM_REQUESTS").map(std::path::PathBuf::from),
             stream_chars: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_CHARS").ok().and_then(|raw| raw.trim().parse().ok()).filter(|chars| *chars > 0),
+            stream_confidences: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_CONFIDENCE")
+                .ok()
+                .and_then(|raw| serde_json::from_str::<HashMap<String, Vec<f64>>>(&raw).ok())
+                .unwrap_or_default(),
             stream_fails_after: std::env::var("CORVID_TEST_MOCK_LLM_STREAM_FAILS_AFTER")
                 .ok()
                 .and_then(|raw| serde_json::from_str::<HashMap<String, usize>>(&raw).ok())
@@ -434,7 +442,11 @@ impl LlmAdapter for EnvVarMockAdapter {
                         delta,
                         done,
                         usage: done.then(|| response.usage.clone()),
-                        confidence: if done { response.confidence } else { None },
+                        confidence: match self.stream_confidences.get(req.prompt) {
+                            Some(each) => each.get(index).copied(),
+                            None if done => response.confidence,
+                            None => None,
+                        },
                     })
                 })
                 .collect();

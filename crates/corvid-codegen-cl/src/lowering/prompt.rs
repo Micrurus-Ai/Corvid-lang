@@ -684,6 +684,9 @@ pub(super) fn lower_prompt_call(
     };
     let cache_prefix_bytes = builder.ins().iconst(I64, cache_prefix);
     if streams {
+        // `with min_confidence`: the floor each piece's confidence is held
+        // to as it arrives, NaN for none.
+        let min_confidence = builder.ins().f64const(prompt.min_confidence.unwrap_or(f64::NAN));
         let open = module.declare_func_in_func(runtime.prompt_stream_open, builder.func);
         let call = builder.ins().call(
             open,
@@ -698,6 +701,8 @@ pub(super) fn lower_prompt_call(
                 top_p,
                 max_tokens,
                 prompt_max_tokens,
+                min_confidence,
+                effect_confidence,
                 cache_prefix_bytes,
                 message_roles,
                 message_count,

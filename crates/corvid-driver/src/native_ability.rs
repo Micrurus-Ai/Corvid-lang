@@ -957,9 +957,9 @@ agent main() -> Int:
         };
         assert!(ability("").is_ok(), "a loop over a streamed prompt runs natively");
         assert!(ability("    with max_tokens 50\n").is_ok(), "a token limit on a streamed prompt runs natively");
+        assert!(ability("    with min_confidence 0.6\n").is_ok(), "a confidence floor on a streamed prompt runs natively");
         for (body, named) in [
             ("    route:\n        _ -> fast\n", "a streamed answer with a `route`"),
-            ("    with min_confidence 0.6\n", "`min_confidence`"),
             ("    cacheable: true\n", "a streamed answer that is `cacheable`"),
         ] {
             match ability(body) {
