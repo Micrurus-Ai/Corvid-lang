@@ -922,13 +922,19 @@ agent main() -> Int:
             "{models}type AiMessage:\n    role: String\n    content: String\n\nprompt answer(history: List<AiMessage>, question: String) -> String:\n    system: \"Be brief.\"\n    user: \"Answer {{question}}\"\n\nagent main() -> String:\n    past: List<AiMessage> = []\n    return answer(past, \"why\")\n"
         );
         assert!(native_ability(&crate::compile_to_ir(&conversation).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "a history parameter runs natively");
-        // An ensemble that votes on a record is still refused, by name.
+        // An ensemble that votes on a record runs natively.
         let voted = format!(
             "{models}type Verdict:\n    ok: Bool\n\nprompt answer(question: String) -> Verdict:\n    ensemble [fast, careful] vote majority\n    \"Answer {{question}}\"\n\nagent main() -> Bool:\n    return answer(\"why\").ok\n"
         );
-        match native_ability(&crate::compile_to_ir(&voted).unwrap_or_else(|e| panic!("{e:#?}"))) {
-            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("ensemble"), "{clause}"),
-            other => panic!("expected a refusal naming the ensemble, got {other:?}"),
+        assert!(native_ability(&crate::compile_to_ir(&voted).unwrap_or_else(|e| panic!("{e:#?}"))).is_ok(), "an ensemble on a record runs natively");
+        // `progressive` stages with a grounded argument are still refused,
+        // by name.
+        let staged = format!(
+            "{models}effect retrieval:\n    data: grounded\n\nprompt find(question: String) -> Grounded<String> uses retrieval:\n    \"Find {{question}}\"\n\nprompt answer(found: Grounded<String>) -> String:\n    progressive:\n        fast below 0.9\n        careful\n    \"Answer {{found}}\"\n\nagent main() -> String:\n    return answer(find(\"why\"))\n"
+        );
+        match native_ability(&crate::compile_to_ir(&staged).unwrap_or_else(|e| panic!("{e:#?}"))) {
+            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert!(clause.contains("progressive"), "{clause}"),
+            other => panic!("expected a refusal naming the progressive stages, got {other:?}"),
         }
     }
 
