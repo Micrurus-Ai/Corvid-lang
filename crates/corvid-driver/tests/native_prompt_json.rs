@@ -1463,3 +1463,71 @@ async fn role_messages_are_sent_alike_on_both_tiers() {
         .collect();
     assert_eq!(native_requests, interpreted_requests, "both tiers send the same text, messages and cache point");
 }
+
+/// A prompt with a history parameter sends the conversation from a native
+/// binary as the interpreter does: the system message, the history in
+/// order and the turn, recorded as one role-labeled text, with the oldest
+/// history dropped to fit the answering model's declared context window.
+/// Native code once refused a history parameter by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_with_history_is_sent_alike_on_both_tiers() {
+    let program = "type AiMessage:\n    role: String\n    content: String\n\nmodel roomy:\n    context_window: 4000\n\nmodel tight:\n    context_window: 40\n\nprompt chat(history: List<AiMessage>, question: String) -> String:\n    route:\n        _ -> roomy\n    with max_tokens 10\n    system: \"Be terse.\"\n    user: \"{question}\"\n\nprompt squeezed(history: List<AiMessage>, question: String) -> String:\n    route:\n        _ -> tight\n    with max_tokens 10\n    system: \"Be terse.\"\n    user: \"{question}\"\n\nprompt plain(history: List<AiMessage>, question: String) -> String:\n    \"\"\"Answer {question}\"\"\"\n\nagent main() -> String:\n    past = [AiMessage(\"user\", \"What is the capital of France, the country in Europe?\"), AiMessage(\"assistant\", \"Paris is the capital of France.\"), AiMessage(\"user\", \"And of Spain?\")]\n    return chat(past, \"Italy?\") + squeezed(past, \"Italy?\") + plain(past, \"Italy?\")\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a history parameter runs natively");
+
+    let seen = Arc::new(RequestsSeen(Default::default()));
+    let runtime = Runtime::builder().llm(seen.clone()).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_requests = seen.0.lock().unwrap().clone();
+    assert_eq!(interpreted_requests.len(), 3);
+    let roles = |request: &serde_json::Value| -> Vec<String> {
+        request["messages"].as_array().unwrap().iter().map(|message| message["role"].as_str().unwrap().to_owned()).collect()
+    };
+    // The roomy model is sent everything; the tight one loses the oldest
+    // history message; a prompt with no role messages sends its text as
+    // the turn after the history.
+    assert_eq!(roles(&interpreted_requests[0]), ["system", "user", "assistant", "user", "user"]);
+    assert_eq!(roles(&interpreted_requests[1]), ["system", "assistant", "user", "user"]);
+    assert_eq!(roles(&interpreted_requests[2]), ["user", "assistant", "user", "user"]);
+    assert!(interpreted_requests[0]["rendered"].as_str().unwrap().starts_with("[system] Be terse.\n[user] What is the capital"), "{}", interpreted_requests[0]["rendered"]);
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let requests = dir.path().join("requests.jsonl");
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"chat": "Brief.", "squeezed": "Brief.", "plain": "Brief."}"#)
+        .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref());
+
+    let native_requests: Vec<serde_json::Value> = std::fs::read_to_string(&requests)
+        .expect("the stand-in model wrote its requests")
+        .lines()
+        .map(|line| {
+            let request: serde_json::Value = serde_json::from_str(line).unwrap();
+            serde_json::json!({ "rendered": request["rendered"], "messages": request["messages"], "cache_point": request["cache_point"] })
+        })
+        .collect();
+    assert_eq!(native_requests, interpreted_requests, "both tiers send the same conversation");
+}

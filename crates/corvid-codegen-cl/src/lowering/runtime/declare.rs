@@ -861,6 +861,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then which argument is the history (-1 for none), and the declared
+    // models' context windows as JSON.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)

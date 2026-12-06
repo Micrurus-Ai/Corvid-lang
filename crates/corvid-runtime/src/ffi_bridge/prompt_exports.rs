@@ -380,6 +380,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     message_roles: CorvidString,
     message_count: i64,
     messages_ptr: i64,
+    // Which argument is the conversation's history (-1 for none), and the
+    // context window each declared model states, as a JSON object by name.
+    history_arg: i64,
+    context_windows: CorvidString,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -421,6 +425,33 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             .zip(texts)
             .map(|(role, text)| crate::llm::LlmMessage { role, content: text.as_str().unwrap_or_default().to_owned(), images: Vec::new() })
             .collect()
+    };
+    // The conversation: the system messages, the history an argument
+    // holds, and the turn. A prompt with a history and no role messages
+    // has its template's text as the turn, as on the interpreter.
+    let history_index = usize::try_from(history_arg).ok();
+    let conversation = {
+        let (system, mut turn): (Vec<_>, Vec<_>) = messages.into_iter().partition(|message| message.role == "system");
+        let history = history_index.and_then(|index| llm_args.get(index)).map(crate::conversation::history_from_json).unwrap_or_default();
+        if history_index.is_some() && system.is_empty() && turn.is_empty() {
+            turn.push(crate::llm::LlmMessage { role: "user".to_string(), content: rendered.clone(), images: Vec::new() });
+        }
+        crate::conversation::MessageSegments { system, history, turn }
+    };
+    // A conversation with a history is recorded as its role-labeled text.
+    let rendered = if history_index.is_some() { conversation.concat() } else { rendered };
+    // An ensemble's members are sent the whole conversation, or none of it
+    // when its history names a role no model accepts, as on the
+    // interpreter.
+    let messages = if conversation.invalid_history_role().is_some() { Vec::new() } else { conversation.flatten() };
+    let windows: std::collections::HashMap<String, u64> = {
+        let text = unsafe { borrow_corvid_string(&context_windows) };
+        if text.is_empty() {
+            Default::default()
+        } else {
+            serde_json::from_str(text)
+                .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` context windows are not JSON: {err}"))
+        }
     };
     // Where the provider is asked to cache: after the first bytes of the
     // prompt's text, or (-2) after its system messages.
@@ -537,7 +568,32 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
         }
     }
-    let mut attempt_rendered = rendered.clone();
+    // The conversation as this stage's model is sent it: history is
+    // dropped oldest-first to fit the model's declared context window,
+    // and one that cannot fit, or names a role no model accepts, fails
+    // the call, as on the interpreter.
+    let (stage_rendered, stage_messages) = if conversation.is_empty() {
+        (rendered.clone(), Vec::new())
+    } else {
+        if let Some((index, role)) = conversation.invalid_history_role() {
+            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+            return fail(
+                format!("corvid: prompt `{prompt_name}`: expected history roles system/user/assistant, got `{role}` at history index {index}"),
+                None,
+                payload,
+            );
+        }
+        let mut fitted = conversation.clone();
+        let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        if let Err(e) = fitted.fit_to_window(&prompt_name, windows.get(&model).copied(), reserve) {
+            record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+            super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+            unsafe { payload.write(0) };
+            return 0;
+        }
+        (fitted.concat(), fitted.flatten())
+    };
+    let mut attempt_rendered = stage_rendered;
     last_failure.clear();
     for attempt in 0..=repair_attempts.max(0) {
         // A repair retry asks again because the answer was unusable, so it
@@ -545,7 +601,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         // interpreter.
         let through_cache = cacheable != 0 && attempt == 0;
         // Every attempt marks the same cache point, as on the interpreter.
-        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &messages } else { &[] };
+        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &stage_messages } else { &[] };
         let reply_confidence;
         let reply_calibration;
         let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling) {
