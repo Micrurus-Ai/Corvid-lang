@@ -1337,46 +1337,52 @@ impl Runtime {
         let inner = self.llms.stream(&req.as_ref()).await?;
         // The whole runtime, not just its tracer: a stream records its
         // usage when it ends, through the same path a whole call uses.
-        let runtime = self.clone();
-        let prompt_name = req.prompt.clone();
-        let model_name = req.model.clone();
+        let recording = StreamRecording {
+            runtime: self.clone(),
+            prompt: req.prompt.clone(),
+            model: req.model.clone(),
+            model_version: trace_model_version,
+            text: String::new(),
+            bounds: Vec::new(),
+            finished: false,
+        };
         let accumulate = futures::stream::unfold(
-            (inner, String::new(), Vec::<u64>::new(), false, runtime, prompt_name, model_name, trace_model_version, journal_label),
-            |(mut inner, mut text, mut bounds, mut finished, runtime, prompt_name, model_name, model_version, journal_label)| async move {
-                if finished {
+            (inner, recording, journal_label),
+            |(mut inner, mut rec, journal_label)| async move {
+                if rec.finished {
                     return None;
                 }
                 match inner.next().await {
                     Some(Ok(chunk)) => {
-                        text.push_str(&chunk.delta);
-                        bounds.push(text.len() as u64);
+                        rec.text.push_str(&chunk.delta);
+                        rec.bounds.push(rec.text.len() as u64);
                         if chunk.done {
-                            finished = true;
+                            rec.finished = true;
                             // The provider reports usage on the last
                             // chunk; a provider that reports none
                             // records zero tokens, as a whole call does.
                             let usage = chunk.usage.unwrap_or_default();
                             if let Some(label) = &journal_label {
-                                if let Err(error) = runtime.journal_record(label, &serde_json::json!({ "response": text, "usage": usage, "chunk_boundaries": bounds })) {
-                                    return Some((Err(error), (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label)));
+                                if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": usage, "chunk_boundaries": rec.bounds })) {
+                                    return Some((Err(error), (inner, rec, journal_label)));
                                 }
                             }
-                            runtime.record_model_usage(
-                                &prompt_name,
-                                &model_name,
-                                runtime.llms.adapter_name_for_model(&model_name),
+                            rec.runtime.record_model_usage(
+                                &rec.prompt,
+                                &rec.model,
+                                rec.runtime.llms.adapter_name_for_model(&rec.model),
                                 usage,
                             );
-                            let tracer = &runtime.tracer;
+                            let tracer = &rec.runtime.tracer;
                             if tracer.is_enabled() {
                                 tracer.emit(TraceEvent::LlmResult {
                                     ts_ms: now_ms(),
                                     run_id: tracer.run_id().to_string(),
-                                    prompt: prompt_name.clone(),
-                                    model: Some(model_name.clone()),
-                                    model_version: model_version.clone(),
-                                    result: serde_json::Value::String(text.clone()),
-                                    chunk_boundaries: Some(bounds.clone()),
+                                    prompt: rec.prompt.clone(),
+                                    model: Some(rec.model.clone()),
+                                    model_version: rec.model_version.clone(),
+                                    result: serde_json::Value::String(rec.text.clone()),
+                                    chunk_boundaries: Some(rec.bounds.clone()),
                                     engine: None,
                                     device: None,
                                 });
@@ -1384,41 +1390,41 @@ impl Runtime {
                         }
                         Some((
                             Ok(chunk),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
+                            (inner, rec, journal_label),
                         ))
                     }
                     Some(Err(e)) => {
-                        finished = true;
+                        rec.finished = true;
                         Some((
                             Err(e),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
+                            (inner, rec, journal_label),
                         ))
                     }
                     None => {
                         // Provider ended without a done marker:
                         // record what we have.
-                        finished = true;
+                        rec.finished = true;
                         if let Some(label) = &journal_label {
-                            if let Err(error) = runtime.journal_record(label, &serde_json::json!({ "response": text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": bounds })) {
-                                return Some((Err(error), (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label)));
+                            if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": rec.bounds })) {
+                                return Some((Err(error), (inner, rec, journal_label)));
                             }
                         }
-                        runtime.record_model_usage(
-                            &prompt_name,
-                            &model_name,
-                            runtime.llms.adapter_name_for_model(&model_name),
+                        rec.runtime.record_model_usage(
+                            &rec.prompt,
+                            &rec.model,
+                            rec.runtime.llms.adapter_name_for_model(&rec.model),
                             crate::llm::TokenUsage::default(),
                         );
-                        let tracer = &runtime.tracer;
+                        let tracer = &rec.runtime.tracer;
                         if tracer.is_enabled() {
                             tracer.emit(TraceEvent::LlmResult {
                                 ts_ms: now_ms(),
                                 run_id: tracer.run_id().to_string(),
-                                prompt: prompt_name.clone(),
-                                model: Some(model_name.clone()),
-                                model_version: model_version.clone(),
-                                result: serde_json::Value::String(text.clone()),
-                                chunk_boundaries: Some(bounds.clone()),
+                                prompt: rec.prompt.clone(),
+                                model: Some(rec.model.clone()),
+                                model_version: rec.model_version.clone(),
+                                result: serde_json::Value::String(rec.text.clone()),
+                                chunk_boundaries: Some(rec.bounds.clone()),
                                 engine: None,
                                 device: None,
                             });
@@ -1430,7 +1436,7 @@ impl Runtime {
                                 usage: None,
                                 confidence: None,
                             }),
-                            (inner, text, bounds, finished, runtime, prompt_name, model_name, model_version, journal_label),
+                            (inner, rec, journal_label),
                         ))
                     }
                 }
@@ -2419,6 +2425,58 @@ fn db_query_rows_to_envelope(rows: &crate::db::DbQueryRows) -> serde_json::Value
         })
         .collect();
     serde_json::Value::Array(results)
+}
+
+/// What a live streamed answer has delivered so far, and whether it
+/// reached its end. A stream whose reader left before the end (a loop
+/// that breaks or returns, a client that disconnects) is dropped
+/// unfinished: its record then writes what was received as the call's
+/// result, with the chunk boundaries so far, so the run replays, and
+/// records the call in the usage ledger. Without it the trace held a call
+/// with no result, replaying the run failed, and the ledger had no entry
+/// for a request the provider had answered in part.
+struct StreamRecording {
+    runtime: Runtime,
+    prompt: String,
+    model: String,
+    model_version: Option<String>,
+    text: String,
+    bounds: Vec<u64>,
+    /// Set when the stream ended or failed, each of which records (or,
+    /// for a failure, deliberately does not record) its own result.
+    finished: bool,
+}
+
+impl Drop for StreamRecording {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        // The provider reports a stream's tokens on its last chunk, which
+        // never came. The call is recorded with none, as a stream that
+        // ends without a count is: for a billed provider that is a call
+        // whose cost is unknown, never a call that did not happen.
+        self.runtime.record_model_usage(
+            &self.prompt,
+            &self.model,
+            self.runtime.llms.adapter_name_for_model(&self.model),
+            crate::llm::TokenUsage::default(),
+        );
+        let tracer = &self.runtime.tracer;
+        if tracer.is_enabled() {
+            tracer.emit(TraceEvent::LlmResult {
+                ts_ms: now_ms(),
+                run_id: tracer.run_id().to_string(),
+                prompt: std::mem::take(&mut self.prompt),
+                model: Some(std::mem::take(&mut self.model)),
+                model_version: self.model_version.take(),
+                result: serde_json::Value::String(std::mem::take(&mut self.text)),
+                chunk_boundaries: Some(std::mem::take(&mut self.bounds)),
+                engine: None,
+                device: None,
+            });
+        }
+    }
 }
 
 /// A whole streamed answer cut back into the chunks it arrived in, at the

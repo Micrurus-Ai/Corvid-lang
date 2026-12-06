@@ -422,3 +422,49 @@ async fn a_streamed_answer_in_a_durable_job_is_journaled_and_served_in_its_chunk
     chunks(&second, request()).await;
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+
+/// A stream its reader leaves before the end is recorded when it is
+/// dropped: what was received, with its chunk boundaries, as the call's
+/// result, so the run replays; and a ledger entry with no tokens, which
+/// for a billed provider is a call whose cost is unknown. The trace once
+/// held a call with no result, and the ledger nothing.
+#[tokio::test]
+async fn a_stream_left_before_its_end_is_recorded_when_dropped() {
+    use futures::StreamExt;
+    let dir = tempfile::tempdir().unwrap();
+    let traced = dir.path().join("left.jsonl");
+    let runtime = Runtime::builder()
+        .llm(Arc::new(TwoChunkStream { asked: Arc::new(std::sync::atomic::AtomicUsize::new(0)), breaks: false }))
+        .default_model("gpt")
+        .model(RegisteredModel::new("gpt").provider("openai").cost_per_token_in(0.01).cost_per_token_out(0.02))
+        .tracer(Tracer::open_path(&traced, "left-run"))
+        .build();
+    let request = LlmRequest {
+        cache_point: None,
+        declared_in: None,
+        prompt: "draft".into(),
+        model: String::new(),
+        rendered: "write to Ana".into(),
+        args: vec![],
+        output_schema: None,
+        sampling: Default::default(),
+        messages: Vec::new(),
+    };
+    let mut stream = runtime.call_llm_stream(request).await.expect("the stream starts");
+    let first = stream.next().await.expect("a chunk").expect("a chunk");
+    assert_eq!((first.delta.as_str(), first.done), ("Dear ", false));
+    drop(stream);
+
+    let results: Vec<(serde_json::Value, Option<Vec<u64>>)> = corvid_trace_schema::read_events_from_path(&traced)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event {
+            TraceEvent::LlmResult { result, chunk_boundaries, .. } => Some((result, chunk_boundaries)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results, vec![(json!("Dear "), Some(vec![5]))], "what was received is the call's result");
+    let records = runtime.llm_usage_records();
+    assert_eq!(records.len(), 1, "the call is in the ledger");
+    assert_eq!((records[0].prompt.as_str(), records[0].completion_tokens), ("draft", 0), "its tokens were never reported");
+}

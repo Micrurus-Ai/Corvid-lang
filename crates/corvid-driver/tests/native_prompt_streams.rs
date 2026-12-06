@@ -218,8 +218,10 @@ async fn a_loop_leaves_a_stream_early_on_both_tiers() {
     assert_eq!(interpreted.as_ref(), "Moons or|Rain");
 
     let binary = built(&source, program, &ir);
+    let native_trace = dir.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"explain": ["Moons orbit far away.", "Rain falls."]}"#)
         .env("CORVID_TEST_MOCK_LLM_STREAM_CHARS", "4")
@@ -231,6 +233,18 @@ async fn a_loop_leaves_a_stream_early_on_both_tiers() {
     assert!(output.status.success(), "{stderr}");
     every_allocation_released(&stderr);
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same pieces before leaving");
+
+    // A run that left its streams early replays: what it read is recorded.
+    let recorded: Vec<String> = std::fs::read_to_string(&native_trace).unwrap().lines().map(|line| line.chars().take(160).collect()).collect();
+    let replayed = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_REPLAY_TRACE_PATH", &native_trace)
+        .env_remove("CORVID_TEST_MOCK_LLM")
+        .env_remove("CORVID_TEST_MOCK_LLM_REPLIES")
+        .output()
+        .unwrap();
+    assert!(replayed.status.success(), "{}\n{recorded:#?}", String::from_utf8_lossy(&replayed.stderr));
+    assert_eq!(String::from_utf8_lossy(&replayed.stdout).trim_end(), interpreted.as_ref(), "the pieces read before leaving replay");
 }
 
 /// A stream that fails midway fails inside the loop on both tiers: a
