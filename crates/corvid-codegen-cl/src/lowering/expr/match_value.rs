@@ -82,16 +82,22 @@ fn match_pattern(
             emit_release(builder, module, runtime, literal);
             (builder.ins().icmp_imm(IntCC::NotEqual, equal, 0), None)
         }
-        // An exact decimal is held as its canonical text, and two texts
-        // can name one amount (`2.5` and `2.50`). So the literal is
-        // compared by the type's own order, the comparison `==` makes
-        // between two of them, never as text.
-        (IrPattern::Literal(corvid_ir::IrLiteral::Decimal(decimal)), Type::Decimal) => {
-            let compare = runtime
-                .decimal_operations
-                .get(&crate::decimal_methods::DecimalOperation::Compare)
-                .ok_or_else(|| CodegenError::cranelift("the comparison a decimal pattern needs was not declared", span))?;
-            let wanted = lower_string_literal(builder, module, runtime, &decimal.to_string(), span)?;
+        // An exact decimal or a duration is held as its canonical text,
+        // and two texts can name one value (`2.5` and `2.50`). So the
+        // literal is compared by the type's own order, the comparison
+        // `==` makes between two of them, never as text.
+        (IrPattern::Literal(corvid_ir::IrLiteral::Decimal(_)), Type::Decimal) | (IrPattern::Literal(corvid_ir::IrLiteral::Duration(_)), Type::Duration) => {
+            let (text, compare) = match pattern {
+                IrPattern::Literal(corvid_ir::IrLiteral::Decimal(decimal)) => {
+                    (decimal.to_string(), runtime.decimal_operations.get(&crate::decimal_methods::DecimalOperation::Compare))
+                }
+                IrPattern::Literal(corvid_ir::IrLiteral::Duration(duration)) => {
+                    (duration.to_string(), runtime.time_operations.get(&crate::time_methods::TimeOperation::DurationCompare))
+                }
+                _ => unreachable!("matched above"),
+            };
+            let compare = compare.ok_or_else(|| CodegenError::cranelift("the comparison a literal pattern needs was not declared", span))?;
+            let wanted = lower_string_literal(builder, module, runtime, &text, span)?;
             let compare = module.declare_func_in_func(*compare, builder.func);
             let call = builder.ins().call(compare, &[value, wanted]);
             let order = builder.inst_results(call)[0];

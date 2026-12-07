@@ -90,11 +90,27 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// A number just read in a pattern, followed by a unit word, is a
+    /// duration literal (`30 seconds -> ...`), as it is in an expression.
+    /// The grammar reference has always listed it (`literal_pattern ::=
+    /// literal`, and a duration is a literal); the parser read only the
+    /// number and then refused the unit word.
+    fn duration_pattern(&mut self, count: String, start: corvid_ast::Span) -> Option<Pattern> {
+        let TokKind::Ident(word) = self.peek() else { return None };
+        corvid_ast::duration_unit(word)?;
+        let unit = word.clone();
+        self.bump();
+        Some(Pattern::Literal { value: Literal::Duration { count, unit }, span: start.merge(self.prev_span()) })
+    }
+
     pub(super) fn parse_pattern(&mut self) -> Result<Pattern, ParseError> {
         let start = self.peek_span();
         match self.peek().clone() {
             TokKind::Int(v) => {
                 self.bump();
+                if let Some(duration) = self.duration_pattern(v.to_string(), start) {
+                    return Ok(duration);
+                }
                 Ok(Pattern::Literal {
                     value: Literal::Int(v),
                     span: start,
@@ -102,6 +118,9 @@ impl<'a> Parser<'a> {
             }
             TokKind::Float { value: v, text } => {
                 self.bump();
+                if let Some(duration) = self.duration_pattern(text.clone(), start) {
+                    return Ok(duration);
+                }
                 Ok(Pattern::Literal {
                     value: Literal::Float { value: v, text },
                     span: start,
