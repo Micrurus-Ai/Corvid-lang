@@ -506,3 +506,43 @@ jobs:
             dist/corvid-*
             dist/SHA256SUMS.txt
             dist/SBOM-SHA256SUMS.txt
+
+  # A scheduled build that fails gates no pull request, so nothing shows it:
+  # in December 2026 the nightly failed for six days before anyone looked.
+  # This says so where the sessions read: one issue, opened by the first
+  # failed scheduled run, commented on by each later one, and closed by the
+  # next run that passes. A manual or tag run reports to whoever started it.
+  report:
+    needs: [prepare, build, checksums, publish]
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the failing-nightly issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          # A day `main` has not moved builds and publishes nothing, which
+          # is neither a failure nor proof the build works again.
+          PUBLISHED: ${{ needs.publish.result == 'success' }}
+          TITLE: The nightly release build is failing
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --repo "$REPO" --state open --search "in:title \"$TITLE\"" \
+            --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ "$FAILED" = "true" ]; then
+            body="The scheduled release build failed at \`${COMMIT:0:7}\`: $RUN_URL
+
+          No nightly was published, so the newest one a person can install is older than \`main\`. Read the failed jobs with \`gh run view ${RUN_URL##*/} --log-failed\`. A fix can be tried on all six platforms without publishing: \`gh workflow run release.yml --ref <branch>\`."
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --repo "$REPO" --body "$body"
+            else
+              gh issue create --repo "$REPO" --title "$TITLE" --body "$body"
+            fi
+          elif [ "$PUBLISHED" = "true" ] && [ -n "$number" ]; then
+            gh issue close "$number" --repo "$REPO" --comment "The scheduled release build passed at \`${COMMIT:0:7}\`: $RUN_URL"
+          fi
