@@ -204,7 +204,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
             return std::ptr::null_mut();
         }
         Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
-            super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+            super::outage::fail_error(super::prompt_exports::prompt_failure(&prompt_name, &e), &e, &prompt_name);
             return std::ptr::null_mut();
         }
     };
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
         Ok(chunks) => chunks,
         Err(e) => {
             panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` replay failed"), &e);
-            super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+            super::outage::fail_error(super::prompt_exports::prompt_failure(&prompt_name, &e), &e, &prompt_name);
             return std::ptr::null_mut();
         }
     };
@@ -373,7 +373,7 @@ impl NativeStream {
                 self.over = true;
                 self.chunks = None;
                 panic_if_replay_runtime_error(&format!("corvid prompt `{}` replay failed", self.prompt), &e);
-                super::outage::fail_error(format!("corvid: prompt `{}`: {e}", self.prompt), &e, &self.prompt);
+                super::outage::fail_error(super::prompt_exports::prompt_failure(&self.prompt, &e), &e, &self.prompt);
                 Err(Failed)
             }
         }

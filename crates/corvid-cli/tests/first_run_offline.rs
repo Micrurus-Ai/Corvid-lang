@@ -102,6 +102,28 @@ fn a_new_projects_ai_step_runs_natively_from_its_recorded_answers() {
     let out = text(&changed);
     assert!(!changed.status.success(), "a changed question is never guessed natively either: {out}");
     assert!(out.contains("`summarize`") && out.contains("--live --record"), "{out}");
+    // The line names the prompt once (first-hour audit, 2026-12-07).
+    assert!(!out.contains("prompt `summarize`: prompt `summarize`"), "{out}");
+}
+
+/// First-hour audit, 2026-12-07: the quickstart said to set a provider's
+/// key and run `--live --record`, which stopped with "no LLM model
+/// configured" and no word about keys. A key alone does not choose a model,
+/// so the refusal says both things a newcomer has to set.
+#[test]
+fn asking_a_live_model_with_none_named_says_what_to_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = new_project(tmp.path());
+    let main = project.join("src/main.cor");
+    let source = std::fs::read_to_string(&main).unwrap().replace("Buy milk.", "Buy bread.");
+    std::fs::write(&main, source).unwrap();
+    for target in ["interp", "native"] {
+        let live = corvid(&project, &["run", "--target", target, "--live", "--record"], &[]);
+        let out = text(&live);
+        assert!(!live.status.success(), "{target}: {out}");
+        assert!(out.contains("CORVID_MODEL") && out.contains("ANTHROPIC_API_KEY"), "{target}: {out}");
+        assert!(out.contains("A key alone does not choose a model"), "{target}: {out}");
+    }
 }
 
 /// First-hour audit: `corvid test` in a new project tests its entry file,
