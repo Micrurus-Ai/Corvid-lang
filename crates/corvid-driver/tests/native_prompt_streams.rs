@@ -60,7 +60,12 @@ impl corvid_runtime::LlmAdapter for Pieces {
         let answer = self.replies.lock().unwrap().get_mut(req.prompt).and_then(VecDeque::pop_front).unwrap_or_default();
         let confidence = self.answer_confidence.get(&format!("{}@{}", req.prompt, req.model)).or_else(|| self.answer_confidence.get(req.prompt)).copied();
         Box::pin(async move {
-            let value = serde_json::Value::String(answer);
+            // A whole answer written as a JSON object is the object, as a
+            // model's structured answer is; anything else is text.
+            let value = match serde_json::from_str::<serde_json::Value>(&answer) {
+                Ok(object @ serde_json::Value::Object(_)) => object,
+                _ => serde_json::Value::String(answer),
+            };
             Ok(match confidence {
                 Some(confidence) => LlmResponse::with_confidence(value, Default::default(), confidence),
                 None => LlmResponse::new(value, Default::default()),
@@ -72,9 +77,10 @@ impl corvid_runtime::LlmAdapter for Pieces {
         req: &'a LlmRequestRef<'a>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<LlmChunkStream, RuntimeError>> + Send + 'a>> {
         self.roles_sent.lock().unwrap().push(req.messages.iter().map(|message| message.role.clone()).collect());
+        // A streamed answer is its text as written, in pieces.
+        let answer = self.replies.lock().unwrap().get_mut(req.prompt).and_then(VecDeque::pop_front).unwrap_or_default();
         Box::pin(async move {
-            let response = self.call(req).await?;
-            let characters: Vec<char> = response.value.as_str().unwrap_or_default().chars().collect();
+            let characters: Vec<char> = answer.chars().collect();
             let mut pieces: Vec<String> = characters.chunks(4).map(|piece| piece.iter().collect()).collect();
             if pieces.is_empty() {
                 pieces.push(String::new());
@@ -892,4 +898,49 @@ async fn a_typed_stream_answered_whole_is_read_item_by_item_on_both_tiers() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "the binary refuses the answer: {stderr}");
     assert!(stderr.contains("a stream of items is answered as"), "{stderr}");
+}
+
+/// A stream of typed items `with repair` is answered whole on both tiers,
+/// so an answer with a malformed item is asked again before any item
+/// reaches the loop: both tiers make the same two calls and read the
+/// repaired items. Native code once refused the clause on a typed stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_typed_stream_is_repaired_whole_on_both_tiers() {
+    let program = "type Review:\n    title: String\n    stars: Int\n\nprompt reviews(topic: String) -> Stream<Review>:\n    with repair 1\n    \"\"\"Review {topic}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for review in reviews(\"films\"):\n        out = out + review.title + \";\"\n    return out\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a typed stream with a repair runs natively");
+
+    // The first answer's second item has no whole number for its stars.
+    let broken = r#"{"items":[{"title":"Up","stars":5},{"title":"Cars","stars":"many"}]}"#;
+    let mended = r#"{"items":[{"title":"Up","stars":5},{"title":"Cars","stars":3}]}"#;
+    let calls = |trace: &std::path::Path| -> usize {
+        read_events_from_path(trace).unwrap().into_iter().filter(|event| matches!(event, TraceEvent::LlmCall { .. })).count()
+    };
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = Arc::new(Pieces::new(&[("reviews", &[broken, mended])]));
+    let runtime = Runtime::builder().llm(adapter.clone()).default_model("mock-1").trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the repair succeeds");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    assert_eq!(interpreted.as_ref(), "Up;Cars;", "no item of the broken answer reached the loop");
+    assert_eq!(calls(runtime.tracer().path()), 2, "one call and one repair");
+
+    let binary = built(&source, program, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = serde_json::json!({ "reviews": [serde_json::from_str::<serde_json::Value>(broken).unwrap(), serde_json::from_str::<serde_json::Value>(mended).unwrap()] }).to_string();
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", &replies)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the repaired items");
+    assert_eq!(calls(&native_trace), 2, "the binary makes one call and one repair");
 }

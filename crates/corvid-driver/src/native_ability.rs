@@ -978,10 +978,7 @@ agent main() -> Int:
             native_ability(&crate::compile_to_ir(&src).unwrap_or_else(|e| panic!("{e:#?}")))
         };
         assert!(typed("").is_ok(), "a stream of typed items runs natively");
-        match typed("    with repair 2\n") {
-            Err(NotNativeReason::PromptClauseNotNative { clause, .. }) => assert_eq!(clause, "a stream of typed items `with repair`"),
-            other => panic!("expected a refusal naming the repair, got {other:?}"),
-        }
+        assert!(typed("    with repair 2\n").is_ok(), "a typed stream with a repair is answered whole natively");
         let returned = "prompt explain(topic: String) -> Stream<String>:\n    \"Explain {topic}\"\n\nagent main() -> Stream<String>:\n    return explain(\"tides\")\n";
         assert_eq!(
             native_ability(&crate::compile_to_ir(returned).unwrap_or_else(|e| panic!("{e:#?}"))),

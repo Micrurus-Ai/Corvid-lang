@@ -75,8 +75,6 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
         // Read as it arrives: only what can be honoured piece by piece.
         // The interpreter answers a typed stream with a repair or a
         // grounded argument whole.
-        } else if typed && prompt.repair_attempts.unwrap_or(0) > 0 {
-            Some("a stream of typed items `with repair`")
         } else if typed && grounded_argument {
             Some("a stream of typed items with a grounded argument")
         } else if prompt.batch {
