@@ -175,6 +175,14 @@ impl<'a> Checker<'a> {
                 self.types.insert(*span, ty);
             }
             Pattern::Literal { value, span } => {
+                // A duration literal is held to the rules it has in an
+                // expression: a calendar unit, or a value with no exact
+                // duration, is the same error here.
+                if let corvid_ast::Literal::Duration { count, unit } = value {
+                    if let Err(message) = crate::duration_literal_value(count, unit) {
+                        self.errors.push(TypeError::new(TypeErrorKind::DurationLiteralInvalid { message }, *span));
+                    }
+                }
                 let lit_ty = literal_type(value);
                 if !lit_ty.is_assignable_to(scrut_ty) && !scrut_ty.is_assignable_to(&lit_ty) {
                     self.errors.push(TypeError::new(

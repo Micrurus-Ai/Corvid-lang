@@ -7,10 +7,12 @@ fn pattern_supported(p: &IrPattern) -> bool {
         IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::None_ => true,
         // A number, a boolean or a text literal, compared with the value:
         // `0 -> ...`, `0.5 -> ...`, `"urgent" -> ...`, `Some(0) -> ...`.
-        // An exact decimal is compared by its type's own equality, as
-        // `==` compares two of them: `2.5` matches `2.50`. (A duration
-        // literal is not a pattern the grammar accepts yet.)
-        IrPattern::Literal(IrLiteral::Int(_) | IrLiteral::Float(_) | IrLiteral::Bool(_) | IrLiteral::String(_) | IrLiteral::Decimal(_)) => true,
+        // An exact decimal or a duration is compared by its type's own
+        // equality, as `==` compares two of them: `2.5` matches `2.50`,
+        // and `90 seconds` matches a minute and a half.
+        IrPattern::Literal(
+            IrLiteral::Int(_) | IrLiteral::Float(_) | IrLiteral::Bool(_) | IrLiteral::String(_) | IrLiteral::Decimal(_) | IrLiteral::Duration(_),
+        ) => true,
         IrPattern::Some_(p) | IrPattern::Ok_(p) | IrPattern::Err_(p) => pattern_supported(p),
         IrPattern::Variant { args, .. } => args.iter().all(pattern_supported),
         _ => false,
@@ -80,7 +82,7 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
     // compared like a plain one; a name an arm binds is the grounded value.
     let grounded_number = crate::grounded_scalar(ty);
     (grounded_number
-        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal))
+        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
         && !arms.is_empty()
         && arms.iter().all(|arm| {
             pattern_supported(&arm.pattern)

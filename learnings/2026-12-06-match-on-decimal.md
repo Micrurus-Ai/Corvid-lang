@@ -12,4 +12,4 @@ This now works, with `corvid run` and `corvid build`. Before, the checker refuse
 
 An arm matches by value, not by how the literal was written: `2.5` matches `2.50`. A literal inside `Some(...)` works the same way.
 
-Not possible yet, on either tier: a duration literal as a pattern (`90 seconds -> ...`). Compare a duration with `==` in an `if` instead.
+A duration literal as a pattern (`90 seconds -> ...`) works too, since later the same day: see the entry on matching a duration.

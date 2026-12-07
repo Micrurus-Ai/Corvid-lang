@@ -37,6 +37,18 @@ agent tier(price: Decimal) -> String:
         -1.25 -> "owed"
         _ -> "other"
 
+agent wait(delay: Duration) -> String:
+    return match delay:
+        90 seconds -> "ninety"
+        2 minutes -> "two"
+        _ -> "other"
+
+agent pause(found: Option<Duration>) -> String:
+    return match found:
+        Some(1.5 hours) -> "long"
+        Some(other) -> "some"
+        None -> "none"
+
 agent refund(found: Option<Decimal>) -> String:
     return match found:
         Some(0.0) -> "nothing"
@@ -53,4 +65,7 @@ agent main() -> Bool:
     # 2.50 is 2.5.
     tiers = tier(0.0) == "free" and tier(2.50) == "small" and tier(1.25 + 1.25) == "small" and tier(-1.25) == "owed" and tier(9.99) == "other"
     refunds = refund(Some(0.00)) == "nothing" and refund(Some(4.20)) == "some" and refund(None) == "none"
-    return sizes and answers and labels and nested and grades and tiers and refunds
+    # A duration is compared by value too: a minute and a half is 90 seconds.
+    waits = wait(90 seconds) == "ninety" and wait(1 minutes + 30 seconds) == "ninety" and wait(120 seconds) == "two" and wait(5 seconds) == "other"
+    pauses = pause(Some(90 minutes)) == "long" and pause(Some(1 seconds)) == "some" and pause(None) == "none"
+    return sizes and answers and labels and nested and grades and tiers and refunds and waits and pauses

@@ -2012,8 +2012,7 @@ impl<'a> Lowerer<'a> {
                 corvid_ast::Literal::String(s) => IrLiteral::String(s.clone()),
                 corvid_ast::Literal::Bool(b) => IrLiteral::Bool(*b),
                 corvid_ast::Literal::Nothing => IrLiteral::Nothing,
-                // A pattern is parsed by its own grammar, which reads no
-                // duration literal; this keeps the match total.
+                // A duration literal the checker held to an exact value.
                 corvid_ast::Literal::Duration { count, unit } => IrLiteral::Duration(
                     corvid_types::duration_literal_value(count, unit).unwrap_or(corvid_time::Duration::ZERO),
                 ),
