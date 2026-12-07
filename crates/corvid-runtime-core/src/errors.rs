@@ -392,7 +392,7 @@ impl fmt::Display for RuntimeError {
             ),
             Self::NoModelConfigured => write!(
                 f,
-                "no LLM model configured. Set CORVID_MODEL, add `default_model = \"...\"` to corvid.toml, or pass `model=` per call."
+                "no model is named, so there is none to ask. Set CORVID_MODEL to a model of the provider whose key you set (ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY), add `default_model = \"...\"` to corvid.toml, or pass `model=` per call. A key alone does not choose a model: which model answers, and at what price, is yours to say."
             ),
             Self::ModelCatalogParse { path, message } => write!(
                 f,

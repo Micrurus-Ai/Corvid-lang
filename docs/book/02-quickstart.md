@@ -71,11 +71,15 @@ The run stops, naming the prompt and the question it has no recorded answer for,
 
 ## Step 3 — Connect a model
 
-Set a provider's key, such as `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and record the model's answer:
+Set a provider's key and name one of its models, then record the model's answer. With an Anthropic key:
 
 ```sh
+export ANTHROPIC_API_KEY=your-key
+export CORVID_MODEL=claude-haiku-5-5
 corvid run --live --record
 ```
+
+In PowerShell use `$env:ANTHROPIC_API_KEY = "your-key"` and `$env:CORVID_MODEL = "claude-haiku-5-5"`. With an OpenAI key, set `OPENAI_API_KEY` and one of OpenAI's model names. A key alone does not choose a model: Corvid never picks which model you pay for.
 
 The model answers, and its answer is written to `answers/summarize.jsonl`, so the next `corvid run` answers offline again. To ask the model on every run, change `answers = "recorded"` to `answers = "live"` in `corvid.toml`. `corvid run` then prints which provider and model answered. To pick a model, set `CORVID_MODEL`. For an OpenAI-compatible local server, use `CORVID_MODEL=openai-compat:http://127.0.0.1:PORT/v1:MODEL`.
 

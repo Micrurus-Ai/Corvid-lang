@@ -110,3 +110,27 @@ What worked:
 | 18 | 1 | **The README's install command installs an old build.** As written, it installs `latest`, the newest stable release, which is the old `corvid 0.0.1`. Its `corvid doctor` fails on a fresh machine ("cargo not found"). | Fixed by the launch: publishing `v0.2.0` makes it `latest`. Until then the README's command is right for the launch and wrong for today, and nothing should change it. |
 | 19 | 7 | The missing-`traces:` error said recording each request "is on the roadmap (lineage L3b)", but the `traces:` block that records them is built. | Fixed: the message offers both (`a traces: block to record them, or traces: none`), and the hint shows a block that compiles (`location: env("TRACE_DIR")`, `keep: 720 hours`). |
 | 20 | 1 | Found with run 4's installer work: an unknown `CORVID_VERSION` fell through to the source build and died inside `git clone` ("Remote branch … not found"), and the installer workflow's smoke jobs relied on a made-up tag to force a source build. | Fixed: both installers refuse a version that is neither a release nor a tag by name, before cloning (`… has no release or tag named …; check CORVID_VERSION, or use latest or nightly`). The smoke jobs build from source with `--from-source` / `-FromSource` and the newest nightly, and the Linux job checks the refusal. |
+
+## Run 5: Linux, a CLI built from `main` at `9b1be216`, 2026-12-07
+
+Run by the Windows session in an empty `HOME` with no provider key and no `CORVID_MODEL`. It was made against a source build because no current nightly existed: the scheduled release build had failed since 2026-12-01 (stumbles 21 to 24). So step 1, install, is not covered, and timings that depend on the build kind are not recorded. Steps 2, 3, 5, 6, 7 and 8 were run; step 4, the editor, needs a desktop.
+
+What worked:
+- **Doctor** says the first run is ready and lists every optional piece with how to get it.
+- **First project:** `corvid new notes && cd notes && corvid run` prints the greeting and the summary with no key; the second run takes 0.1 s. `corvid test` passes, `corvid trace list` lists both runs, and `corvid replay` prints the first run's timestamp.
+- **A changed question** is refused, naming the prompt, the command that records an answer, and the file it is kept in.
+- **A served app:** `corvid new site --web`, `corvid check`, `corvid test` and `corvid serve` work, and `GET /` answers the page.
+- **The tour:** `shared-actions`, `dynamic-fan-out` and `cost-budgets` each load and open their prompt.
+- **Wrong on purpose:** a type error, a `server` with no `traces:` and a `@budget` exceeded each name the problem and the fix.
+- **Ship:** `corvid ship --plan` refuses a project that answers from recorded answers and says what to set.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 21 | 1 | **No current build to install.** The newest nightly was six days old: the release build had failed every day since 2026-12-01 on five of six platforms, and nothing showed it. | Fixed 2026-12-06 and 2026-12-07 (stumbles 22 to 24, and the reading-list check). Filed: the scheduled run opens an issue when it fails (backend roadmap, launch section). |
+| 22 | 2 | **On stock Ubuntu the first `corvid run` failed:** "`cc` (linker) is not installed … Without one, `corvid run` runs the program with the interpreter". The message promised a fallback the tool did not make. Found by the release check's clean container. | Fixed: `corvid run` runs the program on the interpreter and says what to install. `corvid build` and `--target native` still need the compiler. |
+| 23 | 2 | On macOS `corvid build` failed to link: `Undefined symbols: _MTLCreateSystemDefaultDevice`. | Fixed: the link names Metal when the runtime has the GPU model engine. Shown by an unpublished release run on both macOS targets. |
+| 24 | 5 | The reading-list example did not compile: one served file imports another, and both declare `traces:`. | Fixed: an imported module that is itself a served program keeps its declaration; the importing program's is the one read. A test compiles the example on every pull request. |
+| 25 | 3 | **The quickstart's "connect a model" step failed as written.** It said to set a provider's key and run `corvid run --live --record`. With a key and nothing else, the run stops: "no LLM model configured. Set CORVID_MODEL, …". A key alone does not choose a model, and neither the chapter nor the message said so; the message did not mention keys at all. | Fixed: the chapter sets the key and `CORVID_MODEL` together, with the PowerShell form. The message names both and says why a key does not choose a model. Corvid still never picks the model you pay for. |
+| 26 | 3 | After changing the notes, the native run's refusal named the prompt twice: "prompt `summarize`: prompt `summarize` has no recorded answer". | Fixed: a reason that already opens with the prompt's name is not named again (one function, every native prompt failure). |
+
+Still to do: this run again against a published nightly, install step included, on Linux and on Windows (FH-1, FH-2), once the release build publishes one.

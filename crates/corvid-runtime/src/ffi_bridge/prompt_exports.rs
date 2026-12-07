@@ -257,7 +257,7 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
         Ok(chosen) => i64::from(std::ptr::eq(chosen, variant)),
         Err(e) => {
             panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
-            super::outage::fail(format!("corvid: prompt `{prompt_name}`: {e}"), None);
+            super::outage::fail(prompt_failure(&prompt_name, &e), None);
             0
         }
     }
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
     match selected {
         Ok(model) => crate::ffi_bridge::string_from_rust(model),
         Err(e) => {
-            super::outage::fail(format!("corvid: prompt `{prompt_name}`: {e}"), None);
+            super::outage::fail(prompt_failure(&prompt_name, &e), None);
             crate::ffi_bridge::string_from_rust(String::new())
         }
     }
@@ -482,9 +482,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 unsafe { payload.write(answer.bits) };
                 0
             }
-            Err(EnsembleFailure::Stop(message)) => fail(format!("corvid: prompt `{prompt_name}`: {message}"), None, payload),
+            Err(EnsembleFailure::Stop(message)) => fail(prompt_failure(&prompt_name, &message), None, payload),
             Err(EnsembleFailure::Call(e)) => {
-                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
                 unsafe { payload.write(0) };
                 0
             }
@@ -499,7 +499,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     if route_arm == -2 {
         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
         let error = crate::RuntimeError::NoMatchingRoute { prompt: prompt_name.clone() };
-        return fail(format!("corvid: prompt `{prompt_name}`: {error}"), None, payload);
+        return fail(prompt_failure(&prompt_name, &error), None, payload);
     }
     // A routed prompt records which arm chose its model, through the
     // selection the interpreter makes too. A `rollout` (-3) chose its
@@ -521,7 +521,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             None,
         ) {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+            return fail(prompt_failure(&prompt_name, &e), None, payload);
         }
     }
     // A `progressive` prompt asks each stage's model in turn and keeps the
@@ -557,7 +557,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             Some(stage_index),
         ) {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+            return fail(prompt_failure(&prompt_name, &e), None, payload);
         }
     }
     // The conversation as this stage's model is sent it: history is
@@ -573,7 +573,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         }
         Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+            super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
             unsafe { payload.write(0) };
             return 0;
         }
@@ -603,14 +603,14 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // interpreter.
                     if let Err(e) = charge_declared_when_unpriced(state, &model, response.usage, declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                        return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+                        return fail(prompt_failure(&prompt_name, &e), None, payload);
                     }
                 }
                 response.value
             }
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
                 unsafe { payload.write(0) };
                 return 0;
             }
@@ -652,7 +652,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             answer.discard();
                             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                             let message = crate::judged_guard::judged_guard_could_not_run(&prompt_name, &reason);
-                            return fail(format!("corvid: prompt `{prompt_name}`: {message}"), None, payload);
+                            return fail(prompt_failure(&prompt_name, &message), None, payload);
                         }
                     }
                 }
@@ -739,7 +739,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             Ok(selected) => selected,
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                                return fail(format!("corvid: prompt `{prompt_name}`: {e}"), None, payload);
+                                return fail(prompt_failure(&prompt_name, &e), None, payload);
                             }
                         };
                         let stronger_sampling = crate::llm::SamplingParams { temperature: to.temperature, top_p: to.top_p, max_tokens: to.max_tokens };
@@ -747,7 +747,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             Ok(response) => response,
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                                super::outage::fail_error(format!("corvid: prompt `{prompt_name}`: {e}"), &e, &prompt_name);
+                                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
                                 unsafe { payload.write(0) };
                                 return 0;
                             }
@@ -820,4 +820,31 @@ fn fail(message: String, caught: Option<super::outage::Caught>, payload: *mut i6
     super::outage::fail(message, caught);
     unsafe { payload.write(0) };
     0
+}
+
+/// The line a prompt's failure prints: the prompt's name, then the reason.
+/// A reason that already opens with the prompt's name (a missing recorded
+/// answer does) is not named twice.
+pub(super) fn prompt_failure(prompt: &str, reason: &dyn std::fmt::Display) -> String {
+    let reason = reason.to_string();
+    if reason.starts_with(&format!("prompt `{prompt}`")) {
+        format!("corvid: {reason}")
+    } else {
+        format!("corvid: prompt `{prompt}`: {reason}")
+    }
+}
+
+#[cfg(test)]
+mod prompt_failure_tests {
+    use super::prompt_failure;
+
+    /// A newcomer who changes the starter's notes reads this line first.
+    #[test]
+    fn a_reason_that_names_the_prompt_is_not_named_twice() {
+        let missing = "prompt `summarize` has no recorded answer for what it asked";
+        assert_eq!(prompt_failure("summarize", &missing), format!("corvid: {missing}"));
+        assert_eq!(prompt_failure("summarize", &"the model is down"), "corvid: prompt `summarize`: the model is down");
+        // Another prompt's name at the start is a different prompt's failure.
+        assert_eq!(prompt_failure("summarize", &"prompt `other` failed"), "corvid: prompt `summarize`: prompt `other` failed");
+    }
 }
