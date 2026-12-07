@@ -59,3 +59,47 @@ One difference underneath that a page could observe: a compiled stream is pulled
 3. A stream that a model escalates (`escalate_to`) or routes (`route:`) is answered whole and arrives as one `chunk`, on both tiers. Does a streamed view need to know that it will get one piece, for its loading state?
 
 **Answer:**
+
+---
+
+## 3. An AI step in the `--web` starter (added 2026-12-06)
+
+`corvid new notes` runs an AI step with no account: its prompt is answered from `answers/`. `corvid new notes --web` shows a page that says "Hello, Corvid!" and calls no model, so the web first hour never reaches the AI step. The first-run plan ([first run without an API key](first-run-offline.md), slice F3b) asks for the web starter to use recorded answers too. `corvid serve` already answers from them.
+
+The web starter is yours ([a web project from the first command](frontend-web-starter.md) says "the app declares no assistant actions"), so this is asked rather than built. What backend would change, in `web_starter.cor` and the scaffold only:
+
+```corvid
+import "std:ui" as ui
+
+type Summary:
+    text: String
+    urgent: Bool
+
+prompt summarize(notes: String) -> Summary:
+    """
+    Summarize these notes in one sentence and say whether anything is urgent: {notes}
+    """
+
+fn welcome_page(summary: String) -> String:
+    return ui.page("Welcome", [ui.text("Hello, Corvid!"), ui.text("Summary: " + summary)])
+
+traces: none
+
+server site:
+    route GET "/" -> html:
+        summary = summarize("Report due Friday. Call the bank. Buy milk.")
+        return welcome_page(summary.text)
+
+test welcome_message:
+    assert welcome_page("x").contains("Hello, Corvid!")
+```
+
+The prompt and its recorded answer are the ones the plain starter already ships, so the `answers/` folder and `[models] answers = "recorded"` stay in a web project instead of being removed. No assistant action is declared: the route calls a prompt, as any backend code may.
+
+**Questions:**
+1. May the web starter's page carry this second line, or do you want the AI step somewhere else (a second route, a form the visitor submits)?
+2. Does anything in your F16 checks (the rendering test, the hosted Edge check) depend on the page holding exactly one text?
+
+**Building starts 2026-12-08** with no objection by then, as for the items above.
+
+**Answer:**

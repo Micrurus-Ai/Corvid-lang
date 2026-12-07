@@ -474,6 +474,60 @@ mod tests {
         assert_eq!((last.completed, last.running, last.closed), (2, 0, true));
     }
 
+    /// Live progress of a native fan-out (FP-5): the group is labelled as
+    /// the interpreter labels it, and with the first item held open under
+    /// `at most 2`, a watcher sees the other two of three finish, one after
+    /// the other in the second slot, before the held item is released.
+    #[test]
+    fn a_native_fan_out_reports_its_items_as_they_finish() {
+        // A group writes the process-wide outage state, so it runs alone.
+        let _serial = super::super::outage::tests_serial();
+        use crate::run_progress::RunProgress;
+        let rt = tokio();
+        let handle = rt.handle().clone();
+        let progress = RunProgress::new("r-native-fan-out");
+        let runtime = Arc::new(Runtime::builder().build().with_run_progress(progress.clone()));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let watcher = {
+            let progress = progress.clone();
+            let release = release.clone();
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                let seen = loop {
+                    let snapshot = progress.snapshot();
+                    if let Some(group) = snapshot.groups.first().filter(|group| group.completed == 2) {
+                        break Some((group.label.clone(), group.total, group.running, group.completed, group.closed));
+                    }
+                    if std::time::Instant::now() > deadline {
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                release.notify_one();
+                seen
+            })
+        };
+        let held = {
+            let handle = handle.clone();
+            let release = release.clone();
+            Box::new(move || {
+                wait(&handle, async move { release.notified().await });
+                1_i64
+            }) as Box<dyn FnOnce() -> i64>
+        };
+        let quick = |answer: i64| Box::new(move || answer) as Box<dyn FnOnce() -> i64>;
+        let plans = [plan("lead[0]"), plan("lead[1]"), plan("lead[2]")];
+        let run = run_group(&handle, &runtime, GroupForm::FanOut { var: "lead" }, Some(2), &plans, vec![held, quick(2), quick(3)], |_| ArmOutcome::Completed);
+        assert_eq!(
+            watcher.join().unwrap(),
+            Some(("parallel for lead".to_string(), 3, 1, 2, false)),
+            "two of three finished while the first was held"
+        );
+        assert_eq!(run.outcomes, [ArmOutcome::Completed, ArmOutcome::Completed, ArmOutcome::Completed]);
+        let last = progress.snapshot().groups[0].clone();
+        assert_eq!((last.completed, last.running, last.closed), (3, 0, true));
+    }
+
     /// Two arms, the second finishing first: each arm's steps land in its own
     /// buffer, and the trace reads in arm order. Each arm's model spend is
     /// charged to the code that started the group, and recorded per arm.
