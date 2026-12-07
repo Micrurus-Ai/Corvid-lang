@@ -247,6 +247,10 @@ fn unsupported_in_expr(ir: &IrFile, expr: &IrExpr) -> Option<String> {
         // A method reads the number and its result carries the sources
         // (GM-4b). One whose result is not grounded would drop them
         // unseen, and the checker types no such call.
+        // Its JSON form, sources included, is written by the encoder both
+        // tiers share, which reads the number out of its heap value.
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, args }
+            if args.is_empty() && grounded_scalar(&receiver.ty) => {}
         IrExprKind::BuiltinMethod { kind, receiver, args } => {
             use corvid_types::BuiltinMethodKind::{ListAppend, ListFirst, ListLast, ListLength};
             // A list of grounded numbers is appended to and read
