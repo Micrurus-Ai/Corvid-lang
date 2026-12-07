@@ -33,7 +33,7 @@ The results go in `docs/proposals/first-hour-audit-results.md`, one section per 
 
 ## Slices
 
-- [ ] FH-1. Windows: a run on a fresh user account, then fix what it found.
-- [ ] FH-2. Linux (Ubuntu): a run in a fresh container, then fix what it found.
+- [x] FH-1. Windows: done 2026-12-07, in two parts. Run 6 walked the steps on the release candidate archive, and run 7 used the real installer against the first `0.2.0` nightly, into an empty `CORVID_HOME` on a machine with no C compiler. Not covered: a fresh user account as such, and the editor step, which needs a desktop session.
+- [x] FH-2. Linux (Ubuntu): done 2026-12-07 in fresh `ubuntu:24.04` containers (runs 5 to 7): the README's install command against the `0.2.0` nightly, then every step but the editor. What it found is fixed or filed in the results.
 - [x] FH-3. macOS: a run by the Mac session on a fresh account, then fix what it found. Run 3, 2026-11-29: eight stumbles, four fixed, four filed or passed to their owners ([results](first-hour-audit-results.md#run-3-macos-simulated-clean-environment-against-nightly-2026-11-29-9d7d4ec)).
 - [ ] FH-4. A second run on each OS after the fixes, then again after B24.

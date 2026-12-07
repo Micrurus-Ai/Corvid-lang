@@ -150,3 +150,20 @@ The no-compiler fallback (stumble 22) is what made the first run work on both: n
 | 29 | 2 | With no C compiler, every `corvid run` printed a line as long as the install instructions for one. | Fixed: one short line that points at `corvid doctor`, which already says how. |
 
 Still to do: the installer scripts against a published build on Linux and Windows, the editor step, and macOS.
+
+## Run 7: the installers against `nightly-2026-12-07-dbed2d1`, Linux and Windows, 2026-12-07
+
+The first nightly since 2026-11-30, and the first build that calls itself `0.2.0`. Run by the Windows session with the README's install commands and `CORVID_VERSION=nightly`: on Linux in a fresh `ubuntu:24.04` container holding only `curl`, and on Windows with `CORVID_HOME` pointed at an empty directory and the profile and editor steps turned off, so the machine it ran on was left alone. This covers step 1, which runs 5 and 6 could not.
+
+What worked:
+- **Linux install:** 31 seconds from the command to "Corvid installed". A new shell finds `corvid`, and `corvid --version` prints `corvid 0.2.0 (dbed2d1, 2026-12-07)`.
+- **Windows install:** the installer resolves the newest nightly, downloads and unpacks it, runs `corvid doctor` and prints how to use the installation. `corvid --version` prints `0.2.0`.
+- **After the install, on both:** doctor (with this system's own hints), the first project and its AI step with no key, `corvid test`, the web starter's `corvid check`, and `--live` with no model named answering with what to set.
+- **With a compiler added on Linux** (`gcc`): `corvid run` builds and runs the starter natively, and `corvid build` writes `target/bin/main`.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 30 | 1 | **The Windows download shows nothing while it runs.** The archive is 228 MB. On the slow link this ran on it took nine minutes, with "Downloading corvid-x86_64-pc-windows-msvc.zip" as the only line. On a fast link it is under a minute, but a newcomer cannot tell a slow download from a hung one. | Filed (backend roadmap, launch section): show progress, and say the size before starting. |
+| 31 | 2 | **With a C compiler, the first `corvid run` is silent for about ten seconds** while it links the starter against the runtime; without one it answers in 40 ms. Later runs are fast. | Filed (backend roadmap, launch section): say that a first build is being made when it takes more than a moment. |
+
+Neither stops a newcomer, so neither is fixed before this record is written. Still to do: the editor step, and macOS, where the release build's own install-and-run check on both macOS targets is the evidence while the Mac session is off.
