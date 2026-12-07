@@ -5,6 +5,7 @@ mod binop;
 mod constructors;
 mod decimal;
 mod grounded_number;
+mod grounded_option;
 mod match_value;
 mod operand;
 mod overflow;
@@ -20,6 +21,7 @@ pub(super) use constructors::{
     lower_result_constructor, lower_string_literal, lower_struct_constructor,
 };
 pub(super) use grounded_number::{attach_gathered_sources, give_sources, lower_grounded_operator, read_grounded_number, take_grounded_number, ungrounded};
+pub(super) use grounded_option::{hold_grounded_option, take_grounded_option};
 pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
@@ -194,7 +196,7 @@ fn lower_grounded_method(
     };
     let result = lower_expr(builder, &call, current_return_ty, &numbers, scope_stack, func_ids_by_def, module, runtime)?;
     // A number or boolean result becomes a grounded number (GM-4a).
-    Ok(attach_gathered_sources(builder, module, runtime, result, &call.ty))
+    attach_gathered_sources(builder, module, runtime, result, &call.ty)
 }
 
 pub(super) fn lower_expr(
@@ -1084,6 +1086,11 @@ pub(super) fn lower_expr(
             if crate::grounded_scalar(&value.ty) {
                 return Ok(take_grounded_number(builder, module, runtime, grounded, &expr.ty));
             }
+            // A grounded `Option` is a heap value holding the option
+            // (GO-1): the option is read out and the holder released.
+            if crate::grounded_option(&value.ty) {
+                return Ok(take_grounded_option(builder, module, runtime, grounded, &expr.ty));
+            }
             Ok(grounded)
         }
         IrExprKind::Call { kind, callee_name, args } => match kind {
@@ -1490,7 +1497,7 @@ pub(super) fn lower_expr(
             // is released and attached to the field. A number or boolean
             // field becomes a grounded number (GM-4a).
             let field_val = if matches!(target.ty, Type::Grounded(_)) {
-                give_sources(builder, module, runtime, struct_ptr, field_val, &field_meta.ty)
+                give_sources(builder, module, runtime, struct_ptr, field_val, &field_meta.ty)?
             } else {
                 field_val
             };
@@ -1596,7 +1603,7 @@ pub(super) fn lower_expr(
                 if let Some(cell) = grounded_idx {
                     builder.ins().call(add, &[cell]);
                 }
-                attach_gathered_sources(builder, module, runtime, elem_val, &elem_ty)
+                attach_gathered_sources(builder, module, runtime, elem_val, &elem_ty)?
             } else {
                 elem_val
             };

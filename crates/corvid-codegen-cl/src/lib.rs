@@ -32,6 +32,8 @@ pub mod grounded_number;
 pub mod untrusted;
 pub use untrusted::untainted_operation;
 pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
+pub mod grounded_option;
+pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
@@ -113,6 +115,14 @@ pub fn compile_to_object(
     if let Some(found) = unsupported_grounded_number_use(ir) {
         return Err(CodegenError::not_supported(
             format!("{found}: native code does not carry a grounded number's sources there yet"),
+            span_zero(),
+        ));
+    }
+    // A grounded `Option` is a heap value holding the option, and only
+    // the uses listed in `grounded_option` are lowered as one (GO-1).
+    if let Some(found) = unsupported_grounded_option_use(ir) {
+        return Err(CodegenError::not_supported(
+            format!("{found}: native code does not carry a grounded `Option`'s sources there yet"),
             span_zero(),
         ));
     }

@@ -675,6 +675,12 @@ fn shown_result<'a>(
     return_ty: &'a Type,
     result: ClValue,
 ) -> (&'a Type, ClValue) {
+    // A grounded `Option` is a heap value too (GO-1): the option is read
+    // out and shown as a plain one.
+    if crate::grounded_option(return_ty) {
+        let plain = super::expr::ungrounded(return_ty);
+        return (plain, super::expr::take_grounded_option(builder, module, runtime, result, plain));
+    }
     if !crate::grounded_scalar(return_ty) {
         return (return_ty, result);
     }

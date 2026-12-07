@@ -668,7 +668,7 @@ fn lower_for(
         // The copy is what the loop reads its items' sources from, so it
         // is given the list's before the list is let go.
         if grounds_items {
-            super::expr::give_sources(builder, module, runtime, iter_ptr, copy, &iter.ty);
+            super::expr::give_sources(builder, module, runtime, iter_ptr, copy, &iter.ty)?;
         }
         emit_release(builder, module, runtime, iter_ptr);
         copy
@@ -780,7 +780,7 @@ fn lower_for(
     // An item nothing reads is given no sources: a grounded number would
     // be made only to be dropped.
     let elem_val = if grounds_items && uses_item {
-        super::expr::give_sources(builder, module, runtime, iter_ptr, elem_val, &slot_ty)
+        super::expr::give_sources(builder, module, runtime, iter_ptr, elem_val, &slot_ty)?
     } else {
         elem_val
     };

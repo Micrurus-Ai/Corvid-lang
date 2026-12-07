@@ -297,11 +297,21 @@ pub fn collect_option_types(ir: &IrFile) -> Vec<Type> {
                 visit(ok, seen, order);
                 visit(err, seen, order);
             }
+            // A grounded `Option` is held in the wrapper a `Some` of an
+            // `Option` of it has (GO-1), so that wrapper is emitted too.
+            Type::Grounded(inner) => {
+                visit(inner, seen, order);
+                if crate::grounded_option(ty) {
+                    let holder = crate::grounded_option::grounded_option_holder(inner);
+                    if seen.insert(holder.clone()) {
+                        order.push(holder);
+                    }
+                }
+            }
             Type::List(inner)
             | Type::Partial(inner)
             | Type::ResumeToken(inner)
             | Type::Weak(inner, _)
-            | Type::Grounded(inner)
             | Type::Tainted(inner) => visit(inner, seen, order),
             Type::Function { params, ret, .. } => {
                 for param in params {
