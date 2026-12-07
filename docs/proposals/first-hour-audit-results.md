@@ -163,8 +163,8 @@ What worked:
 
 | # | Step | What a newcomer saw | Fix |
 | --- | --- | --- | --- |
-| 30 | 1 | **The Windows download shows nothing while it runs.** The archive is 228 MB. On the slow link this ran on it took nine minutes, with "Downloading corvid-x86_64-pc-windows-msvc.zip" as the only line. On a fast link it is under a minute, but a newcomer cannot tell a slow download from a hung one. | Filed (backend roadmap, launch section): show progress, and say the size before starting. |
-| 31 | 2 | **With a C compiler, the first `corvid run` is silent for about ten seconds** while it links the starter against the runtime; without one it answers in 40 ms. Later runs are fast. | Filed (backend roadmap, launch section): say that a first build is being made when it takes more than a moment. |
+| 30 | 1 | **The Windows download shows nothing while it runs.** The archive is 228 MB. On the slow link this ran on it took nine minutes, with "Downloading corvid-x86_64-pc-windows-msvc.zip" as the only line. On a fast link it is under a minute, but a newcomer cannot tell a slow download from a hung one. | Fixed 2026-12-07. It was not the link: Windows PowerShell's progress bar slows a large download many times over. The installer says the size and downloads with the bar off: 17 seconds where it had taken 510. |
+| 31 | 2 | **With a C compiler, the first `corvid run` is silent for about ten seconds** while it links the starter against the runtime; without one it answers in 40 ms. Later runs are fast. | Fixed 2026-12-07: a build that takes more than a second and a half says so in one line. |
 
 Neither stops a newcomer, so neither is fixed before this record is written. Still to do: the editor step, and macOS, where the release build's own install-and-run check on both macOS targets is the evidence while the Mac session is off.
 

@@ -210,6 +210,56 @@ pub fn run_with_target(
     }
 }
 
+/// What `corvid run` says when a program's native binary takes more than
+/// a moment to make. A first build links the program against the runtime,
+/// about ten seconds of nothing on a fresh machine; later runs of the same
+/// source reuse the binary and say nothing.
+const FIRST_BUILD_NOTE: &str = "↻ building this program's native binary; later runs reuse it";
+
+/// How long a build may take before it is mentioned.
+const QUIET_BUILD: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Runs `work`, calling `say` once if it is still running after `quiet`.
+/// Work that finishes sooner, a cached binary or a link that fails at once
+/// for want of a compiler, says nothing.
+fn when_slow<T>(quiet: std::time::Duration, say: impl FnOnce() + Send + 'static, work: impl FnOnce() -> T) -> T {
+    let (finished, wait) = std::sync::mpsc::channel::<()>();
+    let watcher = std::thread::spawn(move || {
+        if wait.recv_timeout(quiet) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            say();
+        }
+    });
+    let result = work();
+    drop(finished);
+    let _ = watcher.join();
+    result
+}
+
+#[cfg(test)]
+mod when_slow_tests {
+    use super::when_slow;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn said_after(work: Duration) -> bool {
+        let said = Arc::new(AtomicBool::new(false));
+        let flag = said.clone();
+        let answer = when_slow(Duration::from_millis(100), move || flag.store(true, Ordering::SeqCst), || {
+            std::thread::sleep(work);
+            7
+        });
+        assert_eq!(answer, 7, "the work's own answer comes back");
+        said.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn quick_work_says_nothing_and_slow_work_says_so_once() {
+        assert!(!said_after(Duration::from_millis(0)), "a cached binary is not mentioned");
+        assert!(said_after(Duration::from_millis(400)), "a first build is");
+    }
+}
+
 /// Run the native tier; if it fails because this machine has no C
 /// compiler to link with, or because the corvid-runtime
 /// staticlib isn't available on this host, fall back to the
@@ -596,7 +646,7 @@ fn run_via_native_tier(
             connector_env.push(("CORVID_HTTP_ALLOW", policy.allow_list().join(",")));
         }
     }
-    let binary = build_or_get_cached_native(path, source, ir, tools_lib)?.path;
+    let binary = when_slow(QUIET_BUILD, || eprintln!("{FIRST_BUILD_NOTE}"), || build_or_get_cached_native(path, source, ir, tools_lib))?.path;
     // Before every run, cached or not: the cache directory is shared, so
     // the binary's models are placed beside it again (NL-2b).
     crate::build::place_models_beside(path, ir, &binary)?;
