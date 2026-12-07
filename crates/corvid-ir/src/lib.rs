@@ -15,6 +15,7 @@ pub use secret_types::{holds, holds_secret};
 mod type_visit;
 mod provider_cache;
 mod stream_answer;
+pub use stream_answer::streamed_item;
 mod sampling;
 pub use provider_cache::IrCachePoint;
 pub use sampling::IrSampling;

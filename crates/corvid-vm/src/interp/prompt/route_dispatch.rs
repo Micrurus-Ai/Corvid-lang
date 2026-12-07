@@ -73,7 +73,6 @@ impl<'ir> Interpreter<'ir> {
         let mut sources = crate::ProvenanceChain::new();
         let grounded_input = arg_values.iter().fold(false, |held, arg| super::cost::merge_held_provenance(arg, &mut sources) | held);
         !prompt.stream_needs_whole_answer()
-            && prompt.repair_attempts.unwrap_or(0) == 0
             && !prompt.produces_grounded
             && !grounded_input
             && !matches!(item, Type::Grounded(_))

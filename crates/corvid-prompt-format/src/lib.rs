@@ -55,15 +55,10 @@ pub fn reply_schema(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Option<
 /// `{"items": [T, ...]}` (typed prompt streams TS-2).
 pub const STREAM_ITEMS_KEY: &str = "items";
 
-/// The item type of a prompt that streams items, if it does (typed prompt
-/// streams TS-2): `Stream<T>` for any `T` but `String`, which streams text,
-/// and `Partial<_>`, which streams snapshots of one value being written.
-pub fn streamed_item(return_ty: &Type) -> Option<&Type> {
-    match return_ty {
-        Type::Stream(item) if !matches!(**item, Type::String | Type::Partial(_)) => Some(item),
-        _ => None,
-    }
-}
+/// The item type of a prompt that streams items, if it does: the IR's
+/// rule (`corvid_ir::streamed_item`), which decides how a streamed prompt
+/// is answered too.
+pub use corvid_ir::streamed_item;
 
 /// A prompt's whole answer as its decoder reads it: a prompt that streams
 /// items is answered `{"items": [...]}`, as [`prompt_reply_schema`] asks,

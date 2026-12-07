@@ -4,6 +4,17 @@
 //! both read it here and answer the same prompt the same way.
 
 use crate::types::IrPrompt;
+use corvid_types::Type;
+
+/// The item type of a prompt that streams items, if it does (typed prompt
+/// streams TS-2): `Stream<T>` for any `T` but `String`, which streams text,
+/// and `Partial<_>`, which streams snapshots of one value being written.
+pub fn streamed_item(return_ty: &Type) -> Option<&Type> {
+    match return_ty {
+        Type::Stream(item) if !matches!(**item, Type::String | Type::Partial(_)) => Some(item),
+        _ => None,
+    }
+}
 
 impl IrPrompt {
     /// Whether a prompt that returns a stream declares something only its
@@ -11,7 +22,9 @@ impl IrPrompt {
     /// whole call (`route`, `rollout`, `progressive`, `ensemble`,
     /// `adversarial`), one that hands a weak answer on (`escalate_to`),
     /// or one that acts on the finished answer (`cacheable`, a `judged`
-    /// guard, `calibrated`, `cites strictly`).
+    /// guard, `calibrated`, `cites strictly`). A stream of typed items
+    /// `with repair` is one too: an item already handed to the loop cannot
+    /// be asked for again, so the answer is repaired whole first.
     ///
     /// Such a prompt is answered whole, with every clause applied as for
     /// any prompt, and its loop reads the answer as one item (or, for
@@ -28,5 +41,6 @@ impl IrPrompt {
             || self.judged_guard.is_some()
             || self.calibrated
             || self.cites_strictly_param.is_some()
+            || (streamed_item(&self.return_ty).is_some() && self.repair_attempts.unwrap_or(0) > 0)
     }
 }
