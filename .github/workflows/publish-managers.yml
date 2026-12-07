@@ -2,10 +2,14 @@
 # Micrurus-Ai/homebrew-corvid with the new version and freshly-computed
 # sha256s of the tagged tarballs.
 #
-# Scoop is intentionally not handled here -- bucket/corvid.json declares
-# `checkver` + `autoupdate` blocks, so Scoop's central auto-update bot
-# tracks new GitHub releases of Corvid-lang and refreshes the manifest
-# on its own. Nothing for us to do.
+# Scoop is NOT handled here, and nothing else handles it. The bucket's
+# manifest (Micrurus-Ai/scoop-corvid, bucket/corvid.json) declares
+# `checkver` and `autoupdate`, but Scoop's auto-update bot runs only for
+# Scoop's own buckets, never for ours: after v0.2.0 was released the
+# bucket still served 0.1.0. Until a job here updates it (it needs a
+# token with `Contents: write` on scoop-corvid), the manifest's version
+# and hash are changed by hand after each release. See the backend
+# roadmap's launch section.
 #
 # Setup (one-time):
 #   1. Create a fine-grained Personal Access Token with `Contents: write`
