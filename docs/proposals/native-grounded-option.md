@@ -1,6 +1,6 @@
 # A grounded `Option` in native code
 
-**Status:** planned 2026-12-06. No grammar change: `Grounded<Option<T>>` is already written, checked and run by the interpreter. This is how a built binary holds one.
+**Status:** GO-1 built 2026-12-06; GO-1b to GO-4 next. Planned 2026-12-06. No grammar change: `Grounded<Option<T>>` is already written, checked and run by the interpreter. This is how a built binary holds one.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** "An index into a grounded map in native code" in [backend-ai-roadmap](../backend-ai-roadmap.md), and with it a grounded key into a map and a prompt that returns `Grounded<Option<T>>`.
 
@@ -24,7 +24,8 @@ The same gap is why a prompt that returns `Grounded<Option<T>>` is refused at th
 
 ## The design
 
-1. **A grounded `Option` is always a heap value.** Where the static type is `Grounded<Option<T>>`, the value is the option wrapper object, for `Some` and for `None` alike. The wrapper already exists for `Option<Int>`; it gains a `None` form (an empty payload and a tag saying so). Its address carries the sources, as any grounded heap value's does.
+1. **A grounded `Option` is always a heap value.** Where the static type is `Grounded<Option<T>>`, the value is a small holder object, for `Some` and for `None` alike, and its address carries the sources, as any grounded heap value's does.
+   - *As built (GO-1):* the holder's one slot holds the plain `Option<T>` unchanged: null for `None`, the payload's own form for `Some`. That is the layout a `Some` of `Option<Option<T>>` already has, so the holder reuses that wrapper's type information, destructor and trace, and nothing new is added to the allocator. The first plan, a `None` tag inside the existing wrapper, would have changed the wrapper every plain `Option<Int>` uses.
 2. **The type decides the layout, as it does for a grounded number.** `Grounded<Option<T>>` is the wrapper; a plain `Option<T>` is what it is today. Nothing about plain options changes, so no existing program pays for this.
 3. **Dropping the grounding converts.** Where a `Grounded<Option<T>>` becomes an `Option<T>` (the sources are dropped: `unwrap_discarding_sources()`, or a plain slot that takes it), the wrapper is opened: a `None` wrapper becomes null, a `Some` becomes the plain form of its payload. This is the one place the two layouts meet, and it is where a grounded number is already read out of its cell.
 4. **A `match` looks inside the wrapper.** `None` and `Some(x)` arms on a `Grounded<Option<T>>` test the wrapper's tag, and a bound `x` is grounded by the wrapper's sources, as a pattern binding out of any grounded value is.
@@ -44,10 +45,15 @@ The same gap is why a prompt that returns `Grounded<Option<T>>` is refused at th
 
 ## Slices
 
-- [ ] **GO-1. The value.** The wrapper's `None` form, the type query that says a grounded option is the wrapper, `Some`/`None` construction at type `Grounded<Option<T>>`, dropping the grounding, and `match`. A both-tier test with the leak count.
+- [x] **GO-1. The value.** Built 2026-12-06.
+  - A grounded `Option` is the holder wherever one is made by lifting a plain option to a grounded one: a field of a grounded record and an item of a grounded list (a `for` over one included). A method on a grounded value that answers an `Option` takes the same path, but none compiles natively yet (`first()` on a grounded list is refused by name), so that case is untested. It is bound, returned, passed to and from agents, chosen by a `match` arm, written as JSON through the shared encoder (`{"value": null, "sources": [...]}` for a `None`, which is most of GO-4), and read where its sources are dropped.
+  - **Found and fixed:** before this, a native binary compiled an optional field read from a grounded record as a plain option and attached the record's sources to the payload's pointer. A `None` has no pointer, so its sources were dropped without an error: the laundering this proposal describes was already shipping for field and item reads.
+  - Every other use is refused by name (`grounded_option::unsupported_grounded_option_use`, asked by the tier picker and by `compile_to_object`), so no code reads the holder as a plain option.
+  - Proof: `a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers` (a missing field, a found number, a value through an agent, a found and an empty item of a grounded list, and the option read where its sources are dropped; same JSON on both tiers, every allocation released) and `a_match_on_a_grounded_option_is_refused_natively_by_name`.
+- [ ] **GO-1b. Reading it in place.** A `match` on a grounded `Option` (the bound payload grounded by the holder's sources), its methods (`is_some()`, `unwrap_or(...)`), `?`, and one stored in a record field, a list or another `Option`. Refused by name today.
 - [ ] **GO-2. Where it comes from.** A prompt and a tool that return `Grounded<Option<T>>`, attested at the boundary as a grounded record is.
 - [ ] **GO-3. A read out of a grounded map** (`counts["owl"]`), and a grounded key into a map: the read's wrapper is given the map's sources, then the key's. The two roadmap items this proposal exists for.
-- [ ] **GO-4. Its JSON form** through the shared encoder, with a both-tier comparison.
+- [ ] **GO-4. Its JSON form** through the shared encoder, with a both-tier comparison. `to_json()` on one is done (GO-1); what remains is one inside a record or a list, which waits on GO-1b's storage.
 
 ## Risks
 

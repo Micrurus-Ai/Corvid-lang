@@ -674,7 +674,8 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     }
     /// A native grounded value is a heap value whose sources the runtime
     /// keeps by its address (grounded methods GM-4c-2). A grounded number
-    /// is a heap value of its own holding the number; every other
+    /// is a heap value of its own holding the number, and a grounded
+    /// `Option` one holding the plain option; every other
     /// grounded value is the value itself. The entries are written as the
     /// interpreter writes them.
     fn grounded(&mut self, grounded: &Type, value: &Slot) -> Result<(Slot, Vec<J>), String> {
@@ -689,6 +690,14 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
                     .collect()
             })
             .unwrap_or_default();
+        // A grounded `Option` is a heap value holding the plain option
+        // (native grounded option GO-1), so a `None` has sources too.
+        if matches!(grounded, Type::Grounded(inner) if matches!(**inner, Type::Option(_))) {
+            if pointer == 0 {
+                return Err("a grounded `Option` that was never made (a null value)".into());
+            }
+            return Ok((Slot::scalar(unsafe { slot_at(value.bits, OPTION_PAYLOAD_OFFSET, 0) }), sources));
+        }
         let number = matches!(grounded, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool | Type::Float));
         if !number {
             return Ok((Slot::scalar(value.bits), sources));

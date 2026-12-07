@@ -1950,3 +1950,142 @@ agent main() -> String:
     assert_eq!(native["first"], serde_json::json!({ "value": 30, "sources": [source("count_b")] }), "the item holds the new value and its sources");
     assert_eq!(native["second"], serde_json::json!({ "value": 7, "sources": [source("count_a")] }), "the other item is untouched");
 }
+
+/// A grounded `Option` keeps its sources in a built binary whether it is
+/// `Some` or `None`, as on the interpreter (native grounded option GO-1).
+/// Natively a plain `None` is a null pointer with no address to key
+/// sources by, so an optional field read from a grounded record lost the
+/// record's sources when it was `None`. A grounded `Option` is now a heap
+/// value holding the option: made by a field read or an item read,
+/// passed through an agent, written as JSON,
+/// and read where its sources are dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+type Row:
+    label: String
+    size: Option<Int>
+    note: Option<String>
+    nick: Option<String>
+
+prompt find_row(topic: String) -> Grounded<Row> uses retrieval:
+    """Row for {topic}"""
+
+prompt find_nicks(topic: String) -> Grounded<List<Option<String>>> uses retrieval:
+    """Nicknames for {topic}"""
+
+agent pass_on(found: Grounded<Option<String>>) -> Grounded<Option<String>>:
+    return found
+
+agent main() -> String:
+    row = find_row("owl")
+    note = row.note
+    size = row.size
+    nick = pass_on(row.nick)
+    nicks = find_nicks("birds")
+    first = nicks[0]
+    missing = nicks[1]
+    plain_size = match size.unwrap_discarding_sources():
+        Some(n) -> n
+        None -> -1
+    plain_note = match pass_on(note).unwrap_discarding_sources():
+        Some(text) -> text
+        None -> "no note"
+    return "[" + note.to_json() + "," + size.to_json() + "," + nick.to_json() + "," + first.to_json() + "," + missing.to_json() + "," + plain_size.to_json() + "," + plain_note.to_json() + "]"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a grounded `Option` runs natively");
+
+    let row = serde_json::json!({ "label": "owl", "size": 4, "note": null, "nick": "hooter" });
+    let adapter = MockAdapter::new("mock-1")
+        .reply("find_row", row.clone())
+        .reply("find_nicks", serde_json::json!(["tit", null]));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let replies = serde_json::json!({ "find_row": row, "find_nicks": [["tit", null]] });
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let form = |text: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        without_times(&mut value);
+        value
+    };
+    let native = form(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, form(interpreted.as_ref()), "both tiers write the same form");
+    let from = |name: &str| serde_json::json!([{ "kind": "retrieval", "name": name }]);
+    assert_eq!(native[0], serde_json::json!({ "value": null, "sources": from("find_row") }), "a missing field keeps the record's sources");
+    assert_eq!(native[1], serde_json::json!({ "value": 4, "sources": from("find_row") }), "a number that was found");
+    assert_eq!(native[2], serde_json::json!({ "value": "hooter", "sources": from("find_row") }), "through an agent and back");
+    assert_eq!(native[3], serde_json::json!({ "value": "tit", "sources": from("find_nicks") }), "an item of a grounded list");
+    assert_eq!(native[4], serde_json::json!({ "value": null, "sources": from("find_nicks") }), "an empty item keeps the list's sources");
+    assert_eq!(native[5], serde_json::json!(4), "the option read where its sources are dropped");
+    assert_eq!(native[6], serde_json::json!("no note"));
+}
+
+/// A use of a grounded `Option` native code does not hold yet is refused
+/// by name, never compiled as a plain option (native grounded option
+/// GO-1): the tier picker sends the program to the interpreter, which
+/// keeps the sources.
+#[test]
+fn a_match_on_a_grounded_option_is_refused_natively_by_name() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+type Row:
+    label: String
+    note: Option<String>
+
+prompt find_row(topic: String) -> Grounded<Row> uses retrieval:
+    """Row for {topic}"""
+
+agent main() -> Int:
+    row = find_row("owl")
+    return match row.note:
+        Some(text) -> 1
+        None -> 0
+"#;
+    let ir = corvid_driver::compile_to_ir(program).expect("program compiles");
+    let reason = corvid_driver::native_ability(&ir).expect_err("refused natively").to_string();
+    assert!(reason.contains("grounded `Option`") || reason.contains("match"), "{reason}");
+}

@@ -34,6 +34,12 @@ pub enum NotNativeReason {
     GroundedNumber {
         found: String,
     },
+    /// A grounded `Option` used somewhere native code does not compile
+    /// yet (native grounded option GO-1): the code generator's own list
+    /// (`corvid_codegen_cl::unsupported_grounded_option_use`) names it.
+    GroundedOption {
+        found: String,
+    },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
     /// A struct built with named fields (`Decision { refund: true, amount }`);
@@ -194,6 +200,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::GroundedNumber { found } => write!(
                 f,
                 "program uses {found} - native code does not carry a grounded number's sources there yet, so it runs on the interpreter (grounded methods GM-4)"
+            ),
+            Self::GroundedOption { found } => write!(
+                f,
+                "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter (native grounded option GO-1)"
             ),
             Self::Destructure => write!(
                 f,
@@ -357,6 +367,9 @@ pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Res
     // is asked, so the scan and the lowering cannot disagree.
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
         return Err(NotNativeReason::GroundedNumber { found });
+    }
+    if let Some(found) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
+        return Err(NotNativeReason::GroundedOption { found });
     }
     for import in &ir.imports {
         match import.source {
