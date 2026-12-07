@@ -180,9 +180,17 @@ fn unsupported_in_stmt(stmt: &IrStmt) -> Option<String> {
             // `total = total + n` (`scalar_compound`).
             if op.is_some() && grounded_scalar(&value.ty) && !crate::native_scalar_compound(stmt) {
                 Some("a compound assignment (`+=`) of a grounded number to a plain one".to_owned())
-            } else if indexed_by_one || (!path.is_empty() && grounded_scalar(&value.ty)) {
+            } else if indexed_by_one {
+                Some("a slot chosen by a grounded index assigned to".to_owned())
+            } else if !path.is_empty() && grounded_scalar(&value.ty) && op.is_some() {
+                Some("a compound assignment (`+=`) of a grounded number into a field or an item".to_owned())
+            } else if !path.is_empty() && grounded_scalar(&value.ty) && !(crate::native_record_assignment(stmt) || crate::native_indexed_assignment(stmt).is_some()) {
                 Some("a grounded number stored inside another value".to_owned())
             } else {
+                // A grounded number assigned into a record's field or a
+                // list's item is stored as its pointer, as any heap value
+                // is: the slot lets go of what it held and keeps the new
+                // value, sources and all (GM-4c-1, widened).
                 None
             }
         }
