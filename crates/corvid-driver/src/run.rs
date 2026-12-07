@@ -241,7 +241,9 @@ fn try_native_then_interpret(
         // program still runs: a newcomer's first `corvid run` must not
         // need a toolchain. `corvid doctor` says how to install one.
         Err(err) if corvid_codegen_cl::host_compiler::is_missing_compiler(&format!("{err:#}")) => {
-            eprintln!("↻ running via interpreter: no C compiler for a native build ({})", corvid_codegen_cl::host_compiler::install_hint());
+            // One short line, because it is printed on every run; how
+            // to install a compiler is `corvid doctor`'s to say.
+            eprintln!("↻ running via interpreter: no C compiler for a native build (`corvid doctor` says how to add one)");
             run_via_interpreter_tier(path, ir, args, connector_mode)
         }
         Err(err) => Err(err),

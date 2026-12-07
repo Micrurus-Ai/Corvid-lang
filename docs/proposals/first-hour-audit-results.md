@@ -134,3 +134,19 @@ What worked:
 | 26 | 3 | After changing the notes, the native run's refusal named the prompt twice: "prompt `summarize`: prompt `summarize` has no recorded answer". | Fixed: a reason that already opens with the prompt's name is not named again (one function, every native prompt failure). |
 
 Still to do: this run again against a published nightly, install step included, on Linux and on Windows (FH-1, FH-2), once the release build publishes one.
+
+## Run 6: the candidate archives of a passing release build, Linux and Windows, 2026-12-07
+
+Run by the Windows session against the archives an unpublished release run kept (`e087834`, the build that first passed on all six platforms). Each archive was unpacked into a clean place and put on the path: Linux x64 in a fresh `ubuntu:24.04` container with no C compiler, and Windows x64 on a Windows Server machine with no Visual Studio Build Tools, no provider key and no `CORVID_MODEL`. **This is the first run on Windows.** It does not go through the installer scripts, which fetch only a published release, so step 1 is still open on both.
+
+What worked, on both systems: `corvid doctor`; `corvid new notes && cd notes && corvid run` (the greeting and the summary, with no key, in under half a second); a second run; `corvid test`; `corvid trace list`; a changed question refused with the command that records an answer; `corvid new site --web`, `check`, `test` and `serve`, with the page answered over HTTP; `corvid tour --list` and a topic; a pure program run with no compiler; `corvid build` refused with what to install; `corvid ship --plan` refusing recorded answers.
+
+The no-compiler fallback (stumble 22) is what made the first run work on both: neither machine has a C compiler, as most newcomers' machines do not. Before it, the first `corvid run` failed on both.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 27 | 1 | `corvid --version` prints `corvid 0.0.1` in a build that is to be released as `0.2.0`, and the release workflow refuses a tag that disagrees with the package version. | The workspace version is set to `0.2.0` in its own change, which the tag needs first. |
+| 28 | 1 | On Windows, `corvid doctor` said how to get Python's shared library with `sudo apt install libpython3.12t64`. | Fixed: the hint names this system's way (`winget` or python.org on Windows, Homebrew or python.org on macOS, `apt` on Linux). |
+| 29 | 2 | With no C compiler, every `corvid run` printed a line as long as the install instructions for one. | Fixed: one short line that points at `corvid doctor`, which already says how. |
+
+Still to do: the installer scripts against a published build on Linux and Windows, the editor step, and macOS.
