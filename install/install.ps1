@@ -225,7 +225,11 @@ try {
                 $head = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -ErrorAction Stop
                 $bytes = [int64]("$($head.Headers['Content-Length'])".Split(',')[0])
                 if ($bytes -gt 0) { Write-Host ("    {0:N0} MB to download" -f ($bytes / 1MB)) }
-            } catch { }
+            } catch {
+                # The size is a courtesy. If it cannot be read, the
+                # download below still runs and reports its own failure.
+                Write-Verbose "Archive size unavailable: $($_.Exception.Message)"
+            }
             $savedProgress = $ProgressPreference
             $ProgressPreference = 'SilentlyContinue'
             try {
