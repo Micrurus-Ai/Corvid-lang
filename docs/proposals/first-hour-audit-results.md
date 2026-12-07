@@ -167,3 +167,18 @@ What worked:
 | 31 | 2 | **With a C compiler, the first `corvid run` is silent for about ten seconds** while it links the starter against the runtime; without one it answers in 40 ms. Later runs are fast. | Fixed 2026-12-07: a build that takes more than a second and a half says so in one line. |
 
 Neither stops a newcomer, so neither is fixed before this record is written. Still to do: the editor step, and macOS, where the release build's own install-and-run check on both macOS targets is the evidence while the Mac session is off.
+
+## Run 8: the stable release `v0.2.0`, Linux and Windows, 2026-12-07
+
+`v0.2.0` was tagged on `dbed2d1` and published at 15:13 UTC, after the release build passed on all six platforms. Run by the Windows session with the README's install commands exactly as written, with no version override: on Linux in a fresh `ubuntu:24.04` container, and on Windows into an empty `CORVID_HOME` with the profile and editor steps off.
+
+What worked:
+- **Linux:** installed in 28 seconds, `corvid 0.2.0 (dbed2d1, 2026-12-07)` in a new shell, then doctor, the first project and its AI step with no key, `corvid test`, `--live` with no model named answering what to set, the web starter, and with `gcc` added a native run and `corvid build`.
+- **Windows:** installed `corvid 0.2.0`, then doctor, the first project and its AI step, `corvid test`, `corvid trace list`, `--live` with no model named, the web starter's `check` and `test` and its page served over HTTP, and the tour.
+- **The release page:** six platform archives, a bill of materials for each, checksums and the notes. **Homebrew:** the formula was moved to 0.2.0 by the release.
+
+| # | Step | What a newcomer saw | Fix |
+| --- | --- | --- | --- |
+| 32 | 1 | **`scoop install corvid` installs 0.1.0.** The release updates Homebrew but not the Scoop bucket; the workflow's comment said Scoop's bot would, which is true only of Scoop's own buckets. | The bucket's manifest is changed by hand for this release, on the owner's go-ahead (it is another repository). Filed: a job that does it at every release (backend roadmap, launch section). The workflow's comment now says what is true. |
+
+Still not covered: the editor step, and macOS beyond the release build's own install-and-run check on both macOS targets.
