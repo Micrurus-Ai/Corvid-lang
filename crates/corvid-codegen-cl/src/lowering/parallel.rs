@@ -16,6 +16,12 @@
 //! The runtime raises the first failed arm's outage in this agent's own
 //! slot, and the expansion pass follows the block with the test that
 //! unwinds it, as after any failing call.
+//!
+//! A `parallel for` (NP-4) is one such arm run once per item: its body is
+//! lifted into an agent taking the item and the locals the body reads,
+//! the parent stores those locals in one environment with an empty slot
+//! for the item, and `corvid_parallel_for` runs the entry for each item of
+//! the list, at most `limit` at a time, and answers the list of results.
 
 use super::*;
 use corvid_ir::{IrFile, IrParallelArm};
@@ -29,6 +35,7 @@ pub(super) fn group_plans(ir: &IrFile) -> HashMap<DefId, String> {
     for agent in &ir.agents {
         collect_plans(ir, &agent.body, &mut plans);
     }
+    collect_fan_out_plans(ir, &mut plans);
     plans
 }
 
@@ -62,17 +69,45 @@ fn collect_plans(ir: &IrFile, block: &corvid_ir::IrBlock, plans: &mut HashMap<De
     }
 }
 
+/// Each `parallel for`'s plan: the item's name and the body's worst case
+/// for one item, whose exact cost the runtime multiplies by the number of
+/// items before any starts, as the interpreter does.
+fn collect_fan_out_plans(ir: &IrFile, plans: &mut HashMap<DefId, String>) {
+    corvid_ir::for_each_expr(ir, &mut |_, expr| {
+        let IrExprKind::ParallelFor { var_name, body, .. } = &expr.kind else { return };
+        let Some(key) = crate::outage_lift::lifted_call(body) else { return };
+        let profile = corvid_ir::parallel_profile::arm_effect_profile(ir, body);
+        let arm = serde_json::json!({
+            "name": var_name,
+            "cost": profile.cost.to_float(),
+            "cost_exact": profile.cost.to_string(),
+            "reversible": profile.reversible,
+        });
+        plans.insert(key, serde_json::json!({ "form": "fan_out", "var": var_name, "arms": [arm] }).to_string());
+    });
+}
+
 /// The agent an arm calls, once lifting has made it one call with plain
 /// locals as its arguments.
 fn arm_callee(arm: &IrParallelArm) -> Option<DefId> {
-    match &arm.call.kind {
-        IrExprKind::Call { kind: IrCallKind::Agent { def_id }, args, .. }
-            if args.iter().all(|a| matches!(a.kind, IrExprKind::Local { .. })) =>
-        {
-            Some(*def_id)
-        }
-        _ => None,
-    }
+    crate::outage_lift::lifted_call(&arm.call)
+}
+
+/// The plan text `text` in the program's read-only data, as the address
+/// and length the runtime reads.
+fn plan_data(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    text: &str,
+    span: Span,
+) -> Result<(ClValue, ClValue), CodegenError> {
+    let error = |e: cranelift_module::ModuleError| CodegenError::cranelift(e.to_string(), span);
+    let mut data = DataDescription::new();
+    data.define(text.as_bytes().to_vec().into_boxed_slice());
+    let id = module.declare_anonymous_data(false, false).map_err(error)?;
+    module.define_data(id, &data).map_err(error)?;
+    let symbol = module.declare_data_in_func(id, builder.func);
+    Ok((builder.ins().symbol_value(I64, symbol), builder.ins().iconst(I64, text.len() as i64)))
 }
 
 /// The 64 bits a value of `ty` travels as between an arm and its parent.
@@ -238,14 +273,7 @@ pub(super) fn lower_parallel(
     ));
     let results_ptr = builder.ins().stack_addr(I64, results, 0);
 
-    let error = |e: cranelift_module::ModuleError| CodegenError::cranelift(e.to_string(), span);
-    let mut plan_data = DataDescription::new();
-    plan_data.define(plan_text.clone().into_bytes().into_boxed_slice());
-    let plan_id = module.declare_anonymous_data(false, false).map_err(error)?;
-    module.define_data(plan_id, &plan_data).map_err(error)?;
-    let plan = module.declare_data_in_func(plan_id, builder.func);
-    let plan = builder.ins().symbol_value(I64, plan);
-    let plan_len = builder.ins().iconst(I64, plan_text.len() as i64);
+    let (plan, plan_len) = plan_data(builder, module, &plan_text, span)?;
     let count = builder.ins().iconst(I64, arms.len() as i64);
     let run = module.declare_func_in_func(runtime.parallel_run, builder.func);
     builder.ins().call(run, &[plan, plan_len, count, arms_ptr, envs_ptr, results_ptr]);
@@ -276,4 +304,103 @@ pub(super) fn lower_parallel(
         builder.def_var(var, value);
     }
     Ok(())
+}
+
+/// Lowers a `parallel for`: runs its body for each item through the
+/// runtime and answers the list of results, in the items' order. A failed
+/// item leaves a null answer nothing reads: the test the expansion placed
+/// after the fan-out unwinds first.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_fan_out(
+    builder: &mut FunctionBuilder,
+    expr: &IrExpr,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    scope_stack: &Vec<Vec<(LocalId, Variable)>>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
+    let IrExprKind::ParallelFor { var_local, var_name, iterable, limit, body } = &expr.kind else {
+        unreachable!("the caller matched a `parallel for`")
+    };
+    let span = expr.span;
+    let checked = runtime.outage_checked.replace(false);
+    if !runtime.dup_drop_enabled {
+        return Err(CodegenError::not_supported(
+            "a `parallel for` compiles natively only under the unified ownership pass",
+            span,
+        ));
+    }
+    // Lifting reaches a fan-out wherever a failing call is hoisted from;
+    // one anywhere else is refused by name, as the tier picker refuses it.
+    let Some(callee) = crate::outage_lift::lifted_call(body) else {
+        return Err(CodegenError::not_supported(
+            "a `parallel for` inside a lambda runs on the interpreter only",
+            span,
+        ));
+    };
+    let IrExprKind::Local { local_id: items_local, name: items_name } = &iterable.kind else {
+        return Err(CodegenError::cranelift("a `parallel for`'s items were not bound to a name", span));
+    };
+    let plan_text = runtime
+        .parallel_plans
+        .get(&callee)
+        .ok_or_else(|| CodegenError::cranelift("a `parallel for` has no plan", span))?
+        .clone();
+    let Type::List(element) = &expr.ty else {
+        return Err(CodegenError::cranelift("a `parallel for`'s value is not a list", span));
+    };
+    let info = *runtime.list_typeinfos.get(element.as_ref()).ok_or_else(|| {
+        CodegenError::cranelift(format!("missing list element typeinfo for {}", runtime.type_name(element)), span)
+    })?;
+
+    let arm = IrParallelArm { name: var_name.clone(), local_id: *var_local, call: (**body).clone(), span };
+    let entry = define_arm_entry(&arm, callee, func_ids_by_def, module, runtime)?;
+
+    // One environment for every item: the locals the body reads, with the
+    // item's slot left for the runtime to fill for each run.
+    let IrExprKind::Call { args, .. } = &body.kind else { unreachable!("a lifted body is a call") };
+    let slot = builder.create_sized_stack_slot(clir::StackSlotData::new(
+        clir::StackSlotKind::ExplicitSlot,
+        (args.len().max(1) * 8) as u32,
+        3,
+    ));
+    let mut item_slot = -1i64;
+    for (index, arg) in args.iter().enumerate() {
+        let IrExprKind::Local { local_id, name } = &arg.kind else { unreachable!("a lifted body's arguments are locals") };
+        let bits = if local_id == var_local {
+            item_slot = index as i64;
+            builder.ins().iconst(I64, 0)
+        } else {
+            let (var, ty) = *env
+                .get(local_id)
+                .ok_or_else(|| CodegenError::cranelift(format!("no variable for local `{name}` in a `parallel for`"), arg.span))?;
+            let value = builder.use_var(var);
+            to_bits(builder, value, ty)
+        };
+        builder.ins().stack_store(bits, slot, (index * 8) as i32);
+    }
+    let env_ptr = builder.ins().stack_addr(I64, slot, 0);
+    let env_len = builder.ins().iconst(I64, args.len() as i64);
+    let item_slot = builder.ins().iconst(I64, item_slot);
+
+    let (items_var, _) = *env
+        .get(items_local)
+        .ok_or_else(|| CodegenError::cranelift(format!("no variable for local `{items_name}` in a `parallel for`"), iterable.span))?;
+    let items = builder.use_var(items_var);
+    let limit = super::expr::lower_expr(builder, limit, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+
+    let (plan, plan_len) = plan_data(builder, module, &plan_text, span)?;
+    let entry = module.declare_func_in_func(entry, builder.func);
+    let entry = builder.ins().func_addr(I64, entry);
+    let info = module.declare_data_in_func(info, builder.func);
+    let info = builder.ins().symbol_value(I64, info);
+    let counted = builder.ins().iconst(I64, i64::from(is_refcounted_type(element)));
+    let run = module.declare_func_in_func(runtime.parallel_for, builder.func);
+    let call = builder.ins().call(run, &[plan, plan_len, entry, env_ptr, env_len, item_slot, items, limit, info, counted]);
+    let results = builder.inst_results(call)[0];
+    builder.declare_value_needs_stack_map(results);
+    super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
+    Ok(results)
 }

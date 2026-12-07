@@ -286,6 +286,29 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             }
         }
         TryRetry { .. } => super::outage::expand_try(expr, cx, next, output),
+        // A fan-out is hoisted and tested like a failing call: the first
+        // failed item's outage is raised in this agent's own slot at the
+        // join (native parallel arms NP-4). Its items are bound to a name
+        // first, which the fan-out reads without owning; the name's own
+        // drop comes after the join. Nothing is hoisted out of the body,
+        // which the runtime runs for each item.
+        ParallelFor { iterable, limit, .. } => {
+            expand_operands([iterable.as_mut(), limit.as_mut()].into_iter(), cx, next, output);
+            if !matches!(iterable.kind, Local { .. }) {
+                let local_id = LocalId(*next);
+                *next += 1;
+                let name = "__corvid_fan_out_items".to_owned();
+                let local = IrExpr { kind: Local { local_id, name: name.clone() }, ty: iterable.ty.clone(), span: iterable.span };
+                output.push(IrStmt::Let {
+                    local_id,
+                    name,
+                    ty: iterable.ty.clone(),
+                    span: iterable.span,
+                    value: std::mem::replace(iterable.as_mut(), local),
+                });
+            }
+            super::outage::hoist_checked_call(expr, cx, next, output);
+        }
         _ => {}
     }
 }

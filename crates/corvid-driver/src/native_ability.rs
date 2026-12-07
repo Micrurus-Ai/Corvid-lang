@@ -189,7 +189,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::FanOut => write!(
                 f,
-                "program uses `parallel for` - a fan-out runs on the interpreter until native fan-out lands (B46 FO-4)"
+                "program uses `parallel for` inside a lambda or a `parallel:` arm - a fan-out there runs on the interpreter (native parallel arms NP-4, widening on the roadmap)"
             ),
             Self::GroundedNumber { found } => write!(
                 f,
@@ -544,7 +544,17 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::Lambda { body, .. } if corvid_codegen_cl::native_callback_type(&expr.ty)
             && corvid_codegen_cl::native_lambda_locals(body).is_some() => Ok(()),
         IrExprKind::Lambda { .. } => Err(NotNativeReason::CallbackNotNative),
-        IrExprKind::ParallelFor { .. } => Err(NotNativeReason::FanOut),
+        // Native code runs a fan-out whose body lifting reached (native
+        // parallel arms NP-4); the code generator's own test is asked, so
+        // the scan and the lowering cannot disagree.
+        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
+            if corvid_codegen_cl::outage_lift::lifted_call(body).is_none() {
+                return Err(NotNativeReason::FanOut);
+            }
+            scan_expr(iterable, current_return_ty, context)?;
+            scan_expr(limit, current_return_ty, context)?;
+            scan_expr(body, current_return_ty, context)
+        }
         // Named struct literals are interpreter-only in 45n.
         IrExprKind::StructLiteral { .. } => Err(NotNativeReason::NamedStructLiteral),
         // `Page<Item>` responses are interpreter-only in 52c-2.

@@ -1205,8 +1205,8 @@ agent refund_bot(id: String, items: Int where between(1, 50)) -> String:
         pitch: "`parallel for lead in leads, at most 8:` runs its body for every item, at most eight at a time, and gives the results as a `List` in the input's order, whatever order they finished in. The limit is written in the source: how hard to hit a provider and how fast to spend is a choice, so there is no default. The first failure, in input order, is the fan-out's, and no item starts after it. Under `@budget` the worst case is the most items times one item's, checked before the program runs, so a fan-out over a list of unknown length is refused in a budgeted agent. A replay serves each item its own recorded answers. Where `Promise.all` or `asyncio.gather` would start 5,000 model calls at once, this starts eight.",
         spec: "docs/proposals/dynamic-fan-out.md",
         roadmap: "docs/backend-ai-roadmap.md",
-        test: "crates/corvid-vm/src/tests/fan_out.rs + crates/corvid-driver/tests/fan_out.rs",
-        non_scope: "Runs on the interpreter; a native build refuses it by name until native fan-out lands. The body is one expression, so an item's steps go in an agent. A fan-out span in the trace and progress events for the UI are next.",
+        test: "crates/corvid-vm/src/tests/fan_out.rs + crates/corvid-driver/tests/fan_out.rs + crates/corvid-codegen-cl/tests/parity/fan_out.rs",
+        non_scope: "Runs on the interpreter and in a native binary; WebAssembly builds refuse it by name. The body is one expression, so an item's steps go in an agent.",
         source: r#"effect scoring:
     cost: $0.01
 

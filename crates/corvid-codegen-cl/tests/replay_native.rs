@@ -543,6 +543,57 @@ agent refund_bot() -> Bool:
     return verdict and amount == 42
 "#;
 
+const FAN_OUT_SRC: &str = r#"
+tool answer() -> Int
+
+prompt decide_refund(amount: Int) -> Bool:
+    """Should refund {amount}?"""
+
+agent refund_bot() -> Bool:
+    verdict = decide_refund(41)
+    totals = parallel for amount in [1, 2, 3], at most 2:
+        amount + answer()
+    return verdict and totals[0] == 43 and totals[2] == 45
+"#;
+
+/// A compiled `parallel for` records its items as one group, each in its
+/// own buffer flushed in input order, and its replay serves each item its
+/// own recorded answers: the output and the trace's shape are the
+/// recording's (native parallel arms NP-4).
+#[test]
+fn a_native_fan_out_records_and_replays() {
+    let ir = ir_of(FAN_OUT_SRC);
+    let tmp = tempfile::tempdir().unwrap();
+    let produced = build_native_refund_bot(&ir, &tmp.path().join("fan_out_native"));
+
+    let recorded_trace = tmp.path().join("recorded.jsonl");
+    let recorded = run_native_binary(&produced, &recorded_trace, None);
+    assert!(
+        recorded.status.success(),
+        "native record run failed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&recorded.stdout),
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+    let shape = normalize_trace(&recorded_trace);
+    assert!(
+        shape.iter().any(|line| line.contains("parallel.scheduled")) && shape.iter().any(|line| line.contains("parallel.outcomes")),
+        "the fan-out is recorded as a group: {shape:#?}"
+    );
+    let text = std::fs::read_to_string(&recorded_trace).unwrap();
+    assert!(text.contains("amount[0]") && text.contains("amount[2]"), "each item is named by its index: {text}");
+
+    let replay_trace = tmp.path().join("replayed.jsonl");
+    let replayed = run_native_binary(&produced, &replay_trace, Some(&recorded_trace));
+    assert!(
+        replayed.status.success(),
+        "native replay run failed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&replayed.stdout),
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    assert_eq!(recorded.stdout, replayed.stdout);
+    assert_eq!(shape, normalize_trace(&replay_trace));
+}
+
 /// A compiled `parallel:` block records each arm in its own buffer, flushed
 /// in arm order, and its replay serves each arm its own recorded answers:
 /// the output and the trace's shape are the recording's (native parallel
