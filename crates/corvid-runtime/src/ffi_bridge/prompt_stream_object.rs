@@ -30,6 +30,8 @@ use crate::prompt_stream::{ItemStreamStop, PromptItemMeter, PromptStreamLimits, 
 extern "C" {
     fn corvid_alloc_typed(payload_bytes: i64, typeinfo: *const c_void) -> *mut u8;
     fn corvid_release(payload: *const u8);
+    fn corvid_retain(payload: *const u8);
+    fn corvid_list_slots(payload: u64) -> *const u64;
     static corvid_typeinfo_Stream: u8;
 }
 
@@ -58,15 +60,26 @@ enum Reading {
         item: Option<i64>,
         stop: Option<StreamStop>,
     },
+    /// The items of a typed stream answered whole (NS-5c): the list the
+    /// prompt call decoded, read one item at a time.
+    WholeItems {
+        /// The list, owned by the stream.
+        list: i64,
+        /// The next item to hand over.
+        next: usize,
+        /// Whether an item is a counted heap value, which the loop is
+        /// given its own reference to.
+        counted: bool,
+        stop: Option<StreamStop>,
+    },
 }
 
 impl Drop for NativeStream {
     fn drop(&mut self) {
         // An answer no loop read is the stream's to release.
-        if let Reading::Whole { item: Some(bits), .. } = self.reading {
-            if bits != 0 {
-                unsafe { corvid_release(bits as *const u8) };
-            }
+        match self.reading {
+            Reading::Whole { item: Some(bits), .. } | Reading::WholeItems { list: bits, .. } if bits != 0 => unsafe { corvid_release(bits as *const u8) },
+            _ => {}
         }
     }
 }
@@ -279,6 +292,41 @@ pub unsafe extern "C" fn corvid_stream_of_answer(
     })
 }
 
+/// A stream of the items of a typed stream answered whole (NS-5c): the
+/// list `corvid_prompt_call_typed` decoded from `{"items": [...]}`, held
+/// to the prompt's limits first, then read one item at a time. `counted`
+/// says an item is a counted heap value.
+///
+/// # Safety
+/// `prompt_name` must be a live Corvid string, and `list` an owned native
+/// list, which the stream takes, or null for a call that failed.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_stream_of_items(
+    prompt_name: CorvidString,
+    list: i64,
+    counted: i64,
+    confidence: f64,
+    tokens: f64,
+    prompt_max_tokens: i64,
+    min_confidence: f64,
+) -> *mut c_void {
+    if list == 0 {
+        return std::ptr::null_mut();
+    }
+    let tokens = tokens.max(0.0) as u64;
+    let stop = match (u64::try_from(prompt_max_tokens).ok(), (!min_confidence.is_nan()).then_some(min_confidence)) {
+        (Some(limit), _) if tokens > limit => Some(StreamStop::TokenLimit { limit, used: tokens }),
+        (_, Some(floor)) if confidence < floor => Some(StreamStop::ConfidenceFloor { floor, actual: confidence }),
+        _ => None,
+    };
+    new_stream_object(NativeStream {
+        prompt: unsafe { borrow_corvid_string(&prompt_name) }.to_owned(),
+        chunks: None,
+        reading: Reading::WholeItems { list, next: 0, counted: counted != 0, stop },
+        over: false,
+    })
+}
+
 /// The interpreter's words for a stream that broke one of its limits.
 fn limit_reason(stop: StreamStop) -> String {
     match stop {
@@ -345,6 +393,23 @@ impl NativeStream {
                 self.over = true;
                 return Ok(item.take());
             }
+            if let Reading::WholeItems { list, next, counted, stop } = &mut self.reading {
+                if let Some(stop) = stop.take() {
+                    return Err(self.stop(ItemStreamStop::Limit(stop)));
+                }
+                // SAFETY: `list` is a live native list this stream owns.
+                let length = unsafe { *(*list as *const i64) }.max(0) as usize;
+                if *next >= length {
+                    self.over = true;
+                    return Ok(None);
+                }
+                let bits = unsafe { *corvid_list_slots(*list as u64).add(*next) } as i64;
+                *next += 1;
+                if *counted && bits != 0 {
+                    unsafe { corvid_retain(bits as *const u8) };
+                }
+                return Ok(Some(bits));
+            }
             if let Reading::Items { meter, ready, ended, plan, plan_len, typeinfos } = &mut self.reading {
                 // An item an earlier chunk completed is decoded when the
                 // loop asks for it, so a malformed one fails after the
@@ -370,7 +435,7 @@ impl NativeStream {
             }
             let Some(chunk) = self.next_chunk(state)? else {
                 return match &self.reading {
-                    Reading::Text(_) | Reading::Whole { .. } => Ok(None),
+                    Reading::Text(_) | Reading::Whole { .. } | Reading::WholeItems { .. } => Ok(None),
                     // A list of items that never closed.
                     Reading::Items { .. } => Err(self.stop(PromptItemMeter::ended_early())),
                 };
@@ -394,7 +459,7 @@ impl NativeStream {
                     }
                     Err(stop) => return Err(self.stop(stop)),
                 },
-                Reading::Whole { .. } => unreachable!("an answer held whole reads no chunks"),
+                Reading::Whole { .. } | Reading::WholeItems { .. } => unreachable!("an answer held whole reads no chunks"),
             }
         }
     }

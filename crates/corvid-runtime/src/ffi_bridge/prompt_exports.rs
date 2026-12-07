@@ -394,6 +394,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // to it (NaN when unset).
     escalate: CorvidString,
     min_confidence: f64,
+    // 1 for a stream of typed items answered whole: the reply is
+    // `{"items": [...]}`, read as its list, as on the interpreter.
+    items_answer: i64,
 ) -> i64 {
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
@@ -413,8 +416,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
-    let decode = |reply: serde_json::Value| unsafe {
-        crate::ffi_bridge::typed_json::native_answer_from_model_reply(reply, plan, plan_len, typeinfos)
+    let decode = |reply: serde_json::Value| {
+        let reply = if items_answer != 0 {
+            corvid_prompt_format::items_of_whole_answer(reply).map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))?
+        } else {
+            reply
+        };
+        unsafe { crate::ffi_bridge::typed_json::native_answer_from_model_reply(reply, plan, plan_len, typeinfos) }
             .map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))
     };
     let judge = (!judge_min.is_nan()).then(|| (unsafe { read_corvid_string(judge_criteria) }, judge_min));

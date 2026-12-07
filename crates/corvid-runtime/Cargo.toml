@@ -65,6 +65,9 @@ corvid-resolve = { workspace = true }
 corvid-syntax = { workspace = true }
 corvid-types = { workspace = true }
 corvid-public-json = { workspace = true }
+# The shape a typed stream's whole answer is read in, the rule the
+# interpreter reads too (native streamed prompts NS-5c).
+corvid-prompt-format = { workspace = true }
 corvid-decimal = { workspace = true }
 corvid-currency = { workspace = true }
 corvid-text = { workspace = true }

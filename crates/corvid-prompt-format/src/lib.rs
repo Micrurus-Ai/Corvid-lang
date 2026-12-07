@@ -72,11 +72,18 @@ pub fn streamed_item(return_ty: &Type) -> Option<&Type> {
 /// item. Both tiers unwrap through this, so they refuse the same answers.
 pub fn whole_answer_json(return_ty: &Type, json: Value) -> Result<Value, String> {
     match streamed_item(return_ty) {
-        Some(_) => match json {
-            Value::Object(mut map) if map.get(STREAM_ITEMS_KEY).is_some_and(Value::is_array) => Ok(map.remove(STREAM_ITEMS_KEY).unwrap_or_default()),
-            other => Err(format!("a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}", STREAM_ITEMS_KEY)),
-        },
+        Some(_) => items_of_whole_answer(json),
         None => Ok(json),
+    }
+}
+
+/// The list inside a typed stream's whole answer, `{"items": [...]}`.
+/// Native code, which knows from the compiler that the prompt streams
+/// items, asks this directly.
+pub fn items_of_whole_answer(json: Value) -> Result<Value, String> {
+    match json {
+        Value::Object(mut map) if map.get(STREAM_ITEMS_KEY).is_some_and(Value::is_array) => Ok(map.remove(STREAM_ITEMS_KEY).unwrap_or_default()),
+        other => Err(format!("a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}", STREAM_ITEMS_KEY)),
     }
 }
 

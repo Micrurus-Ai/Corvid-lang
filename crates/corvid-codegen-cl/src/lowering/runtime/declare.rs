@@ -875,6 +875,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(F64));
+    // Then whether the reply is a typed stream's whole answer.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -912,6 +914,17 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let stream_of_answer_id = module
         .declare_function(STREAM_OF_ANSWER_SYMBOL, Linkage::Import, &stream_of_answer_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare stream_of_answer: {e}"), Span::new(0, 0)))?;
+    // A stream of a typed stream's items already whole: the prompt, the
+    // list, whether an item is counted, the answer's confidence and
+    // tokens, and the two limits.
+    let mut stream_of_items_sig = module.make_signature();
+    for ty in [I64, I64, I64, F64, F64, I64, F64] {
+        stream_of_items_sig.params.push(AbiParam::new(ty));
+    }
+    stream_of_items_sig.returns.push(AbiParam::new(I64));
+    let stream_of_items_id = module
+        .declare_function(STREAM_OF_ITEMS_SYMBOL, Linkage::Import, &stream_of_items_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare stream_of_items: {e}"), Span::new(0, 0)))?;
     // A stream's next item: the stream and the slot the item is written to.
     let mut stream_next_sig = module.make_signature();
     stream_next_sig.params.push(AbiParam::new(I64));
@@ -1084,6 +1097,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         prompt_stream_open: prompt_stream_open_id,
         stream_next: stream_next_id,
         stream_of_answer: stream_of_answer_id,
+        stream_of_items: stream_of_items_id,
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,

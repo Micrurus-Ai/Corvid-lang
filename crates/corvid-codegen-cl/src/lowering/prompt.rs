@@ -511,7 +511,14 @@ pub(super) fn lower_prompt_call(
     // A stream of typed items is asked for as a list of them, and each is
     // decoded through the item type's plan as it completes (NS-4).
     let streams = crate::native_stream_type(return_ty);
-    let reply_ty = crate::native_stream_item(return_ty).unwrap_or(bridge_return_ty);
+    // A stream of typed items answered whole (NS-5c) is decoded as the
+    // list of its items, which a stream then hands over one at a time.
+    let typed_whole = crate::prompt_support::streamed_whole(&prompt) && corvid_prompt_format::streamed_item(return_ty).is_some();
+    let whole_items_ty = crate::native_stream_item(return_ty).map(|item| Type::List(Box::new(item.clone())));
+    let reply_ty = match (&whole_items_ty, typed_whole) {
+        (Some(list), true) => list,
+        _ => crate::native_stream_item(return_ty).unwrap_or(bridge_return_ty),
+    };
     // The type the model is asked for: the stream itself, or the value a
     // grounded reply holds.
     let return_ty_shown = if streams { return_ty } else { bridge_return_ty };
@@ -711,6 +718,7 @@ pub(super) fn lower_prompt_call(
         }
     };
     let escalate = emit_string_const(builder, module, runtime, &escalate_text, span)?;
+    let items_answer = builder.ins().iconst(I64, i64::from(typed_whole));
     if streams && !whole_stream {
         let open = module.declare_func_in_func(runtime.prompt_stream_open, builder.func);
         let call = builder.ins().call(
@@ -784,6 +792,7 @@ pub(super) fn lower_prompt_call(
             answer_facts,
             escalate,
             min_confidence,
+            items_answer,
         ],
     );
     }
@@ -797,6 +806,15 @@ pub(super) fn lower_prompt_call(
     let result_value = match cl_type_for(reply_ty, span)? {
         // The answer, held to its limits and wrapped as a stream of one
         // item; a failed call's empty answer makes an empty stream.
+        _ if typed_whole => {
+            let confidence = builder.ins().stack_load(F64, facts_slot, 0);
+            let tokens = builder.ins().stack_load(F64, facts_slot, 8);
+            let item_counted = crate::native_stream_item(return_ty).is_some_and(is_refcounted_type);
+            let counted = builder.ins().iconst(I64, i64::from(item_counted));
+            let wrap = module.declare_func_in_func(runtime.stream_of_items, builder.func);
+            let call = builder.ins().call(wrap, &[prompt_name_val, bits, counted, confidence, tokens, prompt_max_tokens, min_confidence]);
+            builder.inst_results(call)[0]
+        }
         _ if whole_stream => {
             let confidence = builder.ins().stack_load(F64, facts_slot, 0);
             let tokens = builder.ins().stack_load(F64, facts_slot, 8);

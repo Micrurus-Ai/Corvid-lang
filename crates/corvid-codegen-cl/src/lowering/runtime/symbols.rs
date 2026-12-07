@@ -109,6 +109,11 @@ pub(in crate::lowering) const PROMPT_STREAM_OPEN_SYMBOL: &str = "corvid_prompt_s
 /// answer the prompt call already has whole.
 pub(in crate::lowering) const STREAM_OF_ANSWER_SYMBOL: &str = "corvid_stream_of_answer";
 
+/// `corvid_stream_of_items(prompt, list, counted, confidence, tokens,
+/// prompt max_tokens, confidence floor) -> Stream`: a stream of the items
+/// of a typed stream the prompt call answered whole.
+pub(in crate::lowering) const STREAM_OF_ITEMS_SYMBOL: &str = "corvid_stream_of_items";
+
 /// `corvid_stream_next(stream, item) -> i64`: 1 with the stream's next
 /// item written to `item`, 0 when the stream has ended.
 pub(in crate::lowering) const STREAM_NEXT_SYMBOL: &str = "corvid_stream_next";

@@ -63,8 +63,10 @@ pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> 
             // and delivered as a stream of one item (NS-5). Its confidence
             // then depends on its arguments' own when one is grounded,
             // which the native call does not read yet.
-            if typed {
-                Some("a stream of typed items answered whole (with a `route`, a `rollout`, `progressive` stages, `cacheable`, a `judged` guard or `calibrated`)")
+            if typed && prompt.escalate_to.is_some() {
+                // The answer so far is a list of items there; what the
+                // stronger model is shown of it is not settled natively.
+                Some("`escalate_to` on a stream of typed items")
             } else if grounded_argument {
                 Some("a streamed answer answered whole (with a `route`, a `rollout`, `progressive` stages, `cacheable`, a `judged` guard or `calibrated`) and a grounded argument")
             } else {
