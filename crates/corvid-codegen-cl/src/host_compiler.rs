@@ -19,7 +19,12 @@ pub fn host_compiler() -> Result<cc::Tool, CodegenError> {
         .host(&target_lexicon::HOST.to_string())
         .target(&target_lexicon::HOST.to_string())
         .try_get_compiler()
-        .map_err(|e| CodegenError::link(format!("compiler discovery: {e}. {}", install_hint())))
+        .map_err(|e| {
+            CodegenError::link(format!(
+                "{NO_COMPILER}, and none was found ({e}). {} Without one, `corvid run` runs the program with the interpreter.",
+                install_hint()
+            ))
+        })
 }
 
 /// The error for a link tool that could not be started. A missing tool
@@ -27,7 +32,7 @@ pub fn host_compiler() -> Result<cc::Tool, CodegenError> {
 pub fn spawn_error(role: &str, tool: &Path, error: std::io::Error) -> CodegenError {
     if error.kind() == std::io::ErrorKind::NotFound {
         CodegenError::link(format!(
-            "native builds link with a C compiler, and `{}` ({role}) is not installed. {} \
+            "{NO_COMPILER}, and `{}` ({role}) is not installed. {} \
              Without one, `corvid run` runs the program with the interpreter.",
             tool.display(),
             install_hint()
@@ -56,6 +61,29 @@ pub fn native_linker_status() -> Result<PathBuf, String> {
     }
 }
 
+/// What every missing-compiler error says first. `corvid run` reads it to
+/// know a native build failed for want of a compiler, and runs the
+/// program on the interpreter instead, as the error promises.
+pub const NO_COMPILER: &str = "native builds link with a C compiler";
+
+/// Whether `error`, a native build's failure, is the machine having no C
+/// compiler: the tool could not be found, or could not be started.
+pub fn is_missing_compiler(error: &str) -> bool {
+    error.contains(NO_COMPILER)
+}
+
+/// The macOS frameworks every native link names: what the runtime's
+/// networking and TLS need, and Metal when the runtime is built with the
+/// local model engines that use the GPU. One list for a binary and a
+/// library, so they cannot name different ones.
+pub fn macos_frameworks() -> &'static [&'static str] {
+    if cfg!(feature = "metal") {
+        &["Security", "CoreFoundation", "SystemConfiguration", "Metal"]
+    } else {
+        &["Security", "CoreFoundation", "SystemConfiguration"]
+    }
+}
+
 /// How to install a C compiler on this operating system.
 pub fn install_hint() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -70,6 +98,24 @@ pub fn install_hint() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `corvid run` falls back to the interpreter by reading this error,
+    /// so the error and the reader are held together here.
+    #[test]
+    fn a_missing_compiler_is_recognised_as_one() {
+        let missing = spawn_error("linker", Path::new("cc"), std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(is_missing_compiler(&missing.to_string()), "{missing}");
+        let other = spawn_error("linker", Path::new("cc"), std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(!is_missing_compiler(&other.to_string()), "a compiler that is there but cannot start is a real failure: {other}");
+        assert!(!is_missing_compiler("linker exited exit status: 1: undefined symbol"));
+    }
+
+    #[test]
+    fn metal_is_linked_only_with_the_engines_that_use_it() {
+        let frameworks = macos_frameworks();
+        assert!(frameworks.contains(&"Security") && frameworks.contains(&"CoreFoundation") && frameworks.contains(&"SystemConfiguration"));
+        assert_eq!(frameworks.contains(&"Metal"), cfg!(feature = "metal"));
+    }
 
     #[test]
     fn a_missing_compiler_says_what_to_install_and_how_to_run_without_one() {

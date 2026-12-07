@@ -210,7 +210,8 @@ pub fn run_with_target(
     }
 }
 
-/// Run the native tier; if it fails because the corvid-runtime
+/// Run the native tier; if it fails because this machine has no C
+/// compiler to link with, or because the corvid-runtime
 /// staticlib isn't available on this host, fall back to the
 /// interpreter using the same `↻ running via interpreter:` UX prefix
 /// the eligibility-scan path emits. Any other native-build failure
@@ -234,6 +235,13 @@ fn try_native_then_interpret(
         Ok(code) => Ok(code),
         Err(err) if is_missing_staticlib_error(&err) => {
             eprintln!("↻ running via interpreter: native staticlib unavailable");
+            run_via_interpreter_tier(path, ir, args, connector_mode)
+        }
+        // A machine with no C compiler cannot link a native binary. The
+        // program still runs: a newcomer's first `corvid run` must not
+        // need a toolchain. `corvid doctor` says how to install one.
+        Err(err) if corvid_codegen_cl::host_compiler::is_missing_compiler(&format!("{err:#}")) => {
+            eprintln!("↻ running via interpreter: no C compiler for a native build ({})", corvid_codegen_cl::host_compiler::install_hint());
             run_via_interpreter_tier(path, ir, args, connector_mode)
         }
         Err(err) => Err(err),

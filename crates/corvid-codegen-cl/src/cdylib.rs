@@ -286,9 +286,9 @@ fn link_shared_library(
         }
         cmd.arg("-lpthread").arg("-ldl").arg("-lm");
         if cfg!(target_os = "macos") {
-            cmd.arg("-framework").arg("Security");
-            cmd.arg("-framework").arg("CoreFoundation");
-            cmd.arg("-framework").arg("SystemConfiguration");
+            for framework in crate::host_compiler::macos_frameworks() {
+                cmd.arg("-framework").arg(framework);
+            }
         } else if cfg!(target_os = "linux") {
             cmd.arg("-lutil");
         }
