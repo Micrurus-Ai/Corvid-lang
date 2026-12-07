@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "anthropic_structured_output"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "corvid-driver",
@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-abi"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "corvid-ast",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-abi-verify"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-ast"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-decimal",
  "corvid-hex",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-bind"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "corvid-abi",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-browser"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-guarantees",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-c-header"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-ir",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-cli"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-codegen-cl"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -1153,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-codegen-wasm"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "corvid-ast",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-connector-runtime"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "corvid-crypto",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-crypto"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1207,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-currency"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-decimal",
  "fixed_decimal",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-decimal"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-differential-verify"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "corvid-ast",
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-driver"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ariadne",
@@ -1297,15 +1297,15 @@ dependencies = [
 
 [[package]]
 name = "corvid-guarantees"
-version = "0.0.1"
+version = "0.2.0"
 
 [[package]]
 name = "corvid-hex"
-version = "0.0.1"
+version = "0.2.0"
 
 [[package]]
 name = "corvid-host-compliance-tests"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "cc",
  "corvid-test-paths",
@@ -1314,7 +1314,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-ir"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-currency",
@@ -1328,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-lsp"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-driver",
@@ -1343,7 +1343,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-macros"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-runtime",
  "proc-macro2",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-models"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-native-runtime"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-decimal",
  "corvid-runtime",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-prompt-format"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-ir",
@@ -1407,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-public-json"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-crypto",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-python"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "pyo3",
  "pyo3-build-config",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-repl"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "corvid-ast",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-resolve"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-hex",
@@ -1462,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-runtime"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "async-stream",
@@ -1527,7 +1527,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-runtime-core"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-trace-schema",
  "futures",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-shadow-daemon"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1566,14 +1566,14 @@ dependencies = [
 
 [[package]]
 name = "corvid-source-stamp"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "sha2 0.10.9",
 ]
 
 [[package]]
 name = "corvid-syntax"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "ariadne",
  "chumsky",
@@ -1584,11 +1584,11 @@ dependencies = [
 
 [[package]]
 name = "corvid-test-paths"
-version = "0.0.1"
+version = "0.2.0"
 
 [[package]]
 name = "corvid-test-tools"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-macros",
  "corvid-native-runtime",
@@ -1598,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-text"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "corvid-hex",
@@ -1608,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-time"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1618,14 +1618,14 @@ dependencies = [
 
 [[package]]
 name = "corvid-tour-catalog"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "corvid-trace-schema"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-hex",
  "serde",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-types"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "corvid-ast",
  "corvid-currency",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "corvid-vm"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "async-recursion",
  "async-trait",
@@ -4473,7 +4473,7 @@ dependencies = [
 
 [[package]]
 name = "offline_refund_bot"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "corvid-driver",
@@ -4507,7 +4507,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "openai_structured_output"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "corvid-driver",
@@ -5512,7 +5512,7 @@ dependencies = [
 
 [[package]]
 name = "refund_bot_corpus_gen"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
