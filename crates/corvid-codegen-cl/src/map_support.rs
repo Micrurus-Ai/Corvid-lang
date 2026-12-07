@@ -25,6 +25,27 @@ pub fn native_string_map(ty: &corvid_types::Type) -> bool {
             && supported_value(value))
 }
 
+/// A read out of a map whose answer is grounded (native grounded option
+/// GO-3): `counts["owl"]` on a grounded map, or on a plain map by a
+/// grounded key. The answer is a grounded `Option` carrying the map's
+/// sources, then the key's. Answers the map and the key when native code
+/// runs the read: a map it holds, with `String` keys.
+pub fn grounded_map_read(expr: &corvid_ir::IrExpr) -> Option<(&corvid_ir::IrExpr, &corvid_ir::IrExpr)> {
+    use corvid_types::Type;
+    let corvid_ir::IrExprKind::Index { target, index } = &expr.kind else { return None };
+    let plain = |ty: &'_ Type| -> Type {
+        match ty {
+            Type::Grounded(inner) => (**inner).clone(),
+            other => other.clone(),
+        }
+    };
+    let grounded = matches!(target.ty, Type::Grounded(_)) || matches!(index.ty, Type::Grounded(_));
+    let map = plain(&target.ty);
+    let string_keys = matches!(&map, Type::Map(key, _) if **key == Type::String);
+    (grounded && crate::grounded_option(&expr.ty) && string_keys && native_string_map(&map) && plain(&index.ty) == Type::String)
+        .then_some((target.as_ref(), index.as_ref()))
+}
+
 pub fn native_string_map_lookup(
     expr: &corvid_ir::IrExpr,
 ) -> Option<(&corvid_ir::IrExpr, &corvid_ir::IrExpr)> {

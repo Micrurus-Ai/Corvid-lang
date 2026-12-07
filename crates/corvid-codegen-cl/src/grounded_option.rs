@@ -18,11 +18,11 @@
 //!
 //! What is handled: a grounded `Option` made by reading a field of a
 //! grounded record, an item of a grounded list, a method on a grounded
-//! value, or a call of an agent; bound to a name, passed to an agent,
-//! returned, matched on, chosen by a `match` arm, written as JSON, or
-//! read where its sources are dropped. A method on one, a prompt or a tool that
-//! returns or takes one, and one stored inside another value are the next
-//! slices (GO-1b to GO-4).
+//! value, or a call of an agent or a prompt; bound to a name, passed to
+//! an agent, returned, matched on, chosen by a `match` arm, written as
+//! JSON, or read where its sources are dropped. A method on one, a tool
+//! that returns one, a prompt or a tool that is given one, and one stored
+//! inside another value are the next slices (GO-1b to GO-4).
 
 use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrStmt};
 use corvid_types::Type;
@@ -65,8 +65,14 @@ pub fn unsupported_grounded_option_use(ir: &IrFile) -> Option<String> {
         }
     }
     for prompt in &ir.prompts {
-        if prompt.params.iter().any(|param| mentions(&param.ty)) || mentions(&prompt.return_ty) {
-            return Some(format!("a grounded `Option` taken or returned by prompt `{}`", prompt.name));
+        // A prompt may answer one: its answer is held and given the
+        // prompt as its source (GO-2). One shown to a prompt, or inside
+        // what a prompt answers, is not built.
+        if prompt.params.iter().any(|param| mentions(&param.ty)) {
+            return Some(format!("a grounded `Option` shown to prompt `{}`", prompt.name));
+        }
+        if nests_grounded_option(&prompt.return_ty) {
+            return Some(format!("a grounded `Option` inside the `{}` prompt `{}` answers", prompt.return_ty.display_name(), prompt.name));
         }
     }
     for agent in &ir.agents {
@@ -129,8 +135,9 @@ fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
     match &expr.kind {
         // Where the sources are dropped: the plain option is read out.
         IrExprKind::UnwrapGrounded { .. } => {}
-        // An agent takes and returns the value itself.
-        IrExprKind::Call { kind: IrCallKind::Agent { .. }, .. } => {}
+        // An agent takes and returns the value itself. A prompt's
+        // parameters are judged at its declaration.
+        IrExprKind::Call { kind: IrCallKind::Agent { .. } | IrCallKind::Prompt { .. }, .. } => {}
         // Its JSON form is the interpreter's, written by the encoder both
         // tiers share: `{"value": null, "sources": [...]}` for a `None`.
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, args, .. } if args.is_empty() => {}
@@ -155,19 +162,21 @@ fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
     }
     let made_as_one = match &expr.kind {
         IrExprKind::Local { .. } | IrExprKind::Match { .. } => true,
-        IrExprKind::Call { kind, .. } => matches!(kind, IrCallKind::Agent { .. }),
+        IrExprKind::Call { kind, .. } => matches!(kind, IrCallKind::Agent { .. } | IrCallKind::Prompt { .. }),
         // A field of a grounded record, with the record's sources.
         IrExprKind::FieldAccess { target, .. } => matches!(target.ty, Type::Grounded(_)),
-        // An item of a grounded list, with the list's sources. A read out
-        // of a grounded map is refused where it is lowered, until GO-3.
-        IrExprKind::Index { target, .. } => matches!(&target.ty, Type::Grounded(inner) if matches!(**inner, Type::List(_))),
+        // An item of a grounded list, with the list's sources, or a read
+        // out of a grounded map or by a grounded key, with theirs (GO-3).
+        IrExprKind::Index { target, .. } => {
+            matches!(&target.ty, Type::Grounded(inner) if matches!(**inner, Type::List(_))) || crate::grounded_map_read(expr).is_some()
+        }
         // A method on a grounded value whose answer is an `Option`, such
         // as `first()` on a grounded list.
         IrExprKind::BuiltinMethod { receiver, args, .. } => crate::grounded_method_call(&expr.ty, receiver, args),
         _ => false,
     };
     (!made_as_one).then(|| {
-        "a grounded `Option` made by something other than an agent, a field of a grounded record, an item of a grounded list or a method on a grounded value"
+        "a grounded `Option` made by something other than an agent, a prompt, a field of a grounded record, an item of a grounded list or a method on a grounded value"
             .to_owned()
     })
 }

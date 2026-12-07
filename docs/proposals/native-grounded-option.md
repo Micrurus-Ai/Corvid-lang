@@ -1,6 +1,6 @@
 # A grounded `Option` in native code
 
-**Status:** GO-1 and the `match` half of GO-1b built 2026-12-06; the rest of GO-1b to GO-4 next. Planned 2026-12-06. No grammar change: `Grounded<Option<T>>` is already written, checked and run by the interpreter. This is how a built binary holds one.
+**Status:** GO-1, the `match` half of GO-1b, the prompt half of GO-2 and GO-3 built 2026-12-06. Open: the rest of GO-1b, a tool that returns one, and the rest of GO-4. Planned 2026-12-06. No grammar change: `Grounded<Option<T>>` is already written, checked and run by the interpreter. This is how a built binary holds one.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** "An index into a grounded map in native code" in [backend-ai-roadmap](../backend-ai-roadmap.md), and with it a grounded key into a map and a prompt that returns `Grounded<Option<T>>`.
 
@@ -52,8 +52,9 @@ The same gap is why a prompt that returns `Grounded<Option<T>>` is refused at th
   - Proof: `a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers` (a missing field, a found number, a value through an agent, a found and an empty item of a grounded list, and the option read where its sources are dropped; same JSON on both tiers, every allocation released) and `a_match_on_a_grounded_option_is_refused_natively_by_name`.
 - [x] **GO-1b, `match`.** Built 2026-12-06: a `match` on a grounded `Option` tests the holder, and the payload `Some(x)` binds is grounded by the holder's sources. A text or a record is the payload itself, given the sources. A number or an `Option` becomes a new grounded value, which the `match` releases when the arm is done, a failed guard included. Inside `Some(...)` only a name or `_` is built; any other pattern there is refused by name. Proof: the GO-1 both-tier test, extended with a found number, a found text, a missing field and an empty item, each matched without dropping its sources.
 - [ ] **GO-1b, the rest.** Its methods (`is_some()`, `unwrap_or(...)`), `?`, a pattern inside `Some(...)`, and one stored in a record field, a list or another `Option`. Refused by name today.
-- [ ] **GO-2. Where it comes from.** A prompt and a tool that return `Grounded<Option<T>>`, attested at the boundary as a grounded record is.
-- [ ] **GO-3. A read out of a grounded map** (`counts["owl"]`), and a grounded key into a map: the read's wrapper is given the map's sources, then the key's. The two roadmap items this proposal exists for.
+- [x] **GO-2, a prompt.** Built 2026-12-06: a prompt that answers `Grounded<Option<T>>` has its answer held and given the prompt as its source, so an answer of nothing is grounded too. A prompt that answers a grounded map is attested the same way, which GO-3 needed. Proof: `a_prompt_answers_a_grounded_option_on_both_tiers`.
+- [ ] **GO-2, a tool.** A tool that returns `Grounded<Option<T>>`, and a prompt or a tool that is given one. Refused by name: the test tools library has no tool that answers one yet, and nothing ships unproven.
+- [x] **GO-3. A read out of a grounded map** (`counts["owl"]`), and a grounded key into a map. Built 2026-12-06 for maps with `String` keys; proof in the GO-2 test (a key that is there, a missing key, and a grounded key whose sources follow the map's), with the leak count. The first run leaked the key: the ownership pass read a map's key as borrowed only for a plain read, and now asks the same question the lowering does (`grounded_map_read`). As planned: the read's wrapper is given the map's sources, then the key's. The two roadmap items this proposal exists for.
 - [ ] **GO-4. Its JSON form** through the shared encoder, with a both-tier comparison. `to_json()` on one is done (GO-1); what remains is one inside a record or a list, which waits on GO-1b's storage.
 
 ## Risks

@@ -66,7 +66,7 @@ mod text_chunk_record;
 mod scalar_compound;
 pub use scalar_compound::native_scalar_compound;
 mod map_support;
-pub use map_support::{native_string_map, native_string_map_lookup, NATIVE_MAP_REQUIREMENTS};
+pub use map_support::{grounded_map_read, native_string_map, native_string_map_lookup, NATIVE_MAP_REQUIREMENTS};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
 pub mod target;

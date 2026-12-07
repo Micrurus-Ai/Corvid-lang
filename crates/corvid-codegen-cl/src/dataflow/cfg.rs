@@ -632,7 +632,11 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         IrExprKind::UnwrapGrounded { value } => walk_expr(value, true, out),
         IrExprKind::Index { target, index } => {
             walk_expr(target, false, out);
-            walk_expr(index, !crate::native_string_map(&target.ty), out);
+            // A map's key is read to look the value up, never kept: by a
+            // plain read, and by one whose answer is grounded (GO-3),
+            // which also reads the key's sources from it.
+            let key_is_read = crate::native_string_map(&target.ty) || crate::grounded_map_read(expr).is_some();
+            walk_expr(index, !key_is_read, out);
         }
         // Judged on the plain type, as the lowering lowers it: an untrusted
         // record is compared like a record, which borrows its operands.
