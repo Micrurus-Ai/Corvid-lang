@@ -2012,7 +2012,12 @@ agent main() -> String:
     missing_seen = match missing:
         Some(_) -> "1"
         None -> "0"
-    return "[" + note.to_json() + "," + size.to_json() + "," + nick.to_json() + "," + first.to_json() + "," + missing.to_json() + "," + plain_size.to_json() + "," + plain_note.to_json() + "," + size_seen + "," + nick_seen + "," + note_seen + "," + missing_seen + "]"
+    large = plain_size > 100
+    guarded = match size:
+        Some(n) if large -> number_form(n)
+        Some(_) -> "2"
+        None -> "0"
+    return "[" + note.to_json() + "," + size.to_json() + "," + nick.to_json() + "," + first.to_json() + "," + missing.to_json() + "," + plain_size.to_json() + "," + plain_note.to_json() + "," + size_seen + "," + nick_seen + "," + note_seen + "," + missing_seen + "," + guarded + "]"
 "#;
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
@@ -2084,6 +2089,7 @@ agent main() -> String:
     assert_eq!(native[8], serde_json::json!({ "value": "hooter", "sources": from("find_row") }), "a text bound by `Some` keeps the sources");
     assert_eq!(native[9], serde_json::json!(0), "`None` is matched on a missing field");
     assert_eq!(native[10], serde_json::json!(0), "and on an empty item");
+    assert_eq!(native[11], serde_json::json!(2), "a guard that fails lets go of the number its pattern made (the leak count above)");
 }
 
 /// A use of a grounded `Option` native code does not hold yet is refused

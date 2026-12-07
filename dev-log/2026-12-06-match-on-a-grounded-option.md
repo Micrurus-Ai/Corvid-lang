@@ -12,6 +12,4 @@
 
 **Three tiers.** AI and backend: a compiled service can branch on "found or not, according to this source" and keep the provenance on what it found. Frontend: nothing new.
 
-**Proof.** `a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers`, extended: a found number bound by `Some` is a grounded number with the record's sources, a found text keeps them, and a missing field and an empty list item take the `None` arm. Same JSON on both tiers, every allocation released. `a_method_on_a_grounded_option_is_refused_natively_by_name` holds what is still refused.
-
-**Not covered.** No test has a guard on such a `match`, so the release on a failed guard is unexercised.
+**Proof.** `a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers`, extended: a found number bound by `Some` is a grounded number with the record's sources, a found text keeps them, a missing field and an empty list item take the `None` arm, and a guard that fails after `Some(n)` bound a number goes on to the next arm with the number released. Same JSON on both tiers, every allocation released. `a_method_on_a_grounded_option_is_refused_natively_by_name` holds what is still refused.
