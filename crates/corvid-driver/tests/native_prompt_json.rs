@@ -2117,3 +2117,127 @@ agent main() -> String:
     let reason = corvid_driver::native_ability(&ir).expect_err("refused natively").to_string();
     assert!(reason.contains("grounded `Option`"), "{reason}");
 }
+
+/// A prompt that answers `Grounded<Option<T>>` is grounded in a built
+/// binary whether it answers a value or nothing, as on the interpreter
+/// (native grounded option GO-2). Native code once refused such a prompt:
+/// an answer of `None` had no address to keep the prompt as its source.
+/// A read out of a grounded map answers one too (GO-3), which native code
+/// also refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_answers_a_grounded_option_on_both_tiers() {
+    let program = r#"
+effect retrieval:
+    data: grounded
+
+prompt find_size(topic: String) -> Grounded<Option<Int>> uses retrieval:
+    """Size of {topic}"""
+
+prompt find_gap(topic: String) -> Grounded<Option<Int>> uses retrieval:
+    """Gap of {topic}"""
+
+prompt find_note(topic: String) -> Grounded<Option<String>> uses retrieval:
+    """Note on {topic}"""
+
+prompt find_blank(topic: String) -> Grounded<Option<String>> uses retrieval:
+    """Blank on {topic}"""
+
+prompt find_counts(topic: String) -> Grounded<Map<String, Int>> uses retrieval:
+    """Counts for {topic}"""
+
+prompt find_key(topic: String) -> Grounded<String> uses retrieval:
+    """Key for {topic}"""
+
+agent text_form(text: Grounded<String>) -> String:
+    return text.to_json()
+
+agent main() -> String:
+    size = find_size("owl")
+    gap = find_gap("owl")
+    note = find_note("owl")
+    blank = find_blank("owl")
+    seen = match note:
+        Some(text) -> text_form(text)
+        None -> "0"
+    unseen = match blank:
+        Some(text) -> text_form(text)
+        None -> "0"
+    counts = find_counts("birds")
+    key = find_key("birds")
+    hit = counts["owl"]
+    miss = counts["emu"]
+    by_key = counts[key]
+    return "[" + size.to_json() + "," + gap.to_json() + "," + note.to_json() + "," + blank.to_json() + "," + seen + "," + unseen + "," + hit.to_json() + "," + miss.to_json() + "," + by_key.to_json() + "]"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a prompt that answers a grounded `Option` runs natively");
+
+    let adapter = MockAdapter::new("mock-1")
+        .reply("find_size", serde_json::json!(4))
+        .reply("find_gap", serde_json::Value::Null)
+        .reply("find_note", serde_json::json!("hoots"))
+        .reply("find_blank", serde_json::Value::Null)
+        .reply("find_counts", serde_json::json!({ "owl": 4, "tit": 9 }))
+        .reply("find_key", serde_json::json!("tit"));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-p", "corvid-test-tools", "--release"])
+        .current_dir(corvid_test_paths::workspace_root())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let output = Command::new(&binary)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"find_size": 4, "find_gap": null, "find_note": "hoots", "find_blank": null, "find_counts": {"owl": 4, "tit": 9}, "find_key": "tit"}"#)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
+    assert!(count("ALLOCS=").is_some() && count("ALLOCS=") == count("RELEASES="), "every allocation is released: {stderr}");
+
+    // The form with each source's read time set aside.
+    fn without_times(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("timestamp_ms");
+                fields.values_mut().for_each(without_times);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+            _ => {}
+        }
+    }
+    let form = |text: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        without_times(&mut value);
+        value
+    };
+    let native = form(String::from_utf8_lossy(&output.stdout).trim_end());
+    assert_eq!(native, form(interpreted.as_ref()), "both tiers write the same form");
+    let from = |name: &str| serde_json::json!([{ "kind": "retrieval", "name": name }]);
+    assert_eq!(native[0], serde_json::json!({ "value": 4, "sources": from("find_size") }));
+    assert_eq!(native[1], serde_json::json!({ "value": null, "sources": from("find_gap") }), "an answer of nothing keeps the prompt as its source");
+    assert_eq!(native[2], serde_json::json!({ "value": "hoots", "sources": from("find_note") }));
+    assert_eq!(native[3], serde_json::json!({ "value": null, "sources": from("find_blank") }));
+    assert_eq!(native[4], serde_json::json!({ "value": "hoots", "sources": from("find_note") }), "the text `Some` binds keeps the prompt as its source");
+    assert_eq!(native[5], serde_json::json!(0));
+    // A read out of a grounded map (GO-3): found or not, it carries the
+    // map's sources, and a grounded key adds its own after them.
+    let both = serde_json::json!([{ "kind": "retrieval", "name": "find_counts" }, { "kind": "retrieval", "name": "find_key" }]);
+    assert_eq!(native[6], serde_json::json!({ "value": 4, "sources": from("find_counts") }), "a key that is there");
+    assert_eq!(native[7], serde_json::json!({ "value": null, "sources": from("find_counts") }), "a missing key keeps the map's sources");
+    assert_eq!(native[8], serde_json::json!({ "value": 9, "sources": both }), "the map's sources, then the key's");
+}

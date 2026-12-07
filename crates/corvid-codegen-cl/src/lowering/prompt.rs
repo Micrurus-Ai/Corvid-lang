@@ -199,6 +199,15 @@ fn emit_grounded_prompt_attestation(
     confidence: f64,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
+    // A grounded `Option` is a heap value holding the option (native
+    // grounded option GO-2), so an answer of `None` has an address for its
+    // sources: "nothing, according to this source" stays grounded.
+    let value = match grounded_ty {
+        Type::Grounded(inner) if matches!(**inner, Type::Option(_)) => {
+            super::expr::hold_grounded_option(builder, module, runtime, value, inner)?
+        }
+        _ => value,
+    };
     let source_name = emit_string_const(builder, module, runtime, prompt_name, span)?;
     let confidence_val = builder.ins().f64const(confidence);
     let attest_id = match grounded_ty {
@@ -218,7 +227,9 @@ fn emit_grounded_prompt_attestation(
             // A list is a heap value too, and its sources are kept by its
             // pointer as a record's are: the retrieval that answers with
             // several documents is the common grounded source.
-            Type::Struct(_) | Type::List(_) => runtime.grounded_attest_struct,
+            // An `Option`'s holder is a heap value keyed the same way.
+            // So is a map: a lookup table a retrieval answers with.
+            Type::Struct(_) | Type::List(_) | Type::Option(_) | Type::Map(_, _) => runtime.grounded_attest_struct,
             other => {
                 return Err(CodegenError::not_supported(
                     format!(

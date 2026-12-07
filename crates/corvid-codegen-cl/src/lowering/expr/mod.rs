@@ -199,6 +199,45 @@ fn lower_grounded_method(
     attach_gathered_sources(builder, module, runtime, result, &call.ty)
 }
 
+/// Look `key` up in the native map `map`, reading both and taking neither.
+/// The answer is of type `answer`: an `Option` of the value, with a
+/// reference of its own when the key is there, or whether it is there.
+fn find_in_map(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    map: ClValue,
+    key: ClValue,
+    answer: &Type,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let find = module.declare_func_in_func(runtime.map_find, builder.func);
+    let call = builder.ins().call(find, &[map, key]);
+    let slot = builder.inst_results(call)[0];
+    let Type::Option(element) = answer else {
+        return Ok(builder.ins().icmp_imm(IntCC::NotEqual, slot, 0));
+    };
+    let found = builder.create_block();
+    let done = builder.create_block();
+    let result = builder.append_block_param(done, I64);
+    builder.ins().brif(slot, found, &[], done, &[slot.into()]);
+    builder.switch_to_block(found);
+    builder.seal_block(found);
+    let item = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
+    if is_refcounted_type(element) {
+        emit_retain(builder, module, runtime, item);
+    }
+    let some = if option_uses_wrapper(answer) {
+        emit_option_wrapper_value(builder, module, runtime, answer, item, element, span)?
+    } else {
+        item
+    };
+    builder.ins().jump(done, &[some.into()]);
+    builder.switch_to_block(done);
+    builder.seal_block(done);
+    Ok(result)
+}
+
 pub(super) fn lower_expr(
     builder: &mut FunctionBuilder,
     expr: &IrExpr,
@@ -224,31 +263,34 @@ pub(super) fn lower_expr(
             );
         }
     }
+    // A read out of a grounded map, or by a grounded key, answers a
+    // grounded `Option`: the plain read's answer is held and given the
+    // map's sources, then the key's, whether the key was there or not
+    // (native grounded option GO-3). The map and the key are heap values
+    // whose sources are read from their pointers before they are let go.
+    if let Some((receiver, index)) = crate::grounded_map_read(expr) {
+        let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
+        let answer = ungrounded(&expr.ty);
+        let found = find_in_map(builder, module, runtime, map, key, answer, expr.span)?;
+        let begin = module.declare_func_in_func(runtime.grounded_sources_begin, builder.func);
+        builder.ins().call(begin, &[]);
+        let add = module.declare_func_in_func(runtime.grounded_sources_add, builder.func);
+        if matches!(receiver.ty, Type::Grounded(_)) {
+            builder.ins().call(add, &[map]);
+        }
+        if matches!(index.ty, Type::Grounded(_)) {
+            builder.ins().call(add, &[key]);
+        }
+        let grounded = attach_gathered_sources(builder, module, runtime, found, answer)?;
+        if !key_borrowed { emit_release(builder, module, runtime, key); }
+        if !map_borrowed { emit_release(builder, module, runtime, map); }
+        return Ok(grounded);
+    }
     if let Some((receiver, index)) = crate::native_string_map_lookup(expr) {
         let (map, map_borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
         let (key, key_borrowed) = lower_container_maybe_borrowed(builder, index, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)?;
-        let find = module.declare_func_in_func(runtime.map_find, builder.func);
-        let call = builder.ins().call(find, &[map, key]);
-        let slot = builder.inst_results(call)[0];
-        let result = if let Type::Option(element) = &expr.ty {
-            let found = builder.create_block();
-            let done = builder.create_block();
-            let result = builder.append_block_param(done, I64);
-            builder.ins().brif(slot, found, &[], done, &[slot.into()]);
-            builder.switch_to_block(found);
-            builder.seal_block(found);
-            let item = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
-            if is_refcounted_type(element) { emit_retain(builder, module, runtime, item); }
-            let some = if option_uses_wrapper(&expr.ty) {
-                emit_option_wrapper_value(builder, module, runtime, &expr.ty, item, element, expr.span)?
-            } else { item };
-            builder.ins().jump(done, &[some.into()]);
-            builder.switch_to_block(done);
-            builder.seal_block(done);
-            result
-        } else {
-            builder.ins().icmp_imm(IntCC::NotEqual, slot, 0)
-        };
+        let result = find_in_map(builder, module, runtime, map, key, &expr.ty, expr.span)?;
         if !key_borrowed { emit_release(builder, module, runtime, key); }
         if !map_borrowed { emit_release(builder, module, runtime, map); }
         return Ok(result);

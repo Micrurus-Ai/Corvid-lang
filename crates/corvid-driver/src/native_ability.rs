@@ -768,9 +768,12 @@ fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) 
         IrExprKind::FieldAccess { target, .. } => scan_expr(target, current_return_ty, context),
         IrExprKind::UnwrapGrounded { value } => scan_expr(value, current_return_ty, context),
         IrExprKind::Index { target, index } => {
-            // Native code does not give a map's sources to what an index
-            // reads out of it yet.
-            if matches!(&target.ty, Type::Grounded(inner) if matches!(inner.as_ref(), Type::Map(_, _))) {
+            // A read out of a grounded map answers a grounded `Option`
+            // with the map's sources (native grounded option GO-3); the
+            // code generator says which such reads it runs.
+            if matches!(&target.ty, Type::Grounded(inner) if matches!(inner.as_ref(), Type::Map(_, _)))
+                && corvid_codegen_cl::grounded_map_read(expr).is_none()
+            {
                 return Err(NotNativeReason::UnsupportedMap);
             }
             scan_expr(target, current_return_ty, context)?;
