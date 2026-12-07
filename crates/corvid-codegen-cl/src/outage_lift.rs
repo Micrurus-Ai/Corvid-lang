@@ -26,6 +26,9 @@
 //! from a name, which the expansion binds in a statement, and an arm has
 //! none. In the lifted agent the body is a `return` statement.
 //!
+//! A `parallel for`'s body is lifted the same way, into an agent taking
+//! the item and the locals the body reads (native parallel arms NP-4).
+//!
 //! [`lift_parallel_arms`] lifts every arm of a `parallel:` block the same
 //! way, for native parallel arms (NP-3c): each arm becomes one call of an
 //! agent with the locals it reads, so native code runs every arm through
@@ -77,6 +80,32 @@ pub fn lift_parallel_arms(ir: &IrFile) -> Option<IrFile> {
     out.agents = agents;
     out.agents.extend(lifted);
     Some(out)
+}
+
+/// The agent `expr` calls, when `expr` is the shape lifting leaves: one
+/// call of an agent with plain locals as its arguments.
+pub fn lifted_call(expr: &IrExpr) -> Option<DefId> {
+    match &expr.kind {
+        IrExprKind::Call { kind: IrCallKind::Agent { def_id }, args, .. }
+            if args.iter().all(|a| matches!(a.kind, IrExprKind::Local { .. })) =>
+        {
+            Some(*def_id)
+        }
+        _ => None,
+    }
+}
+
+/// Whether some `parallel for` in `ir` has a body lifting did not reach
+/// (one inside a lambda, say), which native code cannot run. `ir` is the
+/// program after [`lift_failing_arms`].
+pub fn unlifted_fan_out(ir: &IrFile) -> bool {
+    let mut found = false;
+    corvid_ir::for_each_expr(ir, &mut |_, e| {
+        if let IrExprKind::ParallelFor { body, .. } = &e.kind {
+            found |= lifted_call(body).is_none();
+        }
+    });
+    found
 }
 
 /// Every definition id the program uses, so a lifted agent's id is
@@ -155,9 +184,7 @@ impl Lifter<'_> {
             match stmt {
                 IrStmt::Parallel { arms, .. } => {
                     for arm in arms {
-                        let lifted_shape = matches!(&arm.call.kind, IrExprKind::Call { kind: IrCallKind::Agent { .. }, args, .. }
-                            if args.iter().all(|a| matches!(a.kind, IrExprKind::Local { .. })));
-                        if !lifted_shape {
+                        if lifted_call(&arm.call).is_none() {
                             self.lift(&mut arm.call, owner);
                         }
                     }
@@ -222,6 +249,16 @@ impl Lifter<'_> {
                 self.expr(body, owner);
                 if let Some(fallback) = fallback {
                     self.expr(fallback, owner);
+                }
+            }
+            // A fan-out's body becomes one call of an agent taking the
+            // item and the locals the body reads, which the runtime runs
+            // for each item (native parallel arms NP-4).
+            ParallelFor { iterable, limit, body, .. } => {
+                self.expr(iterable, owner);
+                self.expr(limit, owner);
+                if lifted_call(body).is_none() {
+                    self.lift(body, owner);
                 }
             }
             _ => {}

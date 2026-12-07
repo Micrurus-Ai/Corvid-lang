@@ -566,10 +566,18 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 }
             }
         }
-        IrExprKind::ParallelFor { iterable, limit, body, .. } => {
-            for part in [iterable, limit, body] {
-                out.extend(collect_reads(part, false));
-            }
+        // The items run at once, so the body only borrows what it reads,
+        // as a `parallel:` block's arms do; the item itself is the
+        // runtime's to hand each run, never a local of this agent.
+        IrExprKind::ParallelFor { var_local, iterable, limit, body, .. } => {
+            out.extend(collect_reads(iterable, false));
+            out.extend(collect_reads(limit, false));
+            out.extend(
+                collect_reads(body, false)
+                    .into_iter()
+                    .filter(|read| read.local_id != *var_local)
+                    .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
+            );
         }
         IrExprKind::Lambda { body, .. } => {
             out.extend(collect_reads(body, false));

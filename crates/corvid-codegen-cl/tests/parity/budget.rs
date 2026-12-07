@@ -177,3 +177,23 @@ fn an_unpriced_calls_declared_cost_is_its_spend_in_a_compiled_binary() {
         .collect();
     assert_eq!(spends, vec![serde_json::json!(0.2), serde_json::json!(0.2)], "trace:\n{text}");
 }
+
+/// A compiled fan-out is refused before any item starts when its worst
+/// case no longer fits what is left of the budget (native parallel arms
+/// NP-4). The program's worst case fits the budget when checked: five
+/// items at a declared $0.10. At run time two model calls have spent
+/// $0.60 of the $1.00 first, so the $0.50 the items could cost does not
+/// fit the $0.40 left, and the binary stops with the interpreter's reason.
+#[test]
+fn a_compiled_fan_out_is_refused_before_it_starts_when_the_budget_left_cannot_cover_it() {
+    let src = format!(
+        "{PROMPT}effect pricey:\n    cost: $0.10\n\ntool slow_answer(ms: Int) -> Int uses pricey\n\n\
+         @budget($1.00)\nagent main() -> Int:\n    first = answer(\"one\")\n    second = answer(\"two\")\n    \
+         out = parallel for ms in [1, 1, 1, 1, 1], at most 2:\n        slow_answer(ms)\n    return out.length()\n"
+    );
+    let output = run_priced(&src);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the fan-out should be refused; stderr={stderr}");
+    let reason = corvid_runtime::parallel_group::fan_out_over_budget_message(5, 0.10, 0.40);
+    assert!(stderr.contains(&reason), "expected `{reason}`; stderr={stderr}");
+}

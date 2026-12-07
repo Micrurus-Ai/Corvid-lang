@@ -259,8 +259,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_parallel_run(plan, plan_len, count, arms, envs, results)`:
     /// runs a `parallel:` block's arms (native parallel arms NP-3c).
     pub parallel_run: FuncId,
+    /// `corvid_parallel_for(plan, plan_len, arm, env, env_len, item_slot,
+    /// items, limit, results_info, results_counted)`: runs a `parallel
+    /// for`'s body for each item and answers the list of results (native
+    /// parallel arms NP-4).
+    pub parallel_for: FuncId,
     /// Each `parallel:` block's plan text, keyed by the agent its first
-    /// arm calls (`lowering::parallel::group_plans`).
+    /// arm calls, and each `parallel for`'s, keyed by the agent its body
+    /// calls (`lowering::parallel::group_plans`).
     pub parallel_plans: HashMap<DefId, String>,
     /// `corvid_deadline_begin(ms)` and `corvid_deadline_end()`: a
     /// `try ... timeout` attempt's deadline (TE-3e).

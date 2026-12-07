@@ -76,12 +76,11 @@ agent all(docs: List<String>) -> Int:
     assert!(found.iter().any(|d| d.contains("cannot hold a `parallel for`")), "{found:?}");
 }
 
-/// A fan-out runs on the interpreter until native fan-out is built, and a
-/// native build says so instead of degrading.
+/// A fan-out compiles to native code (native parallel arms NP-4): the tier
+/// picker takes it, so `corvid build` and `corvid run` use the binary.
 #[test]
-fn a_native_build_refuses_a_fan_out_by_name() {
-    let source = format!("{TOOLS}agent all(docs: List<String>) -> List<Int>:\n    return parallel for doc in docs, at most 2:\n        summarize(doc)\n");
-    let ir = corvid_driver::compile_to_ir(&source).expect("compiles");
-    let reason = corvid_driver::native_ability(&ir).expect_err("not native");
-    assert!(reason.to_string().contains("parallel for"), "{reason}");
+fn a_native_build_takes_a_fan_out() {
+    let source = "agent size(doc: String) -> Int:\n    return doc.length()\n\nagent all(docs: List<String>) -> List<Int>:\n    return parallel for doc in docs, at most 2:\n        size(doc)\n";
+    let ir = corvid_driver::compile_to_ir(source).expect("compiles");
+    corvid_driver::native_ability(&ir).expect("a fan-out is native");
 }

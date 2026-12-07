@@ -436,7 +436,7 @@ The body is one expression, so items running at once share no local they could a
 Spec: [dynamic fan-out](../proposals/dynamic-fan-out.md), [grammar](./grammar.md)
 Tour: `corvid tour --topic dynamic-fan-out`
 
-Non-scope: native and WebAssembly builds refuse it by name until native fan-out lands; progress events for the UI are a later slice, with frontend development.
+Runs on the interpreter and in a native binary alike. Non-scope: WebAssembly builds refuse it by name.
 
 #### Overnight AI Work, Paid For Once
 

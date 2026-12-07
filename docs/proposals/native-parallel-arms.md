@@ -112,7 +112,13 @@ The VM keeps its futures, and native code uses coroutines. Each calls the same r
     - a native arm's model spend went to the scheduler's observations, because usage is recorded while a call's future is polled.
   - **Proof:** `tests/parity/parallel.rs`-style native tests in `tests/parity/budget.rs`: a helper's spend stops a compiled caller with the interpreter's message, an arm's spend counts toward the budget around its block, and a call tree within its budget runs.
   - **Filed:** no model has a price outside tests, so live calls cost $0 and the stop cannot yet trip against a real provider (backend roadmap, item 8).
-- [ ] NP-4. Native `parallel for`: the body as a closure over the item, the limit and its 1-to-256 check, the before-start budget check, and input-ordered results. Parity, record and replay. `NotNativeReason::FanOut` is removed.
+- [x] NP-4. Built 2026-12-06: native `parallel for`.
+  - **The body is an agent.** The lift that makes a `parallel:` arm one call of an agent does the same for a fan-out's body: an agent taking the item and the locals the body reads. So the body's arguments, failures and ownership are an ordinary agent's, and the entry function is the one a `parallel:` arm has.
+  - **One entry for every item.** The parent stores the locals in one environment with an empty slot for the item. `corvid_parallel_for` copies it per item, puts the item in its slot, and runs the entry through the group runner a `parallel:` block uses, with at most `limit` at a time. The results are a new list in the items' order.
+  - **The checks.** The limit is held to 1 to 256 and, under a budget, the items times one item's exact worst case must fit what is left before any item starts. Both tiers word the two refusals from one place (`parallel_group::fan_out_limit_message`, `fan_out_over_budget_message`).
+  - **Failure.** The first failed item's outage is raised in the agent's own slot at the join, the results of the items that finished are released, and the test after the fan-out unwinds, so a `try` around the agent catches it.
+  - **Proof:** `tests/parity/fan_out.rs` (order, a body that is any expression, counted items and results, no items, a failing item, a `try` that catches, the limit's reason, runs waiting at once up to the limit; all under the leak detector) and `a_native_fan_out_records_and_replays` (replay_native).
+  - **Still refused by name:** a fan-out whose body the lift does not reach. No source form reaches that today (a body is a block, so it cannot sit in a lambda), and `NotNativeReason::FanOut` stays as the name for it rather than a silent wrong build.
 - [ ] NP-5. Native `try` around a call inside a `parallel` arm, with the outages the arms gather. Today this runs on the interpreter, refused by name; see the recoverable-failures item in the backend roadmap.
 
 ## Non-scope

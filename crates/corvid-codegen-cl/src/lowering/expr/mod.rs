@@ -255,10 +255,9 @@ pub(super) fn lower_expr(
         IrExprKind::Match { scrutinee, arms } => match_value::lower_match(
             builder, expr, scrutinee, arms, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
         ),
-        IrExprKind::ParallelFor { .. } => Err(CodegenError::not_supported(
-            "`parallel for` runs on the interpreter only, until native fan-out is built",
-            expr.span,
-        )),
+        IrExprKind::ParallelFor { .. } => super::parallel::lower_fan_out(
+            builder, expr, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime,
+        ),
         IrExprKind::Lambda { .. } | IrExprKind::Decl { .. } if crate::native_callback_type(&expr.ty) =>
             callback::create(builder, expr, env, func_ids_by_def, module, runtime),
         IrExprKind::Lambda { .. } => Err(CodegenError::not_supported(

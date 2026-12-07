@@ -10,7 +10,10 @@
 //!
 //! A failing call inside a `match` arm or guard is lifted into an agent
 //! of its own (`outage_lift.rs`), and its call is checked after the
-//! `match`. Some calls still cannot be hoisted: one in a lambda body or a
+//! `match`. A `parallel for` is hoisted and tested like a failing call:
+//! its body is lifted into an agent the runtime runs for each item, and
+//! the first failed item's outage is raised at the join.
+//! Some calls still cannot be hoisted: one in a lambda body or a
 //! `parallel` statement runs inside a construct the IR has no statement
 //! form for. Such a call is
 //! followed by a test that stops the program on an outage, which is what
@@ -132,7 +135,7 @@ impl OutagePlan {
             }
             if !changed {
                 let mut catches = ir.agents.iter().any(|agent| block_runs_arms(&agent.body));
-                corvid_ir::for_each_expr(ir, &mut |_, e| catches |= plan.catches_natively(e));
+                corvid_ir::for_each_expr(ir, &mut |_, e| catches |= plan.catches_natively(e) || runs_fan_out(e));
                 plan.catches = catches;
                 return plan;
             }
@@ -186,6 +189,7 @@ impl OutagePlan {
             if let IrExprKind::Call { kind, .. } = &e.kind {
                 found |= self.call_can_fail(kind);
             }
+            found |= runs_fan_out(e);
         });
         found
     }
@@ -219,6 +223,7 @@ impl OutagePlan {
                     found |= self.call_can_fail(kind);
                 }
                 found |= self.traps(e);
+                found |= runs_fan_out(e);
                 // A stream can fail at any item its loop reads (native
                 // streamed prompts NS-2).
                 found |= crate::native_stream_type(&e.ty);
@@ -294,6 +299,11 @@ impl OutagePlan {
     /// The reason this one node blocks exact unwinding, ignoring its
     /// children.
     fn node_reason(&self, expr: &IrExpr, hoisted: bool) -> Option<String> {
+        if runs_fan_out(expr) {
+            return (!hoisted).then(|| {
+                "it runs a `parallel for` inside a lambda or a `parallel` statement, where native code cannot yet unwind an outage".to_owned()
+            });
+        }
         let IrExprKind::Call { kind, callee_name, .. } = &expr.kind else {
             return None;
         };
@@ -308,6 +318,14 @@ impl OutagePlan {
             _ => None,
         }
     }
+}
+
+/// Whether `expr` is a `parallel for`. A fan-out can always fail: an
+/// item's failure is raised at the join, in the agent's own slot, and its
+/// limit and budget checks are failures a library's host reads (native
+/// parallel arms NP-4). So it is hoisted and tested like a failing call.
+pub(crate) fn runs_fan_out(expr: &IrExpr) -> bool {
+    matches!(expr.kind, IrExprKind::ParallelFor { .. })
 }
 
 /// Whether `block` holds a `parallel:` block, at any depth.
@@ -361,6 +379,12 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
         }
         TryRetry { body, fallback, .. } => {
             std::iter::once((body.as_ref(), true)).chain(fallback.iter().map(|f| (f.as_ref(), true))).collect()
+        }
+        // The body is one call of the agent it was lifted into
+        // (`outage_lift`), run by the runtime for each item; its failure
+        // is the fan-out's.
+        ParallelFor { iterable, limit, body, .. } => {
+            vec![(iterable.as_ref(), true), (limit.as_ref(), true), (body.as_ref(), true)]
         }
         Literal(_) | Local { .. } | Decl { .. } | OptionNone => Vec::new(),
         _ => return None,

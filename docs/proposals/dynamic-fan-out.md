@@ -1,6 +1,6 @@
 # Dynamic fan-out (B46, launch track step 8)
 
-**Status:** FO-1, FO-2 and FO-3 built 2026-11-29; FO-4 and the UI progress slice next. Proposed 2026-11-28. It adds statement grammar shared with the frontend, so it is posted for frontend review (item 11 of [the review brief](frontend-review-2026-11-27.md)) and built after one working day without objection.
+**Status:** FO-1, FO-2 and FO-3 built 2026-11-29; FO-4 (native code) built 2026-12-06 as native parallel arms NP-4. Proposed 2026-11-28. It adds statement grammar shared with the frontend, so it is posted for frontend review (item 11 of [the review brief](frontend-review-2026-11-27.md)) and built after one working day without objection.
 **Owner:** backend and AI (Claude Code, Windows session).
 **Roadmap:** [launch track](../backend-ai-roadmap.md#v020-the-launch-launch-track-decided-by-the-owner-2026-11-28) step 8.
 
@@ -78,9 +78,9 @@ agent summarize_all(docs: List<Document>) -> List<Summary> uses llm @budget($2.0
   - [x] FP-3. Built 2026-11-30. Proof: `cargo test -p corvid-cli --test serve_action_runs`. Original plan: the progress stream, `GET /runs/<run>/progress` as `text/event-stream`. It takes the snapshot and registers the subscriber atomically, and sends the current snapshot at once, on reconnect too. IDs increase per run, and slow clients skip intermediate snapshots. A final snapshot carries the run's state (`succeeded`, `failed` or `cancelled`), then the stream closes. Authorization is rechecked on reconnect, and delivery ends when the session expires or is revoked, even while idle. Labels and counts only: no names, payloads, costs or traces.
   - [ ] Cancelling a whole run. Today a run ends `succeeded` or `failed`. Stronger: an authorized `POST /runs/<run>/cancel` that cancels every branch not past an irreversible step, through the group gates, and ends the run `cancelled`. Filed 2026-11-30 by FP-2.
   - [ ] FP-4. Durable jobs: a run inside a durable job keeps its persisted handle and retention, so a page reopened after a restart reads the same run. This is the receipt frontend asked for in review item 14 (`with batch`).
-  - [ ] FP-5. Native parity: a native fan-out reports the same snapshots, once NP-4 builds native fan-out, through the same `ArmGroup`.
+  - [ ] FP-5. Native parity: a native fan-out reports the same snapshots through the same `ArmGroup`. NP-4 built native fan-out on 2026-12-06 on that group; what remains is a watched run of a compiled action and the test that its count advances.
   Frontend then verifies, against FP-1 to FP-3, that the count advances while work is still running.
-- [ ] FO-4. Native code, refused by name until then. Designed in [native parallel arms](native-parallel-arms.md): native `parallel:` blocks and fan-outs share one coroutine runner on the native thread, and slice NP-4 there is this slice.
+- [x] FO-4. Native code, built 2026-12-06 as NP-4. Designed in [native parallel arms](native-parallel-arms.md): native `parallel:` blocks and fan-outs share one coroutine runner on the native thread, and slice NP-4 there is this slice.
 
 ## Non-scope
 
