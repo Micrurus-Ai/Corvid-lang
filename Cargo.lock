@@ -1481,6 +1481,7 @@ dependencies = [
  "corvid-hex",
  "corvid-ir",
  "corvid-models",
+ "corvid-prompt-format",
  "corvid-public-json",
  "corvid-resolve",
  "corvid-runtime-core",

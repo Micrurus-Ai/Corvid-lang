@@ -207,6 +207,12 @@ pub fn collect_list_element_types(ir: &IrFile) -> Vec<Type> {
             visit(&param.ty, &mut seen, &mut order);
         }
         visit(&prompt.return_ty, &mut seen, &mut order);
+        // A typed stream answered whole is decoded as the list of its
+        // items (native streamed prompts NS-5c), a list type the program
+        // never writes.
+        if let Some(item) = corvid_prompt_format::streamed_item(&prompt.return_ty) {
+            visit(&Type::List(Box::new(item.clone())), &mut seen, &mut order);
+        }
     }
 
     order

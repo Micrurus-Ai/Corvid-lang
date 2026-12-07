@@ -65,6 +65,28 @@ pub fn streamed_item(return_ty: &Type) -> Option<&Type> {
     }
 }
 
+/// A prompt's whole answer as its decoder reads it: a prompt that streams
+/// items is answered `{"items": [...]}`, as [`prompt_reply_schema`] asks,
+/// and read as its list; any other answer is read as it is. An answer to
+/// a typed stream of another shape is refused by name, never read as one
+/// item. Both tiers unwrap through this, so they refuse the same answers.
+pub fn whole_answer_json(return_ty: &Type, json: Value) -> Result<Value, String> {
+    match streamed_item(return_ty) {
+        Some(_) => items_of_whole_answer(json),
+        None => Ok(json),
+    }
+}
+
+/// The list inside a typed stream's whole answer, `{"items": [...]}`.
+/// Native code, which knows from the compiler that the prompt streams
+/// items, asks this directly.
+pub fn items_of_whole_answer(json: Value) -> Result<Value, String> {
+    match json {
+        Value::Object(mut map) if map.get(STREAM_ITEMS_KEY).is_some_and(Value::is_array) => Ok(map.remove(STREAM_ITEMS_KEY).unwrap_or_default()),
+        other => Err(format!("a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}", STREAM_ITEMS_KEY)),
+    }
+}
+
 /// The schema a prompt with this return type is requested with, the one
 /// answer to "what does the model get asked for" that every tier reads:
 /// - a prompt that streams items ([`streamed_item`]) is asked for every

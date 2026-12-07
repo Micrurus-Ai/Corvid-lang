@@ -829,3 +829,67 @@ async fn a_judge_scores_a_streamed_answer_before_the_loop_reads_it_on_both_tiers
         }
     }
 }
+
+/// A stream of typed items that names its model is answered whole and
+/// read item by item on both tiers: the same items, records and whole
+/// numbers, and the same recorded calls. An answer that is not a list of
+/// items is refused alike. Native code once refused a typed stream with a
+/// clause that needs its whole answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_typed_stream_answered_whole_is_read_item_by_item_on_both_tiers() {
+    let program = "model fast:\n    temperature: 0.2\n\ntype Review:\n    title: String\n    stars: Int\n\nprompt reviews(topic: String) -> Stream<Review>:\n    route:\n        _ -> fast\n    \"\"\"Review {topic}\"\"\"\n\nprompt scores(topic: String) -> Stream<Int>:\n    route:\n        _ -> fast\n    \"\"\"Score {topic}\"\"\"\n\nagent main() -> String:\n    out = \"\"\n    for review in reviews(\"films\"):\n        out = out + review.to_json() + \";\"\n    high = \"\"\n    for score in scores(\"films\"):\n        if score > 2:\n            high = high + \"!\"\n    seen = \"\"\n    for review in reviews(\"books\"):\n        seen = seen + \".\"\n        if seen.length() >= 1:\n            break\n    return out + high + seen\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a typed stream with a route runs natively");
+
+    let films = serde_json::json!({ "items": [{ "title": "Up", "stars": 5 }, { "title": "Cars", "stars": 3 }] });
+    let numbers = serde_json::json!({ "items": [1, 3, 7] });
+    let traces = tempfile::tempdir().unwrap();
+    let adapter = corvid_runtime::MockAdapter::new("fast")
+        .reply("reviews", films.clone())
+        .reply("scores", numbers.clone());
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).trace_to(traces.path()).build();
+    let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+    let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
+    let interpreted_record = recorded(runtime.tracer().path());
+
+    let binary = built(&source, program, &ir);
+    let native_trace = traces.path().join("native.jsonl");
+    // Both calls of `reviews` are given the same answer, as the
+    // interpreter's stand-in gives one answer per prompt.
+    let replies = serde_json::json!({ "reviews": [films.clone(), films], "scores": [numbers] }).to_string();
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", &replies)
+        .env("CORVID_GC_TRIGGER", "1")
+        .env("CORVID_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    every_allocation_released(&stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), interpreted.as_ref(), "both tiers read the same items");
+    assert!(interpreted.contains(r#"{"stars":5,"title":"Up"};{"stars":3,"title":"Cars"};"#) && interpreted.ends_with("!!."), "{interpreted}");
+    assert_eq!(recorded(&native_trace), interpreted_record, "both tiers record the same calls and answers");
+
+    // An answer that is not a list of items is refused on both tiers.
+    let wrong = "model fast:\n    temperature: 0.2\n\nprompt scores(topic: String) -> Stream<Int>:\n    route:\n        _ -> fast\n    \"\"\"Score {topic}\"\"\"\n\nagent main() -> Int:\n    total = 0\n    for score in scores(\"films\"):\n        total = total + score\n    return total\n";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, wrong);
+    let ir = compile_to_ir_with_config_at_path(wrong, &source, None).expect("program compiles");
+    let adapter = corvid_runtime::MockAdapter::new("fast").reply("scores", serde_json::json!([1, 2]));
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).build();
+    let failure = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the interpreter refuses the answer").to_string();
+    assert!(failure.contains("a stream of items is answered as"), "{failure}");
+    let binary = built(&source, wrong, &ir);
+    let output = Command::new(&binary)
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"scores": [[1, 2]]}"#)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the binary refuses the answer: {stderr}");
+    assert!(stderr.contains("a stream of items is answered as"), "{stderr}");
+}

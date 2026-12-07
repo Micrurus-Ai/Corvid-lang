@@ -660,21 +660,6 @@ pub(super) fn answer_type(return_ty: &Type) -> Type {
     }
 }
 
-/// The answer's JSON as [`answer_type`] reads it: a typed stream is
-/// answered `{"items": [...]}`, as `corvid_prompt_format::prompt_reply_schema`
-/// asks, and read as its list. An answer of another shape is refused by
-/// name, never read as one item.
-pub(super) fn answer_json(return_ty: &Type, json: serde_json::Value) -> Result<serde_json::Value, String> {
-    match corvid_prompt_format::streamed_item(return_ty) {
-        Some(_) => match json {
-            serde_json::Value::Object(mut map) if map.get(corvid_prompt_format::STREAM_ITEMS_KEY).is_some_and(serde_json::Value::is_array) => {
-                Ok(map.remove(corvid_prompt_format::STREAM_ITEMS_KEY).unwrap_or_default())
-            }
-            other => Err(format!(
-                "a stream of items is answered as {{\"{}\": [...]}}, and the answer was {other}",
-                corvid_prompt_format::STREAM_ITEMS_KEY
-            )),
-        },
-        None => Ok(json),
-    }
-}
+/// The answer's JSON as [`answer_type`] reads it: the one rule every
+/// tier reads (`corvid_prompt_format::whole_answer_json`).
+pub(super) use corvid_prompt_format::whole_answer_json as answer_json;
