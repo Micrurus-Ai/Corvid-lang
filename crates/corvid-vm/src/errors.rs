@@ -203,14 +203,11 @@ impl fmt::Display for InterpErrorKind {
             Self::ParallelArmCancelled => {
                 write!(f, "parallel arm cancelled after a sibling failed (reversible boundary)")
             }
-            Self::FanOutOverBudget { items, per_item, remaining } => write!(
-                f,
-                "this `parallel for` was not started: {items} item(s) at up to ${per_item:.4} each could cost ${:.4}, and ${remaining:.4} of the budget is left",
-                *items as f64 * per_item
-            ),
-            Self::FanOutLimit { limit } => {
-                write!(f, "the `at most` limit of a `parallel for` is {limit}, outside 1 to {}", corvid_types::FAN_OUT_MAX_LIMIT)
+            // One wording for a fan-out that does not start, on every tier.
+            Self::FanOutOverBudget { items, per_item, remaining } => {
+                f.write_str(&corvid_runtime::parallel_group::fan_out_over_budget_message(*items, *per_item, *remaining))
             }
+            Self::FanOutLimit { limit } => f.write_str(&corvid_runtime::parallel_group::fan_out_limit_message(*limit)),
             Self::ConfidenceFloorBreached { floor, actual } => {
                 write!(
                     f,
