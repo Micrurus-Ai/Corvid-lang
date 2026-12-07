@@ -81,7 +81,21 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
     // A grounded number or boolean is read out of its heap value and
     // compared like a plain one; a name an arm binds is the grounded value.
     let grounded_number = crate::grounded_scalar(ty);
+    // A grounded `Option` is tested for `None` or `Some`, and `Some` binds
+    // its payload grounded by the option's sources (GO-1b). A pattern
+    // inside `Some(...)` other than a name or `_` is not built.
+    let grounded_option = crate::grounded_option(ty);
+    if grounded_option
+        && !arms.iter().all(|arm| match &arm.pattern {
+            IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::None_ => true,
+            IrPattern::Some_(inner) => matches!(**inner, IrPattern::Wildcard | IrPattern::Bind { .. }),
+            _ => false,
+        })
+    {
+        return false;
+    }
     (grounded_number
+        || grounded_option
         || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
         && !arms.is_empty()
         && arms.iter().all(|arm| {

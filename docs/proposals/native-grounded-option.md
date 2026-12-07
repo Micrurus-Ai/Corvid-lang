@@ -1,6 +1,6 @@
 # A grounded `Option` in native code
 
-**Status:** GO-1 built 2026-12-06; GO-1b to GO-4 next. Planned 2026-12-06. No grammar change: `Grounded<Option<T>>` is already written, checked and run by the interpreter. This is how a built binary holds one.
+**Status:** GO-1 and the `match` half of GO-1b built 2026-12-06; the rest of GO-1b to GO-4 next. Planned 2026-12-06. No grammar change: `Grounded<Option<T>>` is already written, checked and run by the interpreter. This is how a built binary holds one.
 **Owner:** backend (Claude Code, Windows session).
 **Roadmap:** "An index into a grounded map in native code" in [backend-ai-roadmap](../backend-ai-roadmap.md), and with it a grounded key into a map and a prompt that returns `Grounded<Option<T>>`.
 
@@ -50,7 +50,8 @@ The same gap is why a prompt that returns `Grounded<Option<T>>` is refused at th
   - **Found and fixed:** before this, a native binary compiled an optional field read from a grounded record as a plain option and attached the record's sources to the payload's pointer. A `None` has no pointer, so its sources were dropped without an error: the laundering this proposal describes was already shipping for field and item reads.
   - Every other use is refused by name (`grounded_option::unsupported_grounded_option_use`, asked by the tier picker and by `compile_to_object`), so no code reads the holder as a plain option.
   - Proof: `a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers` (a missing field, a found number, a value through an agent, a found and an empty item of a grounded list, and the option read where its sources are dropped; same JSON on both tiers, every allocation released) and `a_match_on_a_grounded_option_is_refused_natively_by_name`.
-- [ ] **GO-1b. Reading it in place.** A `match` on a grounded `Option` (the bound payload grounded by the holder's sources), its methods (`is_some()`, `unwrap_or(...)`), `?`, and one stored in a record field, a list or another `Option`. Refused by name today.
+- [x] **GO-1b, `match`.** Built 2026-12-06: a `match` on a grounded `Option` tests the holder, and the payload `Some(x)` binds is grounded by the holder's sources. A text or a record is the payload itself, given the sources. A number or an `Option` becomes a new grounded value, which the `match` releases when the arm is done, a failed guard included. Inside `Some(...)` only a name or `_` is built; any other pattern there is refused by name. Proof: the GO-1 both-tier test, extended with a found number, a found text, a missing field and an empty item, each matched without dropping its sources.
+- [ ] **GO-1b, the rest.** Its methods (`is_some()`, `unwrap_or(...)`), `?`, a pattern inside `Some(...)`, and one stored in a record field, a list or another `Option`. Refused by name today.
 - [ ] **GO-2. Where it comes from.** A prompt and a tool that return `Grounded<Option<T>>`, attested at the boundary as a grounded record is.
 - [ ] **GO-3. A read out of a grounded map** (`counts["owl"]`), and a grounded key into a map: the read's wrapper is given the map's sources, then the key's. The two roadmap items this proposal exists for.
 - [ ] **GO-4. Its JSON form** through the shared encoder, with a both-tier comparison. `to_json()` on one is done (GO-1); what remains is one inside a record or a list, which waits on GO-1b's storage.

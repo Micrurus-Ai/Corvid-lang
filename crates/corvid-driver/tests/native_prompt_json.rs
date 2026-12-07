@@ -1958,7 +1958,7 @@ agent main() -> String:
 /// record's sources when it was `None`. A grounded `Option` is now a heap
 /// value holding the option: made by a field read or an item read,
 /// passed through an agent, written as JSON,
-/// and read where its sources are dropped.
+/// matched on, and read where its sources are dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_grounded_option_keeps_its_sources_found_or_not_on_both_tiers() {
     let program = r#"
@@ -1980,6 +1980,12 @@ prompt find_nicks(topic: String) -> Grounded<List<Option<String>>> uses retrieva
 agent pass_on(found: Grounded<Option<String>>) -> Grounded<Option<String>>:
     return found
 
+agent number_form(n: Grounded<Int>) -> String:
+    return n.to_json()
+
+agent text_form(text: Grounded<String>) -> String:
+    return text.to_json()
+
 agent main() -> String:
     row = find_row("owl")
     note = row.note
@@ -1994,7 +2000,24 @@ agent main() -> String:
     plain_note = match pass_on(note).unwrap_discarding_sources():
         Some(text) -> text
         None -> "no note"
-    return "[" + note.to_json() + "," + size.to_json() + "," + nick.to_json() + "," + first.to_json() + "," + missing.to_json() + "," + plain_size.to_json() + "," + plain_note.to_json() + "]"
+    size_seen = match size:
+        Some(n) -> number_form(n)
+        None -> "0"
+    nick_seen = match nick:
+        Some(text) -> text_form(text)
+        None -> "0"
+    note_seen = match note:
+        Some(text) -> text_form(text)
+        None -> "0"
+    missing_seen = match missing:
+        Some(_) -> "1"
+        None -> "0"
+    large = plain_size > 100
+    guarded = match size:
+        Some(n) if large -> number_form(n)
+        Some(_) -> "2"
+        None -> "0"
+    return "[" + note.to_json() + "," + size.to_json() + "," + nick.to_json() + "," + first.to_json() + "," + missing.to_json() + "," + plain_size.to_json() + "," + plain_note.to_json() + "," + size_seen + "," + nick_seen + "," + note_seen + "," + missing_seen + "," + guarded + "]"
 "#;
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
@@ -2060,6 +2083,13 @@ agent main() -> String:
     assert_eq!(native[4], serde_json::json!({ "value": null, "sources": from("find_nicks") }), "an empty item keeps the list's sources");
     assert_eq!(native[5], serde_json::json!(4), "the option read where its sources are dropped");
     assert_eq!(native[6], serde_json::json!("no note"));
+    // A `match` on one, without dropping its sources: the payload `Some`
+    // binds is grounded by the option's sources (GO-1b).
+    assert_eq!(native[7], serde_json::json!({ "value": 4, "sources": from("find_row") }), "a number bound by `Some` is a grounded number");
+    assert_eq!(native[8], serde_json::json!({ "value": "hooter", "sources": from("find_row") }), "a text bound by `Some` keeps the sources");
+    assert_eq!(native[9], serde_json::json!(0), "`None` is matched on a missing field");
+    assert_eq!(native[10], serde_json::json!(0), "and on an empty item");
+    assert_eq!(native[11], serde_json::json!(2), "a guard that fails lets go of the number its pattern made (the leak count above)");
 }
 
 /// A use of a grounded `Option` native code does not hold yet is refused
@@ -2067,7 +2097,7 @@ agent main() -> String:
 /// GO-1): the tier picker sends the program to the interpreter, which
 /// keeps the sources.
 #[test]
-fn a_match_on_a_grounded_option_is_refused_natively_by_name() {
+fn a_method_on_a_grounded_option_is_refused_natively_by_name() {
     let program = r#"
 effect retrieval:
     data: grounded
@@ -2079,13 +2109,11 @@ type Row:
 prompt find_row(topic: String) -> Grounded<Row> uses retrieval:
     """Row for {topic}"""
 
-agent main() -> Int:
+agent main() -> String:
     row = find_row("owl")
-    return match row.note:
-        Some(text) -> 1
-        None -> 0
+    return row.note.unwrap_or("none").unwrap_discarding_sources()
 "#;
     let ir = corvid_driver::compile_to_ir(program).expect("program compiles");
     let reason = corvid_driver::native_ability(&ir).expect_err("refused natively").to_string();
-    assert!(reason.contains("grounded `Option`") || reason.contains("match"), "{reason}");
+    assert!(reason.contains("grounded `Option`"), "{reason}");
 }
