@@ -3,7 +3,7 @@
 **`corvid run` needs no toolchain.** A native binary is linked with a C compiler. On a machine without one, `corvid run` now runs your program on the interpreter and says so:
 
 ```text
-↻ running via interpreter: no C compiler for a native build (Install one, for example `sudo apt install build-essential` on Debian or Ubuntu, or `sudo dnf install gcc` on Fedora.)
+↻ running via interpreter: no C compiler for a native build (`corvid doctor` says how to add one)
 ```
 
 `corvid build` and `corvid run --target native` still need the compiler and say what to install. `corvid doctor` tells you whether you have one.

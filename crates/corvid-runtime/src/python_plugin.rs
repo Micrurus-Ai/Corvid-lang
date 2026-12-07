@@ -165,10 +165,24 @@ fn open_python() -> Result<Option<libloading::Library>, RuntimeError> {
 
 fn no_python() -> RuntimeError {
     RuntimeError::PythonUnavailable {
-        reason: "this program calls Python, and no Python 3 shared library was found. Install Python 3.8 or \
-                 newer with its shared library (for example `sudo apt install libpython3.12t64` on Ubuntu 24.04), \
-                 or set `CORVID_PYTHON_LIBRARY` to its path"
-            .into(),
+        reason: format!(
+            "this program calls Python, and no Python 3 shared library was found. Install Python 3.8 or \
+             newer with its shared library ({}), or set `CORVID_PYTHON_LIBRARY` to its path",
+            python_install_hint()
+        ),
+    }
+}
+
+/// How to get Python's shared library on this operating system. `corvid
+/// doctor` prints it on every machine without one, so it names this
+/// machine's way, never another system's package manager.
+fn python_install_hint() -> &'static str {
+    if cfg!(windows) {
+        "for example `winget install Python.Python.3.12`, or the installer from python.org"
+    } else if cfg!(target_os = "macos") {
+        "for example `brew install python`, or the installer from python.org"
+    } else {
+        "for example `sudo apt install libpython3.12t64` on Ubuntu 24.04"
     }
 }
 
