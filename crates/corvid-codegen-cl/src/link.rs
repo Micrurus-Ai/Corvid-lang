@@ -124,9 +124,9 @@ pub fn link_binary(
             .arg(output_path);
 
         if cfg!(target_os = "macos") {
-            cmd.arg("-framework").arg("Security");
-            cmd.arg("-framework").arg("CoreFoundation");
-            cmd.arg("-framework").arg("SystemConfiguration");
+            for framework in crate::host_compiler::macos_frameworks() {
+                cmd.arg("-framework").arg(framework);
+            }
         } else if cfg!(target_os = "linux") {
             // Linux-specific libs rustls / reqwest pull in when the
             // platform crypto provider is active.
