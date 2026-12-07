@@ -19,8 +19,13 @@
 //! What is handled: a grounded `Option` made by reading a field of a
 //! grounded record, an item of a grounded list, a method on a grounded
 //! value, or a call of an agent; bound to a name, passed to an agent,
+<<<<<<< HEAD
 //! returned, matched on, chosen by a `match` arm, written as JSON, or
 //! read where its sources are dropped. A method on one, a prompt or a tool that
+=======
+//! returned, chosen by a `match` arm, written as JSON, or read where its
+//! sources are dropped. A `match` on one, a method on one, a prompt or a tool that
+>>>>>>> origin/main
 //! returns or takes one, and one stored inside another value are the next
 //! slices (GO-1b to GO-4).
 
@@ -135,9 +140,16 @@ fn unsupported_in_expr(expr: &IrExpr) -> Option<String> {
         // tiers share: `{"value": null, "sources": [...]}` for a `None`.
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, args, .. } if args.is_empty() => {}
         // An arm may answer one; the `match` hands on whichever arm ran.
+<<<<<<< HEAD
         // A `match` on one tests the holder and binds `Some`'s payload
         // grounded by its sources (`result_match::supports_match`).
         IrExprKind::Match { arms, .. } => {
+=======
+        IrExprKind::Match { scrutinee, arms } => {
+            if grounded_option(&scrutinee.ty) {
+                return Some("a `match` on a grounded `Option` whose sources were not dropped".to_owned());
+            }
+>>>>>>> origin/main
             if arms.iter().any(|arm| arm.guard.as_ref().is_some_and(|guard| grounded_option(&guard.ty))) {
                 return Some("a grounded `Option` as a `match` guard".to_owned());
             }
