@@ -60,7 +60,7 @@ pub fn render_try_this(step: &TryThis) -> String {
 Try this. {says}
 
 {input}
-`:help` lists every command; Ctrl-D leaves.
+`:help` lists every command; `:quit` or Ctrl-D leaves.
 ",
         says = step.says,
         input = step.input,
