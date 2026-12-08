@@ -292,8 +292,9 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
                 bind_grounded_operands(std::iter::once(receiver.as_mut()).chain(args.iter_mut()), next, output);
             }
             // A Float to Int conversion is hoisted and tested in a library
-            // build (library failures LF-3c).
-            if cx.outages.traps(expr) {
+            // build (library failures LF-3c), and so is a list method whose
+            // callback can fail (LF-4b, TE-3f).
+            if cx.outages.traps(expr) || cx.outages.runs_failing_callback(expr) {
                 super::outage::hoist_checked_call(expr, cx, next, output);
             }
         }

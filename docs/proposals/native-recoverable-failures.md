@@ -1,6 +1,6 @@
 # `try ... else` in native code (recoverable failures TE-3)
 
-**Status:** TE-3a to TE-3d built 2026-11-27, TE-3e (`timeout`) on 2026-11-28. `match` arms widened the same day and guards on 2026-11-28 (`outage_lift.rs`). What remains is the widening on the roadmap (lambdas, `parallel` and `approve`) and `timeout`. No grammar change: `try ... else` is already parsed, checked and run by the interpreter (TE-1, TE-2). This slice makes compiled code mean the same thing.
+**Status:** TE-3a to TE-3d built 2026-11-27, TE-3e (`timeout`) on 2026-11-28. `match` arms widened the same day and guards on 2026-11-28 (`outage_lift.rs`). Lambdas widened on 2026-12-08 (TE-3f). What remains is the widening on the roadmap (`parallel` and `approve`). No grammar change: `try ... else` is already parsed, checked and run by the interpreter (TE-1, TE-2). This slice makes compiled code mean the same thing.
 **Owner:** backend (Claude Code, Mac session).
 **Roadmap:** `try ... else` TE-3 in [backend-ai-roadmap](../backend-ai-roadmap.md); parent proposal [recoverable failures](recoverable-failures.md).
 
@@ -78,6 +78,14 @@ The interpreter records a caught failure like the failure it replaces, so a repl
   Narrowed: a `try` that can reach a failing call inside a `match` arm, a guard, a lambda, or a `parallel` or `approve` statement runs on the interpreter, refused by name, because the IR has no statement form there to unwind through. A call in those positions is checked by stopping the program, as native code always did.
 - [x] TE-3c. Prompts report outages through the same slot. Built 2026-11-27. Table operations are not native yet (B09 P6); they will use the same slot when they are.
 - [x] TE-3d. Record and replay, with a cross-tier replay test. Proved 2026-11-27 in `replay_native.rs`; it needed no code, because a replayed failure carries its `outage` flag into the pending slot.
+
+- [x] TE-3f (built 2026-12-08). A `try` that can reach a failing call inside a lambda. Written 2026-12-08, from library failures LF-4b, which built the mechanism for libraries.
+  - **The lambda's body is lifted.** When a program catches outages natively, a lambda body that can raise one is lifted into an agent taking the lambda's parameters and the locals it captures (the arm lifter's `free_locals`), and the body becomes a checked call of that agent, so its outage unwinds through the agent's returns and is left in the slot for the caller.
+  - **The slot is tested where the lambda ran.** A call through a closure, and a native list method that runs one (`map`, `filter`, `any`, `all`, `fold`), counts as a call that can fail when the program has a lifted lambda, so the expansion tests the slot after it and the `try` around it catches.
+  - **A later item never runs after a failure.** The native list helpers call the callback for every item, where the interpreter stops at the first failure. So a lifted lambda first tests the slot, and returns at once while a failure is held: no later item's tool or prompt runs. This also closes a gap LF-4b left in libraries, where a later item could do work before its first test.
+  - **Alternatives considered.** Teaching the C list helpers to stop on a held failure: a second copy of "stop on failure" in each helper, and closures called directly would still need the test. Refusing as today: a `try` around `items.map(fn (x) -> lookup(x))` is the ordinary way to write a fallback, so the refusal pushes common programs to the interpreter.
+  - **Across the tiers.** Backend: the same `try` catches on both tiers. Frontend and AI: unchanged.
+  - As built: the lifter lifts a lambda that can raise an outage in any program with a `try` (asked before lifting, since a `try` that reaches an unlifted lambda does not yet catch natively); the plan's `closures_can_fail` holds in a library or a program with a lifted lambda, and `runs_failing_callback` marks the list methods the expansion tests after; the plan reads a lifted lambda's checked call as hoisted, so a `try` around it catches natively; and a lifted lambda's function returns zero at once while a failure is held. Tests in `parity/outages.rs`: a `try` around `map` and around an agent calling a closure, both under the leak detector, and `no_later_item_runs_after_a_lambda_failed`, whose trace holds one call of the failing tool (three without the check, which was confirmed by removing it).
 
 ## `try ... timeout` (TE-3e, 2026-11-28)
 

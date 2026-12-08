@@ -43,6 +43,11 @@ pub struct OutagePlan {
     /// call's status (library failures LF-1): an `approve` the approver
     /// refuses is then a failure that unwinds, not a trap.
     pub library: bool,
+    /// Whether a call through a closure can fail: in a library, where a
+    /// lambda's failure is held (LF-4b), and in any program with a lambda
+    /// lifted into a checked call, whose outage a `try` catches (TE-3f).
+    /// Which closure runs is not known where it is called.
+    closures_can_fail: bool,
     /// Each prompt whose route has guards, with its arms in order: the
     /// agent its guard was lifted into (`route_lift`), or `None` for `_`
     /// (native prompt routes GR-1).
@@ -118,6 +123,7 @@ impl OutagePlan {
             library,
             routes: route_arms(ir),
             adversarial: adversarial_stages(ir),
+            closures_can_fail: library || has_lifted_lambda(ir),
             refined_constructors: ir
                 .types
                 .iter()
@@ -164,7 +170,7 @@ impl OutagePlan {
             IrCallKind::Agent { def_id } => self.fallible.contains(def_id),
             // Which closure runs is not known where it is called, and a
             // lambda's failure is held in a library (LF-4b).
-            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => self.library,
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => self.closures_can_fail,
             _ => false,
         }
     }
@@ -207,9 +213,6 @@ impl OutagePlan {
                     | IrCallKind::Draw { .. },
                 ..
             } => true,
-            // A list transform runs a callback, whose failure is held in a
-            // library (LF-4b).
-            IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_integer_list_transform(*kind, &receiver.ty, args) => true,
             // Text cut by an empty separator or into chunks smaller than
             // one character (LF-3c), and a value with no JSON form, such
             // as a NaN Float, written as JSON (LF-2).
@@ -292,9 +295,18 @@ impl OutagePlan {
             if let IrExprKind::Call { kind, .. } = &e.kind {
                 found |= self.call_can_fail(kind);
             }
+            found |= self.runs_failing_callback(e);
             found |= runs_fan_out(e);
         });
         found
+    }
+
+    /// Whether `expr` is a native list method (`map`, `filter`, `any`,
+    /// `all`, `fold`) that runs a callback which can fail, so the slot is
+    /// tested after it as after a failing call (LF-4b, TE-3f).
+    pub fn runs_failing_callback(&self, expr: &IrExpr) -> bool {
+        self.closures_can_fail
+            && matches!(&expr.kind, IrExprKind::BuiltinMethod { kind, receiver, args } if crate::native_integer_list_transform(*kind, &receiver.ty, args))
     }
 
     /// Whether `expr` can raise an outage, or, in a library build, fail at
@@ -341,6 +353,7 @@ impl OutagePlan {
                     found |= self.call_can_fail(kind);
                 }
                 found |= self.traps(e);
+                found |= self.runs_failing_callback(e);
                 found |= runs_fan_out(e);
                 // A stream can fail at any item its loop reads (native
                 // streamed prompts NS-2).
@@ -462,9 +475,26 @@ fn block_runs_arms(block: &IrBlock) -> bool {
 /// with whether a failing call there is hoisted, or `None` for a form it
 /// does not descend into at all. This must match
 /// `dup_drop::propagation::expand_expr`; a test holds the two together.
+/// Whether a lambda in `ir` has been lifted into a checked call of an agent
+/// (`outage_lift`), whose outage is left in the slot for its caller.
+fn has_lifted_lambda(ir: &IrFile) -> bool {
+    let mut found = false;
+    corvid_ir::for_each_expr(ir, &mut |_, e| {
+        found |= matches!(&e.kind, IrExprKind::Lambda { body, .. } if matches!(body.kind, IrExprKind::Outage(corvid_ir::IrOutage::Checked(_))));
+    });
+    found
+}
+
 pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
     use IrExprKind::*;
     Some(match &expr.kind {
+        // A lifted lambda's body is a checked call of its agent: the outage
+        // unwinds through that agent and is tested where the lambda ran
+        // (TE-3f), so the call counts as hoisted.
+        Lambda { body, .. } if matches!(&body.kind, Outage(corvid_ir::IrOutage::Checked(_))) => {
+            let Outage(corvid_ir::IrOutage::Checked(call)) = &body.kind else { unreachable!() };
+            vec![(call.as_ref(), true)]
+        }
         TryPropagate { inner }
         | OptionSome { inner }
         | ResultOk { inner }

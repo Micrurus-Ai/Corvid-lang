@@ -536,3 +536,67 @@ fn an_unusable_answer_reads_the_same_message_on_both_tiers() {
     assert_eq!(stdout.trim(), message.as_ref() as &str, "stderr={stderr}");
     assert_no_leaks(&stderr, &src);
 }
+
+/// An outage raised inside a lambda that a native list method runs is
+/// caught by the `try` around it, on both tiers (recoverable failures
+/// TE-3f): the lambda's body is lifted into an agent whose outage unwinds,
+/// the slot is tested after `map`, and no later item runs once one failed.
+/// Native code refused this `try` by name before.
+#[test]
+fn an_outage_inside_a_lambda_that_map_runs_is_caught_by_the_try_around_it() {
+    let out = assert_parity(
+        r#"
+agent lookup(n: Int) -> Int:
+    return echo_string("item") + n
+
+agent main() -> Int:
+    return try [1, 2, 3].map(fn (n) -> lookup(n)).length() else 99
+"#,
+    );
+    assert_eq!(out, "99");
+}
+
+/// The same for a lambda an agent calls by name: the call through the
+/// closure is tested, and the outage reaches the `try` (TE-3f).
+#[test]
+fn an_outage_inside_a_lambda_called_by_name_is_caught_by_the_try_around_it() {
+    let out = assert_parity(
+        r#"
+agent lookup(n: Int) -> Int:
+    return echo_string("item") + n
+
+agent apply(f: (Int) -> Int, x: Int) -> Int:
+    return f(x) + 1
+
+agent main() -> Int:
+    return try apply(fn (n) -> lookup(n), 2) else 7
+"#,
+    );
+    assert_eq!(out, "7");
+}
+
+/// Once an item's lambda has failed, no later item runs: the native list
+/// helper calls the callback for every item, so a lifted lambda first
+/// tests the slot and returns at once while a failure is held, as the
+/// interpreter stops at the first failure (TE-3f). The binary's trace
+/// holds one call of the failing tool, not three.
+#[test]
+fn no_later_item_runs_after_a_lambda_failed() {
+    let src = format!(
+        "{TOOLS}agent lookup(n: Int) -> Int:\n    return echo_string(\"item\") + n\n\n\
+         agent main() -> Int:\n    return try [1, 2, 3].map(fn (n) -> lookup(n)).length() else 99\n"
+    );
+    let ir = ir_of(&src);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let trace = tmp.path().join("trace.jsonl");
+    let output = crate::native_command(compile(&ir, &tmp)).env("CORVID_TRACE_PATH", &trace).output().expect("run");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "99");
+    let events = corvid_trace_schema::read_events_from_path(&trace).expect("the trace reads");
+    let calls = events
+        .iter()
+        .filter(|event| matches!(event, corvid_trace_schema::TraceEvent::ToolCall { tool, .. } if tool == "echo_string"))
+        .count();
+    assert_eq!(calls, 1, "the first item's failure stops the rest");
+}
+
