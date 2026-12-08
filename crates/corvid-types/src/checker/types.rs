@@ -428,7 +428,7 @@ impl<'a> Checker<'a> {
         };
 
         match name {
-            "List" | "Stream" | "Option" | "Grounded" | "Tainted" | "Partial" | "ResumeToken"
+            "List" | "Stream" | "Option" | "Grounded" | "Tainted" | "Uncertain" | "Partial" | "ResumeToken"
             | "Upload" | "Page" | "Response" | "Conflict" | "Ranked" => {
                 if args.len() != 1 {
                     if matches!(context, TypeContext::Root) {
@@ -448,8 +448,35 @@ impl<'a> Checker<'a> {
                     "List" => Type::List(inner),
                     "Stream" => Type::Stream(inner),
                     "Option" => Type::Option(inner),
+                    // A grounded value carries its confidence in its
+                    // grounding, so the two are never nested.
+                    "Grounded" if matches!(*inner, Type::Uncertain(_)) => {
+                        self.errors.push(TypeError::new(
+                            TypeErrorKind::UncertainNotWritableHere {
+                                place: "inside `Grounded<...>`: a grounded value carries its confidence in its grounding, so write `Grounded<T>`".into(),
+                            },
+                            span,
+                        ));
+                        Type::Grounded(Box::new(inner.certain().clone()))
+                    }
                     "Grounded" => Type::Grounded(inner),
                     "Tainted" => Type::Tainted(inner),
+                    // Confidence on values CV-3b. One wrapper, written
+                    // around the value.
+                    "Uncertain" => match *inner {
+                        Type::Grounded(_) | Type::Uncertain(_) => {
+                            let around = match *inner {
+                                Type::Grounded(_) => "around `Grounded<T>`: a grounded value carries its confidence in its grounding, so write `Grounded<T>`",
+                                _ => "around `Uncertain<T>`: a value has one confidence",
+                            };
+                            self.errors.push(TypeError::new(
+                                TypeErrorKind::UncertainNotWritableHere { place: around.into() },
+                                span,
+                            ));
+                            *inner
+                        }
+                        _ => Type::Uncertain(inner),
+                    },
                     "Partial" => Type::Partial(inner),
                     "ResumeToken" => Type::ResumeToken(inner),
                     "Upload" => Type::Upload(inner),

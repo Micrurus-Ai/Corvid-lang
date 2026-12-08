@@ -15,4 +15,4 @@ A confidence gate (`trust: autonomous_if_confident(0.8)`) now also reads the con
 Limits today:
 
 - A program that calls `confidence()` runs on the interpreter. `corvid run` picks it for you; `corvid build` refuses the program and names the call.
-- You cannot write `Uncertain<T>` in a signature yet.
+- `Uncertain<T>` can be written in a `fn`'s or an `agent`'s signature and on a local (see the entry on writing it). It is refused by name in a record field, a tool, a prompt, a route and a table until it has a JSON form.

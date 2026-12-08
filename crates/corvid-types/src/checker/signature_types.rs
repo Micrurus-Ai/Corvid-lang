@@ -12,60 +12,66 @@
 use super::Checker;
 use corvid_ast::{Decl, ExtendMethodKind, File, Param, TypeRef};
 
+/// A route's parameters, body and response cross JSON.
+const ROUTE: &str = "in a route yet";
+
 impl<'a> Checker<'a> {
     pub(super) fn record_signature_types(&mut self, file: &File) {
         // Each position was checked already; resolving it again must
         // not repeat its diagnostics.
         let mark = self.errors.len();
+        // Where `Uncertain<T>` is written and may not be yet: every
+        // position but a `fn`'s or an `agent`'s signature.
+        let mut refused: Vec<(corvid_ast::Span, &'static str)> = Vec::new();
         for decl in &file.decls {
             match decl {
                 Decl::Type(t) => {
                     for field in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
-                        self.record(&field.ty);
+                        self.record(&field.ty, Some("in a record or variant field yet"), &mut refused);
                     }
                 }
-                Decl::Tool(t) => self.record_signature(&t.params, &t.return_ty),
-                Decl::Prompt(p) => self.record_signature(&p.params, &p.return_ty),
-                Decl::Agent(a) => self.record_signature(&a.params, &a.return_ty),
-                Decl::Fn(f) => self.record_signature(&f.params, &f.return_ty),
-                Decl::Fixture(f) => self.record_signature(&f.params, &f.return_ty),
-                Decl::Mock(m) => self.record_signature(&m.params, &m.return_ty),
+                Decl::Tool(t) => self.record_signature(&t.params, &t.return_ty, Some("in a tool's signature yet"), &mut refused),
+                Decl::Prompt(p) => self.record_signature(&p.params, &p.return_ty, Some("in a prompt's signature: its answer is already uncertain where it is called"), &mut refused),
+                Decl::Agent(a) => self.record_signature(&a.params, &a.return_ty, None, &mut refused),
+                Decl::Fn(f) => self.record_signature(&f.params, &f.return_ty, None, &mut refused),
+                Decl::Fixture(f) => self.record_signature(&f.params, &f.return_ty, Some("in a fixture's signature yet"), &mut refused),
+                Decl::Mock(m) => self.record_signature(&m.params, &m.return_ty, Some("in a mock's signature yet"), &mut refused),
                 Decl::Connector(c) => {
                     for op in &c.operations {
-                        self.record_signature(&op.params, &op.return_ty);
+                        self.record_signature(&op.params, &op.return_ty, Some("in a connector operation yet"), &mut refused);
                     }
                 }
                 Decl::Server(s) => {
                     for route in &s.routes {
                         for param in &route.path_params {
-                            self.record(&param.ty);
+                            self.record(&param.ty, Some(ROUTE), &mut refused);
                         }
                         if let Some(query) = &route.query_ty {
-                            self.record(query);
+                            self.record(query, Some(ROUTE), &mut refused);
                         }
                         if let Some(body) = &route.body_ty {
-                            self.record(body);
+                            self.record(body, Some(ROUTE), &mut refused);
                         }
-                        self.record(&route.response.ty);
+                        self.record(&route.response.ty, Some(ROUTE), &mut refused);
                     }
                 }
                 Decl::Extend(ext) => {
                     for method in &ext.methods {
                         match &method.kind {
-                            ExtendMethodKind::Tool(t) => self.record_signature(&t.params, &t.return_ty),
-                            ExtendMethodKind::Prompt(p) => self.record_signature(&p.params, &p.return_ty),
-                            ExtendMethodKind::Agent(a) => self.record_signature(&a.params, &a.return_ty),
+                            ExtendMethodKind::Tool(t) => self.record_signature(&t.params, &t.return_ty, Some("in a tool's signature yet"), &mut refused),
+                            ExtendMethodKind::Prompt(p) => self.record_signature(&p.params, &p.return_ty, Some("in a prompt's signature: its answer is already uncertain where it is called"), &mut refused),
+                            ExtendMethodKind::Agent(a) => self.record_signature(&a.params, &a.return_ty, None, &mut refused),
                         }
                     }
                 }
                 Decl::Store(store) => {
                     for field in &store.fields {
-                        self.record(&field.ty);
+                        self.record(&field.ty, Some("in a store yet"), &mut refused);
                     }
                 }
                 Decl::Table(table) => {
                     for field in &table.record.fields {
-                        self.record(&field.ty);
+                        self.record(&field.ty, Some("in a table yet"), &mut refused);
                     }
                 }
                 Decl::Import(_)
@@ -80,16 +86,41 @@ impl<'a> Checker<'a> {
             }
         }
         self.errors.truncate(mark);
-    }
-
-    fn record_signature(&mut self, params: &[Param], return_ty: &TypeRef) {
-        for param in params {
-            self.record(&param.ty);
+        for (span, place) in refused {
+            self.errors.push(crate::errors::TypeError::new(
+                crate::errors::TypeErrorKind::UncertainNotWritableHere { place: place.into() },
+                span,
+            ));
         }
-        self.record(return_ty);
     }
 
-    fn record(&mut self, ty: &TypeRef) {
-        let _ = self.type_ref_to_type(ty);
+    fn record_signature(
+        &mut self,
+        params: &[Param],
+        return_ty: &TypeRef,
+        refused_place: Option<&'static str>,
+        refused: &mut Vec<(corvid_ast::Span, &'static str)>,
+    ) {
+        for param in params {
+            self.record(&param.ty, refused_place, refused);
+        }
+        self.record(return_ty, refused_place, refused);
+    }
+
+    /// Resolve and record `ty`. When `refused_place` names a position
+    /// that may not say `Uncertain<T>` yet and the type mentions it, note
+    /// the refusal (confidence on values CV-3b).
+    fn record(
+        &mut self,
+        ty: &TypeRef,
+        refused_place: Option<&'static str>,
+        refused: &mut Vec<(corvid_ast::Span, &'static str)>,
+    ) {
+        let resolved = self.type_ref_to_type(ty);
+        if let Some(place) = refused_place {
+            if resolved.mentions(&|part| matches!(part, crate::types::Type::Uncertain(_))) {
+                refused.push((ty.span(), place));
+            }
+        }
     }
 }

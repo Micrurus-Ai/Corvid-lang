@@ -144,3 +144,26 @@ agent run(input: String) -> String:
     .await;
     assert_eq!(value.ungrounded().into_owned(), Value::String(Arc::from("{\"label\":\"risky\",\"score\":4}")));
 }
+
+/// A helper that declares `Uncertain<T>` reads the confidence of what it
+/// is given: the answer's, or 1.0 for a plain value (CV-3b).
+#[tokio::test]
+async fn a_helper_reads_the_confidence_of_its_parameter() {
+    let helper = "
+fn how_sure(label: Uncertain<String>) -> Float:
+    return label.confidence()
+";
+    let (value, _) = run(&format!("{helper}
+agent run(input: String) -> Float:
+    return how_sure(classify(input))
+"))
+    .await;
+    assert_confidence(value, 0.70);
+
+    let (value, _) = run(&format!("{helper}
+agent run(input: String) -> Float:
+    return how_sure(input)
+"))
+    .await;
+    assert_confidence(value, 1.0);
+}
