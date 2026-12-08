@@ -30,10 +30,18 @@ pub struct ProvenanceResult {
 /// Check whether an agent returning `Grounded<T>` has provenance from
 /// a `data: grounded` source feeding into its return value. Returns
 /// violations for agents that fail the check.
+///
+/// `imported_grounded` holds the callee position of each call into another
+/// module that the checker typed `Grounded<T>`: an imported tool, prompt
+/// or agent whose effect row, read in its own module, is `data: grounded`,
+/// or whose declared return type is. This pass reads this file's
+/// declarations only, so the checker tells it which imported calls are a
+/// source.
 pub fn check_grounded_returns(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
     registry: &EffectRegistry,
+    imported_grounded: &HashSet<corvid_ast::Span>,
 ) -> Vec<ProvenanceViolation> {
     let mut violations = Vec::new();
 
@@ -51,6 +59,7 @@ pub fn check_grounded_returns(
             file,
             resolved,
             registry,
+            imported: imported_grounded,
             saw_return: false,
         };
         let mut parameters = HashSet::new();
@@ -108,12 +117,13 @@ struct ReturnProof<'a> {
     file: &'a corvid_ast::File,
     resolved: &'a corvid_resolve::Resolved,
     registry: &'a EffectRegistry,
+    imported: &'a HashSet<corvid_ast::Span>,
     saw_return: bool,
 }
 
 impl ReturnProof<'_> {
     fn sourced(&self, expr: &corvid_ast::Expr, sources: &Sources) -> bool {
-        expr_is_grounded(expr, self.file, self.resolved, self.registry, sources)
+        expr_is_grounded(expr, self.file, self.resolved, self.registry, self.imported, sources)
     }
 
     fn assign(&self, sources: &mut Sources, span: corvid_ast::Span, sourced: bool) {
@@ -230,10 +240,15 @@ fn expr_is_grounded(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
     registry: &EffectRegistry,
+    imported: &HashSet<corvid_ast::Span>,
     grounded: &HashSet<LocalId>,
 ) -> bool {
     match expr {
         corvid_ast::Expr::Call { callee, args, .. } => {
+            // A call into another module that the checker typed grounded.
+            if imported.contains(&callee.span()) {
+                return true;
+            }
             // A read of a `grounded` table (embeddings E4c-1, grounded reads
             // GR-2): a query that returns rows, or a `get`.
             if crate::table_ops::table_query_call(callee, args, file, &resolved.symbols, &resolved.bindings)
@@ -252,8 +267,8 @@ fn expr_is_grounded(
             // that removes the sources, and is not in the table.
             if let corvid_ast::Expr::FieldAccess { target, field, .. } = &**callee {
                 if crate::builtin_methods::BUILTIN_METHOD_NAMES.contains(&field.name.as_str())
-                    && (expr_is_grounded(target, file, resolved, registry, grounded)
-                        || args.iter().any(|arg| expr_is_grounded(arg, file, resolved, registry, grounded)))
+                    && (expr_is_grounded(target, file, resolved, registry, imported, grounded)
+                        || args.iter().any(|arg| expr_is_grounded(arg, file, resolved, registry, imported, grounded)))
                 {
                     return true;
                 }
@@ -281,7 +296,7 @@ fn expr_is_grounded(
                                     if !may_hold_grounded(&field.ty, file, &mut HashSet::new()) {
                                         continue;
                                     }
-                                    if expr_is_grounded(arg, file, resolved, registry, grounded) {
+                                    if expr_is_grounded(arg, file, resolved, registry, imported, grounded) {
                                         proven = true;
                                     } else if !matches!(arg, corvid_ast::Expr::Literal { .. }) {
                                         return false;
@@ -293,7 +308,7 @@ fn expr_is_grounded(
                             // every argument must be proven or a literal.
                             let mut proven = false;
                             for arg in args {
-                                if expr_is_grounded(arg, file, resolved, registry, grounded) {
+                                if expr_is_grounded(arg, file, resolved, registry, imported, grounded) {
                                     proven = true;
                                 } else if !matches!(arg, corvid_ast::Expr::Literal { .. }) {
                                     return false;
@@ -322,7 +337,7 @@ fn expr_is_grounded(
                                 }
                             }
                             for arg in args {
-                                if expr_is_grounded(arg, file, resolved, registry, grounded) {
+                                if expr_is_grounded(arg, file, resolved, registry, imported, grounded) {
                                     return true;
                                 }
                             }
@@ -336,7 +351,7 @@ fn expr_is_grounded(
                                     return agent.params.iter().zip(args).all(|(param, arg)| {
                                         !is_grounded_type_ref(&param.ty)
                                             || expr_is_grounded(
-                                                arg, file, resolved, registry, grounded,
+                                                arg, file, resolved, registry, imported, grounded,
                                             )
                                     });
                                 }
@@ -371,7 +386,7 @@ fn expr_is_grounded(
         }
         corvid_ast::Expr::FieldAccess { target, .. } => {
             // Field access on a grounded struct is grounded.
-            expr_is_grounded(target, file, resolved, registry, grounded)
+            expr_is_grounded(target, file, resolved, registry, imported, grounded)
         }
         corvid_ast::Expr::BinOp {
             op, left, right, ..
@@ -386,41 +401,41 @@ fn expr_is_grounded(
             if matches!(op, corvid_ast::BinaryOp::And | corvid_ast::BinaryOp::Or) {
                 false
             } else {
-                expr_is_grounded(left, file, resolved, registry, grounded)
-                    || expr_is_grounded(right, file, resolved, registry, grounded)
+                expr_is_grounded(left, file, resolved, registry, imported, grounded)
+                    || expr_is_grounded(right, file, resolved, registry, imported, grounded)
             }
         }
         corvid_ast::Expr::UnOp { operand, .. } => {
             // Contagion law (D1): a unary operator expression is
             // grounded if its operand is grounded.
-            expr_is_grounded(operand, file, resolved, registry, grounded)
+            expr_is_grounded(operand, file, resolved, registry, imported, grounded)
         }
         // A list whose items are all proven sources is grounded
         // (provenance through collections P1). Every item, because an item
         // read back out of it is taken as proven: one unproven item among
         // proven ones would be laundered by the others.
         corvid_ast::Expr::List { items, .. } => {
-            !items.is_empty() && items.iter().all(|item| expr_is_grounded(item, file, resolved, registry, grounded))
+            !items.is_empty() && items.iter().all(|item| expr_is_grounded(item, file, resolved, registry, imported, grounded))
         }
         // An item read out of a grounded list, or a value out of a
         // grounded map; and a read a grounded index or key chose, as an
         // operator is grounded by either operand.
         corvid_ast::Expr::Index { target, index, .. } => {
-            expr_is_grounded(target, file, resolved, registry, grounded) || expr_is_grounded(index, file, resolved, registry, grounded)
+            expr_is_grounded(target, file, resolved, registry, imported, grounded) || expr_is_grounded(index, file, resolved, registry, imported, grounded)
         }
         // A `match` is a proven source when every arm is. A name an arm's
         // pattern binds out of a grounded scrutinee, such as the row in
         // `Some(row)` of a grounded table's `get`, is grounded with it.
         corvid_ast::Expr::Match { scrutinee, arms, .. } => {
-            let from_grounded = expr_is_grounded(scrutinee, file, resolved, registry, grounded);
+            let from_grounded = expr_is_grounded(scrutinee, file, resolved, registry, imported, grounded);
             !arms.is_empty()
                 && arms.iter().all(|arm| {
                     if !from_grounded {
-                        return expr_is_grounded(&arm.body, file, resolved, registry, grounded);
+                        return expr_is_grounded(&arm.body, file, resolved, registry, imported, grounded);
                     }
                     let mut with_bound = grounded.clone();
                     bind_pattern_locals(&arm.pattern, resolved, &mut with_bound);
-                    expr_is_grounded(&arm.body, file, resolved, registry, &with_bound)
+                    expr_is_grounded(&arm.body, file, resolved, registry, imported, &with_bound)
                 })
         }
         _ => false,

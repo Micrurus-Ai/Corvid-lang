@@ -336,14 +336,16 @@ impl<'a> Checker<'a> {
             },
         );
         let _ = def_id;
-        self.check_imported_decl_call(
+        let result = self.check_imported_decl_call(
             module,
             target.export.def_id,
             target.export.kind,
             &target.export.name,
             args,
             call_span,
-        )
+        );
+        self.note_grounded_imported_call(callee_span, target.export.kind, &result);
+        result
     }
 
     pub(super) fn check_imported_call(
@@ -435,14 +437,10 @@ impl<'a> Checker<'a> {
                     },
                 };
                 self.imported_calls.insert(callee_span, target);
-                Some(self.check_imported_decl_call(
-                    module,
-                    export.def_id,
-                    export.kind,
-                    &export.name,
-                    args,
-                    call_span,
-                ))
+                let result =
+                    self.check_imported_decl_call(module, export.def_id, export.kind, &export.name, args, call_span);
+                self.note_grounded_imported_call(callee_span, export.kind, &result);
+                Some(result)
             }
             ModuleLookup::UnknownAlias => {
                 self.errors.push(TypeError::new(
@@ -482,6 +480,17 @@ impl<'a> Checker<'a> {
                 }
                 Some(Type::Unknown)
             }
+        }
+    }
+
+    /// Record a call into a module as a source when its result is
+    /// grounded: a tool, prompt or agent, whose grounding its own module
+    /// declares and proves.
+    fn note_grounded_imported_call(&mut self, callee_span: Span, kind: DeclKind, result: &Type) {
+        if matches!(kind, DeclKind::Tool | DeclKind::Prompt | DeclKind::Agent)
+            && matches!(result.untainted(), Type::Grounded(_))
+        {
+            self.grounded_imported_calls.insert(callee_span);
         }
     }
 
