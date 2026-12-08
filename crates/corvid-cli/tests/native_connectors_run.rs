@@ -39,13 +39,7 @@ fn corvid_bin() -> PathBuf {
 /// Links the binary against the release `corvid-test-tools` staticlib,
 /// which bundles the current runtime, as the native codegen tests do.
 fn current_runtime_staticlib() -> PathBuf {
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .expect("build corvid-test-tools");
-    assert!(status.success(), "building corvid-test-tools failed");
-    corvid_test_paths::test_tools_staticlib()
+    corvid_test_paths::linked_test_tools_staticlib()
 }
 
 /// A loopback HTTP proxy standing in for the provider: it answers one

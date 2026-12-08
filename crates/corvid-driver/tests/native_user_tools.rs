@@ -79,13 +79,7 @@ async fn a_structured_user_tool_runs_the_same_on_both_tiers() {
     ];
     assert_eq!(tool_call_args(runtime.tracer().path()), expected_args);
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, PROGRAM, &ir, Some(&corvid_test_paths::test_tools_staticlib()))
         .expect("native build")
         .path;

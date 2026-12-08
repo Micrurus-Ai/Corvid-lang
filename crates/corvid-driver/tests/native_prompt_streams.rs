@@ -130,13 +130,7 @@ fn written(dir: &tempfile::TempDir, program: &str) -> std::path::PathBuf {
 }
 
 fn built(source: &std::path::Path, program: &str, ir: &corvid_ir::IrFile) -> std::path::PathBuf {
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     build_or_get_cached_native(source, program, ir, None).expect("native build").path
 }
 

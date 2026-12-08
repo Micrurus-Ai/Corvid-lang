@@ -126,16 +126,7 @@ async fn interpreter_replay(project: &Project, trace: &Path) -> Value {
 /// the current `corvid-runtime`, as the codegen native tests do, so a
 /// stale debug runtime library is never picked up.
 fn link_current_runtime() {
-    static BUILT: std::sync::Once = std::sync::Once::new();
-    BUILT.call_once(|| {
-        let status = Command::new(env!("CARGO"))
-            .args(["build", "-p", "corvid-test-tools", "--release"])
-            .current_dir(corvid_test_paths::workspace_root())
-            .status()
-            .expect("build corvid-test-tools");
-        assert!(status.success(), "building corvid-test-tools failed");
-        std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
-    });
+    corvid_test_paths::linked_test_tools_staticlib();
 }
 
 fn native_binary(project: &Project) -> PathBuf {

@@ -90,13 +90,7 @@ async fn structured_prompts_read_the_same_on_both_tiers() {
         Some(r#"Triage {"owner":null,"severity":{"fields":["outage"],"tag":"variant","type":"Severity","variant":"High"},"title":"Login fails"} tagged ["auth","sso"] within "12.50" and "PT1M30S""#)
     );
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, PROGRAM, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -138,13 +132,7 @@ async fn a_reply_missing_a_field_is_refused_on_both_tiers() {
     let error = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the reply lacks `score`");
     assert!(error.to_string().contains("score"), "{error}");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -186,13 +174,7 @@ async fn repairs_follow_with_repair_on_both_tiers() {
     assert_eq!(interpreted_calls.len(), 2, "one call and one repair");
     assert!(interpreted_calls[1].starts_with("Score \"great\"\n\nYour previous response was:\n\"very good\""), "{interpreted_calls:?}");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -269,13 +251,7 @@ async fn sampling_reaches_the_model_on_both_tiers() {
     let interpreted = sampling(runtime.tracer().path());
     assert_eq!(interpreted, Some(serde_json::json!({"temperature": 0.3, "max_tokens": 50})));
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -350,13 +326,7 @@ async fn a_guarded_route_chooses_the_same_arm_on_both_tiers() {
         "the interpreter's choices"
     );
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -395,13 +365,7 @@ async fn a_route_with_no_matching_arm_fails_on_both_tiers() {
     let error = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("no arm matches").to_string();
     assert!(error.contains("answer"), "{error}");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_TEST_MOCK_LLM", "1")
@@ -459,13 +423,7 @@ async fn a_route_guard_that_calls_a_tool_runs_natively() {
     let interpreted_arms = arms(runtime.tracer().path());
     assert_eq!(interpreted_arms, vec![("careful".to_string(), Some(0))]);
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, TOOL_GUARD_SRC, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -534,13 +492,7 @@ agent main() -> String:
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -662,13 +614,7 @@ agent main() -> String:
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
     let interpreted_args = shown(runtime.tracer().path());
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -745,13 +691,7 @@ agent main() -> String:
     assert_eq!(interpreted.as_ref(), "billing/billing/billing");
     let interpreted_steps = steps(runtime.tracer().path());
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -822,13 +762,7 @@ async fn a_rollout_makes_the_same_choices_on_both_tiers() {
     assert!(chosen(&interpreted_record, "bold") > 0 && chosen(&interpreted_record, "steady") > 0, "the seed chooses both: {interpreted_record:#?}");
     assert!(interpreted_record.contains(&"chose bold for always (100% bold, else steady)".to_owned()), "{interpreted_record:#?}");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -871,13 +805,7 @@ async fn a_judges_guard_asks_the_same_questions_on_both_tiers() {
             })
             .collect()
     };
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
 
     // The judge scores 0.8: a floor of 0.5 passes it, a floor of 0.9 never.
     for (floor, passes) in [("0.5", true), ("0.9", false)] {
@@ -998,13 +926,7 @@ async fn a_provider_cache_marks_the_same_point_on_both_tiers() {
         .collect();
     assert_eq!(interpreted_points.iter().map(|(_, bytes)| *bytes).collect::<Vec<_>>(), [Some(fixed), None]);
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
@@ -1084,13 +1006,7 @@ async fn a_required_capability_selects_the_same_model_on_both_tiers() {
     assert!(selected(&interpreted_record, "shaped").contains("selected large"), "{interpreted_record:#?}");
     assert!(selected(&interpreted_record, "routed").contains("selected large"), "{interpreted_record:#?}");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -1171,13 +1087,7 @@ async fn progressive_stages_escalate_alike_on_both_tiers() {
     };
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
@@ -1244,13 +1154,7 @@ async fn an_adversarial_pipeline_runs_alike_on_both_tiers() {
     assert!(interpreted_record[3].starts_with("verify: contradiction between \"yes\" and \"untested\""), "{interpreted_record:#?}");
     assert_eq!(interpreted_record[4], "verify: completed, contradiction=true");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let replies = serde_json::json!({ "propose_answer": "yes", "critique": "untested", "weigh": verdict });
@@ -1339,13 +1243,7 @@ async fn an_ensemble_votes_alike_on_both_tiers() {
     );
     assert!(interpreted_record.0.iter().any(|line| line.starts_with("split: ") && line.contains("escalated to Some(\"judge\")")), "{:#?}", interpreted_record.0);
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let replies = r#"{"answer@a": "alpha", "answer@b": "beta", "answer@c": "beta", "split@a": "left", "split@b": "right", "split@judge": "final"}"#;
@@ -1428,13 +1326,7 @@ async fn role_messages_are_sent_alike_on_both_tiers() {
     assert_eq!(interpreted_requests[1]["messages"].as_array().map(Vec::len), Some(3));
     assert!(interpreted_requests[1]["cache_point"].is_null());
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
@@ -1497,13 +1389,7 @@ async fn a_conversation_with_history_is_sent_alike_on_both_tiers() {
     assert_eq!(roles(&interpreted_requests[2]), ["user", "assistant", "user", "user"]);
     assert!(interpreted_requests[0]["rendered"].as_str().unwrap().starts_with("[system] Be terse.\n[user] What is the capital"), "{}", interpreted_requests[0]["rendered"]);
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
@@ -1581,13 +1467,7 @@ async fn an_ensemble_votes_on_a_record_alike_on_both_tiers() {
     assert_eq!(interpreted_votes.len(), 1);
     assert!(interpreted_votes[0].contains(r#"{"ok":true,"reason":"tested"} won at 0.66"#), "{interpreted_votes:#?}");
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let replies = serde_json::json!({ "review@a": yes, "review@b": no, "review@c": yes_reordered });
@@ -1633,13 +1513,7 @@ async fn the_default_models_context_window_applies_on_both_tiers() {
     // The oldest history message does not fit the default model's window.
     assert_eq!(roles(&interpreted_requests[0]), ["system", "assistant", "user", "user"]);
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
@@ -1716,13 +1590,7 @@ agent main() -> String:
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -1812,13 +1680,7 @@ agent main() -> String:
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -1906,13 +1768,7 @@ agent main() -> String:
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -2035,13 +1891,7 @@ agent main() -> String:
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let replies = serde_json::json!({ "find_row": row, "find_nicks": [["tit", null]] });
     let output = Command::new(&binary)
@@ -2188,13 +2038,7 @@ agent main() -> String:
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
