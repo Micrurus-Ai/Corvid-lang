@@ -94,7 +94,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::String => J::String(self.reader.string(value)?),
             Type::Bool => J::Bool(self.reader.bool(value)?),
             Type::Nothing => J::Null,
-            Type::Tainted(inner) => self.encode(value, inner)?,
+            Type::Tainted(inner) | Type::Uncertain(inner) => self.encode(value, inner)?,
             Type::Option(inner) => match self.reader.option(ty, value)? {
                 Some(payload) => self.encode(&payload, inner)?,
                 None => J::Null,

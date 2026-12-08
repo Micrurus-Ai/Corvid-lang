@@ -33,11 +33,11 @@ use corvid_public_json::UnknownFields;
 /// A value as a model is shown it, given its declared type.
 pub(crate) fn to_model_json(value: &Value, ty: &Type, types: &HashMap<DefId, &IrType>) -> Result<J, String> {
     match (value, ty) {
-        (Value::Grounded(grounded), Type::Grounded(inner) | Type::Tainted(inner)) => {
+        (Value::Grounded(grounded), Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner)) => {
             to_model_json(&grounded.inner.get(), inner, types)
         }
         (Value::Grounded(grounded), _) => to_model_json(&grounded.inner.get(), ty, types),
-        (_, Type::Grounded(inner) | Type::Tainted(inner)) => to_model_json(value, inner, types),
+        (_, Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner)) => to_model_json(value, inner, types),
         (Value::Partial(partial), Type::Partial(inner)) => partial_to_model_json(partial, inner, types),
         _ => encode_public_json(value, ty, types),
     }
@@ -82,7 +82,7 @@ pub(crate) fn from_model_json(json: J, ty: &Type, types: &HashMap<DefId, &IrType
     let json = corvid_public_json::model_reply(json, ty);
     match ty {
         Type::Partial(inner) => partial_from_model_json(json, inner, types),
-        Type::Grounded(inner) | Type::Tainted(inner) => from_model_json(json, inner, types),
+        Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) => from_model_json(json, inner, types),
         _ => decode_public_json(&json, ty, types, UnknownFields::Ignore).map_err(|error| error.to_string()),
     }
 }

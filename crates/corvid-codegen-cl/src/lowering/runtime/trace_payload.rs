@@ -51,7 +51,7 @@ pub(in crate::lowering) fn recorded_values_payload(
     let mut texts = Vec::with_capacity(values.len());
     for (value, ty) in values.iter().zip(tys) {
         let shown = match ty {
-            Type::Grounded(inner) | Type::Tainted(inner) => inner.as_ref(),
+            Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) => inner.as_ref(),
             other => other,
         };
         if !crate::lowering::public_json::native_form_with_secrets(shown, &types) {

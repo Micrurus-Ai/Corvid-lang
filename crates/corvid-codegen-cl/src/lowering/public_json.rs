@@ -96,7 +96,7 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         // read; a `HEAD` request's `Response<Nothing>` has this body.
         Type::Nothing => true,
         ty if crate::text_scalar::is_text_scalar(ty) => true,
-        Type::Tainted(inner) | Type::List(inner) => decodable(inner, rules, seen),
+        Type::Tainted(inner) | Type::Uncertain(inner) | Type::List(inner) => decodable(inner, rules, seen),
         Type::Option(inner) => is_native_option_type(ty) && decodable(inner, rules, seen),
         // A JSON object's keys are text, so decoding builds String-keyed
         // maps; a map keyed by another type is an array of pairs.

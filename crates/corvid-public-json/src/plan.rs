@@ -87,7 +87,7 @@ fn collect_decls<'a>(
     out: &mut Vec<&'a IrType>,
 ) {
     match ty {
-        Type::Option(inner) | Type::List(inner) | Type::Tainted(inner) | Type::Grounded(inner) => collect_decls(inner, types_by_id, seen, out),
+        Type::Option(inner) | Type::List(inner) | Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) => collect_decls(inner, types_by_id, seen, out),
         Type::Map(key, value) | Type::Result(key, value) => {
             collect_decls(key, types_by_id, seen, out);
             collect_decls(value, types_by_id, seen, out);
@@ -132,7 +132,7 @@ fn collect_shapes(
     match ty {
         // A grounded value is encoded only, and allocates nothing of its
         // own; what it holds may.
-        Type::Tainted(inner) | Type::Grounded(inner) => collect_shapes(inner, types_by_id, seen, decls, out),
+        Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) => collect_shapes(inner, types_by_id, seen, decls, out),
         Type::Option(inner) | Type::List(inner) => {
             push(Shape::Type(ty.clone()), seen, out);
             collect_shapes(inner, types_by_id, seen, decls, out);
@@ -217,6 +217,7 @@ fn write_type(ty: &Type) -> Result<J, String> {
         Type::Option(inner) => json!({ "Option": write_type(inner)? }),
         Type::List(inner) => json!({ "List": write_type(inner)? }),
         Type::Tainted(inner) => json!({ "Tainted": write_type(inner)? }),
+        Type::Uncertain(inner) => json!({ "Uncertain": write_type(inner)? }),
         Type::Grounded(inner) => json!({ "Grounded": write_type(inner)? }),
         Type::Map(key, value) => json!({ "Map": [write_type(key)?, write_type(value)?] }),
         Type::Result(ok, err) => json!({ "Result": [write_type(ok)?, write_type(err)?] }),
@@ -261,6 +262,7 @@ fn read_type(json: &J) -> Result<Type, String> {
         "Option" => Type::Option(Box::new(read_type(body)?)),
         "List" => Type::List(Box::new(read_type(body)?)),
         "Tainted" => Type::Tainted(Box::new(read_type(body)?)),
+        "Uncertain" => Type::Uncertain(Box::new(read_type(body)?)),
         "Grounded" => Type::Grounded(Box::new(read_type(body)?)),
         "Map" => {
             let (key, value) = pair(body)?;

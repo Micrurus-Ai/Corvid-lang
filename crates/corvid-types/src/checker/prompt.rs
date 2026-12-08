@@ -560,7 +560,7 @@ impl<'a> Checker<'a> {
     /// P3). `Ranked` is refused on its own by `E0252`.
     fn check_prompt_answer_readable(&mut self, p: &PromptDecl, return_ty: &Type) {
         let mut answer = return_ty;
-        while let Type::Stream(inner) | Type::Partial(inner) | Type::Grounded(inner) | Type::Tainted(inner) = answer {
+        while let Type::Stream(inner) | Type::Partial(inner) | Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) = answer {
             answer = inner;
         }
         if answer.mentions(&|ty| matches!(ty, Type::Ranked(_))) {

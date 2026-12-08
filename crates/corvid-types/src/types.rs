@@ -237,6 +237,13 @@ pub enum Type {
     /// `trusted(expr)` boundary. Compile-time only — at runtime a
     /// `Tainted<String>` IS a `String`.
     Tainted(Box<Type>),
+    /// Compiler-known `Uncertain<T>` (confidence on values CV-2): a value
+    /// that carries how sure a model was of it, a number from 0 to 1 and
+    /// nothing else. A prompt declared `-> T` is called at this type.
+    /// Assignable to `T`, as `Grounded<T>` is, so a program that never
+    /// reads the confidence is written as before. A `Grounded<T>` already
+    /// carries a confidence in its grounding and is never wrapped again.
+    Uncertain(Box<Type>),
     /// Compiler-known `Grounded<T>` — a value whose provenance chain
     /// includes at least one `data: grounded` source. The compiler
     /// verifies this statically by tracing data flow from retrieval
@@ -565,6 +572,7 @@ impl Type {
             }
             Type::Grounded(inner) => format!("Grounded<{}>", name(inner)),
             Type::Tainted(inner) => format!("Tainted<{}>", name(inner)),
+            Type::Uncertain(inner) => format!("Uncertain<{}>", name(inner)),
             Type::Partial(inner) => format!("Partial<{}>", name(inner)),
             Type::ResumeToken(inner) => format!("ResumeToken<{}>", name(inner)),
             Type::Upload(inner) => format!("Upload<{}>", name(inner)),
@@ -604,6 +612,15 @@ impl Type {
     pub fn ungrounded(&self) -> &Type {
         match self {
             Type::Grounded(inner) => inner.ungrounded(),
+            other => other,
+        }
+    }
+
+    /// The value type an `Uncertain<T>` carries: `T`, through every such
+    /// wrapper; any other type is itself (confidence on values CV-2).
+    pub fn certain(&self) -> &Type {
+        match self {
+            Type::Uncertain(inner) => inner.certain(),
             other => other,
         }
     }
@@ -650,6 +667,7 @@ impl Type {
             Type::List(inner)
             | Type::Option(inner)
             | Type::Tainted(inner)
+            | Type::Uncertain(inner)
             | Type::Grounded(inner)
             | Type::Stream(inner)
             | Type::Partial(inner)
@@ -681,6 +699,7 @@ impl Type {
             Type::List(inner)
             | Type::Option(inner)
             | Type::Tainted(inner)
+            | Type::Uncertain(inner)
             | Type::Grounded(inner)
             | Type::Stream(inner)
             | Type::Partial(inner)
@@ -753,6 +772,7 @@ impl Type {
             }
             (Type::Grounded(a), Type::Grounded(b)) => a.is_assignable_to(b),
             (Type::Tainted(a), Type::Tainted(b)) => a.is_assignable_to(b),
+            (Type::Uncertain(a), Type::Uncertain(b)) => a.is_assignable_to(b),
             // Deliberately NO `Tainted<T>` → `T` coercion (contrast
             // Grounded's legacy rule below): taint never launders
             // silently — `trusted(expr)` is the only exit.
@@ -802,6 +822,11 @@ impl Type {
             // New code should prefer `.unwrap_discarding_sources()` so the
             // provenance drop is visible in source and IR.
             (Type::Grounded(inner), other) => inner.is_assignable_to(other),
+            // An uncertain value is its value wherever the value is
+            // wanted (confidence on values CV-2): dropping a confidence
+            // is silent in ordinary code, and refused only on the way to
+            // a confidence gate (CV-5).
+            (Type::Uncertain(inner), other) => inner.is_assignable_to(other),
             (a, b) => a == b,
         }
     }
@@ -903,5 +928,47 @@ mod tests {
         assert_eq!(stream.display_name(), "Stream<String>");
         assert!(stream.is_assignable_to(&Type::Stream(Box::new(Type::String))));
         assert!(!stream.is_assignable_to(&Type::Stream(Box::new(Type::Int))));
+    }
+}
+
+#[cfg(test)]
+mod uncertain_tests {
+    use super::Type;
+
+    fn uncertain(inner: Type) -> Type {
+        Type::Uncertain(Box::new(inner))
+    }
+
+    /// An uncertain value is its value wherever the value is wanted, and
+    /// never the other way round: nothing invents a confidence.
+    #[test]
+    fn an_uncertain_value_goes_where_its_value_is_wanted() {
+        let answer = uncertain(Type::Int);
+        assert_eq!(answer.display_name(), "Uncertain<Int>");
+        assert!(answer.is_assignable_to(&Type::Int), "the confidence is dropped silently");
+        assert!(answer.is_assignable_to(&uncertain(Type::Int)), "or kept, where the type says so");
+        assert!(!Type::Int.is_assignable_to(&answer), "a plain value has no confidence to carry");
+        assert!(!answer.is_assignable_to(&Type::String));
+        assert!(!answer.is_assignable_to(&uncertain(Type::String)));
+    }
+
+    /// It is found by a search through a type and stripped by `certain`,
+    /// through every such wrapper, as the other wrappers are.
+    #[test]
+    fn an_uncertain_type_is_seen_inside_another_and_stripped_to_its_value() {
+        let listed = Type::List(Box::new(uncertain(Type::String)));
+        assert!(listed.mentions(&|ty| matches!(ty, Type::Uncertain(_))));
+        assert!(!Type::List(Box::new(Type::String)).mentions(&|ty| matches!(ty, Type::Uncertain(_))));
+        assert_eq!(uncertain(uncertain(Type::Bool)).certain(), &Type::Bool);
+        assert_eq!(Type::Bool.certain(), &Type::Bool);
+        let mut rewritten = listed;
+        assert!(rewritten.replace_within(&mut |ty| match ty {
+            Type::Uncertain(inner) => {
+                *ty = (**inner).clone();
+                true
+            }
+            _ => false,
+        }));
+        assert_eq!(rewritten, Type::List(Box::new(Type::String)));
     }
 }

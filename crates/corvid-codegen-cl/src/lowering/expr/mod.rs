@@ -102,7 +102,7 @@ pub(super) fn record_field<'a>(runtime: &'a RuntimeFuncs, ty: &Type, name: &str,
         Type::ImportedStruct(imported) => imported.def_id,
         // A grounded record is the record itself at run time (GR-1), and
         // so is an untrusted one: taint is a compile-time mark.
-        Type::Grounded(inner) | Type::Tainted(inner) => return record_field(runtime, inner, name, span),
+        Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) => return record_field(runtime, inner, name, span),
         _ => return Err(CodegenError::cranelift("field access requires a record", span)),
     };
     let field = runtime.ir_types.get(&id).and_then(|record| {
@@ -1050,7 +1050,7 @@ pub(super) fn lower_expr(
             if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod) {
                 for operand in [left, right] {
                     let plain = match &operand.ty {
-                        Type::Tainted(inner) | Type::Grounded(inner) => inner.as_ref(),
+                        Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) => inner.as_ref(),
                         other => other,
                     };
                     if !matches!(plain, Type::Int | Type::Float | Type::Unknown) {

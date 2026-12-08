@@ -531,7 +531,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Int | Type::Bool | Type::Float | Type::String => Ok(()),
         // Taint is compile-time only: the entry boundary sees the inner.
-        Type::Tainted(inner) => check_entry_boundary_type(inner, span, role, types),
+        Type::Tainted(inner) | Type::Uncertain(inner) => check_entry_boundary_type(inner, span, role, types),
         Type::Struct(_) if role == "parameter" => Err(CodegenError::not_supported(
             "entry agent parameter of a record type - `corvid run` passes arguments as `Int`, `Float`, `Bool` or `String` text; take a `String` and decode it with the record type's `from_json(text)`",
             span,

@@ -39,7 +39,7 @@ fn rewrite(ty: &mut Type) -> bool {
         Type::List(inner)
         | Type::Stream(inner)
         | Type::Option(inner)
-        | Type::Tainted(inner)
+        | Type::Tainted(inner) | Type::Uncertain(inner)
         | Type::Grounded(inner)
         | Type::Partial(inner)
         | Type::ResumeToken(inner)
