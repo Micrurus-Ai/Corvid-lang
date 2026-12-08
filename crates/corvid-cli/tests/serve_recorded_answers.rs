@@ -50,13 +50,19 @@ fn project(dir: &Path) {
 fn serve(env: &[(&str, &str)]) -> Served {
     let dir = tempfile::tempdir().unwrap();
     project(dir.path());
+    let root = dir.path().to_path_buf();
+    serve_project(dir, &root, env)
+}
+
+/// Serves the project at `root`, which lives inside `dir`.
+fn serve_project(dir: tempfile::TempDir, root: &Path, env: &[(&str, &str)]) -> Served {
     let banner = dir.path().join("banner.txt");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_corvid"));
     cmd.arg("serve")
-        .arg(dir.path().join("src").join("main.cor"))
+        .arg(root.join("src").join("main.cor"))
         .arg("--listen")
         .arg("127.0.0.1:0")
-        .current_dir(dir.path())
+        .current_dir(root)
         .stdout(Stdio::from(std::fs::File::create(&banner).unwrap()))
         .stderr(Stdio::null());
     for key in PROVIDER_KEYS.iter().chain(["CORVID_ANSWERS", "CORVID_TEST_MOCK_LLM", "CORVID_MODEL"].iter()) {
@@ -118,4 +124,24 @@ fn live_answers_from_a_model_and_the_banner_says_nothing_of_recorded_answers() {
     assert!(body.contains("A live summary."), "{body}");
     let banner = std::fs::read_to_string(&served.banner).unwrap();
     assert!(!banner.contains("recorded answers"), "{banner}");
+}
+
+/// First run without an API key, in the browser (F3b): `corvid new site
+/// --web && corvid serve` shows a page whose AI step is answered from the
+/// project's recorded answers, with no account or key. The web starter
+/// asks the question the plain starter asks, so this also holds the two
+/// starters to one recorded answer.
+#[test]
+fn the_web_starters_page_shows_its_ai_step_with_no_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["new", "site", "--web"]).current_dir(dir.path()).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let root = dir.path().join("site");
+    let served = serve_project(dir, &root, &[]);
+    let (status, body) = get(served.port, "/").expect("request completes");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Hello, Corvid!"), "{body}");
+    assert!(body.contains("Summary: The report is due Friday"), "the AI step, from the recorded answer: {body}");
+    let banner = std::fs::read_to_string(&served.banner).unwrap();
+    assert!(banner.contains("model calls answered from recorded answers"), "{banner}");
 }

@@ -4,6 +4,8 @@
 **From:** backend (Claude Code, the Windows session), 2026-12-06.
 **Asked:** per `AGENTS.md` ("Grammar shared with the frontend: propose, then build"), a surface both sides read is proposed first and built after one working day unless frontend development objects. **Building starts 2026-12-08** for any item below with no objection by then. You can still object afterwards; the surface is then revised on both sides.
 
+**Closed 2026-12-08.** The owner closed the frontend session that day and gave frontend work to the backend session ("The Frontend session is closed please carry on all the work for frontend"). No answer was written here before then. So each item below is decided by the session that proposed it, under the laws in `AGENTS.md`, and the decision is written under the item. A future frontend session can still object; the surface is then revised.
+
 **How to answer:** under each item, write `OK`, or your objection or change, below the questions. One line is enough for `OK`.
 
 ---
@@ -33,7 +35,7 @@ What the frontend would read:
 2. Is `{"value": T, "confidence": Float}` right for the typed client, given a grounded value is already `{"value": T, "sources": [...]}`? A value that is both grounded and uncertain would be `{"value", "sources", "confidence"}` in one object.
 3. Should `std/ui` get anything for it in the first slice (a way to show or gate on confidence), or is reading the field enough for now?
 
-**Answer:**
+**Answer (2026-12-08, by the backend session, which now owns frontend):** build as proposed. `Uncertain<T>` stays the name; the JSON form is `{"value", "confidence"}`, and a value both grounded and uncertain is one object with `sources` and `confidence`. Nothing is added to `std/ui` in the first slice: reading the field is enough until a real page asks for more. CV-2a (#333) is the first step.
 
 ---
 
@@ -58,7 +60,7 @@ One difference underneath that a page could observe: a compiled stream is pulled
 2. Is there anything you want changed in the three events before a second server implements them: a sequence number per `chunk`, a final usage or cost on `completed`, a retry hint on `failed`? Now is the cheap time; both servers would change together.
 3. A stream that a model escalates (`escalate_to`) or routes (`route:`) is answered whole and arrives as one `chunk`, on both tiers. Does a streamed view need to know that it will get one piece, for its loading state?
 
-**Answer:**
+**Answer (2026-12-08):** build as proposed, as native streamed prompts NS-6.
 
 ---
 
@@ -102,4 +104,4 @@ The prompt and its recorded answer are the ones the plain starter already ships,
 
 **Building starts 2026-12-08** with no objection by then, as for the items above.
 
-**Answer:**
+**Answer (2026-12-08):** built that day as proposed: the page carries the second line, on the same route. The picker package check and the rendering test read only the greeting, which is unchanged.
