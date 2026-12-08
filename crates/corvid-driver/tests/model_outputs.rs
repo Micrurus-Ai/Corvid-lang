@@ -96,9 +96,115 @@ fn an_output_whose_name_is_not_a_corvid_name_is_refused_by_name() {
         let (_dir, path) = project(&main, &two_output_model("doubled", name));
         let found = errors(&main, &path);
         assert!(
-            found.iter().any(|e| e.starts_with("[E0243]") && e.contains(&format!("`{name}` cannot be a field name"))),
+            found.iter().any(|e| e.starts_with("[E0243]")
+                && e.contains(&format!("`{name}` cannot be a field name"))
+                && e.contains(&format!("name it on the import: output \"{name}\" as <name>"))),
             "{name}: {found:#?}"
         );
+    }
+}
+
+/// The import with `output` lines naming the file's outputs (model output
+/// names OM-1).
+fn named_header(lines: &[&str]) -> String {
+    let mut header = "import model \"models/pair.onnx\" as pair effects: local_inference:\n".to_string();
+    for line in lines {
+        header.push_str(&format!("    {line}\n"));
+    }
+    header.push_str("\neffect local_inference:\n    cost: $0.01\n\n");
+    header
+}
+
+/// An output whose file name is not a Corvid name is read by the name an
+/// `output` line gives it: the call's record, its JSON, a function taking
+/// `pair.Outputs`, and a replay all use the program's names (OM-1).
+#[tokio::test]
+async fn an_output_line_names_an_output_the_file_names_otherwise() {
+    let header = named_header(&["output \"onnx::Gemm_12\" as boxes"]);
+    let main = format!(
+        "{header}agent boxes(found: pair.Outputs) -> List<Float>:\n    return found.boxes.to_list()\n\n\
+         agent main() -> String:\n    found = pair(Tensor.float32([1.0, 2.5], [1, 2]))\n    \
+         kept = boxes(found)\n    \
+         return found.to_json()\n"
+    );
+    let (dir, path) = project(&main, &two_output_model("doubled", "onnx::Gemm_12"));
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+    let out = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs");
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+    let corvid_vm::Value::String(json) = &out else { panic!("expected text, got {out:?}") };
+    assert_eq!(
+        &**json,
+        r#"{"boxes":{"data":[-1.0,-2.5],"element":"Float32","shape":[1,2]},"doubled":{"data":[2.0,5.0],"element":"Float32","shape":[1,2]}}"#
+    );
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    assert_eq!(run_ir_with_runtime(&ir, None, vec![], &replay).await.expect("replays").to_string(), out.to_string());
+}
+
+/// A native build reads a renamed output by the program's name too: the
+/// runtime builds the record from the file's outputs in order, under the
+/// record's field names (OM-1).
+#[test]
+fn a_native_build_reads_an_output_by_the_name_its_line_gives() {
+    let header = named_header(&["output \"onnx::Gemm_12\" as boxes"]);
+    let main = format!(
+        "{header}agent main() -> String:\n    found = pair(Tensor.float32([1.0, 2.5], [1, 2]))\n    return found.to_json()\n"
+    );
+    let (_dir, path) = project(&main, &two_output_model("doubled", "onnx::Gemm_12"));
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let output = std::process::Command::new(built.output_path.expect("a binary")).output().expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        r#"{"boxes":{"data":[-1.0,-2.5],"element":"Float32","shape":[1,2]},"doubled":{"data":[2.0,5.0],"element":"Float32","shape":[1,2]}}"#
+    );
+}
+
+/// The trace holds a model's outputs in the file's order, so renaming a
+/// field leaves a recorded run replayable: a run recorded before the rename
+/// replays under the new name (OM-1).
+#[tokio::test]
+async fn a_run_recorded_before_a_rename_replays_after_it() {
+    let main = format!("{HEADER}agent main() -> List<Float>:\n    return pair(Tensor.float32([1.0, 2.5], [1, 2])).negated.to_list()\n");
+    let (dir, path) = project(&main, &two_output_model("doubled", "negated"));
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().trace_to(&dir.path().join("traces")).build();
+    let recorded = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("runs").to_string();
+    let trace = runtime.tracer().path().to_path_buf();
+    drop(runtime);
+
+    let header = named_header(&["output \"negated\" as minus"]);
+    let main = format!("{header}agent main() -> List<Float>:\n    return pair(Tensor.float32([1.0, 2.5], [1, 2])).minus.to_list()\n");
+    std::fs::write(&path, &main).unwrap();
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    assert_eq!(run_ir_with_runtime(&ir, None, vec![], &replay).await.expect("replays").to_string(), recorded);
+}
+
+/// Each `output` line that cannot name an output is refused at the line,
+/// by name (OM-1).
+#[test]
+fn an_output_line_that_cannot_name_an_output_is_refused() {
+    let body = "agent main() -> Int:\n    return 1\n";
+    let cases: [(&[&str], Vec<u8>, &str); 4] = [
+        (&["output \"scores\" as scores"], two_output_model("doubled", "negated"), "its file has no output \"scores\"; its outputs are \"doubled\", \"negated\""),
+        (&["output \"negated\" as minus", "output \"negated\" as less"], two_output_model("doubled", "negated"), "the output \"negated\" is named twice"),
+        (&["output \"y\" as result"], linear_model(), "it has one output"),
+        (&["output \"negated\" as doubled"], two_output_model("doubled", "negated"), "two of its outputs would be the field `doubled`"),
+    ];
+    for (lines, model, says) in cases {
+        let header = named_header(lines);
+        // A field collision is found where the record is typed.
+        let main = if says.contains("two of its outputs") {
+            format!("{header}agent main() -> List<Float>:\n    return pair(Tensor.float32([1.0, 2.0], [1, 2])).doubled.to_list()\n")
+        } else {
+            format!("{header}{body}")
+        };
+        let (_dir, path) = project(&main, &model);
+        let found = errors(&main, &path);
+        assert!(found.iter().any(|e| e.starts_with("[E0243]") && e.contains(says)), "{lines:?}: {found:#?}");
     }
 }
 

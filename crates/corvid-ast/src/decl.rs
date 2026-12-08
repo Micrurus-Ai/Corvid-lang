@@ -1523,6 +1523,20 @@ pub struct ImportDecl {
     pub use_items: Vec<ImportUseItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub python_functions: Vec<PythonFunctionSignature>,
+    /// A model import's `output "<name in the file>" as <name>` lines,
+    /// which name outputs whose file names are not Corvid names (model
+    /// output names OM-1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_outputs: Vec<ModelOutputName>,
+    pub span: Span,
+}
+
+/// `output "onnx::Gemm_12" as boxes` under a model import: the output the
+/// file calls `file_name` is the field `name` of the model's `Outputs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelOutputName {
+    pub file_name: String,
+    pub name: Ident,
     pub span: Span,
 }
 

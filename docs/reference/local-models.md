@@ -71,7 +71,16 @@ agent boxes(image: Tensor<Float32, [1, 3, 640, 640]>) -> Tensor<Float32, [n, 4]>
 
 - `detector.Outputs` is a type a function can take or return. It belongs to its model: another model's outputs are another type, even with the same fields.
 - `to_json()` writes it as an object with a field per output, each in a tensor's JSON form.
-- An output whose name is not a plain Corvid name, such as `onnx::Gemm_12`, `output.1` or a keyword, is refused when the program is checked (`E0243`), naming it. Give the outputs plain names when the model is exported.
+- An output whose name in the file is not a plain Corvid name, such as `onnx::Gemm_12`, `output.1` or a keyword, is named on the import, one line per output:
+
+  ```corvid
+  import model "models/detector.onnx" as detector effects: local_inference:
+      output "onnx::Gemm_12" as boxes
+      output "output.1" as scores
+  ```
+
+  The field is then `found.boxes`, in the record, its `to_json()`, the contract and the SDKs. An output with a plain name keeps it with no line, and may be renamed with one too (`output "last_hidden_state" as hidden`). An output that is not a plain name and has no line is refused when the program is checked (`E0243`), naming the line to write. So is a line that cannot name an output: a name the file does not have (the error lists the file's outputs), two lines for one output, two outputs given one field name, and a line on a model with one output, whose call returns the tensor itself, or on a model not called with tensors.
+- A trace records a model's outputs in the file's order, not by name, so renaming a field leaves recorded runs replayable.
 
 **When the program is checked** (`E0242`), where the sizes are known:
 - the element type, the rank and every fixed size must match;

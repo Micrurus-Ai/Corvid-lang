@@ -289,7 +289,7 @@ impl<'a> Checker<'a> {
         if name != crate::ModelOutputs::NAME {
             return refuse(self, format!("a model names one type, `{model}.{}`, not `{model}.{name}`", crate::ModelOutputs::NAME));
         }
-        match super::model_call::model_result_type(model, &file) {
+        match super::model_call::model_result_type(model, &file, self.model_output_names(model)) {
             Ok(outputs @ Type::ModelOutputs(_)) => outputs,
             Ok(tensor) => refuse(
                 self,

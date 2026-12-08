@@ -313,6 +313,20 @@ pub unsafe extern "C" fn corvid_runtime_call(
     RESULT_TAG_OK
 }
 
+/// The field names of the record a plan decodes, in declaration order, or
+/// `None` when its root is not a record. A model's `Outputs` record has a
+/// field per output in the file's order, named as the program names them
+/// (model output names OM-1).
+///
+/// # Safety
+/// As for [`corvid_json_decode_typed`]'s `plan` and `plan_len`.
+pub(crate) unsafe fn record_field_names(plan: *const u8, plan_len: i64) -> Option<Vec<String>> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let corvid_types::Type::Struct(id) = &plan.root else { return None };
+    let types = plan.types_by_id();
+    types.get(id).map(|record| record.fields.iter().map(|field| field.name.clone()).collect())
+}
+
 /// Plans live in the program's read-only data, so their address
 /// identifies them; each is parsed once.
 unsafe fn cached_plan(plan: *const u8, plan_len: i64) -> Arc<DecodePlan> {
