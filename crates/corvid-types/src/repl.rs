@@ -59,6 +59,7 @@ fn type_ref(
         // grounded.
         Type::Grounded(item) => generic_type("Grounded", vec![inner(item)?], span),
         Type::Tainted(item) => generic_type("Tainted", vec![inner(item)?], span),
+        Type::Uncertain(item) => generic_type("Uncertain", vec![inner(item)?], span),
         Type::Partial(item) => generic_type("Partial", vec![inner(item)?], span),
         Type::ResumeToken(item) => generic_type("ResumeToken", vec![inner(item)?], span),
         Type::Upload(item) => generic_type("Upload", vec![inner(item)?], span),

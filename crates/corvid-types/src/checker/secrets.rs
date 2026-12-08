@@ -319,7 +319,7 @@ impl<'a> Checker<'a> {
             }
             Type::List(inner)
             | Type::Option(inner)
-            | Type::Tainted(inner)
+            | Type::Tainted(inner) | Type::Uncertain(inner)
             | Type::Grounded(inner)
             | Type::Stream(inner)
             | Type::Partial(inner)

@@ -55,7 +55,7 @@ pub fn model_reply(value: serde_json::Value, ty: &corvid_types::Type) -> serde_j
     fn text_shaped(ty: &Type) -> bool {
         match ty {
             Type::String => true,
-            Type::Option(inner) | Type::Grounded(inner) | Type::Tainted(inner) => text_shaped(inner),
+            Type::Option(inner) | Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) => text_shaped(inner),
             other => text_scalar::name(other).is_some(),
         }
     }

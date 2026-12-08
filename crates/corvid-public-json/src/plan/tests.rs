@@ -44,7 +44,11 @@ fn a_plan_reads_back_exactly_as_written() {
         root: ORDER,
         types,
         shapes,
-        owning_maps: vec![Type::Map(Box::new(Type::String), Box::new(Type::List(Box::new(Type::Int))))],
+        owning_maps: vec![
+            Type::Map(Box::new(Type::String), Box::new(Type::List(Box::new(Type::Int)))),
+            // An uncertain value's type is written and read back by name.
+            Type::Map(Box::new(Type::String), Box::new(Type::Uncertain(Box::new(Type::Int)))),
+        ],
     };
     let read = DecodePlan::from_text(&plan.to_text().expect("writes")).expect("reads");
     assert_eq!(read.root, plan.root);

@@ -199,7 +199,7 @@ pub const DURATION_COLLATION: &str = "corvid_duration";
 /// `NULL`, so a nested option is stored as JSON.
 pub fn column_kind(ty: &Type) -> (ColumnKind, bool) {
     match ty {
-        Type::Tainted(inner) => column_kind(inner),
+        Type::Tainted(inner) | Type::Uncertain(inner) => column_kind(inner),
         Type::Option(inner) => match untainted(inner) {
             Type::Option(_) => (ColumnKind::Json, true),
             inner => (column_kind(inner).0, true),
@@ -239,7 +239,7 @@ pub fn is_sealed_column(ty: &Type) -> bool {
 
 /// `ty` without `Tainted` wrappers; taint is tracked statically.
 pub fn untainted(mut ty: &Type) -> &Type {
-    while let Type::Tainted(inner) = ty {
+    while let Type::Tainted(inner) | Type::Uncertain(inner) = ty {
         ty = inner;
     }
     ty

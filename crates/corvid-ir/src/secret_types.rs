@@ -46,7 +46,7 @@ fn walk(ty: &Type, types_by_id: &HashMap<DefId, &IrType>, found: &dyn Fn(&Type) 
         // IR lowering gives imported records local ids; one that kept
         // its module identity is treated as holding the part.
         Type::ImportedStruct(_) => true,
-        Type::List(inner) | Type::Option(inner) | Type::Tainted(inner) | Type::Grounded(inner) | Type::Weak(inner, _) => {
+        Type::List(inner) | Type::Option(inner) | Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) | Type::Weak(inner, _) => {
             walk(inner, types_by_id, found, seen)
         }
         Type::Map(a, b) | Type::Result(a, b) => walk(a, types_by_id, found, seen) || walk(b, types_by_id, found, seen),

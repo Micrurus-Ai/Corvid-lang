@@ -24,7 +24,7 @@ pub fn is_text_scalar(ty: &Type) -> bool {
 /// which share the inner type's native representation.
 pub fn scalar_of(ty: &Type) -> &Type {
     match ty {
-        Type::Tainted(inner) | Type::Grounded(inner) => scalar_of(inner),
+        Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) => scalar_of(inner),
         other => other,
     }
 }

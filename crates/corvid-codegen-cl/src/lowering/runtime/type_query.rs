@@ -70,7 +70,7 @@ pub fn mangle_type_name(ty: &Type) -> String {
         }
         Type::Option(inner) => format!("Option_{}", mangle_type_name(inner)),
         Type::Grounded(inner) => format!("Grounded_{}", mangle_type_name(inner)),
-        Type::Tainted(inner) => mangle_type_name(inner),
+        Type::Tainted(inner) | Type::Uncertain(inner) => mangle_type_name(inner),
         Type::Partial(inner) => format!("Partial_{}", mangle_type_name(inner)),
         Type::ResumeToken(inner) => format!("ResumeToken_{}", mangle_type_name(inner)),
         Type::Weak(inner, effects) => {
@@ -173,7 +173,7 @@ pub fn collect_list_element_types(ir: &IrFile) -> Vec<Type> {
             | Type::ResumeToken(inner)
             | Type::Weak(inner, _)
             | Type::Grounded(inner)
-            | Type::Tainted(inner) => visit(inner, seen, order),
+            | Type::Tainted(inner) | Type::Uncertain(inner) => visit(inner, seen, order),
             Type::Function { params, ret, .. } => {
                 for param in params {
                     visit(param, seen, order);
@@ -238,7 +238,7 @@ pub fn collect_result_types(ir: &IrFile) -> Vec<Type> {
             | Type::ResumeToken(inner)
             | Type::Weak(inner, _)
             | Type::Grounded(inner)
-            | Type::Tainted(inner) => {
+            | Type::Tainted(inner) | Type::Uncertain(inner) => {
                 visit(inner, seen, order);
             }
             Type::Function { params, ret, .. } => {
@@ -312,7 +312,7 @@ pub fn collect_option_types(ir: &IrFile) -> Vec<Type> {
             | Type::Partial(inner)
             | Type::ResumeToken(inner)
             | Type::Weak(inner, _)
-            | Type::Tainted(inner) => visit(inner, seen, order),
+            | Type::Tainted(inner) | Type::Uncertain(inner) => visit(inner, seen, order),
             Type::Function { params, ret, .. } => {
                 for param in params {
                     visit(param, seen, order);
@@ -630,7 +630,7 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         Type::Option(inner) => is_native_wide_option_type(ty) || is_refcounted_type_for(inner, question),
         // A grounded number is a heap value (grounded methods GM-4a).
         Type::Grounded(inner) => crate::grounded_scalar(ty) || is_refcounted_type_for(inner, question),
-        Type::Tainted(inner) => is_refcounted_type_for(inner, question),
+        Type::Tainted(inner) | Type::Uncertain(inner) => is_refcounted_type_for(inner, question),
         // Native code represents JsonError as a record of strings.
         Type::JsonError => question == NativeTypeQuestion::Program,
         // A caught failure is a record and its kind a sum type, after
@@ -676,7 +676,7 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         Type::Option(_) => is_native_option_type_for(ty, question),
         Type::Result(ok, err) => is_native_value_type_for(ok, question) && is_native_value_type_for(err, question),
         Type::Grounded(inner) => is_native_value_type_for(inner, question),
-        Type::Tainted(inner) => is_native_value_type_for(inner, question),
+        Type::Tainted(inner) | Type::Uncertain(inner) => is_native_value_type_for(inner, question),
         // TraceId is a string-backed opaque handle at runtime;
         // treat it as a value type for native emission purposes.
         // Native code cannot replay yet, so a program that mentions

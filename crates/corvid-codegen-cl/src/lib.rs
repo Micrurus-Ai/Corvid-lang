@@ -359,7 +359,7 @@ pub fn requires_grounded_string_concat(
 pub fn native_stream_item(ty: &corvid_types::Type) -> Option<&corvid_types::Type> {
     use corvid_types::Type;
     match ty {
-        Type::Stream(item) if !matches!(**item, Type::Partial(_) | Type::Stream(_) | Type::Grounded(_) | Type::Tainted(_) | Type::Unknown) => Some(item),
+        Type::Stream(item) if !matches!(**item, Type::Partial(_) | Type::Stream(_) | Type::Grounded(_) | Type::Tainted(_) | Type::Uncertain(_) | Type::Unknown) => Some(item),
         _ => None,
     }
 }

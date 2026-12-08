@@ -163,7 +163,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             Type::Result(ok, err) => self.decode_result(json, expected, ok, err, path),
             // `Tainted<T>` is a `T` to the checker; taint is tracked
             // statically, not carried in the JSON.
-            Type::Tainted(inner) => self.decode(json, inner, path),
+            Type::Tainted(inner) | Type::Uncertain(inner) => self.decode(json, inner, path),
             Type::Struct(def_id) | Type::ImportedStruct(corvid_types::types::ImportedStructType { def_id, .. }) => {
                 let ir_type = self.types_by_id.get(def_id).copied().ok_or_else(|| {
                     JsonDecodeError::new(path, "a declared type", "an unknown type identifier")
@@ -492,7 +492,7 @@ fn refinement_violation(path: &str, field: &IrField, raw: &J) -> Option<JsonDeco
 
 /// `ty` without any `Tainted` wrappers; taint is tracked statically.
 fn untainted(mut ty: &Type) -> &Type {
-    while let Type::Tainted(inner) = ty {
+    while let Type::Tainted(inner) | Type::Uncertain(inner) = ty {
         ty = inner;
     }
     ty

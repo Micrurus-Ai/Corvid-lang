@@ -190,6 +190,10 @@ impl<'a> Checker<'a> {
             // so a JavaScript reader keeps every value (B51).
             Type::Tensor { .. } => Ok(false),
             Type::Tainted(inner) => self.json_form(inner, direction, seen).map(|_| true),
+            // An uncertain value is written as its value for now; the form
+            // that carries the confidence, `{"value", "confidence"}`, is
+            // the frontend-reviewed slice CV-6.
+            Type::Uncertain(inner) => self.json_form(inner, direction, seen),
             // A conflict crosses JSON as a sum type whose payload is its row.
             Type::Option(inner) | Type::List(inner) | Type::Conflict(inner, _) => self.json_form(inner, direction, seen),
             Type::Map(a, b) | Type::Result(a, b) => {

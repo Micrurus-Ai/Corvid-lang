@@ -330,6 +330,7 @@ impl<'a> Lowerer<'a> {
             Type::List(inner) => Type::List(deep(inner)),
             Type::Stream(inner) => Type::Stream(deep(inner)),
             Type::Tainted(inner) => Type::Tainted(deep(inner)),
+            Type::Uncertain(inner) => Type::Uncertain(deep(inner)),
             Type::Grounded(inner) => Type::Grounded(deep(inner)),
             Type::Partial(inner) => Type::Partial(deep(inner)),
             Type::ResumeToken(inner) => Type::ResumeToken(deep(inner)),

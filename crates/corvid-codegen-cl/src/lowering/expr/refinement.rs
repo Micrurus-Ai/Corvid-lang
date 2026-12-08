@@ -115,7 +115,7 @@ fn emit_refinement_check(
 /// `Tainted<T>` holds a `T` at run time.
 fn untainted(ty: &Type) -> &Type {
     match ty {
-        Type::Tainted(inner) => untainted(inner),
+        Type::Tainted(inner) | Type::Uncertain(inner) => untainted(inner),
         other => other,
     }
 }

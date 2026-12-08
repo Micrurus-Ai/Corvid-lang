@@ -31,7 +31,7 @@ pub fn printed_result(ir: &IrFile, agent: &corvid_ir::IrAgent, value: &Value) ->
 /// what it prints.
 fn plain(ty: &Type) -> &Type {
     match ty {
-        Type::Grounded(inner) | Type::Tainted(inner) => plain(inner),
+        Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) => plain(inner),
         other => other,
     }
 }

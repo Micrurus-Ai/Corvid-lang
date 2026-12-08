@@ -97,7 +97,7 @@ impl<'a> Checker<'a> {
     fn constructors(&mut self, ty: &Type) -> Option<Vec<Constructor>> {
         let named = |name: &str, fields: Vec<Type>| Constructor { kind: ConstructorKind::Named(name.into()), fields };
         Some(match ty {
-            Type::Tainted(inner) => return self.constructors(inner),
+            Type::Tainted(inner) | Type::Uncertain(inner) => return self.constructors(inner),
             Type::Option(inner) => vec![named("Some", vec![(**inner).clone()]), named("None", Vec::new())],
             Type::Result(ok, err) => vec![named("Ok", vec![(**ok).clone()]), named("Err", vec![(**err).clone()])],
             // Only the cases this conflict can be need covering.
