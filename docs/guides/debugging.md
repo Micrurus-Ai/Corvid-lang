@@ -62,7 +62,7 @@ between modes is a connector contract bug.
 
 Doctor fails only on a line marked `XX`. Missing optional tools (a C compiler, Rust, the Wasm target, Ollama, Python) are marked `..` and never fail it. The failures:
 
-- A `CORVID_*` setting is set but invalid, such as a non-numeric `CORVID_PORT` or a `CORVID_TOKEN_KEY` that is not 64 hex characters. The value is redacted. Fix it or unset it.
+- A `CORVID_*` setting is set but invalid, such as a non-numeric `CORVID_PORT`. The value is redacted. Fix it or unset it. These settings configure a server built with `corvid build --target=server`; `corvid serve` takes `--port` instead.
 - `CORVID_MODEL` names a provider whose key is not set, such as a `claude-` model without `ANTHROPIC_API_KEY`. Set the key, or unset `CORVID_MODEL` so runs use recorded answers.
 
 ## Common pitfalls
