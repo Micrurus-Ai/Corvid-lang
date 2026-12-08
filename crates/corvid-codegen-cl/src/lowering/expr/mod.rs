@@ -1982,7 +1982,24 @@ fn lower_outage(
         corvid_ir::IrOutage::Checked(inner) => {
             // The statement after this one tests the slot.
             runtime.outage_checked.set(true);
-            lower_expr(builder, inner, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime)
+            // A hoisted operation that is not a call (Decimal or time
+            // arithmetic in a library) runs with the runtime allowed to
+            // hold its failure, since the test follows (LF-3c).
+            let holds = runtime.outage_plan.library && !matches!(inner.kind, IrExprKind::Call { .. });
+            let store_may_hold = |builder: &mut FunctionBuilder, module: &mut ObjectModule, value: i64| {
+                let flag = module.declare_data_in_func(runtime.runtime_may_hold, builder.func);
+                let address = builder.ins().symbol_value(I64, flag);
+                let byte = builder.ins().iconst(I8, value);
+                builder.ins().store(clir::MemFlags::trusted(), byte, address, 0);
+            };
+            if holds {
+                store_may_hold(builder, module, 1);
+            }
+            let value = lower_expr(builder, inner, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
+            if holds {
+                store_may_hold(builder, module, 0);
+            }
+            value
         }
         corvid_ir::IrOutage::Pending => {
             // One load of the runtime's flag, not a call (LF-3).

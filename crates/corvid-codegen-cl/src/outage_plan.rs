@@ -167,6 +167,11 @@ impl OutagePlan {
             // A list read out of bounds (LF-3b); a map's lookup is an
             // `Option` and never fails.
             IrExprKind::Index { target, .. } => matches!(target.ty, corvid_types::Type::List(_)),
+            // Decimal and time arithmetic and methods, which the runtime
+            // computes and which fail on bad input (LF-3c).
+            IrExprKind::BinOp { left, .. } if runtime_valued(&left.ty) || runtime_valued(&expr.ty) => true,
+            IrExprKind::UnOp { operand, .. } if runtime_valued(&operand.ty) => true,
+            IrExprKind::BuiltinMethod { receiver, .. } if runtime_valued(&receiver.ty) => true,
             // A Float that is NaN, infinite or outside Int range (LF-3c).
             IrExprKind::BuiltinMethod { kind, .. } => {
                 expr.ty == corvid_types::Type::Int
@@ -427,4 +432,11 @@ fn route_arms(ir: &IrFile) -> HashMap<DefId, Vec<Option<(DefId, String)>>> {
             Some((prompt.id, arms))
         })
         .collect()
+}
+
+/// Whether values of `ty` are computed by the runtime, whose operations on
+/// them fail on bad input: Decimal and the time types (LF-3c).
+fn runtime_valued(ty: &corvid_types::Type) -> bool {
+    use corvid_types::Type;
+    matches!(ty, Type::Decimal | Type::Duration | Type::Instant | Type::ZonedTime)
 }

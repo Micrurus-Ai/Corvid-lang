@@ -1442,3 +1442,68 @@ agent whole(x: Float) -> Int:
         std::mem::forget(lib);
     }
 }
+
+/// Library failures LF-3c: a Decimal or time operation that fails inside a
+/// library call, a Decimal division by zero and a Duration past its range,
+/// returns `CORVID_CALL_RUNTIME_ERROR` with the runtime's own message, and
+/// the next call works. Before, each stopped the host.
+#[test]
+fn a_decimal_or_time_failure_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent stretch(n: Int) -> Int:
+    return (n * 30 seconds).whole_seconds() + 1
+
+pub extern "c"
+agent share(total: Int, people: Int) -> String:
+    amount: Decimal = 10.00
+    return ((amount * total) / people).round_half_even(2).to_string()
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call("share", "[3, 0]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("runtime error"), "{text:?}");
+        assert_eq!(call("share", "[3, 4]"), (CorvidCallStatus::Ok, Some("\"7.50\"".to_string())), "the host is still running");
+        let (status, text) = call("stretch", "[9223372036854775807]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert_eq!(call("stretch", "[2]"), (CorvidCallStatus::Ok, Some("61".to_string())));
+        std::mem::forget(lib);
+    }
+}

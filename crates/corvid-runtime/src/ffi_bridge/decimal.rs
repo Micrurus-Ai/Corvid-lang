@@ -12,13 +12,19 @@
 //! owns. A `DecimalError` stops the program the way the interpreter's
 //! arithmetic error does, with the same message.
 
-use super::native_scalar::{canonical, runtime_trap, slot_string};
+use super::native_scalar::{canonical, slot_string};
 use super::strings::{borrow_corvid_string, string_from_rust, string_from_str};
 use crate::abi::CorvidString;
 use corvid_decimal::{Decimal, DecimalError, RoundingMode};
 
-fn checked<T>(result: Result<T, DecimalError>) -> T {
-    result.unwrap_or_else(|error| runtime_trap(&error))
+fn checked<T: super::outage::Placeholder>(result: Result<T, DecimalError>) -> T {
+    result.unwrap_or_else(|error| super::outage::held_or_trap(&error))
+}
+
+impl super::outage::Placeholder for Decimal {
+    fn placeholder() -> Self {
+        Decimal::ZERO
+    }
 }
 
 /// The value a native Decimal slot holds.
