@@ -26,6 +26,9 @@ pub(super) fn lower_runtime_call(
     func_ids_by_def: &HashMap<DefId, FuncId>,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
+    // Whether a refined argument's failure may be held: a hoisted call in
+    // a library, whose test follows. The runtime then skips the call.
+    holds: bool,
 ) -> Result<ClValue, CodegenError> {
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
     if !native_runtime_call_types(tool, &types) {
@@ -61,7 +64,7 @@ pub(super) fn lower_runtime_call(
         } else {
             value
         };
-        super::expr::hold_parameter_refinement(builder, module, runtime, &tool.name, param, checked, false, arg.span)?;
+        super::expr::hold_parameter_refinement(builder, module, runtime, &tool.name, param, checked, holds, arg.span)?;
         if takes_secret {
             encoded.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, false, arg.span)?);
             revealed.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, true, arg.span)?);

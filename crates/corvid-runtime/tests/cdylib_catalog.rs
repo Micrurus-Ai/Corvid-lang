@@ -1821,3 +1821,91 @@ agent greet(name: String where len_between(1, 5)) -> String:
         std::mem::forget(lib);
     }
 }
+
+static ECHOED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe extern "C" fn counting_echo(args_json: *const c_char, args_len: usize, user_data: *mut std::ffi::c_void) -> *mut c_char {
+    ECHOED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    host_echo_string_arg(args_json, args_len, user_data)
+}
+
+/// A tool or prompt argument outside its parameter's refinement, inside a
+/// library, returns a runtime error to the host, and the tool is never
+/// called (LF-3c): its effect could not be taken back.
+#[test]
+fn a_tool_or_prompt_argument_outside_its_refinement_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+tool echo_string(value: String where len_between(1, 5)) -> String
+
+prompt shorten(text: String where len_between(1, 5)) -> String:
+    "Shorten {text}."
+
+pub extern "c"
+agent echo(value: String) -> String:
+    return echo_string(value) + "!"
+
+pub extern "c"
+agent short(text: String) -> String:
+    return shorten(text) + "."
+"#,
+    );
+    unsafe {
+        std::env::set_var("CORVID_MODEL", "mock-1");
+        std::env::set_var("CORVID_TEST_MOCK_LLM", "1");
+        std::env::set_var("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"shorten": "ok"}"#);
+        let lib = Library::new(&built.path).expect("load library");
+        let register_tool: libloading::Symbol<unsafe extern "C" fn(*const c_char, Option<CorvidToolFn>, *mut std::ffi::c_void)> =
+            lib.get(b"corvid_register_tool").expect("resolve corvid_register_tool");
+        let tool_name = CString::new("echo_string").unwrap();
+        register_tool(tool_name.as_ptr(), Some(counting_echo), std::ptr::null_mut());
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call("echo", r#"["everyone"]"#);
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("in this call to `echo_string`"), "{text:?}");
+        assert_eq!(ECHOED.load(std::sync::atomic::Ordering::SeqCst), 0, "the tool never ran");
+        assert_eq!(call("echo", r#"["ada"]"#), (CorvidCallStatus::Ok, Some("\"ada!\"".to_string())));
+        assert_eq!(ECHOED.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let (status, text) = call("short", r#"["everyone"]"#);
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("in this call to `shorten`"), "{text:?}");
+        assert_eq!(call("short", r#"["ada"]"#), (CorvidCallStatus::Ok, Some("\"ok.\"".to_string())));
+        std::env::remove_var("CORVID_TEST_MOCK_LLM");
+        std::env::remove_var("CORVID_TEST_MOCK_LLM_REPLIES");
+        std::env::remove_var("CORVID_MODEL");
+        std::mem::forget(lib);
+    }
+}
