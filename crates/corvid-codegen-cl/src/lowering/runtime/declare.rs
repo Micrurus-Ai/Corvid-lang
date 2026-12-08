@@ -587,7 +587,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare runtime_shutdown: {e}"), Span::new(0, 0))
         })?;
 
-    let embed_init_sig = module.make_signature();
+    // `corvid_runtime_embed_init_default() -> i32`: 1 when the library's
+    // configuration is refused (LF-2b, LF-2c).
+    let mut embed_init_sig = module.make_signature();
+    embed_init_sig.returns.push(AbiParam::new(clir::types::I32));
     let embed_init_id = module
         .declare_function(RUNTIME_EMBED_INIT_SYMBOL, Linkage::Import, &embed_init_sig)
         .map_err(|e| {

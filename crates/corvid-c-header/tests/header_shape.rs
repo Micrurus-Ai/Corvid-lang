@@ -180,6 +180,7 @@ fn header_exports_string_return_with_ownership_comment() {
     assert!(header.contains("const char* echo_name(const char* name, uint64_t* out_observation_handle);"));
     assert!(header.contains("void corvid_free_string(const char* value);"));
     assert!(header.contains("void corvid_free_result(char* result);"));
+    assert!(header.contains("int corvid_last_failure(CorvidCallStatus* status, char** message);"));
 }
 
 #[test]

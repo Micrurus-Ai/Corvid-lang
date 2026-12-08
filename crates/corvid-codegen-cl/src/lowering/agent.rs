@@ -99,7 +99,18 @@ pub(super) fn define_extern_c_wrapper(
             builder.ins().call(declare_ref, &[]);
         }
         let embed_init_ref = module.declare_func_in_func(runtime.runtime_embed_init, builder.func);
-        builder.ins().call(embed_init_ref, &[]);
+        let started = builder.ins().call(embed_init_ref, &[]);
+        let refused = builder.inst_results(started)[0];
+        // A refused configuration: the agent never runs, and the host
+        // reads why with `corvid_last_failure` (LF-2c).
+        let refused_block = builder.create_block();
+        let running_block = builder.create_block();
+        builder.ins().brif(refused, refused_block, &[], running_block, &[]);
+        builder.switch_to_block(refused_block);
+        builder.seal_block(refused_block);
+        emit_zero_return(&mut builder, module, runtime, agent)?;
+        builder.switch_to_block(running_block);
+        builder.seal_block(running_block);
         let begin_observation_ref =
             module.declare_func_in_func(runtime.begin_direct_observation, builder.func);
         // An agent with a `@budget` passes it as its exact decimal text, a
@@ -180,19 +191,7 @@ pub(super) fn define_extern_c_wrapper(
             builder.ins().brif(failed, failed_block, &[], finished_block, &[]);
             builder.switch_to_block(failed_block);
             builder.seal_block(failed_block);
-            emit_library_leave(&mut builder, module, runtime);
-            match &agent.return_ty {
-                Type::Nothing => {
-                    builder.ins().return_(&[]);
-                }
-                ty => {
-                    let zero = match extern_c_abi_type(ty, agent.span)? {
-                        F64 => builder.ins().f64const(0.0),
-                        other => builder.ins().iconst(other, 0),
-                    };
-                    builder.ins().return_(&[zero]);
-                }
-            }
+            emit_zero_return(&mut builder, module, runtime, agent)?;
             builder.switch_to_block(finished_block);
             builder.seal_block(finished_block);
         }
@@ -337,6 +336,31 @@ pub(super) fn define_extern_c_wrapper(
 
 /// Let the next call into the library in, just before an exported
 /// agent's wrapper returns, after its result is converted.
+/// Leave the library and return zero bits, the result of a call that
+/// failed: the host reads the failure as the call's status, or with
+/// `corvid_last_failure` (LF-1, LF-2c).
+fn emit_zero_return(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    agent: &IrAgent,
+) -> Result<(), CodegenError> {
+    emit_library_leave(builder, module, runtime);
+    match &agent.return_ty {
+        Type::Nothing => {
+            builder.ins().return_(&[]);
+        }
+        ty => {
+            let zero = match extern_c_abi_type(ty, agent.span)? {
+                F64 => builder.ins().f64const(0.0),
+                other => builder.ins().iconst(other, 0),
+            };
+            builder.ins().return_(&[zero]);
+        }
+    }
+    Ok(())
+}
+
 fn emit_library_leave(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
     let leave_ref = module.declare_func_in_func(runtime.library_leave, builder.func);
     builder.ins().call(leave_ref, &[]);

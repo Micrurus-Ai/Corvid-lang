@@ -254,20 +254,26 @@ pub(crate) fn take_library_failure() -> Option<LibraryFailure> {
 }
 
 /// Called by an exported agent's wrapper in a library after the agent
-/// returns: 1 when a failure is held for the catalog call that made it,
-/// whose invoker returns it to the host; 0 when nothing failed. A host
-/// that called the exported symbol directly has no status to read it
-/// from, so the failure stops the program there, as it always has.
+/// returns: 1 when a failure is held, and the wrapper returns zero bits; 0
+/// when nothing failed. Inside a catalog call the invoker takes the failure
+/// as the call's status. The outermost call a host made directly hands it
+/// to `corvid_last_failure` (LF-2c); a nested one leaves it held, so the
+/// Corvid code that called back into the host unwinds with it.
 #[no_mangle]
 pub extern "C" fn corvid_library_failed() -> i64 {
-    let mut slot = pending();
-    if slot.is_none() {
+    if pending().is_none() {
         return 0;
+    }
+    if super::library_lock::in_outermost_direct_call() {
+        if let Some(failure) = take_library_failure() {
+            super::last_failure::record(failure);
+        }
+        return 1;
     }
     if super::library_lock::in_catalog_call() {
         return 1;
     }
-    let held = slot.take().expect("checked above");
+    let held = pending().take().expect("checked above");
     eprintln!("{}", held.message);
     std::process::exit(1);
 }

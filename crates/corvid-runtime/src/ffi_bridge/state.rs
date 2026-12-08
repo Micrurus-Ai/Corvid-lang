@@ -201,15 +201,24 @@ fn register_all_inventoried_tools() -> i64 {
 }
 
 /// Idempotent runtime init for embedded cdylib/staticlib calls, made by each
-/// exported agent's wrapper. Through `corvid_call_agent` the runtime has
-/// already started, or the call returned its refusal, before the wrapper
-/// runs. A host calling the exported symbol directly has no status to read
-/// yet (LF-2c), so a refused configuration stops the program there, naming
-/// it, as it always has.
+/// exported agent's wrapper: 0 once the runtime runs, or 1 when its
+/// configuration is refused, and the wrapper then returns zero bits without
+/// running the agent. Through `corvid_call_agent` the runtime has already
+/// started, or the call returned its refusal, before the wrapper runs; a
+/// host calling the exported symbol directly reads the refusal with
+/// `corvid_last_failure` (LF-2c). Called outside any library call, a
+/// refusal stops the program, naming it, as it always has.
 #[no_mangle]
 pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
     match embedded_start() {
         Ok(()) => 0,
+        Err(refusal) if super::library_lock::in_outermost_direct_call() => {
+            super::last_failure::record(super::outage::LibraryFailure {
+                message: refusal,
+                stop: super::outage::LibraryStop::Error,
+            });
+            1
+        }
         Err(refusal) => {
             eprintln!("{refusal}");
             std::process::exit(1);
