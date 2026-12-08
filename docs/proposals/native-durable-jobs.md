@@ -1,0 +1,72 @@
+# Native durable jobs
+
+**Status:** proposed 2026-12-08 by the Mac session. No grammar change. Filed on the roadmap by batch requests BR-5 ("Native durable jobs").
+
+## The problem
+
+A durable job runs only on the interpreter. `corvid jobs` and `corvid serve` lease a job and run its agent through `DefaultJobRuntimeExecutor`, which calls the interpreter with a runtime bound to the job (`Runtime::with_durable_job`). A native build never runs inside a job. So:
+- a native `with batch` prompt always meets "batch prompts run inside a durable job";
+- a native program cannot wait hours for a batch, retry from its journal, or resume after a crash;
+- the work that most needs native speed, long overnight jobs over many records, is exactly the work that cannot have it.
+
+What makes a job durable already lives in the runtime, not the interpreter:
+- the journal that serves a re-run every model and tool call it already made (BR-1);
+- the batch intent and its poll (BR-3);
+- `RuntimeError::JobWaiting`, which the executor turns into `JobOutcome::Wait` (BR-2).
+
+A native run reaches the same runtime through the runtime archive. So the missing pieces are narrow:
+- binding a native run to its job;
+- reporting "waiting" back to the worker;
+- a way for the worker to start the job's agent natively.
+
+## The design, in a realistic program
+
+```corvid
+prompt classify(ticket: Ticket) -> Category:
+    with batch
+    "Classify this support ticket: {ticket.text}"
+
+agent overnight(tickets: List<Ticket>) -> Int:
+    sorted = 0
+    for ticket in tickets:
+        category = classify(ticket)
+        Ticket.save(Ticket { category: Some(category), ..ticket })
+        sorted = sorted + 1
+    return sorted
+```
+
+`corvid jobs run --native` (and `corvid serve`, for a program it built natively) runs `overnight` as compiled code. Each `classify` goes to the provider's batch API and the job waits with its worker freed. When the answer arrives, the compiled program runs again from the start, served from the same journal, and continues. The source is unchanged.
+
+- **One job, one process.** The worker starts the program's compiled job runner for each leased job, as the native server starts its handler for each request. A job that crashes takes only its own process, and the worker records the failure and retries. Jobs run as concurrently as the pool allows; an in-process library would run them one at a time behind its lock (LF-0).
+- **The job runner.** `corvid build --target=jobs` compiles the program into one binary that runs any agent a job may name. It reads the task name and its JSON arguments, decodes the arguments by the agent's parameter types through the typed-JSON plan the catalog already uses, and writes the result as JSON. An action's body is never run this way, as on the interpreter: actions keep their own path, which checks input and `requires`.
+- **Bound to its job.** The worker passes the queue's location and the job's id to the runner (`CORVID_JOB_QUEUE`, `CORVID_JOB_ID`). The runner's runtime binds itself with the same `with_durable_job`, so its journal is the same rows in the same queue database. A job may start on the interpreter and resume natively, or the reverse, and still repeat nothing.
+- **Waiting is an outcome, not a failure.** When the runtime raises `JobWaiting`, the runner exits with a distinct status and writes `{"wait_until_ms", "reason"}`. The worker maps that to `JobOutcome::Wait`, exactly as `DefaultJobRuntimeExecutor` maps the interpreter's error. Any other failure is the job's failure, with the runtime's message.
+- **No hidden default.** A project chooses where its jobs run: `[jobs] run = "native"` or `"interpreter"` in `corvid.toml`, declared once. A program that cannot compile natively refuses `native` when the worker starts, naming the reason `native_ability` gives, rather than silently running on the interpreter.
+
+## Alternatives considered
+
+- **Load the program as a compiled library in the worker and call agents by name.** This avoids a process per job. But a library serves one call at a time, and a crash in one job would take the worker down. The job's isolation is part of what makes it durable.
+- **Run each job's agent through the ordinary native binary entry.** A binary has one entry agent and command-line arguments, not JSON values of record types. The runner's name-and-JSON entry is what a queue holds.
+- **Keep jobs on the interpreter and compile only their prompts.** This keeps two execution models inside one job and gains nothing a full native run does not.
+
+## Across the tiers
+
+- **Backend:** long durable work, the overnight job over thousands of records, runs at native speed with the same journal, waits and resumption.
+- **Frontend:** unchanged. The receipt and status a page reads (`queued`, `running`, `waiting on the provider`, `succeeded`, `failed`) come from the queue, whichever tier ran the job.
+- **AI:** an action an assistant enqueues runs through the action path, as today. When that path's agent runs natively, the assistant sees the same status and the same recorded steps.
+
+## Slices
+
+- [ ] ND-1. The runtime binds a native run to a durable job from `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`, and reports `JobWaiting` through a distinct exit status and a wait record. Tests:
+  - a native run bound to a job serves a journal the interpreter wrote;
+  - the interpreter serves one a native run wrote;
+  - a batch prompt waits and reports its wait.
+- [ ] ND-2. `corvid build --target=jobs`: the runner that takes a task name and JSON arguments, decodes them through the typed-JSON plan, and refuses an action's body. Tests: parity with `DefaultJobRuntimeExecutor` on every payload refusal (shape, arity, type) and on a successful run's output fingerprint.
+- [ ] ND-3. The worker's native executor and `[jobs] run`, with the refusal when the program cannot compile natively. Tests:
+  - a job enqueued, waiting on a batch and resumed natively, answered from the journal, with the provider asked once;
+  - a crash in one job's process recorded as that job's failure while the worker keeps running.
+
+## Not in scope
+
+- Running an action's body natively. That follows the action path, which checks a caller and `requires` (B10-4b), and waits on native action support.
+- WebAssembly jobs.
