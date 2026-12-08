@@ -1507,3 +1507,75 @@ agent share(total: Int, people: Int) -> String:
         std::mem::forget(lib);
     }
 }
+
+/// A text `split` by an empty separator, `chunks` smaller than one
+/// character and a currency amount that would need rounding each return a
+/// runtime error to the host, which keeps running (LF-3c).
+#[test]
+fn a_text_or_currency_failure_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent pieces(text: String, separator: String) -> Int:
+    return text.split(separator).length() + 1
+
+pub extern "c"
+agent chunked(text: String, size: Int) -> Int:
+    return text.chunks(size).length()
+
+pub extern "c"
+agent price(count: Int, digits: Int) -> String:
+    amount: Decimal = 1.005
+    return (amount * count).round_half_even(digits).format_currency("USD", "en-US")
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let failed = |name: &str, args: &str| {
+            let (status, text) = call(name, args);
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{name}{args}: {text:?}");
+            assert!(text.as_deref().unwrap_or("").contains("runtime error"), "{name}{args}: {text:?}");
+        };
+        failed("pieces", r#"["a,b", ""]"#);
+        assert_eq!(call("pieces", r#"["a,b", ","]"#), (CorvidCallStatus::Ok, Some("3".to_string())), "the host is still running");
+        failed("chunked", r#"["some text", 0]"#);
+        assert_eq!(call("chunked", r#"["abc", 10]"#), (CorvidCallStatus::Ok, Some("1".to_string())));
+        failed("price", "[3, 3]");
+        assert_eq!(call("price", "[3, 2]"), (CorvidCallStatus::Ok, Some("\"$3.02\"".to_string())));
+        std::mem::forget(lib);
+    }
+}

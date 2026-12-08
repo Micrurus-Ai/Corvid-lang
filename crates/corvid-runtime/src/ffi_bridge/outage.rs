@@ -119,15 +119,33 @@ impl Placeholder for i64 {
     }
 }
 
+/// A fresh empty String, which the caller owns and releases.
+impl Placeholder for crate::abi::CorvidString {
+    fn placeholder() -> Self {
+        super::strings::string_from_rust(String::new())
+    }
+}
+
 /// A runtime operation's failure: held inside a library call when the
 /// compiled code tests the slot right after the operation, else the
 /// program stops with `corvid: runtime error: <error>`, as it always has.
 pub(crate) fn held_or_trap<T: Placeholder>(error: &dyn std::fmt::Display) -> T {
-    if corvid_runtime_may_hold.load(Ordering::Acquire) == 1 && super::library_lock::in_catalog_call() {
-        fail_stop(format!("corvid: runtime error: {error}"), LibraryStop::Error);
+    if hold_runtime_error(error) {
         return T::placeholder();
     }
     super::native_scalar::runtime_trap(&error)
+}
+
+/// Hold a runtime operation's failure when the compiled code tests the
+/// slot right after the operation inside a library call, returning
+/// whether it was held; the caller then returns a value nobody reads.
+/// When it returns false the caller stops the program as it always has.
+pub(crate) fn hold_runtime_error(error: &dyn std::fmt::Display) -> bool {
+    if corvid_runtime_may_hold.load(Ordering::Acquire) == 1 && super::library_lock::in_catalog_call() {
+        fail_stop(format!("corvid: runtime error: {error}"), LibraryStop::Error);
+        return true;
+    }
+    false
 }
 
 /// The slot, locked; the flag follows it when the guard is released.

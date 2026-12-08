@@ -20,7 +20,7 @@
 //!
 //! Operands are borrowed; a returned String is a fresh +1 the caller owns.
 
-use super::native_scalar::{canonical, runtime_trap, slot_string, write_parse_result};
+use super::native_scalar::{canonical, slot_string, write_parse_result};
 use super::strings::{borrow_corvid_string, string_from_rust};
 use crate::abi::CorvidString;
 use corvid_crypto::{Bytes, HmacKey};
@@ -72,7 +72,7 @@ pub unsafe extern "C" fn corvid_bytes_to_utf8(bytes: CorvidString, payload: *mut
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_length(bytes: CorvidString) -> i64 {
     i64::try_from(unsafe { bytes_of(&bytes) }.len())
-        .unwrap_or_else(|_| runtime_trap(&"a byte string's length exceeds the Int range"))
+        .unwrap_or_else(|_| super::outage::held_or_trap(&"a byte string's length exceeds the Int range"))
 }
 
 /// `bytes.to_hex()`.
