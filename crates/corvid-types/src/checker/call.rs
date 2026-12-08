@@ -195,15 +195,23 @@ impl<'a> Checker<'a> {
             panic!("tool/operation DefId not indexed");
         };
 
-        self.check_external_call(tool_name, params, effect, effect_row, return_ty, args, span)
+        self.check_external_call(tool_name, params, effect, effect_row, return_ty, args, span, None)
     }
 
+    ///
+    /// `declared_in` is the module an imported tool is declared in. Its
+    /// signature's types and its effect row are read there, so a tool
+    /// moved into a module keeps every rule it had: the approval it needs,
+    /// the sink rule, and the grounding or the untrusted mark of what it
+    /// returns. An imported call once had its own copy of this function,
+    /// which had none of the last three.
     pub(super) fn check_external_call(
         &mut self, tool_name: &str, params: &[Param], effect: Effect,
         effect_row: &corvid_ast::EffectRow, return_ty: &corvid_ast::TypeRef,
-        args: &[Expr], span: Span,
+        args: &[Expr], span: Span, declared_in: Option<&corvid_resolve::ResolvedModule>,
     ) -> Type {
-        let arg_types = self.check_args_collecting_types(tool_name, params, args, false);
+        let registry = self.registry_of(declared_in);
+        let arg_types = self.check_args_collecting_types(tool_name, params, args, false, declared_in);
 
         // Effect check: a `dangerous` tool must have a prior matching
         // approve — and so must a tool whose composed effect row
@@ -214,7 +222,7 @@ impl<'a> Checker<'a> {
         // compile-time protection.
         let derived_trust = crate::effects::effect_row_trust_requires_approval(
             effect_row,
-            self.registry,
+            registry,
         );
         if matches!(effect, Effect::Dangerous) || derived_trust.is_some() {
             let matches_approval = |a: &super::Approval| {
@@ -293,7 +301,7 @@ impl<'a> Checker<'a> {
         let requires_approval = matches!(effect, Effect::Dangerous)
             || crate::effects::effect_row_trust_requires_approval(
                 effect_row,
-                self.registry,
+                registry,
             )
             .is_some();
         if requires_approval {
@@ -323,9 +331,9 @@ impl<'a> Checker<'a> {
         }
 
         self.bump_effect(WeakEffect::ToolCall);
-        let ret = self.type_ref_to_type(return_ty);
-        let ret = self.ground_if_effect_grounded(effect_row, ret);
-        self.taint_if_effect_untrusted(effect_row, ret)
+        let ret = self.signature_type(return_ty, declared_in);
+        let ret = self.ground_if_effect_grounded(effect_row, ret, registry);
+        self.taint_if_effect_untrusted(effect_row, ret, registry)
     }
 
     /// Provenance Propagation Design X (D1 part A): if a callee's
@@ -344,22 +352,32 @@ impl<'a> Checker<'a> {
     /// after grounding so an (unusual) untrusted+grounded source is
     /// `Tainted<Grounded<T>>` — the taint stays outermost, where the
     /// sink check sees it.
-    fn taint_if_effect_untrusted(&self, effect_row: &corvid_ast::EffectRow, ret: Type) -> Type {
+    pub(super) fn taint_if_effect_untrusted(
+        &self,
+        effect_row: &corvid_ast::EffectRow,
+        ret: Type,
+        registry: &crate::effects::EffectRegistry,
+    ) -> Type {
         if matches!(ret, Type::Tainted(_)) {
             return ret;
         }
-        if crate::effects::effect_row_is_untrusted(effect_row, self.registry) {
+        if crate::effects::effect_row_is_untrusted(effect_row, registry) {
             Type::Tainted(Box::new(ret))
         } else {
             ret
         }
     }
 
-    fn ground_if_effect_grounded(&self, effect_row: &corvid_ast::EffectRow, ret: Type) -> Type {
+    pub(super) fn ground_if_effect_grounded(
+        &self,
+        effect_row: &corvid_ast::EffectRow,
+        ret: Type,
+        registry: &crate::effects::EffectRegistry,
+    ) -> Type {
         if matches!(ret, Type::Grounded(_)) {
             return ret;
         }
-        if crate::effects::effect_row_is_grounded(effect_row, self.registry) {
+        if crate::effects::effect_row_is_grounded(effect_row, registry) {
             Type::Grounded(Box::new(ret))
         } else {
             ret
@@ -394,15 +412,28 @@ impl<'a> Checker<'a> {
             .prompts_by_id
             .get(&def_id)
             .expect("prompt DefId not indexed");
-        let arg_types = self.check_args_collecting_types(name, &prompt.params, args, true);
+        let arg_types = self.check_args_collecting_types(name, &prompt.params, args, true, None);
         self.bump_effect(WeakEffect::Llm);
         let ret = self.type_ref_to_type(&prompt.return_ty);
-        let ret = self.ground_if_effect_grounded(&prompt.effect_row, ret);
+        self.prompt_answer_type(&prompt.effect_row, ret, &arg_types, self.registry)
+    }
+
+    /// The type a prompt call has, from the prompt's declared answer: what
+    /// its effect row and its arguments add. One rule for a prompt in
+    /// this file and one imported from a module.
+    pub(super) fn prompt_answer_type(
+        &self,
+        effect_row: &corvid_ast::EffectRow,
+        ret: Type,
+        arg_types: &[Type],
+        registry: &crate::effects::EffectRegistry,
+    ) -> Type {
+        let ret = self.ground_if_effect_grounded(effect_row, ret, registry);
         // Confidence on values CV-2: a model's answer is uncertain. A
         // grounded answer carries its confidence in its grounding, and a
         // stream's items are held to `min_confidence` as they arrive.
         let ret = ret.uncertain();
-        let ret = self.taint_if_effect_untrusted(&prompt.effect_row, ret);
+        let ret = self.taint_if_effect_untrusted(effect_row, ret, registry);
         // Slice 50i — PROMPT CONTAGION, the rule that models the
         // actual attack: an LLM that read attacker-controlled text
         // produces attacker-influenced output. A prompt consuming a
@@ -437,8 +468,8 @@ impl<'a> Checker<'a> {
         self.bump_effect(WeakEffect::Llm);
         self.bump_effect(WeakEffect::Approve);
         let ret = self.type_ref_to_type(&agent.return_ty);
-        let ret = self.ground_if_effect_grounded(&agent.effect_row, ret);
-        self.taint_if_effect_untrusted(&agent.effect_row, ret)
+        let ret = self.ground_if_effect_grounded(&agent.effect_row, ret, self.registry);
+        self.taint_if_effect_untrusted(&agent.effect_row, ret, self.registry)
     }
 
     /// The first approval-requiring tool or operation that the agent
@@ -1471,7 +1502,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn check_args_against_params(&mut self, callee_name: &str, params: &[Param], args: &[Expr]) {
-        self.check_args_collecting_types(callee_name, params, args, false);
+        self.check_args_collecting_types(callee_name, params, args, false, None);
     }
 
     /// Slice 50i: the taint-aware form. Returns each argument's
@@ -1481,12 +1512,13 @@ impl<'a> Checker<'a> {
     /// analyzing untrusted content is their job (their output then
     /// carries the taint); everything else requires an explicit
     /// `trusted(...)` or a `Tainted<T>`-typed parameter.
-    fn check_args_collecting_types(
+    pub(super) fn check_args_collecting_types(
         &mut self,
         callee_name: &str,
         params: &[Param],
         args: &[Expr],
         _accepts_tainted: bool,
+        declared_in: Option<&corvid_resolve::ResolvedModule>,
     ) -> Vec<Type> {
         if params.len() != args.len() {
             self.errors.push(TypeError::new(
@@ -1501,8 +1533,10 @@ impl<'a> Checker<'a> {
         let mut arg_types = Vec::with_capacity(args.len());
         for (i, arg) in args.iter().enumerate() {
             if let Some(param) = params.get(i) {
-                self.check_constant_argument(callee_name, param, arg);
-                let param_ty = self.type_ref_to_type(&param.ty);
+                if declared_in.is_none() {
+                    self.check_constant_argument(callee_name, param, arg);
+                }
+                let param_ty = self.signature_type(&param.ty, declared_in);
                 let arg_ty = self.check_expr_as(arg, Some(&param_ty));
                 // `Tainted<T>` where `T` is expected is type-compatible
                 // for arg-checking purposes: the taint SINK rule (in

@@ -6,7 +6,7 @@
 //! arguments in the imported module's type context, and recording the
 //! imported target for IR lowering.
 
-use super::{pascal_case, snake_case, Checker, ImportedCallKind, ImportedCallTarget};
+use super::{Checker, ImportedCallKind, ImportedCallTarget};
 use crate::effects::{ComposedProfile, EffectRegistry};
 use crate::errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
 use crate::types::{ImportedStructType, Type};
@@ -386,7 +386,7 @@ impl<'a> Checker<'a> {
             if let Some(signature) = import.python_functions.iter().find(|f| f.name.name == field.name) {
                 let callee = format!("{}.{}", alias.name, field.name);
                 return Some(self.check_external_call(&callee, &signature.params, Effect::Safe,
-                    &import.effect_row, &signature.return_ty, args, call_span));
+                    &import.effect_row, &signature.return_ty, args, call_span, None));
             }
             self.errors.push(TypeError::new(
                 TypeErrorKind::DirectPythonCallUnsupported {
@@ -503,67 +503,11 @@ impl<'a> Checker<'a> {
                     }
                     return Type::Unknown;
                 };
-                self.check_args_against_imported_params(name, &tool.params, args, module);
-                // Mirror of `check_tool_call` in `call.rs`: the
-                // approve requirement comes from `dangerous` OR is
-                // derived from a high trust tier in the tool's
-                // effect row. The registry only resolves effects
-                // visible to this checking context; an imported
-                // effect it cannot see simply derives nothing (the
-                // same resolution boundary the grounded analysis
-                // has).
-                let derived_trust = crate::effects::effect_row_trust_requires_approval(
-                    &tool.effect_row,
-                    self.registry,
-                );
-                if matches!(tool.effect, Effect::Dangerous) || derived_trust.is_some() {
-                    let authorized = self
-                        .approvals
-                        .iter()
-                        .any(|a| snake_case(&a.label) == name && a.arity == args.len());
-                    if !authorized {
-                        // Discriminate `approval.token_lexical_only`
-                        // (an approve exists in the agent body but
-                        // is out of lexical scope at this call site)
-                        // from the no-approve-anywhere rows. The
-                        // distinction matters identically for
-                        // imported tools — the user's mitigation
-                        // differs by sub-property.
-                        let approve_exists_out_of_scope = self
-                            .approvals_seen_in_agent
-                            .iter()
-                            .any(|a| snake_case(&a.label) == name && a.arity == args.len());
-                        let is_dangerous = matches!(tool.effect, Effect::Dangerous);
-                        let guarantee_id = if approve_exists_out_of_scope {
-                            "approval.token_lexical_only"
-                        } else if is_dangerous {
-                            "approval.dangerous_call_requires_token"
-                        } else {
-                            "approval.trust_tier_requires_token"
-                        };
-                        let kind = if is_dangerous {
-                            TypeErrorKind::UnapprovedDangerousCall {
-                                tool: name.to_string(),
-                                expected_approve_label: pascal_case(name),
-                                arity: args.len(),
-                            }
-                        } else {
-                            let (deriving_effect, trust_tier) =
-                                derived_trust.clone().expect("derived_trust is Some here");
-                            TypeErrorKind::UnapprovedHighTrustCall {
-                                tool: name.to_string(),
-                                expected_approve_label: pascal_case(name),
-                                arity: args.len(),
-                                deriving_effect,
-                                trust_tier,
-                            }
-                        };
-                        self.errors
-                            .push(TypeError::with_guarantee(kind, span, guarantee_id));
-                    }
-                }
-                self.bump_effect(WeakEffect::ToolCall);
-                self.imported_type_ref_to_type(&tool.return_ty, module)
+                // The one check a tool call has, with the tool's types
+                // and effects read in the module that declares it.
+                self.check_external_call(
+                    name, &tool.params, tool.effect, &tool.effect_row, &tool.return_ty, args, span, Some(module),
+                )
             }
             DeclKind::Prompt => {
                 let Some(Decl::Prompt(prompt)) = imported_decl(module, def_id) else {
@@ -572,10 +516,10 @@ impl<'a> Checker<'a> {
                     }
                     return Type::Unknown;
                 };
-                self.check_args_against_imported_params(name, &prompt.params, args, module);
+                let arg_types = self.check_args_collecting_types(name, &prompt.params, args, true, Some(module));
                 self.bump_effect(WeakEffect::Llm);
-                // A model's answer is uncertain, as a local prompt's is.
-                self.imported_type_ref_to_type(&prompt.return_ty, module).uncertain()
+                let ret = self.imported_type_ref_to_type(&prompt.return_ty, module);
+                self.prompt_answer_type(&prompt.effect_row, ret, &arg_types, self.registry_of(Some(module)))
             }
             DeclKind::Fn => {
                 let Some(Decl::Fn(function)) = imported_decl(module, def_id) else {
@@ -598,7 +542,10 @@ impl<'a> Checker<'a> {
                 self.bump_effect(WeakEffect::ToolCall);
                 self.bump_effect(WeakEffect::Llm);
                 self.bump_effect(WeakEffect::Approve);
-                self.imported_type_ref_to_type(&agent.return_ty, module)
+                let registry = self.registry_of(Some(module));
+                let ret = self.imported_type_ref_to_type(&agent.return_ty, module);
+                let ret = self.ground_if_effect_grounded(&agent.effect_row, ret, registry);
+                self.taint_if_effect_untrusted(&agent.effect_row, ret, registry)
             }
             DeclKind::Type => {
                 let Some(Decl::Type(ty)) = imported_decl(module, def_id) else {

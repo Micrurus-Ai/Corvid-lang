@@ -188,14 +188,7 @@ fn imported_effects(
     if !visited.insert((module.path.clone(), name.clone())) {
         return Vec::new();
     }
-    let imported: Vec<&corvid_resolve::ResolvedModule> = module
-        .imports
-        .aliases
-        .values()
-        .chain(module.imports.uses.values().map(|used| &used.module_path))
-        .filter_map(|path| imports.module(path))
-        .collect();
-    let module_registry = crate::checker::effect_registry_from(&module.file, imported, imports.config);
+    let module_registry = crate::checker::module_effect_registry(module, imports.all_modules, imports.config);
     let file = module.file.as_ref();
     let mut names = Vec::new();
     let mut nested = Vec::new();
