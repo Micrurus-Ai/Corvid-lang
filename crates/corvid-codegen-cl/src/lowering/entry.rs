@@ -334,78 +334,11 @@ pub(super) fn emit_entry_main(
 
         builder.switch_to_block(normal_call_b);
         builder.seal_block(normal_call_b);
-        if uses_runtime {
-            let entry_name_val = emit_string_const(
-                &mut builder,
-                module,
-                runtime,
-                &entry_agent.name,
-                entry_agent.span,
-            )?;
-            let entry_arg_tys = entry_agent
-                .params
-                .iter()
-                .map(|param| param.ty.clone())
-                .collect::<Vec<_>>();
-            let trace_payload = recorded_values_payload(
-                &mut builder,
-                module,
-                runtime,
-                &decoded_args,
-                &entry_arg_tys,
-                entry_agent.span,
-            )?;
-            let trace_run_started_ref =
-                module.declare_func_in_func(runtime.trace_run_started, builder.func);
-            builder.ins().call(
-                trace_run_started_ref,
-                &[
-                    entry_name_val,
-                    trace_payload.type_tags,
-                    trace_payload.count,
-                    trace_payload.values_ptr,
-                ],
-            );
-            emit_release(&mut builder, module, runtime, trace_payload.type_tags);
-            for text in trace_payload.owned_values {
-                emit_release(&mut builder, module, runtime, text);
-            }
-            emit_release(&mut builder, module, runtime, entry_name_val);
-        }
-        if let Some(bound) = entry_agent.cost_budget {
-            emit_budget_scope_begin(&mut builder, module, runtime, bound, entry_agent.span)?;
-        }
-        let entry_call = builder.ins().call(entry_ref, &decoded_args);
-        if entry_agent.cost_budget.is_some() {
-            emit_budget_scope_end(&mut builder, module, runtime);
-        }
-        // An outage nothing caught stops here, before any result is shown.
-        if runtime.outage_plan.catches {
-            let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
-            builder.ins().call(stop, &[]);
-        }
-        let result = builder.inst_results(entry_call).first().copied();
-
-        if !runtime.dup_drop_enabled {
-            for (v, is_ref) in decoded_args.iter().zip(decoded_refcounted.iter()) {
-                if *is_ref {
-                    emit_release(&mut builder, module, runtime, *v);
-                }
-            }
-        }
+        let result = emit_traced_agent_call(&mut builder, module, runtime, entry_agent, entry_func_id, &decoded_args, &decoded_refcounted, uses_runtime)?;
         if let Some(result_val) = result {
             let (return_ty, result_val) = shown_result(&mut builder, module, runtime, &entry_agent.return_ty, result_val);
             if uses_runtime {
-                // The result as its public JSON text, what the
-                // interpreter records for the same run.
-                let shown = match return_ty {
-                    Type::Grounded(inner) => inner.as_ref(),
-                    other => other,
-                };
-                let text = super::public_json::lower_recorded_encode(&mut builder, module, runtime, shown, result_val, entry_agent.span)?;
-                let trace_run_completed_ref = module.declare_func_in_func(runtime.trace_run_completed, builder.func);
-                builder.ins().call(trace_run_completed_ref, &[text]);
-                emit_release(&mut builder, module, runtime, text);
+                emit_trace_run_completed(&mut builder, module, runtime, return_ty, result_val, entry_agent.span)?;
             }
             emit_entry_result_print(
                 &mut builder,
@@ -427,6 +360,108 @@ pub(super) fn emit_entry_main(
     }
 
     define_function_with_stack_maps(module, main_id, &mut ctx, runtime, entry_agent.span, "main")?;
+    Ok(())
+}
+
+/// Call `agent` with `args` as a run: its start recorded in the trace when
+/// the program uses the runtime, its `@budget` scope, an outage nothing
+/// caught stopped, and the arguments released when ownership is not
+/// tracked by the dup/drop pass. Returns the agent's result, if any. The
+/// entry agent's `main` and a job runner's call their agent through this.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn emit_traced_agent_call(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    agent: &IrAgent,
+    agent_func_id: FuncId,
+    decoded_args: &[ClValue],
+    decoded_refcounted: &[bool],
+    uses_runtime: bool,
+) -> Result<Option<ClValue>, CodegenError> {
+    let agent_ref = module.declare_func_in_func(agent_func_id, builder.func);
+    if uses_runtime {
+        let entry_name_val = emit_string_const(
+            builder,
+            module,
+            runtime,
+            &agent.name,
+            agent.span,
+        )?;
+        let entry_arg_tys = agent
+            .params
+            .iter()
+            .map(|param| param.ty.clone())
+            .collect::<Vec<_>>();
+        let trace_payload = recorded_values_payload(
+            builder,
+            module,
+            runtime,
+            &decoded_args,
+            &entry_arg_tys,
+            agent.span,
+        )?;
+        let trace_run_started_ref =
+            module.declare_func_in_func(runtime.trace_run_started, builder.func);
+        builder.ins().call(
+            trace_run_started_ref,
+            &[
+                entry_name_val,
+                trace_payload.type_tags,
+                trace_payload.count,
+                trace_payload.values_ptr,
+            ],
+        );
+        emit_release(builder, module, runtime, trace_payload.type_tags);
+        for text in trace_payload.owned_values {
+            emit_release(builder, module, runtime, text);
+        }
+        emit_release(builder, module, runtime, entry_name_val);
+    }
+    if let Some(bound) = agent.cost_budget {
+        emit_budget_scope_begin(builder, module, runtime, bound, agent.span)?;
+    }
+    let entry_call = builder.ins().call(agent_ref, &decoded_args);
+    if agent.cost_budget.is_some() {
+        emit_budget_scope_end(builder, module, runtime);
+    }
+    // An outage nothing caught stops here, before any result is shown.
+    if runtime.outage_plan.catches {
+        let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
+        builder.ins().call(stop, &[]);
+    }
+    let result = builder.inst_results(entry_call).first().copied();
+
+    if !runtime.dup_drop_enabled {
+        for (v, is_ref) in decoded_args.iter().zip(decoded_refcounted.iter()) {
+            if *is_ref {
+                emit_release(builder, module, runtime, *v);
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// Record the run's result in the trace, as its public JSON text: what the
+/// interpreter records for the same run.
+pub(super) fn emit_trace_run_completed(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    shown_ty: &Type,
+    result_val: ClValue,
+    span: Span,
+) -> Result<(), CodegenError> {
+    // The result as its public JSON text, what the
+    // interpreter records for the same run.
+    let shown = match shown_ty {
+        Type::Grounded(inner) => inner.as_ref(),
+        other => other,
+    };
+    let text = super::public_json::lower_recorded_encode(builder, module, runtime, shown, result_val, span)?;
+    let trace_run_completed_ref = module.declare_func_in_func(runtime.trace_run_completed, builder.func);
+    builder.ins().call(trace_run_completed_ref, &[text]);
+    emit_release(builder, module, runtime, text);
     Ok(())
 }
 
