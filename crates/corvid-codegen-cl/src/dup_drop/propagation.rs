@@ -148,6 +148,9 @@ fn bind_grounded_operands<'a>(operands: impl Iterator<Item = &'a mut IrExpr>, ne
 pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<IrStmt>) {
     use IrExprKind::*;
     let grounded_number = crate::grounded_operator(expr);
+    // A record built with a refined field can fail in a library build
+    // (library failures LF-3c), and is hoisted like a failing call.
+    let constructs_refined = matches!(expr.kind, Call { .. }) && cx.outages.traps(expr);
     match &mut expr.kind {
         TryPropagate { inner } => {
             expand_expr(inner, cx, next, output);
@@ -261,7 +264,7 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             }
         }
         Call { kind, args, .. } => {
-            let can_fail = cx.outages.call_can_fail(kind);
+            let can_fail = cx.outages.call_can_fail(kind) || constructs_refined;
             expand_operands(args.iter_mut(), cx, next, output);
             super::outage::expand_adversarial(expr, cx, next, output);
             super::outage::choose_route_arm(expr, cx, next, output);

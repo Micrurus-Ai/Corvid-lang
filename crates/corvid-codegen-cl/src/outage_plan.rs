@@ -50,6 +50,10 @@ pub struct OutagePlan {
     /// Each `adversarial:` prompt, with the three prompts a call to it
     /// becomes (native prompt clauses NC-8).
     pub adversarial: HashMap<DefId, AdversarialStages>,
+    /// Each record or sum type with a refined field, whose construction
+    /// can fail (library failures LF-3c). A refinement on a type it does
+    /// not constrain is counted too, which costs only a test.
+    refined_constructors: HashSet<DefId>,
 }
 
 /// The pipeline an `adversarial:` prompt names: the prompt that proposes
@@ -114,6 +118,15 @@ impl OutagePlan {
             library,
             routes: route_arms(ir),
             adversarial: adversarial_stages(ir),
+            refined_constructors: ir
+                .types
+                .iter()
+                .filter(|ty| {
+                    ty.fields.iter().chain(ty.variants.iter().flat_map(|variant| &variant.fields))
+                        .any(|field| field.refinement.is_some())
+                })
+                .map(|ty| ty.id)
+                .collect(),
             ..OutagePlan::default()
         };
         // Both sets only grow, so this reaches a fixed point.
@@ -151,7 +164,7 @@ impl OutagePlan {
         }
     }
 
-    /// Whether `expr` is an integer operation or list read that can fail, counted as a
+    /// Whether `expr` is an operation other than a call to Corvid code that can fail, counted as a
     /// call that can fail in a library build (library failures LF-3): its
     /// failure is held and unwinds to the host instead of trapping. A
     /// binary keeps trapping, and so does an operation the expansion cannot
@@ -172,6 +185,12 @@ impl OutagePlan {
             IrExprKind::BinOp { left, .. } if runtime_valued(&left.ty) || runtime_valued(&expr.ty) => true,
             IrExprKind::UnOp { operand, .. } if runtime_valued(&operand.ty) => true,
             IrExprKind::BuiltinMethod { receiver, .. } if runtime_valued(&receiver.ty) => true,
+            // A record or variant built with a value outside its field's
+            // `where` refinement (LF-3c).
+            IrExprKind::Call {
+                kind: IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. },
+                ..
+            } => self.refined_constructors.contains(def_id),
             // Text cut by an empty separator or into chunks smaller than
             // one character (LF-3c).
             IrExprKind::BuiltinMethod {

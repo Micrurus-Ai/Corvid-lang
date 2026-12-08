@@ -76,6 +76,10 @@ pub fn lower_struct_constructor(
     if args.len() != fields.len() {
         return Err(CodegenError::cranelift("constructor arity differs from its layout", span));
     }
+    // A construction the expansion hoisted and tests (library failures
+    // LF-3c) may hold a refinement's failure; taken before the arguments
+    // are lowered, so a construction among them does not.
+    let checked = runtime.outage_checked.replace(false);
     // A later argument may propagate an error before construction is complete.
     let outer_temporaries = runtime.return_temporaries.borrow().len();
     let mut values = Vec::with_capacity(args.len());
@@ -93,7 +97,7 @@ pub fn lower_struct_constructor(
             runtime.return_temporaries.borrow_mut().push(value);
         }
         // Every value of a refined field holds its refinement (B09).
-        super::hold_refinement(builder, module, runtime, owner, field, value, span)?;
+        super::hold_refinement(builder, module, runtime, owner, field, value, checked, span)?;
         values.push(value);
     }
     runtime.return_temporaries.borrow_mut().truncate(outer_temporaries);

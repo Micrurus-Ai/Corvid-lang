@@ -80,6 +80,7 @@ mod prompt_conversation;
 mod prompt_exports;
 mod prompt_stream_object;
 mod state;
+mod refinement_hold;
 mod strings;
 mod text;
 mod time;
