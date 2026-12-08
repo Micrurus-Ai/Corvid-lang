@@ -94,12 +94,20 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
                 }
             }
             IrStmt::Destructure { value, .. } => expand_expr(value, cx, next, &mut output),
-            IrStmt::Assign { value, path, .. } => {
+            IrStmt::Assign { value, path, span, .. } => {
+                let span = *span;
                 let indices = path.iter_mut().filter_map(|part| match part {
                     corvid_ir::IrPathSeg::Index(index) => Some(index),
                     _ => None,
                 });
-                expand_operands(indices.chain(std::iter::once(value)), cx, next, &mut output)
+                expand_operands(indices.chain(std::iter::once(value)), cx, next, &mut output);
+                // In a library an assignment's failure is held and unwinds
+                // to the host (library failures LF-3c).
+                if cx.outages.assignment_can_fail(&stmt) {
+                    output.push(stmt);
+                    output.push(super::outage::test_after(cx, span));
+                    continue;
+                }
             }
             // A `parallel:` block's failure is the first failed arm's, which
             // the runtime raises in this agent's own slot at the join (native

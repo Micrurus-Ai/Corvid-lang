@@ -118,13 +118,9 @@ fn emit_refinement_check(
     if holds {
         // The runtime may hold only during this call: the arguments were
         // lowered before, with nothing testing the slot after them.
-        let flag = module.declare_data_in_func(runtime.runtime_may_hold, builder.func);
-        let address = builder.ins().symbol_value(I64, flag);
-        let one = builder.ins().iconst(clir::types::I8, 1);
-        builder.ins().store(MemFlags::trusted(), one, address, 0);
+        super::set_runtime_may_hold(builder, module, runtime, true);
         builder.ins().call(handler, &[prefix, shown, suffix]);
-        let zero = builder.ins().iconst(clir::types::I8, 0);
-        builder.ins().store(MemFlags::trusted(), zero, address, 0);
+        super::set_runtime_may_hold(builder, module, runtime, false);
         builder.ins().jump(held, &[]);
     } else {
         builder.ins().call(handler, &[prefix, shown, suffix]);

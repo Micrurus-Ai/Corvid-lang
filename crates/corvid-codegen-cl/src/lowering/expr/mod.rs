@@ -45,6 +45,21 @@ fn allocate_slots(
     Ok(builder.inst_results(call)[0])
 }
 
+/// Set or clear the runtime's `corvid_runtime_may_hold` byte: while it is
+/// set, a runtime operation that fails inside a library call holds its
+/// failure, since compiled code tests the slot next (LF-3c).
+pub(in crate::lowering) fn set_runtime_may_hold(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    may_hold: bool,
+) {
+    let flag = module.declare_data_in_func(runtime.runtime_may_hold, builder.func);
+    let address = builder.ins().symbol_value(I64, flag);
+    let byte = builder.ins().iconst(I8, i64::from(may_hold));
+    builder.ins().store(MemFlags::trusted(), byte, address, 0);
+}
+
 pub(super) fn checked_list_slot(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -1986,18 +2001,12 @@ fn lower_outage(
             // arithmetic in a library) runs with the runtime allowed to
             // hold its failure, since the test follows (LF-3c).
             let holds = runtime.outage_plan.library && !matches!(inner.kind, IrExprKind::Call { .. });
-            let store_may_hold = |builder: &mut FunctionBuilder, module: &mut ObjectModule, value: i64| {
-                let flag = module.declare_data_in_func(runtime.runtime_may_hold, builder.func);
-                let address = builder.ins().symbol_value(I64, flag);
-                let byte = builder.ins().iconst(I8, value);
-                builder.ins().store(clir::MemFlags::trusted(), byte, address, 0);
-            };
             if holds {
-                store_may_hold(builder, module, 1);
+                set_runtime_may_hold(builder, module, runtime, true);
             }
             let value = lower_expr(builder, inner, current_return_ty, env, scope_stack, func_ids_by_def, module, runtime);
             if holds {
-                store_may_hold(builder, module, 0);
+                set_runtime_may_hold(builder, module, runtime, false);
             }
             value
         }

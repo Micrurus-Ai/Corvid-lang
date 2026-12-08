@@ -148,6 +148,19 @@ pub(crate) fn hold_runtime_error(error: &dyn std::fmt::Display) -> bool {
     false
 }
 
+/// A compound assignment to a map key the map lacks (`counts[k] += 1`),
+/// inside a library call whose code tests the slot next: held with the
+/// message a binary prints, returning 1 (LF-3c). Otherwise 0, and the
+/// caller stops the program as before.
+///
+/// # Safety
+/// `key` must be a live Corvid String.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_library_hold_missing_key(key: crate::abi::CorvidString) -> u8 {
+    let key = unsafe { super::strings::borrow_corvid_string(&key) };
+    u8::from(hold_runtime_error(&format_args!("compound assignment requires an existing map key: missing key `{key}`")))
+}
+
 /// The slot, locked; the flag follows it when the guard is released.
 struct Slot(std::sync::MutexGuard<'static, Option<Held>>);
 
