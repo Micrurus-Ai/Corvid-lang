@@ -87,14 +87,19 @@ fn binary_directory() -> PathBuf {
     std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).unwrap_or_default()
 }
 
-/// Open every registered model beside the binary, or say which one cannot
-/// be opened and why.
-pub fn open_models(imports: &[NativeModelImport], beside: &Path) -> Result<HashMap<(String, String), (LoadedModel, String)>, String> {
+/// Open every registered model beside the binary, on the backend the
+/// `corvid.toml` beside it chooses (NL-7), or say which one cannot be
+/// opened and why.
+pub fn open_models(
+    imports: &[NativeModelImport],
+    beside: &Path,
+    config: Option<&corvid_types::CorvidConfig>,
+) -> Result<HashMap<(String, String), (LoadedModel, String)>, String> {
     let mut opened = HashMap::new();
     for import in imports {
         let path = beside.join(&import.path);
-        // By its format, through the opener the driver uses.
-        let file = LoadedModel::open(&path, &import.path).map_err(|error| {
+        // Through the opener the driver uses, with the same backend choice.
+        let file = corvid_types::open_model_on_chosen_backend(&path, &import.path, &import.alias, config).map_err(|error| {
             format!("the model `{}` cannot be opened at `{}`: {error}", import.alias, path.display())
         })?;
         if !file.identity().sha256.eq_ignore_ascii_case(&import.sha256) {
@@ -136,7 +141,10 @@ pub(super) fn open_library_models() -> Result<(), String> {
 
 fn open_registered_models_beside(beside: &Path) -> Result<(), String> {
     let Some(imports) = REGISTERED.get() else { return Ok(()) };
-    let opened = open_models(imports, beside)?;
+    // The `corvid.toml` the build placed beside the program says which
+    // backend each model runs on, as it said when the program was checked.
+    let config = corvid_types::CorvidConfig::load_from_path(&beside.join("corvid.toml")).map_err(|error| error.to_string())?;
+    let opened = open_models(imports, beside, config.as_ref())?;
     let _ = OPENED.set(opened);
     Ok(())
 }
@@ -389,7 +397,7 @@ mod tests {
     #[test]
     fn a_missing_model_is_refused_with_its_path() {
         let dir = tempfile::tempdir().unwrap();
-        let error = open_models(&[import("models/linear.onnx", "00")], dir.path()).unwrap_err();
+        let error = open_models(&[import("models/linear.onnx", "00")], dir.path(), None).unwrap_err();
         assert!(error.contains("the model `scorer` cannot be opened at"), "{error}");
         assert!(error.contains("models/linear.onnx"), "{error}");
     }
@@ -404,9 +412,9 @@ mod tests {
         let bytes = corvid_models::testing::linear_model();
         std::fs::write(dir.path().join("models/linear.onnx"), &bytes).unwrap();
         let sha = corvid_models::sha256_hex(&bytes);
-        let opened = open_models(&[import("models/linear.onnx", &sha)], dir.path()).expect("the original file opens");
+        let opened = open_models(&[import("models/linear.onnx", &sha)], dir.path(), None).expect("the original file opens");
         assert!(opened.contains_key(&(String::new(), "scorer".to_string())));
-        let error = open_models(&[import("models/linear.onnx", &"0".repeat(64))], dir.path()).unwrap_err();
+        let error = open_models(&[import("models/linear.onnx", &"0".repeat(64))], dir.path(), None).unwrap_err();
         assert!(error.contains("is not the file this program was compiled against"), "{error}");
     }
 }

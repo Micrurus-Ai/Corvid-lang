@@ -200,3 +200,45 @@ mod gguf {
         assert_eq!(replayed.to_string(), answer.to_string());
     }
 }
+
+/// Native local models NL-7: a native binary opens each model on the
+/// backend the `corvid.toml` beside it chooses, through the opener the
+/// checker uses, so a choice it cannot honor stops the binary before it
+/// runs, with the checker's own message, never a silent fall-back to
+/// another engine.
+#[test]
+fn a_native_binary_applies_the_backend_its_corvid_toml_chooses() {
+    let (_dir, path, _) = project(MAIN, "[models]\n");
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let binary = built.output_path.expect("a binary");
+    let run = || std::process::Command::new(&binary).output().expect("runs");
+    let output = run();
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[14.0,26.0]");
+
+    // The operator's `corvid.toml` beside the binary names a backend Corvid
+    // does not run: refused at startup, as the checker refuses it.
+    std::fs::write(binary.parent().unwrap().join("corvid.toml"), "[models.backends]\nscorer = \"tensorrt\"\n").unwrap();
+    let output = run();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("the model `scorer`") && stderr.contains("names no backend"), "{stderr}");
+}
+
+/// NL-7 with ONNX Runtime: a native build runs a model on the backend
+/// `corvid.toml` chooses, with what tract gives.
+#[cfg(feature = "onnxruntime")]
+#[test]
+fn a_native_binary_runs_a_model_on_onnx_runtime() {
+    let library = std::env::var("CORVID_ONNXRUNTIME_LIBRARY")
+        .expect("set CORVID_ONNXRUNTIME_LIBRARY to an ONNX Runtime library to test the onnxruntime backend");
+    let toml = format!("[models.backends]\nscorer = \"onnxruntime\"\n\n[models.onnxruntime]\nlibrary = \"{library}\"\n");
+    let (_dir, path, _) = project(MAIN, &toml);
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let output = std::process::Command::new(built.output_path.expect("a binary")).output().expect("runs");
+    assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[14.0,26.0]", "what tract gives for the same input");
+}
+
