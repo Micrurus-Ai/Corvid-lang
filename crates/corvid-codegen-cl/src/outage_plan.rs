@@ -194,9 +194,12 @@ impl OutagePlan {
                 ..
             } => self.refined_constructors.contains(def_id),
             // Text cut by an empty separator or into chunks smaller than
-            // one character (LF-3c).
+            // one character (LF-3c), and a value with no JSON form, such
+            // as a NaN Float, written as JSON (LF-2).
             IrExprKind::BuiltinMethod {
-                kind: corvid_types::BuiltinMethodKind::StringSplit | corvid_types::BuiltinMethodKind::StringChunks,
+                kind: corvid_types::BuiltinMethodKind::StringSplit
+                    | corvid_types::BuiltinMethodKind::StringChunks
+                    | corvid_types::BuiltinMethodKind::JsonEncode,
                 ..
             } => true,
             // A tensor built from values that do not fit its shape, or a

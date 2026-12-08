@@ -536,6 +536,11 @@ pub unsafe extern "C" fn corvid_json_encode_typed(
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
     match corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
         Ok(text) => crate::ffi_bridge::string_from_rust(text),
+        // Inside a library a hoisted encoding's failure returns to the
+        // host, with an empty String nobody reads (LF-2).
+        Err(reason) if super::outage::hold_runtime_error(&format_args!("to_json: {reason}")) => {
+            crate::ffi_bridge::string_from_rust(String::new())
+        }
         Err(reason) => {
             eprintln!("corvid: to_json: {reason}");
             std::process::exit(1);
@@ -593,6 +598,11 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
         Ok(text) => crate::ffi_bridge::string_from_rust(text),
         Err(reason) => {
             let name = unsafe { name.as_str() };
+            // Inside a library the failure returns to the host, and the
+            // tool is never called (LF-2).
+            if super::outage::hold_runtime_error(&format_args!("tool `{name}`: {reason}")) {
+                return crate::ffi_bridge::string_from_rust(String::new());
+            }
             eprintln!("corvid: tool `{name}`: {reason}");
             std::process::exit(1);
         }
