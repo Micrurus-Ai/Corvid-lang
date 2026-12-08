@@ -104,8 +104,13 @@ try {
     case "$1" in */.corvid-installing/new/std) exit 1;; esac
 fi
 exec /bin/mv "$@"''',
+            # A request with no `-o` is the installer asking a download's
+            # size, which the fixture does not answer. The loop once ran
+            # until `-o` and never ended without one under a shell whose
+            # `shift` fails quietly, as macOS's `sh` does.
             "curl": '''test -z "${OFFLINE:-}" || exit 1
-while [ "$1" != "-o" ]; do shift; done
+while [ "$#" -gt 0 ] && [ "$1" != "-o" ]; do shift; done
+[ "$#" -ge 2 ] || exit 0
 cp "$FIXTURE" "$2"''',
             "git": '''echo "$*" > "$CLONE_LOG"
 test -n "${BUILD_LOG:-}" || exit 3
