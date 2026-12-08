@@ -285,6 +285,7 @@ fn link_shared_library(
             cmd.arg(lib);
         }
         cmd.arg("-lpthread").arg("-ldl").arg("-lm");
+        cmd.args(crate::host_compiler::cxx_runtime_libs());
         if cfg!(target_os = "macos") {
             for framework in crate::host_compiler::macos_frameworks() {
                 cmd.arg("-framework").arg(framework);
