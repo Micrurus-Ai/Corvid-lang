@@ -148,7 +148,12 @@ pub unsafe extern "C" fn corvid_string_chunks(
     typeinfos: *const *const std::ffi::c_void,
 ) -> i64 {
     let text = unsafe { borrow_corvid_string(&value) };
-    let pieces: Vec<serde_json::Value> = checked(crate::rag::text_chunks(text, size))
+    // A size below 1 is bad input, not a compiler bug: a runtime error.
+    let chunks = match crate::rag::text_chunks(text, size) {
+        Ok(chunks) => chunks,
+        Err(message) => super::native_scalar::runtime_trap(&message),
+    };
+    let pieces: Vec<serde_json::Value> = chunks
         .into_iter()
         .map(|piece| {
             let mut text = Some(piece.text);
