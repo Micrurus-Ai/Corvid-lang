@@ -58,7 +58,7 @@ fn lift_arms(ir: &IrFile, library: bool) -> Option<IrFile> {
     let plan = if library { OutagePlan::for_library(ir) } else { OutagePlan::for_file(ir) };
     let mut lifted = Vec::new();
     let mut agents = ir.agents.clone();
-    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted };
+    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, has_try: has_try(ir) };
     for agent in &mut agents {
         let owner = Owner { name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic };
         next.block(&mut agent.body, &owner);
@@ -80,7 +80,7 @@ pub fn lift_parallel_arms(ir: &IrFile) -> Option<IrFile> {
     let plan = OutagePlan::for_file(ir);
     let mut lifted = Vec::new();
     let mut agents = ir.agents.clone();
-    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted };
+    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, has_try: has_try(ir) };
     for agent in &mut agents {
         let owner = Owner { name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic };
         next.parallel_arms(&mut agent.body, &owner);
@@ -150,6 +150,17 @@ struct Lifter<'a> {
     /// The next candidate id, counting down.
     next_id: u32,
     lifted: &'a mut Vec<IrAgent>,
+    /// Whether the program has a `try`, whose outage a lifted lambda's
+    /// caller may catch (TE-3f). Asked before lifting, since a `try` that
+    /// reaches an unlifted lambda does not yet catch natively.
+    has_try: bool,
+}
+
+/// Whether `ir` has a `try` anywhere.
+fn has_try(ir: &IrFile) -> bool {
+    let mut found = false;
+    corvid_ir::for_each_expr(ir, &mut |_, e| found |= matches!(e.kind, IrExprKind::TryRetry { .. }));
+    found
 }
 
 impl Lifter<'_> {
@@ -263,14 +274,15 @@ impl Lifter<'_> {
                     self.expr(fallback, owner);
                 }
             }
-            // In a library, a lambda's body that can fail becomes a checked
-            // call of an agent taking the lambda's parameters and the
-            // locals it captures, whose operations unwind; the closure's
-            // caller tests the slot after it (library failures LF-4b).
+            // A lambda's body that can fail becomes a checked call of an
+            // agent taking the lambda's parameters and the locals it
+            // captures, whose operations unwind; the closure's caller tests
+            // the slot after it. In a library any failure unwinds to the
+            // host (LF-4b); in a program with a `try` that catches natively,
+            // an outage reaches the `try` (TE-3f).
             Lambda { body, .. }
-                if self.plan.library
-                    && !matches!(body.kind, Outage(corvid_ir::IrOutage::Checked(_)))
-                    && self.plan.can_fail_or_trap(body) =>
+                if !matches!(body.kind, Outage(corvid_ir::IrOutage::Checked(_)))
+                    && ((self.plan.library && self.plan.can_fail_or_trap(body)) || (self.has_try && self.plan.can_fail(body))) =>
             {
                 self.lift(body, owner);
                 let span = body.span;

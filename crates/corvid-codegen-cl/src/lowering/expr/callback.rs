@@ -73,6 +73,28 @@ pub(super) fn create(
                 inner.def_var(var, value);
                 locals.insert(*id, (var, layout));
             }
+            // A lifted lambda (LF-4b, TE-3f) runs nothing while a failure is
+            // held: a native list method calls it for every item, where the
+            // interpreter stops at the first failure, so a later item's tool
+            // or prompt must never run. Its zero answer is never read; the
+            // slot is tested after the list method or the closure call.
+            if matches!(body.kind, IrExprKind::Outage(corvid_ir::IrOutage::Checked(_))) {
+                let flag = module.declare_data_in_func(runtime.outage_flag, inner.func);
+                let address = inner.ins().symbol_value(I64, flag);
+                let held = inner.ins().load(clir::types::I8, MemFlags::trusted(), address, 0);
+                let skip = inner.create_block();
+                let run = inner.create_block();
+                inner.ins().brif(held, skip, &[], run, &[]);
+                inner.switch_to_block(skip);
+                inner.seal_block(skip);
+                let zero = match cl_type_for(ret, expr.span)? {
+                    F64 => inner.ins().f64const(0.0),
+                    other => inner.ins().iconst(other, 0),
+                };
+                inner.ins().return_(&[zero]);
+                inner.switch_to_block(run);
+                inner.seal_block(run);
+            }
             lower_expr(
                 &mut inner,
                 body,
