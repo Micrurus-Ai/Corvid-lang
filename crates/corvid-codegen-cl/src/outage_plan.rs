@@ -199,6 +199,13 @@ impl OutagePlan {
                 kind: corvid_types::BuiltinMethodKind::StringSplit | corvid_types::BuiltinMethodKind::StringChunks,
                 ..
             } => true,
+            // A tensor built from values that do not fit its shape, or a
+            // shape past the Int range (LF-3c).
+            IrExprKind::BuiltinMethod { kind, .. }
+                if kind.tensor_constructor_element().is_some() || *kind == corvid_types::BuiltinMethodKind::TensorShape =>
+            {
+                true
+            }
             // A Float that is NaN, infinite or outside Int range (LF-3c).
             IrExprKind::BuiltinMethod { kind, .. } => {
                 expr.ty == corvid_types::Type::Int

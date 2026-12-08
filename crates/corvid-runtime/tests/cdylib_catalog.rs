@@ -1909,3 +1909,63 @@ agent short(text: String) -> String:
         std::mem::forget(lib);
     }
 }
+
+/// A tensor whose values do not fit its shape, built inside a library,
+/// returns a runtime error to the host, which keeps running (LF-3c).
+#[test]
+fn a_tensor_that_does_not_fit_its_shape_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent rows(n: Int) -> Int:
+    grid = Tensor.float32([1.0, 2.0, 3.0, 4.0], [n, 2])
+    return grid.shape()[0]
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let failed = |name: &str, args: &str| {
+            let (status, text) = call(name, args);
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{name}{args}: {text:?}");
+            assert!(text.as_deref().unwrap_or("").contains("runtime error"), "{name}{args}: {text:?}");
+        };
+        failed("rows", "[3]");
+        failed("rows", "[-2]");
+        assert_eq!(call("rows", "[2]"), (CorvidCallStatus::Ok, Some("2".to_string())), "the host is still running");
+        std::mem::forget(lib);
+    }
+}
