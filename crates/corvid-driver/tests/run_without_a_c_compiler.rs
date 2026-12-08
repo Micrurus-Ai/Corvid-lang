@@ -21,13 +21,7 @@ fn a_program_native_code_could_run_is_interpreted_when_there_is_no_c_compiler() 
     // An installed Corvid ships its runtime archive. Here it is built
     // first, with the real compiler, so the run below meets the missing
     // compiler where an installed one does: at the link.
-    let status = std::process::Command::new(env!("CARGO"))
-        .args(["build", "-p", "corvid-test-tools", "--release"])
-        .current_dir(corvid_test_paths::workspace_root())
-        .status()
-        .expect("cargo");
-    assert!(status.success());
-    std::env::set_var("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::test_tools_staticlib());
+    corvid_test_paths::linked_test_tools_staticlib();
     std::env::set_var("CC", tmp.path().join("no-such-compiler"));
     let code = run_with_target(&source, RunTarget::Auto, None, &[], None).expect("the interpreter runs it");
     assert_eq!(code, 0, "the program ran");

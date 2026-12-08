@@ -138,6 +138,30 @@ mod tests {
         assert_eq!(resolved, root.join("target"));
     }
 
+    /// Every test that links the test tools builds them through
+    /// `linked_test_tools_staticlib`, once per process. A test file with
+    /// its own `cargo build` of them races the others in its process: one
+    /// links while another's build rewrites the library, a failure that
+    /// shows up only under load.
+    #[test]
+    fn only_the_shared_helper_builds_the_test_tools() {
+        let crates = workspace_root().join("crates");
+        let mut copies = Vec::new();
+        for krate in std::fs::read_dir(&crates).expect("the crates directory") {
+            let tests = krate.expect("a crate").path().join("tests");
+            let Ok(files) = std::fs::read_dir(&tests) else { continue };
+            for file in files {
+                let path = file.expect("a test file").path();
+                if path.extension().is_some_and(|ext| ext == "rs")
+                    && std::fs::read_to_string(&path).is_ok_and(|text| text.contains(concat!("\"-p\", ", "\"corvid-test-tools\"")))
+                {
+                    copies.push(path.display().to_string());
+                }
+            }
+        }
+        assert!(copies.is_empty(), "build the test tools with `linked_test_tools_staticlib()` instead: {copies:?}");
+    }
+
     #[test]
     fn this_test_binary_runs_inside_the_resolved_target_dir() {
         let exe = std::env::current_exe().expect("current exe");
